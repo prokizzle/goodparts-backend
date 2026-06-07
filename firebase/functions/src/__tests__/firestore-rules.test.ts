@@ -1,0 +1,162 @@
+import * as fs from "fs";
+import * as path from "path";
+import {
+  assertFails,
+  assertSucceeds,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from "@firebase/rules-unit-testing";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import {
+  buildInsightFixture,
+  buildMalformedInsightFixture,
+  buildPartialInsightFixture,
+} from "./fixtures/insights";
+
+const describeWithFirestoreEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
+const firestoreProjectId = process.env.GCLOUD_PROJECT || "goodparts-prod";
+
+describeWithFirestoreEmulator("firestore security rules", () => {
+  let testEnv: RulesTestEnvironment;
+
+  beforeAll(async () => {
+    testEnv = await initializeTestEnvironment({
+      projectId: firestoreProjectId,
+      firestore: {
+        rules: fs.readFileSync(path.resolve(process.cwd(), "../firestore.rules"), "utf8"),
+      },
+    });
+  });
+
+  afterEach(async () => {
+    await testEnv.clearFirestore();
+  });
+
+  afterAll(async () => {
+    await testEnv.cleanup();
+  });
+
+  it("limits user-scoped documents to their owning user", async () => {
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(aliceDb.doc("users/alice/profile/data").set({ displayName: "Alice" }));
+    await assertSucceeds(aliceDb.doc("users/alice/profile/data").get());
+
+    await assertFails(bobDb.doc("users/alice/profile/data").get());
+    await assertFails(anonDb.doc("users/alice/profile/data").get());
+  });
+
+  it("lets users read insights and only toggle isRead", async () => {
+    await seedFirestore("users/alice/insights/weekly", buildInsightFixture());
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+
+    await assertSucceeds(aliceDb.doc("users/alice/insights/weekly").get());
+    await assertSucceeds(aliceDb.doc("users/alice/insights/weekly").update({ isRead: true }));
+
+    await assertFails(aliceDb.doc("users/alice/insights/weekly").update({ title: "Changed" }));
+    await assertFails(aliceDb.doc("users/alice/insights/new").set({ isRead: true }));
+    await assertFails(bobDb.doc("users/alice/insights/weekly").update({ isRead: false }));
+  });
+
+  it("keeps insight lifecycle and payload server-owned", async () => {
+    await seedFirestore("users/alice/insights/weekly", buildInsightFixture());
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const aliceInsight = aliceDb.doc("users/alice/insights/weekly");
+
+    await expectPermissionDenied(aliceInsight.update({ isRead: "true" }));
+    await expectPermissionDenied(aliceInsight.update({ isRead: null }));
+    await expectPermissionDenied(aliceInsight.update({ isRead: 123 }));
+    await expectPermissionDenied(aliceInsight.update({ isRead: true, priority: 5 }));
+    await expectPermissionDenied(aliceInsight.update({ isRead: true, priority: "high" }));
+    await expectPermissionDenied(aliceInsight.delete());
+    await expectPermissionDenied(aliceDb.doc("users/alice/insights/new").set(buildInsightFixture()));
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/insights/partial").set(buildPartialInsightFixture()),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/insights/malformed").set(buildMalformedInsightFixture()),
+    );
+  });
+
+  it("allows authenticated reads but not client writes to shared content", async () => {
+    await seedFirestore("meditations/grounding", { title: "Grounding" });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(aliceDb.doc("meditations/grounding").get());
+
+    await assertFails(anonDb.doc("meditations/grounding").get());
+    await assertFails(aliceDb.doc("meditations/grounding").set({ title: "Changed" }));
+  });
+
+  it("keeps partsKnowledgeBase server-only", async () => {
+    await seedFirestore("partsKnowledgeBase/kb-1", { text: "server corpus" });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    await assertFails(aliceDb.doc("partsKnowledgeBase/kb-1").get());
+    await assertFails(aliceDb.doc("partsKnowledgeBase/kb-2").set({ text: "client write" }));
+  });
+
+  it("keeps nested parts and persons scoped to the owning user", async () => {
+    await seedFirestore("users/alice/entries/entry-1/parts/part-1", {
+      partId: "part-1",
+      name: "Inner Critic",
+      createdAt: new Date("2026-05-24T12:00:00Z"),
+    });
+    await seedFirestore("users/alice/entries/entry-1/persons/person-1", {
+      personId: "person-1",
+      name: "Mom",
+      createdAt: new Date("2026-05-24T12:00:00Z"),
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await assertSucceeds(aliceDb.doc("users/alice/entries/entry-1/parts/part-1").get());
+    await assertSucceeds(aliceDb.doc("users/alice/entries/entry-1/persons/person-1").get());
+
+    await assertFails(bobDb.doc("users/alice/entries/entry-1/parts/part-1").get());
+    await assertFails(bobDb.doc("users/alice/entries/entry-1/persons/person-1").get());
+    await assertFails(bobDb.doc("users/alice/entries/entry-1/parts/bob-write").set({ partId: "part-2" }));
+    await assertFails(bobDb.doc("users/alice/entries/entry-1/persons/bob-write").set({ personId: "person-2" }));
+
+    await assertFails(anonDb.doc("users/alice/entries/entry-1/parts/part-1").get());
+    await assertFails(anonDb.doc("users/alice/entries/entry-1/persons/person-1").get());
+  });
+
+  it("does not authorize client collection group reads for parts or persons", async () => {
+    await seedFirestore("users/alice/entries/entry-1/parts/part-1", {
+      partId: "part-1",
+      name: "Inner Critic",
+      createdAt: new Date("2026-05-24T12:00:00Z"),
+    });
+    await seedFirestore("users/alice/entries/entry-1/persons/person-1", {
+      personId: "person-1",
+      name: "Mom",
+      createdAt: new Date("2026-05-24T12:00:00Z"),
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    await expectPermissionDenied(aliceDb.collectionGroup("parts").where("partId", "==", "part-1").get());
+    await expectPermissionDenied(aliceDb.collectionGroup("persons").where("personId", "==", "person-1").get());
+  });
+
+  async function seedFirestore(documentPath: string, data: Record<string, unknown>) {
+    await testEnv.withSecurityRulesDisabled(async context => {
+      await context.firestore().doc(documentPath).set(data);
+    });
+  }
+
+  async function expectPermissionDenied(operation: Promise<unknown>) {
+    await expect(operation).rejects.toMatchObject({ code: "permission-denied" });
+  }
+});
