@@ -332,8 +332,23 @@ create policy insights_update_isread on public.insights
   with check (user_id = (select auth.uid()));
 
 -- ---------------------------------------------------------------------------
+-- Base table privileges for the `authenticated` role (includes anonymous
+-- sign-ins — they carry role=authenticated). RLS above restricts these to the
+-- owner's rows. Server-only tables get NO grant here (and RLS denies anyway),
+-- so they are reachable only by service_role / SECURITY DEFINER.
+-- `anon` (no JWT) gets nothing — the app always signs in.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on
+  public.entries, public.parts, public.entry_parts, public.part_relationships,
+  public.persons, public.entry_persons, public.forecasts, public.memory,
+  public.profiles, public.insights
+to authenticated;
+
+-- ---------------------------------------------------------------------------
 -- Column-level lock: clients may edit their own profile EXCEPT billing fields.
 -- service_role (server) keeps full UPDATE and writes subscription_*/trial_*.
+-- Must come AFTER the base grant so it narrows the UPDATE privilege.
 -- ---------------------------------------------------------------------------
 revoke update on table public.profiles from authenticated;
 grant  update (display_name, notifications_enabled, fcm_token, time_zone)
