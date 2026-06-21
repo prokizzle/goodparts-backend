@@ -11,12 +11,30 @@ import {
 } from "./db.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
 import { analyzeStage } from "./stages/analyze.ts";
+import { detectPersonsStage } from "./stages/detect-persons.ts";
+import { summarizePersonsStage } from "./stages/summarize-persons.ts";
+import { mapRelationshipsStage } from "./stages/map-relationships.ts";
+import { forecastStage } from "./stages/forecast.ts";
+import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
+import { embedStage } from "./stages/embed.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 
-// Core (synchronous) stages. detect-persons, summarize-persons, and
-// map-relationships are still to be ported; the post-enrichment stages
-// (forecast / memory / embed / connections) run off the post_enrichment queue.
-export const ENTRY_STAGES: Stage[] = [cleanupStage, analyzeStage];
+// Core (synchronous) stages — run before the entry is marked enriched.
+export const ENTRY_STAGES: Stage[] = [
+  cleanupStage,
+  analyzeStage,
+  detectPersonsStage,
+  summarizePersonsStage,
+  mapRelationshipsStage,
+];
+
+// Post-enrichment stages — run off the post_enrichment queue, fire-and-forget,
+// each non-fatal (a failure here does not fail the already-enriched entry).
+export const POST_ENRICHMENT_STAGES: Stage[] = [
+  forecastStage,
+  synthesizeMemoryStage,
+  embedStage,
+];
 
 export interface ProcessResult {
   status: "done" | "skipped" | "failed";
@@ -64,4 +82,34 @@ export async function processEntry(
     await failJob(entryId, message);
     return { status: "failed", error: message };
   }
+}
+
+/**
+ * Run the post-enrichment stages for an already-enriched entry. Each stage is
+ * non-fatal: a failure is logged but does not affect the entry's enriched state
+ * (the user already has their analysis).
+ */
+export async function processPostEnrichment(
+  entryId: string,
+  userId: string,
+  stages: Stage[] = POST_ENRICHMENT_STAGES,
+): Promise<ProcessResult> {
+  const entry = await getEntry(entryId);
+  if (!entry) return { status: "skipped" };
+
+  const ctx: StageContext = {
+    entryId,
+    userId,
+    transcript: entry.transcript,
+    cleanedTranscript: entry.cleaned_transcript,
+  };
+
+  for (const stage of stages) {
+    try {
+      await stage.run(ctx);
+    } catch (err) {
+      console.warn(`post-enrichment stage ${stage.name} failed (non-fatal)`, entryId, err);
+    }
+  }
+  return { status: "done" };
 }

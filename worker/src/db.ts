@@ -25,10 +25,10 @@ export interface PipelineMessage {
   userId: string;
 }
 
-export async function readEntryJobs(): Promise<PipelineMessage[]> {
+export async function readJobs(queue: string): Promise<PipelineMessage[]> {
   const rows = await sql<{ msg_id: number; read_ct: number; message: { entry_id: string; user_id: string } }[]>`
     select msg_id, read_ct, message
-    from pgmq.read(${config.queues.entryPipeline}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
   return rows.map((r) => ({
     msgId: Number(r.msg_id),
