@@ -101,6 +101,7 @@ vi.mock("../sentry", () => ({
 // Mock firebase-functions/v2/https
 vi.mock("firebase-functions/v2/https", () => ({
   onCall: vi.fn((_opts: unknown, handler: unknown) => handler),
+  onRequest: vi.fn((_opts: unknown, handler: unknown) => handler),
   HttpsError: class HttpsError extends Error {
     constructor(public code: string, message: string) {
       super(message);

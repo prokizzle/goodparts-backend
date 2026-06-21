@@ -48,6 +48,42 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await assertFails(anonDb.doc("users/alice/profile/data").get());
   });
 
+  it("blocks clients from setting server-managed profile billing fields", async () => {
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    // Cannot self-grant a subscription or reset the trial counter on create.
+    await assertFails(aliceDb.doc("users/alice/profile/data").set({ subscriptionStatus: "active" }));
+    await assertFails(aliceDb.doc("users/alice/profile/data").set({ trialEntriesUsed: 0 }));
+
+    // With a server-written profile in place, the client may edit its own fields
+    // but cannot change the billing fields.
+    await seedFirestore("users/alice/profile/data", {
+      notificationsEnabled: true,
+      subscriptionStatus: "expired",
+      trialEntriesUsed: 5,
+    });
+
+    await assertSucceeds(aliceDb.doc("users/alice/profile/data").update({ notificationsEnabled: false }));
+    await assertFails(aliceDb.doc("users/alice/profile/data").update({ subscriptionStatus: "active" }));
+    await assertFails(aliceDb.doc("users/alice/profile/data").update({ trialEntriesUsed: 0 }));
+    await assertFails(
+      aliceDb.doc("users/alice/profile/data").update({ notificationsEnabled: true, trialEntriesUsed: 0 }),
+    );
+  });
+
+  it("keeps rate limits and webhook dedupe server-only", async () => {
+    await seedFirestore("users/alice/rateLimits/entries", { count: 3 });
+    await seedFirestore("users/alice/rcWebhookEvents/evt_1", { type: "RENEWAL" });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries").get());
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries").set({ count: 0 }));
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries").delete());
+    await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_1").get());
+    await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_2").set({ type: "x" }));
+  });
+
   it("lets users read insights and only toggle isRead", async () => {
     await seedFirestore("users/alice/insights/weekly", buildInsightFixture());
 
