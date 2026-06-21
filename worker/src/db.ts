@@ -1,0 +1,103 @@
+import postgres from "postgres";
+import { config } from "./config.ts";
+
+// `prepare: false` is required behind the Supabase transaction-mode pooler
+// (Supavisor). Use the pooler connection string in production.
+export const sql = postgres(config.databaseUrl, {
+  prepare: false,
+  ssl: process.env.DB_SSL === "disable" ? false : "require",
+  max: Number(process.env.DB_POOL_MAX ?? 5),
+  idle_timeout: 20,
+});
+
+export async function closeDb(): Promise<void> {
+  await sql.end({ timeout: 5 });
+}
+
+// ---------------------------------------------------------------------------
+// pgmq
+// ---------------------------------------------------------------------------
+
+export interface PipelineMessage {
+  msgId: number;
+  readCt: number;
+  entryId: string;
+  userId: string;
+}
+
+export async function readEntryJobs(): Promise<PipelineMessage[]> {
+  const rows = await sql<{ msg_id: number; read_ct: number; message: { entry_id: string; user_id: string } }[]>`
+    select msg_id, read_ct, message
+    from pgmq.read(${config.queues.entryPipeline}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+  `;
+  return rows.map((r) => ({
+    msgId: Number(r.msg_id),
+    readCt: Number(r.read_ct),
+    entryId: r.message.entry_id,
+    userId: r.message.user_id,
+  }));
+}
+
+export async function archiveMessage(queue: string, msgId: number): Promise<void> {
+  await sql`select pgmq.archive(${queue}, ${msgId}::bigint)`;
+}
+
+export async function enqueue(queue: string, payload: Record<string, unknown>): Promise<void> {
+  await sql`select pgmq.send(${queue}, ${JSON.stringify(payload)}::jsonb)`;
+}
+
+// ---------------------------------------------------------------------------
+// Entries / jobs / profile
+// ---------------------------------------------------------------------------
+
+export interface EntryRow {
+  id: string;
+  user_id: string;
+  transcript: string;
+  cleaned_transcript: string | null;
+  status: string;
+}
+
+export async function getEntry(entryId: string): Promise<EntryRow | null> {
+  const rows = await sql<EntryRow[]>`
+    select id, user_id, transcript, cleaned_transcript, status
+    from public.entries where id = ${entryId}
+  `;
+  return rows[0] ?? null;
+}
+
+/** Partial update of an entry; always bumps updated_at via the table trigger. */
+export async function updateEntry(entryId: string, patch: Record<string, unknown>): Promise<void> {
+  await sql`update public.entries set ${sql(patch)} where id = ${entryId}`;
+}
+
+/**
+ * Claim the job for processing. Returns the new attempt count, or null if the
+ * job is already terminal (done/failed) — the message is then a stale redelivery.
+ */
+export async function claimJob(entryId: string): Promise<{ attempt: number } | null> {
+  const rows = await sql<{ attempt: number }[]>`
+    update public.pipeline_jobs
+    set status = 'running', attempt = attempt + 1, updated_at = now()
+    where entry_id = ${entryId} and status not in ('done')
+    returning attempt
+  `;
+  return rows[0] ?? null;
+}
+
+export async function setJobStage(entryId: string, stage: string): Promise<void> {
+  await sql`update public.pipeline_jobs set stage = ${stage}, updated_at = now() where entry_id = ${entryId}`;
+}
+
+export async function completeJob(entryId: string): Promise<void> {
+  await sql`update public.pipeline_jobs set status = 'done', stage = 'enriched', updated_at = now() where entry_id = ${entryId}`;
+}
+
+export async function failJob(entryId: string, error: string): Promise<void> {
+  await sql`update public.pipeline_jobs set status = 'failed', error = ${error}, updated_at = now() where entry_id = ${entryId}`;
+}
+
+/** Counts a successful entry toward the user's lifetime trial usage. */
+export async function incrementTrial(userId: string): Promise<void> {
+  await sql`update public.profiles set trial_entries_used = trial_entries_used + 1, updated_at = now() where user_id = ${userId}`;
+}

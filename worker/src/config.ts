@@ -1,0 +1,48 @@
+/** Worker configuration, read once from the environment (fail fast if missing). */
+
+function required(name: string): string {
+  const v = process.env[name];
+  if (!v || v.trim() === "") {
+    throw new Error(`Missing required env var: ${name}`);
+  }
+  return v;
+}
+
+function optionalInt(name: string, fallback: number): number {
+  const v = process.env[name];
+  if (!v) return fallback;
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+export const config = {
+  /** Postgres connection string for the Supabase database (use the pooler URL). */
+  databaseUrl: required("DATABASE_URL"),
+  /** OpenRouter API key for the LLM + embedding calls. */
+  openRouterApiKey: required("OPENROUTER_API_KEY"),
+  openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+
+  models: {
+    cleanup: process.env.MODEL_CLEANUP ?? "google/gemini-2.5-flash-lite",
+    analyze: process.env.MODEL_ANALYZE ?? "anthropic/claude-3.5-sonnet",
+    embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
+  },
+
+  queues: {
+    entryPipeline: "entry_pipeline",
+    postEnrichment: "post_enrichment",
+  },
+
+  /** Visibility timeout (s) while a job is being processed. */
+  visibilityTimeoutSec: optionalInt("PGMQ_VT_SECONDS", 300),
+  /** Messages claimed per poll. */
+  batchSize: optionalInt("PGMQ_BATCH", 1),
+  /** Idle sleep (ms) when the queue is empty. */
+  idlePollMs: optionalInt("IDLE_POLL_MS", 2000),
+  /** Max delivery attempts before a job is marked failed and archived. */
+  maxAttempts: optionalInt("MAX_ATTEMPTS", 3),
+  /** Health server port (Cloud Run sets PORT). */
+  port: optionalInt("PORT", 8080),
+} as const;
+
+export type StageModel = keyof typeof config.models;

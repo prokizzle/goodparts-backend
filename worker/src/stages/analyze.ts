@@ -1,0 +1,98 @@
+import { config } from "../config.ts";
+import { chat, extractJsonObject } from "../llm.ts";
+import { sql, updateEntry } from "../db.ts";
+import { canonicalize, stripRoleSuffix } from "../util.ts";
+import { coerceRole, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
+
+const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
+entry, identify the IFS "parts" present, the overall mood, recurring themes, and a short
+warm, non-clinical summary. Each part has a roleCategory of PROTECTOR, EXILE, FIREFIGHTER,
+or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
+{
+  "mood": { "primary": "string", "score": 1-10 },
+  "themes": ["string", ...],
+  "summary": "string",
+  "parts": [
+    { "name": "string", "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
+      "description": "string", "quote": "string", "sentiment": -1.0 to 1.0 }
+  ]
+}`;
+
+export function parseAnalysis(raw: string): AnalysisResult {
+  const obj = extractJsonObject(raw) as Record<string, unknown>;
+  const mood = (obj.mood ?? {}) as Record<string, unknown>;
+  const rawParts = Array.isArray(obj.parts) ? (obj.parts as Record<string, unknown>[]) : [];
+
+  const parts: DetectedPart[] = rawParts
+    .map((p) => ({
+      name: String(p.name ?? "").trim(),
+      roleCategory: coerceRole(p.roleCategory),
+      description: p.description ? String(p.description) : undefined,
+      quote: p.quote ? String(p.quote) : undefined,
+      sentiment: typeof p.sentiment === "number" ? p.sentiment : undefined,
+    }))
+    .filter((p) => p.name.length > 0);
+
+  return {
+    mood: {
+      primary: String(mood.primary ?? "unknown"),
+      score: Number(mood.score ?? 5),
+    },
+    themes: Array.isArray(obj.themes) ? (obj.themes as unknown[]).map(String) : [],
+    summary: String(obj.summary ?? ""),
+    parts,
+  };
+}
+
+async function upsertParts(userId: string, entryId: string, parts: DetectedPart[]): Promise<void> {
+  for (const p of parts) {
+    const name = stripRoleSuffix(p.name.trim());
+    const cn = canonicalize(name);
+    if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
+
+    const rows = await sql<{ id: string }[]>`
+      insert into public.parts (user_id, name, canonical_name, role_category, description, frequency, first_seen, last_seen)
+      values (${userId}, ${name}, ${cn}, ${p.roleCategory}, ${p.description ?? null}, 1, now(), now())
+      on conflict (user_id, canonical_name) do update
+        set frequency     = public.parts.frequency + 1,
+            last_seen      = now(),
+            role_category  = excluded.role_category,
+            description    = coalesce(excluded.description, public.parts.description),
+            updated_at     = now()
+      returning id
+    `;
+    const partId = rows[0]?.id ?? null;
+
+    await sql`
+      insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, sentiment, quote)
+      values (${entryId}, ${partId}, ${userId}, ${name}, ${p.roleCategory}, ${p.sentiment ?? null}, ${p.quote ?? null})
+    `;
+  }
+}
+
+export const analyzeStage: Stage = {
+  name: "analyzing",
+  async run(ctx) {
+    const text = ctx.cleanedTranscript ?? ctx.transcript;
+    const raw = await chat({
+      model: config.models.analyze,
+      system: SYSTEM,
+      user: text,
+      temperature: 0.4,
+      maxTokens: 2048,
+      json: true,
+    });
+
+    const analysis = parseAnalysis(raw);
+    ctx.analysis = analysis;
+
+    await updateEntry(ctx.entryId, {
+      mood_primary: analysis.mood.primary,
+      mood_score: analysis.mood.score,
+      themes: analysis.themes,
+      summary: analysis.summary,
+    });
+
+    await upsertParts(ctx.userId, ctx.entryId, analysis.parts);
+  },
+};
