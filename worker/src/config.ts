@@ -24,7 +24,7 @@ export const config = {
 
   models: {
     cleanup: process.env.MODEL_CLEANUP ?? "google/gemini-2.5-flash-lite",
-    analyze: process.env.MODEL_ANALYZE ?? "anthropic/claude-3.5-sonnet",
+    analyze: process.env.MODEL_ANALYZE ?? "anthropic/claude-sonnet-4.6",
     embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
   },
 

@@ -26,16 +26,24 @@ export interface PipelineMessage {
 }
 
 export async function readJobs(queue: string): Promise<PipelineMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; message: { entry_id: string; user_id: string } }[]>`
+  const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
     select msg_id, read_ct, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
-  return rows.map((r) => ({
-    msgId: Number(r.msg_id),
-    readCt: Number(r.read_ct),
-    entryId: r.message.entry_id,
-    userId: r.message.user_id,
-  }));
+  return rows.map((r) => {
+    // pgmq's jsonb `message` may arrive parsed (object) or raw (string) depending
+    // on the driver / pooler path; normalize both.
+    const payload = (typeof r.message === "string" ? JSON.parse(r.message) : (r.message ?? {})) as {
+      entry_id?: string;
+      user_id?: string;
+    };
+    return {
+      msgId: Number(r.msg_id),
+      readCt: Number(r.read_ct),
+      entryId: payload.entry_id ?? "",
+      userId: payload.user_id ?? "",
+    };
+  });
 }
 
 export async function archiveMessage(queue: string, msgId: number): Promise<void> {
