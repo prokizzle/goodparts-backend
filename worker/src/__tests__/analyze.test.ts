@@ -28,12 +28,17 @@ describe("parseAnalysis", () => {
 
   it("defaults missing fields", () => {
     const r = parseAnalysis("{}");
-    expect(r.title).toBe("");
+    expect(r.title).toBeNull();
     expect(r.mood.primary).toBe("unknown");
     expect(r.mood.score).toBe(5);
     expect(r.summary).toBe("");
     expect(r.themes).toEqual([]);
     expect(r.parts).toEqual([]);
+  });
+
+  it("normalizes blank titles to null for UI fallback", () => {
+    expect(parseAnalysis('{"title":"   "}').title).toBeNull();
+    expect(parseAnalysis('{"title":"..."}').title).toBeNull();
   });
 });
 

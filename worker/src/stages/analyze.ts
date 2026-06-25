@@ -38,6 +38,7 @@ export function parseAnalysis(raw: string): AnalysisResult {
   const obj = extractJsonObject(raw) as Record<string, unknown>;
   const mood = (obj.mood ?? {}) as Record<string, unknown>;
   const rawParts = Array.isArray(obj.parts) ? (obj.parts as Record<string, unknown>[]) : [];
+  const title = clampTitle(String(obj.title ?? ""));
 
   const parts: DetectedPart[] = rawParts
     .map((p) => ({
@@ -50,7 +51,7 @@ export function parseAnalysis(raw: string): AnalysisResult {
     .filter((p) => p.name.length > 0);
 
   return {
-    title: clampTitle(String(obj.title ?? "")),
+    title: title || null,
     mood: {
       primary: String(mood.primary ?? "unknown"),
       score: Number(mood.score ?? 5),
