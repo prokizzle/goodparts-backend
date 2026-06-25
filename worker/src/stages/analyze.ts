@@ -5,10 +5,11 @@ import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 
 const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
-entry, identify the IFS "parts" present, the overall mood, recurring themes, and a short
-warm, non-clinical summary. Each part has a roleCategory of PROTECTOR, EXILE, FIREFIGHTER,
-or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
+entry, write a short title, then identify the IFS "parts" present, the overall mood,
+recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
+PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
 {
+  "title": "string (a 3-6 word, Title Case headline capturing this entry; no quotes or trailing punctuation; 45 characters or fewer)",
   "mood": { "primary": "string", "score": 1-10 },
   "themes": ["string", ...],
   "summary": "string",
@@ -18,10 +19,39 @@ or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
   ]
 }`;
 
+/** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
+ * at a word boundary, and drop trailing punctuation so it always fits one card row. */
+const TITLE_MAX = 45;
+const WRAPPING_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['"', '"'],
+  ["“", "”"],
+  ["‘", "’"],
+];
+
+export function clampTitle(raw: string): string {
+  let t = raw
+    .trim()
+    .replace(/\s+/g, " ")
+    .trim();
+  for (const [open, close] of WRAPPING_QUOTE_PAIRS) {
+    if (t.length >= 2 && t.startsWith(open) && t.endsWith(close)) {
+      t = t.slice(open.length, -close.length).trim();
+      break;
+    }
+  }
+  if (t.length > TITLE_MAX) {
+    const clipped = t.slice(0, TITLE_MAX).trim();
+    const lastSpace = clipped.lastIndexOf(" ");
+    t = lastSpace > 0 ? clipped.slice(0, lastSpace).trim() : "";
+  }
+  return t.replace(/[.,;:!?\-\u2026\u2013\u2014]+$/u, "").trim();
+}
+
 export function parseAnalysis(raw: string): AnalysisResult {
   const obj = extractJsonObject(raw) as Record<string, unknown>;
   const mood = (obj.mood ?? {}) as Record<string, unknown>;
   const rawParts = Array.isArray(obj.parts) ? (obj.parts as Record<string, unknown>[]) : [];
+  const title = clampTitle(String(obj.title ?? ""));
 
   const parts: DetectedPart[] = rawParts
     .map((p) => ({
@@ -34,6 +64,7 @@ export function parseAnalysis(raw: string): AnalysisResult {
     .filter((p) => p.name.length > 0);
 
   return {
+    title: title || null,
     mood: {
       primary: String(mood.primary ?? "unknown"),
       score: Number(mood.score ?? 5),
@@ -87,6 +118,7 @@ export const analyzeStage: Stage = {
     ctx.analysis = analysis;
 
     await updateEntry(ctx.entryId, {
+      ...(analysis.title ? { title: analysis.title } : {}),
       mood_primary: analysis.mood.primary,
       mood_score: analysis.mood.score,
       themes: analysis.themes,

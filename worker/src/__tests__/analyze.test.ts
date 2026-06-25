@@ -1,13 +1,14 @@
 import { describe, it, expect } from "vitest";
-import { parseAnalysis } from "../stages/analyze.ts";
+import { parseAnalysis, clampTitle } from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole } from "../stages/types.ts";
 
 describe("parseAnalysis", () => {
   it("parses a full payload", () => {
     const r = parseAnalysis(
-      '{"mood":{"primary":"anxious","score":4},"themes":["work","family"],"summary":"S","parts":[{"name":"The Manager","roleCategory":"MANAGER","quote":"q","sentiment":-0.2}]}',
+      '{"title":"A Tense Call","mood":{"primary":"anxious","score":4},"themes":["work","family"],"summary":"S","parts":[{"name":"The Manager","roleCategory":"MANAGER","quote":"q","sentiment":-0.2}]}',
     );
+    expect(r.title).toBe("A Tense Call");
     expect(r.mood).toEqual({ primary: "anxious", score: 4 });
     expect(r.themes).toEqual(["work", "family"]);
     expect(r.summary).toBe("S");
@@ -27,11 +28,46 @@ describe("parseAnalysis", () => {
 
   it("defaults missing fields", () => {
     const r = parseAnalysis("{}");
+    expect(r.title).toBeNull();
     expect(r.mood.primary).toBe("unknown");
     expect(r.mood.score).toBe(5);
     expect(r.summary).toBe("");
     expect(r.themes).toEqual([]);
     expect(r.parts).toEqual([]);
+  });
+
+  it("normalizes blank titles to null for UI fallback", () => {
+    expect(parseAnalysis('{"title":"   "}').title).toBeNull();
+    expect(parseAnalysis('{"title":"..."}').title).toBeNull();
+    expect(parseAnalysis('{"title":"\\u2026"}').title).toBeNull();
+    expect(parseAnalysis('{"title":"\\u2014"}').title).toBeNull();
+  });
+});
+
+describe("clampTitle", () => {
+  it("strips wrapping quotes, trailing punctuation, and extra whitespace", () => {
+    expect(clampTitle('  "A   Tense Call."  ')).toBe("A Tense Call");
+    expect(clampTitle("Hello world!")).toBe("Hello world");
+    expect(clampTitle("Quiet Morning -")).toBe("Quiet Morning");
+  });
+  it("keeps apostrophes that are part of the title", () => {
+    expect(clampTitle("Cats'")).toBe("Cats'");
+    expect(clampTitle("'Twas a Long Night")).toBe("'Twas a Long Night");
+    expect(clampTitle("'Twas Something'")).toBe("'Twas Something'");
+  });
+  it("hard-caps long titles at a word boundary", () => {
+    const long = "This is a very long generated title that goes on well past one row of the card";
+    const out = clampTitle(long);
+    expect(out.length).toBeLessThanOrEqual(45);
+    expect(out.endsWith(" ")).toBe(false);
+    expect(long.startsWith(out)).toBe(true);
+  });
+  it("does not cut a long single token mid-word", () => {
+    expect(clampTitle("A".repeat(80))).toBe("");
+    expect(parseAnalysis(`{"title":"${"A".repeat(80)}"}`).title).toBeNull();
+  });
+  it("leaves a short title untouched", () => {
+    expect(clampTitle("Quiet Morning")).toBe("Quiet Morning");
   });
 });
 
