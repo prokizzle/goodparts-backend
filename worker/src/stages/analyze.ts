@@ -24,7 +24,6 @@ PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of 
 const TITLE_MAX = 45;
 const WRAPPING_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
   ['"', '"'],
-  ["'", "'"],
   ["“", "”"],
   ["‘", "’"],
 ];

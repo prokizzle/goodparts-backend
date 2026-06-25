@@ -52,6 +52,7 @@ describe("clampTitle", () => {
   it("keeps apostrophes that are part of the title", () => {
     expect(clampTitle("Cats'")).toBe("Cats'");
     expect(clampTitle("'Twas a Long Night")).toBe("'Twas a Long Night");
+    expect(clampTitle("'Twas Something'")).toBe("'Twas Something'");
   });
   it("hard-caps long titles at a word boundary", () => {
     const long = "This is a very long generated title that goes on well past one row of the card";
