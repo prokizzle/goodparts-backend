@@ -5,10 +5,11 @@ import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 
 const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
-entry, identify the IFS "parts" present, the overall mood, recurring themes, and a short
-warm, non-clinical summary. Each part has a roleCategory of PROTECTOR, EXILE, FIREFIGHTER,
-or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
+entry, write a short title, then identify the IFS "parts" present, the overall mood,
+recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
+PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
 {
+  "title": "string (a 3-6 word, Title Case headline capturing this entry; no quotes or trailing punctuation; 45 characters or fewer)",
   "mood": { "primary": "string", "score": 1-10 },
   "themes": ["string", ...],
   "summary": "string",
@@ -17,6 +18,21 @@ or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
       "description": "string", "quote": "string", "sentiment": -1.0 to 1.0 }
   ]
 }`;
+
+/** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
+ * at a word boundary, and drop trailing punctuation so it always fits one card row. */
+const TITLE_MAX = 60;
+export function clampTitle(raw: string): string {
+  let t = raw
+    .trim()
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (t.length > TITLE_MAX) {
+    t = t.slice(0, TITLE_MAX).replace(/\s+\S*$/, "").trim();
+  }
+  return t.replace(/[.,;:!?]+$/, "").trim();
+}
 
 export function parseAnalysis(raw: string): AnalysisResult {
   const obj = extractJsonObject(raw) as Record<string, unknown>;
@@ -34,6 +50,7 @@ export function parseAnalysis(raw: string): AnalysisResult {
     .filter((p) => p.name.length > 0);
 
   return {
+    title: clampTitle(String(obj.title ?? "")),
     mood: {
       primary: String(mood.primary ?? "unknown"),
       score: Number(mood.score ?? 5),
@@ -87,6 +104,7 @@ export const analyzeStage: Stage = {
     ctx.analysis = analysis;
 
     await updateEntry(ctx.entryId, {
+      title: analysis.title,
       mood_primary: analysis.mood.primary,
       mood_score: analysis.mood.score,
       themes: analysis.themes,

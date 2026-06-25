@@ -22,6 +22,7 @@ export interface DetectedPart {
 }
 
 export interface AnalysisResult {
+  title: string;
   mood: { primary: string; score: number };
   themes: string[];
   summary: string;
