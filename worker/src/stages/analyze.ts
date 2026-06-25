@@ -41,7 +41,9 @@ export function clampTitle(raw: string): string {
     }
   }
   if (t.length > TITLE_MAX) {
-    t = t.slice(0, TITLE_MAX).replace(/\s+\S*$/, "").trim();
+    const clipped = t.slice(0, TITLE_MAX).trim();
+    const lastSpace = clipped.lastIndexOf(" ");
+    t = lastSpace > 0 ? clipped.slice(0, lastSpace).trim() : "";
   }
   return t.replace(/[.,;:!?\u2026\u2013\u2014]+$/u, "").trim();
 }

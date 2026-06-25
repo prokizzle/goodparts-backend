@@ -60,6 +60,10 @@ describe("clampTitle", () => {
     expect(out.endsWith(" ")).toBe(false);
     expect(long.startsWith(out)).toBe(true);
   });
+  it("does not cut a long single token mid-word", () => {
+    expect(clampTitle("A".repeat(80))).toBe("");
+    expect(parseAnalysis(`{"title":"${"A".repeat(80)}"}`).title).toBeNull();
+  });
   it("leaves a short title untouched", () => {
     expect(clampTitle("Quiet Morning")).toBe("Quiet Morning");
   });
