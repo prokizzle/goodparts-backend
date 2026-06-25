@@ -45,7 +45,7 @@ describe("clampTitle", () => {
   it("hard-caps long titles at a word boundary", () => {
     const long = "This is a very long generated title that goes on well past one row of the card";
     const out = clampTitle(long);
-    expect(out.length).toBeLessThanOrEqual(60);
+    expect(out.length).toBeLessThanOrEqual(45);
     expect(out.endsWith(" ")).toBe(false);
     expect(long.startsWith(out)).toBe(true);
   });

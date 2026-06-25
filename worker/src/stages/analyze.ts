@@ -21,7 +21,7 @@ PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of 
 
 /** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
  * at a word boundary, and drop trailing punctuation so it always fits one card row. */
-const TITLE_MAX = 60;
+const TITLE_MAX = 45;
 export function clampTitle(raw: string): string {
   let t = raw
     .trim()
