@@ -105,7 +105,7 @@ export const analyzeStage: Stage = {
     ctx.analysis = analysis;
 
     await updateEntry(ctx.entryId, {
-      title: analysis.title,
+      ...(analysis.title ? { title: analysis.title } : {}),
       mood_primary: analysis.mood.primary,
       mood_score: analysis.mood.score,
       themes: analysis.themes,
