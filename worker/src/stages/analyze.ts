@@ -22,16 +22,28 @@ PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of 
 /** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
  * at a word boundary, and drop trailing punctuation so it always fits one card row. */
 const TITLE_MAX = 45;
+const WRAPPING_QUOTE_PAIRS: ReadonlyArray<readonly [string, string]> = [
+  ['"', '"'],
+  ["'", "'"],
+  ["“", "”"],
+  ["‘", "’"],
+];
+
 export function clampTitle(raw: string): string {
   let t = raw
     .trim()
-    .replace(/^["'“”]+|["'“”]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();
+  for (const [open, close] of WRAPPING_QUOTE_PAIRS) {
+    if (t.length >= 2 && t.startsWith(open) && t.endsWith(close)) {
+      t = t.slice(open.length, -close.length).trim();
+      break;
+    }
+  }
   if (t.length > TITLE_MAX) {
     t = t.slice(0, TITLE_MAX).replace(/\s+\S*$/, "").trim();
   }
-  return t.replace(/[.,;:!?]+$/, "").trim();
+  return t.replace(/[.,;:!?\u2026\u2013\u2014]+$/u, "").trim();
 }
 
 export function parseAnalysis(raw: string): AnalysisResult {

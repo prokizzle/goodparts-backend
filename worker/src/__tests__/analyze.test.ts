@@ -39,6 +39,8 @@ describe("parseAnalysis", () => {
   it("normalizes blank titles to null for UI fallback", () => {
     expect(parseAnalysis('{"title":"   "}').title).toBeNull();
     expect(parseAnalysis('{"title":"..."}').title).toBeNull();
+    expect(parseAnalysis('{"title":"\\u2026"}').title).toBeNull();
+    expect(parseAnalysis('{"title":"\\u2014"}').title).toBeNull();
   });
 });
 
@@ -46,6 +48,10 @@ describe("clampTitle", () => {
   it("strips wrapping quotes, trailing punctuation, and extra whitespace", () => {
     expect(clampTitle('  "A   Tense Call."  ')).toBe("A Tense Call");
     expect(clampTitle("Hello world!")).toBe("Hello world");
+  });
+  it("keeps apostrophes that are part of the title", () => {
+    expect(clampTitle("Cats'")).toBe("Cats'");
+    expect(clampTitle("'Twas a Long Night")).toBe("'Twas a Long Night");
   });
   it("hard-caps long titles at a word boundary", () => {
     const long = "This is a very long generated title that goes on well past one row of the card";
