@@ -15,6 +15,10 @@ test('medDocToRow maps Firestore fields to snake_case row, preserving id', () =>
   });
 });
 
+test('medDocToRow keeps missing title explicit as null', () => {
+  assert.equal(medDocToRow('med-missing-title', {}).title, null);
+});
+
 test('chunkDocToRow maps order -> order_index and defaults missing meditationId to null', () => {
   const row = chunkDocToRow('ch-1', { meditationId: 'med-1', order: 2, function: 'body', text: 't', audioUrl: 'a.mp3', duration: 30 });
   assert.equal(row.order_index, 2);
@@ -39,6 +43,10 @@ test('courseDocToRow maps order -> sort_order and Firestore Timestamp -> ISO', (
   assert.equal(row.sort_order, 1);
   assert.deepEqual(row.meditation_ids, ['med-1']);
   assert.equal(row.published_at, '2026-01-01T00:00:00.000Z');
+});
+
+test('courseDocToRow keeps missing title explicit as null', () => {
+  assert.equal(courseDocToRow('course-missing-title', {}).title, null);
 });
 
 test('requireEnv fails fast with a clear missing-variable error', () => {

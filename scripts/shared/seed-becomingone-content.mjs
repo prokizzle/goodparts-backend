@@ -1,6 +1,6 @@
 export function medDocToRow(id, d) {
   return {
-    id, title: d.title, theme: d.theme ?? null, has_chunks: !!d.hasChunks,
+    id, title: d.title ?? null, theme: d.theme ?? null, has_chunks: !!d.hasChunks,
     duration: d.duration ?? null, audio_url: d.audioUrl ?? null,
     cover_asset: d.coverAsset ?? null, mantra: d.mantra ?? null, author: d.author ?? null,
     ambient_url: d.ambientUrl ?? null, ambient_label: d.ambientLabel ?? null,
@@ -14,7 +14,7 @@ export function chunkDocToRow(id, d) {
 }
 export function courseDocToRow(id, d) {
   return {
-    id, title: d.title, meditation_ids: d.meditationIds ?? [], description: d.description ?? null,
+    id, title: d.title ?? null, meditation_ids: d.meditationIds ?? [], description: d.description ?? null,
     cover_asset: d.coverAsset ?? null, sort_order: d.order ?? null,
     published_at: d.publishedAt?.toDate ? d.publishedAt.toDate().toISOString() : null,
   };
