@@ -44,7 +44,7 @@ export function clampTitle(raw: string): string {
     const lastSpace = clipped.lastIndexOf(" ");
     t = lastSpace > 0 ? clipped.slice(0, lastSpace).trim() : "";
   }
-  return t.replace(/[.,;:!?\u2026\u2013\u2014]+$/u, "").trim();
+  return t.replace(/[.,;:!?\-\u2026\u2013\u2014]+$/u, "").trim();
 }
 
 export function parseAnalysis(raw: string): AnalysisResult {

@@ -48,6 +48,7 @@ describe("clampTitle", () => {
   it("strips wrapping quotes, trailing punctuation, and extra whitespace", () => {
     expect(clampTitle('  "A   Tense Call."  ')).toBe("A Tense Call");
     expect(clampTitle("Hello world!")).toBe("Hello world");
+    expect(clampTitle("Quiet Morning -")).toBe("Quiet Morning");
   });
   it("keeps apostrophes that are part of the title", () => {
     expect(clampTitle("Cats'")).toBe("Cats'");
