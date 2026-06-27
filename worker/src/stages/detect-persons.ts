@@ -18,9 +18,18 @@ relationship). For each person identify:
 - context: brief description of how they were mentioned
 - triggeredParts: which IFS parts from the provided list seem to activate around this person (may be empty)
 
+When a list of KNOWN PEOPLE is provided, reuse an existing person's EXACT name when
+this entry refers to that same person, instead of a new variant (e.g. reuse "Mom"
+rather than adding "my mother").
 If NO specific people are mentioned, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
 { "persons": [{ "name": "string", "relationship": "string", "context": "string", "triggeredParts": ["string"] }] }`;
+
+/** Build the detect-persons user message, seeding known people (dupe prevention). */
+export function buildDetectUser(text: string, detectedParts: string, knownPeople: string[]): string {
+  const known = knownPeople.length > 0 ? `KNOWN PEOPLE (reuse the exact name when referring to the same person): ${knownPeople.join(", ")}\n\n` : "";
+  return `DETECTED PARTS: ${detectedParts}\n\n${known}JOURNAL ENTRY:\n"""\n${text}\n"""`;
+}
 
 export function parsePersonDetection(raw: string): { persons: DetectedPerson[] } {
   const obj = extractJsonObject(raw) as Record<string, unknown>;
@@ -78,10 +87,17 @@ export const detectPersonsStage: Stage = {
     const partNames = ctx.analysis?.parts.map((p) => p.name).filter((n) => n.length > 0) ?? [];
     const detectedParts = partNames.length > 0 ? partNames.join(", ") : "none detected";
 
+    const known = await sql<{ name: string }[]>`
+      select name from public.persons
+      where user_id = ${ctx.userId}
+      order by frequency desc, last_mentioned desc nulls last
+      limit 40
+    `;
+
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: `DETECTED PARTS: ${detectedParts}\n\nJOURNAL ENTRY:\n"""\n${text}\n"""`,
+      user: buildDetectUser(text, detectedParts, known.map((p) => p.name)),
       temperature: 0.2,
       maxTokens: 1024,
       json: true,

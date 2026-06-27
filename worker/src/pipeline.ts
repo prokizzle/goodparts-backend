@@ -17,6 +17,8 @@ import { mapRelationshipsStage } from "./stages/map-relationships.ts";
 import { forecastStage } from "./stages/forecast.ts";
 import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
 import { embedStage } from "./stages/embed.ts";
+import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
+import { summarizePartsStage } from "./stages/summarize-parts.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 
 // Core (synchronous) stages — run before the entry is marked enriched.
@@ -32,8 +34,10 @@ export const ENTRY_STAGES: Stage[] = [
 // each non-fatal (a failure here does not fail the already-enriched entry).
 export const POST_ENRICHMENT_STAGES: Stage[] = [
   forecastStage,
+  summarizePartsStage,
   synthesizeMemoryStage,
   embedStage,
+  suggestPromptsStage,
 ];
 
 export interface ProcessResult {

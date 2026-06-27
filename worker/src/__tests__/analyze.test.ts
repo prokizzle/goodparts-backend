@@ -1,7 +1,19 @@
 import { describe, it, expect } from "vitest";
-import { parseAnalysis, clampTitle } from "../stages/analyze.ts";
+import { parseAnalysis, clampTitle, buildAnalyzeUser } from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole } from "../stages/types.ts";
+
+describe("buildAnalyzeUser", () => {
+  it("returns the raw text when there are no existing parts", () => {
+    expect(buildAnalyzeUser("today was hard", [])).toBe("today was hard");
+  });
+  it("seeds existing parts so names get reused", () => {
+    const u = buildAnalyzeUser("today was hard", [{ name: "The Critic", role_category: "MANAGER" }]);
+    expect(u).toContain("EXISTING PARTS");
+    expect(u).toContain("- The Critic (MANAGER)");
+    expect(u).toContain("JOURNAL ENTRY:\ntoday was hard");
+  });
+});
 
 describe("parseAnalysis", () => {
   it("parses a full payload", () => {

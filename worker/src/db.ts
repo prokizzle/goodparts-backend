@@ -1,5 +1,6 @@
 import postgres from "postgres";
 import { config } from "./config.ts";
+import type { SubscriptionUpdate } from "./revenuecat.ts";
 
 // `prepare: false` is required behind the Supabase transaction-mode pooler
 // (Supavisor). Use the pooler connection string in production.
@@ -108,4 +109,29 @@ export async function failJob(entryId: string, error: string): Promise<void> {
 /** Counts a successful entry toward the user's lifetime trial usage. */
 export async function incrementTrial(userId: string): Promise<void> {
   await sql`update public.profiles set trial_entries_used = trial_entries_used + 1, updated_at = now() where user_id = ${userId}`;
+}
+
+/**
+ * Apply a RevenueCat-derived subscription status (the trial/subscription gate in
+ * submit_entry reads this). Upserts so a user who paid before creating any entry
+ * still gets a row; the ON CONFLICT WHERE guards event ordering so an
+ * out-of-order webhook can't overwrite newer state. Returns rows written (0 when
+ * a newer event already applied). FK violation (user_id not in auth.users) is
+ * surfaced to the caller, which acks it so RevenueCat stops retrying.
+ */
+export async function upsertSubscription(u: SubscriptionUpdate): Promise<number> {
+  const expiresAt = u.expiresAtMs != null ? new Date(u.expiresAtMs).toISOString() : null;
+  const eventTime = new Date(u.eventTimeMs).toISOString();
+  const rows = await sql<{ user_id: string }[]>`
+    insert into public.profiles (user_id, subscription_status, subscription_expires_at, subscription_updated_at)
+    values (${u.appUserId}, ${u.status}, ${expiresAt}, ${eventTime})
+    on conflict (user_id) do update
+      set subscription_status     = excluded.subscription_status,
+          subscription_expires_at = excluded.subscription_expires_at,
+          subscription_updated_at = excluded.subscription_updated_at
+      where public.profiles.subscription_updated_at is null
+         or public.profiles.subscription_updated_at < excluded.subscription_updated_at
+    returning user_id
+  `;
+  return rows.length;
 }

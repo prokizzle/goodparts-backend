@@ -1,5 +1,17 @@
 import { describe, it, expect } from "vitest";
-import { parsePersonDetection } from "../stages/detect-persons.ts";
+import { parsePersonDetection, buildDetectUser } from "../stages/detect-persons.ts";
+
+describe("buildDetectUser", () => {
+  it("omits the known-people block when there are none", () => {
+    const u = buildDetectUser("text", "The Critic", []);
+    expect(u).not.toContain("KNOWN PEOPLE");
+    expect(u).toContain("DETECTED PARTS: The Critic");
+  });
+  it("includes known people so names get reused", () => {
+    const u = buildDetectUser("text", "none detected", ["Mom", "Sarah"]);
+    expect(u).toContain("KNOWN PEOPLE (reuse the exact name when referring to the same person): Mom, Sarah");
+  });
+});
 
 describe("parsePersonDetection", () => {
   it("parses a full payload", () => {

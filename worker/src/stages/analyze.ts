@@ -17,7 +17,18 @@ PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of 
     { "name": "string", "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
       "description": "string", "quote": "string", "sentiment": -1.0 to 1.0 }
   ]
-}`;
+}
+When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT
+name when this entry refers to that same part, instead of inventing a near-duplicate
+(e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).`;
+
+/** Build the analyze user message, optionally seeding the model with the user's
+ * existing parts so it reuses names instead of creating near-duplicates. */
+export function buildAnalyzeUser(text: string, existing: { name: string; role_category: string }[]): string {
+  if (existing.length === 0) return text;
+  const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
+  return `EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}\n\nJOURNAL ENTRY:\n${text}`;
+}
 
 /** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
  * at a word boundary, and drop trailing punctuation so it always fits one card row. */
@@ -105,10 +116,17 @@ export const analyzeStage: Stage = {
   name: "analyzing",
   async run(ctx) {
     const text = ctx.cleanedTranscript ?? ctx.transcript;
+    // Seed the model with existing parts so it reuses names (dupe prevention).
+    const existing = await sql<{ name: string; role_category: string }[]>`
+      select name, role_category from public.parts
+      where user_id = ${ctx.userId}
+      order by frequency desc, last_seen desc nulls last
+      limit 40
+    `;
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: text,
+      user: buildAnalyzeUser(text, existing),
       temperature: 0.4,
       maxTokens: 2048,
       json: true,

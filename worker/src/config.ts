@@ -43,6 +43,17 @@ export const config = {
   maxAttempts: optionalInt("MAX_ATTEMPTS", 3),
   /** Health server port (Cloud Run sets PORT). */
   port: optionalInt("PORT", 8080),
+  /**
+   * Shared secret RevenueCat sends verbatim in the Authorization header of each
+   * webhook POST (set in the RevenueCat dashboard). Empty => the webhook rejects
+   * everything (fail closed), so a misconfigured deploy can't be bypassed.
+   */
+  revenueCatWebhookSecret: process.env.REVENUECAT_WEBHOOK_SECRET ?? "",
+  /**
+   * Separate shared secret for the admin backfill endpoint — distinct from the
+   * webhook secret (least privilege). Empty => the endpoint rejects everything.
+   */
+  adminSecret: process.env.ADMIN_SECRET ?? "",
 } as const;
 
 export type StageModel = keyof typeof config.models;

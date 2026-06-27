@@ -6,34 +6,84 @@ import type { Stage } from "./types.ts";
 const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
 context over time. Be compassionate and insightful. Keep the summary under 200 words.
+Also surface 2-4 gentle, specific insights about their patterns for them to read in the app.
 Return ONLY valid JSON of this shape:
 {
   "summary": "Compassionate narrative of their journey so far",
-  "keyInsights": ["insight1", ...],
+  "insights": [
+    { "type": "pattern|theme|growth|tender", "title": "short headline, 6 words or fewer",
+      "body": "1-2 warm, non-clinical sentences", "priority": 1-5 }
+  ],
   "activeParts": ["currently active part names"],
   "recurringThemes": ["theme1", ...],
   "triggerPatterns": ["pattern1", ...],
   "growthAreas": ["area1", ...]
 }`;
 
+export interface GeneratedInsight {
+  type: string;
+  title: string;
+  body: string;
+  priority: number;
+}
+
 export interface MemorySynthesis {
   summary: string;
-  keyInsights: string[];
+  insights: GeneratedInsight[];
   activeParts: string[];
   recurringThemes: string[];
   triggerPatterns: string[];
   growthAreas: string[];
 }
 
+// Icon + accent (app palette) per insight type, with a neutral fallback.
+const INSIGHT_STYLE: Record<string, { icon: string; accent: string }> = {
+  pattern: { icon: "🔄", accent: "#c4956a" },
+  theme: { icon: "🍃", accent: "#5c6b5a" },
+  growth: { icon: "🌱", accent: "#5c8a54" },
+  tender: { icon: "💛", accent: "#a67a4f" },
+};
+const DEFAULT_INSIGHT_STYLE = { icon: "✨", accent: "#c4956a" };
+const KNOWN_INSIGHT_TYPES = new Set(Object.keys(INSIGHT_STYLE));
+
 function toStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map((v) => String(v)).filter((s) => s.length > 0) : [];
 }
 
+// Coerce LLM-supplied priority to a safe integer in [1,5] (the column is integer;
+// NaN/Infinity/out-of-range would otherwise throw on insert). Defaults to 3.
+export function clampPriority(value: unknown): number {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 3;
+  return Math.min(5, Math.max(1, Math.round(n)));
+}
+
 export function parseMemory(raw: string): MemorySynthesis {
-  const obj = extractJsonObject(raw) as Record<string, unknown>;
+  let obj: Record<string, unknown> = {};
+  try {
+    const parsed = extractJsonObject(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      obj = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* malformed LLM output → empty synthesis (the stage then skips) */
+  }
+  const rawInsights = Array.isArray(obj.insights) ? (obj.insights as unknown[]) : [];
+  const insights: GeneratedInsight[] = rawInsights
+    .filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null)
+    .map((i) => {
+      const t = String(i.type ?? "pattern").toLowerCase();
+      return {
+        type: KNOWN_INSIGHT_TYPES.has(t) ? t : "pattern",
+        title: String(i.title ?? "").trim(),
+        body: String(i.body ?? "").trim(),
+        priority: clampPriority(i.priority),
+      };
+    })
+    .filter((i) => i.title.length > 0 && i.body.length > 0);
   return {
     summary: String(obj.summary ?? ""),
-    keyInsights: toStringArray(obj.keyInsights),
+    insights,
     activeParts: toStringArray(obj.activeParts),
     recurringThemes: toStringArray(obj.recurringThemes),
     triggerPatterns: toStringArray(obj.triggerPatterns),
@@ -147,28 +197,51 @@ export const synthesizeMemoryStage: Stage = {
     });
 
     const memory = parseMemory(raw);
+    // Nothing usable came back (malformed / empty LLM output) — keep the prior
+    // memory + insights rather than overwriting them with blanks.
+    if (!memory.summary && memory.insights.length === 0) return;
 
-    await sql`
-      insert into public.memory
-        (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
-      values (
-        ${ctx.userId},
-        ${memory.summary},
-        ${memory.keyInsights},
-        ${memory.activeParts},
-        ${memory.recurringThemes},
-        ${memory.triggerPatterns},
-        ${memory.growthAreas},
-        now()
-      )
-      on conflict (user_id) do update
-        set summary          = excluded.summary,
-            key_insights     = excluded.key_insights,
-            active_parts     = excluded.active_parts,
-            recurring_themes = excluded.recurring_themes,
-            trigger_patterns = excluded.trigger_patterns,
-            growth_areas     = excluded.growth_areas,
-            updated_at       = now()
-    `;
+    // Write the memory record + replace surfaced insights in ONE transaction so
+    // the two stay consistent. Insights are only replaced when this synthesis
+    // produced some (an LLM that omits them doesn't wipe the existing set).
+    await sql.begin(async (tx) => {
+      await tx`
+        insert into public.memory
+          (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
+        values (
+          ${ctx.userId},
+          ${memory.summary || current?.summary || ""},
+          ${memory.insights.length > 0 ? memory.insights.map((i) => i.title) : (current?.key_insights ?? [])},
+          ${memory.activeParts},
+          ${memory.recurringThemes},
+          ${memory.triggerPatterns},
+          ${memory.growthAreas},
+          now()
+        )
+        on conflict (user_id) do update
+          set summary          = excluded.summary,
+              key_insights     = excluded.key_insights,
+              active_parts     = excluded.active_parts,
+              recurring_themes = excluded.recurring_themes,
+              trigger_patterns = excluded.trigger_patterns,
+              growth_areas     = excluded.growth_areas,
+              updated_at       = now()
+      `;
+
+      if (memory.insights.length > 0) {
+        await tx`delete from public.insights where user_id = ${ctx.userId}`;
+        for (const ins of memory.insights) {
+          const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
+          await tx`
+            insert into public.insights
+              (user_id, type, title, body, icon, accent_color, priority, is_read)
+            values (
+              ${ctx.userId}, ${ins.type}, ${ins.title}, ${ins.body},
+              ${style.icon}, ${style.accent}, ${ins.priority}, false
+            )
+          `;
+        }
+      }
+    });
   },
 };
