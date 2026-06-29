@@ -23,8 +23,14 @@ export const config = {
   openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
 
   models: {
-    cleanup: process.env.MODEL_CLEANUP ?? "google/gemini-2.5-flash-lite",
-    analyze: process.env.MODEL_ANALYZE ?? "anthropic/claude-sonnet-4.6",
+    // DeepSeek V4 via OpenRouter — Flash for the cheap cleanup pass, Pro for the
+    // quality-critical analysis. Routed through OpenRouter (not DeepSeek-direct)
+    // so the chat() call's `provider: { data_collection: "deny" }` still keeps
+    // journal text off retaining/training providers. Override per stage with the
+    // MODEL_* env vars if a swap-back is needed.
+    cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
+    analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
+    // Embeddings stay on OpenAI — DeepSeek has no embedding model.
     embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
   },
 
