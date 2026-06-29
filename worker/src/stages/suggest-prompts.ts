@@ -7,12 +7,19 @@ import type { Stage } from "./types.ts";
 // and emit a few gentle "say more" prompts (Phase 1 of the prompt loop, GOO-291).
 // The answers flow back through analyze/summarize, strengthening those records.
 
-const SYSTEM = `You help a parts-based (IFS) journaling app fill gaps in the user's data by
-suggesting a few gentle journaling prompts. You are given the user's PARTS and PEOPLE, each
-with a ref id. Choose up to 4 that would most benefit from clarification — favor records
-that are thin (no/short description or summary) or rarely revisited. For each, write ONE
-warm, non-clinical, first-person prompt that invites the user to say more (use the part's
-or person's name naturally) so the system can enrich that record.
+const SYSTEM = `You help a parts-based (IFS) journaling app by suggesting a few gentle
+journaling prompts that draw out new detail. You are given the user's PARTS and PEOPLE,
+each with a ref id. Choose up to 4 that would most benefit from clarification — favor
+records that are thin (no/short description or summary) or rarely revisited.
+
+For each, write ONE short, open question — a single sentence, at most 12 words — that:
+- evokes that part's theme, feeling, or situation WITHOUT naming it or labeling its role
+  (for a person you may use their name, but never the part's name or its IFS label);
+- is genuinely open: it must NOT presuppose what the part is, why it acts, or how the user
+  feels. Do not lead the user or ask them to confirm the system's existing read;
+- invites the user to speak freely, so their answer reveals new detail.
+
+One sentence only — never add a reason, explanation, or follow-up clause. No preamble, no clinical terms. Direct address or first person. Keep it brief.
 Return ONLY JSON: { "prompts": [{ "ref": "p1" | "m0", "text": "string" }] }`;
 
 interface PartRow {
