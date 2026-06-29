@@ -1,4 +1,5 @@
 import { config } from "./config.ts";
+import { llmContext, buildLlmCallRow, recordLlmCall, type LlmUsage } from "./observability.ts";
 
 /** Retry transient OpenRouter failures (429 / 5xx / network) with backoff. */
 async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
@@ -30,6 +31,7 @@ interface ChatOptions {
 /** One chat completion against OpenRouter; returns the message content string. */
 export async function chat(opts: ChatOptions): Promise<string> {
   return withRetry(async () => {
+    const startedAt = Date.now();
     const res = await fetch(`${config.openRouterBaseUrl}/chat/completions`, {
       method: "POST",
       headers: {
@@ -47,6 +49,8 @@ export async function chat(opts: ChatOptions): Promise<string> {
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
         // Privacy: keep the user's journal text off zero-retention-violating providers.
         provider: { data_collection: "deny" },
+        // Ask OpenRouter to return token counts + actual USD cost in the response.
+        usage: { include: true },
       }),
     });
     if (res.status === 429 || res.status >= 500) {
@@ -55,11 +59,27 @@ export async function chat(opts: ChatOptions): Promise<string> {
     if (!res.ok) {
       throw new Error(`OpenRouter chat ${res.status}: ${await res.text().catch(() => "")}`);
     }
-    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    const data = (await res.json()) as {
+      choices?: { message?: { content?: string } }[];
+      usage?: LlmUsage;
+      // OpenRouter exposes the serving provider under openrouter_metadata, not a
+      // top-level field; read both defensively and fall back to null.
+      provider?: string;
+      openrouter_metadata?: { provider_name?: string; provider?: string };
+    };
     const text = data.choices?.[0]?.message?.content;
     if (typeof text !== "string" || text.length === 0) {
       throw new Error("OpenRouter returned empty content");
     }
+    const provider =
+      data.provider ?? data.openrouter_metadata?.provider_name ?? data.openrouter_metadata?.provider;
+    // Best-effort telemetry, fire-and-forget: build the row synchronously (so it
+    // captures the ambient AsyncLocalStorage stage) but don't await the insert —
+    // it must never sit on chat()'s critical path or throw. recordLlmCall swallows
+    // its own errors.
+    void recordLlmCall(
+      buildLlmCallRow(opts.model, Date.now() - startedAt, data.usage, provider, llmContext.getStore()),
+    );
     return text;
   });
 }

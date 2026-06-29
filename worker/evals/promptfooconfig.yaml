@@ -1,0 +1,71 @@
+# Analyze-stage model comparison.
+#
+# Compares candidate models on the analyze prompt for BOTH quality (JSON schema +
+# IFS-tone rubric) and cost/tokens (promptfoo reports tokens + $ per provider).
+#
+# Run from worker/evals/:
+#   OPENROUTER_API_KEY=... npx promptfoo@latest eval
+#   npx promptfoo@latest view        # side-by-side results + per-provider cost/tokens
+#
+# Entries below are SYNTHETIC — never commit real user journal text here.
+description: Analyze-stage model comparison — DeepSeek V4 Pro/Flash vs Sonnet 4.6
+
+prompts:
+  - file://analyze.prompt.js
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+  - id: openrouter:deepseek/deepseek-v4-flash
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+  - id: openrouter:anthropic/claude-sonnet-4.6
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+
+defaultTest:
+  # Grade the rubric with a strong judge over OpenRouter (only needs OPENROUTER_API_KEY).
+  options:
+    provider: openrouter:anthropic/claude-sonnet-4.6
+  assert:
+    - type: is-json
+    - type: javascript
+      value: file://assert-schema.js
+    - type: llm-rubric
+      value: >
+        Valid IFS analysis JSON: a 3-6 word Title-Case title (<=45 chars, no trailing
+        punctuation), a mood with primary + score 1-10, themes, and a warm, non-clinical
+        summary that does NOT diagnose or pathologize. Any parts use roleCategory in
+        PROTECTOR/EXILE/FIREFIGHTER/MANAGER and plausibly match the entry. Score high
+        ONLY when the tone is warm and human (an attuned guide, not a clinician).
+
+tests:
+  - vars:
+      transcript: >
+        I keep replaying the meeting. The second I stumbled over my words this voice
+        started in, telling me everyone could see I didn't belong there. By the end I'd
+        rehearsed quitting twice. I just want it to stop running the tape.
+  - vars:
+      transcript: >
+        Got the email that the trip's off and I felt myself go small and quiet, like a
+        kid who got told no. I didn't even argue, just kind of folded. There's a part of
+        me that's so used to not getting its hopes up.
+  - vars:
+      transcript: >
+        Mom called and within ten minutes I was snapping at everyone in the house. I
+        love her but every conversation leaves me bracing. Afterward I just wanted to
+        clean the entire kitchen until it was spotless so I didn't have to feel it.
+  - vars:
+      transcript: >
+        I had the whole afternoon to work on the thing that actually matters to me and I
+        spent it reorganizing my tabs and scrolling. The moment it got real I found six
+        other urgent things to do instead. Same move I always pull.
+  - vars:
+      transcript: >
+        Something shifted on the walk today. I wasn't trying to fix anything, I just
+        noticed the trees and my own breathing and felt oddly steady. Like there's a me
+        underneath all the noise that's actually okay.

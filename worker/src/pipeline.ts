@@ -20,6 +20,7 @@ import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
 import { summarizePartsStage } from "./stages/summarize-parts.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
+import { llmContext } from "./observability.ts";
 
 // Core (synchronous) stages — run before the entry is marked enriched.
 export const ENTRY_STAGES: Stage[] = [
@@ -72,7 +73,10 @@ export async function processEntry(
     for (const stage of stages) {
       await setJobStage(entryId, stage.name);
       await updateEntry(entryId, { status: stage.name });
-      await stage.run(ctx);
+      await llmContext.run(
+        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
+        () => stage.run(ctx),
+      );
     }
 
     await updateEntry(entryId, { status: "enriched" });
@@ -110,7 +114,10 @@ export async function processPostEnrichment(
 
   for (const stage of stages) {
     try {
-      await stage.run(ctx);
+      await llmContext.run(
+        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
+        () => stage.run(ctx),
+      );
     } catch (err) {
       console.warn(`post-enrichment stage ${stage.name} failed (non-fatal)`, entryId, err);
     }
