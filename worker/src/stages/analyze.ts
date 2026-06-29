@@ -22,12 +22,66 @@ When a list of the user's EXISTING parts is provided, reuse an existing part's E
 name when this entry refers to that same part, instead of inventing a near-duplicate
 (e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).`;
 
-/** Build the analyze user message, optionally seeding the model with the user's
- * existing parts so it reuses names instead of creating near-duplicates. */
-export function buildAnalyzeUser(text: string, existing: { name: string; role_category: string }[]): string {
-  if (existing.length === 0) return text;
-  const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
-  return `EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}\n\nJOURNAL ENTRY:\n${text}`;
+/** Soft analysis context for an entry recorded in answer to a gap-fill prompt:
+ * the prompt text plus, when known, the part/person it was about. Steers the
+ * model toward enriching that record without forcing an association. */
+export function formatPromptContext(
+  promptText: string,
+  targetKind: string | null,
+  targetName: string | null,
+): string {
+  // JSON.stringify quotes + escapes the user-controlled prompt text and target
+  // name, so an embedded quote or newline can't break the framing or smuggle in
+  // instructions (prompt-injection hardening). targetKind is our own enum.
+  const base = `The user recorded this in response to the prompt: ${JSON.stringify(promptText)}`;
+  return targetKind && targetName
+    ? `${base}\nIt is likely about their ${targetKind} ${JSON.stringify(targetName)} — weight that when analyzing, but stay faithful to what they actually said.`
+    : base;
+}
+
+/** Build the analyze user message. Optionally seeds the model with the user's
+ * existing parts (so it reuses names instead of creating near-duplicates) and a
+ * prompt context (when this entry answers a gap-fill prompt). */
+export function buildAnalyzeUser(
+  text: string,
+  existing: { name: string; role_category: string }[],
+  promptContext?: string | null,
+): string {
+  const sections: string[] = [];
+  if (promptContext) sections.push(`PROMPT CONTEXT:\n${promptContext}`);
+  if (existing.length > 0) {
+    const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
+    sections.push(`EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}`);
+  }
+  if (sections.length === 0) return text;
+  return `${sections.join("\n\n")}\n\nJOURNAL ENTRY:\n${text}`;
+}
+
+/** Load the prompt an entry was recorded against (if any), resolving the target
+ * part/person name, and format it as analysis context. Null when prompt-less.
+ * Every lookup is scoped to `userId`: the worker runs with elevated (service-
+ * role) DB access that bypasses RLS, and `entries.prompt_id` / `prompts.target_id`
+ * are soft references, so without explicit scoping a mismatched id could leak
+ * another tenant's name or prompt text. */
+async function loadPromptContext(entryId: string, userId: string): Promise<string | null> {
+  const rows = await sql<{ text: string; target_kind: string | null; target_id: string | null }[]>`
+    select p.text, p.target_kind, p.target_id
+    from public.entries e
+    join public.prompts p on p.id = e.prompt_id and p.user_id = e.user_id
+    where e.id = ${entryId} and e.user_id = ${userId}
+  `;
+  const pr = rows[0];
+  if (!pr) return null;
+
+  let targetName: string | null = null;
+  if (pr.target_id && pr.target_kind === "part") {
+    const r = await sql<{ name: string }[]>`select name from public.parts where id = ${pr.target_id} and user_id = ${userId}`;
+    targetName = r[0]?.name ?? null;
+  } else if (pr.target_id && pr.target_kind === "person") {
+    const r = await sql<{ name: string }[]>`select name from public.persons where id = ${pr.target_id} and user_id = ${userId}`;
+    targetName = r[0]?.name ?? null;
+  }
+  return formatPromptContext(pr.text, pr.target_kind, targetName);
 }
 
 /** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
@@ -123,10 +177,18 @@ export const analyzeStage: Stage = {
       order by frequency desc, last_seen desc nulls last
       limit 40
     `;
+    // If this entry answers a gap-fill prompt, steer analysis toward that record.
+    // Optional + best-effort: a failure loading it must never fail the analysis.
+    let promptContext: string | null = null;
+    try {
+      promptContext = await loadPromptContext(ctx.entryId, ctx.userId);
+    } catch (e) {
+      console.warn("loadPromptContext failed; analyzing without prompt context", e);
+    }
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildAnalyzeUser(text, existing),
+      user: buildAnalyzeUser(text, existing, promptContext),
       temperature: 0.4,
       maxTokens: 2048,
       json: true,
