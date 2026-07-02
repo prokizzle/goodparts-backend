@@ -26,15 +26,33 @@ export interface PipelineMessage {
   userId: string;
 }
 
+/**
+ * pgmq's jsonb `message` may arrive parsed (object) or raw (string) depending on
+ * the driver / pooler path — normalize both. Parse defensively: a JSON.parse
+ * throw on a malformed string payload would abort the entire drain before any
+ * message is archived, turning one poison message into an endless-redelivery loop
+ * that blocks the queue. A bad payload becomes {} instead (its fields default,
+ * and the empty user_id/entry_id makes the handler a no-op).
+ */
+function parsePgmqMessage(message: unknown): Record<string, unknown> {
+  if (typeof message === "string") {
+    try {
+      const parsed = JSON.parse(message);
+      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    } catch {
+      return {};
+    }
+  }
+  return (message ?? {}) as Record<string, unknown>;
+}
+
 export async function readJobs(queue: string): Promise<PipelineMessage[]> {
   const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
     select msg_id, read_ct, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
   return rows.map((r) => {
-    // pgmq's jsonb `message` may arrive parsed (object) or raw (string) depending
-    // on the driver / pooler path; normalize both.
-    const payload = (typeof r.message === "string" ? JSON.parse(r.message) : (r.message ?? {})) as {
+    const payload = parsePgmqMessage(r.message) as {
       entry_id?: string;
       user_id?: string;
     };
@@ -43,6 +61,38 @@ export async function readJobs(queue: string): Promise<PipelineMessage[]> {
       readCt: Number(r.read_ct),
       entryId: payload.entry_id ?? "",
       userId: payload.user_id ?? "",
+    };
+  });
+}
+
+/** A seed_prompts message: user-level (no entry_id), carries the transient
+ * onboarding hints. Parsed separately from readJobs because its payload is
+ * keyed on user_id + first_part/focus, not entry_id. */
+export interface SeedMessage {
+  msgId: number;
+  readCt: number;
+  userId: string;
+  firstPart: string | null;
+  focus: string | null;
+}
+
+export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
+  const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
+    select msg_id, read_ct, message
+    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+  `;
+  return rows.map((r) => {
+    const payload = parsePgmqMessage(r.message) as {
+      user_id?: string;
+      first_part?: string | null;
+      focus?: string | null;
+    };
+    return {
+      msgId: Number(r.msg_id),
+      readCt: Number(r.read_ct),
+      userId: payload.user_id ?? "",
+      firstPart: payload.first_part ?? null,
+      focus: payload.focus ?? null,
     };
   });
 }

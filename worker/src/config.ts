@@ -37,6 +37,7 @@ export const config = {
   queues: {
     entryPipeline: "entry_pipeline",
     postEnrichment: "post_enrichment",
+    seedPrompts: "seed_prompts",
   },
 
   /** Visibility timeout (s) while a job is being processed. */
