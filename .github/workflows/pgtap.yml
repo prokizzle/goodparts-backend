@@ -1,0 +1,52 @@
+name: pgTAP
+
+# Runs the pgTAP SQL tests (supabase/tests/*.sql) against a local Postgres with
+# the migrations applied. These cover the security-definer RPCs (rename/delete/
+# merge_parts, resolve_prompt, submit_entry) — auth gating, owner isolation, and
+# transactional semantics that squawk/migration-lint can't see. Kept separate
+# from migration-lint so a lint-only change doesn't spin up Docker.
+
+on:
+  pull_request:
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "supabase/tests/**/*.sql"
+      - ".github/workflows/pgtap.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "supabase/migrations/**/*.sql"
+      - "supabase/tests/**/*.sql"
+      - ".github/workflows/pgtap.yml"
+
+concurrency:
+  group: pgtap-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  pgtap:
+    name: pgTAP
+    # ubuntu-latest guarantees Docker, which `supabase db start` needs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        # Pinned for reproducible CI (bump intentionally), like migration-lint
+        # pins squawk-cli. Matches the version the suite was validated against.
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.109.0
+
+      - name: Start local Postgres (applies migrations)
+        run: supabase db start
+
+      - name: Run pgTAP tests
+        run: supabase test db

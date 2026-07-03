@@ -73,12 +73,16 @@ set local role postgres;
 select is((select status::text from public.prompts where id = 'd0000000-0000-0000-0000-000000000001'),
           'open', 'Alice''s prompt is untouched by Bob');
 
--- unauthenticated is rejected
+-- anon is rejected — blocked at the execute grant (revoke from anon) before the
+-- body's auth.uid() null-check can even run, so the error is 42501, not 28000.
 set local role anon;
 set local "request.jwt.claims" = '';
+-- Match only the SQLSTATE (42501); the message text varies by Postgres version,
+-- and the rest of the suite matches 42501 with a null message too.
 select throws_ok(
   $$ select public.resolve_prompt('d0000000-0000-0000-0000-000000000001', 'dismissed') $$,
-  '28000', 'not_authenticated', 'anon cannot resolve prompts'
+  '42501', null,
+  'anon cannot execute resolve_prompt (blocked by the execute grant)'
 );
 
 select * from finish();
