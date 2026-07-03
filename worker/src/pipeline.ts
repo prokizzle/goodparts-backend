@@ -19,6 +19,7 @@ import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
 import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
 import { summarizePartsStage } from "./stages/summarize-parts.ts";
+import { captureError } from "./sentry.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
 
@@ -86,6 +87,9 @@ export async function processEntry(
     return { status: "done" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    // Report before we only leave a trace in entries.analysis_error — this is the
+    // path that produced the invisible "empty content" / truncated-JSON failures.
+    captureError(err, { flow: "processEntry", entryId, userId });
     await updateEntry(entryId, { status: "failed", analysis_error: message });
     await failJob(entryId, message);
     return { status: "failed", error: message };
@@ -120,6 +124,7 @@ export async function processPostEnrichment(
       );
     } catch (err) {
       console.warn(`post-enrichment stage ${stage.name} failed (non-fatal)`, entryId, err);
+      captureError(err, { flow: "postEnrichment", stage: stage.name, entryId, userId });
     }
   }
   return { status: "done" };

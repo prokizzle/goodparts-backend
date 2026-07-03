@@ -1,5 +1,52 @@
-import { describe, it, expect } from "vitest";
-import { extractJsonObject, toVectorLiteral } from "../llm.ts";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { chat, extractJsonObject, toVectorLiteral, TransientLlmError } from "../llm.ts";
+
+const okResponse = (body: unknown) => ({
+  ok: true,
+  status: 200,
+  json: async () => body,
+  text: async () => "",
+});
+
+describe("chat", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it("returns the message content on a normal completion", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        okResponse({ choices: [{ message: { content: '{"ok":1}' }, finish_reason: "stop" }] }),
+      ),
+    );
+    await expect(chat({ model: "m", system: "s", user: "u" })).resolves.toBe('{"ok":1}');
+  });
+
+  it("throws a clear truncation error when finish_reason is 'length'", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+      ),
+    );
+    await expect(chat({ model: "m", system: "s", user: "u" })).rejects.toThrow(/truncated/i);
+  });
+
+  it("retries empty content as a transient error, then fails", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: "" }, finish_reason: "stop" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = chat({ model: "m", system: "s", user: "u" });
+    const assertion = expect(pending).rejects.toBeInstanceOf(TransientLlmError);
+    await vi.runAllTimersAsync(); // flush the retry backoffs
+    await assertion;
+    expect(fetchMock).toHaveBeenCalledTimes(3); // withRetry attempts
+  });
+});
 
 describe("extractJsonObject", () => {
   it("parses plain JSON", () => {

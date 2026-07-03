@@ -4,6 +4,10 @@ import { closeDb, upsertSubscription } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenuecat.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
+import { initSentry, captureError, flushSentry } from "./sentry.ts";
+
+// Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
+initSentry();
 
 const MAX_BODY_BYTES = 1_000_000;
 
@@ -158,6 +162,7 @@ server.listen(config.port, () => console.log(`worker: server on :${config.port}`
 
 const loop = runLoop().catch((err) => {
   console.error("worker: fatal loop error", err);
+  captureError(err, { flow: "runLoop" });
   process.exitCode = 1;
 });
 
@@ -169,6 +174,9 @@ async function shutdown(signal: string): Promise<void> {
   // rather than risking a SIGKILL mid-flush.
   await Promise.race([loop, new Promise((r) => setTimeout(r, 8000))]);
   await closeDb();
+  // Flush buffered Sentry events (e.g. a fatal loop error captured above) before
+  // exiting, or they'd be dropped. Bounded so it stays inside the SIGTERM grace.
+  await flushSentry();
   process.exit(0);
 }
 

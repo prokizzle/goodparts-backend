@@ -190,7 +190,7 @@ export const analyzeStage: Stage = {
       system: SYSTEM,
       user: buildAnalyzeUser(text, existing, promptContext),
       temperature: 0.4,
-      maxTokens: 2048,
+      maxTokens: 4096,
       json: true,
     });
 

@@ -26,6 +26,15 @@ interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
   json?: boolean;
+  /**
+   * Allow the model's chain-of-thought reasoning tokens. Default FALSE: every
+   * stage here parses structured JSON out of `content` and never consumes exposed
+   * reasoning, and DeepSeek-V4 is a reasoning model — leaving reasoning on lets it
+   * spend the max_tokens budget thinking, truncating the JSON answer (empty
+   * content / unbalanced JSON) and inflating cost. Disabled unless a stage
+   * genuinely benefits from reasoning AND is given a large enough budget for both.
+   */
+  reasoning?: boolean;
 }
 
 /** One chat completion against OpenRouter; returns the message content string. */
@@ -45,8 +54,12 @@ export async function chat(opts: ChatOptions): Promise<string> {
           { role: "user", content: opts.user },
         ],
         temperature: opts.temperature ?? 0.3,
-        max_tokens: opts.maxTokens ?? 2048,
+        max_tokens: opts.maxTokens ?? 4096,
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
+        // Disable reasoning by default so the whole token budget goes to the JSON
+        // answer (see ChatOptions.reasoning). OpenRouter ignores this for models
+        // that don't reason.
+        ...(opts.reasoning ? {} : { reasoning: { enabled: false } }),
         // Privacy: keep the user's journal text off zero-retention-violating providers.
         provider: { data_collection: "deny" },
         // Ask OpenRouter to return token counts + actual USD cost in the response.
@@ -60,26 +73,38 @@ export async function chat(opts: ChatOptions): Promise<string> {
       throw new Error(`OpenRouter chat ${res.status}: ${await res.text().catch(() => "")}`);
     }
     const data = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
+      choices?: { message?: { content?: string }; finish_reason?: string }[];
       usage?: LlmUsage;
       // OpenRouter exposes the serving provider under openrouter_metadata, not a
       // top-level field; read both defensively and fall back to null.
       provider?: string;
       openrouter_metadata?: { provider_name?: string; provider?: string };
     };
-    const text = data.choices?.[0]?.message?.content;
-    if (typeof text !== "string" || text.length === 0) {
-      throw new Error("OpenRouter returned empty content");
-    }
+    const choice = data.choices?.[0];
+    const text = choice?.message?.content;
     const provider =
       data.provider ?? data.openrouter_metadata?.provider_name ?? data.openrouter_metadata?.provider;
-    // Best-effort telemetry, fire-and-forget: build the row synchronously (so it
-    // captures the ambient AsyncLocalStorage stage) but don't await the insert —
-    // it must never sit on chat()'s critical path or throw. recordLlmCall swallows
-    // its own errors.
+    // Record telemetry BEFORE the truncation/empty checks below: those cost real
+    // tokens too, and skipping the llm_calls row for exactly the failure modes we
+    // want to trend (usage/cost/provider + stage) would hide them. Best-effort,
+    // fire-and-forget — built synchronously to capture the ambient stage, never
+    // awaited, and recordLlmCall swallows its own errors.
     void recordLlmCall(
       buildLlmCallRow(opts.model, Date.now() - startedAt, data.usage, provider, llmContext.getStore()),
     );
+    // Truncation first: finish_reason 'length' means the output was cut at
+    // max_tokens, so the JSON is incomplete — surface THAT (a raise-the-budget
+    // signal) instead of a downstream "unbalanced JSON" from the parser.
+    if (choice?.finish_reason === "length") {
+      throw new Error(
+        `OpenRouter response truncated (finish_reason=length) for ${opts.model} — increase max_tokens (or disable reasoning)`,
+      );
+    }
+    // An empty completion is usually a transient provider hiccup — make it
+    // retryable (a plain Error was failing the entry on the first blank).
+    if (typeof text !== "string" || text.length === 0) {
+      throw new TransientLlmError("OpenRouter returned empty content");
+    }
     return text;
   });
 }

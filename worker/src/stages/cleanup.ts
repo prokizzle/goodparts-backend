@@ -16,7 +16,7 @@ export const cleanupStage: Stage = {
         system: SYSTEM,
         user: ctx.transcript,
         temperature: 0.1,
-        maxTokens: 2048,
+        maxTokens: 4096,
       })
     ).trim();
 

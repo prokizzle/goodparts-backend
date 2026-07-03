@@ -21,6 +21,10 @@ export const config = {
   /** OpenRouter API key for the LLM + embedding calls. */
   openRouterApiKey: required("OPENROUTER_API_KEY"),
   openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+  /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
+  sentryDsn: process.env.SENTRY_DSN ?? null,
+  /** Deploy environment tag for Sentry events. */
+  environment: process.env.NODE_ENV ?? "production",
 
   models: {
     // DeepSeek V4 via OpenRouter — Flash for the cheap cleanup pass, Pro for the

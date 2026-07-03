@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "description": "External pipeline worker: polls the entry_pipeline pgmq queue and runs the LLM stages, writing results to Supabase Postgres.",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
@@ -13,6 +15,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@sentry/node": "^8.55.2",
     "postgres": "^3.4.5"
   },
   "devDependencies": {
