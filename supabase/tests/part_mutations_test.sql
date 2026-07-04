@@ -1,7 +1,7 @@
 -- part_mutations RPCs: rename / delete / merge — auth gating, cross-user
 -- isolation, collision signaling, and merge fold semantics (pgTAP).
 begin;
-select plan(15);
+select plan(16);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -61,6 +61,20 @@ select is(
 set local role postgres;
 select is((select name from public.parts where id = 'c0000000-0000-0000-0000-000000000002'),
           'Inner Voice', 'collision did NOT mutate the part');
+
+-- The pre-check SELECT + UPDATE leave a race window: a concurrent same-canonical
+-- write between them would trip UNIQUE(user_id, canonical_name). rename_part wraps
+-- the UPDATE in an EXCEPTION WHEN unique_violation handler that converts that 23505
+-- into the same collision signal (GOO-299, backported from rename_person). The race
+-- can't be reproduced in a single serial test, so guard the handler structurally.
+-- Case-insensitive + whitespace-tolerant regex ((?i) + \s+) so keyword-casing or
+-- whitespace differences in pg_get_functiondef output across Postgres versions
+-- don't cause a false failure — the assertion is about the handler existing.
+select matches(
+  pg_get_functiondef('public.rename_part(uuid, text)'::regprocedure),
+  '(?i)exception\s+when\s+unique_violation',
+  'rename_part catches unique_violation and converts it to a collision signal (GOO-299)'
+);
 
 -- ---- Cross-user isolation: Bob cannot touch Alice's parts ----
 set local role authenticated;
