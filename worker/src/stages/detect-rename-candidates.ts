@@ -1,0 +1,278 @@
+import { config } from "../config.ts";
+import { chat, extractJsonObject } from "../llm.ts";
+import { sql } from "../db.ts";
+import { canonicalize } from "../util.ts";
+import type { Stage } from "./types.ts";
+
+// Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
+// generic/weak — a bare role suffix, a "Part N" placeholder, or a stock word —
+// and write a `rename` prompt carrying an LLM-suggested better name. The client
+// surfaces it on the Parts screen (never the record hero — see GOO-296 C) and,
+// on answer, applies it via the existing rename_part RPC. A cheap structural
+// gate picks candidates so the LLM only runs on parts that plausibly need
+// renaming (mirrors detect-duplicates' heuristic-then-LLM shape).
+
+const LOAD_CAP = 60; // most parts to scan (bounds the query + LLM size)
+const MAX_CANDIDATES = 20; // most gated parts to send to the LLM
+const QUOTES_PER_PART = 3; // recent quotes per candidate for LLM context
+const LLM_CONFIDENCE_THRESHOLD = 0.6; // min confidence to write a rename prompt
+const MAX_PROMPTS_WRITTEN = 5; // don't flood the user with rename nudges
+
+// Canonical names too generic to be a meaningful part identity — a part called
+// one of these almost always wants a more specific name. Compared against the
+// stored canonical_name (already lowercased + underscored by the worker).
+export const GENERIC_CANONICALS = new Set<string>([
+  "part",
+  "voice",
+  "feeling",
+  "feelings",
+  "emotion",
+  "thing",
+  "it",
+  "self",
+  "unknown",
+  "protector",
+  "exile",
+  "firefighter",
+  "manager",
+  "me",
+  "myself",
+]);
+
+const PART_N = /^part\s*\d+$/i; // "Part 1", "part2", "Part  3"
+
+export interface RenamePart {
+  id: string;
+  name: string;
+  canonical_name: string;
+  role_category: string;
+  description: string | null;
+}
+
+export interface ConfirmedRename {
+  part: RenamePart;
+  suggestedName: string;
+  suggestedCanonical: string;
+  confidence: number;
+  reason: string;
+}
+
+/**
+ * Structural gate: is this part's NAME generic/weak enough to propose a rename?
+ * True when the name is role-suffix-only (canonicalizes to ""), a "Part N"
+ * placeholder, or its canonical is a stock generic word. Cheap + deterministic —
+ * the LLM makes the final call on the gated candidates.
+ */
+export function isRenameCandidate(part: RenamePart): boolean {
+  const name = part.name.trim();
+  if (canonicalize(name) === "") return true; // role-suffix-only / all-punctuation
+  if (PART_N.test(name)) return true;
+  return GENERIC_CANONICALS.has(part.canonical_name);
+}
+
+/** Filter to gated candidates, capped. */
+export function selectRenameCandidates(parts: RenamePart[]): RenamePart[] {
+  return parts.filter(isRenameCandidate).slice(0, MAX_CANDIDATES);
+}
+
+const SYSTEM = `You are an IFS (Internal Family Systems) therapist's assistant. You are given
+numbered inner PARTS whose current names look generic or weak (e.g. "Part 1", a bare role, or a
+stock word). For each, decide whether a clearer, more specific name would help — and if so, propose
+one grounded in the part's description and quotes. A good IFS part name is short, evocative, and
+specific (e.g. "The Inner Critic", "Little Caretaker"), never a role label alone.
+
+Be conservative: set shouldRename false when the current name is actually fine or you cannot infer a
+better one from the evidence. Never invent details not supported by the description/quotes.
+
+Return ONLY JSON, one entry per part:
+{ "results": [ { "index": <number>, "shouldRename": true|false, "suggestedName": "…", "confidence": 0.0-1.0, "reason": "one short sentence" } ] }`;
+
+export function buildRenameUser(
+  candidates: RenamePart[],
+  quotesByPart: Map<string, string[]>,
+): string {
+  const desc = (p: RenamePart) =>
+    p.description && p.description.trim() ? p.description.trim() : "(none)";
+  const quotes = (p: RenamePart) => {
+    const qs = quotesByPart.get(p.id) ?? [];
+    return qs.length ? qs.map((q) => `"${q}"`).join("; ") : "(none)";
+  };
+  return (
+    "PARTS:\n" +
+    candidates
+      .map(
+        (p, i) =>
+          `[${i}] name: "${p.name}" (${p.role_category}) — desc: ${desc(p)} — quotes: ${quotes(p)}`,
+      )
+      .join("\n")
+  );
+}
+
+interface RawRename {
+  index: number;
+  shouldRename: boolean;
+  suggestedName: string;
+  confidence: number;
+  reason: string;
+}
+
+export function parseRenameResults(raw: string): RawRename[] {
+  let obj: Record<string, unknown> = {};
+  try {
+    const parsed = extractJsonObject(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      obj = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* garbage LLM output → no renames (non-fatal stage) */
+  }
+  const arr = Array.isArray(obj.results) ? (obj.results as unknown[]) : [];
+  return arr
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => ({
+      // Strict checks: Number(null|"") === 0 would misattribute to index 0, and
+      // Boolean("false") === true would forge a rename. Default to NaN/false.
+      index: typeof r.index === "number" ? r.index : NaN,
+      shouldRename: r.shouldRename === true,
+      suggestedName: typeof r.suggestedName === "string" ? r.suggestedName.trim() : "",
+      confidence: typeof r.confidence === "number" ? r.confidence : 0,
+      reason: typeof r.reason === "string" ? r.reason.trim() : "",
+    }))
+    .filter((r) => Number.isInteger(r.index));
+}
+
+/**
+ * Keep confirmed renames: shouldRename, confidence >= threshold, and a
+ * canonicalizable suggested name that differs from the current one and does NOT
+ * collide with another existing part's canonical (a collision belongs to merge,
+ * not rename — rename_part would signal it at apply time anyway). Highest
+ * confidence first, capped.
+ */
+export function resolveRenames(
+  results: RawRename[],
+  candidates: RenamePart[],
+  existingCanonicals: Set<string>,
+): ConfirmedRename[] {
+  // Clone so a confirmed suggestion can be registered without mutating the caller's
+  // set: two candidates must not both be renamed onto the SAME new canonical in one
+  // batch (rename_part would signal a collision at apply time, but not emitting the
+  // second prompt is more robust).
+  const taken = new Set(existingCanonicals);
+  const out: ConfirmedRename[] = [];
+  // Process highest-confidence first so that when two candidates suggest the SAME
+  // new name, the more confident one wins the in-batch dedup below (the LLM result
+  // order is not guaranteed to be confidence-ranked).
+  const ordered = [...results].sort((a, b) => b.confidence - a.confidence);
+  for (const r of ordered) {
+    if (!r.shouldRename || r.confidence < LLM_CONFIDENCE_THRESHOLD) continue;
+    const part = candidates[r.index];
+    if (!part) continue;
+    const suggestedCanonical = canonicalize(r.suggestedName);
+    if (suggestedCanonical === "") continue; // non-canonicalizable suggestion
+    if (suggestedCanonical === part.canonical_name) continue; // no-op rename
+    if (taken.has(suggestedCanonical)) continue; // collides with an existing OR earlier in-batch rename
+    taken.add(suggestedCanonical);
+    out.push({
+      part,
+      suggestedName: r.suggestedName,
+      suggestedCanonical,
+      confidence: r.confidence,
+      reason: r.reason,
+    });
+  }
+  out.sort((x, y) => y.confidence - x.confidence);
+  return out.slice(0, MAX_PROMPTS_WRITTEN);
+}
+
+/** Group recent non-empty quotes by part id (input order = newest first), capped per part. */
+export function groupQuotes(
+  rows: { part_id: string; quote: string | null }[],
+  perPart: number,
+): Map<string, string[]> {
+  const map = new Map<string, string[]>();
+  for (const row of rows) {
+    const q = (row.quote ?? "").trim();
+    if (!q) continue;
+    const list = map.get(row.part_id) ?? [];
+    if (list.length >= perPart) continue;
+    list.push(q);
+    map.set(row.part_id, list);
+  }
+  return map;
+}
+
+export const detectRenameCandidatesStage: Stage = {
+  name: "detecting_rename_candidates",
+  async run(ctx) {
+    const parts = await sql<RenamePart[]>`
+      select id, name, canonical_name, role_category, description
+      from public.parts
+      where user_id = ${ctx.userId}
+      order by frequency desc, last_seen desc nulls last
+      limit ${LOAD_CAP}
+    `;
+    if (parts.length === 0) return;
+
+    const candidates = selectRenameCandidates(parts);
+    if (candidates.length === 0) return;
+
+    const candidateIds = candidates.map((p) => p.id);
+    // Bounded in SQL to the most recent QUOTES_PER_PART quotes per candidate so a
+    // long-lived user's entry_parts can't pull an unbounded result set per run.
+    const quoteRows = await sql<{ part_id: string; quote: string | null }[]>`
+      select part_id, quote from (
+        select
+          part_id,
+          quote,
+          row_number() over (partition by part_id order by created_at desc) as rn
+        from public.entry_parts
+        where user_id = ${ctx.userId}
+          and part_id in ${sql(candidateIds)}
+          and quote is not null
+      ) ranked
+      where rn <= ${QUOTES_PER_PART}
+    `;
+    const quotesByPart = groupQuotes(quoteRows, QUOTES_PER_PART);
+
+    const raw = await chat({
+      model: config.models.analyze,
+      system: SYSTEM,
+      user: buildRenameUser(candidates, quotesByPart),
+      temperature: 0.3,
+      maxTokens: 700,
+      json: true,
+    });
+
+    // Build the collision set from ALL of the user's part canonicals, not just the
+    // LOAD_CAP-limited `parts` scan — otherwise a suggestion could collide with an
+    // older, low-frequency part beyond the cap and emit a rename that conflicts at
+    // apply time. Single-column, so it's cheap even for a large part set.
+    const canonicalRows = await sql<{ canonical_name: string }[]>`
+      select canonical_name from public.parts where user_id = ${ctx.userId}
+    `;
+    const existingCanonicals = new Set(canonicalRows.map((r) => r.canonical_name));
+    const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals);
+    // Don't wipe the open set on a failed/empty pass — only replace when we have
+    // fresh confirmations (matches suggest-prompts / detect-duplicates).
+    if (confirmed.length === 0) return;
+
+    // Replace this stage's open slice atomically (rename only; leave other prompt
+    // types + answered/dismissed history untouched). A stale prompt whose part was
+    // renamed/deleted is filtered client-side by its missing target.
+    await sql.begin(async (tx) => {
+      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'rename'`;
+      for (const c of confirmed) {
+        const text = `Your part "${c.part.name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
+        const payload = JSON.stringify({
+          suggestedName: c.suggestedName,
+          confidence: c.confidence,
+          reason: c.reason,
+        });
+        await tx`
+          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+          values (${ctx.userId}, 'rename', ${text}, 'part', ${c.part.id}, ${payload}::jsonb, 4)
+        `;
+      }
+    });
+  },
+};

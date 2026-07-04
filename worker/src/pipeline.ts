@@ -20,6 +20,7 @@ import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
 import { summarizePartsStage } from "./stages/summarize-parts.ts";
 import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
+import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.ts";
 import { captureError } from "./sentry.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
@@ -42,6 +43,7 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
   embedStage,
   suggestPromptsStage,
   detectDuplicatesStage,
+  detectRenameCandidatesStage,
 ];
 
 export interface ProcessResult {
