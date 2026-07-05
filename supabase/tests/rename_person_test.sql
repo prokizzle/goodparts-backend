@@ -2,7 +2,7 @@
 -- collision-signal (no mutation) semantics, mirroring rename_part coverage for
 -- persons (pgTAP).
 begin;
-select plan(9);
+select plan(11);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -75,6 +75,21 @@ set local "request.jwt.claims" = '';
 select throws_ok(
   $$ select public.rename_person('c0000000-0000-0000-0000-000000000001', 'Nope') $$,
   '42501', null, 'anon cannot execute rename_person (blocked by the execute grant)'
+);
+
+-- Structural guards on the unique_violation handler (the race isn't serially
+-- reproducible): rename_person catches 23505 and, per GOO-304, re-attempts the
+-- rename in a bounded loop when the collider vanishes mid-race so collision=true
+-- always carries a non-null id (except under relentless churn).
+select matches(
+  pg_get_functiondef('public.rename_person(uuid, text)'::regprocedure),
+  '(?i)exception\s+when\s+unique_violation',
+  'rename_person catches unique_violation and converts it to a collision signal'
+);
+select matches(
+  pg_get_functiondef('public.rename_person(uuid, text)'::regprocedure),
+  '(?i)for\s+\w+\s+in\s+1\s*\.\.\s*\d+\s+loop',
+  'rename_person retries the rename in a bounded loop on a vanished-collider race (GOO-304)'
 );
 
 select * from finish();

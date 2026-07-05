@@ -1,7 +1,7 @@
 -- part_mutations RPCs: rename / delete / merge — auth gating, cross-user
 -- isolation, collision signaling, and merge fold semantics (pgTAP).
 begin;
-select plan(16);
+select plan(17);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -74,6 +74,16 @@ select matches(
   pg_get_functiondef('public.rename_part(uuid, text)'::regprocedure),
   '(?i)exception\s+when\s+unique_violation',
   'rename_part catches unique_violation and converts it to a collision signal (GOO-299)'
+);
+
+-- GOO-304: when the colliding part is deleted mid-race the handler re-attempts the
+-- (now-free) rename in a bounded loop, so collision=true always carries a non-null
+-- id except under relentless churn. The race isn't serially reproducible; guard the
+-- retry loop structurally.
+select matches(
+  pg_get_functiondef('public.rename_part(uuid, text)'::regprocedure),
+  '(?i)for\s+\w+\s+in\s+1\s*\.\.\s*\d+\s+loop',
+  'rename_part retries the rename in a bounded loop on a vanished-collider race (GOO-304)'
 );
 
 -- ---- Cross-user isolation: Bob cannot touch Alice's parts ----
