@@ -16,13 +16,21 @@ describe("buildDetectUser", () => {
 describe("parsePersonDetection", () => {
   it("parses a full payload", () => {
     const r = parsePersonDetection(
-      '{"persons":[{"name":"my boss Sarah","relationship":"boss","context":"stressful meeting","triggeredParts":["The Manager","The Critic"]}]}',
+      '{"persons":[{"name":"my boss Sarah","relationship":"boss","valence":-0.6,"context":"stressful meeting","triggeredParts":["The Manager","The Critic"]}]}',
     );
     expect(r.persons).toHaveLength(1);
     expect(r.persons[0]?.name).toBe("my boss Sarah");
     expect(r.persons[0]?.relationship).toBe("boss");
+    expect(r.persons[0]?.valence).toBe(-0.6);
     expect(r.persons[0]?.context).toBe("stressful meeting");
     expect(r.persons[0]?.triggeredParts).toEqual(["The Manager", "The Critic"]);
+  });
+
+  it("clamps valence into [-1, 1] and nulls a missing or non-numeric value", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"A","valence":2.5},{"name":"B","valence":-9},{"name":"C","valence":"warm"},{"name":"D"}]}',
+    );
+    expect(r.persons.map((p) => p.valence)).toEqual([1, -1, null, null]);
   });
 
   it("filters entries with empty name and trims", () => {
@@ -37,6 +45,7 @@ describe("parsePersonDetection", () => {
     const r = parsePersonDetection('{"persons":[{"name":"therapist"}]}');
     expect(r.persons).toHaveLength(1);
     expect(r.persons[0]?.relationship).toBe("");
+    expect(r.persons[0]?.valence).toBeNull();
     expect(r.persons[0]?.context).toBe("");
     expect(r.persons[0]?.triggeredParts).toEqual([]);
   });

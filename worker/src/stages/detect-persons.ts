@@ -7,6 +7,9 @@ import type { Stage } from "./types.ts";
 export interface DetectedPerson {
   name: string;
   relationship: string;
+  /** How the speaker feels toward this person in this entry: -1 (tense) .. 1 (warm),
+   *  null when it can't be inferred (GOO-331). */
+  valence: number | null;
   context: string;
   triggeredParts: string[];
 }
@@ -15,6 +18,7 @@ const SYSTEM = `You analyze a journal entry for mentions of specific people (by 
 relationship). For each person identify:
 - name: their name or role label (e.g., "Mom", "my boss Sarah", "therapist")
 - relationship: their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.)
+- valence: how the speaker feels toward this person in THIS entry, from -1 (tense, hurt, resentful) to 1 (warm, safe, loving), 0 for neutral or mixed. Use null if there isn't enough to tell.
 - context: brief description of how they were mentioned
 - triggeredParts: which IFS parts from the provided list seem to activate around this person (may be empty)
 
@@ -23,7 +27,7 @@ this entry refers to that same person, instead of a new variant (e.g. reuse "Mom
 rather than adding "my mother").
 If NO specific people are mentioned, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
-{ "persons": [{ "name": "string", "relationship": "string", "context": "string", "triggeredParts": ["string"] }] }`;
+{ "persons": [{ "name": "string", "relationship": "string", "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
 
 /** Build the detect-persons user message, seeding known people (dupe prevention). */
 export function buildDetectUser(text: string, detectedParts: string, knownPeople: string[]): string {
@@ -39,6 +43,11 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
     .map((p) => ({
       name: String(p.name ?? "").trim(),
       relationship: String(p.relationship ?? "").trim(),
+      // Reject non-finite (NaN/Infinity) and clamp into [-1, 1]; null when absent.
+      valence:
+        typeof p.valence === "number" && Number.isFinite(p.valence)
+          ? Math.max(-1, Math.min(1, p.valence))
+          : null,
       context: String(p.context ?? "").trim(),
       triggeredParts: Array.isArray(p.triggeredParts)
         ? (p.triggeredParts as unknown[]).map(String).filter((s) => s.length > 0)
@@ -62,12 +71,15 @@ async function upsertPersons(
     const relationship = p.relationship.length > 0 ? p.relationship : null;
 
     const rows = await sql<{ id: string }[]>`
-      insert into public.persons (user_id, name, canonical_name, relationship, frequency, first_mentioned, last_mentioned)
-      values (${userId}, ${name}, ${cn}, ${relationship}, 1, now(), now())
+      insert into public.persons (user_id, name, canonical_name, relationship, valence, frequency, first_mentioned, last_mentioned)
+      values (${userId}, ${name}, ${cn}, ${relationship}, ${p.valence}, 1, now(), now())
       on conflict (user_id, canonical_name) do update
         set frequency      = public.persons.frequency + 1,
             last_mentioned = now(),
             relationship   = coalesce(excluded.relationship, public.persons.relationship),
+            -- Latest inferred feeling wins; keep the prior value when this entry
+            -- didn't yield one (GOO-331).
+            valence        = coalesce(excluded.valence, public.persons.valence),
             updated_at     = now()
       returning id
     `;
