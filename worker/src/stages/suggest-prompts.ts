@@ -110,9 +110,12 @@ export const suggestPromptsStage: Stage = {
       where user_id = ${ctx.userId}
       order by frequency desc, last_seen desc nulls last limit 40
     `;
+    // People only: the PEOPLE prompt section (and its person-phrased questions)
+    // shouldn't consume the pet/place rows GOO-328 added; kind-aware prompts for
+    // those are a follow-up.
     const persons = await sql<PersonRow[]>`
       select id, name, relationship, summary from public.persons
-      where user_id = ${ctx.userId}
+      where user_id = ${ctx.userId} and kind = 'person'
       order by frequency desc, last_mentioned desc nulls last limit 40
     `;
     if (parts.length === 0 && persons.length === 0) return;

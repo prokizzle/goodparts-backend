@@ -180,10 +180,14 @@ async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
 export const detectPersonDuplicatesStage: Stage = {
   name: "detecting_person_duplicates",
   async run(ctx) {
+    // People only: this stage's semantics are "same PERSON recorded two ways"
+    // (prompt text + the client's merge banner say so), so the pet/place rows
+    // GOO-328 added must not pair into person-merge suggestions. Same-kind
+    // dedup for pets/places is a follow-up.
     const people = await sql<DupPerson[]>`
       select id, name, canonical_name, relationship, frequency
       from public.persons
-      where user_id = ${ctx.userId}
+      where user_id = ${ctx.userId} and kind = 'person'
       order by frequency desc, last_mentioned desc nulls last
       limit ${LOAD_CAP}
     `;

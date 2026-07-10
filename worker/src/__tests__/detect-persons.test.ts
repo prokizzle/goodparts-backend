@@ -2,14 +2,14 @@ import { describe, it, expect } from "vitest";
 import { parsePersonDetection, buildDetectUser } from "../stages/detect-persons.ts";
 
 describe("buildDetectUser", () => {
-  it("omits the known-people block when there are none", () => {
+  it("omits the known-subjects block when there are none", () => {
     const u = buildDetectUser("text", "The Critic", []);
-    expect(u).not.toContain("KNOWN PEOPLE");
+    expect(u).not.toContain("KNOWN SUBJECTS");
     expect(u).toContain("DETECTED PARTS: The Critic");
   });
-  it("includes known people so names get reused", () => {
-    const u = buildDetectUser("text", "none detected", ["Mom", "Sarah"]);
-    expect(u).toContain("KNOWN PEOPLE (reuse the exact name when referring to the same person): Mom, Sarah");
+  it("includes known subjects so names get reused", () => {
+    const u = buildDetectUser("text", "none detected", ["Mom", "Rex"]);
+    expect(u).toContain("KNOWN SUBJECTS (reuse the exact name when referring to the same one): Mom, Rex");
   });
 });
 
@@ -24,6 +24,27 @@ describe("parsePersonDetection", () => {
     expect(r.persons[0]?.valence).toBe(-0.6);
     expect(r.persons[0]?.context).toBe("stressful meeting");
     expect(r.persons[0]?.triggeredParts).toEqual(["The Manager", "The Critic"]);
+  });
+
+  it("preserves pet/place kinds and defaults a missing kind to person (GOO-328)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"Rex","kind":"pet"},{"name":"the lake house","kind":"place"},{"name":"Mom"}]}',
+    );
+    expect(r.persons.map((p) => p.kind)).toEqual(["pet", "place", "person"]);
+  });
+
+  it("clamps an unknown or non-string kind to person (GOO-328)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"Acme Corp","kind":"organization"},{"name":"X","kind":42}]}',
+    );
+    expect(r.persons.map((p) => p.kind)).toEqual(["person", "person"]);
+  });
+
+  it("normalizes kind casing and whitespace instead of downgrading (GOO-328)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"Rex","kind":"Pet"},{"name":"the office","kind":" PLACE "},{"name":"Mom","kind":"Person"}]}',
+    );
+    expect(r.persons.map((p) => p.kind)).toEqual(["pet", "place", "person"]);
   });
 
   it("clamps valence into [-1, 1] and nulls a missing or non-numeric value", () => {
