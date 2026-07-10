@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parsePersonDetection, buildDetectUser } from "../stages/detect-persons.ts";
+import { parsePersonDetection, buildDetectUser, reconcileArgs } from "../stages/detect-persons.ts";
 
 describe("buildDetectUser", () => {
   it("omits the known-subjects block when there are none", () => {
@@ -87,5 +87,64 @@ describe("parsePersonDetection", () => {
   it("extracts JSON from a fenced block", () => {
     const r = parsePersonDetection('```json\n{"persons":[{"name":"Alex"}]}\n```');
     expect(r.persons[0]?.name).toBe("Alex");
+  });
+
+  it("parses per-field confidences and clamps them into [0, 1] (GOO-329)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"Rex","kind":"pet","kindConfidence":0.9,"relationshipConfidence":0.2},{"name":"A","kindConfidence":1.7,"relationshipConfidence":-0.4}]}',
+    );
+    expect(r.persons.map((p) => p.kindConfidence)).toEqual([0.9, 1]);
+    expect(r.persons.map((p) => p.relationshipConfidence)).toEqual([0.2, 0]);
+  });
+
+  it("defaults a missing or non-numeric confidence to 0 — fail safe, never retypes (GOO-329)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"Mom"},{"name":"B","kindConfidence":"high","relationshipConfidence":null}]}',
+    );
+    expect(r.persons.map((p) => p.kindConfidence)).toEqual([0, 0]);
+    expect(r.persons.map((p) => p.relationshipConfidence)).toEqual([0, 0]);
+  });
+});
+
+describe("reconcileArgs", () => {
+  it("maps a detection to reconcile_person params — '' relationship becomes null (GOO-329)", () => {
+    const args = reconcileArgs("u-1", "e-1", {
+      name: " Rex ",
+      relationship: "",
+      kind: "pet",
+      valence: 0.5,
+      kindConfidence: 0.9,
+      relationshipConfidence: 0,
+      context: "walked the dog",
+      triggeredParts: ["The Caretaker"],
+    });
+    expect(args).toEqual({
+      userId: "u-1",
+      entryId: "e-1",
+      name: "Rex",
+      kind: "pet",
+      relationship: null,
+      valence: 0.5,
+      kindConfidence: 0.9,
+      relationshipConfidence: 0,
+      context: "walked the dog",
+      triggeredParts: ["The Caretaker"],
+    });
+  });
+
+  it("passes a non-empty relationship through and nulls an empty context", () => {
+    const args = reconcileArgs("u-1", "e-1", {
+      name: "Sarah",
+      relationship: "boss",
+      kind: "person",
+      valence: null,
+      kindConfidence: 0.3,
+      relationshipConfidence: 0.8,
+      context: "",
+      triggeredParts: [],
+    });
+    expect(args.relationship).toBe("boss");
+    expect(args.context).toBeNull();
+    expect(args.valence).toBeNull();
   });
 });

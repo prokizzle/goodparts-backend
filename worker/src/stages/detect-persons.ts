@@ -1,7 +1,7 @@
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { canonicalize } from "../util.ts";
+import { canonicalize, clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
 
 /** The kinds a detected subject can be classified as (GOO-328). Unknown/missing
@@ -17,6 +17,11 @@ export interface DetectedPerson {
   /** How the speaker feels toward this person in this entry: -1 (tense) .. 1 (warm),
    *  null when it can't be inferred (GOO-331). */
   valence: number | null;
+  /** 0..1 — how sure the model is about `kind`; parsed via clampConfidence, so a
+   *  missing/invalid value reads 0 and can never clear the retype gate (GOO-329). */
+  kindConfidence: number;
+  /** 0..1 — how sure the model is about `relationship`; same fail-safe (GOO-329). */
+  relationshipConfidence: number;
   context: string;
   triggeredParts: string[];
 }
@@ -25,7 +30,12 @@ const SYSTEM = `You analyze a journal entry for mentions of specific, identifiab
 (by name, role, or relationship), pets, and named/specific places. For each subject identify:
 - name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house")
 - kind: one of "person", "pet", or "place".
+- kindConfidence: 0..1 — how certain you are of kind. Report high (>= 0.8) ONLY on an explicit
+  cue in THIS entry (an animal word, a location phrase, a human relationship). A bare name with
+  no cue defaults to kind "person" with a MODEST kindConfidence (about 0.3) — never 1.0 without evidence.
 - relationship: for a person, their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.). Use "" for pets and places.
+- relationshipConfidence: 0..1 — how certain you are of relationship. High (>= 0.8) only when the
+  relationship is explicit in the text; 0 when relationship is "".
 - valence: how the speaker feels toward this subject in THIS entry, from -1 (tense, hurt, dreaded) to 1 (warm, safe, loved), 0 for neutral or mixed. Use null if there isn't enough to tell. (A beloved dog is positive; a dreaded office is negative.)
 - context: brief description of how they were mentioned
 - triggeredParts: which IFS parts from the provided list seem to activate around this subject (may be empty)
@@ -36,7 +46,7 @@ rather than adding "my mother").
 Be conservative: only include a subject that is specific and identifiable. If the entry
 mentions no specific person, pet, or place, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
-{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place", "relationship": "string", "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
+{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
 
 /** Build the detect-persons user message, seeding known subjects (dupe prevention).
  *  The seed list spans all kinds (people, pets, places), so it's labelled "subjects"
@@ -69,6 +79,8 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
         typeof p.valence === "number" && Number.isFinite(p.valence)
           ? Math.max(-1, Math.min(1, p.valence))
           : null,
+      kindConfidence: clampConfidence(p.kindConfidence),
+      relationshipConfidence: clampConfidence(p.relationshipConfidence),
       context: String(p.context ?? "").trim(),
       triggeredParts: Array.isArray(p.triggeredParts)
         ? (p.triggeredParts as unknown[]).map(String).filter((s) => s.length > 0)
@@ -79,42 +91,62 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
   return { persons };
 }
 
+/** Pure mapping from a parsed detection to reconcile_person's params — the unit-
+ *  testable seam in front of the RPC call (the merge semantics themselves are
+ *  pgTAP-tested on the SQL side, GOO-329). */
+export interface ReconcileArgs {
+  userId: string;
+  entryId: string;
+  name: string;
+  kind: MentionKind;
+  relationship: string | null;
+  valence: number | null;
+  kindConfidence: number;
+  relationshipConfidence: number;
+  context: string | null;
+  triggeredParts: string[];
+}
+
+export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson): ReconcileArgs {
+  const name = p.name.trim();
+  return {
+    userId,
+    entryId,
+    name,
+    kind: p.kind,
+    relationship: p.relationship.length > 0 ? p.relationship : null,
+    valence: p.valence,
+    kindConfidence: p.kindConfidence,
+    relationshipConfidence: p.relationshipConfidence,
+    context: p.context.length > 0 ? p.context : null,
+    triggeredParts: p.triggeredParts,
+  };
+}
+
 async function upsertPersons(
   userId: string,
   entryId: string,
   persons: DetectedPerson[],
 ): Promise<void> {
   for (const p of persons) {
-    const name = p.name.trim();
-    const cn = canonicalize(name);
+    const a = reconcileArgs(userId, entryId, p);
+    const cn = canonicalize(a.name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
-    const relationship = p.relationship.length > 0 ? p.relationship : null;
-
-    const rows = await sql<{ id: string }[]>`
-      insert into public.persons (user_id, name, canonical_name, relationship, kind, valence, frequency, first_mentioned, last_mentioned)
-      values (${userId}, ${name}, ${cn}, ${relationship}, ${p.kind}, ${p.valence}, 1, now(), now())
-      on conflict (user_id, canonical_name) do update
-        set frequency      = public.persons.frequency + 1,
-            last_mentioned = now(),
-            relationship   = coalesce(excluded.relationship, public.persons.relationship),
-            -- Reclassify only FROM the 'person' default: existing rows (incl. every
-            -- row the migration backfilled to 'person') adopt a newly-detected pet/
-            -- place, but once a subject is specialized it stays put — no thrash
-            -- between non-person kinds and no downgrade back to person (GOO-328).
-            kind           = case when public.persons.kind = 'person' then excluded.kind else public.persons.kind end,
-            -- Latest inferred feeling wins; keep the prior value when this entry
-            -- didn't yield one (GOO-331).
-            valence        = coalesce(excluded.valence, public.persons.valence),
-            updated_at     = now()
-      returning id
+    // The RPC owns the persons upsert (confidence-gated retyping, GOO-329) and the
+    // entry_persons mention insert, atomically. service_role connection required.
+    const rows = await sql<{ person_id: string; old_kind: string; new_kind: string; retyped: boolean }[]>`
+      select * from public.reconcile_person(
+        ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
+        ${a.kindConfidence}, ${a.relationshipConfidence},
+        ${a.entryId}, ${a.context}, ${a.triggeredParts}
+      )
     `;
-    const personId = rows[0]?.id ?? null;
-
-    await sql`
-      insert into public.entry_persons (entry_id, person_id, user_id, name, context, triggered_parts)
-      values (${entryId}, ${personId}, ${userId}, ${name}, ${p.context.length > 0 ? p.context : null}, ${p.triggeredParts})
-    `;
+    const r = rows[0];
+    if (r?.retyped) {
+      // Cheap thrash observability: retypes should be rare and evidence-driven.
+      console.log(`reconcile_person retyped ${r.person_id}: ${r.old_kind} -> ${r.new_kind}`, entryId);
+    }
   }
 }
 
