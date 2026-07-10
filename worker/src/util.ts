@@ -20,3 +20,38 @@ export function canonicalize(name: string): string {
     .replace(/[^a-z0-9]+/g, "_")
     .replace(/^_+|_+$/g, "");
 }
+
+/** Run `fn` over `items` with at most `limit` in flight; results index-aligned to input.
+ *  A `limit` of 0, a negative number, or `NaN` collapses to a single worker (sequential),
+ *  so it never schedules zero workers (uninitialized slots) or throws on a negative/NaN
+ *  array length. `Infinity` means "one worker per item" (capped at `items.length`). */
+export async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  if (items.length === 0) return results;
+  let next = 0;
+  async function worker() {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i] as T);
+    }
+  }
+  // NaN → 1 (Math.min/Math.max propagate NaN, which would zero the pool); Infinity stays,
+  // then Math.min caps it at items.length.
+  const safeLimit = Number.isNaN(limit) ? 1 : limit;
+  const poolSize = Math.max(1, Math.min(safeLimit, items.length));
+  await Promise.all(Array.from({ length: poolSize }, () => worker()));
+  return results;
+}
+
+/** Coerce an LLM-reported confidence to a finite value in [0,1]. Non-numbers, NaN, and
+ *  ±Infinity → 0 (so a NaN never slips past a `< threshold` check, which NaN comparisons
+ *  make false, and JSON.stringify never emits a bare `null` for a non-finite number). */
+export function clampConfidence(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(1, Math.max(0, value))
+    : 0;
+}

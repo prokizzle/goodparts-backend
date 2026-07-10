@@ -2,6 +2,7 @@ import { config } from "../config.ts";
 import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
+import { clampConfidence, mapWithConcurrency } from "../util.ts";
 import type { Stage } from "./types.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
@@ -161,7 +162,7 @@ export function parseDuplicateResults(raw: string): RawResult[] {
       // Boolean("false") === true would forge a duplicate. Default to NaN/false.
       pair: typeof r.pair === "number" ? r.pair : NaN,
       isDuplicate: r.isDuplicate === true,
-      confidence: typeof r.confidence === "number" ? r.confidence : 0,
+      confidence: clampConfidence(r.confidence),
       suggestedName: typeof r.suggestedName === "string" ? r.suggestedName.trim() : "",
       reason: typeof r.reason === "string" ? r.reason.trim() : "",
     }))
@@ -188,24 +189,6 @@ export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): 
 }
 
 const EMBED_CONCURRENCY = 4; // don't burst OpenRouter with up to EMBED_CAP calls at once
-
-/** Map with a bounded worker pool, preserving input order. */
-async function mapWithConcurrency<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results: R[] = new Array(items.length);
-  let next = 0;
-  async function worker() {
-    while (next < items.length) {
-      const i = next++;
-      results[i] = await fn(items[i] as T);
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
-  return results;
-}
 
 async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
   // Above the cap the O(n) embed calls aren't worth it — fall back to the pure
@@ -259,7 +242,9 @@ export const detectDuplicatesStage: Stage = {
     // Replace this stage's open slice atomically (disambiguate only; leave other
     // prompt types and answered/dismissed history untouched).
     await sql.begin(async (tx) => {
-      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'disambiguate'`;
+      // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
+      // set (detect-person-duplicates owns that slice, GOO-330).
+      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'`;
       for (const c of confirmed) {
         const text = `"${c.a.name}" and "${c.b.name}" seem like the same part. Merge them?`;
         const payload = JSON.stringify({

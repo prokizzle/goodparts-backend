@@ -1,0 +1,230 @@
+import { config } from "../config.ts";
+import { chat, embed, extractJsonObject } from "../llm.ts";
+import { sql } from "../db.ts";
+import { captureError } from "../sentry.ts";
+import { blendScore } from "./detect-duplicates.ts";
+import { clampConfidence, mapWithConcurrency } from "../util.ts";
+import type { Stage } from "./types.ts";
+
+// Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
+// the SAME person recorded two ways (e.g. "Mom" and "my mother"), and write
+// `disambiguate` prompts (target_kind = 'person') the client surfaces as "these two
+// might be the same person — merge?". Mirrors detect-duplicates for parts: an
+// all-pairs name/relationship heuristic pre-filter, blended with an embedding of the
+// name plus relationship context ("name (relationship)" — the analog of the parts
+// stage's "name. description") when available, then one batched LLM pass confirms the
+// top candidates.
+
+const LOAD_CAP = 60; // most people to consider (bounds the O(n^2) scan + LLM size)
+const EMBED_CAP = 40; // above this, skip embeddings (cost guard) → pure heuristic
+const HEURISTIC_THRESHOLD = 0.3;
+const MAX_PAIRS_TO_ANALYZE = 20;
+const LLM_CONFIDENCE_THRESHOLD = 0.55;
+const MAX_PROMPTS_WRITTEN = 5;
+const EMBED_CONCURRENCY = 4;
+
+export interface DupPerson {
+  id: string;
+  name: string;
+  canonical_name: string;
+  relationship: string | null;
+  frequency: number;
+}
+
+export interface CandidatePersonPair {
+  a: DupPerson;
+  b: DupPerson;
+  score: number;
+}
+
+export interface ConfirmedPersonPair {
+  a: DupPerson;
+  b: DupPerson;
+  suggestedName: string;
+  confidence: number;
+  reason: string;
+}
+
+/** Jaccard over canonical-name word sets (words > 2 chars). */
+export function nameWordJaccard(a: DupPerson, b: DupPerson): number {
+  const words = (p: DupPerson) =>
+    new Set(p.canonical_name.split(/[\s_]+/).filter((w) => w.length > 2));
+  const wa = words(a);
+  const wb = words(b);
+  if (wa.size === 0 && wb.size === 0) return 0;
+  let inter = 0;
+  for (const w of wa) if (wb.has(w)) inter++;
+  const union = wa.size + wb.size - inter;
+  return union === 0 ? 0 : inter / union;
+}
+
+/** Two people sharing the same non-empty relationship (parent, boss, …) are a
+ *  stronger duplicate signal than name overlap alone. */
+export function relationshipMatch(a: DupPerson, b: DupPerson): boolean {
+  const ra = (a.relationship ?? "").trim().toLowerCase();
+  const rb = (b.relationship ?? "").trim().toLowerCase();
+  return ra.length > 0 && ra === rb;
+}
+
+/** Name + relationship heuristic (no embeddings): name overlap up to 0.7, +0.3 same relationship. */
+export function heuristicScore(a: DupPerson, b: DupPerson): number {
+  return Math.min(nameWordJaccard(a, b) * 0.7 + (relationshipMatch(a, b) ? 0.3 : 0), 1);
+}
+
+/** All-pairs → blended score → threshold → top-N by score. `embeddings` index-aligned to `people`. */
+export function selectCandidatePairs(
+  people: DupPerson[],
+  embeddings: (number[] | null)[],
+): CandidatePersonPair[] {
+  const pairs: CandidatePersonPair[] = [];
+  for (let i = 0; i < people.length; i++) {
+    const pi = people[i] as DupPerson;
+    for (let j = i + 1; j < people.length; j++) {
+      const pj = people[j] as DupPerson;
+      const score = blendScore(heuristicScore(pi, pj), embeddings[i] ?? null, embeddings[j] ?? null);
+      if (score >= HEURISTIC_THRESHOLD) pairs.push({ a: pi, b: pj, score });
+    }
+  }
+  pairs.sort((x, y) => y.score - x.score);
+  return pairs.slice(0, MAX_PAIRS_TO_ANALYZE);
+}
+
+const SYSTEM = `You are given numbered PAIRS of people detected from someone's journal. For each
+pair, decide whether the two entries refer to the SAME real person recorded two ways (e.g. "Mom"
+and "my mother", "Dr. Lee" and "my therapist Lee") — NOT merely two people in the same role or with
+similar names. Two clearly different people (e.g. two different coworkers) are NOT duplicates. Be
+conservative: only mark isDuplicate true when they are genuinely the same person.
+
+Return ONLY JSON, with one entry per pair:
+{ "results": [ { "pair": <number>, "isDuplicate": true|false, "confidence": 0.0-1.0, "suggestedName": "best name for the person", "reason": "one short sentence" } ] }`;
+
+export function buildDuplicateUser(pairs: CandidatePersonPair[]): string {
+  const rel = (p: DupPerson) => (p.relationship && p.relationship.trim() ? p.relationship.trim() : "unknown");
+  return (
+    "PAIRS:\n" +
+    pairs
+      .map(
+        (pair, i) =>
+          `[${i}] A: "${pair.a.name}" (${rel(pair.a)})\n    B: "${pair.b.name}" (${rel(pair.b)})`,
+      )
+      .join("\n")
+  );
+}
+
+interface RawResult {
+  pair: number;
+  isDuplicate: boolean;
+  confidence: number;
+  suggestedName: string;
+  reason: string;
+}
+
+export function parseDuplicateResults(raw: string): RawResult[] {
+  let obj: Record<string, unknown> = {};
+  try {
+    const parsed = extractJsonObject(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      obj = parsed as Record<string, unknown>;
+    }
+  } catch {
+    /* garbage LLM output → no confirmations (non-fatal stage) */
+  }
+  const arr = Array.isArray(obj.results) ? (obj.results as unknown[]) : [];
+  return arr
+    .filter((r): r is Record<string, unknown> => typeof r === "object" && r !== null)
+    .map((r) => ({
+      pair: typeof r.pair === "number" ? r.pair : NaN,
+      isDuplicate: r.isDuplicate === true,
+      confidence: clampConfidence(r.confidence),
+      suggestedName: typeof r.suggestedName === "string" ? r.suggestedName.trim() : "",
+      reason: typeof r.reason === "string" ? r.reason.trim() : "",
+    }))
+    .filter((r) => Number.isInteger(r.pair));
+}
+
+/** Keep confirmed duplicates (conf >= threshold), highest-confidence first, capped. */
+export function resolveConfirmed(
+  results: RawResult[],
+  pairs: CandidatePersonPair[],
+): ConfirmedPersonPair[] {
+  const out: ConfirmedPersonPair[] = [];
+  for (const r of results) {
+    if (!r.isDuplicate || r.confidence < LLM_CONFIDENCE_THRESHOLD) continue;
+    const pair = pairs[r.pair];
+    if (!pair) continue;
+    out.push({
+      a: pair.a,
+      b: pair.b,
+      suggestedName: r.suggestedName || pair.a.name,
+      confidence: r.confidence,
+      reason: r.reason,
+    });
+  }
+  out.sort((x, y) => y.confidence - x.confidence);
+  return out.slice(0, MAX_PROMPTS_WRITTEN);
+}
+
+async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
+  if (people.length > EMBED_CAP) return people.map(() => null);
+  return mapWithConcurrency(people, EMBED_CONCURRENCY, async (p) => {
+    const text = p.relationship && p.relationship.trim() ? `${p.name} (${p.relationship.trim()})` : p.name;
+    try {
+      return await embed(text);
+    } catch (err) {
+      captureError(err, { flow: "detectPersonDuplicates.embed", person: p.id });
+      return null;
+    }
+  });
+}
+
+export const detectPersonDuplicatesStage: Stage = {
+  name: "detecting_person_duplicates",
+  async run(ctx) {
+    const people = await sql<DupPerson[]>`
+      select id, name, canonical_name, relationship, frequency
+      from public.persons
+      where user_id = ${ctx.userId}
+      order by frequency desc, last_mentioned desc nulls last
+      limit ${LOAD_CAP}
+    `;
+    if (people.length < 2) return;
+
+    const embeddings = await embedPeople(people);
+    const candidates = selectCandidatePairs(people, embeddings);
+    if (candidates.length === 0) return;
+
+    const raw = await chat({
+      model: config.models.analyze,
+      system: SYSTEM,
+      user: buildDuplicateUser(candidates),
+      temperature: 0.1,
+      maxTokens: 700,
+      json: true,
+    });
+
+    const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
+    if (confirmed.length === 0) return;
+
+    // Replace this stage's open slice atomically — person disambiguate prompts only,
+    // keyed by target_kind so it never touches the parts' disambiguate set.
+    await sql.begin(async (tx) => {
+      await tx`
+        delete from public.prompts
+        where user_id = ${ctx.userId} and status = 'open'
+          and type = 'disambiguate' and target_kind = 'person'
+      `;
+      for (const c of confirmed) {
+        const text = `"${c.a.name}" and "${c.b.name}" might be the same person. Merge them?`;
+        const payload = JSON.stringify({
+          suggestedName: c.suggestedName,
+          confidence: c.confidence,
+          reason: c.reason,
+        });
+        await tx`
+          insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
+          values (${ctx.userId}, 'disambiguate', ${text}, 'person', ${c.a.id}, ${c.b.id}, ${payload}::jsonb, 4)
+        `;
+      }
+    });
+  },
+};
