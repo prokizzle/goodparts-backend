@@ -124,6 +124,20 @@ file_size_limit = "50MiB"
 # allowed_mime_types = ["image/png", "image/jpeg"]
 # objects_path = "./images"
 
+# entry-audio: transient private bucket for long-recording WAV uploads (Phase 4
+# async transcription). Client uploads {uid}/{jobId}.wav; the worker downloads
+# + deletes it after handing it to AssemblyAI. See migration 20260724000002.
+# No objects_path: nothing needs pre-seeding into local storage — every object
+# here is uploaded transiently by the client at runtime, and the local CLI's
+# directory-seeding step sniffs each seed file's mime type from its bytes
+# (resolving real WAV audio to "audio/wave", not "audio/wav"/"audio/x-wav"),
+# which would fail bucket validation against our intentionally narrow
+# allowed_mime_types below.
+[storage.buckets.entry-audio]
+public = false
+file_size_limit = "60MiB"
+allowed_mime_types = ["audio/wav", "audio/x-wav"]
+
 # Allow connections via S3 compatible clients
 [storage.s3_protocol]
 enabled = true

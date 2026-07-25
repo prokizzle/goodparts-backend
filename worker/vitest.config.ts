@@ -8,6 +8,24 @@ export default defineConfig({
       DATABASE_URL: "postgres://test:test@localhost:5432/test",
       OPENROUTER_API_KEY: "test-key",
       DB_SSL: "disable",
+      // Known value so transcription-webhook.test.ts can exercise both the
+      // correct-secret and wrong-secret paths through the real authorizeWebhook fn.
+      TRANSCRIPTION_WEBHOOK_SECRET: "test-transcription-secret",
+      // The transcription submit path now refuses to run unconfigured (an
+      // unreachable/unauthorized callback would burn a paid submission and delete the
+      // only copy of the audio — see assertTranscriptionCallbackConfigured and
+      // assemblyai.ts requireApiKey). Give the default test env a configured worker;
+      // the tests that pin the missing-config errors override these explicitly.
+      ASSEMBLYAI_API_KEY: "test-assemblyai-key",
+      PUBLIC_WEBHOOK_BASE: "https://worker.test",
+      // Pinned EMPTY on purpose. storage.test.ts asserts the unconfigured-worker
+      // contract (getClient throws a named error rather than letting supabase-js throw
+      // synchronously at import). `test.env` only supplies defaults, so without these a
+      // developer or CI runner that happens to export real Supabase credentials would
+      // make storage.ts look configured and those tests would silently stop asserting
+      // what they claim to.
+      SUPABASE_URL: "",
+      SUPABASE_SERVICE_ROLE_KEY: "",
     },
   },
 });

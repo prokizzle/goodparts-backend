@@ -5,10 +5,13 @@ import {
   enqueue,
   failJob,
   getEntry,
+  getEntryAudio,
   incrementTrial,
   setJobStage,
   updateEntry,
 } from "./db.ts";
+import { downloadAudio, deleteAudio } from "./storage.ts";
+import { submitTranscription } from "./assemblyai.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
 import { analyzeStage } from "./stages/analyze.ts";
 import { detectPersonsStage } from "./stages/detect-persons.ts";
@@ -54,6 +57,106 @@ export interface ProcessResult {
 }
 
 /**
+ * Guard the two env vars that make an AssemblyAI submission *recoverable*, both of
+ * which default to "" under this codebase's fail-closed convention (config.ts) and
+ * neither of which AssemblyAI validates for us:
+ *
+ *   PUBLIC_WEBHOOK_BASE          — without it the callback URL is a bare
+ *                                  "/webhooks/transcription?..." that AssemblyAI can
+ *                                  never reach, so the completion callback is lost.
+ *   TRANSCRIPTION_WEBHOOK_SECRET — without it the callback carries an empty secret,
+ *                                  which handleTranscriptionWebhook's fail-closed
+ *                                  authorizeWebhook rejects with a 401.
+ *
+ * Either way the submission is money spent on a transcript that can never be
+ * delivered, and processTranscription would have already deleted the only copy of the
+ * user's audio by then, leaving the entry to be failed by the reconcile sweep ~20
+ * minutes later. Throwing instead routes the job into the existing retry path
+ * (drainTranscription leaves the pgmq message for VT redelivery) so the work survives
+ * until the deploy is fixed, and names the offending env var(s) in the message.
+ *
+ * Pure + exported so the message contract is unit-testable without mutating config.
+ */
+export function assertTranscriptionCallbackConfigured(webhookBase: string, webhookSecret: string): void {
+  const missing: string[] = [];
+  if (webhookBase.trim() === "") missing.push("PUBLIC_WEBHOOK_BASE");
+  if (webhookSecret.trim() === "") missing.push("TRANSCRIPTION_WEBHOOK_SECRET");
+  if (missing.length === 0) return;
+  throw new Error(
+    `transcription: ${missing.join(" and ")} ${missing.length === 1 ? "is" : "are"} not configured — ` +
+      "refusing to submit audio to AssemblyAI, because its completion webhook could never be " +
+      "received/authorized and the uploaded audio is deleted right after submission. " +
+      "Set the missing env var(s) on the worker.",
+  );
+}
+
+/**
+ * Transcription stage: download the uploaded WAV, submit it to AssemblyAI with a
+ * webhook callback, delete the Storage object, and leave the entry in 'transcribing'
+ * awaiting the webhook (handleTranscriptionWebhook writes the transcript + enqueues
+ * entry_pipeline). Throwing here leaves the pgmq message for VT redelivery.
+ *
+ * Idempotent against a REDELIVERY of an already-submitted job (audio_path null +
+ * transcript_provider_id set) — see the check inside for why a null audio_path
+ * alone must not be treated as "audio missing".
+ */
+export async function processTranscription(entryId: string, userId: string): Promise<ProcessResult> {
+  const claim = await claimJob(entryId);
+  if (!claim) return { status: "skipped" };
+
+  const info = await getEntryAudio(entryId);
+  if (!info?.audioPath) {
+    // audio_path is cleared as the LAST step of a successful submission
+    // (below, right before the object is deleted) — so a null audio_path does
+    // NOT always mean "never submitted". If transcript_provider_id is set, an
+    // earlier attempt already submitted this audio to AssemblyAI, and we are
+    // seeing a REDELIVERY: archiveMessage failed, or the Cloud Run instance
+    // recycled between that update landing and the archive call. claimJob
+    // re-admits it (it excludes only the terminal 'done'/'failed', and this job
+    // is 'running' — it was claimed, not failed), and without this check we would
+    // wrongly fail a healthy in-flight entry — then the AssemblyAI webhook,
+    // which only accepts entries still in 'transcribing'
+    // (handleTranscriptionWebhook), would discard the real transcript it
+    // already produced, with the audio already deleted: permanent loss.
+    // Treat this as already-done so pgmq archives the message, WITHOUT
+    // re-submitting to AssemblyAI and WITHOUT touching the entry or job
+    // status — the entry is left exactly as the earlier successful attempt
+    // left it, still awaiting its webhook.
+    if (info?.transcriptProviderId) {
+      return { status: "done" };
+    }
+    const err = new Error("audio_path missing");
+    captureError(err, { flow: "processTranscription", entryId, userId });
+    await updateEntry(entryId, { status: "failed", analysis_error: "audio missing" });
+    await failJob(entryId, "audio_path missing");
+    return { status: "failed", error: "audio_path missing" };
+  }
+
+  // Checked HERE — after the redelivery guard above, before the download/submit/delete
+  // sequence. Not at the top of the function: an already-submitted redelivery (which
+  // returns early above) must still be able to archive its message on a misconfigured
+  // worker, or a healthy in-flight entry would loop to maxAttempts and be wrongly
+  // failed. This is the last point at which nothing irreversible has happened yet.
+  assertTranscriptionCallbackConfigured(config.publicWebhookBase, config.transcriptionWebhookSecret);
+
+  const audio = await downloadAudio(info.audioPath);
+  const webhookUrl = `${config.publicWebhookBase}/webhooks/transcription?entry_id=${entryId}`;
+  const transcriptId = await submitTranscription(audio, webhookUrl, config.transcriptionWebhookSecret);
+  // Persist the provider id (dedicated column) so the completion webhook and the
+  // reconciliation sweep can correlate the callback back to this entry, and clear
+  // audio_path BEFORE the irreversible delete below. If the delete ran first and
+  // this update then threw, pgmq would redeliver the message, claimJob would
+  // re-admit it, and getEntryAudio would still return the original (never-cleared)
+  // audioPath — so downloadAudio would re-run against an already-deleted object and
+  // fail permanently, even though AssemblyAI may already hold/complete the
+  // transcript. Persisting first makes the submission durable before we touch the
+  // object, so a retry after this point only has to (re-)delete, not re-download.
+  await updateEntry(entryId, { audio_path: null, transcript_provider_id: transcriptId });
+  await deleteAudio(info.audioPath); // residency ends here — AssemblyAI now holds it
+  return { status: "done" }; // "done" = submitted; the webhook completes it
+}
+
+/**
  * Process one entry through the pipeline. Idempotent: a stale redelivery of an
  * already-finished job is skipped. Failures are recorded on the entry + job and
  * are terminal (the caller archives the message).
@@ -68,6 +171,22 @@ export async function processEntry(
 
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" }; // entry deleted
+
+  // entries.transcript is nullable since the audio-first path (see EntryRow), and the
+  // enrichment stages genuinely must not run without one — every stage interpolates
+  // ctx.transcript into an LLM prompt, so a null would be stringified into a prompt
+  // and burn real money analyzing the word "null". Nothing should enqueue
+  // entry_pipeline before a transcript exists (submit_entry inserts one;
+  // handleTranscriptionWebhook writes one BEFORE enqueueing), so a null here means
+  // that invariant broke — fail the entry loudly and terminally, exactly like any
+  // other stage failure, rather than papering over it with a non-null assertion.
+  if (entry.transcript === null) {
+    const message = "transcript missing";
+    captureError(new Error(message), { flow: "processEntry", entryId, userId });
+    await updateEntry(entryId, { status: "failed", analysis_error: message });
+    await failJob(entryId, message);
+    return { status: "failed", error: message };
+  }
 
   const ctx: StageContext = {
     entryId,
@@ -114,6 +233,17 @@ export async function processPostEnrichment(
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };
+
+  // Same nullable-transcript reality as processEntry, but this queue is best-effort
+  // by contract (the user already has their analysis), so a missing transcript is a
+  // skip, not a failure — post_enrichment is only ever enqueued by processEntry after
+  // it succeeded on a non-null transcript, so reaching here with a null means the row
+  // changed underneath us. Log it and do nothing rather than run eight LLM stages on
+  // an empty prompt or fail an already-enriched entry.
+  if (entry.transcript === null) {
+    console.warn("worker: post-enrichment skipped, entry has no transcript", entryId);
+    return { status: "skipped" };
+  }
 
   const ctx: StageContext = {
     entryId,

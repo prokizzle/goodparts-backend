@@ -26,6 +26,16 @@ export const config = {
   /** Deploy environment tag for Sentry events. */
   environment: process.env.NODE_ENV ?? "production",
 
+  // AssemblyAI (EU). Key lives only in the worker env, never DB/client.
+  assemblyAiApiKey: process.env.ASSEMBLYAI_API_KEY ?? "",
+  // Supabase service-role client for downloading the uploaded WAV from Storage.
+  supabaseUrl: process.env.SUPABASE_URL ?? "",
+  supabaseServiceKey: process.env.SUPABASE_SERVICE_ROLE_KEY ?? "",
+  // Public HTTPS base the AssemblyAI webhook should call back (this worker).
+  publicWebhookBase: process.env.PUBLIC_WEBHOOK_BASE ?? "",
+  // Dedicated shared secret AssemblyAI echoes back on the completion webhook.
+  transcriptionWebhookSecret: process.env.TRANSCRIPTION_WEBHOOK_SECRET ?? "",
+
   models: {
     // DeepSeek V4 via OpenRouter — Flash for the cheap cleanup pass, Pro for the
     // quality-critical analysis. Routed through OpenRouter (not DeepSeek-direct)
@@ -39,6 +49,7 @@ export const config = {
   },
 
   queues: {
+    transcription: "transcription", // NEW — first in the chain
     entryPipeline: "entry_pipeline",
     postEnrichment: "post_enrichment",
     seedPrompts: "seed_prompts",

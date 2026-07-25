@@ -112,17 +112,44 @@ export async function enqueue(queue: string, payload: Record<string, unknown>): 
 export interface EntryRow {
   id: string;
   user_id: string;
-  transcript: string;
+  /**
+   * NULLABLE since the Phase 4 audio-first path (20260724000001_transcription_schema.sql
+   * dropped the NOT NULL): an entry admitted by submit_audio_entry sits in
+   * 'transcribing' with no transcript at all until the AssemblyAI completion webhook
+   * writes one. Typing this `string` would be a lie that lets a null flow into
+   * StageContext.transcript (which is genuinely `string` — every enrichment stage
+   * interpolates it into an LLM prompt), so callers must decide explicitly what to do
+   * when it is null rather than have the type hide the case.
+   */
+  transcript: string | null;
   cleaned_transcript: string | null;
   status: string;
+  transcript_provider_id: string | null;
 }
 
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
   const rows = await sql<EntryRow[]>`
-    select id, user_id, transcript, cleaned_transcript, status
+    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id
     from public.entries where id = ${entryId}
   `;
   return rows[0] ?? null;
+}
+
+/** The Storage object path for an entry awaiting async transcription (set by the
+ * upload RPC, cleared once the worker submits the audio to AssemblyAI), plus the
+ * AssemblyAI transcript id persisted in that SAME update. processTranscription
+ * uses transcriptProviderId to tell "never submitted" (both null) apart from
+ * "already submitted, this is a redelivery" (audio_path null, provider id set) —
+ * see its doc comment. */
+export async function getEntryAudio(
+  entryId: string,
+): Promise<{ audioPath: string | null; transcriptProviderId: string | null } | null> {
+  const rows = await sql<{ audio_path: string | null; transcript_provider_id: string | null }[]>`
+    select audio_path, transcript_provider_id from public.entries where id = ${entryId}
+  `;
+  return rows[0]
+    ? { audioPath: rows[0].audio_path, transcriptProviderId: rows[0].transcript_provider_id }
+    : null;
 }
 
 /** Partial update of an entry; always bumps updated_at via the table trigger. */
@@ -131,14 +158,139 @@ export async function updateEntry(entryId: string, patch: Record<string, unknown
 }
 
 /**
+ * Atomically hand a completed transcription off to the enrichment pipeline: write the
+ * transcript, flip the entry to 'received', clear transcript_provider_id, AND enqueue
+ * entry_pipeline — all in ONE transaction.
+ *
+ * These two writes MUST NOT be separate statements. The transcription webhook only
+ * applies a delivery while the entry is still 'transcribing' with a matching
+ * transcript_provider_id (see handleTranscriptionWebhook's isAwaitingThisTranscription
+ * guard). That guard reads exactly the state this update mutates, so if the update
+ * committed and the enqueue then failed, the 500 we return would buy nothing: the
+ * retried webhook would see an entry no longer awaiting this transcription, ack, and
+ * discard — stranding the entry in 'received' holding a transcript that never reaches
+ * enrichment. Committing both or neither is what keeps the retry path meaningful.
+ */
+export async function completeTranscription(
+  entryId: string,
+  expectedProviderId: string,
+  transcript: string,
+  queue: string,
+  payload: Record<string, unknown>,
+): Promise<boolean> {
+  const applied = await sql.begin(async (tx) => {
+    const rows = await tx`
+      update public.entries
+         set transcript = ${transcript}, status = 'received', transcript_provider_id = null
+       where id = ${entryId}
+         and status = 'transcribing'
+         and transcript_provider_id = ${expectedProviderId}
+      returning id
+    `;
+    // Re-check inside the transaction, not just in the caller. The webhook's
+    // isAwaitingThisTranscription guard reads the row over a separate connection
+    // moments earlier, so between that read and this write the entry can legitimately
+    // move on — reconcile_stuck_transcriptions (20260724000004 / 20260724000007) flips
+    // long-pending entries to 'failed'. An unconditional update would resurrect such an
+    // entry to 'received' and enqueue enrichment for a transcript it is no longer
+    // awaiting. Making the guard part of the UPDATE's own predicate closes that window:
+    // the row is re-read under the write lock, so the check and the write are one step.
+    if (rows.length === 0) return false;
+    await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::jsonb)`;
+    return true;
+  });
+  return applied as boolean;
+}
+
+/**
+ * Mark an entry AND its pipeline job failed in one transaction, unconditionally.
+ *
+ * The guarded {@link failTranscription} is for the webhook, where the entry must still
+ * be awaiting a specific transcription. This one is for callers that have already
+ * decided the work is over regardless of the entry's current state — the worker's
+ * max-delivery-attempts poison guard. Split writes there could leave the entry 'failed'
+ * with its job row stuck 'running', which is the same inconsistency the sweep and the
+ * webhook were both just fixed for.
+ */
+export async function failEntryAndJob(
+  entryId: string,
+  entryError: string,
+  jobError: string,
+): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`
+      update public.entries
+         set status = 'failed', analysis_error = ${entryError}
+       where id = ${entryId}
+    `;
+    await tx`
+      update public.pipeline_jobs
+         set status = 'failed', error = ${jobError}, updated_at = now()
+       where entry_id = ${entryId}
+    `;
+  });
+}
+
+/**
+ * Terminal-failure counterpart to {@link completeTranscription}: mark the entry failed
+ * and fail its pipeline_jobs row in ONE transaction, under the same in-transaction
+ * guard.
+ *
+ * Same two reasons as the success path. Split writes could leave an entry 'failed'
+ * while its job row stays 'running' forever (breaking job observability and the
+ * reconcile sweep), and an unconditional update could flip an entry that has already
+ * moved on. Returns false when the entry is no longer awaiting this transcription, so
+ * the caller can ack without having written anything.
+ */
+export async function failTranscription(
+  entryId: string,
+  expectedProviderId: string,
+  entryError: string,
+  jobError: string,
+): Promise<boolean> {
+  const applied = await sql.begin(async (tx) => {
+    const rows = await tx`
+      update public.entries
+         set status = 'failed', analysis_error = ${entryError}
+       where id = ${entryId}
+         and status = 'transcribing'
+         and transcript_provider_id = ${expectedProviderId}
+      returning id
+    `;
+    if (rows.length === 0) return false;
+    await tx`
+      update public.pipeline_jobs
+         set status = 'failed', error = ${jobError}, updated_at = now()
+       where entry_id = ${entryId}
+    `;
+    return true;
+  });
+  return applied as boolean;
+}
+
+/**
  * Claim the job for processing. Returns the new attempt count, or null if the
  * job is already terminal (done/failed) — the message is then a stale redelivery.
+ *
+ * BOTH terminal states are excluded. Previously only 'done' was, which contradicted
+ * this contract: a job that failJob had already marked 'failed' was re-claimed and
+ * fully reprocessed whenever its message came back (archiveMessage threw, or the
+ * Cloud Run instance recycled before the archive landed), burning LLM spend on an
+ * entry the user was already shown as failed, once per redelivery until the
+ * max-attempts guard in worker.ts finally archived it.
+ *
+ * This does NOT disable retries. The normal failure path archives its message, so a
+ * redelivery of a 'failed' job only ever happens by accident, never by design; and a
+ * user-initiated retry goes through reanalyze_entry (20260621000003), which resets
+ * the row to status='pending' + attempt=0 and is therefore claimable again.
+ * 'running' is deliberately still claimable — that is the in-flight redelivery case
+ * processTranscription depends on (see its transcriptProviderId guard).
  */
 export async function claimJob(entryId: string): Promise<{ attempt: number } | null> {
   const rows = await sql<{ attempt: number }[]>`
     update public.pipeline_jobs
     set status = 'running', attempt = attempt + 1, updated_at = now()
-    where entry_id = ${entryId} and status not in ('done')
+    where entry_id = ${entryId} and status not in ('done', 'failed')
     returning attempt
   `;
   return rows[0] ?? null;

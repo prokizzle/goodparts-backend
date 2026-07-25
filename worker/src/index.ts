@@ -1,8 +1,9 @@
 import http from "node:http";
 import { config } from "./config.ts";
-import { closeDb, upsertSubscription } from "./db.ts";
+import { closeDb, completeTranscription, failTranscription, getEntry, upsertSubscription } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenuecat.ts";
+import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
 
@@ -105,6 +106,171 @@ async function handleRevenueCatWebhook(req: http.IncomingMessage, res: http.Serv
   return safeRespond(res, 200, JSON.stringify({ applied }));
 }
 
+/** Pure parser for the AssemblyAI webhook body (`{ transcript_id, status }`).
+ *  Tolerates malformed/garbage input by returning null rather than throwing.
+ *  Exported for tests. */
+export function parseTranscriptionWebhook(raw: string): { transcriptId: string; status: string } | null {
+  try {
+    const o = JSON.parse(raw) as { transcript_id?: string; status?: string } | null;
+    if (o && typeof o.transcript_id === "string" && typeof o.status === "string") {
+      return { transcriptId: o.transcript_id, status: o.status };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * AssemblyAI completion webhook. Verify the shared secret echoed back in the
+ * WEBHOOK_AUTH_HEADER header (imported from assemblyai.ts, the same constant the
+ * submitting side registered with AssemblyAI, so the two sides can never drift),
+ * fetch the transcript text, write it to the entry, flip it to 'received', and
+ * hand off to the existing enrichment pipeline. entry_id arrives in the query
+ * string (AssemblyAI webhooks carry no custom body fields we control).
+ *
+ * Idempotent against duplicate/late deliveries: EVERY status-writing branch (both
+ * the completed one and the failure one) only applies when the entry is still
+ * 'transcribing' and its transcript_provider_id still matches the delivered
+ * transcript_id — otherwise the delivery is acked without touching
+ * entries.status/transcript or re-enqueueing.
+ *
+ * Exported for tests — constructing a real HTTP server/socket per test would be
+ * worse than calling the handler directly with fake req/res objects.
+ */
+export async function handleTranscriptionWebhook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  res.on("error", () => {}); // a write to a dead socket must not crash the process
+  const header = req.headers[WEBHOOK_AUTH_HEADER];
+  if (!authorizeWebhook(Array.isArray(header) ? header[0] : header, config.transcriptionWebhookSecret)) {
+    return safeRespond(res, 401);
+  }
+  // A malformed request-target makes the URL constructor throw. Unhandled, that
+  // rejection surfaces as a 500 through the caller's .catch, and AssemblyAI retries a
+  // 5xx — so a permanently invalid URL would be retried forever. It is a client error,
+  // not a server one: answer 400 so the delivery is dropped.
+  let entryId: string | null;
+  try {
+    entryId = new URL(req.url ?? "", "http://localhost").searchParams.get("entry_id");
+  } catch {
+    return safeRespond(res, 400, "invalid url");
+  }
+  if (!entryId) return safeRespond(res, 400, "missing entry_id");
+
+  let body: string;
+  try {
+    body = await readBody(req);
+  } catch (e) {
+    return safeRespond(res, (e as Error)?.message === "body too large" ? 413 : 400);
+  }
+  const payload = parseTranscriptionWebhook(body);
+  if (!payload) return safeRespond(res, 400, "invalid body");
+
+  try {
+    // entry_pipeline's processEntry(entryId, userId) uses userId for real work
+    // (incrementTrial, cost telemetry via llmContext) rather than as a mere label,
+    // so — unlike a naive `user_id: null` — source the real uid from the entry row
+    // before enqueueing.
+    const entry = await getEntry(entryId);
+    if (!entry) {
+      // Entry vanished (e.g. deleted) between submission and callback — nothing to
+      // write back to. Ack so AssemblyAI doesn't retry a hopeless callback, but
+      // still discard the remote transcript.
+      await deleteTranscript(payload.transcriptId);
+      return safeRespond(res, 200, "entry not found");
+    }
+    // AssemblyAI may deliver the same webhook more than once (or, rarely, a stale
+    // delivery for a transcription this entry has since moved past — e.g. a
+    // superseded transcript_provider_id). Only a genuine, still-pending delivery
+    // should be applied: the entry must still be waiting on THIS transcription.
+    // Otherwise a duplicate/late delivery would stomp entries.status on an entry
+    // that has already moved on — a completed redelivery would push an enriched
+    // entry back to 'received' and re-enqueue entry_pipeline (a message claimJob
+    // then silently drops because pipeline_jobs.status is already 'done',
+    // permanently stranding the entry's displayed status), and an error redelivery
+    // would flip a healthy 'received'/'enriched' entry to 'failed', destroying a
+    // transcript the user already has. Both branches therefore sit BEHIND this one
+    // guard — it is deliberately evaluated before the completed/non-completed split
+    // so the two paths can never drift into subtly different idempotency rules. Ack
+    // (2xx) so AssemblyAI stops retrying, and still discard the remote transcript —
+    // that cleanup is idempotent and safe to repeat.
+    const isAwaitingThisTranscription =
+      entry.status === "transcribing" && entry.transcript_provider_id === payload.transcriptId;
+    if (!isAwaitingThisTranscription) {
+      await deleteTranscript(payload.transcriptId);
+      return safeRespond(res, 200, "ignored");
+    }
+    if (payload.status !== "completed" && payload.status !== "error") {
+      // NON-TERMINAL delivery. AssemblyAI's status vocabulary is
+      // 'queued' | 'processing' | 'completed' | 'error' (TranscriptStatus,
+      // supabase/functions/transcribe/handler.ts). Only 'error' is a terminal failure.
+      // Treating everything-not-'completed' as terminal — as this branch used to — would
+      // let a 'queued'/'processing' delivery (or any status AssemblyAI adds later) mark
+      // the entry 'failed' and DELETE a transcript that is still being produced,
+      // destroying the recording's only transcription while it is mid-flight.
+      //
+      // Ack 2xx so AssemblyAI stops retrying THIS delivery, but mutate nothing and
+      // delete nothing: the entry is still legitimately awaiting its terminal callback,
+      // and if that callback never arrives the reconcile sweep
+      // (20260724000004 / 20260724000007) is what recovers it.
+      return safeRespond(res, 200, "pending");
+    }
+    if (payload.status !== "completed") {
+      // Mirror processEntry's/processTranscription's own terminal-failure path
+      // (pipeline.ts): fail the pipeline_jobs row alongside the entry so
+      // pipeline_jobs.status reflects terminal state too — otherwise the row
+      // processTranscription claimed as 'running' stays 'running' forever,
+      // breaking job observability and the reconcile sweep. setJobStage is
+      // deliberately NOT called here: it only tracks progress *between*
+      // successive stages of an in-flight job (see the ENTRY_STAGES loop in
+      // pipeline.ts), and every other terminal-failure branch in this codebase
+      // (processEntry's catch block, processTranscription's audio-missing
+      // branch) likewise leaves stage untouched on failure — the terminal state
+      // is carried by pipeline_jobs.status + error, not by stage.
+      //
+      // Both writes are ONE transaction under the same in-transaction guard as the
+      // success path — see failTranscription in db.ts. Split writes could strand the
+      // job row 'running' behind a 'failed' entry, and an unconditional update could
+      // flip an entry the reconcile sweep already moved on.
+      await failTranscription(
+        entryId,
+        payload.transcriptId,
+        "Transcription failed. Please try again.",
+        `assemblyai status: ${payload.status}`,
+      );
+      await deleteTranscript(payload.transcriptId);
+      return safeRespond(res, 200, "ignored");
+    }
+    const text = await fetchTranscriptText(payload.transcriptId);
+    // Clear transcript_provider_id on completion so the reconciliation sweep never
+    // re-processes an entry the webhook already finished.
+    //
+    // The entry update and the entry_pipeline enqueue are ONE transaction, not two
+    // statements. Doing them separately is not retry-safe: the isAwaitingThisTranscription
+    // guard above keys off exactly the columns this update changes, so a committed update
+    // followed by a failed enqueue would leave the 500 we return meaningless — the retried
+    // webhook would ack and discard, stranding the entry in 'received' with a transcript
+    // that never reaches enrichment. See completeTranscription in db.ts.
+    //
+    // It re-checks the isAwaitingThisTranscription condition inside its own UPDATE
+    // predicate and returns false if the entry moved on between our read and the write
+    // (the reconcile sweep can flip a long-pending entry to 'failed' in that window).
+    // Nothing is written or enqueued in that case — ack like any other stale delivery.
+    const applied = await completeTranscription(
+      entryId,
+      payload.transcriptId,
+      text,
+      config.queues.entryPipeline,
+      { entry_id: entryId, user_id: entry.user_id },
+    );
+    await deleteTranscript(payload.transcriptId);
+    if (!applied) return safeRespond(res, 200, "ignored");
+    return safeRespond(res, 200, JSON.stringify({ ok: true }));
+  } catch (err) {
+    console.error("transcription webhook: db/aai error", err);
+    return safeRespond(res, 500);
+  }
+}
+
 // One-off admin: backfill cumulative summaries for parts that lack one (same
 // shared-secret auth as the webhook). Bounded + idempotent — call repeatedly
 // until `written` is 0. Body: optional { "limit": <1..200> }.
@@ -133,52 +299,86 @@ async function handleBackfill(req: http.IncomingMessage, res: http.ServerRespons
   }
 }
 
-// Cloud Run requires the container to listen on $PORT; this serves health, the
-// RevenueCat subscription webhook, and the admin backfill.
-const server = http.createServer((req, res) => {
-  if (req.method === "POST" && req.url === "/webhooks/revenuecat") {
-    handleRevenueCatWebhook(req, res).catch((err) => {
-      console.error("revenuecat webhook: handler crashed", err);
-      safeRespond(res, 500);
-    });
-    return;
-  }
-  if (req.method === "POST" && req.url === "/admin/backfill-part-summaries") {
-    handleBackfill(req, res).catch((err) => {
-      console.error("backfill: handler crashed", err);
-      safeRespond(res, 500);
-    });
-    return;
-  }
-  if (req.url === "/health" || req.url === "/") {
-    res.writeHead(200, { "content-type": "text/plain" });
-    res.end("ok");
-    return;
-  }
-  res.writeHead(404);
-  res.end();
-});
-server.listen(config.port, () => console.log(`worker: server on :${config.port}`));
-
-const loop = runLoop().catch((err) => {
-  console.error("worker: fatal loop error", err);
-  captureError(err, { flow: "runLoop" });
-  process.exitCode = 1;
-});
-
-async function shutdown(signal: string): Promise<void> {
-  console.log(`worker: ${signal} received, shutting down`);
-  stop();
-  server.close();
-  // Bound the wait so we finish well inside Cloud Run's SIGTERM grace window
-  // rather than risking a SIGKILL mid-flush.
-  await Promise.race([loop, new Promise((r) => setTimeout(r, 8000))]);
-  await closeDb();
-  // Flush buffered Sentry events (e.g. a fatal loop error captured above) before
-  // exiting, or they'd be dropped. Bounded so it stays inside the SIGTERM grace.
-  await flushSentry();
-  process.exit(0);
+/**
+ * Predicate for the bootstrap guard below: should the worker actually bind a
+ * port and start its background loops? Pure + exported (mirrors
+ * assertTranscriptionCallbackConfigured in pipeline.ts) purely so the
+ * fail-safe direction is unit-testable without executing the side-effecting
+ * server-startup code itself (binding a real port, starting the DB polling
+ * loop, registering process signal handlers).
+ *
+ * Compares against the EXACT string Vitest sets — process.env.VITEST = "true"
+ * (verified in node_modules/vitest/dist/chunks/cli-api.*.js) — rather than
+ * mere presence/truthiness. This must fail SAFE toward the worker actually
+ * starting, since staying down silently (no HTTP server, no drain loops) is
+ * the outage, not a false positive: a deploy environment where VITEST is
+ * accidentally set to "false"/"0"/anything else is not a real Vitest run, so
+ * this returns true and the server starts normally.
+ */
+export function shouldStartServer(vitestEnv: string | undefined): boolean {
+  return vitestEnv !== "true";
 }
 
-process.on("SIGTERM", () => void shutdown("SIGTERM"));
-process.on("SIGINT", () => void shutdown("SIGINT"));
+// Cloud Run requires the container to listen on $PORT; this serves health, the
+// RevenueCat subscription webhook, the transcription completion webhook, and the
+// admin backfill. Skipped under Vitest — see shouldStartServer above for the
+// exact predicate and why it's fail-safe — so unit tests can import route
+// handlers from this module without binding a real port or kicking off the
+// live DB polling loop / process signal handlers.
+if (shouldStartServer(process.env.VITEST)) {
+  const server = http.createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/webhooks/revenuecat") {
+      handleRevenueCatWebhook(req, res).catch((err) => {
+        console.error("revenuecat webhook: handler crashed", err);
+        safeRespond(res, 500);
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/admin/backfill-part-summaries") {
+      handleBackfill(req, res).catch((err) => {
+        console.error("backfill: handler crashed", err);
+        safeRespond(res, 500);
+      });
+      return;
+    }
+    if (req.url === "/health" || req.url === "/") {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.end("ok");
+      return;
+    }
+    // Use startsWith — the URL carries the `?entry_id=` query string.
+    if (req.method === "POST" && req.url?.startsWith("/webhooks/transcription")) {
+      handleTranscriptionWebhook(req, res).catch((err) => {
+        console.error("transcription webhook: handler crashed", err);
+        safeRespond(res, 500);
+      });
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  server.listen(config.port, () => console.log(`worker: server on :${config.port}`));
+
+  const loop = runLoop().catch((err) => {
+    console.error("worker: fatal loop error", err);
+    captureError(err, { flow: "runLoop" });
+    process.exitCode = 1;
+  });
+
+  async function shutdown(signal: string): Promise<void> {
+    console.log(`worker: ${signal} received, shutting down`);
+    stop();
+    server.close();
+    // Bound the wait so we finish well inside Cloud Run's SIGTERM grace window
+    // rather than risking a SIGKILL mid-flush.
+    await Promise.race([loop, new Promise((r) => setTimeout(r, 8000))]);
+    await closeDb();
+    // Flush buffered Sentry events (e.g. a fatal loop error captured above) before
+    // exiting, or they'd be dropped. Bounded so it stays inside the SIGTERM grace.
+    await flushSentry();
+    process.exit(0);
+  }
+
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}

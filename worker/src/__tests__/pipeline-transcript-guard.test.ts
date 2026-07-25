@@ -1,0 +1,137 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+
+// pipeline.ts imports every stage, and each stage imports from db.ts — keep the mock
+// complete so ESM named-import validation doesn't choke on a missing binding.
+vi.mock("../db.ts", () => ({
+  sql: vi.fn(),
+  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  getEntryAudio: vi.fn(async () => null),
+  getEntry: vi.fn(async () => null),
+  completeJob: vi.fn(async () => {}),
+  enqueue: vi.fn(async () => {}),
+  incrementTrial: vi.fn(async () => {}),
+  updateEntry: vi.fn(async () => {}),
+  setJobStage: vi.fn(async () => {}),
+  failJob: vi.fn(async () => {}),
+}));
+vi.mock("../storage.ts", () => ({
+  downloadAudio: vi.fn(async () => new Uint8Array([1])),
+  deleteAudio: vi.fn(async () => {}),
+}));
+vi.mock("../assemblyai.ts", () => ({ submitTranscription: vi.fn(async () => "t_1") }));
+vi.mock("../sentry.ts", () => ({
+  captureError: vi.fn(),
+  initSentry: vi.fn(),
+  flushSentry: vi.fn(async () => {}),
+}));
+
+import { processEntry, processPostEnrichment } from "../pipeline.ts";
+import { getEntry, updateEntry, failJob, completeJob, enqueue, incrementTrial } from "../db.ts";
+import { captureError } from "../sentry.ts";
+import type { Stage } from "../stages/types.ts";
+
+beforeEach(() => vi.clearAllMocks());
+
+/** A stage that records the transcript it was handed, so we can prove a null never
+ *  reaches StageContext (whose `transcript` is typed `string`). */
+function recordingStage(seen: (string | null | undefined)[]): Stage {
+  return {
+    name: "cleaning",
+    run: async (ctx) => {
+      seen.push(ctx.transcript);
+    },
+  };
+}
+
+const ENTRY = {
+  id: "e1",
+  user_id: "u1",
+  transcript: null as string | null,
+  cleaned_transcript: null,
+  status: "received",
+  transcript_provider_id: null,
+};
+
+describe("processEntry with a null transcript (entries.transcript is nullable since the audio-first path)", () => {
+  it("fails the entry and the job terminally instead of running any stage", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: null });
+    const seen: (string | null | undefined)[] = [];
+
+    const res = await processEntry("e1", "u1", [recordingStage(seen)]);
+
+    expect(res).toEqual({ status: "failed", error: "transcript missing" });
+    expect(seen).toEqual([]); // no stage ran — no null ever reached StageContext
+    expect(updateEntry).toHaveBeenCalledWith("e1", {
+      status: "failed",
+      analysis_error: "transcript missing",
+    });
+    expect(failJob).toHaveBeenCalledWith("e1", "transcript missing");
+  });
+
+  it("does not enrich, complete the job, count the trial, or enqueue post-enrichment", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: null });
+
+    await processEntry("e1", "u1", [recordingStage([])]);
+
+    expect(completeJob).not.toHaveBeenCalled();
+    expect(incrementTrial).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(updateEntry).not.toHaveBeenCalledWith("e1", { status: "enriched" });
+  });
+
+  it("reports the broken invariant to Sentry with processEntry's tag shape", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: null });
+
+    await processEntry("e1", "u1", [recordingStage([])]);
+
+    expect(captureError).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({ flow: "processEntry", entryId: "e1", userId: "u1" }),
+    );
+  });
+
+  it("still runs normally when the transcript is present", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: "spoken words" });
+    const seen: (string | null | undefined)[] = [];
+
+    const res = await processEntry("e1", "u1", [recordingStage(seen)]);
+
+    expect(res).toEqual({ status: "done" });
+    expect(seen).toEqual(["spoken words"]);
+    expect(failJob).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty-string transcript as present (only null is the broken invariant)", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: "" });
+    const seen: (string | null | undefined)[] = [];
+
+    const res = await processEntry("e1", "u1", [recordingStage(seen)]);
+
+    expect(res.status).toBe("done");
+    expect(seen).toEqual([""]);
+  });
+});
+
+describe("processPostEnrichment with a null transcript", () => {
+  it("skips (best-effort queue) without running any stage or failing the enriched entry", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: null, status: "enriched" });
+    const seen: (string | null | undefined)[] = [];
+
+    const res = await processPostEnrichment("e1", "u1", [recordingStage(seen)]);
+
+    expect(res).toEqual({ status: "skipped" });
+    expect(seen).toEqual([]);
+    expect(updateEntry).not.toHaveBeenCalled();
+    expect(failJob).not.toHaveBeenCalled();
+  });
+
+  it("runs the stages normally when the transcript is present", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY, transcript: "spoken words", status: "enriched" });
+    const seen: (string | null | undefined)[] = [];
+
+    const res = await processPostEnrichment("e1", "u1", [recordingStage(seen)]);
+
+    expect(res).toEqual({ status: "done" });
+    expect(seen).toEqual(["spoken words"]);
+  });
+});
