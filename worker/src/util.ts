@@ -55,3 +55,20 @@ export function clampConfidence(value: unknown): number {
     ? Math.min(1, Math.max(0, value))
     : 0;
 }
+
+/**
+ * Whether a string is a canonical UUID, used to reject ids that could never name a row
+ * BEFORE they reach a query.
+ *
+ * `entries.id` and `pipeline_jobs.entry_id` are `uuid`, so Postgres raises 22P02
+ * (invalid_text_representation) on any non-UUID input. Both places that accept an
+ * externally-supplied entry id treat a thrown query as retryable, which turns a
+ * permanently malformed id into an infinite retry loop:
+ *   - the drain loops (worker.ts) leave the pgmq message unarchived for redelivery;
+ *   - the AssemblyAI webhook (index.ts) answers 500, and AssemblyAI retries 5xx.
+ * Neither input can ever become valid, so both must fail fast instead.
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export function isUuid(v: string): boolean {
+  return UUID_RE.test(v);
+}

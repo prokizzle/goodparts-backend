@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalize, clampConfidence, mapWithConcurrency, stripRoleSuffix } from "../util.ts";
+import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix } from "../util.ts";
 
 describe("stripRoleSuffix", () => {
   it("strips a trailing role suffix", () => {
@@ -87,5 +87,25 @@ describe("clampConfidence", () => {
     expect(clampConfidence("0.9")).toBe(0);
     expect(clampConfidence(null)).toBe(0);
     expect(clampConfidence(undefined)).toBe(0);
+  });
+});
+
+describe("isUuid", () => {
+  it("accepts a canonical uuid in either case", () => {
+    expect(isUuid("00000000-0000-0000-0000-0000000000ff")).toBe(true);
+    expect(isUuid("A0000000-0000-0000-0000-00000000000A")).toBe(true);
+  });
+
+  // Each of these would otherwise reach a uuid column and raise Postgres 22P02, which
+  // both callers treat as retryable — an unarchived pgmq message in the drain loops, a
+  // 500 that AssemblyAI retries in the webhook. None can ever become valid.
+  it("rejects ids that could never name a row", () => {
+    expect(isUuid("")).toBe(false); // readJobs' default for a missing entry_id
+    expect(isUuid("not-a-uuid")).toBe(false);
+    expect(isUuid("00000000-0000-0000-0000-0000000000")).toBe(false); // too short
+    expect(isUuid("00000000-0000-0000-0000-0000000000fff")).toBe(false); // too long
+    expect(isUuid("00000000000000000000000000000000")).toBe(false); // no hyphens
+    expect(isUuid("0000000g-0000-0000-0000-0000000000ff")).toBe(false); // non-hex
+    expect(isUuid(" 00000000-0000-0000-0000-0000000000ff")).toBe(false); // padded
   });
 });

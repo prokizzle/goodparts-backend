@@ -6,6 +6,7 @@ import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenue
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
+import { isUuid } from "./util.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -155,6 +156,12 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
     return safeRespond(res, 400, "invalid url");
   }
   if (!entryId) return safeRespond(res, 400, "missing entry_id");
+  // entries.id is a uuid, so a malformed entry_id makes the getEntry below raise
+  // Postgres 22P02. That lands in the catch, which answers 500 — and AssemblyAI retries
+  // 5xx, so a permanently invalid id would be redelivered forever. It can never become
+  // valid, so reject it here as the client error it is. Checked BEFORE reading the body
+  // for the same reason the auth check is: no work for a request that cannot succeed.
+  if (!isUuid(entryId)) return safeRespond(res, 400, "invalid entry_id");
 
   let body: string;
   try {

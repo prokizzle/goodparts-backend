@@ -17,7 +17,7 @@ vi.mock("../db.ts", () => ({
   // (not ""), which is the real shape of an audio-first entry in 'transcribing' —
   // entries.transcript is nullable until this very webhook writes it.
   getEntry: vi.fn(async () => ({
-    id: "e1",
+    id: "11111111-1111-1111-1111-111111111111",
     user_id: "u1",
     transcript: null as string | null,
     cleaned_transcript: null,
@@ -74,7 +74,7 @@ function makeReq(opts: { headers?: Record<string, string>; url?: string; body?: 
   const stream = new Readable({ read() {} }) as unknown as IncomingMessage & { complete?: boolean };
   Object.assign(stream, {
     headers: opts.headers ?? {},
-    url: opts.url ?? "/webhooks/transcription?entry_id=e1",
+    url: opts.url ?? "/webhooks/transcription?entry_id=11111111-1111-1111-1111-111111111111",
   });
   if (opts.body !== undefined) stream.push(Buffer.from(opts.body));
   stream.push(null); // EOF -> emits 'end'
@@ -179,6 +179,27 @@ describe("handleTranscriptionWebhook", () => {
     expect(getEntry).not.toHaveBeenCalled();
   });
 
+  // entries.id is a uuid, so a malformed entry_id would raise Postgres 22P02 inside
+  // getEntry, land in the catch, and answer 500 — which AssemblyAI retries, looping on a
+  // request that can never succeed. Verified against production before the fix:
+  // `?entry_id=not-a-uuid` returned 500 while a well-formed unknown uuid returned 200.
+  it("400s on a non-uuid entry_id instead of 500-looping, without touching the db", async () => {
+    const req = makeReq({
+      headers: AUTH,
+      url: "/webhooks/transcription?entry_id=not-a-uuid",
+      body: '{"transcript_id":"t_1","status":"completed"}',
+    });
+    const { res, status, body } = makeRes();
+
+    await handleTranscriptionWebhook(req, res);
+
+    expect(status()).toBe(400);
+    expect(body()).toBe("invalid entry_id");
+    expect(getEntry).not.toHaveBeenCalled();
+    expect(fetchTranscriptText).not.toHaveBeenCalled();
+    expect(deleteTranscript).not.toHaveBeenCalled();
+  });
+
   it("400s on an invalid webhook body", async () => {
     const req = makeReq({ headers: AUTH, body: "not json" });
     const { res, status } = makeRes();
@@ -194,18 +215,18 @@ describe("handleTranscriptionWebhook", () => {
 
     await handleTranscriptionWebhook(req, res);
 
-    expect(getEntry).toHaveBeenCalledWith("e1");
+    expect(getEntry).toHaveBeenCalledWith("11111111-1111-1111-1111-111111111111");
     expect(fetchTranscriptText).toHaveBeenCalledWith("t_1");
     // The entry update and the entry_pipeline enqueue go through ONE transactional
     // call, not two independent writes. A committed update paired with a failed
     // enqueue would disarm the isAwaitingThisTranscription guard and strand the entry
     // in 'received' with a transcript that never reaches enrichment.
     expect(completeTranscription).toHaveBeenCalledWith(
-      "e1",
+      "11111111-1111-1111-1111-111111111111",
       "t_1",
       "hello world",
       config.queues.entryPipeline,
-      { entry_id: "e1", user_id: "u1" },
+      { entry_id: "11111111-1111-1111-1111-111111111111", user_id: "u1" },
     );
     expect(updateEntry).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
@@ -228,7 +249,7 @@ describe("handleTranscriptionWebhook", () => {
     // processTranscription; this branch must terminate it too, or the row stays
     // 'running' forever behind a 'failed' entry.
     expect(failTranscription).toHaveBeenCalledWith(
-      "e1",
+      "11111111-1111-1111-1111-111111111111",
       "t_1",
       "Transcription failed. Please try again.",
       "assemblyai status: error",
@@ -264,7 +285,7 @@ describe("handleTranscriptionWebhook", () => {
 
   it("ignores a duplicate/late NON-completed delivery for an entry that is no longer 'transcribing' (e.g. already enriched), acking 2xx WITHOUT flipping it to failed", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({
-      id: "e1",
+      id: "11111111-1111-1111-1111-111111111111",
       user_id: "u1",
       transcript: "already enriched transcript",
       cleaned_transcript: "cleaned",
@@ -288,7 +309,7 @@ describe("handleTranscriptionWebhook", () => {
 
   it("ignores a NON-completed delivery whose transcript_id no longer matches the entry's stored transcript_provider_id (superseded transcription), acking 2xx without failing the entry", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({
-      id: "e1",
+      id: "11111111-1111-1111-1111-111111111111",
       user_id: "u1",
       transcript: null,
       cleaned_transcript: null,
@@ -360,7 +381,7 @@ describe("handleTranscriptionWebhook", () => {
 
   it("ignores a duplicate/late completed delivery for an entry that is no longer 'transcribing' (e.g. already enriched), acking 2xx without rewriting status/transcript or re-enqueueing", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({
-      id: "e1",
+      id: "11111111-1111-1111-1111-111111111111",
       user_id: "u1",
       transcript: "already enriched transcript",
       cleaned_transcript: "cleaned",
@@ -391,11 +412,11 @@ describe("handleTranscriptionWebhook", () => {
 
     expect(fetchTranscriptText).toHaveBeenCalledWith("t_1");
     expect(completeTranscription).toHaveBeenCalledWith(
-      "e1",
+      "11111111-1111-1111-1111-111111111111",
       "t_1",
       "hello world",
       config.queues.entryPipeline,
-      { entry_id: "e1", user_id: "u1" },
+      { entry_id: "11111111-1111-1111-1111-111111111111", user_id: "u1" },
     );
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(failJob).not.toHaveBeenCalled();
@@ -434,7 +455,7 @@ describe("handleTranscriptionWebhook", () => {
 
   it("ignores a completed delivery whose transcript_id no longer matches the entry's stored transcript_provider_id (a stale delivery superseded by a newer transcription), acking 2xx without rewriting status/transcript or re-enqueueing", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({
-      id: "e1",
+      id: "11111111-1111-1111-1111-111111111111",
       user_id: "u1",
       transcript: "",
       cleaned_transcript: null,

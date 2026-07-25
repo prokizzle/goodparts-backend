@@ -11,6 +11,7 @@ import {
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
+import { isUuid } from "./util.ts";
 
 let stopped = false;
 export function stop(): void {
@@ -21,17 +22,10 @@ function sleep(ms: number): Promise<void> {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-/**
- * pgmq payloads are not schema-validated, and readJobs defaults a missing entry_id to
- * "" (db.ts). entries.id is a uuid, so handing "" — or any non-uuid — to a query
- * raises Postgres 22P02, which the drain loops catch and then leave the message
- * unarchived for redelivery. That retries a permanently malformed message forever.
- * Such a message is poison by definition: no amount of retrying makes it parse.
- */
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function isUuid(v: string): boolean {
-  return UUID_RE.test(v);
-}
+// isUuid guards the drain loops below: pgmq payloads are not schema-validated and
+// readJobs defaults a missing entry_id to "" (db.ts), so a malformed id would raise
+// 22P02, leave the message unarchived, and redeliver forever. Shared with the webhook
+// handler in index.ts, which has the same hazard against AssemblyAI's 5xx retries.
 
 /** Drain the transcription queue (async AssemblyAI submission for long audio). */
 async function drainTranscription(): Promise<number> {
