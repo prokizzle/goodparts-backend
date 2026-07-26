@@ -13,8 +13,18 @@ each with a ref id. Choose up to 4 that would most benefit from clarification �
 records that are thin (no/short description or summary) or rarely revisited.
 
 For each, write ONE short, open question — a single sentence, at most 12 words — that:
-- evokes that part's theme, feeling, or situation WITHOUT naming it or labeling its role
-  (for a person you may use their name, but never the part's name or its IFS label);
+- ANCHORS the question in that record's OWN specifics — the situation it shows up in, the
+  felt quality, or what it does — taken from its description/summary, so the user can tell
+  which part of themselves is being asked about WITHOUT it being named or labelled (for a
+  person you may use their name, but never the part's name or its IFS label);
+- NEVER substitutes a bare pointer for that anchor. The prompt is shown ALONE on a card,
+  with no part name beside it, so "that feeling" / "that pressure" / "this thing" / a bare
+  "it" refer to nothing the user can see. A descriptive phrase is not a label — reach for
+  the concrete detail instead of a placeholder:
+    BAD:  "What does that feeling want you to know about it?"
+    BAD:  "When you feel that pressure, what are you afraid might happen next?"
+    GOOD: "When the meeting replays at 2am, what does that voice say?"
+    GOOD: "What might soften if that watchful voice took a quiet break?"
 - is genuinely open: it must NOT presuppose what the part is, why it acts, or how the user
   feels. Do not lead the user or ask them to confirm the system's existing read;
 - invites the user to speak freely, so their answer reveals new detail.

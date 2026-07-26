@@ -52,3 +52,63 @@ where created_at > now() - interval '7 days'
 group by stage, model
 order by usd desc;
 ```
+
+---
+
+# suggest-prompts anchoring eval
+
+A second, separate config (`suggest-prompts.eval.yaml`) answering a different question
+from the analyze comparison above: not *which model is cheapest* but **does the prompt
+reliably produce anchored questions**.
+
+## Run
+
+```bash
+cd worker/evals
+export OPENROUTER_API_KEY=...
+npx promptfoo@latest eval -c suggest-prompts.eval.yaml
+npx promptfoo@latest view
+```
+
+## The regression it pins
+
+On 2026-07-25 the stage emitted, for a part with a 214-char description and a 294-char
+summary:
+
+> "What does that feeling want you to know about it?"
+
+Server prompts render **alone** on the record card: the client maps them to text only and
+drops `target_id`, so no part name appears beside the question and "that feeling" points
+at nothing the user can see. (That rendering lives in the separate **goodparts** client
+repo — `src/components/journal/promptGenerator.ts` — not here; it is named for
+traceability, not as a path to open in this repo.) The cause was not a thin record and
+not a missing part name (the system prompt
+forbids naming the part **on purpose**: the names are machine labels like
+`the_flawed_one`, and telling someone "what does the flawed one want" would be
+presumptuous and clinically cold). It was that the *prohibition* was stated forcefully
+while the *evocation requirement* was stated weakly — and the cheapest way to satisfy a
+strong prohibition is to say nothing.
+
+## What it checks
+
+1. **is-json**
+2. **javascript / `assert-anchored.js`** — mechanical only: `ref` matches
+   `/^[pm]\d+$/` (a bad ref is silently dropped by `resolveSuggestions`), single
+   sentence, and an exact-match scan for the placeholder phrases actually seen failing.
+   Word count is **not** asserted — see below.
+3. **llm-rubric** — the judgement calls: could a reader seeing this question *completely
+   alone* tell which experience of theirs is being asked about, and is it brief?
+
+Note `assert-anchored.js`'s placeholder list is deliberately short and exact. A broader
+demonstrative+generic-noun regex was rejected: the app's own good history includes *"What
+would you want to say to the part of you that's hardest on yourself?"*, which such a rule
+flags as a false positive. That is also why the check lives here and **not** in the
+worker — silently dropping good prompts in production would be worse than the bug.
+
+**Why word count is not asserted.** The SYSTEM prompt asks for "at most 12 words", but
+that budget is aspirational rather than observed. Measured against real production
+output, prompts we consider *good* exceed it — *"If that critical voice had a tone, what
+would it sound like today?"* is 13 words, *"What would you want to say to the part of you
+that's hardest on yourself?"* is 15. A hard assert would fail exactly the output this
+eval exists to protect, so brevity is left to the rubric. Worth revisiting the 12-word
+figure in the prompt itself, since nothing currently meets it.
