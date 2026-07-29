@@ -1,0 +1,67 @@
+name: Edge Functions
+
+# Type-checks, lints, and tests the Deno edge functions (supabase/functions/).
+# These are invisible to every other workflow: Vitest never sees them (different
+# runtime), and the SQL workflows are path-filtered away from them. Their tests
+# cover the pure helpers each handler is split around — request construction,
+# response parsing, the audio size cap, the polling backoff — plus the handler's
+# auth and method gating. Self-hosted like migration-lint; no Docker needed.
+
+on:
+  pull_request:
+    paths:
+      - "supabase/functions/**"
+      - ".github/workflows/edge-functions.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "supabase/functions/**"
+      - ".github/workflows/edge-functions.yml"
+
+concurrency:
+  group: edge-functions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  deno:
+    name: Check, lint, test
+    runs-on: self-hosted
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Deno
+        uses: denoland/setup-deno@v2
+        with:
+          # Pinned for reproducible CI (bump intentionally), like migration-lint
+          # pins squawk-cli and pgtap pins the Supabase CLI. Deno 2.x matches
+          # `edge_runtime.deno_version = 2` in supabase/config.toml.
+          deno-version: v2.9.4
+
+      # Type-checks each deployed entrypoint and, transitively, the handler module
+      # it imports — including the pinned npm:@supabase/supabase-js specifier.
+      - name: Type check
+        run: |
+          deno check \
+            supabase/functions/transcribe/index.ts \
+            supabase/functions/suggest-part-names/index.ts
+
+      - name: Lint
+        run: deno lint supabase/functions/
+
+      # `deno fmt --check` is deliberately NOT run here. These files use single
+      # quotes throughout; deno fmt rewrites them to double, so gating on it would
+      # fail every one of them and force an unrelated reformat of the whole
+      # directory. Revisit only alongside a deliberate formatting decision.
+
+      # -A because the handler modules import an npm: specifier, which needs
+      # network and read access to resolve. The tests themselves stub fetch and
+      # reach no real service.
+      - name: Tests
+        run: deno test -A supabase/functions/

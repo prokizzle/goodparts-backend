@@ -1,0 +1,72 @@
+name: Worker
+
+# Type-checks, unit-tests, and builds the external pipeline worker (worker/).
+# Vitest is the only automated cover for the queue-draining, webhook, and stage
+# logic — the redelivery and idempotency rules there are load-bearing (a wrong
+# retry can delete a user's only recording) and neither squawk nor pgTAP can see
+# them. Kept separate from the SQL workflows so a migration-only change doesn't
+# run npm, and self-hosted like migration-lint because nothing here needs Docker
+# (pgtap.yml is on ubuntu-latest only because `supabase db start` requires it).
+
+on:
+  pull_request:
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
+  push:
+    branches:
+      - master
+    paths:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
+
+concurrency:
+  group: worker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: worker
+
+jobs:
+  worker:
+    name: Typecheck, test, build
+    runs-on: self-hosted
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          # Matches the `engines.node: >=22` floor in worker/package.json. Pinned
+          # to the floor rather than `latest` so CI fails on syntax the minimum
+          # supported runtime can't execute.
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      # `npm ci` (not `install`) so the committed lockfile is authoritative and a
+      # lockfile that has drifted from package.json fails here rather than
+      # silently resolving to different versions than a developer ran locally.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      # vitest.config.ts injects the env this needs; no secrets are required, and
+      # the DB client is constructed lazily and never connects.
+      - name: Unit tests
+        run: npm test
+
+      # Catches what --noEmit cannot: emit-time failures, and the
+      # rewriteRelativeImportExtensions rewriting that makes the .ts-extension
+      # imports resolve in dist/.
+      - name: Build
+        run: npm run build

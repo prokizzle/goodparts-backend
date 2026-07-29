@@ -12,6 +12,7 @@ Main components:
 - `worker/src/stages/`: individual pipeline stages.
 - `worker/evals/`: promptfoo evals for analyze-stage model and prompt changes.
 - `scripts/`: one-off and migration support scripts, currently BecomingOne Firestore-to-Supabase seeding.
+- `context/`: Context Mesh documentation — intent, decisions, patterns, and evolution history for the existing system.
 
 Architecture summary:
 
@@ -20,7 +21,22 @@ client -> public.submit_entry(...) -> entries + pipeline_jobs -> pgmq.entry_pipe
 worker -> ENTRY_STAGES -> enriched entry -> pgmq.post_enrichment -> POST_ENRICHMENT_STAGES
 ```
 
-The worker also serves `GET /health`, `POST /webhooks/revenuecat`, and `POST /admin/backfill-part-summaries`.
+The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription` (AssemblyAI completion callback), and `POST /admin/backfill-part-summaries`.
+
+## Context Files to Load
+
+Load the relevant Context Mesh files before starting work — they carry the intent and the technical decisions behind the code, which the code itself does not state.
+
+The `@` prefix below is an agent-tooling reference convention (the form Claude Code and similar agents use to pull a file into context), not part of the path. On disk these live under `context/` at the repository root — `@context/intent/project-intent.md` is `context/intent/project-intent.md`.
+
+- `@context/.context-mesh-framework.md` — framework rules and file-type separation (read first, once)
+- `@context/intent/project-intent.md` — always
+- `@context/intent/feature-*.md` — the feature you are touching
+- `@context/decisions/*.md` — the decisions that feature links to
+- `@context/knowledge/patterns/*.md` — the patterns to follow
+- `@context/knowledge/anti-patterns/*.md` — the failure modes this codebase has already paid for
+
+`AGENTS.md` (this file) and `CLAUDE.md` cover commands and invariants; `context/` covers why the system is shaped the way it is.
 
 ## Setup Commands
 
@@ -218,6 +234,39 @@ Before handing off a change:
 - Keep README and AGENTS.md in sync when commands, setup, or architecture changes.
 - Keep changes scoped to the requested behavior; avoid unrelated refactors.
 - Do not revert unrelated user changes in the working tree.
+
+## AI Agent Rules
+
+### Always
+
+- Load the relevant context files (above) before implementing.
+- Follow the decisions in `@context/decisions/`. If a decision is wrong, supersede it with a new decision file — do not silently contradict it in code.
+- Use the patterns in `@context/knowledge/patterns/`, especially the idempotency and fail-closed ones. This codebase's redelivery and webhook handling are load-bearing, not stylistic.
+- Update context after changes.
+
+### Never
+
+- Ignore a documented decision without superseding it.
+- Reintroduce anything in `@context/knowledge/anti-patterns/`. Each of those documents a real data-loss path, not a style preference.
+- Leave context stale after a behavior change.
+
+### After Any Change
+
+- Update the feature intent if user-visible behavior changed.
+- Add an entry to the relevant decision's Outcomes section if the implementation diverged from what was decided.
+- Update `@context/evolution/changelog.md`.
+- Add a new decision file if you made a technical choice that has a real alternative and a cost to reversing.
+
+## Definition of Done
+
+Before considering an implementation complete:
+
+- [ ] A decision file exists for any new technical choice, written before the implementation.
+- [ ] Code follows the documented patterns.
+- [ ] Existing decisions are respected, or explicitly superseded.
+- [ ] The relevant tests pass — `supabase test db` and Squawk for migrations; `npm test` and `npm run typecheck` in `worker/`; `deno test -A supabase/functions/` for edge functions. CI runs all four, but path filters mean only the workflows matching your changed paths will fire.
+- [ ] Context updated to reflect the change.
+- [ ] Changelog updated.
 
 ## Troubleshooting Notes
 

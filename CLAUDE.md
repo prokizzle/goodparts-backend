@@ -1,0 +1,111 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+`AGENTS.md` is the authoritative source for code style, security rules, and PR expectations — read it, and keep it in sync when commands or architecture change. This file adds the commands and the cross-file invariants that aren't visible from any single file.
+
+## Commands
+
+Worker (`cd worker` first — all npm scripts are scoped there):
+
+```bash
+npm install
+npm run dev          # node --watch --experimental-strip-types src/index.ts
+npm test             # vitest run
+npm run typecheck    # tsc --noEmit
+npm run build        # tsc -> dist/
+```
+
+Single Vitest test / file:
+
+```bash
+npx vitest run -t "<test name>"
+npx vitest run src/__tests__/pipeline-transcript-guard.test.ts
+```
+
+Database:
+
+```bash
+supabase start
+supabase db reset          # re-applies every migration
+supabase test db           # runs every supabase/tests/*.sql (pgTAP)
+supabase migration new <name>
+```
+
+`supabase test db` has no per-file filter — it runs every `supabase/tests/*.sql` in one pass (they're small; this is fine). The pgTAP extension is installed by the test runner, not by any migration, so a file run manually against the local DB fails on `plan()` unless you `create extension pgtap` first.
+
+Migration lint (what CI runs, per changed file):
+
+```bash
+npx --yes squawk-cli --config .squawk.toml supabase/migrations/<migration>.sql
+```
+
+Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`:
+
+```bash
+deno test -A supabase/functions/transcribe/index.test.ts
+deno test -A supabase/functions/suggest-part-names/index.test.ts
+```
+
+Seed script and evals:
+
+```bash
+node --test scripts/seed-becomingone-content.test.mjs
+node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
+
+cd worker/evals && export OPENROUTER_API_KEY=...
+npx promptfoo@latest eval                            # analyze-stage model comparison
+npx promptfoo@latest eval -c suggest-prompts.eval.yaml
+```
+
+CI (`.github/workflows/`): four path-filtered workflows — `migration-lint.yml` (Squawk 2.57.0, changed migrations only), `pgtap.yml` (Supabase CLI 2.109.0), `worker.yml` (Node 22: `npm ci`, typecheck, Vitest, build), `edge-functions.yml` (Deno 2.9.4: `deno check`, `deno lint`, `deno test -A`). All on the **self-hosted** runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. Path filters mean a migration-only change never runs npm, and a worker-only change never spins up Postgres — so check which workflow your change actually triggers before assuming it is covered.
+
+## Architecture
+
+The database is the authority. Clients never write domain tables directly: they call `security definer` RPCs (`submit_entry`, `submit_audio_entry`, `rename_part`, `merge_parts`, `merge_persons`, `resolve_prompt`, `reanalyze_entry`, `delete_account`, …) which enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS + column grants are the backstop; the RPC is the intended door.
+
+Four PGMQ queues, drained in order by one poll loop (`worker/src/worker.ts:runLoop`):
+
+```
+transcription    -> submit WAV to AssemblyAI, await webhook   (retryable)
+entry_pipeline   -> ENTRY_STAGES                              (terminal on failure)
+post_enrichment  -> POST_ENRICHMENT_STAGES                    (best-effort)
+seed_prompts     -> user-level onboarding seed                (best-effort)
+```
+
+Two entry paths converge on `entry_pipeline`:
+
+- **Text**: `submit_entry` writes the transcript inline and enqueues `entry_pipeline`.
+- **Audio**: client uploads `{uid}/{jobId}.wav` to the `entry-audio` bucket → `submit_audio_entry` enqueues `transcription` → the worker submits to AssemblyAI and **deletes the audio** → AssemblyAI calls `POST /webhooks/transcription?entry_id=…` → `handleTranscriptionWebhook` writes the transcript and enqueues `entry_pipeline` in one transaction.
+
+Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `stages/types.ts`. `ENTRY_STAGES` (cleanup → analyze → detect-persons → summarize-persons → map-relationships) is user-visible and **terminal on failure**: a throw marks the entry `failed` and the job `failed`, and the message is archived. `POST_ENRICHMENT_STAGES` (forecast, summarize-parts, synthesize-memory, embed, suggest-prompts, and three detect-* stages) is wrapped per-stage in try/catch and **always archived** — a failure there must never disturb an already-enriched entry.
+
+The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` (Cloud Run). The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
+
+LLM calls go through OpenRouter with `provider: { data_collection: "deny" }`. Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error.
+
+## Invariants that will bite you
+
+**Idempotency is load-bearing, not aspirational.** Every queue consumer and webhook must survive redelivery. The transcription path is the sharp edge: audio is deleted immediately after submission, so a wrong "retry" or a wrong "fail" destroys the user's only recording. Specifically —
+
+- A null `entries.audio_path` does **not** mean "never submitted". If `transcript_provider_id` is set, an earlier attempt already submitted; return `done` and archive without re-submitting (`pipeline.ts:processTranscription`).
+- `readCt > maxAttempts` does **not** imply a poison message on the transcription queue — a healthy submitted entry gets redelivered whenever `archiveMessage` didn't land. Check the already-submitted signal before failing (`worker.ts:drainTranscription`).
+- Every status-writing branch in `handleTranscriptionWebhook` sits behind one guard: entry still `transcribing` **and** `transcript_provider_id` still matches the delivered `transcript_id`. Don't split that guard across the completed/error paths.
+- AssemblyAI status is `queued | processing | completed | error`. Only `error` is terminal. Treating "not completed" as failure deletes an in-flight transcript.
+- The entry update and the `entry_pipeline` enqueue are one transaction (`db.ts:completeTranscription`) — the guard keys off exactly the columns that update changes, so splitting them strands entries.
+
+**Fail-closed config.** `config.ts` uses `required()` for `DATABASE_URL` / `OPENROUTER_API_KEY` and `?? ""` for secrets — an empty secret rejects everything rather than opening a hole. `assertTranscriptionCallbackConfigured` refuses to submit audio when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because the callback could never be received and the audio would already be gone.
+
+**Malformed queue payloads.** PGMQ payloads are unvalidated and `readJobs` defaults a missing `entry_id` to `""`, which raises Postgres `22P02` and redelivers forever. Guard with `isUuid` (`util.ts`) before any query — same hazard in the webhook handlers against AssemblyAI's 5xx retries.
+
+**Prompt duplication is intentional.** `worker/evals/analyze.prompt.js` mirrors the `SYSTEM` constant in `worker/src/stages/analyze.ts`; they can't share a module (worker is Node ESM, promptfoo is its own runtime). Edit both together. Eval datasets are synthetic on purpose — never paste real journal text into fixtures.
+
+**Scheduled recovery.** `reconcile_stuck_transcriptions()` runs every 5 minutes via `pg_cron` (migration `20260724000004`, refined by `…000007` and `…000009`). It is the safety net for lost webhooks — several worker branches deliberately do nothing and let it recover the entry, so don't "fix" them into eager failure.
+
+## Conventions
+
+Migrations are strictly ordered and additive — `YYYYMMDDNNNNNN_name.sql`, never edited after landing (see the `submit_audio_entry` / `reconcile` chains, each refinement a new file). Squawk runs with `assume_in_transaction = true` and `prefer-bigint-over-int` excluded.
+
+Worker TypeScript is ESM with **`.ts` extensions on relative imports** (`allowImportingTsExtensions` + `rewriteRelativeImportExtensions`), `strict` and `noUncheckedIndexedAccess` on. `vitest.config.ts` injects fake env so `config.ts`'s fail-fast import works — note `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` are pinned **empty** on purpose so `storage.test.ts` keeps asserting the unconfigured-worker contract; don't "helpfully" fill them in.
+
+Comments in this codebase carry the reasoning behind non-obvious control flow (why a branch acks instead of retries, why an order of writes matters). When changing that logic, update the comment — it's the only record of the failure mode being defended against.
