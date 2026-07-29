@@ -23,6 +23,7 @@ vi.mock("../db.ts", () => ({
     cleaned_transcript: null,
     status: "transcribing",
     transcript_provider_id: "t_1",
+    analysis_error: null,
   })),
   getEntryAudio: vi.fn(async () => null),
   updateEntry: vi.fn(async () => {}),
@@ -291,6 +292,7 @@ describe("handleTranscriptionWebhook", () => {
       cleaned_transcript: "cleaned",
       status: "enriched",
       transcript_provider_id: null,
+      analysis_error: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"error"}' });
     const { res, status } = makeRes();
@@ -315,6 +317,7 @@ describe("handleTranscriptionWebhook", () => {
       cleaned_transcript: null,
       status: "transcribing",
       transcript_provider_id: "t_2", // a newer transcription superseded t_1
+      analysis_error: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"error"}' });
     const { res, status } = makeRes();
@@ -379,6 +382,34 @@ describe("handleTranscriptionWebhook", () => {
     expect(deleteTranscript).not.toHaveBeenCalled();
   });
 
+  it("recovers a completed delivery for an entry reconcile already timed out, handing off to enrichment instead of discarding the transcript", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({
+      id: "11111111-1111-1111-1111-111111111111",
+      user_id: "u1",
+      transcript: null,
+      cleaned_transcript: null,
+      status: "failed",
+      transcript_provider_id: "t_1",
+      analysis_error: "Transcription timed out. Please try again.",
+    });
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
+    const { res, status, body } = makeRes();
+
+    await handleTranscriptionWebhook(req, res);
+
+    expect(fetchTranscriptText).toHaveBeenCalledWith("t_1");
+    expect(completeTranscription).toHaveBeenCalledWith(
+      "11111111-1111-1111-1111-111111111111",
+      "t_1",
+      "hello world",
+      config.queues.entryPipeline,
+      { entry_id: "11111111-1111-1111-1111-111111111111", user_id: "u1" },
+    );
+    expect(deleteTranscript).toHaveBeenCalledWith("t_1");
+    expect(status()).toBe(200);
+    expect(body()).toBe(JSON.stringify({ ok: true }));
+  });
+
   it("ignores a duplicate/late completed delivery for an entry that is no longer 'transcribing' (e.g. already enriched), acking 2xx without rewriting status/transcript or re-enqueueing", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({
       id: "11111111-1111-1111-1111-111111111111",
@@ -387,6 +418,7 @@ describe("handleTranscriptionWebhook", () => {
       cleaned_transcript: "cleaned",
       status: "enriched",
       transcript_provider_id: null,
+      analysis_error: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
     const { res, status } = makeRes();
@@ -461,6 +493,7 @@ describe("handleTranscriptionWebhook", () => {
       cleaned_transcript: null,
       status: "transcribing",
       transcript_provider_id: "t_2", // a newer transcription superseded t_1
+      analysis_error: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
     const { res, status } = makeRes();

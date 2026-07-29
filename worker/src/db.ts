@@ -1,6 +1,7 @@
 import postgres from "postgres";
 import { config } from "./config.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
+import { TRANSCRIPTION_TIMEOUT_ERROR } from "./util.ts";
 
 // `prepare: false` is required behind the Supabase transaction-mode pooler
 // (Supavisor). Use the pooler connection string in production.
@@ -125,11 +126,12 @@ export interface EntryRow {
   cleaned_transcript: string | null;
   status: string;
   transcript_provider_id: string | null;
+  analysis_error: string | null;
 }
 
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
   const rows = await sql<EntryRow[]>`
-    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id
+    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id, analysis_error
     from public.entries where id = ${entryId}
   `;
   return rows[0] ?? null;
@@ -163,13 +165,17 @@ export async function updateEntry(entryId: string, patch: Record<string, unknown
  * entry_pipeline — all in ONE transaction.
  *
  * These two writes MUST NOT be separate statements. The transcription webhook only
- * applies a delivery while the entry is still 'transcribing' with a matching
- * transcript_provider_id (see handleTranscriptionWebhook's isAwaitingThisTranscription
- * guard). That guard reads exactly the state this update mutates, so if the update
- * committed and the enqueue then failed, the 500 we return would buy nothing: the
- * retried webhook would see an entry no longer awaiting this transcription, ack, and
- * discard — stranding the entry in 'received' holding a transcript that never reaches
- * enrichment. Committing both or neither is what keeps the retry path meaningful.
+ * applies a delivery while the entry is still eligible (see
+ * {@link canCompleteTranscription} and handleTranscriptionWebhook). That guard reads
+ * exactly the state this update mutates, so if the update committed and the enqueue
+ * then failed, the 500 we return would buy nothing: the retried webhook would see an
+ * entry no longer awaiting this transcription, ack, and discard — stranding the entry
+ * in 'received' holding a transcript that never reaches enrichment. Committing both or
+ * neither is what keeps the retry path meaningful.
+ *
+ * Also accepts entries reconcile_stuck_transcriptions already marked failed with
+ * {@link TRANSCRIPTION_TIMEOUT_ERROR}: a late-but-valid completion webhook can still
+ * recover the transcript instead of discarding it.
  */
 export async function completeTranscription(
   entryId: string,
@@ -181,21 +187,34 @@ export async function completeTranscription(
   const applied = await sql.begin(async (tx) => {
     const rows = await tx`
       update public.entries
-         set transcript = ${transcript}, status = 'received', transcript_provider_id = null
+         set transcript = ${transcript},
+             status = 'received',
+             transcript_provider_id = null,
+             analysis_error = null
        where id = ${entryId}
-         and status = 'transcribing'
+         and transcript is null
          and transcript_provider_id = ${expectedProviderId}
+         and (
+           status = 'transcribing'
+           or (status = 'failed' and analysis_error = ${TRANSCRIPTION_TIMEOUT_ERROR})
+         )
       returning id
     `;
-    // Re-check inside the transaction, not just in the caller. The webhook's
-    // isAwaitingThisTranscription guard reads the row over a separate connection
-    // moments earlier, so between that read and this write the entry can legitimately
-    // move on — reconcile_stuck_transcriptions (20260724000004 / 20260724000007) flips
-    // long-pending entries to 'failed'. An unconditional update would resurrect such an
-    // entry to 'received' and enqueue enrichment for a transcript it is no longer
-    // awaiting. Making the guard part of the UPDATE's own predicate closes that window:
-    // the row is re-read under the write lock, so the check and the write are one step.
+    // Re-check inside the transaction, not just in the caller. The webhook guard reads
+    // the row over a separate connection moments earlier, so between that read and this
+    // write the entry can legitimately move on. Making the guard part of the UPDATE's
+    // own predicate closes that window: the row is re-read under the write lock, so
+    // the check and the write are one step. Only timeout-failed rows may be recovered;
+    // other terminal failures stay terminal.
     if (rows.length === 0) return false;
+    // reconcile_stuck_transcriptions fails the pipeline_jobs row alongside the entry.
+    // Reset a failed job so entry_pipeline's claimJob can run; a still-'running' job
+    // (the normal path) is untouched.
+    await tx`
+      update public.pipeline_jobs
+         set status = 'pending', stage = 'received', attempt = 0, error = null, updated_at = now()
+       where entry_id = ${entryId} and status = 'failed'
+    `;
     await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::jsonb)`;
     return true;
   });

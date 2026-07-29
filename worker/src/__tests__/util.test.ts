@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix } from "../util.ts";
+import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix, canCompleteTranscription, TRANSCRIPTION_TIMEOUT_ERROR } from "../util.ts";
 
 describe("stripRoleSuffix", () => {
   it("strips a trailing role suffix", () => {
@@ -107,5 +107,42 @@ describe("isUuid", () => {
     expect(isUuid("00000000000000000000000000000000")).toBe(false); // no hyphens
     expect(isUuid("0000000g-0000-0000-0000-0000000000ff")).toBe(false); // non-hex
     expect(isUuid(" 00000000-0000-0000-0000-0000000000ff")).toBe(false); // padded
+  });
+});
+
+describe("canCompleteTranscription", () => {
+  const base = {
+    transcript: null,
+    status: "transcribing",
+    transcript_provider_id: "t_1",
+    analysis_error: null,
+  };
+
+  it("accepts a transcribing entry with a matching provider id", () => {
+    expect(canCompleteTranscription(base, "t_1")).toBe(true);
+  });
+
+  it("accepts a reconcile timeout failure with a matching provider id", () => {
+    expect(
+      canCompleteTranscription(
+        {
+          ...base,
+          status: "failed",
+          analysis_error: TRANSCRIPTION_TIMEOUT_ERROR,
+        },
+        "t_1",
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects other terminal failures, stale provider ids, and entries that already have a transcript", () => {
+    expect(
+      canCompleteTranscription(
+        { ...base, status: "failed", analysis_error: "Transcription failed. Please try again." },
+        "t_1",
+      ),
+    ).toBe(false);
+    expect(canCompleteTranscription({ ...base, transcript_provider_id: "t_2" }, "t_1")).toBe(false);
+    expect(canCompleteTranscription({ ...base, transcript: "done" }, "t_1")).toBe(false);
   });
 });

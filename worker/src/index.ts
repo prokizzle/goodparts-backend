@@ -6,7 +6,7 @@ import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenue
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
-import { isUuid } from "./util.ts";
+import { canCompleteTranscription, isUuid } from "./util.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -195,17 +195,16 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
     // then silently drops because pipeline_jobs.status is already 'done',
     // permanently stranding the entry's displayed status), and an error redelivery
     // would flip a healthy 'received'/'enriched' entry to 'failed', destroying a
-    // transcript the user already has. Both branches therefore sit BEHIND this one
-    // guard — it is deliberately evaluated before the completed/non-completed split
-    // so the two paths can never drift into subtly different idempotency rules. Ack
-    // (2xx) so AssemblyAI stops retrying, and still discard the remote transcript —
-    // that cleanup is idempotent and safe to repeat.
-    const isAwaitingThisTranscription =
+    // transcript the user already has.
+    //
+    // Completed deliveries additionally accept entries reconcile_stuck_transcriptions
+    // already timed out (status 'failed' with the sweep's timeout message, provider
+    // id still set): a late completion webhook can recover the transcript instead of
+    // being discarded. Error deliveries stay strict ('transcribing' only) so a late
+    // error callback cannot destroy a recovered or enriched entry.
+    const awaitingError =
       entry.status === "transcribing" && entry.transcript_provider_id === payload.transcriptId;
-    if (!isAwaitingThisTranscription) {
-      await deleteTranscript(payload.transcriptId);
-      return safeRespond(res, 200, "ignored");
-    }
+    const awaitingCompletion = canCompleteTranscription(entry, payload.transcriptId);
     if (payload.status !== "completed" && payload.status !== "error") {
       // NON-TERMINAL delivery. AssemblyAI's status vocabulary is
       // 'queued' | 'processing' | 'completed' | 'error' (TranscriptStatus,
@@ -222,6 +221,10 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
       return safeRespond(res, 200, "pending");
     }
     if (payload.status !== "completed") {
+      if (!awaitingError) {
+        await deleteTranscript(payload.transcriptId);
+        return safeRespond(res, 200, "ignored");
+      }
       // Mirror processEntry's/processTranscription's own terminal-failure path
       // (pipeline.ts): fail the pipeline_jobs row alongside the entry so
       // pipeline_jobs.status reflects terminal state too — otherwise the row
@@ -244,6 +247,10 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
         "Transcription failed. Please try again.",
         `assemblyai status: ${payload.status}`,
       );
+      await deleteTranscript(payload.transcriptId);
+      return safeRespond(res, 200, "ignored");
+    }
+    if (!awaitingCompletion) {
       await deleteTranscript(payload.transcriptId);
       return safeRespond(res, 200, "ignored");
     }

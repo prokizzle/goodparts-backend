@@ -56,6 +56,28 @@ export function clampConfidence(value: unknown): number {
     : 0;
 }
 
+/** User-facing message written by reconcile_stuck_transcriptions on timeout. */
+export const TRANSCRIPTION_TIMEOUT_ERROR = "Transcription timed out. Please try again.";
+
+/** Minimal entry shape for transcription webhook eligibility checks. */
+export interface TranscriptionCompletableEntry {
+  transcript: string | null;
+  status: string;
+  transcript_provider_id: string | null;
+  analysis_error: string | null;
+}
+
+/** Whether a completed AssemblyAI webhook should apply to this entry row. */
+export function canCompleteTranscription(
+  entry: TranscriptionCompletableEntry,
+  transcriptId: string,
+): boolean {
+  if (entry.transcript !== null) return false;
+  if (entry.transcript_provider_id !== transcriptId) return false;
+  if (entry.status === "transcribing") return true;
+  return entry.status === "failed" && entry.analysis_error === TRANSCRIPTION_TIMEOUT_ERROR;
+}
+
 /**
  * Whether a string is a canonical UUID, used to reject ids that could never name a row
  * BEFORE they reach a query.
