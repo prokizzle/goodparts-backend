@@ -1,6 +1,6 @@
 -- submit_entry RPC: gate + atomic create + enqueue + idempotent replay (pgTAP).
 begin;
-select plan(21);
+select plan(26);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -170,6 +170,67 @@ select is(
      where user_id = '11111111-1111-1111-1111-111111111111'
        and client_submit_key = '7-1700000000000'),
   'a replay still resolves after the trial is exhausted'
+);
+
+-- ---------------------------------------------------------------------------
+-- Failed-entry retry (20260729140001_idempotent_replay_re_admit_failed)
+-- ---------------------------------------------------------------------------
+-- The section above deliberately left Alice trial-exhausted to prove the gate blocks
+-- her. This section is about failed-entry re-admission, not the gate, and it opens
+-- with a NEW key -- which has no replay fast path, so it must pass the gate to create
+-- a row. Give her trial headroom back, but leave her UNSUBSCRIBED: the retry path
+-- should hold for a free-tier user, not just a payer.
+set local role postgres;
+update public.profiles
+   set trial_entries_used = 0
+ where user_id = '11111111-1111-1111-1111-111111111111';
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+
+select set_config('test.text_failed_id',
+  public.submit_entry('failed retry take', null, null, '9-1700000000002')::text, true);
+
+set local role postgres;
+update public.entries
+  set status = 'failed', analysis_error = 'analyze blew up'
+  where id = current_setting('test.text_failed_id')::uuid;
+update public.pipeline_jobs
+  set status = 'failed', error = 'analyze blew up'
+  where entry_id = current_setting('test.text_failed_id')::uuid;
+select set_config('test.text_failed_pgmq_after_first',
+                  (select count(*)::text from pgmq.q_entry_pipeline), true);
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+
+select is(
+  public.submit_entry('failed retry take v2', null, null, '9-1700000000002')::text,
+  current_setting('test.text_failed_id'),
+  'a retry after pipeline failure returns the same entry id'
+);
+
+set local role postgres;
+select is(
+  (select status from public.entries where id = current_setting('test.text_failed_id')::uuid),
+  'received',
+  'the retry resets a failed text entry back to received'
+);
+select is(
+  (select transcript from public.entries where id = current_setting('test.text_failed_id')::uuid),
+  'failed retry take v2',
+  'the retry stores the new transcript'
+);
+select is(
+  (select count(*)::int from pgmq.q_entry_pipeline),
+  current_setting('test.text_failed_pgmq_after_first')::int + 1,
+  'the retry enqueues a new entry_pipeline message'
+);
+select is(
+  (select status from public.pipeline_jobs
+     where entry_id = current_setting('test.text_failed_id')::uuid),
+  'pending',
+  'the retry resets the pipeline job to pending'
 );
 
 select * from finish();

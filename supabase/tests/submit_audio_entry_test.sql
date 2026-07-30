@@ -8,7 +8,7 @@
 -- idempotent-retry guard added in
 -- 20260724000008_submit_audio_entry_idempotent_retry.sql (Erin, at the bottom).
 begin;
-select plan(45);
+select plan(50);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -437,6 +437,61 @@ select is(
       and i.indpred is not null
       and pg_get_indexdef(i.indexrelid) like '%(user_id, audio_object_key)%'),
   1, 'a partial UNIQUE index on (user_id, audio_object_key) backs the concurrent-retry guard'
+);
+
+-- ---------------------------------------------------------------------------
+-- Failed-entry retry (20260729140001_idempotent_replay_re_admit_failed)
+-- ---------------------------------------------------------------------------
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+values ('66666666-6666-6666-6666-666666666666', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'frank@test.dev', now(), now())
+on conflict do nothing;
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"66666666-6666-6666-6666-666666666666","role":"authenticated"}';
+
+select set_config('test.frank_failed_id',
+  public.submit_audio_entry('66666666-6666-6666-6666-666666666666/f1.wav', 120)::text, true);
+
+set local role postgres;
+update public.entries
+  set status = 'failed', analysis_error = 'Transcription failed. Please try again.',
+      audio_path = null, transcript_provider_id = 'aai-dead'
+  where id = current_setting('test.frank_failed_id')::uuid;
+select set_config('test.failed_retry_pgmq_after_first',
+                  (select count(*)::text from pgmq.q_transcription), true);
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"66666666-6666-6666-6666-666666666666","role":"authenticated"}';
+
+select is(
+  public.submit_audio_entry('66666666-6666-6666-6666-666666666666/f1.wav', 120)::text,
+  current_setting('test.frank_failed_id'),
+  'a retry after terminal transcription failure returns the same entry id'
+);
+
+set local role postgres;
+select is(
+  (select status from public.entries where id = current_setting('test.frank_failed_id')::uuid),
+  'transcribing',
+  'the retry resets a failed entry back to transcribing'
+);
+select is(
+  (select count(*)::int from pgmq.q_transcription),
+  current_setting('test.failed_retry_pgmq_after_first')::int + 1,
+  'the retry enqueues a new transcription message'
+);
+select is(
+  (select count::int from public.rate_limits
+     where user_id = '66666666-6666-6666-6666-666666666666' and bucket = 'entries'),
+  1,
+  'the retry consumes no additional daily quota'
+);
+select is(
+  (select status from public.pipeline_jobs
+     where entry_id = current_setting('test.frank_failed_id')::uuid),
+  'pending',
+  'the retry resets the pipeline job to pending'
 );
 
 select * from finish();
