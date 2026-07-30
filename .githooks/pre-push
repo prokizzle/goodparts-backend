@@ -1,0 +1,228 @@
+#!/usr/bin/env bash
+#
+# Pre-push verification, path-filtered.
+#
+# Why this exists: CI is deliberately path-filtered to four narrow workflows, which
+# means some changes reach the remote with nothing verifying them at all. The case that
+# prompted this was supabase/config.toml -- it is in no workflow's paths, yet it can
+# break the local stack that pgtap.yml depends on. This hook covers those gaps locally.
+#
+# Design rules:
+#   1. Only run what the changed paths warrant. A docs-only push exits in milliseconds.
+#   2. Never destroy local state. Pending migrations are applied with `migration up`,
+#      never `db reset` -- a hook must not wipe someone's local dev data.
+#   3. Missing optional tooling (Docker, Deno) WARNS and skips. It never blocks a push
+#      because of unrelated machine state. Genuine check failures do block.
+#
+# Install (once per clone -- core.hooksPath is not set by cloning):
+#   git config core.hooksPath .githooks
+#
+# Escape hatches:
+#   SKIP_PREPUSH=1 git push ...        # skip this hook's checks
+#   ECC_SKIP_PREPUSH=1 git push ...    # also skips the chained ECC hook
+#   touch .git/hooks-disable           # persistent local opt-out
+#
+set -uo pipefail
+
+ZERO="0000000000000000000000000000000000000000"
+ECC_HOOK="${HOME}/.codex/git-hooks/pre-push"
+
+log()  { printf '[pre-push] %s\n' "$*"; }
+warn() { printf '[pre-push] WARN: %s\n' "$*" >&2; }
+fail() { printf '[pre-push] FAILED: %s\n' "$*" >&2; exit 1; }
+
+# --- stdin is consumed exactly once -------------------------------------------------
+# Git feeds "<local_ref> <local_sha> <remote_ref> <remote_sha>" lines on stdin. The
+# chained ECC hook reads stdin too, and its delete-detection loop treats "no lines" as
+# a delete-only push and exits 0 -- so if we drained stdin and handed it nothing, every
+# ECC check would be silently skipped. Capture once, replay to ECC below.
+REFS="$(cat || true)"
+
+if [[ -f ".git/hooks-disable" ]]; then
+  log "disabled via .git/hooks-disable, skipping"
+  exit 0
+fi
+
+# --- environment opt-outs -----------------------------------------------------------
+# Resolved BEFORE the ECC chain below. The ECC hook does honour its own ECC_SKIP_* vars
+# internally, so deferring to it would behave correctly today -- but then this hook's
+# documented behaviour would rest on another project's internals and would drift the
+# moment those guards moved. Decide here instead.
+SKIP_ECC=0
+SKIP_MINE=0
+if [[ "${ECC_SKIP_PREPUSH:-0}" == "1" || "${ECC_SKIP_GIT_HOOKS:-0}" == "1" ]]; then
+  SKIP_ECC=1   # "skip the ECC hooks" means exactly that...
+  SKIP_MINE=1  # ...and there is no reading of it under which ours should still run
+fi
+if [[ "${SKIP_PREPUSH:-0}" == "1" ]]; then
+  SKIP_MINE=1  # repo-specific: skip our checks, still let ECC have its say
+fi
+
+# --- chain the global ECC hook ------------------------------------------------------
+# core.hooksPath is repo-scoped once set, so pointing it here would otherwise silence
+# the user's global ECC hooks in this repo. Run it first, with its stdin replayed.
+if [[ "$SKIP_ECC" -eq 0 && -x "$ECC_HOOK" ]]; then
+  printf '%s\n' "$REFS" | "$ECC_HOOK" "$@" || fail "ECC pre-push hook rejected the push"
+fi
+
+if [[ "$SKIP_MINE" -eq 1 ]]; then
+  log "checks skipped via environment"
+  exit 0
+fi
+
+# --- work out what is actually being pushed -----------------------------------------
+CHANGED=""
+NO_BASE=0   # set when a merge base could not be found and we fell back to "all paths"
+# Fall back to "every tracked path in the pushed commit" when the set of changed files
+# cannot be determined. Extracted into one function because there are two ways to end up
+# here -- no merge base, and a diff that errors -- and they are the same decision made
+# for two reasons. Keeping them in one place stops the two paths drifting apart.
+verify_all_paths() {
+  local sha="$1" why="$2" ref="$3" files
+  warn "${why} for ${ref} -- verifying ALL tracked paths"
+  NO_BASE=1
+  if ! files="$(git ls-tree -r --name-only "$sha" 2>/dev/null)"; then
+    # We cannot even read the tree of the commit being pushed. That is not a degraded
+    # environment to work around -- it means we know nothing at all about this push, so
+    # fail CLOSED rather than sign it off against an empty file list.
+    fail "cannot read the tree of ${sha} -- refusing to pass a push we cannot inspect"
+  fi
+  CHANGED+="$files"$'\n'
+}
+
+while read -r local_ref local_sha _remote_ref remote_sha; do
+  [[ -z "${local_sha:-}" ]] && continue
+  [[ "$local_sha" == "$ZERO" ]] && continue          # branch deletion: nothing to check
+  if [[ "$remote_sha" == "$ZERO" || -z "${remote_sha:-}" ]]; then
+    # New branch on the remote: compare against master rather than the whole history.
+    base="$(git merge-base "$local_sha" origin/master 2>/dev/null \
+         || git merge-base "$local_sha" master 2>/dev/null || true)"
+    if [[ -z "$base" ]]; then
+      # No visible common ancestor: shallow clone, unfetched refs, a non-origin remote,
+      # or genuinely unrelated history. Must NOT fall through to `git diff <sha>` with a
+      # bare sha -- that compares the commit to the WORKING TREE, which is clean right
+      # after committing, so the diff comes back empty and every check is silently
+      # skipped. Silence would read as success. Fail SAFE by verifying every tracked
+      # path: over-checking costs time, under-checking ships unverified code.
+      verify_all_paths "$local_sha" "no merge base against master" "$local_ref"
+      continue
+    fi
+    range="$base..$local_sha"
+  else
+    range="$remote_sha..$local_sha"
+  fi
+  # The diff's exit status is load-bearing, so it is NOT swallowed with `|| true`. It can
+  # genuinely fail -- the remote sha is whatever the REMOTE has, so a force-push there
+  # leaves an object we do not hold locally, and a shallow clone may lack it too. Ignoring
+  # that error would yield an empty list and skip every check, which is the same
+  # silence-reads-as-success trap as the missing-base branch above. An empty list from a
+  # SUCCESSFUL diff is different and legitimate: it really means nothing changed.
+  if files="$(git diff --name-only "$range" 2>/dev/null)"; then
+    CHANGED+="$files"$'\n'
+  else
+    verify_all_paths "$local_sha" \
+      "cannot diff ${range} (missing objects, shallow clone, or remote force-push)" \
+      "$local_ref"
+  fi
+done <<< "$REFS"
+
+CHANGED="$(printf '%s' "$CHANGED" | sed '/^$/d' | sort -u)"
+
+if [[ -z "$CHANGED" ]]; then
+  log "no file changes to verify"
+  exit 0
+fi
+
+touches() { grep -qE "$1" <<< "$CHANGED"; }
+
+# `ran` counts checks that ACTUALLY EXECUTED, not paths that matched. Every block below
+# can warn-and-skip (deno absent, Docker down, only-deleted migrations), so setting this
+# on a path match would let the hook sign off with "all checks passed" having verified
+# nothing -- the same silence-reads-as-success trap the fallback above guards against.
+ran=0
+
+# --- worker: TypeScript ------------------------------------------------------------
+if touches '^worker/'; then
+  ran=1
+  log "worker/ changed -> typecheck + tests"
+  if [[ ! -d worker/node_modules ]]; then
+    log "worker/node_modules missing, running npm ci"
+    (cd worker && npm ci --silent) || fail "npm ci failed in worker/"
+  fi
+  (cd worker && npm run --silent typecheck) || fail "worker typecheck failed"
+  (cd worker && npx --no-install vitest run --silent) || fail "worker tests failed"
+fi
+
+# --- edge functions: Deno ----------------------------------------------------------
+if touches '^supabase/functions/'; then
+  if command -v deno >/dev/null 2>&1; then
+    ran=1
+    log "supabase/functions/ changed -> deno check + lint + test"
+    deno check supabase/functions/*/index.ts || fail "deno check failed"
+    deno lint --quiet supabase/functions/ || fail "deno lint failed"
+    deno test -A --quiet supabase/functions/ || fail "deno tests failed"
+  else
+    warn "supabase/functions/ changed but deno is not installed -- skipping edge checks"
+  fi
+fi
+
+# --- migrations: Squawk on changed files only (mirrors migration-lint.yml) ----------
+if touches '^supabase/migrations/.*\.sql$' && (( NO_BASE == 0 )); then
+  # Built with a read loop rather than `mapfile`: macOS ships bash 3.2, which has no
+  # mapfile, and a hook must not depend on a homebrew bash being first on PATH.
+  MIGRATIONS=()
+  while IFS= read -r f; do
+    [[ -f "$f" ]] && MIGRATIONS+=("$f")   # skip files deleted in this push
+  done < <(grep -E '^supabase/migrations/.*\.sql$' <<< "$CHANGED")
+  if (( ${#MIGRATIONS[@]} > 0 )); then
+    ran=1
+    log "migrations changed -> squawk (${#MIGRATIONS[@]} file(s))"
+    npx --yes squawk-cli --config .squawk.toml "${MIGRATIONS[@]}" || fail "squawk found migration lint issues"
+  else
+    # Every changed migration was deleted, so there is nothing for squawk to read. Never
+    # a normal event here -- migrations are append-only and never edited once landed
+    # (decision 006) -- so say it out loud rather than passing silently.
+    warn "migrations changed but every changed file is deleted -- nothing for squawk to lint"
+  fi
+elif touches '^supabase/migrations/.*\.sql$'; then
+  # Fallback mode has no base, so "changed migrations" is undefined -- and squawk over
+  # the FULL history is not the same gate: it reports 21 pre-existing issues in the
+  # earliest migrations, which already shipped and which migration-lint.yml has never
+  # linted because it too only ever lints changed files. Blocking a push on those would
+  # be a false failure about code the developer did not touch.
+  warn "no merge base, so 'changed migrations' is undefined -- skipping squawk (CI lints it)"
+fi
+
+# --- database suite: pgTAP, only when SQL or the stack config changed ---------------
+# config.toml is included on purpose -- it is in no CI workflow's path filter, and a
+# bad value here breaks the very stack pgtap.yml runs against.
+if touches '^supabase/(migrations|tests)/|^supabase/config\.toml$'; then
+  if ! command -v supabase >/dev/null 2>&1; then
+    warn "SQL/config changed but the supabase CLI is not installed -- skipping pgTAP"
+  elif ! docker info >/dev/null 2>&1; then
+    warn "SQL/config changed but Docker is not running -- skipping pgTAP (CI will still run it)"
+  elif ! supabase status >/dev/null 2>&1; then
+    warn "SQL/config changed but the local stack is not started -- skipping pgTAP."
+    warn "Start it with 'supabase db start' to have this verified before the next push."
+  else
+    ran=1
+    log "SQL/config changed -> applying pending migrations + pgTAP"
+    # `migration up`, never `db reset`: reset would wipe local dev data, which a hook
+    # has no business doing. If a migration was edited in place rather than added,
+    # `up` cannot help and the failure below tells the developer to reset by hand.
+    supabase migration up >/dev/null 2>&1 || {
+      warn "supabase migration up failed -- your local DB may need 'supabase db reset'"
+      fail "could not apply pending migrations, so pgTAP would not be meaningful"
+    }
+    supabase test db || fail "pgTAP failed"
+  fi
+fi
+
+if (( ran == 0 )); then
+  # Deliberately does NOT claim the push is verified. Either no watched path changed, or
+  # a check was skipped for missing tooling -- and any warning above says which.
+  log "no checks executed for this push (nothing watched changed, or see warnings above)"
+else
+  log "all checks passed"
+fi
+exit 0

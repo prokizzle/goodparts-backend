@@ -287,6 +287,23 @@ Continuous integration runs four path-filtered workflows, one per layer:
 
 All run on the self-hosted runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.
 
+Those filters leave gaps — `supabase/config.toml` is in no workflow's paths, yet a bad value there breaks the stack `pgtap.yml` runs against. `.githooks/pre-push` covers them locally. Enable it once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+> **Set it only while on a branch that contains `.githooks/`.** `core.hooksPath` is repo-wide config; `.githooks/` is branch content. Aimed at a directory absent from your current branch, git runs **no hooks at all** — neither the repo's nor the global ones this setting overrides — and says nothing. `git config --unset core.hooksPath` restores the global hooks.
+
+| Changed paths | Hook runs |
+|---|---|
+| `worker/**` | typecheck + Vitest |
+| `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` |
+| `supabase/migrations/**` | Squawk on the changed files |
+| `supabase/{migrations,tests}/**`, `supabase/config.toml` | `supabase migration up` + `supabase test db` |
+
+Nothing relevant changed means the hook exits immediately. It applies pending migrations with `migration up`, never `db reset`, so it cannot wipe local dev data. Missing Docker, a stopped local stack, or absent Deno produce a warning and a skip rather than a blocked push — only real check failures block. Bypass with `SKIP_PREPUSH=1 git push`, or persistently with `touch .git/hooks-disable`.
+
 ## Contributing
 
 1. Keep schema changes in a new ordered migration; never edit one that has landed.
