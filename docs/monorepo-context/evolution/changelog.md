@@ -1,0 +1,98 @@
+# Changelog
+
+How the GoodParts context mesh changes over time. The first entry is the baseline: it records
+the state of the project on the day the mesh was written, reconstructed from the code that
+already existed. Every change after that is appended **below** it, newest last.
+
+---
+
+## [Current State] - Context Mesh Added
+
+**Date**: 2026-07-29
+
+The Context Mesh was added to a codebase that was already in production. Nothing in this
+entry describes new work — it is a record of what existed when the documentation started, so
+that later entries have something to be a diff against.
+
+### Features documented
+
+Ten features, all implemented and shipping. See [project intent](../intent/project-intent.md)
+for how they relate.
+
+1. [Voice Journaling](../intent/feature-voice-journaling.md) — speak an entry, get it
+   transcribed and submitted.
+2. [IFS Parts](../intent/feature-ifs-parts.md) — the catalog of recurring inner parts, with
+   roles and history.
+3. [People and Mentions](../intent/feature-people-and-mentions.md) — people, pets, places, and
+   situations, with relationship and warmth.
+4. [Insights](../intent/feature-insights.md) — cross-entry observations, each openable as a
+   recording prompt.
+5. [Guided Prompts](../intent/feature-guided-prompts.md) — prompts woven from the user's own
+   parts and mentions, plus server-suggested ones.
+6. [Pipeline Visibility](../intent/feature-pipeline-visibility.md) — live progress and honest
+   failure states for every entry in analysis.
+7. [Subscription and Trial](../intent/feature-subscription-and-trial.md) — paid access with
+   monthly, annual, and lifetime options.
+8. [Onboarding](../intent/feature-onboarding.md) — first-run explanation, focus question, and
+   readying the app so the first recording works.
+9. [Privacy Controls](../intent/feature-privacy-controls.md) — app lock, a plain-language
+   account of the data, full export.
+10. [Reminders](../intent/feature-reminders.md) — optional local reminders at a chosen time on
+    chosen weekdays.
+
+### Tech stack documented
+
+Thirteen decisions, all reconstructed from the implementation. Where the original reasoning
+was not recorded anywhere in the repository, the decision file says so rather than inventing
+one.
+
+- [001 — Tech stack](../decisions/001-tech-stack.md)
+- [002 — On-device transcription](../decisions/002-on-device-transcription.md)
+- [003 — Cloud transcription](../decisions/003-cloud-transcription.md)
+- [004 — Supabase over Firebase](../decisions/004-backend-supabase-over-firebase.md)
+- [005 — State management](../decisions/005-state-management-zustand.md)
+- [006 — File-based navigation](../decisions/006-navigation-expo-router.md)
+- [007 — In-app purchase](../decisions/007-iap-revenuecat.md)
+- [008 — OTA runtime version](../decisions/008-ota-runtime-version.md) — written after a
+  production incident in which an over-the-air update reached builds that lacked the native
+  modules it required.
+- [009 — Submit idempotency](../decisions/009-submit-idempotency.md) — the submit RPC takes a
+  client-supplied key, backed by a partial unique index; the migration was applied to
+  production on 2026-07-29.
+- [010 — Error monitoring](../decisions/010-error-monitoring-sentry.md)
+- [011 — Testing strategy](../decisions/011-testing-strategy.md) — full coverage on plain
+  TypeScript modules, no component render tests.
+- [012 — Design system](../decisions/012-design-system.md)
+- [013 — Recording surface](../decisions/013-recording-surface.md)
+
+### Patterns identified
+
+Eight recurring patterns, each with an example taken from a real file in this repository:
+
+- [Covered pure helper](../knowledge/patterns/covered-pure-helper.md) — push every branch
+  decision into a plain TypeScript module so it can be tested, and keep the component a thin
+  glue layer.
+- [Durable transcription queue](../knowledge/patterns/durable-transcription-queue.md)
+- [Resolve after insert](../knowledge/patterns/resolve-after-insert.md)
+- [Fail-safe destructive gating](../knowledge/patterns/fail-safe-destructive-gating.md) —
+  delete a user's audio only on proof the work was never admitted; treat unrecognised errors
+  as "do not delete".
+- [Bounded post-commit await](../knowledge/patterns/bounded-post-commit-await.md)
+- [Config contract test](../knowledge/patterns/config-contract-test.md)
+- [Theme via useTheme](../knowledge/patterns/theme-via-usetheme.md)
+- [Idempotent RPC](../knowledge/patterns/idempotent-rpc.md)
+
+Two anti-patterns, each written up from the incident that motivated it:
+
+- [Constant with two meanings](../knowledge/anti-patterns/constant-with-two-meanings.md)
+- [Inferring success from timeout](../knowledge/anti-patterns/inferring-success-from-timeout.md)
+
+---
+
+<!-- Append new entries below this line, newest last. -->
+
+## Status
+
+- **Created**: 2026-07-29 (Phase: Intent)
+- **Status**: Active
+- **Note**: Documented from existing implementation
