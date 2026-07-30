@@ -64,11 +64,22 @@ enabled = true
 schema_paths = []
 
 [db.seed]
-# If enabled, seeds the database after migrations during a db reset.
-enabled = true
-# Specifies an ordered list of seed files to load during db reset.
-# Supports glob patterns relative to supabase directory: "./seeds/*.sql"
-sql_paths = ["./seed.sql"]
+# Disabled: this project has no seed data, and there is no supabase/seed.sql. The
+# default `sql_paths = ["./seed.sql"]` pointed at a file that has never existed in
+# this repo, so every `supabase db start` / `db reset` logged
+# `WARN: no files matched pattern: supabase/seed.sql`.
+#
+# Local data comes from two places instead, neither of which uses this hook:
+#   - pgTAP tests seed their own auth.users rows inside a transaction and roll back
+#     (supabase/tests/*.sql), so the suite must run against an EMPTY database.
+#   - BecomingOne meditation content is loaded by scripts/seed-becomingone-content.mjs,
+#     which needs service-role credentials and is run deliberately with --live.
+#
+# If seed data is ever wanted, add supabase/seed.sql, flip enabled back to true, and
+# list it in sql_paths -- but check the pgTAP suite still passes, since several tests
+# assert exact row counts that pre-seeded data would break.
+enabled = false
+sql_paths = []
 
 [db.network_restrictions]
 # Enable management of network restrictions.
