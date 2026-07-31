@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseMemory, clampPriority } from "../stages/synthesize-memory.ts";
+import { parseMemory, clampPriority, buildPrompt } from "../stages/synthesize-memory.ts";
 
 describe("clampPriority", () => {
   it("keeps valid priorities, rounding", () => {
@@ -105,5 +105,59 @@ describe("parseMemory", () => {
   it("extracts JSON from a fenced/noisy response", () => {
     const r = parseMemory('```json\n{"summary":"Fenced"}\n```');
     expect(r.summary).toBe("Fenced");
+  });
+});
+
+describe("buildPrompt — hybrid retrieval section", () => {
+  const parts = [{ name: "The Critic", role_category: "PROTECTOR", frequency: 4 }];
+  const recent = [{ summary: "felt tense before the review", themes: ["work"] }];
+  const latest = { summary: "same knot came back", themes: ["work"] };
+
+  it("omits the echo section entirely when there are no similar entries", () => {
+    // Cold start, embedding failure, and a user with no history all land here, and the
+    // prompt must read exactly as it did before hybrid retrieval existed.
+    const prompt = buildPrompt(null, parts, recent, latest);
+    expect(prompt).not.toContain("ECHO");
+    expect(prompt).toContain("RECENT ENTRIES:");
+    expect(prompt).toContain("LATEST ENTRY:");
+  });
+
+  it("labels echoes as older and out of order, so they cannot read as the recent run", () => {
+    // The whole value is that these are NOT recent. If the model reads them as the
+    // continuation of RECENT ENTRIES it will infer a trend that never happened.
+    const prompt = buildPrompt(null, parts, recent, latest, [
+      {
+        id: "e1",
+        summary: "the same knot before a different review",
+        themes: ["work", "fear"],
+        created_at: new Date("2026-03-14T10:00:00Z"),
+      },
+    ]);
+    expect(prompt).toContain("EARLIER ENTRIES THAT ECHO THIS ONE");
+    expect(prompt).toContain("NOT recent");
+    expect(prompt).toContain("(2026-03-14) the same knot before a different review");
+    expect(prompt).toContain("[themes: work, fear]");
+  });
+
+  it("places echoes after the recent window and before the latest entry", () => {
+    const prompt = buildPrompt(null, parts, recent, latest, [
+      { id: "e1", summary: "older echo", themes: [], created_at: "2026-01-02T00:00:00Z" },
+    ]);
+    const recentAt = prompt.indexOf("RECENT ENTRIES:");
+    const echoAt = prompt.indexOf("EARLIER ENTRIES THAT ECHO");
+    const latestAt = prompt.indexOf("LATEST ENTRY:");
+    expect(recentAt).toBeLessThan(echoAt);
+    expect(echoAt).toBeLessThan(latestAt);
+  });
+
+  it("handles a string timestamp and a missing one without crashing", () => {
+    // postgres.js may hand back either a Date or an ISO string depending on the column
+    // and driver settings; neither should be able to break a best-effort stage.
+    const prompt = buildPrompt(null, parts, recent, latest, [
+      { id: "a", summary: "string date", themes: [], created_at: "2026-02-03T00:00:00Z" },
+      { id: "b", summary: "no date", themes: null, created_at: null },
+    ]);
+    expect(prompt).toContain("(2026-02-03) string date");
+    expect(prompt).toContain("(unknown date) no date");
   });
 });

@@ -5,6 +5,12 @@ export interface StageContext {
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;
+  /**
+   * This entry's embedding, set by `embedStage` for the stages that run after it.
+   * Absent when embedding failed or the transcript was empty — every consumer must
+   * treat that as "no similarity available" and fall back, never as an error.
+   */
+  embedding?: number[];
 }
 
 export interface Stage {

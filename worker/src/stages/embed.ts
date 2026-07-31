@@ -10,6 +10,9 @@ export const embedStage: Stage = {
     if (text.length === 0) return;
 
     const vector = await embed(text);
+    // Hand the vector to the stages that run after this one (synthesize-memory retrieves
+    // semantically similar past entries with it) so they need no second embed call.
+    ctx.embedding = vector;
     const literal = toVectorLiteral(vector);
 
     await sql`

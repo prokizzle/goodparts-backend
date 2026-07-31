@@ -138,3 +138,71 @@ Closes the coverage gap recorded when this tree was written: the 21 Vitest files
 - [Pattern: Edge Function Handler Split](../knowledge/patterns/edge-function-handler-split.md) —
   documents the directory-wide test invocation CI uses.
 - `README.md`, `CLAUDE.md`, `AGENTS.md` — CI tables and review checklists brought in line.
+
+---
+
+## 2026-07-30 — Entity embeddings cached instead of recomputed
+
+First consumer of the vector storage decision (008), and it is caching rather than search.
+
+### Changed
+- `detect-duplicates` and `detect-person-duplicates` reuse persisted vectors instead of
+  re-embedding up to 40 parts and 40 people on every entry.
+- `EMBED_CAP` now bounds new embeddings per run rather than batch size, so a user with a
+  large parts directory keeps full embedding quality instead of dropping to the pure
+  name/role heuristic.
+
+### Added
+- `20260730000001_cache_entity_embeddings.sql` — `embedding` + `embedding_hash` on
+  `public.parts` and `public.persons`, with a column-level UPDATE lock on `parts`
+  preserving the client's pre-existing privileges exactly.
+- `worker/src/embedding-cache.ts` — embed-text builders, hash key, defensive literal
+  parser, and the hit/miss planner, with 14 unit tests.
+- `supabase/tests/entity_embedding_cache_test.sql` — 8 pgTAP assertions on the column lock.
+
+### Notes
+- The cache key is a hash of the embedded text, not `updated_at`: `frequency` bumps on
+  every mention and fires the `set_updated_at` trigger, so a timestamp key would miss
+  constantly and cache nothing.
+- `parts_knowledge_base` is deliberately still unpopulated — see decision 008 Outcomes for
+  why the cache does not live there.
+
+### Context updated
+- [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
+
+---
+
+## 2026-07-30 — Memory synthesis retrieves by meaning, not only by recency
+
+Second consumer of decision 008, and the first that changes what a user reads.
+
+### Changed
+- `synthesize-memory` now supplements its ten-entry recency window with up to five older
+  entries retrieved by embedding similarity, labelled in the prompt as older and
+  out-of-sequence so the model cannot read them as a continuation of the recent run.
+- `embedStage` moved to the FRONT of `POST_ENRICHMENT_STAGES` and now puts the vector on
+  `ctx.embedding`. It previously ran *after* synthesize-memory, so the current entry's
+  vector did not exist at the moment the stage that most wants it ran.
+
+### Added
+- `worker/src/retrieval.ts` — `retrieveSimilarEntries`, the filtered-ANN read path the
+  migration comment at `init_schema.sql:79` specified when the index was created.
+
+### Deliberately unchanged
+- `forecast` still uses pure recency. It builds a chronological mood series and asks the
+  model to extrapolate a trajectory; injecting non-consecutive older entries into that
+  list would corrupt the series rather than enrich it. Similarity belongs where the input
+  is an unordered set, not a time series.
+
+### Notes
+- Existing entries have no embedding, so similarity contributes nothing until a user
+  accumulates enriched entries after this ships. The query filters on
+  `embedding is not null` and the stage degrades to its previous behaviour.
+- A hand-run probe against the local stack caught a latent bug before merge: an empty
+  `excludeIds` array had been substituted with a `[""]` sentinel, which is not a uuid, so
+  the query raised 22P02 and the catch reported it as "no similar entries". No caller hits
+  that path today, and no unit test could have.
+
+### Context updated
+- [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
+

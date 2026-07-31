@@ -1,9 +1,10 @@
 import { config } from "../config.ts";
-import { chat, embed, extractJsonObject } from "../llm.ts";
+import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { blendScore } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency } from "../util.ts";
+import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import type { Stage } from "./types.ts";
 
 // Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
@@ -16,14 +17,14 @@ import type { Stage } from "./types.ts";
 // top candidates.
 
 const LOAD_CAP = 60; // most people to consider (bounds the O(n^2) scan + LLM size)
-const EMBED_CAP = 40; // above this, skip embeddings (cost guard) → pure heuristic
+const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see embedPeople)
 const HEURISTIC_THRESHOLD = 0.3;
 const MAX_PAIRS_TO_ANALYZE = 20;
 const LLM_CONFIDENCE_THRESHOLD = 0.55;
 const MAX_PROMPTS_WRITTEN = 5;
 const EMBED_CONCURRENCY = 4;
 
-export interface DupPerson {
+export interface DupPerson extends EmbeddingCacheRow {
   id: string;
   name: string;
   canonical_name: string;
@@ -164,17 +165,48 @@ export function resolveConfirmed(
   return out.slice(0, MAX_PROMPTS_WRITTEN);
 }
 
+/**
+ * Resolve an embedding per person, reusing `persons.embedding` while the stored hash still
+ * matches. Same budget change as the parts stage: EMBED_CAP bounds MISSES, not the batch,
+ * so a warm cache keeps full embedding quality for people with long histories instead of
+ * dropping the whole batch to heuristic-only.
+ */
 async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
-  if (people.length > EMBED_CAP) return people.map(() => null);
-  return mapWithConcurrency(people, EMBED_CONCURRENCY, async (p) => {
-    const text = p.relationship && p.relationship.trim() ? `${p.name} (${p.relationship.trim()})` : p.name;
+  const plan = planEmbeddings(people, personEmbedText, EMBED_CAP);
+  if (plan.skipped > 0) {
+    console.warn(`detect-person-duplicates: ${plan.skipped} person(s) over the embed budget, heuristic-only`);
+  }
+  if (plan.toEmbed.length === 0) return plan.cached;
+
+  // mapWithConcurrency is a map: its RESULT is the output, so the callback returns the
+  // vector and the scatter back to original positions happens here. An earlier version
+  // discarded the return value and mutated plan.cached from inside the callback, which
+  // worked but quietly used a map for its side effects.
+  const embedded = await mapWithConcurrency(plan.toEmbed, EMBED_CONCURRENCY, async ({ index, item, text, hash }) => {
     try {
-      return await embed(text);
+      const vector = await embed(text);
+      // Persist for the next entry. Best-effort: a failed write only costs a re-embed
+      // later, so it must not fail an already non-fatal stage.
+      await sql`
+        update public.persons
+           set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536),
+               embedding_hash = ${hash}
+         where id = ${item.id}
+      `.catch((err: unknown) => {
+        captureError(err, { flow: "detectPersonDuplicates.cacheWrite", person: item.id });
+      });
+      return { index, vector };
     } catch (err) {
-      captureError(err, { flow: "detectPersonDuplicates.embed", person: p.id });
-      return null;
+      // A single embedding failure just degrades that person to heuristic-only.
+      captureError(err, { flow: "detectPersonDuplicates.embed", person: item.id });
+      return { index, vector: null };
     }
   });
+
+  for (const { index, vector } of embedded) {
+    if (vector) plan.cached[index] = vector;
+  }
+  return plan.cached;
 }
 
 export const detectPersonDuplicatesStage: Stage = {
@@ -185,7 +217,8 @@ export const detectPersonDuplicatesStage: Stage = {
     // GOO-328 added must not pair into person-merge suggestions. Same-kind
     // dedup for pets/places is a follow-up.
     const people = await sql<DupPerson[]>`
-      select id, name, canonical_name, relationship, frequency
+      select id, name, canonical_name, relationship, frequency,
+             embedding, embedding_hash
       from public.persons
       where user_id = ${ctx.userId} and kind = 'person'
       order by frequency desc, last_mentioned desc nulls last

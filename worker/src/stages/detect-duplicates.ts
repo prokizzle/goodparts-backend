@@ -1,8 +1,9 @@
 import { config } from "../config.ts";
-import { chat, embed, extractJsonObject } from "../llm.ts";
+import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency } from "../util.ts";
+import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import type { Stage } from "./types.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
@@ -18,13 +19,13 @@ import type { Stage } from "./types.ts";
 // signal the legacy emotion/behavior Jaccard used to provide.
 
 const LOAD_CAP = 60; // most parts to consider (bounds the O(n^2) scan + LLM size)
-const EMBED_CAP = 40; // above this, skip embeddings (cost guard) → pure heuristic
+const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see embedParts)
 const HEURISTIC_THRESHOLD = 0.3; // min blended score to send a pair to the LLM
 const MAX_PAIRS_TO_ANALYZE = 20; // top-N candidates the LLM judges
 const LLM_CONFIDENCE_THRESHOLD = 0.55; // min LLM confidence to write a prompt
 const MAX_PROMPTS_WRITTEN = 5; // don't flood the user with merge suggestions
 
-export interface DupPart {
+export interface DupPart extends EmbeddingCacheRow {
   id: string;
   name: string;
   canonical_name: string;
@@ -190,29 +191,62 @@ export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): 
 
 const EMBED_CONCURRENCY = 4; // don't burst OpenRouter with up to EMBED_CAP calls at once
 
+/**
+ * Resolve an embedding per part, reusing `parts.embedding` whenever the stored hash still
+ * matches the text we would send.
+ *
+ * EMBED_CAP now bounds the number of MISSES, not the batch. Before caching existed this
+ * stage embedded every part on every entry and simply gave up above the cap, so a user
+ * with a large parts directory got the pure heuristic forever -- the people with the most
+ * history got the worst duplicate detection. With vectors persisted, a warm cache costs
+ * nothing and only new or edited parts spend budget.
+ */
 async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
-  // Above the cap the O(n) embed calls aren't worth it — fall back to the pure
-  // name/role heuristic (blendScore treats null embeddings that way).
-  if (parts.length > EMBED_CAP) return parts.map(() => null);
+  const plan = planEmbeddings(parts, partEmbedText, EMBED_CAP);
+  if (plan.skipped > 0) {
+    console.warn(`detect-duplicates: ${plan.skipped} part(s) over the embed budget, heuristic-only`);
+  }
+  if (plan.toEmbed.length === 0) return plan.cached;
+
   // Bounded concurrency: this is a background non-fatal stage, so favor gentle
   // load over latency — a burst of EMBED_CAP concurrent calls invites 429s.
-  return mapWithConcurrency(parts, EMBED_CONCURRENCY, async (p) => {
-    const text = p.description && p.description.trim() ? `${p.name}. ${p.description.trim()}` : p.name;
+  // mapWithConcurrency is a map: its RESULT is the output, so the callback returns the
+  // vector and the scatter back to original positions happens here. An earlier version
+  // discarded the return value and mutated plan.cached from inside the callback, which
+  // worked but quietly used a map for its side effects.
+  const embedded = await mapWithConcurrency(plan.toEmbed, EMBED_CONCURRENCY, async ({ index, item, text, hash }) => {
     try {
-      return await embed(text);
+      const vector = await embed(text);
+      // Persist for the next entry. Best-effort: a failed write only costs a re-embed
+      // later, so it must not fail an already non-fatal stage.
+      await sql`
+        update public.parts
+           set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536),
+               embedding_hash = ${hash}
+         where id = ${item.id}
+      `.catch((err: unknown) => {
+        captureError(err, { flow: "detectDuplicates.cacheWrite", part: item.id });
+      });
+      return { index, vector };
     } catch (err) {
       // A single embedding failure just degrades that part to heuristic-only.
-      captureError(err, { flow: "detectDuplicates.embed", part: p.id });
-      return null;
+      captureError(err, { flow: "detectDuplicates.embed", part: item.id });
+      return { index, vector: null };
     }
   });
+
+  for (const { index, vector } of embedded) {
+    if (vector) plan.cached[index] = vector;
+  }
+  return plan.cached;
 }
 
 export const detectDuplicatesStage: Stage = {
   name: "detecting_duplicates",
   async run(ctx) {
     const parts = await sql<DupPart[]>`
-      select id, name, canonical_name, role_category, description, frequency
+      select id, name, canonical_name, role_category, description, frequency,
+             embedding, embedding_hash
       from public.parts
       where user_id = ${ctx.userId}
       order by frequency desc, last_seen desc nulls last

@@ -2,6 +2,7 @@ import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import type { Stage } from "./types.ts";
+import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 
 const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -96,6 +97,16 @@ interface RecentEntryRow {
   themes: string[];
 }
 
+/** Recent rows also carry `id`, so similarity retrieval can exclude what we already have. */
+interface RecentEntryIdRow extends RecentEntryRow {
+  id: string;
+}
+
+// Small on purpose: these are added to an LLM prompt that already carries 10 recent
+// summaries and up to 50 parts, and the goal is a few genuine echoes rather than a
+// second recency window's worth of context.
+const SIMILAR_LIMIT = 5;
+
 interface PartRow {
   name: string;
   role_category: string;
@@ -109,11 +120,12 @@ interface MemoryRow {
   trigger_patterns: string[];
 }
 
-function buildPrompt(
+export function buildPrompt(
   current: MemoryRow | null,
   parts: PartRow[],
   recent: RecentEntryRow[],
   latest: { summary: string | null; themes: string[] },
+  echoes: SimilarEntryRow[] = [],
 ): string {
   const currentMemory = current
     ? JSON.stringify({
@@ -141,6 +153,28 @@ function buildPrompt(
 
   const latestThemes = latest.themes.length > 0 ? latest.themes.join(", ") : "none";
 
+  // Dated, and labelled as OLDER and non-consecutive, because the model must not read
+  // them as the continuation of RECENT ENTRIES. They are deliberately out of sequence --
+  // that is the entire signal ("this rhymes with something from months ago") and it would
+  // become noise if presented as though it were part of the recent run.
+  const echoLines = echoes
+    .map((e) => {
+      const date =
+        e.created_at instanceof Date
+          ? e.created_at.toISOString().slice(0, 10)
+          : typeof e.created_at === "string"
+            ? e.created_at.slice(0, 10)
+            : "unknown date";
+      const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
+      return `- (${date}) ${e.summary ?? "(no summary)"}${themes}`;
+    })
+    .join("\n");
+
+  const echoSection =
+    echoes.length > 0
+      ? `\n\nEARLIER ENTRIES THAT ECHO THIS ONE (retrieved by meaning, NOT recent, not in order):\n${echoLines}`
+      : "";
+
   return `CURRENT MEMORY:
 ${currentMemory}
 
@@ -148,7 +182,7 @@ THEIR PARTS SYSTEM (${parts.length} parts total):
 ${partsList}
 
 RECENT ENTRIES:
-${recentSummaries}
+${recentSummaries}${echoSection}
 
 LATEST ENTRY:
 - Summary: ${latest.summary ?? "(no summary)"}
@@ -174,13 +208,28 @@ export const synthesizeMemoryStage: Stage = {
       limit 50
     `;
 
-    const recent = await sql<RecentEntryRow[]>`
-      select summary, themes
+    const recent = await sql<RecentEntryIdRow[]>`
+      select id, summary, themes
       from public.entries
       where user_id = ${ctx.userId} and status = 'enriched'
       order by created_at desc
       limit 10
     `;
+
+    // Hybrid retrieval: keep the recent window AND add older entries closest in meaning.
+    // Recency is not dropped — a memory needs to know what is happening now — but on its
+    // own it cannot see a pattern that last surfaced outside the last ten entries, which
+    // is exactly what "recurring themes" and "trigger patterns" are supposed to capture.
+    // Excludes the recent ids and this entry so the model never sees the same summary
+    // twice and mistakes a duplicate for a repetition.
+    const echoes = ctx.embedding
+      ? await retrieveSimilarEntries(
+          ctx.userId,
+          ctx.embedding,
+          [ctx.entryId, ...recent.map((r) => r.id)],
+          SIMILAR_LIMIT,
+        )
+      : [];
 
     const latest = {
       summary: ctx.analysis?.summary ?? null,
@@ -190,7 +239,7 @@ export const synthesizeMemoryStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildPrompt(current, parts, recent, latest),
+      user: buildPrompt(current, parts, recent, latest, echoes),
       temperature: 0.3,
       maxTokens: 1024,
       json: true,

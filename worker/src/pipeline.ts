@@ -41,10 +41,15 @@ export const ENTRY_STAGES: Stage[] = [
 // Post-enrichment stages — run off the post_enrichment queue, fire-and-forget,
 // each non-fatal (a failure here does not fail the already-enriched entry).
 export const POST_ENRICHMENT_STAGES: Stage[] = [
+  // embed runs FIRST so ctx.embedding is available to the stages that retrieve by
+  // similarity. It used to sit after synthesize-memory, which meant this entry's vector
+  // did not exist yet at the moment the stage that most wants it ran. embed depends only
+  // on the transcript, so moving it forward is safe; every stage here is independent and
+  // individually non-fatal.
+  embedStage,
   forecastStage,
   summarizePartsStage,
   synthesizeMemoryStage,
-  embedStage,
   suggestPromptsStage,
   detectDuplicatesStage,
   detectPersonDuplicatesStage,
