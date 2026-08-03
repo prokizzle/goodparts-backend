@@ -109,6 +109,10 @@ vi.mock("firebase-functions/v2/https", () => ({
   },
 }));
 
+vi.mock("firebase-functions/params", () => ({
+  defineSecret: vi.fn((name: string) => ({ value: () => process.env[name] ?? "" })),
+}));
+
 // Mock firebase-functions/v2/scheduler
 vi.mock("firebase-functions/v2/scheduler", () => ({
   onSchedule: vi.fn((_opts: unknown, handler: unknown) => handler),
