@@ -91,6 +91,15 @@ Two anti-patterns, each written up from the incident that motivated it:
 
 <!-- Append new entries below this line, newest last. -->
 
+## fix: clear stale pending transcription cards on session rotation (2026-07-30)
+
+After #189 scoped the durable queue by `uid`, sign-out still called `initialize()` without
+`reset()`, leaving the prior session's optimistic pending cards in the Zustand store. Those
+cards are not uid-tagged, so they remained visible on a fresh anonymous session; Retry could
+strand a card in `transcribing` while the worker correctly parked the foreign job. Settings
+sign-out now mirrors account deletion (`reset()` then `initialize()`), and `RecordingProvider`
+clears pending cards whenever `uid` changes before `resumeTranscriptionForSession()` replays.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
