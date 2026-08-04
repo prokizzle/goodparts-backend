@@ -13,19 +13,27 @@ Return ONLY valid JSON of this shape:
   "summary": "Compassionate narrative of their journey so far",
   "insights": [
     { "type": "pattern|theme|growth|tender", "title": "short headline, 6 words or fewer",
-      "body": "1-2 warm, non-clinical sentences", "priority": 1-5 }
+      "body": "1-2 warm, non-clinical sentences", "priority": 1-5,
+      "sourceEntries": [1, 2] }
   ],
   "activeParts": ["currently active part names"],
   "recurringThemes": ["theme1", ...],
   "triggerPatterns": ["pattern1", ...],
   "growthAreas": ["area1", ...]
-}`;
+}
+
+"sourceEntries" cites the bracketed numbers of the EARLIER ENTRIES THAT ECHO THIS ONE that
+an insight actually drew on — they are shown to the user as the evidence for that insight,
+so cite only entries the observation genuinely rests on. Omit it, or use [], when an
+insight does not come from those earlier entries. Never cite a number that was not listed.`;
 
 export interface GeneratedInsight {
   type: string;
   title: string;
   body: string;
   priority: number;
+  /** 1-based indices into the echo list shown in the prompt. See parseSourceEntries. */
+  sourceEntries: number[];
 }
 
 export interface MemorySynthesis {
@@ -59,6 +67,41 @@ export function clampPriority(value: unknown): number {
   return Math.min(5, Math.max(1, Math.round(n)));
 }
 
+/**
+ * The 1-based echo indices an insight claims to rest on, keeping only what can actually
+ * be resolved: positive integers, deduped, in first-seen order.
+ *
+ * Strict on purpose. These become the entries shown to the user as "this is where that
+ * came from", so a malformed or invented citation must degrade to no evidence rather than
+ * to the wrong evidence — pointing a user at an entry that had nothing to do with the
+ * claim is worse than showing them nothing.
+ */
+export function parseSourceEntries(value: unknown): number[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<number>();
+  for (const v of value) {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) continue;
+    seen.add(v);
+  }
+  return [...seen];
+}
+
+/**
+ * Echo indices → entry ids, dropping any index the prompt never showed.
+ *
+ * The out-of-range drop is the hallucination guard: the model can only cite what
+ * `buildPrompt` numbered, so an index past the end of `echoes` is invention and is
+ * discarded rather than clamped onto a neighbouring entry.
+ */
+export function resolveSourceEntryIds(indices: number[], echoes: SimilarEntryRow[]): string[] {
+  const ids = new Set<string>();
+  for (const i of indices) {
+    const echo = echoes[i - 1];
+    if (echo) ids.add(echo.id);
+  }
+  return [...ids];
+}
+
 export function parseMemory(raw: string): MemorySynthesis {
   let obj: Record<string, unknown> = {};
   try {
@@ -79,6 +122,7 @@ export function parseMemory(raw: string): MemorySynthesis {
         title: String(i.title ?? "").trim(),
         body: String(i.body ?? "").trim(),
         priority: clampPriority(i.priority),
+        sourceEntries: parseSourceEntries(i.sourceEntries),
       };
     })
     .filter((i) => i.title.length > 0 && i.body.length > 0);
@@ -157,8 +201,11 @@ export function buildPrompt(
   // them as the continuation of RECENT ENTRIES. They are deliberately out of sequence --
   // that is the entire signal ("this rhymes with something from months ago") and it would
   // become noise if presented as though it were part of the recent run.
+  // Numbered so an insight can cite which of these it rests on (see parseSourceEntries).
+  // The number is the contract between this prompt and resolveSourceEntryIds: [n] is
+  // echoes[n-1], and nothing else in the prompt is numbered this way.
   const echoLines = echoes
-    .map((e) => {
+    .map((e, idx) => {
       const date =
         e.created_at instanceof Date
           ? e.created_at.toISOString().slice(0, 10)
@@ -166,7 +213,7 @@ export function buildPrompt(
             ? e.created_at.slice(0, 10)
             : "unknown date";
       const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
-      return `- (${date}) ${e.summary ?? "(no summary)"}${themes}`;
+      return `[${idx + 1}] (${date}) ${e.summary ?? "(no summary)"}${themes}`;
     })
     .join("\n");
 
@@ -281,14 +328,34 @@ export const synthesizeMemoryStage: Stage = {
         await tx`delete from public.insights where user_id = ${ctx.userId}`;
         for (const ins of memory.insights) {
           const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
-          await tx`
+          const [inserted] = await tx<{ id: string }[]>`
             insert into public.insights
               (user_id, type, title, body, icon, accent_color, priority, is_read)
             values (
               ${ctx.userId}, ${ins.type}, ${ins.title}, ${ins.body},
               ${style.icon}, ${style.accent}, ${ins.priority}, false
             )
+            returning id
           `;
+
+          // Record which of the numbered echoes this insight said it rested on, so the
+          // app can show the user where the claim came from. Written here rather than
+          // via a second retrieval because `echoes` is already in hand — the ids were
+          // previously discarded after their summaries went into the prompt.
+          //
+          // Only cited-and-resolvable echoes are stored: an insight the model did not
+          // attribute gets no evidence and renders exactly as it does today. Linking
+          // every echo to every insight was considered and rejected — an entry shown
+          // under a claim it did not inform is a false receipt, which is worse than
+          // showing none.
+          const evidenceIds = resolveSourceEntryIds(ins.sourceEntries, echoes);
+          if (inserted && evidenceIds.length > 0) {
+            await tx`
+              insert into public.insight_entries (insight_id, entry_id, user_id)
+              select ${inserted.id}::uuid, e, ${ctx.userId}::uuid
+                from unnest(${evidenceIds}::uuid[]) as e
+            `;
+          }
         }
       }
     });

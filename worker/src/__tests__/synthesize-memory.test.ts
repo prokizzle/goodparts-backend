@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { parseMemory, clampPriority, buildPrompt } from "../stages/synthesize-memory.ts";
+import {
+  parseMemory,
+  clampPriority,
+  buildPrompt,
+  resolveSourceEntryIds,
+} from "../stages/synthesize-memory.ts";
 
 describe("clampPriority", () => {
   it("keeps valid priorities, rounding", () => {
@@ -40,6 +45,7 @@ describe("parseMemory", () => {
       title: "Work stress returns",
       body: "It surfaces often.",
       priority: 4,
+      sourceEntries: [], // uncited — this payload claims no evidence
     });
     expect(r.activeParts).toEqual(["The Manager", "The Exile"]);
     expect(r.recurringThemes).toEqual(["work", "family"]);
@@ -65,7 +71,9 @@ describe("parseMemory", () => {
 
   it("skips non-object insight items without throwing", () => {
     const r = parseMemory('{"insights":[null,"x",{"type":"theme","title":"t","body":"b"}]}');
-    expect(r.insights).toEqual([{ type: "theme", title: "t", body: "b", priority: 3 }]);
+    expect(r.insights).toEqual([
+      { type: "theme", title: "t", body: "b", priority: 3, sourceEntries: [] },
+    ]);
   });
 
   it("allows empty arrays for first-run/sparse memory", () => {
@@ -159,5 +167,105 @@ describe("buildPrompt — hybrid retrieval section", () => {
     ]);
     expect(prompt).toContain("(2026-02-03) string date");
     expect(prompt).toContain("(unknown date) no date");
+  });
+});
+
+describe("parseMemory — per-insight source attribution", () => {
+  it("parses the echo indices an insight says it drew on", () => {
+    const r = parseMemory(
+      JSON.stringify({
+        insights: [{ type: "pattern", title: "t", body: "b", priority: 2, sourceEntries: [1, 3] }],
+      }),
+    );
+    expect(r.insights[0].sourceEntries).toEqual([1, 3]);
+  });
+
+  it("defaults to no attribution when the model omits sourceEntries", () => {
+    // The common case for a first synthesis, and for any run with no echoes. It must
+    // mean "show no evidence", never "show all of it".
+    const r = parseMemory('{"insights":[{"type":"theme","title":"t","body":"b"}]}');
+    expect(r.insights[0].sourceEntries).toEqual([]);
+  });
+
+  it("treats a non-array sourceEntries as no attribution", () => {
+    const r = parseMemory(
+      '{"insights":[{"type":"theme","title":"t","body":"b","sourceEntries":"1,2"}]}',
+    );
+    expect(r.insights[0].sourceEntries).toEqual([]);
+  });
+
+  it("drops indices that are not positive integers", () => {
+    // A 1-based index is the only thing that can be resolved against the echo list;
+    // anything else is model noise and must not become a citation.
+    const r = parseMemory(
+      JSON.stringify({
+        insights: [
+          {
+            type: "pattern",
+            title: "t",
+            body: "b",
+            sourceEntries: [1, 0, -2, 2.5, "3", null, NaN, 4],
+          },
+        ],
+      }),
+    );
+    expect(r.insights[0].sourceEntries).toEqual([1, 4]);
+  });
+
+  it("dedupes repeated indices, keeping first-seen order", () => {
+    const r = parseMemory(
+      JSON.stringify({
+        insights: [{ type: "pattern", title: "t", body: "b", sourceEntries: [3, 1, 3, 1] }],
+      }),
+    );
+    expect(r.insights[0].sourceEntries).toEqual([3, 1]);
+  });
+});
+
+describe("resolveSourceEntryIds", () => {
+  const echoes = [
+    { id: "a", summary: "one", themes: [], created_at: null },
+    { id: "b", summary: "two", themes: [], created_at: null },
+    { id: "c", summary: "three", themes: [], created_at: null },
+  ];
+
+  it("maps 1-based prompt indices to the entry ids they labelled", () => {
+    expect(resolveSourceEntryIds([1, 3], echoes)).toEqual(["a", "c"]);
+  });
+
+  it("drops indices past the end of the echo list", () => {
+    // The guard against a hallucinated citation. An index the prompt never showed
+    // cannot become a receipt — a wrong entry under a claim is worse than none.
+    expect(resolveSourceEntryIds([2, 9, 47], echoes)).toEqual(["b"]);
+  });
+
+  it("returns nothing when the insight attributed nothing", () => {
+    expect(resolveSourceEntryIds([], echoes)).toEqual([]);
+  });
+
+  it("returns nothing when there were no echoes to cite", () => {
+    expect(resolveSourceEntryIds([1, 2], [])).toEqual([]);
+  });
+
+  it("dedupes ids so an entry is never linked to the same insight twice", () => {
+    expect(resolveSourceEntryIds([2, 2], echoes)).toEqual(["b"]);
+  });
+});
+
+describe("buildPrompt — echo numbering", () => {
+  it("numbers echo lines so the model can cite them by index", () => {
+    // Attribution is only possible if the prompt gives each echo a stable label.
+    const prompt = buildPrompt(
+      null,
+      [],
+      [],
+      { summary: "now", themes: [] },
+      [
+        { id: "a", summary: "first echo", themes: [], created_at: "2026-03-04T00:00:00Z" },
+        { id: "b", summary: "second echo", themes: [], created_at: "2026-05-19T00:00:00Z" },
+      ],
+    );
+    expect(prompt).toContain("[1] (2026-03-04) first echo");
+    expect(prompt).toContain("[2] (2026-05-19) second echo");
   });
 });
