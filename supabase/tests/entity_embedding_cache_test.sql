@@ -65,16 +65,16 @@ select is(
 -- migration locked UPDATE while leaving INSERT table-wide, so a forged
 -- (embedding, embedding_hash) pair could still arrive on a client INSERT. A hand-written
 -- list cannot catch its own omission; these comparisons catch every future one.
+-- UPDATE on parts is no longer a column-list question: 20260804000001 (GOO-334) revoked it
+-- outright, on the finding that no client ever used it. So this is now the same
+-- zero-privilege assertion made for persons below, and the derivation described above
+-- applies only to the INSERT comparison that follows.
 select is(
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.column_privileges
+  (select count(*)::int from information_schema.column_privileges
     where grantee = 'authenticated' and table_schema = 'public'
       and table_name = 'parts' and privilege_type = 'UPDATE'),
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.columns
-    where table_schema = 'public' and table_name = 'parts'
-      and column_name not in ('embedding', 'embedding_hash')),
-  'parts: authenticated keeps UPDATE on every column except the two server-managed ones'
+  0,
+  'parts: UPDATE stays fully revoked, so the new columns need no separate lock there'
 );
 
 select is(
@@ -133,13 +133,18 @@ select throws_ok(
   'authenticated cannot write persons.embedding_hash'
 );
 
--- The re-grant in the migration must leave the pre-existing surface intact. If this
--- fails, the column lock was written too broadly and the client lost a privilege it
--- had before — a silent break in a repo whose client lives in another repository.
-select lives_ok(
+-- This asserted `lives_ok` until 20260804000001 (GOO-334), on the principle that the
+-- column lock must not cost the client a privilege it had. The audit for that migration
+-- found the privilege was one no client used: `parts` is read twice in
+-- src/supabase/journal.ts and never written, because every mutation goes through a
+-- SECURITY DEFINER RPC. part_mutations_test.sql covers that path, which is the surface
+-- that actually has to keep working.
+select throws_ok(
   $$ update public.parts set color = '#ff0000'
       where id = 'aaaaaaaa-0000-0000-0000-000000000001' $$,
-  'authenticated keeps the UPDATE privileges it had on parts before the lock'
+  '42501',
+  null,
+  'authenticated cannot write parts directly; mutations go through the RPCs'
 );
 
 -- persons UPDATE was already fully revoked (20260709000005_mention_kind), so the new

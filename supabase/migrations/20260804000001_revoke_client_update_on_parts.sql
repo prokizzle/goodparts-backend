@@ -1,0 +1,44 @@
+-- Revoke direct client UPDATE on public.parts (GOO-334).
+--
+-- `parts` is the last of the three owner-scoped entity tables still handing
+-- `authenticated` a direct write path. `persons` lost its UPDATE in
+-- 20260709000005_mention_kind.sql and `entries` in 20260724000003_submit_audio_entry.sql,
+-- both for the reason that applies here: every real mutation already goes through a
+-- SECURITY DEFINER RPC, so the table grant backs nothing.
+--
+-- Audit of legitimate direct (non-RPC) client UPDATEs of parts, done for this migration:
+-- none exist. `public.rename_part`, `public.delete_part`, `public.merge_parts` and
+-- `public.undo_merge` are all SECURITY DEFINER (20260703000001, 20260709000001), so they
+-- run as the owner and bypass the caller's table grants entirely. The goodparts client
+-- touches `parts` twice, both `.select(...)` — `loadParts` and `loadPart` in
+-- src/supabase/journal.ts — and the only direct client `.update()` anywhere in that
+-- codebase targets `insights.is_read`. The worker uses a service-role client, which
+-- bypasses grants and RLS. The one edge function that reaches `parts`,
+-- supabase/functions/suggest-part-names, builds its client from the anon key plus the
+-- caller's Authorization header — so it really does run as `authenticated` — but its single
+-- reference is a `.select(...)`. There is no column to grant back.
+--
+-- On severity, stated honestly rather than inflated. The flag in 20260730000001 called
+-- writable `id` and `user_id` a privilege-escalation shape, and as a shape it is, but
+-- neither is presently reachable as an escalation: `parts_owner_all` carries
+-- `with check (user_id = (select auth.uid()))`, so reassigning a row's owner fails the
+-- policy, and the foreign keys from `entry_parts.part_id` and `part_relationships` are
+-- ON UPDATE NO ACTION, so a referenced id cannot be rewritten either. This is
+-- defense in depth, and consistency with the two sibling tables.
+--
+-- The maintenance argument is the load-bearing one. Narrowing this grant column by column
+-- means re-deriving the full column list by hand on every future migration that adds one,
+-- and that has already gone wrong once: the first list in 20260730000001 was enumerated
+-- from the initial schema and silently dropped `summary`, which 20260627000002 had added
+-- in between. A full revoke removes the list, and with it every future omission.
+--
+-- Revoking at table level also clears the per-column grants left by 20260730000001 —
+-- Postgres revokes the corresponding column privileges along with the table privilege —
+-- which is why this one statement is the whole change, and why the equivalent revoke on
+-- `persons` left it with zero UPDATE column privileges.
+--
+-- INSERT is deliberately untouched. It carries the same vestigial look, but establishing
+-- that is a separate audit and a separate change to the client contract, which is exactly
+-- the reasoning 20260730000001 used to keep this UPDATE change out of a caching migration.
+-- Tracked separately rather than smuggled in here.
+revoke update on table public.parts from authenticated;
