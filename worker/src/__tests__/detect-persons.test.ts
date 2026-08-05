@@ -1,6 +1,30 @@
 import { describe, it, expect } from "vitest";
 import { parsePersonDetection, buildDetectUser, reconcileArgs } from "../stages/detect-persons.ts";
 
+describe("buildDetectUser former spellings (GOO-346)", () => {
+  it("renders the mapping on its own line, not inside the subject name", () => {
+    const out = buildDetectUser("text", "none detected", ["Sarah"], ["Sara => Sarah"]);
+    expect(out).toContain("FORMER SPELLINGS");
+    expect(out).toContain("Sara => Sarah");
+  });
+
+  // The whole reason the mapping is a separate line. Rendering it as "Sarah (also: Sara)"
+  // put the user message in conflict with the system prompt's "reuse the EXACT name" —
+  // read literally the exact name IS the rendered string, so a compliant model returns
+  // "Sarah (also: Sara)", which canonicalizes to something no row holds and mints a
+  // duplicate. The reconcile redirect cannot rescue that: the canonical is novel.
+  it("keeps the subject list free of parentheticals so the exact name is unambiguous", () => {
+    const out = buildDetectUser("text", "none detected", ["Sarah"], ["Sara => Sarah"]);
+    expect(out).toContain("KNOWN SUBJECTS (reuse the exact name when referring to the same one): Sarah");
+    expect(out).not.toContain("Sarah (also:");
+  });
+
+  it("omits the mapping line entirely when nothing has been renamed", () => {
+    const out = buildDetectUser("text", "none detected", ["Mom", "Rex"]);
+    expect(out).not.toContain("FORMER SPELLINGS");
+  });
+});
+
 describe("buildDetectUser", () => {
   it("omits the known-subjects block when there are none", () => {
     const u = buildDetectUser("text", "The Critic", []);
@@ -9,7 +33,12 @@ describe("buildDetectUser", () => {
   });
   it("includes known subjects so names get reused", () => {
     const u = buildDetectUser("text", "none detected", ["Mom", "Rex"]);
-    expect(u).toContain("KNOWN SUBJECTS (reuse the exact name when referring to the same one): Mom, Rex");
+    // Asserts the contract, not the prose. The instruction gained an alias clause in
+    // GOO-346 and will keep changing; what must hold is that the subjects are labelled and
+    // the model is told to reuse the exact name.
+    expect(u).toContain("KNOWN SUBJECTS");
+    expect(u).toContain("reuse the exact name");
+    expect(u).toContain("Mom, Rex");
   });
 });
 

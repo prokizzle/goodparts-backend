@@ -43,6 +43,9 @@ const SYSTEM = `You analyze a journal entry for mentions of specific, identifiab
 When a list of KNOWN SUBJECTS is provided, reuse an existing subject's EXACT name when
 this entry refers to that same one, instead of a new variant (e.g. reuse "Mom"
 rather than adding "my mother").
+A FORMER SPELLINGS list may follow, as "old => current". If the entry uses one of those
+old spellings, return the CURRENT name on the right, never the old one and never the
+arrow line itself. Those are the same subject renamed, not a second one.
 Be conservative: only include a subject that is specific and identifiable. If the entry
 mentions no specific person, pet, or place, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
@@ -51,9 +54,32 @@ Return ONLY valid JSON of this shape:
 /** Build the detect-persons user message, seeding known subjects (dupe prevention).
  *  The seed list spans all kinds (people, pets, places), so it's labelled "subjects"
  *  to match the broadened detector rather than "people" (GOO-328). */
-export function buildDetectUser(text: string, detectedParts: string, knownSubjects: string[]): string {
-  const known = knownSubjects.length > 0 ? `KNOWN SUBJECTS (reuse the exact name when referring to the same one): ${knownSubjects.join(", ")}\n\n` : "";
-  return `DETECTED PARTS: ${detectedParts}\n\n${known}JOURNAL ENTRY:\n"""\n${text}\n"""`;
+export function buildDetectUser(
+  text: string,
+  detectedParts: string,
+  knownSubjects: string[],
+  formerSpellings: string[] = [],
+): string {
+  // Former spellings go on their OWN line rather than inside the subject name (GOO-346).
+  //
+  // The first attempt rendered them as "Sarah (also: Sara)" in the subject list, which put
+  // the user message in direct conflict with the system prompt's "reuse an existing
+  // subject's EXACT name" — read literally, the exact name IS the whole rendered string. A
+  // model that complied would return "Sarah (also: Sara)", which canonicalizes to something
+  // no row holds and mints a duplicate. The reconcile redirect cannot rescue that, because
+  // the canonical is novel rather than a known former spelling.
+  //
+  // Keeping the subject list as clean names removes the ambiguity instead of instructing
+  // around it, which is the sturdier fix when the two instructions live in different
+  // messages and the system prompt normally wins.
+  const known = knownSubjects.length > 0
+    ? `KNOWN SUBJECTS (reuse the exact name when referring to the same one): ${knownSubjects.join(", ")}\n\n`
+    : "";
+  const former = formerSpellings.length > 0
+    ? `FORMER SPELLINGS (same subject, renamed — return the CURRENT name on the right): ` +
+      `${formerSpellings.join("; ")}\n\n`
+    : "";
+  return `DETECTED PARTS: ${detectedParts}\n\n${known}${former}JOURNAL ENTRY:\n"""\n${text}\n"""`;
 }
 
 // Allowlist the kind, trimming/lowercasing first so a valid-but-restyled label
@@ -157,8 +183,12 @@ export const detectPersonsStage: Stage = {
     const partNames = ctx.analysis?.parts.map((p) => p.name).filter((n) => n.length > 0) ?? [];
     const detectedParts = partNames.length > 0 ? partNames.join(", ") : "none detected";
 
-    const known = await sql<{ name: string }[]>`
-      select name from public.persons
+    // name_aliases carries spellings this subject was previously known by — recorded by
+    // rename_person and merge_persons. Seeding them lets the model return the CURRENT name
+    // when an entry still uses an old one, which is the cheap half of the fix; the alias
+    // redirect in reconcile_person is the deterministic backstop for when it does not.
+    const known = await sql<{ name: string; name_aliases: string[] }[]>`
+      select name, name_aliases from public.persons
       where user_id = ${ctx.userId}
       order by frequency desc, last_mentioned desc nulls last
       limit 40
@@ -167,7 +197,12 @@ export const detectPersonsStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildDetectUser(text, detectedParts, known.map((p) => p.name)),
+      user: buildDetectUser(
+        text,
+        detectedParts,
+        known.map((p) => p.name),
+        known.flatMap((p) => p.name_aliases.map((a) => `${a} => ${p.name}`)),
+      ),
       temperature: 0.2,
       maxTokens: 1024,
       json: true,
