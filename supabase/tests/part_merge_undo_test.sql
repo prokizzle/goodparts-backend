@@ -122,8 +122,16 @@ select throws_ok(
 -- the restore can't re-insert it — this surfaces as a clean undo_conflict rather
 -- than a raw unique_violation.
 set local "request.jwt.claims" = '{"sub":"a1111111-1111-1111-1111-111111111111","role":"authenticated"}';
+-- Staged as the privileged role, not as `authenticated`. 20260805000001 revoked client
+-- INSERT on parts, so doing this as the caller now raises 42501 and aborts the transaction
+-- before the assertion below ever runs. That is not a loss of coverage: a part that squats
+-- on a freed canonical_name arrives from the pipeline under service_role, never from a
+-- client, so seeding it this way is closer to how the conflict actually occurs. The role is
+-- restored immediately, because the undo_merge call under test must run as Alice.
+set local role postgres;
 insert into public.parts (user_id, name, canonical_name, role_category)
   values ('a1111111-1111-1111-1111-111111111111', 'Reused', 'inner_voice', 'UNKNOWN');
+set local role authenticated;
 select throws_ok(
   $$ select public.undo_merge((select merge_id from _merge2)) $$,
   'P0001', 'undo_conflict',

@@ -7,7 +7,7 @@
 -- and never recomputed. These assertions pin the lock in place.
 
 begin;
-select plan(16);
+select plan(18);
 
 -- ---------------------------------------------------------------------------
 -- Seed as the privileged migration role
@@ -57,18 +57,19 @@ select is(
   'text', 'persons.embedding_hash is text'
 );
 
--- The column lock must withhold EXACTLY the two new columns -- for every verb that can
--- write them, on both tables. Derived from information_schema rather than restating the
--- migration's grant lists, because restating them reproduces the two bugs this guards
--- against: the first UPDATE list was enumerated from the initial schema and silently
--- dropped `summary` (added later by 20260627000002), and the first version of this
--- migration locked UPDATE while leaving INSERT table-wide, so a forged
--- (embedding, embedding_hash) pair could still arrive on a client INSERT. A hand-written
--- list cannot catch its own omission; these comparisons catch every future one.
--- UPDATE on parts is no longer a column-list question: 20260804000001 (GOO-334) revoked it
--- outright, on the finding that no client ever used it. So this is now the same
--- zero-privilege assertion made for persons below, and the derivation described above
--- applies only to the INSERT comparison that follows.
+-- These were column-list comparisons, derived from information_schema so that a re-grant
+-- could not silently omit a column -- which had already happened once, when the first
+-- UPDATE list was enumerated from the initial schema and dropped `summary`.
+--
+-- There is no list left to compare. 20260804000001 (GOO-334) revoked UPDATE on parts, and
+-- 20260805000001 (GOO-340) revoked INSERT on both tables, each on the finding that no client
+-- ever used them -- the goodparts client contains no `.insert()` or `.upsert()` at all, and
+-- every write goes through a SECURITY DEFINER RPC.
+--
+-- So the assertion is now the stronger one: `authenticated` holds NO write privilege on
+-- either table, by any verb, on any column. The embedding columns need no separate lock
+-- because nothing is granted to withhold them from, and a future column is unreachable by
+-- default rather than by remembering to exclude it.
 select is(
   (select count(*)::int from information_schema.column_privileges
     where grantee = 'authenticated' and table_schema = 'public'
@@ -78,27 +79,19 @@ select is(
 );
 
 select is(
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.column_privileges
+  (select count(*)::int from information_schema.column_privileges
     where grantee = 'authenticated' and table_schema = 'public'
       and table_name = 'parts' and privilege_type = 'INSERT'),
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.columns
-    where table_schema = 'public' and table_name = 'parts'
-      and column_name not in ('embedding', 'embedding_hash')),
-  'parts: authenticated keeps INSERT on every column except the two server-managed ones'
+  0,
+  'parts: INSERT is fully revoked from authenticated'
 );
 
 select is(
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.column_privileges
+  (select count(*)::int from information_schema.column_privileges
     where grantee = 'authenticated' and table_schema = 'public'
       and table_name = 'persons' and privilege_type = 'INSERT'),
-  (select string_agg(column_name, ',' order by column_name)
-     from information_schema.columns
-    where table_schema = 'public' and table_name = 'persons'
-      and column_name not in ('embedding', 'embedding_hash')),
-  'persons: authenticated keeps INSERT on every column except the two server-managed ones'
+  0,
+  'persons: INSERT is fully revoked from authenticated'
 );
 
 select is(
@@ -145,6 +138,27 @@ select throws_ok(
   '42501',
   null,
   'authenticated cannot write parts directly; mutations go through the RPCs'
+);
+
+-- The grant assertions above read information_schema; these exercise the effect. Alice is
+-- inserting rows she would OWN, so a rejection here is a column/table privilege failure and
+-- not RLS -- which is the distinction that matters, because parts_owner_all's WITH CHECK
+-- would already have stopped her inserting somebody else's row. What 20260805000001 removed
+-- is her ability to insert her own.
+select throws_ok(
+  $$ insert into public.parts (user_id, name, canonical_name)
+     values ('11111111-1111-1111-1111-111111111111', 'Smuggled', 'smuggled') $$,
+  '42501',
+  null,
+  'authenticated cannot insert a part directly; parts arrive from the pipeline'
+);
+
+select throws_ok(
+  $$ insert into public.persons (user_id, name, canonical_name)
+     values ('11111111-1111-1111-1111-111111111111', 'Smuggled', 'smuggled') $$,
+  '42501',
+  null,
+  'authenticated cannot insert a person directly'
 );
 
 -- persons UPDATE was already fully revoked (20260709000005_mention_kind), so the new
