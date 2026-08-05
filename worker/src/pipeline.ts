@@ -10,7 +10,7 @@ import {
   setJobStage,
   updateEntry,
 } from "./db.ts";
-import { downloadAudio, deleteAudio } from "./storage.ts";
+import { openAudioStream, deleteAudio } from "./storage.ts";
 import { submitTranscription } from "./assemblyai.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
 import { analyzeStage } from "./stages/analyze.ts";
@@ -144,15 +144,23 @@ export async function processTranscription(entryId: string, userId: string): Pro
   // failed. This is the last point at which nothing irreversible has happened yet.
   assertTranscriptionCallbackConfigured(config.publicWebhookBase, config.transcriptionWebhookSecret);
 
-  const audio = await downloadAudio(info.audioPath);
+  // Opened, not downloaded: the bytes flow from Storage straight into the upload and are
+  // never all resident at once. The object is still untouched at this point, so a failure
+  // anywhere in the transfer redelivers and re-reads it.
+  const audio = await openAudioStream(info.audioPath);
   const webhookUrl = `${config.publicWebhookBase}/webhooks/transcription?entry_id=${entryId}`;
-  const transcriptId = await submitTranscription(audio, webhookUrl, config.transcriptionWebhookSecret);
+  const transcriptId = await submitTranscription(
+    audio.body,
+    webhookUrl,
+    config.transcriptionWebhookSecret,
+    audio.contentLength,
+  );
   // Persist the provider id (dedicated column) so the completion webhook and the
   // reconciliation sweep can correlate the callback back to this entry, and clear
   // audio_path BEFORE the irreversible delete below. If the delete ran first and
   // this update then threw, pgmq would redeliver the message, claimJob would
   // re-admit it, and getEntryAudio would still return the original (never-cleared)
-  // audioPath — so downloadAudio would re-run against an already-deleted object and
+  // audioPath — so openAudioStream would re-run against an already-deleted object and
   // fail permanently, even though AssemblyAI may already hold/complete the
   // transcript. Persisting first makes the submission durable before we touch the
   // object, so a retry after this point only has to (re-)delete, not re-download.

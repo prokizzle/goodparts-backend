@@ -15,11 +15,21 @@ describe("storage module import (unconfigured Supabase env)", () => {
   });
 });
 
-describe("downloadAudio when unconfigured", () => {
+describe("openAudioStream when unconfigured", () => {
   it("throws a clear, actionable error naming the missing env vars (not the raw supabase-js message)", async () => {
-    const { downloadAudio } = await import("../storage.ts");
-    await expect(downloadAudio("u/1.wav")).rejects.toThrow(/SUPABASE_URL/);
-    await expect(downloadAudio("u/1.wav")).rejects.toThrow(/SUPABASE_SERVICE_ROLE_KEY/);
+    const { openAudioStream } = await import("../storage.ts");
+    await expect(openAudioStream("u/1.wav")).rejects.toThrow(/SUPABASE_URL/);
+    await expect(openAudioStream("u/1.wav")).rejects.toThrow(/SUPABASE_SERVICE_ROLE_KEY/);
+  });
+
+  // The client is reached before any network call, so an unconfigured worker fails on the
+  // env vars rather than on a signing error that would not say what to fix.
+  it("fails before attempting to sign or fetch anything", async () => {
+    const { openAudioStream } = await import("../storage.ts");
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    await expect(openAudioStream("u/1.wav")).rejects.toThrow();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });
 
@@ -41,5 +51,31 @@ describe("deleteAudio when unconfigured", () => {
       expect.any(Error),
     );
     errSpy.mockRestore();
+  });
+});
+
+// A Content-Length is repeated verbatim to AssemblyAI, so a bad parse does not degrade to
+// chunked — it produces a malformed request. The two zero-shaped cases are the dangerous
+// ones: Number(null) and Number("") are both 0, which would declare an empty body.
+describe("parseContentLength", () => {
+  it("accepts a well-formed length", async () => {
+    const { parseContentLength } = await import("../storage.ts");
+    expect(parseContentLength("62914560")).toBe(62914560);
+    expect(parseContentLength("0")).toBe(0);
+  });
+
+  it("treats absent or empty as unknown rather than zero", async () => {
+    const { parseContentLength } = await import("../storage.ts");
+    expect(parseContentLength(null)).toBeNull();
+    expect(parseContentLength("")).toBeNull();
+    expect(parseContentLength("   ")).toBeNull();
+  });
+
+  it("treats malformed or negative as unknown, never NaN", async () => {
+    const { parseContentLength } = await import("../storage.ts");
+    expect(parseContentLength("abc")).toBeNull();
+    expect(parseContentLength("-1")).toBeNull();
+    expect(parseContentLength("1.5")).toBeNull();
+    expect(parseContentLength("9007199254740993")).toBeNull();
   });
 });

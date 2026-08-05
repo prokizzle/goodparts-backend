@@ -17,7 +17,18 @@ vi.mock("../db.ts", () => ({
   failJob: vi.fn(async () => {}),
 }));
 vi.mock("../storage.ts", () => ({
-  downloadAudio: vi.fn(async () => new Uint8Array([1])),
+  // Matches openAudioStream's contract: an UNREAD stream plus the declared length. The
+  // stream is never consumed here because submitTranscription is mocked too — what these
+  // tests pin is the ordering and the arguments, not the transfer.
+  openAudioStream: vi.fn(async () => ({
+    body: new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1]));
+        c.close();
+      },
+    }),
+    contentLength: 1,
+  })),
   deleteAudio: vi.fn(async () => {}),
 }));
 vi.mock("../assemblyai.ts", () => ({ submitTranscription: vi.fn(async () => "t_1") }));
@@ -28,7 +39,7 @@ vi.mock("../sentry.ts", () => ({
 }));
 
 import { processTranscription, assertTranscriptionCallbackConfigured } from "../pipeline.ts";
-import { downloadAudio, deleteAudio } from "../storage.ts";
+import { openAudioStream, deleteAudio } from "../storage.ts";
 import { submitTranscription } from "../assemblyai.ts";
 import { claimJob, getEntryAudio, updateEntry, failJob } from "../db.ts";
 import { captureError } from "../sentry.ts";
@@ -37,10 +48,10 @@ import { config } from "../config.ts";
 beforeEach(() => vi.clearAllMocks());
 
 describe("processTranscription", () => {
-  it("downloads, submits to AssemblyAI, then deletes the object", async () => {
+  it("streams to AssemblyAI without materialising the take, then deletes the object", async () => {
     const res = await processTranscription("e1", "u1");
 
-    expect(downloadAudio).toHaveBeenCalledWith("uid/j1.wav");
+    expect(openAudioStream).toHaveBeenCalledWith("uid/j1.wav");
     expect(submitTranscription).toHaveBeenCalled();
     expect(deleteAudio).toHaveBeenCalledWith("uid/j1.wav");
     expect(res.status).toBe("done");
@@ -50,9 +61,12 @@ describe("processTranscription", () => {
     await processTranscription("e1", "u1");
 
     expect(submitTranscription).toHaveBeenCalledWith(
-      new Uint8Array([1]),
+      expect.any(ReadableStream),
       expect.stringContaining("/webhooks/transcription?entry_id=e1"),
       config.transcriptionWebhookSecret,
+      // Passed through from Storage so the upload stays length-delimited rather than
+      // chunked — see submitTranscription's contentLength parameter.
+      1,
     );
   });
 
@@ -68,7 +82,7 @@ describe("processTranscription", () => {
   it("persists the provider transcript id BEFORE the irreversible delete (retry-safe ordering)", async () => {
     // If delete ran first and the subsequent updateEntry threw, pgmq would redeliver
     // the message and getEntryAudio would still return the original (never-cleared)
-    // audioPath — so a retry's downloadAudio would hit an already-deleted object and
+    // audioPath — so a retry's openAudioStream would hit an already-deleted object and
     // fail permanently, even though AssemblyAI may already hold/complete the
     // transcript. Persisting first (submission is durable) before touching the
     // object closes that gap.
@@ -99,7 +113,7 @@ describe("processTranscription", () => {
     const res = await processTranscription("e1", "u1");
 
     expect(res).toEqual({ status: "skipped" });
-    expect(downloadAudio).not.toHaveBeenCalled();
+    expect(openAudioStream).not.toHaveBeenCalled();
     expect(submitTranscription).not.toHaveBeenCalled();
   });
 
@@ -114,7 +128,7 @@ describe("processTranscription", () => {
       analysis_error: "audio missing",
     });
     expect(failJob).toHaveBeenCalledWith("e1", "audio_path missing");
-    expect(downloadAudio).not.toHaveBeenCalled();
+    expect(openAudioStream).not.toHaveBeenCalled();
     expect(submitTranscription).not.toHaveBeenCalled();
   });
 
@@ -135,7 +149,7 @@ describe("processTranscription", () => {
     const res = await processTranscription("e1", "u1");
 
     expect(res).toEqual({ status: "failed", error: "audio_path missing" });
-    expect(downloadAudio).not.toHaveBeenCalled();
+    expect(openAudioStream).not.toHaveBeenCalled();
   });
 
   it("reports the audio_path-missing terminal failure even when no entry-audio row exists at all", async () => {
@@ -159,7 +173,7 @@ describe("processTranscription", () => {
       const res = await processTranscription("e1", "u1");
 
       expect(res).toEqual({ status: "done" });
-      expect(downloadAudio).not.toHaveBeenCalled();
+      expect(openAudioStream).not.toHaveBeenCalled();
       expect(submitTranscription).not.toHaveBeenCalled();
     });
 
@@ -222,7 +236,7 @@ describe("processTranscription", () => {
       expect(updateEntry).not.toHaveBeenCalled();
       expect(failJob).not.toHaveBeenCalled();
       // Not even the download runs — nothing irreversible has happened at all.
-      expect(downloadAudio).not.toHaveBeenCalled();
+      expect(openAudioStream).not.toHaveBeenCalled();
     });
 
     it("still lets an already-submitted redelivery archive cleanly (it needs no callback config)", async () => {

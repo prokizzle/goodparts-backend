@@ -38,7 +38,7 @@ vi.mock("../db.ts", () => ({
 }));
 
 vi.mock("../storage.ts", () => ({
-  downloadAudio: vi.fn(async () => new Uint8Array([1])),
+  openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
   deleteAudio: vi.fn(async () => {}),
 }));
 

@@ -39,19 +39,35 @@ function requireApiKey(): string {
   return key;
 }
 
-/** Upload the audio, then create a transcript with an AssemblyAI webhook callback.
- *  Returns the transcript id; does NOT poll — completion arrives via the webhook. */
+/**
+ * Upload the audio, then create a transcript with an AssemblyAI webhook callback.
+ * Returns the transcript id; does NOT poll — completion arrives via the webhook.
+ *
+ * @param audio Either the bytes, or an unread stream over them. A stream keeps the take from
+ *   ever being resident in full — see storage.ts:openAudioStream for why that matters.
+ * @param contentLength Required when `audio` is a stream and the length is known. undici
+ *   sends `transfer-encoding: chunked` for a stream body UNLESS an explicit Content-Length is
+ *   set, and this endpoint has only ever been given a length-delimited body; passing it
+ *   through keeps the request on the wire identical to what it was when `audio` was a
+ *   Uint8Array, rather than betting that chunked is accepted.
+ */
 export async function submitTranscription(
-  audio: Uint8Array,
+  audio: Uint8Array | ReadableStream<Uint8Array>,
   webhookUrl: string,
   webhookSecret: string,
+  contentLength: number | null = null,
 ): Promise<string> {
   const key = requireApiKey();
+  const headers: Record<string, string> = { authorization: key };
+  if (contentLength !== null) headers["content-length"] = String(contentLength);
   const up = await fetch(`${ASSEMBLYAI_BASE}/v2/upload`, {
     method: "POST",
-    headers: { authorization: key },
+    headers,
     body: audio as BodyInit,
-  });
+    // Required by undici for a streaming request body. Ignored for a Uint8Array, so it is
+    // set unconditionally rather than branching on the argument's type.
+    duplex: "half",
+  } as RequestInit & { duplex: "half" });
   if (!up.ok) throw new Error(`assemblyai upload failed: ${up.status}`);
   const uploadUrl = (await up.json() as { upload_url?: string }).upload_url;
   if (!uploadUrl) throw new Error("assemblyai upload: missing upload_url");

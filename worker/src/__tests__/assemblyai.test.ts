@@ -40,6 +40,49 @@ describe("submitTranscription", () => {
     expect(uploadInit.headers.authorization.toLowerCase()).not.toContain("bearer");
   });
 
+  // The upload used to receive a Uint8Array, which undici length-delimits for free. A stream
+  // body does NOT get a Content-Length unless one is set explicitly — undici falls back to
+  // `transfer-encoding: chunked` — so passing the length through is what keeps the request on
+  // the wire identical to what this endpoint has always been given.
+  it("sets Content-Length from the caller so a streamed upload is not chunked", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ upload_url: "https://aai/u/1" }))
+      .mockResolvedValueOnce(ok({ id: "t_123" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const body = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(new Uint8Array([1, 2, 3]));
+        c.close();
+      },
+    });
+    await submitTranscription(body, "https://w/hook", "secret", 3);
+
+    const uploadInit = fetchMock.mock.calls[0][1] as {
+      headers: Record<string, string>;
+      duplex?: string;
+      body: unknown;
+    };
+    expect(uploadInit.headers["content-length"]).toBe("3");
+    // Required by undici for a streaming request body; without it the fetch throws.
+    expect(uploadInit.duplex).toBe("half");
+    expect(uploadInit.body).toBe(body);
+  });
+
+  it("omits Content-Length when the length is unknown, rather than sending a wrong one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(ok({ upload_url: "https://aai/u/1" }))
+      .mockResolvedValueOnce(ok({ id: "t_123" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await submitTranscription(new Uint8Array([1, 2, 3]), "https://w/hook", "secret");
+
+    const uploadInit = fetchMock.mock.calls[0][1] as { headers: Record<string, string> };
+    expect(uploadInit.headers["content-length"]).toBeUndefined();
+  });
+
   it("posts the webhook auth header name used to verify the callback", async () => {
     const fetchMock = vi
       .fn()
