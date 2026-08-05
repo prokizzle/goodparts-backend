@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+#
+# Apply worker/service.yaml to the goodparts-worker Cloud Run service.
+#
+# This applies SETTINGS ONLY. It reads whichever image the service is currently running and
+# substitutes it into the manifest before applying, so re-applying configuration can never
+# roll the deployed code backwards. That is the failure this script exists to prevent: a
+# service.yaml with a pinned digest is a loaded gun pointed at whatever shipped after the
+# last time someone edited it.
+#
+# Code deploys are a separate thing and are unchanged:
+#
+#     gcloud run deploy goodparts-worker --source worker/ --region us-central1 \
+#       --project goodparts-prod
+#
+# That patches the service, so every setting in service.yaml survives it.
+#
+# Usage:
+#     ./worker/deploy-config.sh              # show the diff, apply after confirmation
+#     ./worker/deploy-config.sh --dry-run    # show the rendered manifest and stop
+set -euo pipefail
+
+PROJECT=goodparts-prod
+REGION=us-central1
+SERVICE=goodparts-worker
+MANIFEST="$(dirname "$0")/service.yaml"
+
+DRY_RUN=false
+[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+
+command -v gcloud >/dev/null || { echo "gcloud not found" >&2; exit 1; }
+
+# The image the service is running RIGHT NOW. Fails loudly rather than defaulting to a tag —
+# there is no correct guess here, and `:latest` is not published by source deploys (they push
+# by digest), so a fallback would deploy something arbitrary.
+echo "Resolving the currently deployed image..."
+IMAGE="$(gcloud run services describe "$SERVICE" \
+  --project "$PROJECT" --region "$REGION" \
+  --format='value(spec.template.spec.containers[0].image)')"
+
+if [[ -z "$IMAGE" ]]; then
+  echo "Could not resolve the running image for $SERVICE. Refusing to apply." >&2
+  exit 1
+fi
+echo "  $IMAGE"
+
+# Guard the prerequisite the manifest documents. Without this the apply fails partway with a
+# permissions-shaped error that reads like an IAM problem rather than a missing secret.
+#
+# Warns rather than exits under --dry-run: inspecting the rendered manifest is exactly what
+# you want to do BEFORE creating the secret, and refusing to render until the prerequisite is
+# met makes the flag useless for the one case it is for.
+if ! gcloud secrets describe REVENUECAT_WEBHOOK_SECRET --project "$PROJECT" >/dev/null 2>&1; then
+  cat >&2 <<'EOF'
+Secret REVENUECAT_WEBHOOK_SECRET does not exist in Secret Manager.
+
+service.yaml wires this as a secretKeyRef because the live service carries it as a PLAINTEXT
+env var, and committing that value to git was not an option. Create it before applying:
+
+    gcloud secrets create REVENUECAT_WEBHOOK_SECRET --project goodparts-prod \
+      --replication-policy=automatic
+    printf '%s' '<value>' | gcloud secrets versions add REVENUECAT_WEBHOOK_SECRET \
+      --project goodparts-prod --data-file=-
+
+Do NOT reuse the existing REVENUECAT_WEBHOOK_AUTH secret — its value does not match what the
+service is running, so the webhook would reject every RevenueCat delivery and subscription
+status would quietly stop updating.
+
+Prefer rotating in the RevenueCat dashboard over copying the current value forward.
+EOF
+  if [[ "$DRY_RUN" == false ]]; then
+    exit 1
+  fi
+  echo "(--dry-run: rendering anyway; the apply would stop here.)" >&2
+fi
+
+RENDERED="$(mktemp)"
+trap 'rm -f "$RENDERED"' EXIT
+# The placeholder is a fixed token on its own line; a plain substitution is sufficient and
+# avoids depending on yq being installed.
+sed "s|IMAGE_PLACEHOLDER|${IMAGE}|" "$MANIFEST" > "$RENDERED"
+
+if [[ "$DRY_RUN" == true ]]; then
+  cat "$RENDERED"
+  exit 0
+fi
+
+echo
+echo "About to replace the $SERVICE service config in $PROJECT/$REGION."
+echo "This creates a new revision. Traffic moves to it."
+read -r -p "Continue? [y/N] " reply
+[[ "$reply" == "y" || "$reply" == "Y" ]] || { echo "Aborted."; exit 1; }
+
+gcloud run services replace "$RENDERED" --project "$PROJECT" --region "$REGION"

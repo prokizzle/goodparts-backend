@@ -60,6 +60,16 @@ npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 
 CI (`.github/workflows/`): four path-filtered workflows — `migration-lint.yml` (Squawk 2.57.0, changed migrations only), `pgtap.yml` (Supabase CLI 2.109.0), `worker.yml` (Node 22: `npm ci`, typecheck, Vitest, build), `edge-functions.yml` (Deno 2.9.4: `deno check`, `deno lint`, `deno test -A`). All on the **self-hosted** runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. Path filters mean a migration-only change never runs npm, and a worker-only change never spins up Postgres — so check which workflow your change actually triggers before assuming it is covered.
 
+Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `us-central1`):
+
+```bash
+gcloud run deploy goodparts-worker --source worker/ \
+  --region us-central1 --project goodparts-prod   # code — patches, keeps settings
+./worker/deploy-config.sh                          # settings — from worker/service.yaml
+```
+
+`worker/service.yaml` is the versioned record of the service's configuration; read its header before changing anything there. Two of its settings are load-bearing rather than tuning: `minScale=1` and `cpu-throttling=false`. The worker is a **pull** worker, so it has no requests to scale up on — at zero instances, or with CPU throttled between requests, the queues simply stop draining. Neither failure raises an error; a voice entry just never finishes and it reads as a transcription bug.
+
 ## Architecture
 
 The database is the authority. Clients never write domain tables directly: they call `security definer` RPCs (`submit_entry`, `submit_audio_entry`, `rename_part`, `merge_parts`, `merge_persons`, `resolve_prompt`, `reanalyze_entry`, `delete_account`, …) which enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS + column grants are the backstop; the RPC is the intended door.
