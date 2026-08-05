@@ -128,6 +128,8 @@ development runs against an `eas build --profile development` dev client.
 - [feature-onboarding](../intent/feature-onboarding.md)
 - [003 — Cloud transcription](003-cloud-transcription.md)
 - [013 — Recording surface](013-recording-surface.md)
+- [014 — Transcribing peek](014-transcribing-peek.md) — where the absence of a progress
+  fraction lands in the UI
 - [Durable transcription queue](../knowledge/patterns/durable-transcription-queue.md)
 - [Covered pure helper](../knowledge/patterns/covered-pure-helper.md)
 

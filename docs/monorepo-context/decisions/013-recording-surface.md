@@ -142,6 +142,8 @@ only when expanded so a second off-screen Stop button never enters the tree.
 - [feature-guided-prompts](../intent/feature-guided-prompts.md)
 - [002 — On-device transcription](002-on-device-transcription.md)
 - [008 — OTA runtime version](008-ota-runtime-version.md)
+- [014 — Transcribing peek](014-transcribing-peek.md) — the same promotion applied to the
+  half of the journey that follows a take
 - [012 — Design system](012-design-system.md)
 - [Covered pure helper](../knowledge/patterns/covered-pure-helper.md)
 - [Config contract test](../knowledge/patterns/config-contract-test.md)
