@@ -2,6 +2,10 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   test: {
+    // The integration suite lives in its own config (vitest.integration.config.ts) and
+    // needs a real database. Excluded here so `npm test` stays fast, offline, and
+    // Docker-free — the property that makes it runnable on every push.
+    exclude: ["**/node_modules/**", "**/dist/**", "src/**/*.integration.test.ts"],
     // config.ts fails fast on missing env at import; inject harmless test values.
     // The DB client is constructed lazily and never connects in these unit tests.
     env: {

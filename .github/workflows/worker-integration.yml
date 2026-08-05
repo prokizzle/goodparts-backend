@@ -1,0 +1,126 @@
+name: Worker Integration
+
+# The worker's SQL, run against a real Postgres.
+#
+# worker.yml covers the worker's LOGIC with a database client that is constructed lazily and
+# never connects. That cannot see the failure this exists for: a query that is valid
+# TypeScript and wrong at the database. GOO-335 has the case — an empty `excludeIds` was
+# substituted with a `[""]` sentinel, which is not a uuid, so the query raised 22P02 and the
+# surrounding catch reported it as "no similar entries". Silent degradation in a retrieval
+# function, invisible to every other gate.
+#
+# Separate from worker.yml because the requirements are opposite: that job must stay fast and
+# run on every push, this one starts a database. Separate from pgtap.yml because that tests
+# the database's own functions (RPCs, RLS, grants) and this tests the client's queries
+# against them — different code, different failure.
+#
+# Runs on the self-hosted ARC runners, which DO have Docker: the runner pod carries a
+# `docker:dind` sidecar, and the two containers share the pod's network namespace, so a port
+# published by dockerd is reachable at 127.0.0.1 from the runner. (This was not true until
+# the dind sidecar was given `--host=unix:///run/docker/docker.sock` to match the runner's
+# DOCKER_HOST — before that the socket was created one directory above the shared mount and
+# no workflow could reach Docker at all, which is why pgtap.yml is still on ubuntu-latest.)
+
+on:
+  # Not path-filtered, deliberately — the same reason as pgtap.yml, migration-lint.yml and
+  # worker.yml. GitHub never reports a check whose workflow a path filter skipped, so a
+  # required + path-filtered check blocks every PR that does not touch those paths. The
+  # filtering is on the work instead, in the detect step below.
+  pull_request:
+  push:
+    branches:
+      - master
+    paths:
+      - "worker/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/worker-integration.yml"
+
+concurrency:
+  group: worker-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: SQL integration
+    runs-on: self-hosted
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Migrations are in scope as well as worker code, and that is the point rather than
+      # caution: these tests assert the worker's queries against the live schema, so a
+      # migration that drops a column or tightens a grant breaks them without touching a
+      # single line of TypeScript. That is the pairing nothing else in CI covers.
+      #
+      # `:(top)` is required — `defaults` is not set here, but the pathspecs are written to
+      # survive being moved under one — and `glob` because without it `**` is matched as an
+      # ordinary `*` and the `/` after it has nothing to match.
+      - name: Detect worker or schema changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+            -- ':(top,glob)worker/**' \
+               ':(top,glob)supabase/migrations/**' \
+               ':(top).github/workflows/worker-integration.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'Relevant changes:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No worker or migration changes; skipping the database run."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.relevant == 'yes'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install dependencies
+        if: steps.changes.outputs.relevant == 'yes'
+        working-directory: worker
+        run: npm ci
+
+      - name: Setup Supabase CLI
+        if: steps.changes.outputs.relevant == 'yes'
+        # Pinned to the version pgtap.yml uses, so both suites run the same stack.
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.109.0
+
+      # Applies every migration, so the fixture is the real schema rather than a hand-written
+      # approximation of it.
+      - name: Start local Postgres (applies migrations)
+        if: steps.changes.outputs.relevant == 'yes'
+        run: supabase db start
+
+      # INTEGRATION_REQUIRE_DB turns the harness's "no database, skip" into a hard failure.
+      # Without it, a stack that failed to start would skip every test and report green —
+      # a workflow that starts a database and then asserts nothing is worse than no workflow.
+      - name: Run SQL integration tests
+        if: steps.changes.outputs.relevant == 'yes'
+        working-directory: worker
+        env:
+          INTEGRATION_REQUIRE_DB: "1"
+        run: npm run test:integration
