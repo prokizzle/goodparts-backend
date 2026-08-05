@@ -8,11 +8,15 @@ name: Worker
 # run npm, and self-hosted like migration-lint because nothing here needs Docker
 # (pgtap.yml is on ubuntu-latest only because `supabase db start` requires it).
 
+# The pull_request trigger is deliberately NOT path-filtered, while the push one is — the
+# same shape as pgtap.yml and migration-lint.yml, for the same reason.
+#
+# This job is a required status check, and GitHub never reports a check whose workflow a path
+# filter skipped: it reads as pending forever, so a required + path-filtered check blocks
+# every PR that does not touch the filtered paths. Filtering moves onto the work instead, in
+# the detect step below.
 on:
   pull_request:
-    paths:
-      - "worker/**"
-      - ".github/workflows/worker.yml"
   push:
     branches:
       - master
@@ -40,8 +44,43 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
+      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
+      #
+      # Both pathspecs need `:(top)` because `defaults.run.working-directory` is `worker`, and
+      # a pathspec is resolved relative to the CWD — without it, `worker/**` would be read as
+      # `worker/worker/**` and match nothing, failing OPEN. `glob` is required for the same
+      # reason it is in pgtap.yml: without it `**` is matched as an ordinary `*`.
+      - name: Detect worker changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+            -- ':(top,glob)worker/**' ':(top).github/workflows/worker.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'Worker changed:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No worker changes; skipping install, typecheck, tests and build."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js
+        if: steps.changes.outputs.relevant == 'yes'
         uses: actions/setup-node@v6
         with:
           # Matches the `engines.node: >=22` floor in worker/package.json. Pinned
@@ -55,18 +94,22 @@ jobs:
       # lockfile that has drifted from package.json fails here rather than
       # silently resolving to different versions than a developer ran locally.
       - name: Install dependencies
+        if: steps.changes.outputs.relevant == 'yes'
         run: npm ci
 
       - name: Type check
+        if: steps.changes.outputs.relevant == 'yes'
         run: npm run typecheck
 
       # vitest.config.ts injects the env this needs; no secrets are required, and
       # the DB client is constructed lazily and never connects.
       - name: Unit tests
+        if: steps.changes.outputs.relevant == 'yes'
         run: npm test
 
       # Catches what --noEmit cannot: emit-time failures, and the
       # rewriteRelativeImportExtensions rewriting that makes the .ts-extension
       # imports resolve in dist/.
       - name: Build
+        if: steps.changes.outputs.relevant == 'yes'
         run: npm run build
