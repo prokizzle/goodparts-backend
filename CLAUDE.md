@@ -63,10 +63,13 @@ CI (`.github/workflows/`): four path-filtered workflows — `migration-lint.yml`
 Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `us-central1`):
 
 ```bash
-gcloud run deploy goodparts-worker --source worker/ \
-  --region us-central1 --project goodparts-prod   # code — patches, keeps settings
+./worker/deploy.sh                                 # code — migrations first, then deploy
 ./worker/deploy-config.sh                          # settings — from worker/service.yaml
 ```
+
+**Use `./worker/deploy.sh`, not a bare `gcloud run deploy`.** Migrations are applied by hand and the worker is deployed by hand, and nothing used to connect the two — so code could (and did) go live against a schema that had not been migrated yet. `deploy.sh` applies pending migrations, verifies with `scripts/check-migrations-applied.mjs` that the linked database really has every migration in the checkout, and only then deploys. A pending migration stops the deploy.
+
+That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
 
 `worker/service.yaml` is the versioned record of the service's configuration; read its header before changing anything there. Two of its settings are load-bearing rather than tuning: `minScale=1` and `cpu-throttling=false`. The worker is a **pull** worker, so it has no requests to scale up on — at zero instances, or with CPU throttled between requests, the queues simply stop draining. Neither failure raises an error; a voice entry just never finishes and it reads as a transcription bug.
 

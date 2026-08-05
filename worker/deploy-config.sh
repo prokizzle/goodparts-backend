@@ -8,12 +8,14 @@
 # service.yaml with a pinned digest is a loaded gun pointed at whatever shipped after the
 # last time someone edited it.
 #
-# Code deploys are a separate thing and are unchanged:
+# Code deploys are a separate thing:
 #
-#     gcloud run deploy goodparts-worker --source worker/ --region us-central1 \
-#       --project goodparts-prod
+#     ./worker/deploy.sh
 #
-# That patches the service, so every setting in service.yaml survives it.
+# Use that rather than a bare `gcloud run deploy` — it applies pending migrations
+# and verifies they landed before deploying, so code cannot ship ahead of the
+# schema it needs (GOO-343/GOO-344). It deploys from source the same way, which
+# patches the service, so every setting in service.yaml survives it.
 #
 # Usage:
 #     ./worker/deploy-config.sh              # show the diff, apply after confirmation
