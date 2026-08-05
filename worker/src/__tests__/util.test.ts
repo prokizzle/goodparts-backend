@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix, canCompleteTranscription, TRANSCRIPTION_TIMEOUT_ERROR } from "../util.ts";
+import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix, canCompleteTranscription, resultsListBudget, TOKENS_PER_RESULT, TRANSCRIPTION_TIMEOUT_ERROR } from "../util.ts";
 
 describe("stripRoleSuffix", () => {
   it("strips a trailing role suffix", () => {
@@ -144,5 +144,38 @@ describe("canCompleteTranscription", () => {
     ).toBe(false);
     expect(canCompleteTranscription({ ...base, transcript_provider_id: "t_2" }, "t_1")).toBe(false);
     expect(canCompleteTranscription({ ...base, transcript: "done" }, "t_1")).toBe(false);
+  });
+});
+
+describe("resultsListBudget", () => {
+  // GOO-351: the three duplicate/rename stages cap the batch at 20 items and asked
+  // for a flat 700 tokens. A full batch needs ~1000, so the reply was cut mid-JSON
+  // and chat() threw "finish_reason=length", failing the stage.
+  const BATCH_CAP = 20;
+
+  it("fits a full 20-item batch, which 700 tokens never could", () => {
+    const budget = resultsListBudget(BATCH_CAP);
+    expect(budget).toBeGreaterThan(700);
+    // Each result is ~50 tokens of keys, a name and a short sentence; the whole
+    // batch must fit with room to spare rather than exactly.
+    expect(budget).toBeGreaterThanOrEqual(BATCH_CAP * 50);
+  });
+
+  it("scales with the cap, so raising one raises the other", () => {
+    const small = resultsListBudget(5);
+    const large = resultsListBudget(10);
+    expect(large - small).toBe(5 * TOKENS_PER_RESULT);
+  });
+
+  it("still allows room for the wrapper when no items are returned", () => {
+    expect(resultsListBudget(0)).toBeGreaterThan(0);
+  });
+
+  it("accepts a per-result override for a differently shaped reply", () => {
+    expect(resultsListBudget(10, 10)).toBeLessThan(resultsListBudget(10));
+  });
+
+  it("treats a negative cap as empty rather than shrinking the budget", () => {
+    expect(resultsListBudget(-5)).toBe(resultsListBudget(0));
   });
 });

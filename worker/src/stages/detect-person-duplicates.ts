@@ -3,7 +3,7 @@ import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { blendScore } from "./detect-duplicates.ts";
-import { clampConfidence, mapWithConcurrency } from "../util.ts";
+import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import type { Stage } from "./types.ts";
 
@@ -235,7 +235,9 @@ export const detectPersonDuplicatesStage: Stage = {
       system: SYSTEM,
       user: buildDuplicateUser(candidates),
       temperature: 0.1,
-      maxTokens: 700,
+      // Derived from the pair cap above, not a fixed number: the reply carries one
+      // object per pair, so the two must move together (GOO-351).
+      maxTokens: resultsListBudget(MAX_PAIRS_TO_ANALYZE),
       json: true,
     });
 

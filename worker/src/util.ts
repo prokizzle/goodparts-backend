@@ -94,3 +94,36 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export function isUuid(v: string): boolean {
   return UUID_RE.test(v);
 }
+
+/**
+ * Token budget for a `{"results":[…]}` reply carrying at most `maxItems` objects.
+ *
+ * The three duplicate/rename stages each cap how many items they send the model
+ * (`MAX_PAIRS_TO_ANALYZE` / `MAX_CANDIDATES`, all 20) and then asked for a fixed
+ * `maxTokens: 700`. Those two numbers describe the same thing — how large the
+ * reply can get — but nothing connected them, so the budget was simply wrong:
+ * each result is roughly
+ *
+ *   { "pair": 0, "isDuplicate": false, "confidence": 0.12,
+ *     "suggestedName": "…", "reason": "one short sentence" }
+ *
+ * which is ~50 tokens of keys, punctuation, a name and a sentence. Twenty of
+ * them is ~1000, so a full batch could never fit in 700: the model was cut off
+ * mid-JSON and `chat()` threw "response truncated (finish_reason=length)",
+ * failing the stage outright (GOODPARTS-SERVER-B / GOO-351).
+ *
+ * Deriving the budget from the cap is the fix — raise the cap and the budget
+ * follows, instead of the two drifting until a user has enough parts to expose
+ * it. Sized with real headroom because the overrun is silent until it isn't:
+ * output tokens are only billed when generated, so an over-estimate costs
+ * nothing while an under-estimate costs the whole stage.
+ */
+export const TOKENS_PER_RESULT = 80;
+const RESULTS_WRAPPER_TOKENS = 32;
+
+export function resultsListBudget(
+  maxItems: number,
+  tokensPerResult: number = TOKENS_PER_RESULT,
+): number {
+  return RESULTS_WRAPPER_TOKENS + Math.max(0, maxItems) * tokensPerResult;
+}

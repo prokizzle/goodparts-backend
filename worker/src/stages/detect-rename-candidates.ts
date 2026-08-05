@@ -1,7 +1,7 @@
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { canonicalize } from "../util.ts";
+import { canonicalize, resultsListBudget } from "../util.ts";
 import type { Stage } from "./types.ts";
 
 // Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
@@ -239,7 +239,9 @@ export const detectRenameCandidatesStage: Stage = {
       system: SYSTEM,
       user: buildRenameUser(candidates, quotesByPart),
       temperature: 0.3,
-      maxTokens: 700,
+      // Derived from the candidate cap above, not a fixed number: the reply carries
+      // one object per candidate, so the two must move together (GOO-351).
+      maxTokens: resultsListBudget(MAX_CANDIDATES),
       json: true,
     });
 
