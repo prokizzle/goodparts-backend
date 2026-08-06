@@ -1,0 +1,74 @@
+// Authenticated query embeddings for RLS-scoped semantic search (GOO-144).
+import { createClient } from 'npm:@supabase/supabase-js@2.45.0';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...CORS, 'Content-Type': 'application/json' },
+  });
+}
+
+export function queryFromBody(body: unknown) {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
+  const query = (body as { query?: unknown }).query;
+  return typeof query === 'string' && query.trim().length > 0 && query.length <= 1000 ? query.trim() : null;
+}
+
+export function validEmbedding(value: unknown): value is number[] {
+  return Array.isArray(value) && value.length === 1536 && value.every(Number.isFinite);
+}
+
+export async function handler(req: Request): Promise<Response> {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
+
+  const authHeader = req.headers.get('Authorization');
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const openRouterKey = Deno.env.get('OPENROUTER_API_KEY');
+  if (!authHeader) return json({ error: 'not_authenticated' }, 401);
+  if (!supabaseUrl || !supabaseAnonKey || !openRouterKey) return json({ error: 'server_misconfigured' }, 500);
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false },
+  });
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) return json({ error: 'not_authenticated' }, 401);
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return json({ error: 'invalid_body' }, 400);
+  }
+  const query = queryFromBody(body);
+  if (!query) return json({ error: 'invalid_query' }, 400);
+
+  let response: Response;
+  try {
+    response = await fetch(`${Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1'}/embeddings`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${openRouterKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: Deno.env.get('MODEL_EMBEDDING') ?? 'openai/text-embedding-3-small',
+        input: query,
+        provider: { data_collection: 'deny' },
+      }),
+    });
+  } catch {
+    return json({ error: 'embedding_unavailable' }, 503);
+  }
+  if (response.status === 429 || response.status >= 500) return json({ error: 'embedding_unavailable' }, 503);
+  if (!response.ok) return json({ error: 'embedding_failed' }, 500);
+
+  const payload = (await response.json()) as { data?: Array<{ embedding?: unknown }> };
+  const embedding = payload.data?.[0]?.embedding;
+  return validEmbedding(embedding) ? json({ embedding }) : json({ error: 'invalid_embedding' }, 500);
+}

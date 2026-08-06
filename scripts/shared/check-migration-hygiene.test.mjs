@@ -5,6 +5,7 @@ import {
   findMalformed,
   findOutOfOrder,
   findUntracked,
+  parseBackfilledVersions,
   parseVersion,
 } from './check-migration-hygiene.mjs';
 
@@ -116,4 +117,59 @@ test('findUntracked does not care that git tracks a file no longer on disk', () 
   // A deleted-but-still-tracked migration is a different problem (and migrations are
   // append-only by decision 006). This check is about the disk-ahead direction only.
   assert.deepEqual(findUntracked([TIP], [TIP, AHEAD]), []);
+});
+
+// --- the backfill escape ------------------------------------------------------------
+// A migration production already applied is not pending, so `db push` will not refuse
+// it — but this script has no production access and cannot tell. The escape is an
+// explicit assertion rather than a silent exemption, because the alternative fix
+// (renaming) is the one thing that must not happen: a rename makes an applied
+// migration look pending and the next push re-runs it.
+
+test('parseBackfilledVersions reads bare versions and ignores comments', () => {
+  const text = [
+    '# a comment',
+    '',
+    '20260805000003',
+    '20260101000000  # trailing comment',
+    '   ',
+  ].join('\n');
+  assert.deepEqual([...parseBackfilledVersions(text)].sort(), ['20260101000000', '20260805000003']);
+});
+
+test('parseBackfilledVersions ignores anything that is not a bare version', () => {
+  // Ignored rather than guessed at: a filename or a partial version must not silently
+  // exempt something adjacent to what its author meant.
+  const text = ['20260805000003_search_entries.sql', '2026080500000', 'nonsense', '#20260101000000'].join('\n');
+  assert.deepEqual([...parseBackfilledVersions(text)], []);
+});
+
+test('parseBackfilledVersions on an empty file asserts nothing', () => {
+  assert.equal(parseBackfilledVersions('').size, 0);
+});
+
+test('findOutOfOrder skips a version asserted as already applied', () => {
+  // The live case: search_entries was applied to production on 2026-08-05 and committed
+  // after claim_anonymous_data (20260806000001) had already merged.
+  const backfilled = new Set(['20260805000003']);
+  assert.deepEqual(
+    findOutOfOrder(['20260806000001_claim_anonymous_data.sql'], ['20260805000003_search_entries.sql'], backfilled),
+    [],
+  );
+});
+
+test('findOutOfOrder still flags an unasserted migration alongside an asserted one', () => {
+  // The assertion is per-version and must not become a blanket amnesty.
+  const backfilled = new Set(['20260805000003']);
+  const out = findOutOfOrder(
+    ['20260806000001_x.sql'],
+    ['20260805000003_search_entries.sql', '20260805000004_other.sql'],
+    backfilled,
+  );
+  assert.deepEqual(out.map((m) => m.name), ['20260805000004_other.sql']);
+});
+
+test('findOutOfOrder defaults to asserting nothing', () => {
+  // Callers that pass no set get the strict behaviour, not an accidental bypass.
+  assert.equal(findOutOfOrder(['20260806000001_x.sql'], ['20260805000003_y.sql']).length, 1);
 });

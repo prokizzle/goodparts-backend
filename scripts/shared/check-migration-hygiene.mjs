@@ -42,10 +42,11 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const MIGRATIONS_DIR = 'supabase/migrations';
+const BACKFILLED_FILE = 'supabase/backfilled-versions.txt';
 
 /**
  * `<14-digit version>_<name>.sql`, which is what the Supabase CLI generates and what
@@ -86,15 +87,43 @@ export function findDuplicateVersions(filenames) {
 }
 
 /**
+ * Versions a human has asserted are already applied to production.
+ *
+ * The out-of-order check asks "will `supabase db push` refuse this?", and push refuses
+ * a PENDING migration older than the remote tip. A migration production has already run
+ * is not pending, so pushing it is a no-op and the answer is no — but this script has no
+ * production access, by design, so it cannot tell the two apart.
+ *
+ * That gap is not hypothetical. Recovering SQL that was applied by hand (the Supabase
+ * dashboard, an MCP `apply_migration`) means committing a file with the version
+ * production recorded, which is by definition older than master's tip. Renaming it to
+ * satisfy the check is the ONE thing that must not happen: production would then see a
+ * pending migration and re-run it.
+ *
+ * So the escape is an explicit, reviewable assertion rather than a silent exemption.
+ * Lines are versions; `#` starts a comment. Anything that is not a bare 14-digit version
+ * is ignored rather than guessed at.
+ */
+export function parseBackfilledVersions(text) {
+  const versions = new Set();
+  for (const line of String(text).split('\n')) {
+    const bare = line.split('#')[0].trim();
+    if (/^\d{14}$/.test(bare)) versions.add(bare);
+  }
+  return versions;
+}
+
+/**
  * Added migrations that sort at or before the newest migration already on the base.
  *
  * "At or before", not "before": an added file that ties the base tip is the duplicate
  * case from the database's point of view, and `db push` treats it the same way.
  *
  * An empty base is not a failure — the first migration in a repo has nothing to be
- * out of order with.
+ * out of order with. Neither is a version listed in `backfilled`; see
+ * {@link parseBackfilledVersions} for why that escape exists and why renaming is not it.
  */
-export function findOutOfOrder(baseFilenames, addedFilenames) {
+export function findOutOfOrder(baseFilenames, addedFilenames, backfilled = new Set()) {
   const baseVersions = baseFilenames
     .map(parseVersion)
     .filter((v) => v !== null)
@@ -103,7 +132,7 @@ export function findOutOfOrder(baseFilenames, addedFilenames) {
   if (tip === undefined) return [];
   return addedFilenames
     .map((name) => ({ name, version: parseVersion(name) }))
-    .filter((m) => m.version !== null && m.version <= tip)
+    .filter((m) => m.version !== null && m.version <= tip && !backfilled.has(m.version))
     .map((m) => ({ ...m, tip }));
 }
 
@@ -200,6 +229,16 @@ function main(argv = process.argv.slice(2)) {
     console.error('  Commit them:  git add supabase/migrations');
   }
 
+  // Absent is the normal case and means "nothing has been asserted", not an error —
+  // most repos never need this file. A read failure for any OTHER reason is also
+  // treated as empty, which is the strict direction: the check stays on.
+  let backfilled = new Set();
+  try {
+    backfilled = parseBackfilledVersions(readFileSync(BACKFILLED_FILE, 'utf8'));
+  } catch {
+    /* no assertions on file */
+  }
+
   const base = baseMigrations(baseRef);
   if (base === null) {
     failed = true;
@@ -207,7 +246,7 @@ function main(argv = process.argv.slice(2)) {
     console.error('  Fetch it first (a shallow clone cannot answer this):  git fetch origin master');
   } else {
     const added = onDisk.filter((name) => !base.includes(name));
-    const outOfOrder = findOutOfOrder(base, added);
+    const outOfOrder = findOutOfOrder(base, added, backfilled);
     if (outOfOrder.length > 0) {
       failed = true;
       report(
@@ -224,6 +263,8 @@ function main(argv = process.argv.slice(2)) {
       console.error('                             look pending, and the next push re-runs it. Record');
       console.error('                             it instead:  supabase migration repair --status applied');
       console.error('  `node scripts/check-migration-drift.mjs` answers which case this is.');
+      console.error(`  For the second case, record the assertion in ${BACKFILLED_FILE} so this`);
+      console.error('  check stops asking and the reason is on the record.');
     }
   }
 
