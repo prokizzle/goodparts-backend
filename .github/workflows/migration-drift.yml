@@ -1,0 +1,75 @@
+name: Migration Drift
+
+# Asks production, once a day, whether it still matches the repo.
+#
+# GOO-347: production sat four migrations behind for five days. CI was green the whole
+# time — squawk, pgTAP and the SQL integration suite all validate migrations against a
+# throwaway local stack, which proves a migration is CORRECT, never that it is DEPLOYED.
+# One of the four added `parts.embedding`; the worker code that selects it shipped
+# without it and duplicate detection failed on every entry, silently, until someone
+# happened to read `list_migrations` during unrelated work.
+#
+# `worker/deploy.sh` now gates a deploy on the schema being current, which closes the
+# case where code ships ahead of its migration. It cannot close this one: two of the
+# four were security fixes in SQL-only PRs, which change no worker code, so no deploy
+# ever ran and no gate ever fired.
+#
+# Schedule, not push-to-master. A migration legitimately merges minutes before anyone
+# deploys it, so failing on push would flag the normal state and train everyone to
+# ignore it. A day is longer than any healthy gap and far shorter than five.
+#
+# Read-only by construction: the script runs `supabase migration list` and nothing else.
+# CI is never given permission to apply DDL to production — that decision stays with a
+# person running ./worker/deploy.sh.
+on:
+  schedule:
+    # 14:00 UTC — mid-morning US, so a failure is seen the day it appears rather than
+    # sitting in an inbox overnight. Cron has no timezone; this is deliberate.
+    - cron: "0 14 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: migration-drift
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  drift:
+    name: Repo vs production
+    runs-on: self-hosted
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          # Matches the version pgtap.yml pins, so both workflows read the same CLI's
+          # output format. `migration list --json` is what the script parses.
+          version: 2.109.0
+
+      # Link before listing: `migration list --linked` resolves the project from the
+      # local link, which a fresh checkout does not have. The ref is not a secret (it is
+      # in every client URL); the access token is.
+      - name: Link project
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase link --project-ref leedktubqleobkmejral
+
+      # Fails when the two sides disagree in EITHER direction, and fails when it could
+      # not reach the database at all — an unverifiable schema must never read as a
+      # verified one. See docs/ci-migration-drift.md for the credential setup and for
+      # what to do about each direction.
+      - name: Check drift
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-migration-drift.mjs

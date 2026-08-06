@@ -50,15 +50,19 @@ deno test -A supabase/functions/suggest-part-names/index.test.ts
 Seed script and evals:
 
 ```bash
-node --test scripts/seed-becomingone-content.test.mjs
+node --test 'scripts/*.test.mjs'                     # what scripts.yml runs
 node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
+node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
+node scripts/check-migration-drift.mjs               # needs SUPABASE_ACCESS_TOKEN; read-only
 
 cd worker/evals && export OPENROUTER_API_KEY=...
 npx promptfoo@latest eval                            # analyze-stage model comparison
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 ```
 
-CI (`.github/workflows/`): four path-filtered workflows — `migration-lint.yml` (Squawk 2.57.0, changed migrations only), `pgtap.yml` (Supabase CLI 2.109.0), `worker.yml` (Node 22: `npm ci`, typecheck, Vitest, build), `edge-functions.yml` (Deno 2.9.4: `deno check`, `deno lint`, `deno test -A`). All on the **self-hosted** runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. Path filters mean a migration-only change never runs npm, and a worker-only change never spins up Postgres — so check which workflow your change actually triggers before assuming it is covered.
+CI (`.github/workflows/`): `migration-lint.yml` (Squawk 2.57.0, changed migrations only), `pgtap.yml` (Supabase CLI 2.109.0), `worker.yml` (Node 22: `npm ci`, typecheck, Vitest, build), `edge-functions.yml` (Deno 2.9.4: `deno check`, `deno lint`, `deno test -A`), `scripts.yml` (`node --test scripts/*.test.mjs` + migration hygiene, unfiltered because it costs ~50ms), and `migration-drift.yml` (daily, read-only, repo vs production). All on the **self-hosted** runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. Path filters mean a migration-only change never runs npm, and a worker-only change never spins up Postgres — so check which workflow your change actually triggers before assuming it is covered.
+
+**Every one of those validates migrations against a throwaway local stack, which proves a migration is correct and never that it is deployed.** That distinction is GOO-347: production ran four migrations behind for five days with CI green throughout. `migration-drift.yml` is the check that asks production; `docs/ci-migration-drift.md` covers which check fires when, and what to do about each.
 
 Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `us-central1`):
 

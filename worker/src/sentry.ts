@@ -37,8 +37,19 @@ export async function flushSentry(timeoutMs = 2000): Promise<void> {
   }
 }
 
-/** Report an error with structured tags. Safe no-op when Sentry is disabled. */
-export function captureError(err: unknown, tags?: Record<string, string | undefined>): void {
+/**
+ * Report an error with structured tags. Safe no-op when Sentry is disabled.
+ *
+ * `level` is optional and defaults to the SDK's own choice (`error`). It exists so a
+ * failure that is fatal to a whole stage can outrank one that is fatal to a single
+ * entry — see stage-health.ts. Passing it changes only how the event sorts and alerts;
+ * nothing here can throw into the worker either way.
+ */
+export function captureError(
+  err: unknown,
+  tags?: Record<string, string | undefined>,
+  level?: Sentry.SeverityLevel,
+): void {
   if (!enabled) return;
   try {
     // Drop undefined tag values rather than relying on SDK coercion (which can
@@ -46,7 +57,10 @@ export function captureError(err: unknown, tags?: Record<string, string | undefi
     const clean = tags
       ? Object.fromEntries(Object.entries(tags).filter(([, v]) => v !== undefined))
       : undefined;
-    Sentry.captureException(err, clean && Object.keys(clean).length > 0 ? { tags: clean } : undefined);
+    const scope: Parameters<typeof Sentry.captureException>[1] = {};
+    if (clean && Object.keys(clean).length > 0) scope.tags = clean;
+    if (level) scope.level = level;
+    Sentry.captureException(err, Object.keys(scope).length > 0 ? scope : undefined);
   } catch {
     /* reporting must never throw into the worker */
   }

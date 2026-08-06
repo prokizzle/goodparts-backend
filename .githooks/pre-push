@@ -166,6 +166,28 @@ if touches '^supabase/functions/'; then
   fi
 fi
 
+# --- migrations: hygiene (uncommitted files, duplicate versions, order) -------------
+# Unlike everything else here, this reads the WORKING TREE rather than the diff, and its
+# trigger has to as well. A migration applied straight to the database (dashboard, MCP
+# apply_migration) leaves an UNTRACKED file: it is in no commit, so it is in no diff, so
+# a `touches` gate would never fire for the one case this exists to catch — and CI can
+# never see it either, since a fresh clone has no untracked files by construction. So
+# the trigger is "migrations changed OR the tree holds an untracked migration".
+#
+# That does mean an uncommitted migration blocks every push until it is dealt with,
+# including unrelated ones. Deliberate: production is already running SQL that no
+# checkout contains, and rebuilding from the repo would silently lack it (GOO-347).
+# SKIP_PREPUSH=1 remains the escape hatch.
+#
+# NOT gated on NO_BASE: the script fails closed by itself when it cannot resolve a merge
+# base, and its other three checks do not need one.
+UNTRACKED_MIGRATIONS="$(git ls-files --others --exclude-standard -- 'supabase/migrations/*.sql' 2>/dev/null || true)"
+if touches '^supabase/migrations/' || [[ -n "$UNTRACKED_MIGRATIONS" ]]; then
+  ran=1
+  log "checking migration hygiene (tracked, unique, in order)"
+  node scripts/check-migration-hygiene.mjs || fail "migration hygiene check failed"
+fi
+
 # --- migrations: Squawk on changed files only (mirrors migration-lint.yml) ----------
 if touches '^supabase/migrations/.*\.sql$' && (( NO_BASE == 0 )); then
   # Built with a read loop rather than `mapfile`: macOS ships bash 3.2, which has no

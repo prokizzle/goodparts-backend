@@ -26,6 +26,7 @@ import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
 import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.ts";
 import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.ts";
 import { captureError } from "./sentry.ts";
+import { stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
 
@@ -272,8 +273,17 @@ export async function processPostEnrichment(
         () => stage.run(ctx),
       );
     } catch (err) {
-      console.warn(`post-enrichment stage ${stage.name} failed (non-fatal)`, entryId, err);
-      captureError(err, { flow: "postEnrichment", stage: stage.name, entryId, userId });
+      // Still non-fatal to the entry — the loop continues and the enriched analysis the
+      // user already has is untouched. What changes is how loudly this lands: a failure
+      // that means the code and the schema disagree will recur for every entry until a
+      // human applies a migration, and reporting it at the same level as a flaky LLM
+      // response is how five days passed before anyone noticed (GOO-347).
+      console.warn(stageFailureMessage(err, stage.name), entryId, err);
+      captureError(
+        err,
+        { ...stageFailureTags(err, stage.name), entryId, userId },
+        stageFailureLevel(err),
+      );
     }
   }
   return { status: "done" };
