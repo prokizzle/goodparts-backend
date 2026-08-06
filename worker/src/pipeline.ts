@@ -26,6 +26,7 @@ import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
 import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.ts";
 import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.ts";
 import { captureError } from "./sentry.ts";
+import { sendEntryPush } from "./push-sender.ts";
 import { stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
@@ -199,6 +200,7 @@ export async function processEntry(
     captureError(new Error(message), { flow: "processEntry", entryId, userId });
     await updateEntry(entryId, { status: "failed", analysis_error: message });
     await failJob(entryId, message);
+    await sendEntryPush(userId, entryId, "failed");
     return { status: "failed", error: message };
   }
 
@@ -223,6 +225,11 @@ export async function processEntry(
     await completeJob(entryId);
     await incrementTrial(userId); // count the successful entry toward the trial
     await enqueue(config.queues.postEnrichment, { entry_id: entryId, user_id: userId });
+    // Here, not after post-enrichment: this is the moment the user's analysis exists and
+    // the entry is worth opening. Post-enrichment is additive, individually non-fatal,
+    // and may legitimately do nothing — waiting for it would make the notification late
+    // and, when every stage no-ops, never send it at all. Cannot throw (GOO-355).
+    await sendEntryPush(userId, entryId, "completed");
     return { status: "done" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -231,6 +238,7 @@ export async function processEntry(
     captureError(err, { flow: "processEntry", entryId, userId });
     await updateEntry(entryId, { status: "failed", analysis_error: message });
     await failJob(entryId, message);
+    await sendEntryPush(userId, entryId, "failed");
     return { status: "failed", error: message };
   }
 }
