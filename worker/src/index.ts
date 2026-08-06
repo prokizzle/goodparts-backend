@@ -5,6 +5,7 @@ import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenuecat.ts";
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
+import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 
@@ -335,6 +336,34 @@ export function shouldStartServer(vitestEnv: string | undefined): boolean {
 
 // Cloud Run requires the container to listen on $PORT; this serves health, the
 // RevenueCat subscription webhook, the transcription completion webhook, and the
+// One-off admin: embed the shared IFS archetype corpus (GOO-333). Same shape and same
+// admin secret as handleBackfill — the corpus is seeded as text by a migration, because
+// a migration must be deterministic and offline, and an embedding is a model call.
+// Bounded + resumable: call until `remaining` is 0.
+async function handleCorpusBackfill(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  res.on("error", () => {});
+  if (!authorizeWebhook(req.headers.authorization, config.adminSecret)) {
+    return safeRespond(res, 401);
+  }
+  let limit = 25;
+  try {
+    const body = await readBody(req);
+    if (body.trim()) {
+      const n = Number((JSON.parse(body) as { limit?: unknown }).limit);
+      if (Number.isFinite(n) && n > 0 && n <= 200) limit = Math.floor(n);
+    }
+  } catch {
+    /* fall back to the default limit */
+  }
+  try {
+    const result = await backfillCorpusEmbeddings(limit);
+    return safeRespond(res, 200, JSON.stringify(result));
+  } catch (err) {
+    console.error("corpus-backfill: error", (err as { message?: string }).message);
+    return safeRespond(res, 500);
+  }
+}
+
 // admin backfill. Skipped under Vitest — see shouldStartServer above for the
 // exact predicate and why it's fail-safe — so unit tests can import route
 // handlers from this module without binding a real port or kicking off the
@@ -351,6 +380,13 @@ if (shouldStartServer(process.env.VITEST)) {
     if (req.method === "POST" && req.url === "/admin/backfill-part-summaries") {
       handleBackfill(req, res).catch((err) => {
         console.error("backfill: handler crashed", err);
+        safeRespond(res, 500);
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/admin/backfill-corpus-embeddings") {
+      handleCorpusBackfill(req, res).catch((err) => {
+        console.error("corpus-backfill: handler crashed", err);
         safeRespond(res, 500);
       });
       return;
