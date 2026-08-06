@@ -14,10 +14,17 @@ function json(body: unknown, status = 200) {
   });
 }
 
+const MAX_QUERY_LENGTH = 1000;
+
 export function queryFromBody(body: unknown) {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return null;
   const query = (body as { query?: unknown }).query;
-  return typeof query === 'string' && query.trim().length > 0 && query.length <= 1000 ? query.trim() : null;
+  if (typeof query !== 'string') return null;
+  // Measure what is actually sent upstream, which is the TRIMMED string. Measuring the
+  // raw one rejected a 999-character query that happened to arrive with whitespace
+  // around it — the caller sees a limit they are not actually over.
+  const trimmed = query.trim();
+  return trimmed.length > 0 && trimmed.length <= MAX_QUERY_LENGTH ? trimmed : null;
 }
 
 export function validEmbedding(value: unknown): value is number[] {
@@ -68,7 +75,16 @@ export async function handler(req: Request): Promise<Response> {
   if (response.status === 429 || response.status >= 500) return json({ error: 'embedding_unavailable' }, 503);
   if (!response.ok) return json({ error: 'embedding_failed' }, 500);
 
-  const payload = (await response.json()) as { data?: Array<{ embedding?: unknown }> };
+  // Parsing is inside the try for the same reason the fetch is: an upstream that answers
+  // 200 with a truncated or non-JSON body throws, and an uncaught throw leaves Deno.serve
+  // to return a bare 500 with none of the CORS headers every other path sets — so a
+  // browser client sees an opaque CORS failure instead of a readable error.
+  let payload: { data?: Array<{ embedding?: unknown }> };
+  try {
+    payload = (await response.json()) as { data?: Array<{ embedding?: unknown }> };
+  } catch {
+    return json({ error: 'embedding_failed' }, 500);
+  }
   const embedding = payload.data?.[0]?.embedding;
   return validEmbedding(embedding) ? json({ embedding }) : json({ error: 'invalid_embedding' }, 500);
 }
