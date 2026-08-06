@@ -134,3 +134,60 @@ describe("coerceRole", () => {
     expect(coerceRole(undefined)).toBe("UNKNOWN");
   });
 });
+
+describe("buildAnalyzeUser — reference archetypes (GOO-333)", () => {
+  const ARCHETYPES = [
+    { name: "People Pleaser", role_category: "MANAGER" },
+    { name: "Numbing Part", role_category: "FIREFIGHTER" },
+    { name: "Shamed Part", role_category: "EXILE" },
+  ];
+
+  it("adds the taxonomy so roleCategory has something to aim at", () => {
+    // Production evidence: "The People-Pleaser" was PROTECTOR and "The People Pleaser"
+    // was EXILE — the same archetype, two categories, and neither the IFS answer. Only
+    // 1 of 32 parts was ever tagged FIREFIGHTER, and that one is textbook exile.
+    const user = buildAnalyzeUser("entry text", [], null, ARCHETYPES);
+    expect(user).toContain("People Pleaser (MANAGER)");
+    expect(user).toContain("Numbing Part (FIREFIGHTER)");
+  });
+
+  it("tells the model the names are off limits", () => {
+    // The whole risk of this block. "The Pine Cone" is somebody's own word for their
+    // part; flattening it to an archetype would strip the voice the product runs on.
+    const user = buildAnalyzeUser("entry text", [], null, ARCHETYPES);
+    expect(user).toContain("do NOT use these as part names");
+  });
+
+  it("puts the user's own vocabulary nearer the entry than the canonical one", () => {
+    // Ordering is deliberate: existing parts are what the model should reuse verbatim,
+    // archetypes only inform a category.
+    const user = buildAnalyzeUser(
+      "entry text",
+      [{ name: "The Pine Cone", role_category: "PROTECTOR" }],
+      null,
+      ARCHETYPES,
+    );
+    expect(user.indexOf("EXISTING PARTS")).toBeLessThan(user.indexOf("REFERENCE ARCHETYPES"));
+    expect(user.indexOf("REFERENCE ARCHETYPES")).toBeLessThan(user.indexOf("JOURNAL ENTRY"));
+  });
+
+  it("omits the block entirely when the corpus could not be loaded", () => {
+    // A failed load analyses exactly as it did before this existed — less consistent
+    // classification, nothing broken.
+    const user = buildAnalyzeUser("entry text", [], null, []);
+    expect(user).not.toContain("REFERENCE ARCHETYPES");
+    expect(user).toBe("entry text");
+  });
+
+  it("does not disturb the existing sections", () => {
+    const user = buildAnalyzeUser(
+      "entry text",
+      [{ name: "The Critic", role_category: "MANAGER" }],
+      "prompt ctx",
+      ARCHETYPES,
+    );
+    expect(user).toContain("PROMPT CONTEXT:\nprompt ctx");
+    expect(user).toContain("The Critic (MANAGER)");
+    expect(user).toContain("JOURNAL ENTRY:\nentry text");
+  });
+});

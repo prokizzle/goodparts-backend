@@ -20,7 +20,12 @@ PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of 
 }
 When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT
 name when this entry refers to that same part, instead of inventing a near-duplicate
-(e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).`;
+(e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).
+When a REFERENCE ARCHETYPES list is provided, use it ONLY to choose roleCategory
+consistently — find the archetype closest to the part you detected and take its
+category. Never use an archetype's name as the part's name, and never bend the part
+toward an archetype: the user's own words for their part always win, and a part that
+resembles no archetype keeps the category you judge fits.`;
 
 /** Soft analysis context for an entry recorded in answer to a gap-fill prompt:
  * the prompt text plus, when known, the part/person it was about. Steers the
@@ -46,12 +51,26 @@ export function buildAnalyzeUser(
   text: string,
   existing: { name: string; role_category: string }[],
   promptContext?: string | null,
+  archetypes: { name: string; role_category: string }[] = [],
 ): string {
   const sections: string[] = [];
   if (promptContext) sections.push(`PROMPT CONTEXT:\n${promptContext}`);
   if (existing.length > 0) {
     const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
     sections.push(`EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}`);
+  }
+  if (archetypes.length > 0) {
+    // Names + category only, not descriptions. What the model gets wrong is the MAPPING
+    // from a recognised archetype to a category, not what the archetypes mean — it knows
+    // IFS. Descriptions would roughly triple the token cost of this block for the part
+    // the model already has.
+    //
+    // Placed AFTER existing parts on purpose: the nearest thing in the prompt to the
+    // entry should be the user's own vocabulary, not the canonical one.
+    const list = archetypes.map((a) => `- ${a.name} (${a.role_category})`).join("\n");
+    sections.push(
+      `REFERENCE ARCHETYPES (for choosing roleCategory only — do NOT use these as part names):\n${list}`,
+    );
   }
   if (sections.length === 0) return text;
   return `${sections.join("\n\n")}\n\nJOURNAL ENTRY:\n${text}`;
@@ -166,6 +185,40 @@ async function upsertParts(userId: string, entryId: string, parts: DetectedPart[
   }
 }
 
+/**
+ * The shared IFS archetype corpus, loaded once per process.
+ *
+ * Cached because it is a fixed 22-row table that only a migration changes — querying it
+ * per entry would be one round trip per analysis for an answer that cannot differ. A
+ * deploy restarts the process, which is exactly when a corpus revision would land.
+ *
+ * Best-effort: a failure to load it means analysing WITHOUT the reference block, which
+ * is precisely the behaviour that shipped before this existed. Classification gets less
+ * consistent; nothing breaks. Cached as an empty array on failure would pin that state
+ * for the life of the process, so a failed load is deliberately not cached.
+ */
+let archetypeCache: { name: string; role_category: string }[] | null = null;
+
+export async function loadArchetypes(): Promise<{ name: string; role_category: string }[]> {
+  if (archetypeCache) return archetypeCache;
+  try {
+    const rows = await sql<{ name: string; role_category: string }[]>`
+      select name, role_category
+      from public.parts_knowledge_base
+      where user_id is null and source = 'corpus'
+      order by role_category, name
+    `;
+    // Only cache a non-empty result. An empty corpus means the seed migration has not
+    // run yet, and caching that would keep the reference block off until the next deploy
+    // even after it did.
+    if (rows.length > 0) archetypeCache = rows;
+    return rows;
+  } catch (e) {
+    console.warn("loadArchetypes failed; analyzing without the reference taxonomy", e);
+    return [];
+  }
+}
+
 export const analyzeStage: Stage = {
   name: "analyzing",
   async run(ctx) {
@@ -188,7 +241,7 @@ export const analyzeStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildAnalyzeUser(text, existing, promptContext),
+      user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes()),
       temperature: 0.4,
       maxTokens: 4096,
       json: true,
