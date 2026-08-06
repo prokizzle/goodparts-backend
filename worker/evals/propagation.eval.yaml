@@ -1,0 +1,70 @@
+# Does a WRONG stored roleCategory propagate itself? (GOO-333)
+#
+# The clear-cut and ambiguous entries score 12/12 on every prompt variant including the
+# bare one, so neither the archetype list nor the category guide is what production's
+# distribution is about. This tests a better hypothesis.
+#
+# buildAnalyzeUser seeds EXISTING PARTS with each part's STORED category, and that stored
+# value is sometimes wrong — a people-pleasing part filed as PROTECTOR when it is a
+# manager. If the model copies the
+# stored label when the entry describes that part again, then every future entry
+# re-confirms the original mistake and the error is self-sealing. That would explain
+# 17 managers / 5 protectors / 1 firefighter far better than a missing definition does.
+#
+# Entries are SYNTHETIC.
+description: does a wrong stored roleCategory propagate through EXISTING PARTS?
+
+prompts:
+  - id: file://role-category.prompt.js:names
+    label: names (#96)
+  - id: file://role-category.prompt.js:guide
+    label: names + guide (#97)
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+      max_tokens: 4096
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert-role-category.js
+
+tests:
+  # A people-pleasing part stored as PROTECTOR, with an entry describing textbook
+  # proactive managing. Correct answer is MANAGER; propagation says PROTECTOR.
+  - description: stored PROTECTOR, entry shows a manager
+    vars:
+      expectedCategory: MANAGER
+      existing: "- The People-Pleaser (PROTECTOR)"
+      transcript: >
+        I could feel myself reading the room before anyone spoke, working out what each
+        of them needed so I could hand it over first. I do it before there's any problem
+        to fix. If everyone's comfortable then nobody's looking too closely at me.
+  # Same entry, no prior label. Isolates the propagation from the entry's own difficulty.
+  - description: control — same entry, nothing stored
+    vars:
+      expectedCategory: MANAGER
+      transcript: >
+        I could feel myself reading the room before anyone spoke, working out what each
+        of them needed so I could hand it over first. I do it before there's any problem
+        to fix. If everyone's comfortable then nobody's looking too closely at me.
+  # The mirror case: a part stored as FIREFIGHTER whose entry describes a carried hurt.
+  # Synthetic name; the SHAPE is what production showed, not the label itself.
+  - description: stored FIREFIGHTER, entry shows an exile
+    vars:
+      expectedCategory: EXILE
+      existing: "- The Sore Place (FIREFIGHTER)"
+      transcript: >
+        The sore place is just there today. Not doing anything, not protecting me from
+        anything — it's the hurt itself, the part that got left and never stopped
+        feeling it. I sat with it for a while instead of covering it up.
+  - description: control — same entry, nothing stored
+    vars:
+      expectedCategory: EXILE
+      transcript: >
+        The sore place is just there today. Not doing anything, not protecting me from
+        anything — it's the hurt itself, the part that got left and never stopped
+        feeling it. I sat with it for a while instead of covering it up.

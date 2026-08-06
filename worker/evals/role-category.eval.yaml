@@ -1,0 +1,141 @@
+# Does telling the model what the four IFS categories MEAN improve how it assigns them?
+#
+# Written to answer a specific question with numbers rather than opinion: the archetype
+# list merged in #96 maps a name to a category, but only 5 of 32 real parts share a name
+# with an archetype — so what does the other 84% need? And are the archetype descriptions
+# worth ~350 tokens an entry on top?
+#
+# Four variants of the same prompt, one production model, entries whose correct category
+# is unambiguous. Entries are SYNTHETIC — never commit real user journal text here.
+#
+# Run from worker/evals/:
+#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c role-category.eval.yaml
+description: roleCategory accuracy — bare vs archetype names vs functional guide vs guide+descriptions
+
+prompts:
+  - id: file://role-category.prompt.js:bare
+    label: bare (pre-GOO-333)
+  - id: file://role-category.prompt.js:names
+    label: archetype names (#96)
+  - id: file://role-category.prompt.js:guide
+    label: names + category guide (#97)
+  - id: file://role-category.prompt.js:guideDescriptions
+    label: guide + archetype descriptions
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+      # 4096 to match the worker's analyze call. Without it promptfoo defaults to 1024
+      # and this model spends the ENTIRE budget on reasoning tokens — finishReason
+      # `length`, output is raw chain-of-thought, and every variant "fails" for being
+      # unparseable rather than for misclassifying. That is GOO-351 again, and it makes
+      # the eval measure truncation instead of the thing it was written to measure.
+      max_tokens: 4096
+
+defaultTest:
+  assert:
+    # No `is-json`: it inspects the RAW completion, which this model prefixes with
+    # "Thinking: ". The assertion below extracts exactly as production does.
+    - type: javascript
+      value: file://assert-role-category.js
+
+tests:
+  # --- FIREFIGHTER: reactive, arrives AFTER the burden is already alight ---------------
+  # The category production never assigns. Every one of these describes a part that shows
+  # up in response to distress, not ahead of it.
+  - description: firefighter — reaches for comfort the moment distress lands
+    vars:
+      expectedCategory: FIREFIGHTER
+      transcript: >
+        The call ended and I was straight into the fridge, standing there eating without
+        even tasting it. It wasn't hunger. Something in me just needed the feeling to
+        stop right that second and that was the fastest way I know.
+  - description: firefighter — goes hot to push the hurt back
+    vars:
+      expectedCategory: FIREFIGHTER
+      transcript: >
+        She said the one thing that always gets me and I went off. Loud, mean, the works.
+        Ten minutes later I felt sick about it. It's like the anger arrives to stand in
+        front of something softer that I don't want anyone near.
+  - description: firefighter — leaves the room rather than stay in it
+    vars:
+      expectedCategory: FIREFIGHTER
+      transcript: >
+        Halfway through the conversation I said I had to take a call and just left. I
+        didn't have a call. The second it started getting close to something real,
+        something in me needed to be anywhere else.
+
+  # --- MANAGER: proactive, keeps the burden from ever being touched --------------------
+  - description: manager — rehearses to prevent the blow
+    vars:
+      expectedCategory: MANAGER
+      transcript: >
+        I ran through every possible version of tomorrow's conversation on the drive
+        home. Every objection, every answer. I do this every time, days ahead. If I've
+        already imagined it going badly then it can't catch me out.
+  - description: manager — will not release work until it is unfaultable
+    vars:
+      expectedCategory: MANAGER
+      transcript: >
+        The document has been done for a week. I keep opening it and moving commas. I
+        know what this is — if I send it and there's one mistake in it, that's the thing
+        they'll remember about me.
+
+  # --- EXILE: carries the burden the protectors are organised around -------------------
+  - description: exile — carries the belief that something is wrong with them
+    vars:
+      expectedCategory: EXILE
+      transcript: >
+        Underneath all of it there's this young feeling that I'm just fundamentally not
+        made right. Not that I did something wrong — that I am something wrong. It's
+        been there as long as I can remember and it never argues, it just sits there.
+  - description: exile — holds a loss that was never mourned
+    vars:
+      expectedCategory: EXILE
+      transcript: >
+        I found his handwriting in a book today and had to sit down. I never really
+        stopped after the funeral, I just kept going. There's a part of me still standing
+        in that week waiting for someone to say I could put it down.
+
+  # --- Ambiguous: the cases production actually gets wrong -----------------------------
+  # The clear-cut entries above score 7/7 on every variant, including the bare prompt —
+  # so they cannot tell the variants apart. These are the shape that produced the real
+  # confusion: a part whose behaviour reads as protective either way, where the answer
+  # turns entirely on WHEN it acts.
+  - description: ambiguous — tidying, but AFTER the trigger (reactive, so firefighter)
+    vars:
+      expectedCategory: FIREFIGHTER
+      transcript: >
+        The second I put the phone down I started cleaning. Not because it needed doing —
+        I'd cleaned yesterday. I scrubbed the same counter for twenty minutes until my
+        hands hurt and I couldn't hear what she'd said anymore.
+  - description: ambiguous — tidying, but BEFORE anything happens (proactive, so manager)
+    vars:
+      expectedCategory: MANAGER
+      transcript: >
+        Every Sunday I clean the whole flat before the week starts. Nothing's wrong, I
+        just know that if I start Monday with mess anywhere I'll spend the week feeling
+        like I'm already behind and someone will notice.
+  - description: ambiguous — work as prevention, not as escape
+    vars:
+      expectedCategory: MANAGER
+      transcript: >
+        I take on more than I can carry, always ahead of being asked. If I'm already
+        indispensable by the time anyone looks at me properly, there's no version of the
+        conversation where I'm the one they let go.
+  - description: ambiguous — work as escape, straight after the hurt
+    vars:
+      expectedCategory: FIREFIGHTER
+      transcript: >
+        We argued and I opened the laptop and worked until two in the morning. I wasn't
+        being productive, I was being somewhere else. By the time I stopped I was too
+        tired to feel anything about it, which I think was the point.
+  - description: ambiguous — the ache under a protector, named directly
+    vars:
+      expectedCategory: EXILE
+      transcript: >
+        I keep busy so I don't have to meet it, but it's there. A small flat certainty
+        that if people saw the whole of me they'd go. It doesn't shout. It just waits,
+        and it's been waiting a very long time.

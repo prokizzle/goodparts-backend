@@ -8,6 +8,11 @@
 #   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 #   npx promptfoo@latest view
 #
+# Records below are SYNTHETIC — never commit real user parts, descriptions or summaries
+# here. promptfooconfig.yaml has carried that warning since it was written; this file did
+# not, and a real part record with a formative memory in its summary reached source
+# control as a result. A fixture only has to be REALISTIC, which invented material is.
+#
 # The regression this pins (2026-07-25): with a strongly-stated "never name the part"
 # prohibition and a weakly-stated "evoke its theme" requirement, the model satisfied the
 # prohibition by saying nothing — emitting "What does that feeling want you to know about
@@ -72,7 +77,7 @@ tests:
   - vars:
       record: |
         PARTS:
-        [p0] The Flawed One (EXILE, freq 1) — desc: Carries the sense of being fundamentally not enough, surfacing after any small mistake in front of other people. — summary: Goes quiet and small when noticed. Formed young around being corrected in front of the class; still braces for the same correction now.
+        [p0] The Tin Soldier (EXILE, freq 1) — desc: Carries the sense of having to stay upright whatever happens, and of not being allowed to want anything for itself. — summary: Stands very still when attention arrives. Learned early that needing something was what made things worse; still braces for that now.
 
         PEOPLE:
         (none)

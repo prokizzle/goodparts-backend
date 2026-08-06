@@ -4,10 +4,39 @@ import { sql, updateEntry } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 
+// The four categories, stated by FUNCTION rather than left to the model's own reading of
+// IFS. Exported so a test can pin them.
+//
+// This is where the misclassification came from. The prompt named the four categories and
+// never said what separates them, so the model fell back on whatever it associates with
+// the words — and "protective" collapsed into MANAGER/PROTECTOR. In production that shows
+// as 17 managers, 5 protectors and exactly ONE firefighter across 32 parts — and that one
+// firefighter describes a carried hurt rather than a reaction to it, so the category is
+// effectively unused.
+//
+// The discriminator in IFS is timing, not content: a manager works ahead of the burden, a
+// firefighter after it is already alight. Four lines of definition generalise to every
+// part, which matters because only 5 of those 32 parts share a name with an archetype.
+// The other 27 are the user's own coinages — the kind of private, particular name a
+// name-to-category list cannot speak to at all.
+//
+// In SYSTEM rather than the user message on purpose: it is identical for every entry, so
+// it stays cacheable and costs nothing per analysis.
+export const ROLE_CATEGORY_GUIDE = `The four roleCategory values are functional — what the part DOES, not how it feels:
+- MANAGER: a protector working PROACTIVELY, running things so a burden is never touched.
+- FIREFIGHTER: a protector working REACTIVELY, acting to put out a burden already alight.
+- EXILE: the part CARRYING the burden — hurt, shame, fear, grief — the protectors organise around.
+- PROTECTOR: only when a part clearly guards but the entry does not show whether it acts
+  ahead of the burden or after it. Prefer MANAGER or FIREFIGHTER when the entry shows which.`;
+
 const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
 entry, write a short title, then identify the IFS "parts" present, the overall mood,
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
-PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose. Return ONLY JSON of this shape:
+PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose.
+
+${ROLE_CATEGORY_GUIDE}
+
+Return ONLY JSON of this shape:
 {
   "title": "string (a 3-6 word, Title Case headline capturing this entry; no quotes or trailing punctuation; 45 characters or fewer)",
   "mood": { "primary": "string", "score": 1-10 },

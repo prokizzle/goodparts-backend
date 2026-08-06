@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
+import { ROLE_CATEGORY_GUIDE, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole } from "../stages/types.ts";
 
@@ -152,8 +152,9 @@ describe("buildAnalyzeUser — reference archetypes (GOO-333)", () => {
   });
 
   it("tells the model the names are off limits", () => {
-    // The whole risk of this block. "The Pine Cone" is somebody's own word for their
-    // part; flattening it to an archetype would strip the voice the product runs on.
+    // The whole risk of this block. A name like "The Lighthouse" is somebody's own word
+    // for their part; flattening it to an archetype would strip the voice the product
+    // runs on. (Synthetic — real part names stay out of source control.)
     const user = buildAnalyzeUser("entry text", [], null, ARCHETYPES);
     expect(user).toContain("do NOT use these as part names");
   });
@@ -163,7 +164,7 @@ describe("buildAnalyzeUser — reference archetypes (GOO-333)", () => {
     // archetypes only inform a category.
     const user = buildAnalyzeUser(
       "entry text",
-      [{ name: "The Pine Cone", role_category: "PROTECTOR" }],
+      [{ name: "The Lighthouse", role_category: "PROTECTOR" }],
       null,
       ARCHETYPES,
     );
@@ -189,5 +190,34 @@ describe("buildAnalyzeUser — reference archetypes (GOO-333)", () => {
     expect(user).toContain("PROMPT CONTEXT:\nprompt ctx");
     expect(user).toContain("The Critic (MANAGER)");
     expect(user).toContain("JOURNAL ENTRY:\nentry text");
+  });
+});
+
+describe("ROLE_CATEGORY_GUIDE", () => {
+  it("separates the two protector kinds by timing, which is the actual discriminator", () => {
+    // The prompt named four categories and never said what distinguishes them, so
+    // "protective" collapsed into MANAGER/PROTECTOR: 17 managers, 5 protectors and
+    // exactly ONE firefighter across 32 production parts — and that one is an exile.
+    expect(ROLE_CATEGORY_GUIDE).toMatch(/MANAGER.*PROACTIVELY/s);
+    expect(ROLE_CATEGORY_GUIDE).toMatch(/FIREFIGHTER.*REACTIVELY/s);
+  });
+
+  it("says what an exile is, rather than leaving it as the leftover category", () => {
+    expect(ROLE_CATEGORY_GUIDE).toMatch(/EXILE.*CARRYING/s);
+  });
+
+  it("makes PROTECTOR the fallback it was meant to be, not the easy answer", () => {
+    // Five production parts sit at PROTECTOR. It is legitimate when the entry genuinely
+    // does not show the timing, and a cop-out when it does.
+    expect(ROLE_CATEGORY_GUIDE).toContain("Prefer MANAGER or FIREFIGHTER when the entry shows which");
+  });
+
+  it("generalises past the archetype list, which covers a small minority of real parts", () => {
+    // Only 5 of 32 production parts share a name with a corpus archetype. The other 27
+    // are the user's own coinages, so a name-to-category mapping cannot reach them and
+    // a functional definition is the only thing that can.
+    for (const category of ["MANAGER", "FIREFIGHTER", "EXILE", "PROTECTOR"]) {
+      expect(ROLE_CATEGORY_GUIDE).toContain(category);
+    }
   });
 });
