@@ -37,7 +37,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { extractJson, hasMigrationList } from './check-migrations-applied.mjs';
+import { extractJson, hasMigrationList, MIGRATION_LIST_ARGS } from './check-migrations-applied.mjs';
 
 const MIGRATIONS_DIR = 'supabase/migrations';
 
@@ -120,7 +120,7 @@ function main() {
 
   let stdout;
   try {
-    stdout = execFileSync('supabase', ['migration', 'list', '--linked'], {
+    stdout = execFileSync('supabase', MIGRATION_LIST_ARGS, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   extractJson,
   hasMigrationList,
+  MIGRATION_LIST_ARGS,
   pendingMigrations,
   unknownMigrations,
 } from './check-migrations-applied.mjs';
@@ -107,4 +108,48 @@ test('hasMigrationList rejects a non-array migrations value', () => {
 test('hasMigrationList rejects null and undefined', () => {
   assert.equal(hasMigrationList(null), false);
   assert.equal(hasMigrationList(undefined), false);
+});
+
+// --- how the CLI is invoked ---------------------------------------------------------
+// These exist because the flag was missing and nothing noticed. `supabase migration
+// list` prints a TABLE by default; the JSON payload every parser above expects only
+// appears with `--output-format json`. Without it the check exits 1 saying it could not
+// parse — safe (it fails closed) but it made `worker/deploy.sh` unable to deploy at all,
+// and the message pointed at the parser rather than at the missing flag.
+
+test('MIGRATION_LIST_ARGS asks for JSON', () => {
+  // The whole bug, in one assertion.
+  assert.ok(
+    MIGRATION_LIST_ARGS.includes('--output-format') &&
+      MIGRATION_LIST_ARGS[MIGRATION_LIST_ARGS.indexOf('--output-format') + 1] === 'json',
+    'the CLI prints a table without this, and every parser here expects JSON',
+  );
+});
+
+test('MIGRATION_LIST_ARGS reads the LINKED project, not the local stack', () => {
+  // `--local` would report the developer's Docker database, which is always in sync
+  // with the checkout that just applied to it — a check that can never fail.
+  assert.ok(MIGRATION_LIST_ARGS.includes('--linked'));
+  assert.ok(!MIGRATION_LIST_ARGS.includes('--local'));
+});
+
+test('the real JSON payload parses', () => {
+  // Captured verbatim from `supabase migration list --local --output-format json`
+  // (CLI 2.111.0), trimmed to three rows. The shape is what the helpers above assume,
+  // so this is the fixture that proves the assumption rather than restating it.
+  const real = [
+    'Connecting to local database...',
+    JSON.stringify({
+      migrations: [
+        { local: '20260805000002', remote: '20260805000002', time: '2026-08-05 00:00:02' },
+        { local: '20260805000003', remote: '20260805000003', time: '2026-08-05 00:00:03' },
+        { local: '20260806000001', remote: '', time: '2026-08-06 00:00:01' },
+      ],
+      message: 'Migrations listed',
+    }),
+  ].join('\n');
+
+  const payload = extractJson(real);
+  assert.ok(hasMigrationList(payload));
+  assert.deepEqual(pendingMigrations(payload), ['20260806000001']);
 });

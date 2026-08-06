@@ -33,6 +33,20 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 /**
+ * The exact argv for reading the remote migration list.
+ *
+ * `--output-format json` is NOT optional and its absence is silent: without it the CLI
+ * prints a human-readable table, `extractJson` finds no payload, and the check exits 1
+ * reporting "could not parse". That fails CLOSED, so nothing unsafe shipped — but it
+ * also meant `worker/deploy.sh` could not complete a deploy at all, and the failure
+ * read like a broken CLI rather than a missing flag.
+ *
+ * Exported and shared with check-migration-drift.mjs so there is ONE definition of how
+ * this command is invoked, and a test that asserts the flag is here covers both.
+ */
+export const MIGRATION_LIST_ARGS = ['migration', 'list', '--linked', '--output-format', 'json'];
+
+/**
  * Pull the JSON payload out of the CLI's stdout.
  *
  * `supabase migration list` prints progress lines ("Initialising login role...",
@@ -101,7 +115,7 @@ export function unknownMigrations(payload) {
 function main() {
   let stdout;
   try {
-    stdout = execFileSync('supabase', ['migration', 'list', '--linked'], {
+    stdout = execFileSync('supabase', MIGRATION_LIST_ARGS, {
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
