@@ -15,11 +15,12 @@
 #
 # So the ordering stops being something a person remembers at 2am:
 #
-#     1. apply pending migrations      (supabase db push)
-#     2. verify none are still pending (scripts/check-migrations-applied.mjs)
-#     3. deploy the code               (gcloud run deploy)
+#     1. verify the CLI is linked here (scripts/check-linked-project.mjs)
+#     2. apply pending migrations      (supabase db push)
+#     3. verify none are still pending (scripts/check-migrations-applied.mjs)
+#     4. deploy the code               (gcloud run deploy)
 #
-# Step 2 is not redundant with step 1. `db push` can be pointed at the wrong
+# Step 3 is not redundant with step 2. `db push` can be pointed at the wrong
 # project, be skipped by a --dry-run, or succeed against a database that is not
 # the one the service reads. Step 2 asks the linked database what it actually has.
 # If it fails, the code does not ship.
@@ -48,7 +49,19 @@ for tool in gcloud supabase node; do
   command -v "$tool" >/dev/null || { echo "$tool not found" >&2; exit 1; }
 done
 
-echo "==> 1/3  Applying pending migrations"
+# Identity BEFORE anything touches the remote. `db push --linked` resolves its target
+# from supabase/.temp/project-ref, which is gitignored local state that nothing in this
+# repo used to assert — so the schema half of this deploy went wherever the operator was
+# last linked, while the gcloud half below is pinned to goodparts-prod. Found the hard
+# way on a machine linked to a different app's production database.
+#
+# Step 3 cannot cover this: it reads `--linked` too, so a misdirected push would be
+# confirmed as up to date by the very gate meant to catch it.
+echo "==> 1/4  Verifying the CLI is linked to this project"
+node scripts/check-linked-project.mjs
+
+echo
+echo "==> 2/4  Applying pending migrations"
 if [[ "$DRY_RUN" == true ]]; then
   supabase db push --linked --dry-run
 else
@@ -56,13 +69,13 @@ else
 fi
 
 echo
-echo "==> 2/3  Verifying the linked database has every migration in this checkout"
+echo "==> 3/4  Verifying the linked database has every migration in this checkout"
 # Runs even under --dry-run: it only reads, and knowing whether the schema is
 # behind is precisely what a dry run is for.
 node scripts/check-migrations-applied.mjs
 
 echo
-echo "==> 3/3  Deploying the worker image"
+echo "==> 4/4  Deploying the worker image"
 if [[ "$DRY_RUN" == true ]]; then
   echo "(--dry-run) would run:"
   echo "  gcloud run deploy $SERVICE --source worker/ --region $REGION --project $PROJECT"
