@@ -127,7 +127,15 @@ port = 54324
 [storage]
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
-file_size_limit = "50MiB"
+#
+# Must be >= the largest per-bucket limit below. entry-audio asks for 60MiB, and a
+# global ceiling under that is not a smaller bucket — it is a bucket that cannot be
+# applied at all: the API rejects the update with
+#   413 EntityTooLarge {"code":"EntityTooLarge","message":"The object exceeded the maximum allowed size"}
+# which is what failed every Supabase Preview deploy, on master as well as on PRs.
+# Production already runs entry-audio at 60MiB (62914560 bytes), so this raises the
+# declared ceiling to match the deployed reality rather than changing it.
+file_size_limit = "60MiB"
 
 # Uncomment to configure local storage buckets
 # [storage.buckets.images]
