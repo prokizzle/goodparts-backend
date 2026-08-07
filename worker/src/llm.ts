@@ -118,7 +118,21 @@ export async function embed(text: string): Promise<number[]> {
         Authorization: `Bearer ${config.openRouterApiKey}`,
         "Content-Type": "application/json",
       },
-      body: JSON.stringify({ model: config.models.embedding, input: text }),
+      body: JSON.stringify({
+        model: config.models.embedding,
+        input: text,
+        // The same guarantee chat() carries, and for a stronger reason: the text handed
+        // to this function is the LEAST processed in the pipeline. embedStage passes the
+        // whole journal entry verbatim (`cleanedTranscript ?? transcript`), and
+        // detect-duplicates / detect-person-duplicates / detect-rename-candidates pass
+        // part and person names and descriptions.
+        //
+        // Omitting it here while chat() set it meant the app's shipped promise —
+        // "Encrypted · never trains AI" in settingsConfig.ts — held for all thirteen
+        // analysis stages and not for the one call carrying the most raw user text
+        // (GOO-365, decision 015).
+        provider: { data_collection: "deny" },
+      }),
     });
     if (res.status === 429 || res.status >= 500) {
       throw new TransientLlmError(`OpenRouter embed ${res.status}`);
