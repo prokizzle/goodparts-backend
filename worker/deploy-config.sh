@@ -52,24 +52,42 @@ echo "  $IMAGE"
 # Warns rather than exits under --dry-run: inspecting the rendered manifest is exactly what
 # you want to do BEFORE creating the secret, and refusing to render until the prerequisite is
 # met makes the flag useless for the one case it is for.
-if ! gcloud secrets describe REVENUECAT_WEBHOOK_SECRET --project "$PROJECT" >/dev/null 2>&1; then
-  cat >&2 <<'EOF'
-Secret REVENUECAT_WEBHOOK_SECRET does not exist in Secret Manager.
+#
+# Checked against the manifest rather than a hand-kept list, so a secretKeyRef added later
+# is covered without anyone remembering to update this.
+MISSING=()
+while read -r NAME; do
+  [[ -n "$NAME" ]] || continue
+  gcloud secrets describe "$NAME" --project "$PROJECT" >/dev/null 2>&1 || MISSING+=("$NAME")
+# -A3 rather than -A1: a secretKeyRef block is `name` plus `key`, and YAML does not care
+# which comes first. `^\s+name:` cannot match the `- name: FOO` that starts the next env
+# entry, so widening the window costs nothing.
+done < <(grep -A3 'secretKeyRef:' "$MANIFEST" | grep -E '^[[:space:]]+name:' | awk '{print $2}' | sort -u)
 
-service.yaml wires this as a secretKeyRef because the live service carries it as a PLAINTEXT
-env var, and committing that value to git was not an option. Create it before applying:
+if (( ${#MISSING[@]} > 0 )); then
+  {
+    echo "These secrets are referenced by service.yaml but do not exist in Secret Manager:"
+    printf '  %s\n' "${MISSING[@]}"
+    cat <<'EOF'
 
-    gcloud secrets create REVENUECAT_WEBHOOK_SECRET --project goodparts-prod \
-      --replication-policy=automatic
-    printf '%s' '<value>' | gcloud secrets versions add REVENUECAT_WEBHOOK_SECRET \
+Create each before applying:
+
+    gcloud secrets create <NAME> --project goodparts-prod --replication-policy=automatic
+    printf '%s' '<value>' | gcloud secrets versions add <NAME> \
       --project goodparts-prod --data-file=-
 
-Do NOT reuse the existing REVENUECAT_WEBHOOK_AUTH secret — its value does not match what the
-service is running, so the webhook would reject every RevenueCat delivery and subscription
-status would quietly stop updating.
+Notes on the ones with a history:
 
-Prefer rotating in the RevenueCat dashboard over copying the current value forward.
+  REVENUECAT_WEBHOOK_SECRET  Do NOT reuse the existing REVENUECAT_WEBHOOK_AUTH secret — its
+      value does not match what the service is running, so the webhook would reject every
+      RevenueCat delivery and subscription status would quietly stop updating. Prefer
+      rotating in the RevenueCat dashboard over copying the current value forward.
+
+  APNS_AUTH_KEY  The contents of an APNs .p8, whole file including the BEGIN/END lines.
+      Apple allows two auth keys per team and Expo's push service holds one, so this is the
+      second — revoking either breaks a different feature.
 EOF
+  } >&2
   if [[ "$DRY_RUN" == false ]]; then
     exit 1
   fi

@@ -189,6 +189,25 @@ spec:
                 secretKeyRef:
                   name: ADMIN_SECRET
                   key: latest
+            # Ending a Live Activity needs raw APNs; Expo does not proxy
+            # `apns-push-type: liveactivity` (GOO-355). The key is the second of the two
+            # APNs auth keys Apple allows per team — Expo's push service holds the other,
+            # so revoking either breaks a different feature.
+            - name: APNS_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_AUTH_KEY
+                  key: latest
+            - name: APNS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_KEY_ID
+                  key: latest
+            - name: APNS_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_TEAM_ID
+                  key: latest
 
   traffic:
     - latestRevision: true

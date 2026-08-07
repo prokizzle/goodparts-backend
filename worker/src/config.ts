@@ -76,6 +76,25 @@ export const config = {
    * webhook secret (least privilege). Empty => the endpoint rejects everything.
    */
   adminSecret: process.env.ADMIN_SECRET ?? "",
+
+  /**
+   * Raw APNs credentials, used only to END a Live Activity (GOO-355).
+   *
+   * Separate from the Expo push path and not replaceable by it: Expo's service does not
+   * proxy `apns-push-type: liveactivity`, so this is the one thing that needs a real
+   * `.p8`. Apple allows two APNs auth keys per team and Expo already holds one, so this
+   * is the second — revoking either breaks a different feature.
+   *
+   * An empty `authKey` disables the sender silently rather than failing a deploy. The
+   * card it would have ended clears itself at ActivityKit's eight-hour ceiling, which is
+   * not worth refusing to start a worker over.
+   */
+  apns: {
+    authKey: process.env.APNS_AUTH_KEY ?? "",
+    keyId: process.env.APNS_KEY_ID ?? "",
+    teamId: process.env.APNS_TEAM_ID ?? "",
+    bundleId: process.env.APNS_BUNDLE_ID ?? "com.feelingmindful.goodparts",
+  },
 } as const;
 
 export type StageModel = keyof typeof config.models;

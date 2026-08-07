@@ -27,6 +27,7 @@ import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.t
 import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.ts";
 import { captureError } from "./sentry.ts";
 import { sendEntryPush } from "./push-sender.ts";
+import { endLiveActivities } from "./apns-sender.ts";
 import { stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
@@ -201,6 +202,8 @@ export async function processEntry(
     await updateEntry(entryId, { status: "failed", analysis_error: message });
     await failJob(entryId, message);
     await sendEntryPush(userId, entryId, "failed");
+    // After failJob, so this entry already counts as finished when the queue is checked.
+    await endLiveActivities(userId, entryId);
     return { status: "failed", error: message };
   }
 
@@ -230,6 +233,10 @@ export async function processEntry(
     // and may legitimately do nothing — waiting for it would make the notification late
     // and, when every stage no-ops, never send it at all. Cannot throw (GOO-355).
     await sendEntryPush(userId, entryId, "completed");
+    // The Lock Screen card is the same news on a different surface, so it ends here for
+    // the same reason — except that it ends only once the user's whole queue has drained,
+    // because one card covers all of it. Cannot throw (GOO-355).
+    await endLiveActivities(userId, entryId);
     return { status: "done" };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -239,6 +246,7 @@ export async function processEntry(
     await updateEntry(entryId, { status: "failed", analysis_error: message });
     await failJob(entryId, message);
     await sendEntryPush(userId, entryId, "failed");
+    await endLiveActivities(userId, entryId);
     return { status: "failed", error: message };
   }
 }
