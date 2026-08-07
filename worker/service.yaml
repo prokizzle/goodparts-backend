@@ -176,6 +176,19 @@ spec:
                 secretKeyRef:
                   name: REVENUECAT_WEBHOOK_SECRET
                   key: latest
+            # Gate on the two /admin/* backfills. It was never set, and `config.adminSecret`
+            # defaults to "" — which authorizeWebhook treats as deny (`if (!secret ||
+            # !header) return false`), so both endpoints answered 401 to everything. Fail
+            # closed, so nothing was exposed; they were simply unreachable, and
+            # /admin/backfill-part-summaries had been since it was written.
+            #
+            # Deliberately NOT the webhook secrets. Least privilege: a leaked RevenueCat or
+            # AssemblyAI webhook secret should not also let someone drive a backfill.
+            - name: ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: ADMIN_SECRET
+                  key: latest
 
   traffic:
     - latestRevision: true
