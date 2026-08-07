@@ -6,6 +6,7 @@ import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenue
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
+import { reclassifyParts } from "./reclassify-parts.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 
@@ -364,6 +365,34 @@ async function handleCorpusBackfill(req: http.IncomingMessage, res: http.ServerR
   }
 }
 
+// One-off admin: re-classify stored role_category values (GOO-364). Same shape and same
+// admin secret as the two backfills above. Bounded + resumable: call until `remaining` is
+// 0. Returns a before/after list for the parts it changed, because the ticket's success
+// criterion is a measured shift in the distribution, not a claim that it ran.
+async function handleReclassifyParts(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  res.on("error", () => {});
+  if (!authorizeWebhook(req.headers.authorization, config.adminSecret)) {
+    return safeRespond(res, 401);
+  }
+  let limit = 25;
+  try {
+    const body = await readBody(req);
+    if (body.trim()) {
+      const n = Number((JSON.parse(body) as { limit?: unknown }).limit);
+      if (Number.isFinite(n) && n > 0 && n <= 200) limit = Math.floor(n);
+    }
+  } catch {
+    /* fall back to the default limit */
+  }
+  try {
+    const result = await reclassifyParts(limit);
+    return safeRespond(res, 200, JSON.stringify(result));
+  } catch (err) {
+    console.error("reclassify-parts: error", (err as { message?: string }).message);
+    return safeRespond(res, 500);
+  }
+}
+
 // admin backfill. Skipped under Vitest — see shouldStartServer above for the
 // exact predicate and why it's fail-safe — so unit tests can import route
 // handlers from this module without binding a real port or kicking off the
@@ -387,6 +416,13 @@ if (shouldStartServer(process.env.VITEST)) {
     if (req.method === "POST" && req.url === "/admin/backfill-corpus-embeddings") {
       handleCorpusBackfill(req, res).catch((err) => {
         console.error("corpus-backfill: handler crashed", err);
+        safeRespond(res, 500);
+      });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/admin/reclassify-part-categories") {
+      handleReclassifyParts(req, res).catch((err) => {
+        console.error("reclassify-parts: handler crashed", err);
         safeRespond(res, 500);
       });
       return;
