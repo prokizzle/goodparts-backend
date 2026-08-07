@@ -1,0 +1,155 @@
+# 015 — Analysis Runs in the Cloud, and Privacy Is Bought at the Provider
+
+## Context
+
+[002](002-on-device-transcription.md) transcribes on-device, and privacy is one of its
+stated reasons. The transcript then leaves: `submit_entry` uploads it, and the Cloud Run
+worker runs it through DeepSeek V4 Pro via OpenRouter across five core stages and eight
+post-enrichment ones — cleaning, part detection, person detection, relationship mapping,
+forecasting, synthesis.
+
+That reads as an asymmetry — the audio protected, the words not — and it was never written
+down. It fell out of moving the pipeline server-side. GOO-365 asked for an explicit
+decision either way rather than leaving it as a default nobody chose.
+
+Two things reframe the question before it can be answered.
+
+**The audio is not permanently protected either.**
+[003](003-cloud-transcription.md) already decided audio *may* leave the device, to
+AssemblyAI, behind `EXPO_PUBLIC_CLOUD_TRANSCRIBE`, with just-in-time consent. And
+[privacy controls](../intent/feature-privacy-controls.md) says plainly: *"Cloud is the
+recommended default."* On-device transcription is today's production default pending
+compliance, not a standing commitment. So the argument "we protect the audio, therefore we
+should protect the text" rests on a property the project has already decided to trade
+away. The real asymmetry is narrower and inverted: the **audio** has a consent gate, the
+**derived text** has none.
+
+**What the product promises is not what the asymmetry implies.** The line a user actually
+reads is in `src/components/settings/settingsConfig.ts` — *"Encrypted · never trains
+AI"*. That is a **no-training** posture, not a no-transmission one. Nothing shipped
+promises the words stay on the phone.
+
+## Decision
+
+Analysis stays in the cloud. Privacy is bought at the **provider**, not by moving compute
+on-device.
+
+**The guarantee is `data_collection: "deny"`.** Every `chat()` call in the worker —
+`worker/src/llm.ts` in the separate [`feeling-mindful-supabase`](004-backend-supabase-over-firebase.md)
+repository, not this one — sends `provider: { data_collection: "deny" }`, which constrains
+OpenRouter to route only to providers that do not retain or train on prompts. That is the
+mechanism behind *"never trains AI"*, and it is the thing that makes cloud analysis
+defensible rather than merely convenient.
+
+**It now covers embeddings too**, via `feeling-mindful-supabase#103` — a separate repository,
+so this doc and the change it describes landed independently. `embed()` omitted that field
+while `chat()` set it, and
+`embedStage` (`worker/src/stages/embed.ts`, same repository) puts `cleanedTranscript ?? transcript` — the
+entire entry, verbatim — through it. `detect-duplicates`, `detect-person-duplicates` and
+`detect-rename-candidates` likewise embed part and person names and descriptions. So the
+promise held for all thirteen analysis stages and not for the single call carrying the most
+raw user text. Closing that is the concrete change this decision ships; the rest is
+writing down what was already true.
+
+**Audio and text are governed differently, on purpose.** Audio routing is a user choice
+with explicit consent ([003](003-cloud-transcription.md)); text analysis is not offered as
+a choice. The distinction is not that text matters less. It is that turning analysis off
+does not degrade a feature, it removes the product — there is no GoodParts without parts,
+people and insights — whereas transcription has two engines that produce the same artifact.
+A toggle that silently disables the entire pipeline would be a worse deal than the one it
+replaced.
+
+**The copy and the code now say the same thing — but only after a correction.** The row
+subtitle, *"Encrypted · never trains AI"*, was already right. The footer two lines above it
+was not:
+
+> Your recordings are transcribed into text and never used to train AI. **AI analysis is
+> opt-in and uses anonymized text only.**
+
+Both of those emphasised claims were false. Analysis is not opt-in — this decision is
+precisely that it is not offered as a choice — and nothing is anonymized: `embedStage`
+sends `cleanedTranscript ?? transcript` verbatim and `analyze.ts` sends the full
+transcript. That copy told users their journal was handled in a way it never was.
+
+Corrected to describe what actually happens, and to keep only the claim the code enforces:
+recordings become text, the text is analyzed to find parts, people and insights, and
+nothing written is used to train AI.
+
+## Rationale
+
+- **The premise the ticket was written on had expired.** [003](003-cloud-transcription.md)
+  and the privacy intent doc both post-date the instinct behind GOO-365. A privacy argument
+  built on "we already protect the more sensitive artifact" is only as strong as that
+  protection's durability, and this one is flag-gated and explicitly slated to flip.
+- **On-device analysis would re-import the problem [003](003-cloud-transcription.md) exists
+  to escape, an order of magnitude larger.** The 148 MB whisper model alone was a recurring
+  App Store 2.1 rejection risk and the whole reason cloud transcription was built. An
+  analysis-capable on-device LLM is gigabytes, forked per platform across iOS and Android,
+  in an Expo app with no native analysis layer.
+- **Quality here is made of context an on-device model cannot see.** Classification depends
+  on the user's existing parts fed back as `EXISTING PARTS`, the archetype corpus
+  (GOO-333) with `halfvec(1536)` embeddings, and entry-similarity retrieval. Measured
+  2026-08-06 in `worker/evals/`, every fix that improved classification gave the model
+  *more* context, not less — GOO-364's re-classification pass judged from name,
+  description, cumulative summary and quotes together. A model seeing one entry in
+  isolation is not a smaller version of this pipeline; it is a different and worse one.
+- **A provider constraint is enforceable and auditable; an architecture is a rewrite.**
+  `data_collection: "deny"` is one field, testable, and reviewable in a diff. It buys most
+  of the benefit for a fraction of the cost — which is exactly what GOO-365 listed among
+  its middle options.
+
+## Alternatives Considered
+
+- **Move analysis on-device.** The literal ask. Rejected on feasibility and quality above,
+  and on the observation that it protects against a threat the product has already accepted
+  for audio. Worth revisiting only if Apple Foundation Models or an equivalent makes a
+  capable structured-output model free at the point of use on both platforms — at which
+  point the cross-entry context problem still has to be solved.
+- **Offer analysis depth as a user choice, the way transcription is.** Attractive for
+  symmetry. Rejected because the two are not symmetric: the transcription toggle picks
+  between two engines producing the same artifact, whereas an analysis toggle picks between
+  having the product and not having it. A setting whose "private" position empties the
+  Parts, Mentions and Insights tabs is not a privacy control, it is an uninstall.
+- **Server-side retention limits and transcript-at-rest encryption.** Both worth doing and
+  neither is what this decision turns on. The exposure GOO-365 is about is the *provider*
+  seeing the text, which retention policy on our own database does not address. Left as
+  separate work rather than folded in to make this decision look larger.
+- **Say nothing and leave it implicit.** The status quo, and the thing GOO-365 correctly
+  refused. "Cloud analysis is deliberate and here is why it is safe" is a fine answer; the
+  defect was that it was unstated, and that a reader of [002](002-on-device-transcription.md)
+  would not have guessed it.
+
+## Outcomes
+
+- The privacy posture is now one sentence with one mechanism behind it: nothing the user
+  writes is retained or trained on by a model provider, enforced per request rather than
+  promised in copy.
+- `embed()` carries `provider: { data_collection: "deny" }` as of
+  `feeling-mindful-supabase#103`, closing the only path by which a verbatim transcript
+  could have reached a retaining provider. Named rather than asserted, because the change
+  is in the other repository: a reader of this file cannot check it here, and a decision
+  doc that states a guarantee its own repo cannot evidence is worth exactly as much as the
+  reader's trust in it.
+- Audio remains the artifact with a consent gate and text does not, and that is now a
+  stated position rather than an accident. If cloud transcription ships, both leave the
+  device and the distinction becomes one of consent UX only — worth re-reading this
+  decision at that point.
+- This constrains model selection: any future provider or self-hosted analysis path has to
+  satisfy the same no-retention constraint, or the copy has to change first.
+
+## Related
+
+- [002 — On-device transcription](002-on-device-transcription.md) — the decision whose
+  privacy rationale prompted the question
+- [003 — Cloud transcription](003-cloud-transcription.md) — the decision that had already
+  traded the audio guarantee away
+- [Privacy controls](../intent/feature-privacy-controls.md) — "Cloud is the recommended
+  default", and the consent model for audio
+- GOO-333 / GOO-364 — the archetype corpus and the classification work whose quality
+  depends on cross-entry context
+
+## Status
+
+- **Created**: 2026-08-07 (Phase: Build)
+- **Status**: Accepted
+- **Ticket**: GOO-365
