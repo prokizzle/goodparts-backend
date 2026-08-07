@@ -64,6 +64,37 @@ describe("selectRenameCandidates", () => {
   });
 });
 
+describe("buildRenameUser archetype grounding (GOO-363)", () => {
+  const c = part({ id: "a", name: "Part 1", role_category: "EXILE", description: "scared and small" });
+
+  it("carries a resemblance when one cleared the similarity floor", () => {
+    const out = buildRenameUser([c], new Map(), new Map([
+      ["a", { name: "Abandoned Child", roleCategory: "EXILE", similarity: 0.71 }],
+    ]));
+    expect(out).toContain('resembles the archetype "Abandoned Child" (EXILE)');
+  });
+
+  it("says nothing at all for a part that resembles nothing", () => {
+    // A least-bad match presented as a resemblance is worse than no resemblance: the
+    // model would reason from a similarity the measurement showed to be noise.
+    expect(buildRenameUser([c], new Map(), new Map())).not.toContain("resembles");
+  });
+
+  it("is unchanged when no grounding is passed, so the old call site still works", () => {
+    expect(buildRenameUser([c], new Map())).toBe(buildRenameUser([c], new Map(), new Map()));
+  });
+
+  it("grounds only the parts that matched, not every part in the batch", () => {
+    const other = part({ id: "b", name: "Part 2", role_category: "MANAGER" });
+    const out = buildRenameUser([c, other], new Map(), new Map([
+      ["a", { name: "Abandoned Child", roleCategory: "EXILE", similarity: 0.71 }],
+    ]));
+    const lines = out.split("\n");
+    expect(lines.find((l) => l.startsWith("[0]"))).toContain("resembles");
+    expect(lines.find((l) => l.startsWith("[1]"))).not.toContain("resembles");
+  });
+});
+
 describe("buildRenameUser", () => {
   it("renders name, role, description and quotes", () => {
     const c = part({ id: "a", name: "Part 1", role_category: "EXILE", description: "scared and small" });

@@ -1,7 +1,9 @@
 import { config } from "../config.ts";
-import { chat, extractJsonObject } from "../llm.ts";
+import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { canonicalize, resultsListBudget } from "../util.ts";
+import { corpusEmbeddingText } from "../corpus-embeddings.ts";
+import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
 import type { Stage } from "./types.ts";
 
 // Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
@@ -84,12 +86,25 @@ specific (e.g. "The Inner Critic", "Little Caretaker"), never a role label alone
 Be conservative: set shouldRename false when the current name is actually fine or you cannot infer a
 better one from the evidence. Never invent details not supported by the description/quotes.
 
+A part may carry a note that it RESEMBLES a named archetype from a shared IFS reference set.
+Treat that as evidence about what the part DOES — it is the strongest signal available for a
+part whose own name says nothing. It is never the answer: do NOT propose the archetype's name,
+or a near-copy of it. The user's own words for their part always win, and the suggestion must
+still be specific to this part's description and quotes. A part with no such note simply
+resembles nothing in the reference set, which is not a reason to rename it either way.
+
 Return ONLY JSON, one entry per part:
 { "results": [ { "index": <number>, "shouldRename": true|false, "suggestedName": "…", "confidence": 0.0-1.0, "reason": "one short sentence" } ] }`;
 
 export function buildRenameUser(
   candidates: RenamePart[],
   quotesByPart: Map<string, string[]>,
+  /**
+   * Nearest corpus archetype per part id, for the parts that had one above the similarity
+   * floor (GOO-363). Absent for a part resembling nothing — deliberately, since a
+   * least-bad match presented as a resemblance is worse than no resemblance at all.
+   */
+  archetypeByPart: Map<string, ArchetypeMatch> = new Map(),
 ): string {
   const desc = (p: RenamePart) =>
     p.description && p.description.trim() ? p.description.trim() : "(none)";
@@ -97,12 +112,16 @@ export function buildRenameUser(
     const qs = quotesByPart.get(p.id) ?? [];
     return qs.length ? qs.map((q) => `"${q}"`).join("; ") : "(none)";
   };
+  const archetype = (p: RenamePart) => {
+    const match = archetypeByPart.get(p.id);
+    return match ? ` — ${formatArchetypeHint(match)}` : "";
+  };
   return (
     "PARTS:\n" +
     candidates
       .map(
         (p, i) =>
-          `[${i}] name: "${p.name}" (${p.role_category}) — desc: ${desc(p)} — quotes: ${quotes(p)}`,
+          `[${i}] name: "${p.name}" (${p.role_category}) — desc: ${desc(p)} — quotes: ${quotes(p)}${archetype(p)}`,
       )
       .join("\n")
   );
@@ -234,10 +253,27 @@ export const detectRenameCandidatesStage: Stage = {
     `;
     const quotesByPart = groupQuotes(quoteRows, QUOTES_PER_PART);
 
+    // Ground each candidate in the shared archetype corpus, where one is close enough
+    // (GOO-363). Sequential rather than parallel: this runs on at most MAX_CANDIDATES
+    // parts in a post-enrichment stage nobody is waiting on, and a burst of embedding
+    // calls is the kind of thing that earns a 429 for the whole worker.
+    const archetypeByPart = new Map<string, ArchetypeMatch>();
+    for (const part of candidates) {
+      try {
+        const vector = await embed(corpusEmbeddingText(part.name, part.description));
+        const match = await nearestArchetype(vector);
+        if (match) archetypeByPart.set(part.id, match);
+      } catch (err) {
+        // One part losing its grounding is not worth failing the stage: the prompt
+        // simply carries no resemblance for it, which is what shipped before this.
+        console.warn("archetype grounding failed for one part (non-fatal)", err);
+      }
+    }
+
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildRenameUser(candidates, quotesByPart),
+      user: buildRenameUser(candidates, quotesByPart, archetypeByPart),
       temperature: 0.3,
       // Derived from the candidate cap above, not a fixed number: the reply carries
       // one object per candidate, so the two must move together (GOO-351).
