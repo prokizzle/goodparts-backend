@@ -1,7 +1,7 @@
 -- register_push_token: an install can change hands, and one user must never be able to
 -- reach another's device (GOO-355).
 begin;
-select plan(10);
+select plan(11);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -77,6 +77,19 @@ select throws_ok(
   '22023',
   'token_required',
   'a null token is rejected before it reaches the insert');
+
+-- anon must not even reach the function body. Same caveat as live_activity_tokens_test:
+-- the LOCAL stack never granted anon EXECUTE, so this passes with or without
+-- 20260807000001 and cannot detect the hosted-only default privilege. It guards the
+-- opposite regression — a later migration explicitly granting anon.
+reset role;
+set local role anon;
+select throws_ok(
+  $$ select public.register_push_token('ExponentPushToken[zzz]', 'ios') $$,
+  '42501',
+  'permission denied for function register_push_token',
+  'anon cannot execute the RPC at all, not merely fail its auth check');
+reset role;
 
 select * from finish();
 rollback;

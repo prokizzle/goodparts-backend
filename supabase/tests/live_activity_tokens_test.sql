@@ -1,7 +1,7 @@
 -- register_live_activity_token: a card belongs to whoever is signed in right now, and one
 -- user must never be able to reach another's Lock Screen (GOO-355).
 begin;
-select plan(9);
+select plan(10);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -72,6 +72,22 @@ select throws_ok(
   '42501',
   'permission denied for table live_activity_tokens',
   'a client cannot read the token table directly');
+
+-- anon must not even reach the function body.
+--
+-- Read what this does and does not cover. On the LOCAL stack anon never held EXECUTE, so
+-- this passes with or without 20260807000001 — it cannot detect the hosted-only default
+-- privilege that migration exists to undo, and it was checked against production directly
+-- instead. What it does guard is the opposite regression: a future migration explicitly
+-- granting anon, which would fail here.
+reset role;
+set local role anon;
+select throws_ok(
+  $$ select public.register_live_activity_token('anon-must-not-reach-this') $$,
+  '42501',
+  'permission denied for function register_live_activity_token',
+  'anon cannot execute the RPC at all, not merely fail its auth check');
+reset role;
 
 select * from finish();
 rollback;
