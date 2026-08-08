@@ -137,6 +137,77 @@ nothing written is used to train AI.
 - This constrains model selection: any future provider or self-hosted analysis path has to
   satisfy the same no-retention constraint, or the copy has to change first.
 
+
+## Update — 2026-08-08: the guarantee, verified and downgraded (GOO-385)
+
+This document asserted `data_collection: "deny"` as *the* mechanism behind *"never trains
+AI"* without anyone having checked what OpenRouter actually promises by it. GOO-385 checked.
+Three findings, in descending order of how much they change the posture.
+
+**It is a hard routing filter, and that part holds.** OpenRouter documents the field as
+restricting requests to providers that comply with the selected policy, and defines `deny`
+as *"use only providers which do not collect user data"* — an exclusion, not a ranking
+hint. It also takes the conservative side of its own ignorance: where it cannot establish
+an endpoint's policy, it marks that endpoint as both retaining and training. So the
+mechanism is real and it fails closed.
+([Provider Routing](https://openrouter.ai/docs/guides/routing/provider-selection),
+[Zero Data Retention](https://openrouter.ai/docs/guides/features/zdr))
+
+**It is not a contractual guarantee, and this doc implied it was.** The filter operates on
+OpenRouter's own recorded endpoint policies — their best knowledge of third-party terms,
+which their model pages say plainly is "not a definitive source". Their Terms provide the
+service AS IS and disclaim any representation or warranty about a model provider's data
+handling, retention, or training ([Terms of Service](https://openrouter.ai/terms)). So the
+accurate statement is *"every request is routed only to providers OpenRouter records as
+non-collecting"*, not *"no provider retains or trains on this text"*. The first is
+enforceable per request and auditable; the second is a claim about third parties nobody in
+this chain warrants.
+
+**The claim is auditable after the fact, which was the open question.** It is: `llm_calls`
+has recorded a serving provider for **406 of 406 calls** across 19 distinct providers since
+2026-07-01. `worker/src/llm.ts` reads it from the response (`data.provider`, falling back to
+`openrouter_metadata`). So "which provider saw this entry" is answerable from our own
+database rather than trusted in advance — the property that makes the posture reviewable
+instead of merely stated.
+
+### What this changes
+
+*The user-facing copy stays.* `deny` is specifically the collection-and-training control,
+it is enforced per request, and it fails closed. *"Encrypted · never trains AI"* describes
+what the system does. What changes is this document: the guarantee is a routing constraint
+on OpenRouter's policy data, and calling it anything stronger overstates what anyone has
+promised.
+
+*Two gaps this opened, neither in GOO-385's scope and both filed separately.*
+
+1. **`zdr` is available and unused.** The two controls are complementary, not alternatives:
+   OpenRouter frames `data_collection` as the collection/training filter and `zdr: true` as
+   the retention one, routing only to Zero-Data-Retention endpoints. The worker sends only
+   the first, so nothing currently constrains *retention* by a provider that merely does not
+   train. Not changed here, deliberately: OpenRouter does not document what happens when no
+   endpoint satisfies a constraint, so adding `zdr` to a live pipeline without first checking
+   ZDR endpoint availability for this model risks failing every analysis call. Filed as
+   GOO-389.
+
+2. **Provider residency was never considered.** The 19 providers that have served this
+   app's journal text include Baidu (80 calls), Alibaba (17) and SiliconFlow (12). That is
+   orthogonal to `data_collection` — a non-collecting provider in any jurisdiction satisfies
+   the filter — but it is a fact about where therapy-grade personal text is processed that
+   this decision never weighed, and `order` / `only` / the data-residency controls exist to
+   constrain it. Filed as GOO-390, priority-tagged above the `zdr` gap because it is a
+   product and legal judgement rather than an engineering one.
+
+*Evidence.* Every claim above is sourced to OpenRouter's own documentation, linked inline:
+[Provider Routing](https://openrouter.ai/docs/guides/routing/provider-selection) for the
+filter semantics and the `zdr` parameter,
+[Zero Data Retention](https://openrouter.ai/docs/guides/features/zdr) for the ZDR definition
+and the fail-closed behaviour, and the [Terms of Service](https://openrouter.ai/terms) for
+the AS-IS disclaimer. The audit numbers
+are a live query against `public.llm_calls` in the production project, reproducible as
+`select count(*), count(provider), count(distinct provider) from public.llm_calls`. Read the
+primary sources rather than this summary if the question matters again — provider policies
+and terms change, and this paragraph is dated 2026-08-08.
+
 ## Related
 
 - [002 — On-device transcription](002-on-device-transcription.md) — the decision whose
@@ -151,5 +222,6 @@ nothing written is used to train AI.
 ## Status
 
 - **Created**: 2026-08-07 (Phase: Build)
-- **Status**: Accepted
-- **Ticket**: GOO-365
+- **Status**: Accepted; amended 2026-08-08 (GOO-385) — the guarantee is verified as a
+  routing constraint and downgraded from a contractual one
+- **Ticket**: GOO-365, GOO-385
