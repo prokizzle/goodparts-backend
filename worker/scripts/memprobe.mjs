@@ -3,9 +3,26 @@
  * Measures the worker's peak memory on the audio path, under a container memory limit.
  *
  * Written for GOO-338, which proposed downsizing goodparts-worker from 1vCPU/1Gi to
- * 0.5/512Mi and asked for the 512Mi ceiling to be verified first. It is not met. Keeping
- * this here so the next person who proposes a downsize has the harness rather than the
- * argument.
+ * 0.5/512Mi and asked for the 512Mi ceiling to be verified first. Keeping this here so the
+ * next person who proposes a downsize has the harness rather than the argument.
+ *
+ * THE ANSWER CHANGED. Read this before quoting the results below.
+ *
+ * The first run said no, and that was correct for the code in front of it: `buffer` mode
+ * OOM-killed at 512Mi every time. But `buffer` was the audio path only until GOO-342 landed
+ * the same day, hours later, and replaced it with the streaming upload — which this probe had
+ * already measured, as `stream`, at well under half of 512Mi.
+ *
+ * So the downsize was blocked by a measurement of code that no longer exists, and stayed
+ * blocked for two days because GOO-338 was closed on the conclusion rather than reopened when
+ * its premise moved. The commit that landed this file said as much in its own message —
+ * "GOO-342 tracks the streaming fix that would make a downsize possible later" — and later
+ * arrived without anyone noticing.
+ *
+ * The lesson worth keeping is narrow and mechanical: a probe result is only ever true of one
+ * revision. `stream` is what pipeline.ts:openAudioStream ships today, so `stream` is the row
+ * that describes this service. If you change the audio path again, this file is stale until
+ * you re-run it.
  *
  * WHAT IT MODELS
  *
@@ -34,6 +51,32 @@
  *   buffer       OOM-killed (137), always    OOM-killed
  *   blobstream   survives, 453 MB peak       OOM-killed
  *   stream       181 MB peak                 196 MB peak
+ *
+ * RE-RUN (2026-08-07, same image, same 60 MiB payload, 3 runs per cell) — confirms the above
+ * and settles the downsize, since `stream` is now the shipped path:
+ *
+ *   mode         512Mi                       256Mi
+ *   buffer       OOM-killed 3/3              (not re-run)
+ *   stream       183.6 / 196.0 / 182.1 MB    184.7 / 191.8 / 192.9 MB
+ *
+ * 512Mi was taken rather than 256Mi. Not because 256 failed — it did not — but because 193 of
+ * 256 MB is 75% of the cap against a kernel OOM-killer with no swap, on a payload fixed at the
+ * bucket's hard limit, and the extra step is worth about a dollar a month (see below).
+ * Buying a dollar with the headroom that absorbs an unexpected allocation is the wrong trade.
+ *
+ * Calibrate what this probe can be worth before spending another afternoon on it. Memory is
+ * the small half of the bill and always will be: an always-allocated vCPU costs on the order
+ * of ten times the memory beside it, and that vCPU has a hard floor of 1 for as long as this
+ * is a polling worker in a warm Cloud Run service — sub-1 vCPU requires request-based
+ * billing, which throttles CPU between requests, which is the only place runLoop ever
+ * executes.
+ *
+ * Concretely, at us-central1 list price as of 2026-08: ~$6 of a ~$64/mo bill is memory and
+ * ~$59 is the vCPU, so the largest downsize this file can ever justify is about $3/mo, and
+ * the 256Mi step above is about $1.20 of that. Those figures are dated and the ratio is not.
+ *
+ * So: worth running to keep a memory regression from OOM-killing the audio path in
+ * production. Not a cost lever. See worker/service.yaml for the constraint in full.
  *
  * At 57 MB rather than the 60 MiB cap, `buffer` is marginal rather than hopeless: one run in
  * three survived at 483 MB and two were killed. Non-deterministic at the edge, which is

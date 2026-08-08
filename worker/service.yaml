@@ -109,13 +109,44 @@ spec:
             - name: http1
               containerPort: 8080
 
-          # GOO-338 proposes halving both, and is gated on a `docker run --memory=512m` load
-          # test first: the ceiling is set by the Postgres pool plus the AssemblyAI audio
-          # buffers, and neither is visible from the request path.
+          # Memory halved per GOO-338. CPU deliberately NOT halved — it cannot be, and that is
+          # the more useful half of this comment.
+          #
+          # GOO-338 asked for the 512Mi ceiling to be verified first, and the first probe said
+          # no. It was right about the code in front of it and wrong about the service: it
+          # measured the audio path as it existed that morning, and GOO-342 replaced it hours
+          # later. Re-run against the streaming path this worker actually ships
+          # (worker/scripts/memprobe.mjs, 60 MiB payload — the entry-audio bucket's hard cap):
+          #
+          #   mode      512Mi                     256Mi
+          #   buffer    OOM-killed, 3 of 3        OOM-killed      <- what GOO-338 measured
+          #   stream    184 / 196 / 182 MB peak   185 / 192 / 193 MB peak
+          #
+          # Production agrees: 7 days of run.googleapis.com/container/memory/utilizations at
+          # hourly p99 put memory at 14% median, 16% max of 1Gi — about 164 MB.
+          #
+          # CPU stays at a full vCPU even though the same 7 days put it at 1.0% median and 9.7%
+          # max, which looks like 10x of waste and is not reducible. Cloud Run only permits a
+          # sub-1 vCPU value under REQUEST-BASED billing, and request-based billing is exactly
+          # `cpu-throttling: true` — the setting the header of this file explains we cannot
+          # have, because the poll loop runs between requests and nowhere else. Fractional CPU
+          # and always-allocated CPU are mutually exclusive on this platform, so a polling
+          # worker held warm by minScale has a hard floor of one full vCPU.
+          #
+          # That floor is the whole cost story. At us-central1 list price as of 2026-08, the
+          # vCPU is ~$59/mo of the ~$64 bill and memory is ~$6 — so this change saves ~$3/mo
+          # and no config edit saves the other $59. Treat the dollar figures as dated and the
+          # RATIO as the durable part: an always-allocated vCPU costs roughly ten times the
+          # memory beside it, so memory is never where the money is, whatever the rate card
+          # says this year. Only running fewer instance-seconds touches the vCPU — which is
+          # GOO-337, and is why that ticket is the real lever rather than the optional one its
+          # own description suggests.
+          #
+          # Reverting is `memory: 1Gi` here, then ./worker/deploy-config.sh.
           resources:
             limits:
               cpu: 1000m
-              memory: 1Gi
+              memory: 512Mi
 
           # tcpSocket, not an HTTP GET against /health: the listener binds before the first
           # poll pass, and a readiness definition that waited on queue work would fail a
