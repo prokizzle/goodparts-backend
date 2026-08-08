@@ -2,6 +2,13 @@ import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import type { Stage } from "./types.ts";
+import {
+  CATEGORY_GAP_PRIORITY,
+  categoryGapIntent,
+  pickCategoryPrompt,
+  underRepresentedCategory,
+  type RoleCategory,
+} from "./roleCategoryGap.ts";
 
 // Post-enrichment stage: scan the user's parts + people for thin/sparse records
 // and emit a few gentle "say more" prompts (Phase 1 of the prompt loop, GOO-291).
@@ -220,9 +227,16 @@ export const suggestPromptsStage: Stage = {
 
     const resolved = dropAlreadyAsked(resolveSuggestions(parseSuggestions(raw), parts, persons), asked);
 
+    // A category the user has no parts in cannot be asked about by the block above: every
+    // question there is anchored in a record that exists, and this one has none. Counted
+    // across ALL the user's parts, not the 40 read for the LLM — a gap is a fact about the
+    // whole distribution, and the limit above is a context budget, not a sample (GOO-373).
+    const gapPrompt = await buildCategoryGapPrompt(ctx.userId);
+
     // Don't wipe the existing open set on a failed/empty generation — only
-    // replace when we actually have new prompts to write.
-    if (resolved.length === 0) return;
+    // replace when we actually have new prompts to write. A targeted prompt counts:
+    // if the LLM returned nothing but a gap exists, that prompt is still worth writing.
+    if (resolved.length === 0 && !gapPrompt) return;
 
     // Replace the open soft-prompt set this stage owns (keep answered/dismissed
     // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a
@@ -235,6 +249,81 @@ export const suggestPromptsStage: Stage = {
           values (${ctx.userId}, ${r.type}, ${r.text}, ${r.targetKind}, ${r.targetId}, 3)
         `;
       }
+      if (gapPrompt) {
+        // No target: the point is that no part of this category exists to point at. The
+        // intent rides `payload`, which the client never renders — naming the category to
+        // the user would lead the witness and corrupt the evidence this is gathering.
+        await tx`
+          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+          values (${ctx.userId}, 'gap_fill', ${gapPrompt.text}, null, null,
+                  ${JSON.stringify(gapPrompt.intent)}::jsonb, ${CATEGORY_GAP_PRIORITY})
+        `;
+      }
     });
   },
 };
+
+/**
+ * The one targeted prompt to write this run, or null.
+ *
+ * Split out of the stage body so the stage reads as "generate, then top up", and because
+ * the two halves fail independently: a category gap is worth asking about even when the
+ * LLM call returned nothing usable.
+ *
+ * `gap_fill` rather than a new enum value, which is a compromise worth naming. The type is
+ * already what `resolveSuggestions` assigns to every part-targeted prompt, so it does not
+ * mean "category gap" — what distinguishes this row is `target_id is null` plus the
+ * payload intent. A dedicated value would be self-describing, but `alter type ... add
+ * value` cannot be used in the same transaction that adds it, which makes it a two-migration
+ * change for a discriminator the payload already carries. Revisit if a second kind of
+ * targetless prompt ever appears.
+ *
+ * Reads its OWN asked-history rather than reusing the stage's `asked` list. That list is
+ * capped at MAX_ASKED because it is an LLM context budget — it exists to stop a
+ * forever-growing history crowding the records out of the prompt. Reusing it as the repeat
+ * guard here silently inherited that cap: past 40 answered enrich/gap_fill prompts, the
+ * earliest fall out of the window, and a category question the user already answered would
+ * be offered again as though it were new.
+ *
+ * The right bound is none. These rows are identified by their payload intent and there are
+ * at most a few dozen ever — six questions per category, four categories — so an unbounded
+ * query is cheap and is the only version that actually holds the "never ask twice"
+ * property the pool exists for.
+ */
+async function buildCategoryGapPrompt(
+  userId: string,
+): Promise<{ text: string; intent: ReturnType<typeof categoryGapIntent> } | null> {
+  const rows = await sql<{ role_category: string; n: number }[]>`
+    select role_category, count(*)::int as n from public.parts
+    where user_id = ${userId}
+    group by role_category
+  `;
+  const counts: Partial<Record<RoleCategory, number>> = {};
+  for (const r of rows) counts[r.role_category as RoleCategory] = r.n;
+
+  const category = underRepresentedCategory(counts);
+  if (!category) return null;
+
+  // Unbounded and scoped by payload intent: every category question this user has ever
+  // answered or dismissed, not the newest N of a shared list. Rows written before this
+  // feature have a null payload and are excluded by the ->> comparison.
+  //
+  // Deliberately NOT also filtered by roleCategory. The property being protected is "never
+  // show the user a sentence they have already answered", which is about the text, not
+  // about why it was asked. Narrowing to the current category would let the same sentence
+  // return under a different heading if it ever appeared in two pools — worse for the user
+  // than the redundant rows this reads. CATEGORY_PROMPTS is asserted globally unique for
+  // the same reason, so in practice the two behave identically and only diverge if that
+  // invariant is ever broken; this is the side to be on when it is.
+  const askedGapRows = await sql<{ text: string }[]>`
+    select text from public.prompts
+     where user_id = ${userId}
+       and status in ('answered', 'dismissed')
+       and payload->>'kind' = 'role_category_gap'
+  `;
+
+  const text = pickCategoryPrompt(category, askedGapRows.map((r) => r.text), normalizePromptText);
+  if (!text) return null;
+
+  return { text, intent: categoryGapIntent(category) };
+}
