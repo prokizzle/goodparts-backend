@@ -30,6 +30,12 @@ For each, write ONE short, open question — a single sentence, at most 12 words
 - invites the user to speak freely, so their answer reveals new detail.
 
 One sentence only — never add a reason, explanation, or follow-up clause. No preamble, no clinical terms. Direct address or first person. Keep it brief.
+
+You may also be given ALREADY ASKED — questions this user has already answered or dismissed.
+Never repeat one, and do not reword one into the same question. They have answered it; asking
+again reads as not having listened. If a record's only obvious question is already on that
+list, pick a different record or ask about a different facet of the same one.
+
 Return ONLY JSON: { "prompts": [{ "ref": "p1" | "m0", "text": "string" }] }`;
 
 interface PartRow {
@@ -76,7 +82,56 @@ export function parseSuggestions(raw: string): SuggestedPrompt[] {
     .filter((p) => p.ref.length > 0 && p.text.length > 0);
 }
 
-export function buildSuggestUser(parts: PartRow[], persons: PersonRow[]): string {
+/**
+ * How many previously-asked questions to show the model.
+ *
+ * Bounded because this list grows forever while the parts and people it has to be weighed
+ * against do not. Left unbounded it would eventually dominate the context and crowd out the
+ * records the stage exists to read. Newest first, on the assumption that a question asked
+ * last week is likelier to be regenerated than one from six months ago.
+ */
+const MAX_ASKED = 40;
+
+/**
+ * Normalise a prompt for comparison.
+ *
+ * Case, whitespace runs, and punctuation ANYWHERE in the string are all noise for "is this the
+ * same question". Punctuation is stripped throughout rather than only at the end because the
+ * differences that actually show up are internal: a straight apostrophe against a curly one in
+ * "Rowan's", or a comma the model dropped mid-sentence. Both curly forms are in the class for
+ * that reason — an LLM re-emitting a question is as likely to typeset it differently as to
+ * word it differently.
+ *
+ * Deliberately not clever beyond that. This is the deterministic backstop for near-exact
+ * repeats; the ALREADY ASKED block in the system prompt is what covers genuine rephrasings.
+ */
+export function normalizePromptText(text: string): string {
+  return text
+    .toLowerCase()
+    // Punctuation BEFORE whitespace, and the order is load-bearing. Removing a space-
+    // surrounded token — "hope , then" — leaves two adjacent spaces behind, so collapsing
+    // first means the collapse happens before the spaces it was meant to collapse exist.
+    // "What, exactly, do you hope?" and "What , exactly , do you hope ?" are the same
+    // question and normalised to different strings.
+    .replace(/[.?!,;:'"’“”]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Drop suggestions the user has already answered or dismissed.
+ *
+ * Belt and braces with the ALREADY ASKED block in the system prompt. That block is what
+ * catches a reworded repeat, which no string comparison will; this is what catches the model
+ * simply not complying, which is not a thing to leave to chance on a stage that runs after
+ * every entry.
+ */
+export function dropAlreadyAsked<T extends { text: string }>(suggestions: T[], asked: string[]): T[] {
+  const seen = new Set(asked.map(normalizePromptText));
+  return suggestions.filter((s) => !seen.has(normalizePromptText(s.text)));
+}
+
+export function buildSuggestUser(parts: PartRow[], persons: PersonRow[], asked: string[] = []): string {
   const pl =
     parts
       .map(
@@ -87,7 +142,12 @@ export function buildSuggestUser(parts: PartRow[], persons: PersonRow[]): string
   const ml =
     persons.map((m, i) => `[m${i}] ${m.name} (${m.relationship ?? "unknown"}) — summary: ${m.summary ?? "(none)"}`).join("\n") ||
     "(none)";
-  return `PARTS:\n${pl}\n\nPEOPLE:\n${ml}`;
+  const base = `PARTS:\n${pl}\n\nPEOPLE:\n${ml}`;
+  // Omitted entirely when empty rather than sent as "(none)": an empty ALREADY ASKED heading
+  // invites the model to treat the section as decorative, and on a first run there is
+  // genuinely nothing to say.
+  if (asked.length === 0) return base;
+  return `${base}\n\nALREADY ASKED — do not repeat or reword these:\n${asked.map((t) => `- ${t}`).join("\n")}`;
 }
 
 /** Resolve LLM refs (p<idx>/m<idx>) back to concrete part/person ids + type. */
@@ -130,16 +190,35 @@ export const suggestPromptsStage: Stage = {
     `;
     if (parts.length === 0 && persons.length === 0) return;
 
+    // Questions this user has already dealt with (GOO-374). The stage deliberately preserves
+    // answered/dismissed rows when it replaces the open set — but until now nothing read
+    // them, so the same inputs regenerated the same question after every entry. Answering a
+    // prompt produced an entry, the entry triggered this stage, and this stage re-asked it.
+    // Restricted to the two types this stage owns, matching the delete below. The other types
+    // are a different kind of question entirely — disambiguate asks "which Sara?", rename asks
+    // "is this part still called that?" — and this stage will never regenerate one, so they
+    // are pure noise. Left unfiltered they would also eat the MAX_ASKED budget and push out
+    // the enrich/gap_fill history that is the whole point of the list.
+    const askedRows = await sql<{ text: string }[]>`
+      select text from public.prompts
+       where user_id = ${ctx.userId}
+         and status in ('answered', 'dismissed')
+         and type in ('enrich', 'gap_fill')
+       order by updated_at desc
+       limit ${MAX_ASKED}
+    `;
+    const asked = askedRows.map((r) => r.text);
+
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildSuggestUser(parts, persons),
+      user: buildSuggestUser(parts, persons, asked),
       temperature: 0.5,
       maxTokens: 800,
       json: true,
     });
 
-    const resolved = resolveSuggestions(parseSuggestions(raw), parts, persons);
+    const resolved = dropAlreadyAsked(resolveSuggestions(parseSuggestions(raw), parts, persons), asked);
 
     // Don't wipe the existing open set on a failed/empty generation — only
     // replace when we actually have new prompts to write.
