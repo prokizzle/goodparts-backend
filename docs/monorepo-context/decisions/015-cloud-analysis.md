@@ -180,14 +180,29 @@ promised.
 
 *Two gaps this opened, neither in GOO-385's scope and both filed separately.*
 
-1. **`zdr` is available and unused.** The two controls are complementary, not alternatives:
-   OpenRouter frames `data_collection` as the collection/training filter and `zdr: true` as
-   the retention one, routing only to Zero-Data-Retention endpoints. The worker sends only
-   the first, so nothing currently constrains *retention* by a provider that merely does not
-   train. Not changed here, deliberately: OpenRouter does not document what happens when no
-   endpoint satisfies a constraint, so adding `zdr` to a live pipeline without first checking
-   ZDR endpoint availability for this model risks failing every analysis call. Filed as
-   GOO-389.
+1. **`zdr` was available and unused. Now sent — resolved 2026-08-09 (GOO-389).** The two
+   controls are complementary, not alternatives: `data_collection` is the
+   collection/training filter, `zdr: true` the retention one, routing only to
+   Zero-Data-Retention endpoints. Sending only the first left retention unconstrained by
+   any provider that merely declines to *train* on what it stores.
+
+   The availability check that was the reason to wait came back comfortable, from
+   OpenRouter's public `/api/v1/endpoints/zdr`: **11 of `deepseek-v4-pro`'s 18 endpoints
+   carry a ZDR policy.** Both calls now send `provider: { data_collection: "deny", zdr:
+   true }`.
+
+   The measurement that made it urgent rather than tidy: **69% of the 406 analysis calls
+   recorded in `llm_calls` had been served by endpoints with no ZDR policy** — StreamLake,
+   Baidu, GMICloud, AtlasCloud, Alibaba, Cloudflare. The posture was auditable, and the
+   audit said the gap was the majority case.
+
+   `embed()` is the uncomfortable half and is included deliberately. Azure is the only ZDR
+   endpoint for `text-embedding-3-small`, of two — the narrowest pool in the system — but
+   this is the call that sends `cleanedTranscript ?? transcript`, the entire entry verbatim.
+   The trade is affordable by construction rather than by luck: `embedStage` is
+   post-enrichment and non-fatal, so a routing failure leaves the entry enriched and merely
+   un-embedded, degrading duplicate detection for that one entry. An occasional missing
+   vector costs less than a verbatim journal on a retaining endpoint.
 
 2. **Provider residency was never considered.** The 19 providers that have served this
    app's journal text include Baidu (80 calls), Alibaba (17) and SiliconFlow (12). That is
@@ -196,6 +211,12 @@ promised.
    this decision never weighed, and `order` / `only` / the data-residency controls exist to
    constrain it. Filed as GOO-390, priority-tagged above the `zdr` gap because it is a
    product and legal judgement rather than an engineering one.
+
+   Partly overtaken by GOO-389, though not answered by it: requiring ZDR drops Baidu,
+   Alibaba, GMICloud, StreamLake, AtlasCloud and Cloudflare from the routing pool as a side
+   effect, so the highest-volume non-EU/US endpoints are no longer reachable. That is a
+   consequence of a retention decision, not a residency one — SiliconFlow and Novita remain
+   eligible — so GOO-390 still needs answering on its own terms.
 
 *Evidence.* Every claim above is sourced to OpenRouter's own documentation, linked inline:
 [Provider Routing](https://openrouter.ai/docs/guides/routing/provider-selection) for the
@@ -223,5 +244,6 @@ and terms change, and this paragraph is dated 2026-08-08.
 
 - **Created**: 2026-08-07 (Phase: Build)
 - **Status**: Accepted; amended 2026-08-08 (GOO-385) — the guarantee is verified as a
-  routing constraint and downgraded from a contractual one
-- **Ticket**: GOO-365, GOO-385
+  routing constraint and downgraded from a contractual one; amended 2026-08-09 (GOO-389) —
+  `zdr: true` now sent alongside it
+- **Ticket**: GOO-365, GOO-385, GOO-389
