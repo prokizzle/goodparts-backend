@@ -97,7 +97,7 @@ describe("no-training guarantee", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await chat({ model: "m", system: "s", user: "u" });
-    expect(bodyOf(fetchMock).provider).toEqual({ data_collection: "deny" });
+    expect(bodyOf(fetchMock).provider).toEqual({ data_collection: "deny", zdr: true });
   });
 
   it("embed() refuses them too, and it carries the entire transcript", async () => {
@@ -105,7 +105,7 @@ describe("no-training guarantee", () => {
     const fetchMock = vi.fn(async () => okResponse({ data: [{ embedding: [0.1, 0.2] }] }));
     vi.stubGlobal("fetch", fetchMock);
     await embed("the user's entire journal entry");
-    expect(bodyOf(fetchMock).provider).toEqual({ data_collection: "deny" });
+    expect(bodyOf(fetchMock).provider).toEqual({ data_collection: "deny", zdr: true });
   });
 
   it("sends the same guarantee on both paths, so neither can drift", async () => {

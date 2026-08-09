@@ -60,8 +60,24 @@ export async function chat(opts: ChatOptions): Promise<string> {
         // answer (see ChatOptions.reasoning). OpenRouter ignores this for models
         // that don't reason.
         ...(opts.reasoning ? {} : { reasoning: { enabled: false } }),
-        // Privacy: keep the user's journal text off zero-retention-violating providers.
-        provider: { data_collection: "deny" },
+        // Privacy, two independent constraints (GOO-385 verified the first, GOO-389 added
+        // the second). `data_collection: "deny"` is OpenRouter's COLLECTION/TRAINING
+        // filter; `zdr: true` is the RETENTION one, routing only to Zero-Data-Retention
+        // endpoints. Neither implies the other: a provider can decline to train on text it
+        // nonetheless stores, and 69% of this app's calls had been served by endpoints with
+        // no ZDR policy before this was added.
+        //
+        // Checked for BOTH models this function runs, not just the analysis one — 11 of
+        // deepseek-v4-pro's 18 endpoints carry ZDR, and 12 of deepseek-v4-flash's 20. Both
+        // pools stay healthy. Each drops the endpoints that had served the most traffic
+        // (StreamLake, Baidu, GMICloud), which is the point rather than a side effect.
+        //
+        // The hazard to remember: `config.models.*` are MODEL_* env overrides, so a model
+        // can be swapped without touching this file. A model with no ZDR endpoints would
+        // make every call through here fail, and the failure would look like an outage
+        // rather than a policy conflict. Check
+        // `/api/v1/endpoints/zdr` for a replacement before swapping one in.
+        provider: { data_collection: "deny", zdr: true },
         // Ask OpenRouter to return token counts + actual USD cost in the response.
         usage: { include: true },
       }),
@@ -131,7 +147,17 @@ export async function embed(text: string): Promise<number[]> {
         // "Encrypted · never trains AI" in settingsConfig.ts — held for all thirteen
         // analysis stages and not for the one call carrying the most raw user text
         // (GOO-365, decision 015).
-        provider: { data_collection: "deny" },
+        // zdr added with GOO-389. This is the narrowest pool in the system — Azure is the
+        // only ZDR endpoint for text-embedding-3-small, of two — and it is applied here
+        // anyway, because this call sends `cleanedTranscript ?? transcript`: the entire
+        // entry, verbatim, and the most sensitive payload the pipeline emits.
+        //
+        // The availability trade is affordable by construction, not by luck. embedStage is
+        // a POST-ENRICHMENT stage and non-fatal: a failure leaves the entry enriched and
+        // merely un-embedded, degrading duplicate detection and similarity retrieval for
+        // that one entry. An occasional missing vector is a smaller cost than a verbatim
+        // journal on a retaining endpoint.
+        provider: { data_collection: "deny", zdr: true },
       }),
     });
     if (res.status === 429 || res.status >= 500) {

@@ -152,8 +152,10 @@ async function callOpenRouter(system: string, user: string): Promise<string> {
         max_tokens: 500,
         response_format: { type: 'json_object' },
         reasoning: { enabled: false },
-        // Privacy: keep journal text off zero-retention-violating providers (mirrors the worker).
-        provider: { data_collection: 'deny' },
+        // Privacy, mirroring the worker (GOO-389): data_collection is the
+        // COLLECTION/TRAINING filter, zdr the RETENTION one, and neither implies the
+        // other. Same model as worker analyze, so the same 11-of-18 ZDR pool applies.
+        provider: { data_collection: 'deny', zdr: true },
       }),
     });
   } catch {

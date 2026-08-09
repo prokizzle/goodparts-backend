@@ -66,7 +66,10 @@ export async function handler(req: Request): Promise<Response> {
       body: JSON.stringify({
         model: Deno.env.get('MODEL_EMBEDDING') ?? 'openai/text-embedding-3-small',
         input: query,
-        provider: { data_collection: 'deny' },
+        // Same pairing as the worker (GOO-389). This embeds the user's SEARCH text
+        // rather than a full entry, but a query over a private journal is still the
+        // user's words. Azure is the only ZDR endpoint for this model, of two.
+        provider: { data_collection: 'deny', zdr: true },
       }),
     });
   } catch {
