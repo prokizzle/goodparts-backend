@@ -107,12 +107,84 @@ that can block a merge.
   across the whole tree including `.tsx`, which is why the untested component layer is
   tolerable at all. See [001-tech-stack](001-tech-stack.md).
 
+
+## Update — 2026-08-08: the excluded layer is where the bugs are (GOO-384)
+
+The split below is still right about what it was defending. It is wrong about what it
+leaves unguarded, and the evidence has accumulated to the point where "nobody chose" is no
+longer an accurate description of the gap — so this chooses.
+
+**Nine defects, all in the same seam.** GOO-384 documented three: GOO-380, GOO-381 and
+GOO-376, each shipping a fully-covered pure module with a real defect in the `.tsx` that
+used it. One session on 2026-08-08 added six more — a control enabled during a
+start-pending window it was meant to block, a consent path silently dropping the reflection
+subject, a reflect control offered on entries the pipeline had not finished, an
+auto-rotating carousel repointing an open menu at a different prompt, a dots row that could
+not position what it contained, and a store action defined and never called at all. Every
+one was found by a review bot. None was findable by the suite, because in every case the
+pure function was correct and the call site was wrong.
+
+**Both facts the original rejection rested on have expired.** React Native Testing Library
+was rejected here (`8aea285`) as "not viable with React 19 at the time" and for
+destabilising `npm ci`. RTL 14 declares `react >=19.0.0`, `react-native >=0.78`,
+`jest >=29` — this repo is on 19.2.3, 0.86.0 and 29.7. Meanwhile the library the four
+`.test.tsx` files that PREDATE this decision use, `react-test-renderer`, is now
+**deprecated**: React 19 logs a warning on it and React's own guidance is to migrate to
+RTL. It is also undeclared, reaching those files transitively through `react-native` and
+`jest-expo`. The status quo is not
+"no render tests"; it is render tests on a deprecated dependency that was never declared in
+`package.json` at all.
+
+### Decision
+
+Adopt RTL as a **declared devDependency**, for behaviour tests at one specific seam:
+**where a covered pure module meets the component that calls it.** Not for coverage — the
+exclusion below stands, `collectCoverageFrom` is unchanged, and `.tsx` remains unmeasured.
+
+The distinction is the whole point. Coverage asks "did a line run"; these tests ask "was
+the module called with the right argument". Nine defects say the second question is the one
+going unasked. Chasing the first across components would produce exactly the weaker tests
+this document rejected, and would not have caught any of the nine.
+
+Verified rather than assumed, because the original rejection was operational:
+
+* `npm install` resolves cleanly, `npm ci` exits 0 from clean, and the pre-existing suite
+  stays green.
+* Both RTL **and its `test-renderer` peer** are declared in `devDependencies`. npm
+  auto-installs peers, so the tests pass either way — but leaving it implicit would
+  reproduce exactly the fragility this decision objects to in `react-test-renderer`, one
+  paragraph after objecting to it.
+* **The Expo fingerprint is unchanged** — `169075dd55d373597f7c101753bd59cdd5d54841` both
+  with and without the dependency. `runtimeVersion.policy` is `fingerprint`, so a change
+  here would have stranded every build already with testers behind a new native build
+  before any further JS update could reach them. A devDependency does not.
+* The exemplar (`src/components/__tests__/ReflectButton.test.tsx`) was run against the
+  pre-fix component: two of its four cases fail there and pass after. It catches the class
+  of bug it was written for, which is the only evidence worth having.
+
+### Scope, deliberately narrow
+
+Write one of these when a component's behaviour depends on state it does not own — provider
+values, effect ordering, conditional rendering gated on pipeline status. Do not write them
+for markup, styling or layout geometry: RTL renders without a layout engine, so the dots-row
+sizing bug in that list of nine is **not** reachable by any test here and remains a device
+check. Being honest about that boundary is what keeps this from becoming the coverage
+theatre the original decision was right to refuse.
+
+Migrating the four pre-existing `react-test-renderer` files off the deprecated dependency
+is follow-up work (GOO-393), not part of this decision. From here the count of `.test.tsx`
+files grows, so it is stated as "the four that predate this" rather than a running total
+that the next test invalidates.
+
 ## Alternatives Considered
 
 - **React Native Testing Library render tests.** The obvious way to cover the `.tsx` layer.
   Tried and removed (`8aea285`): not viable with React 19 at the time, and it destabilised
   `npm ci`. The cost of the alternative — pushing logic into helpers — turned out to be a
-  benefit, so it was adopted as the convention rather than a workaround.
+  benefit, so it was adopted as the convention rather than a workaround. **Superseded
+  2026-08-08 — see the update above.** RTL 14 supports this stack, and it is adopted for
+  seam tests rather than for coverage. The helper convention is unchanged and remains the
+  reason those helpers are worth testing at all.
 - **A lower global threshold (80–90%) covering `.tsx` too.** Would produce a bigger number
   over weaker tests, and would let a real branch go uncovered silently as long as the
   average held. Rejected: the threshold's only job is to fail on the branch nobody wrote a
@@ -158,5 +230,7 @@ that can block a merge.
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
-- **Status**: Accepted
+- **Status**: Accepted; amended 2026-08-08 (GOO-384) — RTL adopted for seam tests, coverage
+  scope unchanged
+- **Ticket**: GOO-384
 - **Note**: Documented from existing implementation
