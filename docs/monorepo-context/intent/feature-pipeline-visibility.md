@@ -50,6 +50,13 @@ the resulting entry.
 **Live, not polled by hand.** Progress updates arrive on their own while a screen
 is open. The user never pulls to refresh to find out whether something moved.
 
+**A foreground handoff.** When analysis finishes while the active user is away
+from the Journal and that entry, one privacy-safe banner offers to open the entry.
+Nearby completions collapse into one route to Activity. It waits behind recording,
+the app lock, and recording-owned modals, then expires; the same completion push is
+suppressed in the foreground so the user never gets two announcements. Tapping a
+completion notification from outside the app opens that entry.
+
 **Honest about entries that predate all of this.** Older entries with no recorded
 progress are shown as finished rather than parked forever in a waiting state that
 will never resolve. An entry in a state the app genuinely does not recognise is
@@ -106,6 +113,12 @@ how far along" for anyone who wants it. Only the first is unavoidable.
 - A failed job's detail identifies which stage failed and shows the failure text.
 - A completed job's detail offers direct navigation to the resulting entry.
 - Progress updates appear while a screen is open, without manual refresh.
+- A newly enriched entry offers one foreground handoff outside the Journal and its
+  own detail screen; nearby completions coalesce and repeat transitions do not.
+- The handoff waits behind recording, app lock, and recording-owned modals; uses
+  generic copy; and honors accessibility announcement, Reduce Motion, and timeout.
+- Completion pushes remain visible in the background, are suppressed in the
+  foreground, and route notification taps to the matching entry.
 - Entries with no recorded progress information are presented as finished, not as
   perpetually pending.
 - An entry in an unrecognised state is presented as needing attention.
@@ -124,6 +137,7 @@ how far along" for anyone who wants it. Only the first is unavoidable.
 - [ADR 005: Zustand for state](../decisions/005-state-management-zustand.md) — how job state is held
 - [ADR 006: expo-router navigation](../decisions/006-navigation-expo-router.md) — the activity and job-detail routes
 - [ADR 010: Sentry for error monitoring](../decisions/010-error-monitoring-sentry.md) — failures the user sees are also reported
+- [ADR 016: foreground analysis handoff](../decisions/016-foreground-analysis-handoff.md) — completion signal, dedupe, accessibility, and notification behavior
 - [Pattern: durable transcription queue](../knowledge/patterns/durable-transcription-queue.md) — why a pending card survives a relaunch
 - [Pattern: resolve after insert](../knowledge/patterns/resolve-after-insert.md) — how a pending card hands off to the real entry
 - [Pattern: covered pure helper](../knowledge/patterns/covered-pure-helper.md) — stage maths, grouping, and copy live in tested pure code

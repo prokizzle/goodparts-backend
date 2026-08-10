@@ -109,6 +109,14 @@ short body for older rows, and recovers clearly when a regenerated insight no lo
 Reads also tolerate the mobile app arriving before the `detail_body` migration, and a later
 store refresh supersedes an earlier cold-cache miss.
 
+## feat: hand off completed foreground analysis once (2026-08-10)
+
+An authoritative transition to `enriched` now produces one privacy-safe root handoff when
+the active user is away from the Journal and matching entry. Nearby completions coalesce,
+recording and lock surfaces defer it, and accessibility settings govern its motion and
+timeout. Matching completion pushes are suppressed only in the foreground, while push taps
+route to the completed entry and background delivery remains unchanged.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
