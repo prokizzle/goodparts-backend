@@ -37,14 +37,67 @@ describe("chat", () => {
     expect(body).not.toHaveProperty("response_format");
   });
 
-  it("throws a clear truncation error when finish_reason is 'length'", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () =>
-        okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
-      ),
+  // GOO-421: Gateway maps effort "none" to provider-native "don't think".
+  // `enabled: false` only hides reasoning text — the model can still spend the
+  // max_tokens budget thinking (SERVER-B truncation after the Gateway migration).
+  it("disables reasoning via effort:none by default (Gateway-correct)", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
     );
-    await expect(chat({ model: "m", system: "s", user: "u" })).rejects.toThrow(/truncated/i);
+    vi.stubGlobal("fetch", fetchMock);
+    await chat({ model: "m", system: "s", user: "u" });
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as {
+      reasoning?: { effort?: string; enabled?: boolean };
+    };
+    expect(body.reasoning).toEqual({ effort: "none" });
+  });
+
+  it("omits the reasoning block when a stage opts back into reasoning", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await chat({ model: "m", system: "s", user: "u", reasoning: true });
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<
+      string,
+      unknown
+    >;
+    expect(body).not.toHaveProperty("reasoning");
+  });
+
+  it("retries once with a doubled max_tokens budget when finish_reason is length", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+      )
+      .mockResolvedValueOnce(
+        okResponse({ choices: [{ message: { content: '{"ok":1}' }, finish_reason: "stop" }] }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 1024 })).resolves.toBe(
+      '{"ok":1}',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const first = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as {
+      max_tokens: number;
+    };
+    const second = JSON.parse((fetchMock.mock.calls[1][1] as { body: string }).body) as {
+      max_tokens: number;
+    };
+    expect(first.max_tokens).toBe(1024);
+    expect(second.max_tokens).toBe(2048);
+  });
+
+  it("throws a clear truncation error when the budget bump still finishes with length", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 512 })).rejects.toThrow(
+      /truncated/i,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("retries empty content as a transient error, then fails", async () => {

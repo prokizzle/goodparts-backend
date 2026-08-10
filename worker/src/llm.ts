@@ -54,8 +54,29 @@ interface ChatOptions {
    * spend the max_tokens budget thinking, truncating the JSON answer (empty
    * content / unbalanced JSON) and inflating cost. Disabled unless a stage
    * genuinely benefits from reasoning AND is given a large enough budget for both.
+   *
+   * Disable shape is Vercel AI Gateway's `reasoning.effort: "none"` (GOO-421), not
+   * `enabled: false` — the latter only hides reasoning text; the model can still
+   * burn the completion budget thinking (GOODPARTS-SERVER-B after GOO-415).
    */
   reasoning?: boolean;
+}
+
+/** Default completion budget when a stage does not pass maxTokens. */
+const DEFAULT_MAX_TOKENS = 4096;
+/** Cap for the one-shot truncation retry so a bad stage cannot unbounded-retry. */
+const TRUNCATION_RETRY_CAP = 16_384;
+
+/**
+ * Gateway reasoning payload. `effort: "none"` is the documented way to turn
+ * reasoning off on the Chat Completions surface; see
+ * https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions/reasoning
+ */
+export function gatewayReasoningOptions(allowReasoning: boolean | undefined): {
+  reasoning?: { effort: "none" };
+} {
+  if (allowReasoning) return {};
+  return { reasoning: { effort: "none" } };
 }
 
 function authHeaders(): Record<string, string> {
@@ -93,73 +114,93 @@ export function servingProviderFromResponse(data: {
   );
 }
 
+type GatewayChatResponse = {
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
+  usage?: LlmUsage;
+  provider?: string;
+  model?: string;
+  gateway?: { provider?: string; routing?: { provider?: string } };
+  openrouter_metadata?: { provider_name?: string; provider?: string };
+};
+
+/** Single chat/completions HTTP call; records telemetry; does not interpret truncation. */
+async function chatCompletion(
+  opts: ChatOptions,
+  maxTokens: number,
+): Promise<{ text: string | undefined; finishReason: string | undefined }> {
+  const startedAt = Date.now();
+  const res = await gatewayFetch(`${config.aiGatewayBaseUrl}/chat/completions`, {
+    method: "POST",
+    headers: authHeaders(),
+    body: JSON.stringify({
+      model: opts.model,
+      messages: [
+        { role: "system", content: opts.system },
+        { role: "user", content: opts.user },
+      ],
+      temperature: opts.temperature ?? 0.3,
+      max_tokens: maxTokens,
+      // Intentionally omit response_format — Gateway returns 400
+      // invalid_request_error on that param for deepseek/* (GOO-420). Stages
+      // request JSON in the prompt and parse with extractJsonObject.
+      // Reasoning off by default (effort:none) so the whole budget goes to content.
+      ...gatewayReasoningOptions(opts.reasoning),
+      ...gatewayZdrOptions,
+    }),
+  });
+  if (res.status === 429 || res.status >= 500) {
+    throw new TransientLlmError(`AI Gateway ${res.status}`);
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    // Permanent: policy/auth/not-found (incl. no ZDR route) — do not spin retries.
+    // Other unexpected statuses stay transient so withRetry can recover.
+    const permanent =
+      res.status === 400 ||
+      res.status === 401 ||
+      res.status === 403 ||
+      res.status === 404 ||
+      /no_providers_available/i.test(body);
+    const msg = `AI Gateway chat ${res.status}: ${body}`;
+    throw permanent ? new Error(msg) : new TransientLlmError(msg);
+  }
+  const data = (await res.json()) as GatewayChatResponse;
+  const choice = data.choices?.[0];
+  const provider = servingProviderFromResponse(data);
+  // Record telemetry BEFORE callers decide truncation/empty are failures: those
+  // cost real tokens too, and skipping the llm_calls row for exactly the failure
+  // modes we want to trend would hide them. Best-effort, fire-and-forget.
+  void recordLlmCall(
+    buildLlmCallRow(opts.model, Date.now() - startedAt, data.usage, provider, llmContext.getStore()),
+  );
+  return { text: choice?.message?.content, finishReason: choice?.finish_reason };
+}
+
 /** One chat completion against Vercel AI Gateway; returns the message content string. */
 export async function chat(opts: ChatOptions): Promise<string> {
   return withRetry(async () => {
-    const startedAt = Date.now();
-    const res = await gatewayFetch(`${config.aiGatewayBaseUrl}/chat/completions`, {
-      method: "POST",
-      headers: authHeaders(),
-      body: JSON.stringify({
-        model: opts.model,
-        messages: [
-          { role: "system", content: opts.system },
-          { role: "user", content: opts.user },
-        ],
-        temperature: opts.temperature ?? 0.3,
-        max_tokens: opts.maxTokens ?? 4096,
-        // Intentionally omit response_format — Gateway returns 400
-        // invalid_request_error on that param for deepseek/* (GOO-420). Stages
-        // request JSON in the prompt and parse with extractJsonObject.
-        // Disable reasoning by default so the whole token budget goes to the JSON
-        // answer (see ChatOptions.reasoning). Gateway ignores this for models
-        // that don't reason.
-        ...(opts.reasoning ? {} : { reasoning: { enabled: false } }),
-        ...gatewayZdrOptions,
-      }),
-    });
-    if (res.status === 429 || res.status >= 500) {
-      throw new TransientLlmError(`AI Gateway ${res.status}`);
+    const baseBudget = opts.maxTokens ?? DEFAULT_MAX_TOKENS;
+    let result = await chatCompletion(opts, baseBudget);
+
+    // One-shot budget bump on truncation (GOO-421 / SERVER-B). DeepSeek-V4-pro
+    // may still reason even after effort:none depending on provider mapping; a
+    // doubled budget is often enough for reasoning+JSON without failing the stage.
+    if (result.finishReason === "length") {
+      const bumped = Math.min(baseBudget * 2, TRUNCATION_RETRY_CAP);
+      if (bumped > baseBudget) {
+        result = await chatCompletion(opts, bumped);
+      }
     }
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      // Permanent: policy/auth/not-found (incl. no ZDR route) — do not spin retries.
-      // Other unexpected statuses stay transient so withRetry can recover.
-      const permanent =
-        res.status === 400 ||
-        res.status === 401 ||
-        res.status === 403 ||
-        res.status === 404 ||
-        /no_providers_available/i.test(body);
-      const msg = `AI Gateway chat ${res.status}: ${body}`;
-      throw permanent ? new Error(msg) : new TransientLlmError(msg);
-    }
-    const data = (await res.json()) as {
-      choices?: { message?: { content?: string }; finish_reason?: string }[];
-      usage?: LlmUsage;
-      provider?: string;
-      model?: string;
-      gateway?: { provider?: string; routing?: { provider?: string } };
-      openrouter_metadata?: { provider_name?: string; provider?: string };
-    };
-    const choice = data.choices?.[0];
-    const text = choice?.message?.content;
-    const provider = servingProviderFromResponse(data);
-    // Record telemetry BEFORE the truncation/empty checks below: those cost real
-    // tokens too, and skipping the llm_calls row for exactly the failure modes we
-    // want to trend would hide them. Best-effort, fire-and-forget.
-    void recordLlmCall(
-      buildLlmCallRow(opts.model, Date.now() - startedAt, data.usage, provider, llmContext.getStore()),
-    );
-    if (choice?.finish_reason === "length") {
+
+    if (result.finishReason === "length") {
       throw new Error(
         `AI Gateway response truncated (finish_reason=length) for ${opts.model} — increase max_tokens (or disable reasoning)`,
       );
     }
-    if (typeof text !== "string" || text.length === 0) {
+    if (typeof result.text !== "string" || result.text.length === 0) {
       throw new TransientLlmError("AI Gateway returned empty content");
     }
-    return text;
+    return result.text;
   });
 }
 
