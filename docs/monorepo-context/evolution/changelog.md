@@ -129,6 +129,12 @@ recorded with exact paths in [001 — Tech stack](../decisions/001-tech-stack.md
 Because native inputs changed under the fingerprint runtime policy, this release requires a
 new binary before dependent production updates.
 
+Production build delivery completed with iOS build 91 and Android versionCode 11. The iOS
+build is approved and active in TestFlight for the internal Team Nick and external Friends
+groups with tester notes and auto-notify enabled. A first EAS attempt exposed local native
+artifacts under `node_modules` as a fingerprint input; a clean `npm ci` made the local and
+remote fingerprints deterministic before the successful builds.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

@@ -118,6 +118,16 @@ belonged in the version policy, not in removing the capability.
   drops "cannot find native module" / TurboModule-not-registered signatures in
   `__DEV__` **only**, precisely so this class of failure stays visible in
   production. See [010-error-monitoring-sentry](010-error-monitoring-sentry.md).
+- GOO-404 confirmed that fingerprints must be generated from a clean dependency
+  tree. Local Android builds can leave artifacts inside native packages under
+  `node_modules`; running `npm ci` before `eas build` restored the same hashes EAS
+  calculated after its own clean install. The resulting production builds are
+  iOS 91 (`b3d82a6a-e121-4271-9d65-178c08acafaf`, runtime
+  `d875978e18fecfc4f3dbc858e085f217245173c1`) and Android versionCode 11
+  (`0029568a-9e9b-4e6b-8df3-6b53ffafe654`, runtime
+  `42d53770a90ddfc5a35e93983303586439f99003`). App Store Connect build
+  `f483b088-d4ec-429b-826c-ba530bc48e4e` reached internal and external
+  `IN_BETA_TESTING` with beta review approved on 2026-08-10.
 
 ## Related
 
