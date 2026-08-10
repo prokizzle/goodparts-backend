@@ -8,7 +8,7 @@ import { captureError } from "./sentry.ts";
  * `20260806000004_seed_parts_corpus.sql` seeds the archetypes as TEXT only, because a
  * migration has to be deterministic and offline and an embedding is neither — it is a
  * model call whose output depends on which model answered. So the vectors are filled
- * here, in the worker, which already holds `OPENROUTER_API_KEY` and `DATABASE_URL` and
+ * here, in the worker, which already holds `AI_GATEWAY_API_KEY` and `DATABASE_URL` and
  * already owns `embed()`.
  *
  * Runs as an admin backfill rather than automatically, following the shape

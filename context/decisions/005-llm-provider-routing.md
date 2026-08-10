@@ -1,4 +1,4 @@
-# Decision: OpenRouter Routing with Per-Stage Models
+# Decision: Vercel AI Gateway Routing with Per-Stage Models
 
 ## Context
 
@@ -27,20 +27,15 @@ train on it.
 
 ## Decision
 
-All chat completions and all embeddings go through a single OpenRouter endpoint, with
-the model chosen per stage class and each choice overridable by an environment
-variable. From `worker/src/config.ts`:
+All chat completions and all embeddings go through a single **Vercel AI Gateway**
+endpoint (`https://ai-gateway.vercel.sh/v1`), with the model chosen per stage class
+and each choice overridable by an environment variable. From `worker/src/config.ts`
+(GOO-415):
 
 ```ts
   models: {
-    // DeepSeek V4 via OpenRouter — Flash for the cheap cleanup pass, Pro for the
-    // quality-critical analysis. Routed through OpenRouter (not DeepSeek-direct)
-    // so the chat() call's `provider: { data_collection: "deny" }` still keeps
-    // journal text off retaining/training providers. Override per stage with the
-    // MODEL_* env vars if a swap-back is needed.
     cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
     analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
-    // Embeddings stay on OpenAI — DeepSeek has no embedding model.
     embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
   },
 ```
@@ -48,34 +43,25 @@ variable. From `worker/src/config.ts`:
 So: `deepseek/deepseek-v4-flash` for the cheap cleanup pass,
 `deepseek/deepseek-v4-pro` for everything quality-critical, and
 `openai/text-embedding-3-small` for embeddings — three slugs, three `MODEL_*`
-overrides, one API key (`OPENROUTER_API_KEY`) and one base URL
-(`OPENROUTER_BASE_URL`, defaulting to `https://openrouter.ai/api/v1`).
+overrides, one API key (`AI_GATEWAY_API_KEY`) and one base URL
+(`AI_GATEWAY_BASE_URL`, defaulting to `https://ai-gateway.vercel.sh/v1`).
 
-Every chat request carries the same two routing directives, in
+Every chat and embedding request carries per-request Zero Data Retention, in
 `worker/src/llm.ts`:
 
 ```ts
-        // Privacy: keep the user's journal text off zero-retention-violating providers.
-        provider: { data_collection: "deny" },
-        // Ask OpenRouter to return token counts + actual USD cost in the response.
-        usage: { include: true },
+        providerOptions: {
+          gateway: {
+            zeroDataRetention: true,
+          },
+        },
 ```
 
-The embedding call uses the same key and base URL:
+If no ZDR-compliant provider can serve the model, the gateway fails closed
+(`no_providers_available`) rather than falling through to a retaining route.
 
-```ts
-      body: JSON.stringify({ model: config.models.embedding, input: text }),
-```
-
-The synchronous part-name suggestion Edge Function deliberately mirrors the same
-routing rather than inventing its own — `supabase/functions/suggest-part-names/handler.ts`:
-
-```ts
-  const model = Deno.env.get('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro';
-```
-
-with the same `provider: { data_collection: 'deny' }` body field, annotated
-`// Privacy: keep journal text off zero-retention-violating providers (mirrors the worker).`
+The synchronous Edge Functions (`suggest-part-names`, `embed-query`) mirror the same
+gateway base URL, key, and `providerOptions.gateway.zeroDataRetention: true` payload.
 
 ## Rationale
 
@@ -111,9 +97,11 @@ reasoning on lets it spend the max_tokens budget thinking, truncating the JSON a
 
 ## Alternatives Considered
 
-- **Calling DeepSeek directly.** Named and rejected in `config.ts`: routing "through
-  OpenRouter (not DeepSeek-direct)" is what allows `provider: { data_collection: "deny" }`
-  to take effect.
+- **Calling DeepSeek directly.** Rejected: without a gateway there is no single place to
+  enforce per-request Zero Data Retention across models and serving providers.
+- **Staying on OpenRouter.** Superseded by GOO-415 / the GOO-396 spike: Vercel AI Gateway
+  offers the same model pool, request-level ZDR, consolidated billing, and Custom Reporting
+  on the paid Vercel team.
 - **A different analysis model.** `supabase/migrations/20260629000001_llm_calls.sql`
   records that the telemetry table exists partly to "compare models (e.g. DeepSeek V4
   vs the prior Sonnet/Gemini config)", and `worker/evals/README.md` frames its
@@ -124,7 +112,12 @@ reasoning on lets it spend the max_tokens budget thinking, truncating the JSON a
   runnable rather than being a one-time judgement.
 
 ## Outcomes
-Outcomes to be documented as the project evolves.
+
+**2026-08-10 — GOO-415: OpenRouter → Vercel AI Gateway.** Production chat and embeddings
+now call `https://ai-gateway.vercel.sh/v1` with `AI_GATEWAY_API_KEY` and per-request
+`providerOptions.gateway.zeroDataRetention: true`. Model slugs unchanged. OpenRouter
+env vars may remain for rollback but are not read by request paths. Edge Functions
+`suggest-part-names` and `embed-query` mirror the same contract.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

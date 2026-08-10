@@ -18,9 +18,13 @@ function optionalInt(name: string, fallback: number): number {
 export const config = {
   /** Postgres connection string for the Supabase database (use the pooler URL). */
   databaseUrl: required("DATABASE_URL"),
-  /** OpenRouter API key for the LLM + embedding calls. */
-  openRouterApiKey: required("OPENROUTER_API_KEY"),
-  openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+  /**
+   * Vercel AI Gateway API key for every chat + embedding call (GOO-415).
+   * OpenRouter credentials may remain in the environment for rollback only —
+   * production request paths must not reference them.
+   */
+  aiGatewayApiKey: required("AI_GATEWAY_API_KEY"),
+  aiGatewayBaseUrl: process.env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1",
   /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
   sentryDsn: process.env.SENTRY_DSN ?? null,
   /** Deploy environment tag for Sentry events. */
@@ -37,11 +41,11 @@ export const config = {
   transcriptionWebhookSecret: process.env.TRANSCRIPTION_WEBHOOK_SECRET ?? "",
 
   models: {
-    // DeepSeek V4 via OpenRouter — Flash for the cheap cleanup pass, Pro for the
-    // quality-critical analysis. Routed through OpenRouter (not DeepSeek-direct)
-    // so the chat() call's `provider: { data_collection: "deny" }` still keeps
-    // journal text off retaining/training providers. Override per stage with the
-    // MODEL_* env vars if a swap-back is needed.
+    // DeepSeek V4 via Vercel AI Gateway — Flash for the cheap cleanup pass, Pro for
+    // the quality-critical analysis. Routed through the gateway (not DeepSeek-direct)
+    // so per-request `providerOptions.gateway.zeroDataRetention: true` keeps journal
+    // text on ZDR-compliant routes only. Override per stage with the MODEL_* env
+    // vars if a swap-back is needed.
     cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
     analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
     // Embeddings stay on OpenAI — DeepSeek has no embedding model.

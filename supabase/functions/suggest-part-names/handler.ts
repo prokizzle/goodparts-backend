@@ -132,10 +132,10 @@ export function clampLimit(value: unknown): number {
   return Math.min(Math.max(n, 1), MAX_LIMIT);
 }
 
-async function callOpenRouter(system: string, user: string): Promise<string> {
-  const apiKey = Deno.env.get('OPENROUTER_API_KEY');
-  if (!apiKey) throw new Error('OPENROUTER_API_KEY is not configured');
-  const baseUrl = Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1';
+async function callGateway(system: string, user: string): Promise<string> {
+  const apiKey = Deno.env.get('AI_GATEWAY_API_KEY');
+  if (!apiKey) throw new Error('AI_GATEWAY_API_KEY is not configured');
+  const baseUrl = Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1';
   const model = Deno.env.get('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro';
   let res: Response;
   try {
@@ -152,27 +152,25 @@ async function callOpenRouter(system: string, user: string): Promise<string> {
         max_tokens: 500,
         response_format: { type: 'json_object' },
         reasoning: { enabled: false },
-        // Privacy, mirroring the worker (GOO-389): data_collection is the
-        // COLLECTION/TRAINING filter, zdr the RETENTION one, and neither implies the
-        // other. Same model as worker analyze, so the same 11-of-18 ZDR pool applies.
-        provider: { data_collection: 'deny', zdr: true },
+        // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
+        providerOptions: { gateway: { zeroDataRetention: true } },
       }),
     });
   } catch {
     // Network / DNS / TLS failure — transient, so surface a 503 (retryable), not 500.
-    throw new TransientError('OpenRouter request failed');
+    throw new TransientError('AI Gateway request failed');
   }
   if (res.status === 429 || res.status >= 500) {
-    throw new TransientError(`OpenRouter ${res.status}`);
+    throw new TransientError(`AI Gateway ${res.status}`);
   }
   if (!res.ok) {
-    throw new Error(`OpenRouter ${res.status}: ${await res.text().catch(() => '')}`);
+    throw new Error(`AI Gateway ${res.status}: ${await res.text().catch(() => '')}`);
   }
   const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
   const content = data.choices?.[0]?.message?.content ?? '';
   // Empty content is usually a transient provider hiccup — surface it as a 503
   // (llm_unavailable) so the caller can retry, not a "successful" empty result.
-  if (!content.trim()) throw new TransientError('OpenRouter returned empty content');
+  if (!content.trim()) throw new TransientError('AI Gateway returned empty content');
   return content;
 }
 
@@ -197,7 +195,7 @@ export async function handler(req: Request): Promise<Response> {
   // later as a generic suggest_failed.
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  if (!supabaseUrl || !supabaseAnonKey || !Deno.env.get('OPENROUTER_API_KEY')) {
+  if (!supabaseUrl || !supabaseAnonKey || !Deno.env.get('AI_GATEWAY_API_KEY')) {
     return json({ error: 'server_misconfigured' }, 500);
   }
 
@@ -259,7 +257,7 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   try {
-    const raw = await callOpenRouter(SYSTEM, buildUser(part as PartRow, quotes, limit));
+    const raw = await callGateway(SYSTEM, buildUser(part as PartRow, quotes, limit));
     return json({ suggestions: parseSuggestions(raw, part.name, limit), source: 'ai' });
   } catch (e) {
     const transient = e instanceof TransientError;

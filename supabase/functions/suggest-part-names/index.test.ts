@@ -132,7 +132,7 @@ Deno.test('handler requires an Authorization header', async () => {
   const res = await handler(post({ partId: 'p1' }, false));
   assertEquals(res.status, 401);
 });
-// Note: the env fail-fast branch (missing SUPABASE_URL/ANON_KEY/OPENROUTER_API_KEY
+// Note: the env fail-fast branch (missing SUPABASE_URL/ANON_KEY/AI_GATEWAY_API_KEY
 // → 500 server_misconfigured) isn't unit-tested on purpose — reading Deno.env would
 // force the whole suite to require --allow-env. It's a trivial guard verified on
 // deploy; keeping the suite permission-free lets `deno test <dir>` run flag-free.

@@ -10,7 +10,7 @@ export default defineConfig({
     // The DB client is constructed lazily and never connects in these unit tests.
     env: {
       DATABASE_URL: "postgres://test:test@localhost:5432/test",
-      OPENROUTER_API_KEY: "test-key",
+      AI_GATEWAY_API_KEY: "test-key",
       DB_SSL: "disable",
       // Known value so transcription-webhook.test.ts can exercise both the
       // correct-secret and wrong-secret paths through the real authorizeWebhook fn.

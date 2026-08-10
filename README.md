@@ -100,14 +100,14 @@ Required worker environment:
 
 ```bash
 DATABASE_URL=postgres://...        # Supabase pooler URL in production
-OPENROUTER_API_KEY=...
+AI_GATEWAY_API_KEY=...
 ```
 
 Optional environment, grouped by what it enables:
 
 ```bash
 # LLM routing
-OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+AI_GATEWAY_BASE_URL=https://ai-gateway.vercel.sh/v1
 MODEL_CLEANUP=deepseek/deepseek-v4-flash
 MODEL_ANALYZE=deepseek/deepseek-v4-pro
 MODEL_EMBEDDING=openai/text-embedding-3-small
@@ -134,7 +134,7 @@ DB_SSL=disable                     # local development only
 DB_POOL_MAX=5
 ```
 
-Configuration is **fail-closed**: `DATABASE_URL` and `OPENROUTER_API_KEY` throw at import if missing, and every shared secret defaults to `""`, which rejects all callers rather than opening a hole. The transcription submit path refuses to run when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because an unreachable callback would burn a paid submission after the audio has already been deleted.
+Configuration is **fail-closed**: `DATABASE_URL` and `AI_GATEWAY_API_KEY` throw at import if missing, and every shared secret defaults to `""`, which rejects all callers rather than opening a hole. The transcription submit path refuses to run when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because an unreachable callback would burn a paid submission after the audio has already been deleted.
 
 ## Project Structure
 
@@ -284,7 +284,7 @@ Prompt and model evals — synthetic fixtures only, never real journal text:
 
 ```bash
 cd worker/evals
-export OPENROUTER_API_KEY=...
+export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval                              # analyze-stage model/cost comparison
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml # prompt-anchoring regression
 npx promptfoo@latest view

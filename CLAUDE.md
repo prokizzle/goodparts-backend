@@ -55,7 +55,7 @@ node scripts/seed-becomingone-content.mjs            # dry run by default; --liv
 node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
 node scripts/check-migration-drift.mjs               # needs SUPABASE_ACCESS_TOKEN; read-only
 
-cd worker/evals && export OPENROUTER_API_KEY=...
+cd worker/evals && export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval                            # analyze-stage model comparison
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 ```
@@ -117,7 +117,7 @@ LLM calls go through OpenRouter with `provider: { data_collection: "deny" }`. Pe
 - AssemblyAI status is `queued | processing | completed | error`. Only `error` is terminal. Treating "not completed" as failure deletes an in-flight transcript.
 - The entry update and the `entry_pipeline` enqueue are one transaction (`db.ts:completeTranscription`) — the guard keys off exactly the columns that update changes, so splitting them strands entries.
 
-**Fail-closed config.** `config.ts` uses `required()` for `DATABASE_URL` / `OPENROUTER_API_KEY` and `?? ""` for secrets — an empty secret rejects everything rather than opening a hole. `assertTranscriptionCallbackConfigured` refuses to submit audio when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because the callback could never be received and the audio would already be gone.
+**Fail-closed config.** `config.ts` uses `required()` for `DATABASE_URL` / `AI_GATEWAY_API_KEY` and `?? ""` for secrets — an empty secret rejects everything rather than opening a hole. `assertTranscriptionCallbackConfigured` refuses to submit audio when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because the callback could never be received and the audio would already be gone.
 
 **Malformed queue payloads.** PGMQ payloads are unvalidated and `readJobs` defaults a missing `entry_id` to `""`, which raises Postgres `22P02` and redelivers forever. Guard with `isUuid` (`util.ts`) before any query — same hazard in the webhook handlers against AssemblyAI's 5xx retries.
 

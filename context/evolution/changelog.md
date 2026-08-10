@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-10 — GOO-415: Migrate LLM routing to Vercel AI Gateway
+
+- **Worker**: `AI_GATEWAY_API_KEY` + `https://ai-gateway.vercel.sh/v1` replace
+  OpenRouter for all `chat()` / `embed()` calls; per-request
+  `providerOptions.gateway.zeroDataRetention: true`.
+- **Edge Functions**: `suggest-part-names` and `embed-query` use the same gateway
+  key, base URL, and ZDR payload.
+- **Config**: fail-closed on `AI_GATEWAY_API_KEY`; Cloud Run `service.yaml` wires the
+  new secret name (OPENROUTER may remain in Secret Manager for rollback only).
+- **Tests**: privacy contract greps for `zeroDataRetention` across worker + functions;
+  llm unit tests assert ZDR body shape and gateway host.
+- **Docs**: decision 005 retitled and updated.
+
 ## 2026-08-10 — GOO-410: Upgrade worker Vitest 2 → 4.1.10
 
 - **Worker devDependencies**: `vitest` pinned exact `4.1.10` (was `^2.1.8` / 2.1.9).

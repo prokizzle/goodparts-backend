@@ -32,7 +32,7 @@ export default defineConfig({
       // The local stack does not serve TLS. db.ts reads this directly from process.env.
       DB_SSL: "disable",
       // config.ts fails fast on these at import; none are exercised here.
-      OPENROUTER_API_KEY: "test-key",
+      AI_GATEWAY_API_KEY: "test-key",
       ASSEMBLYAI_API_KEY: "test-assemblyai-key",
       PUBLIC_WEBHOOK_BASE: "https://worker.test",
       TRANSCRIPTION_WEBHOOK_SECRET: "test-transcription-secret",

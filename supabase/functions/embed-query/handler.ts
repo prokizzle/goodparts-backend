@@ -39,9 +39,9 @@ export async function handler(req: Request): Promise<Response> {
   const authHeader = req.headers.get('Authorization');
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  const openRouterKey = Deno.env.get('OPENROUTER_API_KEY');
+  const gatewayKey = Deno.env.get('AI_GATEWAY_API_KEY');
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
-  if (!supabaseUrl || !supabaseAnonKey || !openRouterKey) return json({ error: 'server_misconfigured' }, 500);
+  if (!supabaseUrl || !supabaseAnonKey || !gatewayKey) return json({ error: 'server_misconfigured' }, 500);
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -61,18 +61,19 @@ export async function handler(req: Request): Promise<Response> {
 
   let response: Response;
   try {
-    response = await fetch(`${Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1'}/embeddings`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${openRouterKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: Deno.env.get('MODEL_EMBEDDING') ?? 'openai/text-embedding-3-small',
-        input: query,
-        // Same pairing as the worker (GOO-389). This embeds the user's SEARCH text
-        // rather than a full entry, but a query over a private journal is still the
-        // user's words. Azure is the only ZDR endpoint for this model, of two.
-        provider: { data_collection: 'deny', zdr: true },
-      }),
-    });
+    response = await fetch(
+      `${Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1'}/embeddings`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${gatewayKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: Deno.env.get('MODEL_EMBEDDING') ?? 'openai/text-embedding-3-small',
+          input: query,
+          // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
+          providerOptions: { gateway: { zeroDataRetention: true } },
+        }),
+      },
+    );
   } catch {
     return json({ error: 'embedding_unavailable' }, 503);
   }

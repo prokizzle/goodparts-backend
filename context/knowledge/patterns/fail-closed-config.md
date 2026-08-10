@@ -140,7 +140,7 @@ asserting what it claims to):
     // The DB client is constructed lazily and never connects in these unit tests.
     env: {
       DATABASE_URL: "postgres://test:test@localhost:5432/test",
-      OPENROUTER_API_KEY: "test-key",
+      AI_GATEWAY_API_KEY: "test-key",
       DB_SSL: "disable",
       // Known value so transcription-webhook.test.ts can exercise both the
       // correct-secret and wrong-secret paths through the real authorizeWebhook fn.
@@ -165,7 +165,7 @@ asserting what it claims to):
 ```
 
 ## Files Using This Pattern
-- `worker/src/config.ts` — `required()` for `DATABASE_URL` and `OPENROUTER_API_KEY`;
+- `worker/src/config.ts` — `required()` for `DATABASE_URL` and `AI_GATEWAY_API_KEY`;
   every secret and endpoint base defaults to `""`.
 - `worker/src/pipeline.ts` — `assertTranscriptionCallbackConfigured`, called after the
   redelivery guard and before the download/submit/delete sequence ("the last point at
@@ -179,7 +179,7 @@ asserting what it claims to):
   the server unless `VITEST` is exactly `"true"`, because staying down silently is the
   outage.
 - `supabase/functions/suggest-part-names/handler.ts` — returns `server_misconfigured`
-  (500) when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `OPENROUTER_API_KEY` is missing,
+  (500) when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `AI_GATEWAY_API_KEY` is missing,
   before doing any work.
 - `worker/vitest.config.ts` — supplies the required vars for unit tests and pins the
   Supabase credentials empty on purpose.

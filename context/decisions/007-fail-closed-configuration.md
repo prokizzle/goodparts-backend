@@ -37,7 +37,7 @@ function required(name: string): string {
 }
 ```
 
-applied to `DATABASE_URL` and `OPENROUTER_API_KEY`.
+applied to `DATABASE_URL` and `AI_GATEWAY_API_KEY`.
 
 **Every shared secret defaults to the empty string, which rejects all callers.** There
 are three of them, deliberately distinct:

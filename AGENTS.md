@@ -75,7 +75,7 @@ Required worker environment:
 
 ```bash
 DATABASE_URL=postgres://...
-OPENROUTER_API_KEY=...
+AI_GATEWAY_API_KEY=...
 ```
 
 Useful local-only environment:
@@ -85,7 +85,7 @@ DB_SSL=disable
 PORT=8080
 ```
 
-Production or integration environments may also set `OPENROUTER_BASE_URL`, `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, and `DB_POOL_MAX`.
+Production or integration environments may also set `AI_GATEWAY_BASE_URL`, `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, and `DB_POOL_MAX`.
 
 ## Development Workflow
 
@@ -161,7 +161,7 @@ Analyze-stage evals:
 
 ```bash
 cd worker/evals
-export OPENROUTER_API_KEY=...
+export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval
 npx promptfoo@latest view
 ```
