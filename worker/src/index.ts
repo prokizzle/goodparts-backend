@@ -14,9 +14,9 @@ import { canCompleteTranscription, isUuid } from "./util.ts";
 initSentry();
 
 const MAX_BODY_BYTES = 1_000_000;
-// Bound all inbound headers at the W3C Baggage aggregate recommendation. Node
-// rejects overflow with 431 in its parser, before Sentry propagation extraction
-// or route dispatch can allocate from an attacker-controlled baggage header.
+// Bound the complete inbound header block to 8 KiB — intentionally stricter than
+// the W3C Baggage recommendation, which applies to `baggage` alone. Node rejects
+// overflow with 431 before Sentry propagation extraction or route dispatch.
 export const HTTP_SERVER_OPTIONS: http.ServerOptions = { maxHeaderSize: 8 * 1024 };
 
 function readBody(req: http.IncomingMessage): Promise<string> {
