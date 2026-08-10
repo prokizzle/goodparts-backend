@@ -13,18 +13,18 @@ months — and once expired it stops being shown. Insights are not dismissed or 
 the user; they age out and are replaced as new entries are analyzed.
 
 **The Insights tab.** Titled "Quiet observations", it lists the active insights newest
-first, each as a card showing its kind, title, and body. Before any analysis has produced
-one, the tab says so and points back at journaling rather than showing an empty list.
+first, each as a concise card showing its kind, title, and short body. Opening a card shows
+the expanded explanation and the entries and parts the analysis cited, with links back to
+those records. Before any analysis has produced one, the tab says so and points back at
+journaling rather than showing an empty list.
 
 **Today's brief.** The single highest-ranked insight also appears on the journal screen under
-"Today's brief", with a link through to the full list — so an observation reaches the user
+"Today's brief", opening the same expanded detail — so an observation reaches the user
 where they already are rather than only in a tab they have to visit.
 
-**Reflecting on one.** Every insight card is a recording affordance: tapping it opens a
-recording flow framed by that observation, so the user answers it by speaking rather than by
-reading it and moving on. The take is a normal journal entry and goes through the same
-analysis as any other (see [Voice Journaling](feature-voice-journaling.md)). While that
-recording is open it owns the screen, so there is never a second live timer behind it.
+**Reflecting on one.** The expanded detail offers the shared reflection control, which opens
+a recording flow framed by that observation. The take is a normal journal entry and goes
+through the same analysis as any other (see [Voice Journaling](feature-voice-journaling.md)).
 
 ## Why
 
@@ -33,10 +33,11 @@ the person who spoke it, but the value that compounds is what shows up across ma
 are that value made visible. Without them the catalog of parts and people is a filing system
 the user has to interpret; with them the app says the thing out loud.
 
-Making every insight a recording button is the deliberate move. An observation the user only
-reads changes nothing, and an observation is most useful at the moment it lands. Turning it
-into a prompt closes the loop — the insight produces an entry, the entry feeds the analysis,
-the analysis produces the next insight.
+Showing the supporting records is a trust decision. A concise observation can surface a
+pattern quickly, while its expanded explanation and citations let the user inspect what the
+app relied on before deciding whether it fits. The reflection control then closes the loop:
+the insight produces an entry, the entry feeds the analysis, and the analysis produces the
+next insight.
 
 Expiry exists because a stale observation is worse than none: presented with confidence, an
 insight about a week that has passed reads as the app not paying attention.
@@ -46,21 +47,23 @@ insight about a week that has passed reads as the app not paying attention.
 - Insights are produced by analysis of the user's entries; the user is never asked to write
   one.
 - Each insight shows a kind label, a title, and a body.
+- Opening an insight shows its expanded explanation, falling back to its short body when an
+  older insight has no expanded text.
+- Cited entries and parts are shown only when present and link to their existing detail
+  screens.
 - Expired insights are not shown, including when the expiry passes between loading the
   screen and rendering it.
 - The Insights tab lists active insights newest first.
 - With no insights yet, the tab explains that patterns surface as entries are analyzed
   rather than showing an empty list.
-- The highest-ranked insight also appears on the journal as "Today's brief", with a way
-  through to the full list.
-- Tapping any insight — on the journal or in the tab — opens a recording framed by that
-  insight.
+- The highest-ranked insight also appears on the journal as "Today's brief" and opens its
+  detail.
+- Opening an insight marks it read; a cold route fetches it directly, and a replaced or
+  missing insight offers a route back to the current list.
+- The insight detail can open a recording framed by that insight.
 - A recording started from an insight produces an ordinary journal entry, analyzed like any
   other.
-- While the insight recording is open, no second recording surface is shown for the same
-  take.
-- Closing the insight recording while a take is starting still stops that take rather than
-  leaving it running.
+- While an insight recording is open, no second recording surface is shown for the same take.
 
 ## Related
 

@@ -100,6 +100,15 @@ strand a card in `transcribing` while the worker correctly parked the foreign jo
 sign-out now mirrors account deletion (`reset()` then `initialize()`), and `RecordingProvider`
 clears pending cards whenever `uid` changes before `resumeTranscriptionForSession()` replays.
 
+## feat: add trustworthy expanded insight detail (2026-08-09)
+
+Insight cards now open a dedicated Expo Router detail screen with a longer explanation,
+linked source entries and parts, and the existing reflection and copy/share actions. The
+route marks the insight read on open, fetches cold-cache IDs directly, falls back to the
+short body for older rows, and recovers clearly when a regenerated insight no longer exists.
+Reads also tolerate the mobile app arriving before the `detail_body` migration, and a later
+store refresh supersedes an earlier cold-cache miss.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
