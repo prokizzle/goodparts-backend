@@ -117,6 +117,18 @@ recording and lock surfaces defer it, and accessibility settings govern its moti
 timeout. Matching completion pushes are suppressed only in the foreground, while push taps
 route to the completed entry and background delivery remains unchanged.
 
+## chore: align the mobile toolchain with Expo SDK 57 (2026-08-10)
+
+Expo's supported resolver aligned 19 mismatched packages to the SDK 57 patch baseline,
+including Expo 57.0.11, React Native 0.86.2, TypeScript 6.0.3, Reanimated 4.5.1, and
+Worklets 0.10.1. Clean install, Expo dependency validation, and all Expo Doctor checks are
+green, as are clean local iOS simulator and Android APK Debug/Release builds. Compatible
+development-tool audit fixes were applied; the remaining audit cascade comes only from
+Metro's asset parser and Expo's Xcode project writer, has no SDK-57-safe fix, and is
+recorded with exact paths in [001 — Tech stack](../decisions/001-tech-stack.md).
+Because native inputs changed under the fingerprint runtime policy, this release requires a
+new binary before dependent production updates.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

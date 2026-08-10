@@ -22,11 +22,12 @@ Exact versions (`package.json`):
 
 | Package | Version |
 |---|---|
-| `expo` | `~57.0.4` |
-| `react-native` | `0.86.0` |
+| `expo` | `~57.0.11` |
+| `react-native` | `0.86.2` |
 | `react` / `react-dom` | `19.2.3` |
 | `typescript` (dev) | `~6.0.3` |
-| `jest` / `jest-expo` (dev) | `^29.7.0` / `~57.0.0` |
+| `jest` / `jest-expo` (dev) | `^29.7.0` / `~57.0.3` |
+| `@react-native/jest-preset` (dev) | `0.86.2` |
 
 `tsconfig.json` extends `expo/tsconfig.base` and adds only `"strict": true` and
 `"types": ["jest", "node"]`. There are no per-file strictness escapes.
@@ -34,7 +35,7 @@ Exact versions (`package.json`):
 The managed-workflow *config* is kept (`app.json` drives the native projects via config
 plugins) but Expo Go is **not** a supported runtime — the app depends on native modules
 Expo Go does not embed. Development runs against an EAS dev client
-(`expo-dev-client ~57.0.5`, `eas build --profile development`), and `npm run ios` /
+(`expo-dev-client ~57.0.10`, `eas build --profile development`), and `npm run ios` /
 `npm run android` are `expo run:*`, i.e. local prebuild + native build.
 
 Native configuration lives in `app.json` rather than in checked-in `ios/` and `android/`
@@ -50,8 +51,8 @@ than hand-written `useMemo`/`useCallback` on every component.
 
 The native surface the stack has to carry: `whisper.rn`,
 `@fugood/react-native-audio-pcm-stream`, `react-native-purchases`,
-`@sentry/react-native`, `react-native-gesture-handler`, `react-native-reanimated` 4.5.0
-with `react-native-worklets` 0.10.0, `@gorhom/bottom-sheet` 5, `expo-local-authentication`,
+`@sentry/react-native`, `react-native-gesture-handler`, `react-native-reanimated` 4.5.1
+with `react-native-worklets` 0.10.1, `@gorhom/bottom-sheet` 5, `expo-local-authentication`,
 `expo-notifications`, and `@expo/ui` (SwiftUI primitives, used by the iOS tab bar).
 
 ## Rationale
@@ -109,6 +110,36 @@ with `react-native-worklets` 0.10.0, `@gorhom/bottom-sheet` 5, `expo-local-authe
   explicit `setAudioModeAsync({ allowsRecording: true })` before mic capture, and
   `expo-file-system` moved its download helpers to a legacy subpath. Versioned docs, not
   general React Native knowledge, are the source of truth here.
+
+### Outcome — 2026-08-10 SDK 57 patch alignment (GOO-404)
+
+`npx expo install --fix` aligned all 19 packages reported by Expo Doctor, including Expo
+57.0.11, React Native 0.86.2, TypeScript 6.0.3, Reanimated 4.5.1, Worklets 0.10.1, and
+jest-expo 57.0.3. React Native's optional peer also required
+`@react-native/jest-preset` 0.86.2; keeping it at 0.86.0 made a clean install fail rather
+than merely warn. `npm ci`, `npx expo install --check`, and all 20 Expo Doctor checks pass.
+Clean prebuilds also pass local iOS simulator Debug/Release and Android APK Debug/Release
+builds; the Android matrix needs a one-off 2 GiB Gradle metaspace allocation on this host.
+The production fingerprints are `d875978e18fecfc4f3dbc858e085f217245173c1` on iOS and
+`42d53770a90ddfc5a35e93983303586439f99003` on Android, so this patch requires new binaries.
+
+The compatible `npm audit fix` set patched the reachable development-tool graph: Expo MCP
+now resolves `@modelcontextprotocol/sdk` 1.30.0, `@hono/node-server` 2.1.0, Hono 4.13.1,
+`fast-uri` 3.1.5, and `ip-address` 10.5.0; Jest paths resolve `brace-expansion` 1.1.18 and
+`js-yaml` 3.15.1; the existing semver override resolves 7.8.5. RevenueCat's allowed patch
+range also advanced to 10.7.0. No native major was introduced.
+
+Both full and `--omit=dev` audit views retain 26 attributed findings (17 high, 9 moderate),
+all cascading from two build-time roots:
+
+| Root advisory path | Audit-attributed packages | Disposition |
+|---|---|---|
+| `expo@57.0.11 -> @expo/cli@57.0.13 -> @expo/metro-config@57.0.7 -> @expo/metro@56.0.0 -> metro@0.84.4 -> image-size@1.2.1`; `react-native@0.86.2 -> @react-native/community-cli-plugin@0.86.2 -> metro@0.84.4 -> image-size@1.2.1` | `@expo/cli`, `@expo/metro`, `@expo/metro-config`, `@react-native/community-cli-plugin`, `@react-native/metro-config`, `@react-native/virtualized-lists`, `@testing-library/react-native`, `expo`, `image-size`, `metro`, `metro-config`, `metro-transform-worker`, `react-native`, `react-native-purchases`, `react-native-purchases-ui`, `react-native-reanimated`, `react-native-worklets` | Metro parses developer-controlled assets on the development/build host; this parser is not shipped in the mobile runtime. npm's only proposed forced fix is Expo 53.0.27, which violates the SDK 57 baseline. |
+| `expo@57.0.11 -> @expo/config@57.0.7 -> @expo/config-plugins@57.0.7 -> xcode@3.0.1 -> uuid@7.0.3` (also reached through Expo CLI, prebuild config, sharing, and splash-screen) | `@expo/config`, `@expo/config-plugins`, `@expo/inline-modules`, `@expo/local-build-cache-provider`, `@expo/prebuild-config`, `expo-sharing`, `expo-splash-screen`, `uuid`, `xcode` | The Xcode project writer runs during prebuild on the build host and is not imported by the app. npm again proposes the incompatible Expo 53.0.27 downgrade; there is no patched SDK-57-compatible path. |
+
+The two rows enumerate every package named by the remaining audit report. `--omit=dev`
+reports the same cascade because Expo and React Native are production dependencies even
+though the vulnerable descendants are CLI/build modules.
 
 ## Related
 

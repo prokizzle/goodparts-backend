@@ -24,7 +24,7 @@ single test.
 
 **One runner, one gate, one scope.**
 
-Tests run on `jest-expo` (`jest ^29.7.0`, `jest-expo ~57.0.0`) with
+Tests run on `jest-expo` (`jest ^29.7.0`, `jest-expo ~57.0.3`) with
 `resolver: "react-native-worklets/jest/resolver.js"`. `testMatch` is
 `**/__tests__/**/*.test.ts(x)`, and test files live next to the code they cover in
 per-directory `__tests__/` folders (21 of them under `src/`).
@@ -45,9 +45,10 @@ Specific `.ts` modules are excluded by path, in four groups:
 
 Everything else under `src/**/*.ts` is at 100%.
 
-**Render tests are not part of the strategy.** `@testing-library/react-native` is not a
-dependency. Three `.test.tsx` files exist and use `react-test-renderer` with `act`
-directly, mocking the store, theme, Sentry and icon modules by hand — they are the
+**At the time of this decision, render tests were not part of the strategy.**
+`@testing-library/react-native` was not a dependency. Three `.test.tsx` files exist and use
+`react-test-renderer` with `act` directly, mocking the store, theme, Sentry and icon modules
+by hand — they are the
 exception, not a pattern to extend.
 
 **The consequence is a code-shape rule.** Because `.tsx` is not measured and hooks are
@@ -127,7 +128,7 @@ pure function was correct and the call site was wrong.
 **Both facts the original rejection rested on have expired.** React Native Testing Library
 was rejected here (`8aea285`) as "not viable with React 19 at the time" and for
 destabilising `npm ci`. RTL 14 declares `react >=19.0.0`, `react-native >=0.78`,
-`jest >=29` — this repo is on 19.2.3, 0.86.0 and 29.7. Meanwhile the library the four
+`jest >=29` — this repo is on 19.2.3, 0.86.2 and 29.7. Meanwhile the library the four
 `.test.tsx` files that PREDATE this decision use, `react-test-renderer`, is now
 **deprecated**: React 19 logs a warning on it and React's own guidance is to migrate to
 RTL. It is also undeclared, reaching those files transitively through `react-native` and
