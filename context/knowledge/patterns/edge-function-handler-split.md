@@ -37,8 +37,9 @@ supabase/functions/<name>/
 
 Conventions that travel with the split:
 
-- The `npm:@supabase/supabase-js` import is **version-pinned exactly** — `@2.45.0`, not a
-  floating `@2` range — so a function deploy is reproducible.
+- `@supabase/supabase-js` is **version-pinned exactly** in each function's local
+  `deno.json` (`npm:@supabase/supabase-js@2.112.2`), not a floating `@2` range and not a
+  shared import map — so a function deploy is reproducible and independently rollable.
 - A module-level `CORS` constant is spread into every response the handler returns,
   including the error responses, so a failure path is never a CORS-less 500.
 - The per-request Supabase client is constructed with the caller's forwarded `Authorization`
@@ -61,9 +62,9 @@ Deno.serve(handler);
 The pinned client import and the CORS constant, from `supabase/functions/transcribe/handler.ts`:
 
 ```typescript
-// Pin the exact version so function deploys are reproducible (a floating `@2` range
-// could pull a new minor between deploys).
-import { createClient } from 'npm:@supabase/supabase-js@2.45.0';
+// Exact pin lives in ./deno.json so this function deploys independently of the others
+// (a floating `@2` range could pull a new minor between deploys).
+import { createClient } from '@supabase/supabase-js';
 
 export const ASSEMBLYAI_BASE = 'https://api.eu.assemblyai.com';
 
@@ -176,7 +177,7 @@ on it would fail all six files at once.
 - `supabase/functions/transcribe/handler.ts` — all proxy logic plus exported helpers `uploadRequest`, `createTranscriptRequest`, `pollUrl`, `deleteRequest`, `parseTranscriptText`, `pollPlan`, `exceedsMaxAudio`, and the constants `ASSEMBLYAI_BASE` / `MAX_AUDIO_BYTES`.
 - `supabase/functions/transcribe/index.test.ts` — imports all of the above from `./handler.ts`; asserts the helpers and the pre-env guard branches of `handler`.
 - `supabase/functions/suggest-part-names/index.ts` — byte-identical three-line entrypoint.
-- `supabase/functions/suggest-part-names/handler.ts` — exports `handler` alongside the pure helpers `buildUser`, `extractJsonObject`, `parseSuggestions`, `clampLimit`, and the `PartRow` / `Suggestion` types; same pinned `npm:@supabase/supabase-js@2.45.0` import and `CORS` constant.
+- `supabase/functions/suggest-part-names/handler.ts` — exports `handler` alongside the pure helpers `buildUser`, `extractJsonObject`, `parseSuggestions`, `clampLimit`, and the `PartRow` / `Suggestion` types; same per-function `deno.json` pin of `@supabase/supabase-js@2.112.2` and `CORS` constant.
 - `supabase/functions/suggest-part-names/index.test.ts` — imports `buildUser`, `clampLimit`, `extractJsonObject`, `handler`, `parseSuggestions` from `./handler.ts`.
 
 ## Related

@@ -12,9 +12,9 @@
 // the user (mirrors suggest-part-names) — a bad/absent token means 401 before we spend
 // AssemblyAI credits. The provider key lives only in this edge function's env (never the
 // DB or the client).
-// Pin the exact version so function deploys are reproducible (a floating `@2` range
-// could pull a new minor between deploys).
-import { createClient } from 'npm:@supabase/supabase-js@2.45.0';
+// Exact pin lives in ./deno.json so this function deploys independently of the others
+// (a floating `@2` range could pull a new minor between deploys).
+import { createClient } from '@supabase/supabase-js';
 
 export const ASSEMBLYAI_BASE = 'https://api.eu.assemblyai.com';
 

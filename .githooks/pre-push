@@ -158,9 +158,34 @@ if touches '^supabase/functions/'; then
   if command -v deno >/dev/null 2>&1; then
     ran=1
     log "supabase/functions/ changed -> deno check + lint + test"
-    deno check supabase/functions/*/index.ts || fail "deno check failed"
+    # Each function has an isolated deno.json (GOO-411). Check and test per
+    # function so the import map is applied — a bare multi-path `deno check`
+    # does not pick up nested deno.json files.
+    for fn_dir in supabase/functions/*/; do
+      [[ -f "${fn_dir}index.ts" ]] || continue
+      cfg="${fn_dir}deno.json"
+      lock="${fn_dir}deno.lock"
+      if [[ -f "$cfg" && -f "$lock" ]]; then
+        deno check --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.ts" || fail "deno check failed for ${fn_dir}"
+      elif [[ -f "$cfg" ]]; then
+        deno check --config="$cfg" "${fn_dir}index.ts" || fail "deno check failed for ${fn_dir}"
+      else
+        deno check "${fn_dir}index.ts" || fail "deno check failed for ${fn_dir}"
+      fi
+    done
     deno lint --quiet supabase/functions/ || fail "deno lint failed"
-    deno test -A --quiet supabase/functions/ || fail "deno tests failed"
+    for fn_dir in supabase/functions/*/; do
+      [[ -f "${fn_dir}index.test.ts" ]] || continue
+      cfg="${fn_dir}deno.json"
+      lock="${fn_dir}deno.lock"
+      if [[ -f "$cfg" && -f "$lock" ]]; then
+        deno test -A --quiet --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.test.ts" || fail "deno tests failed for ${fn_dir}"
+      elif [[ -f "$cfg" ]]; then
+        deno test -A --quiet --config="$cfg" "${fn_dir}index.test.ts" || fail "deno tests failed for ${fn_dir}"
+      else
+        deno test -A --quiet "${fn_dir}index.test.ts" || fail "deno tests failed for ${fn_dir}"
+      fi
+    done
   else
     warn "supabase/functions/ changed but deno is not installed -- skipping edge checks"
   fi

@@ -38,7 +38,7 @@ create extension if not exists pgmq;                                  -- durable
 
 **Worker runtime.** Node.js 22 with TypeScript 5.7, ESM. `worker/package.json` declares
 `"type": "module"`, `"engines": { "node": ">=22" }`, and pins `typescript ^5.7.3`,
-`vitest ^2.1.8`, `@sentry/node 10.69.0`, `@supabase/supabase-js ^2.110.8`, and
+`vitest ^2.1.8`, `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact), and
 `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"allowImportingTsExtensions": true` and `"rewriteRelativeImportExtensions": true` —
@@ -63,8 +63,10 @@ so a server-side prepared statement created on one connection is not there on th
 `prepare: false` keeps every statement self-contained.
 
 **Edge functions.** Deno 2 — `supabase/config.toml` sets `[edge_runtime] deno_version = 2`.
-Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`), each split
-into `handler.ts`, a one-line `index.ts`, and `index.test.ts`.
+Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
+`embed-query/`), each split into `handler.ts`, a one-line `index.ts`, and
+`index.test.ts`, with an isolated `deno.json` pinning `@supabase/supabase-js` exact
+`2.112.2` (GOO-411).
 
 **Error reporting and inbound header bound.** `@sentry/node` 10.69.0 is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.

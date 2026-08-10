@@ -1,5 +1,6 @@
 // Authenticated query embeddings for RLS-scoped semantic search (GOO-144).
-import { createClient } from 'npm:@supabase/supabase-js@2.45.0';
+// Exact pin lives in ./deno.json so this function deploys independently of the others.
+import { createClient } from '@supabase/supabase-js';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',

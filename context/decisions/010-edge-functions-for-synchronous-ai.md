@@ -49,12 +49,13 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 });
 ```
 
-Both functions pin the exact client library version rather than a floating range:
+Each function pins the exact client library version in its local `deno.json` rather than a
+floating range or shared import map (converged to `2.112.2` under GOO-411):
 
 ```ts
-// Pin the exact version so function deploys are reproducible (a floating `@2`
-// range could pull a new minor between deploys).
-import { createClient } from 'npm:@supabase/supabase-js@2.45.0';
+// Exact pin lives in ./deno.json so this function deploys independently of the others
+// (a floating `@2` range could pull a new minor between deploys).
+import { createClient } from '@supabase/supabase-js';
 ```
 
 Both fail fast on a misconfigured deploy before doing any provider work, and both hold the

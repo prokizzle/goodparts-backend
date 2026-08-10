@@ -44,13 +44,24 @@ jobs:
           # `edge_runtime.deno_version = 2` in supabase/config.toml.
           deno-version: v2.9.4
 
-      # Type-checks each deployed entrypoint and, transitively, the handler module
-      # it imports — including the pinned npm:@supabase/supabase-js specifier.
+      # Type-checks each deployed entrypoint with its isolated deno.json (GOO-411)
+      # so the exact @supabase/supabase-js pin is applied. A multi-path deno check
+      # does not pick up nested deno.json files.
       - name: Type check
         run: |
-          deno check \
-            supabase/functions/transcribe/index.ts \
-            supabase/functions/suggest-part-names/index.ts
+          set -euo pipefail
+          for fn_dir in supabase/functions/*/; do
+            [[ -f "${fn_dir}index.ts" ]] || continue
+            cfg="${fn_dir}deno.json"
+            lock="${fn_dir}deno.lock"
+            if [[ -f "$cfg" && -f "$lock" ]]; then
+              deno check --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.ts"
+            elif [[ -f "$cfg" ]]; then
+              deno check --config="$cfg" "${fn_dir}index.ts"
+            else
+              deno check "${fn_dir}index.ts"
+            fi
+          done
 
       - name: Lint
         run: deno lint supabase/functions/
@@ -62,6 +73,19 @@ jobs:
 
       # -A because the handler modules import an npm: specifier, which needs
       # network and read access to resolve. The tests themselves stub fetch and
-      # reach no real service.
+      # reach no real service. Per-function --config + --lock/--frozen pins the graph.
       - name: Tests
-        run: deno test -A supabase/functions/
+        run: |
+          set -euo pipefail
+          for fn_dir in supabase/functions/*/; do
+            [[ -f "${fn_dir}index.test.ts" ]] || continue
+            cfg="${fn_dir}deno.json"
+            lock="${fn_dir}deno.lock"
+            if [[ -f "$cfg" && -f "$lock" ]]; then
+              deno test -A --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.test.ts"
+            elif [[ -f "$cfg" ]]; then
+              deno test -A --config="$cfg" "${fn_dir}index.test.ts"
+            else
+              deno test -A "${fn_dir}index.test.ts"
+            fi
+          done

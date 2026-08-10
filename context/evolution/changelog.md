@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-08-10 — GOO-411: Converge supabase-js to 2.112.2
+
+- **Worker**: `@supabase/supabase-js` pinned exact `2.112.2` (was `^2.110.8`).
+- **Edge Functions** (`embed-query`, `transcribe`, `suggest-part-names`): each has an
+  isolated `deno.json` importing `npm:@supabase/supabase-js@2.112.2`; handlers import
+  `@supabase/supabase-js` instead of an inline `npm:…@2.45.0` specifier.
+- **Tracing**: no supabase-js `/tracing` usage in the repo; worker Sentry remains
+  errors-only — no opt-in path required.
+- **Docs**: `001-tech-stack`, `010-edge-functions`, and the edge-function handler-split
+  pattern updated to the new pin shape.
+
 ## [Current State] - Context Mesh Added
 
 Context Mesh documentation was added on top of an existing, working codebase. Nothing in
