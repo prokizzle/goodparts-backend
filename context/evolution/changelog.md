@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-08-10 — GOO-410: Upgrade worker Vitest 2 → 4.1.10
+
+- **Worker devDependencies**: `vitest` pinned exact `4.1.10` (was `^2.1.8` / 2.1.9).
+- **Transitive graph**: Vite `8.2.1`, PostCSS `8.5.26`, nanoid `3.3.18` — all above the
+  security floors named in the issue; `npm audit` is clean.
+- **No test API rewrites**: existing `vitest.config.ts` / `vitest.integration.config.ts`
+  and `vi.mock` usage run green (32 files / 520 tests).
+- **Prod isolation**: runtime `npm ci --omit=dev` still excludes the Vitest graph.
+- **Docs**: `001-tech-stack`, `011-testing-strategy` Outcomes, changelog.
+
 ## 2026-08-10 — GOO-411: Converge supabase-js to 2.112.2
 
 - **Worker**: `@supabase/supabase-js` pinned exact `2.112.2` (was `^2.110.8`).

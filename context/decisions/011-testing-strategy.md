@@ -181,6 +181,15 @@ this:
 - **The suites were verified green before being gated**, not after: 281 Vitest tests across
   21 files, 34 Deno tests across 2 files, plus a clean `tsc --noEmit` and a successful build.
 
+**2026-08-10 — GOO-410: Vitest 2 → 4.1.10.** Worker pin moved from `^2.1.8` (resolved
+2.1.9, GHSA-5xrq-8626-4rwp) to exact `4.1.10`. The suite needed no API migration: configs
+already used `test.env` / `include` / `exclude` / `fileParallelism`, and tests import
+`describe`/`it`/`expect`/`vi` from `"vitest"` directly. Resolved graph after upgrade:
+Vite `8.2.1`, PostCSS `8.5.26`, nanoid `3.3.18`. `npm audit` reports 0 vulnerabilities.
+Production image stays clean because `worker/Dockerfile` runs `npm ci --omit=dev` in the
+runtime stage; a local `npm ci --omit=dev` confirms vitest/vite/postcss/nanoid are absent.
+Configs and scripts (`vitest run`, integration config) needed no obsolete-option rewrites.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)

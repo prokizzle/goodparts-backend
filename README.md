@@ -21,7 +21,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | LLM / embeddings | OpenRouter (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
 | Error reporting | Sentry (`@sentry/node` 10.69.0) — no-op without `SENTRY_DSN` |
-| Worker tests | Vitest 2 |
+| Worker tests | Vitest 4.1.10 |
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |
 | Prompt/model evals | promptfoo (offline, local only) |

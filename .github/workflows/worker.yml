@@ -83,10 +83,11 @@ jobs:
         if: steps.changes.outputs.relevant == 'yes'
         uses: actions/setup-node@v6
         with:
-          # Matches the `engines.node: >=22` floor in worker/package.json. Pinned
-          # to the floor rather than `latest` so CI fails on syntax the minimum
+          # Matches the `engines.node: >=22.12.0` floor in worker/package.json
+          # (Vite 8 / Vitest 4 require Node ^20.19 || >=22.12). Pinned to the
+          # floor rather than `latest` so CI fails on syntax the minimum
           # supported runtime can't execute.
-          node-version: "22"
+          node-version: "22.12"
           cache: npm
           cache-dependency-path: worker/package-lock.json
 

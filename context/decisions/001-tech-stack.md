@@ -38,8 +38,8 @@ create extension if not exists pgmq;                                  -- durable
 
 **Worker runtime.** Node.js 22 with TypeScript 5.7, ESM. `worker/package.json` declares
 `"type": "module"`, `"engines": { "node": ">=22" }`, and pins `typescript ^5.7.3`,
-`vitest ^2.1.8`, `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact), and
-`postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
+`vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact),
+and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"allowImportingTsExtensions": true` and `"rewriteRelativeImportExtensions": true` —
 which is why every relative import in `worker/src/` carries an explicit `.ts` extension.
@@ -76,8 +76,9 @@ The cap applies to the complete request-header block; that is intentionally stri
 the W3C Baggage recommendation of 8 KiB for `baggage` alone and keeps enforcement at the
 earliest application-controlled boundary.
 
-**Testing.** Vitest 2 for the worker (`worker/vitest.config.ts` injects placeholder env so
-the fail-fast `config.ts` can be imported); pgTAP for the database, run by
+**Testing.** Vitest `4.1.10` (exact) for the worker (`worker/vitest.config.ts` injects
+placeholder env so the fail-fast `config.ts` can be imported; Vite/PostCSS/nanoid come in
+as Vitest's graph and stay in `devDependencies`); pgTAP for the database, run by
 `supabase test db` over `supabase/tests/*.sql`; Deno's own test runner for edge functions.
 
 **Migration linting.** Squawk, configured by `.squawk.toml` and run per changed file by
