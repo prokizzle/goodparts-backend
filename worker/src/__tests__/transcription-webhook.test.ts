@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { Readable } from "node:stream";
-import type { IncomingMessage, ServerResponse } from "node:http";
+import http, { type IncomingMessage, type ServerResponse } from "node:http";
 
 // index.ts's module graph transitively pulls in worker.ts -> pipeline.ts -> every
 // stage, so the mock for a shared module must cover every binding any of those
@@ -55,7 +55,12 @@ vi.mock("../assemblyai.ts", async (importOriginal) => {
   };
 });
 
-import { parseTranscriptionWebhook, handleTranscriptionWebhook, shouldStartServer } from "../index.ts";
+import {
+  HTTP_SERVER_OPTIONS,
+  parseTranscriptionWebhook,
+  handleTranscriptionWebhook,
+  shouldStartServer,
+} from "../index.ts";
 import {
   getEntry,
   updateEntry,
@@ -134,6 +139,36 @@ describe("shouldStartServer (bootstrap guard predicate)", () => {
     expect(shouldStartServer("garbage")).toBe(true);
     expect(shouldStartServer("")).toBe(true);
     expect(shouldStartServer(undefined)).toBe(true);
+  });
+});
+
+describe("HTTP server header bound", () => {
+  it("accepts normal headers and rejects oversized baggage before route dispatch", async () => {
+    let handled = 0;
+    const server = http.createServer(HTTP_SERVER_OPTIONS, (_req, res) => {
+      handled += 1;
+      res.end("ok");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("test server has no TCP address");
+
+    const request = (baggage: string) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const req = http.get({ host: "127.0.0.1", port: address.port, headers: { baggage } }, (res) => {
+          res.resume();
+          res.on("end", () => resolve(res.statusCode));
+        });
+        req.on("error", reject);
+      });
+
+    try {
+      expect(await request("key=value")).toBe(200);
+      expect(await request(`key=${"x".repeat(8_192)}`)).toBe(431);
+      expect(handled).toBe(1);
+    } finally {
+      await new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+    }
   });
 });
 

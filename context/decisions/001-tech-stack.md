@@ -38,7 +38,7 @@ create extension if not exists pgmq;                                  -- durable
 
 **Worker runtime.** Node.js 22 with TypeScript 5.7, ESM. `worker/package.json` declares
 `"type": "module"`, `"engines": { "node": ">=22" }`, and pins `typescript ^5.7.3`,
-`vitest ^2.1.8`, `@sentry/node ^8.55.2`, `@supabase/supabase-js ^2.110.8`, and
+`vitest ^2.1.8`, `@sentry/node 10.69.0`, `@supabase/supabase-js ^2.110.8`, and
 `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"allowImportingTsExtensions": true` and `"rewriteRelativeImportExtensions": true` —
@@ -66,8 +66,13 @@ so a server-side prepared statement created on one connection is not there on th
 Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`), each split
 into `handler.ts`, a one-line `index.ts`, and `index.test.ts`.
 
-**Error reporting.** `@sentry/node` 8, wired in `worker/src/sentry.ts` and initialized as
-the first statement of `worker/src/index.ts`.
+**Error reporting and inbound header bound.** `@sentry/node` 10.69.0 is wired in
+`worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.
+The worker's Node HTTP server sets `maxHeaderSize` to 8 KiB, so oversized `baggage`
+headers are rejected by Node's parser before Sentry instrumentation or route dispatch.
+The cap applies to the complete request-header block; that is intentionally stricter than
+the W3C Baggage recommendation of 8 KiB for `baggage` alone and keeps enforcement at the
+earliest application-controlled boundary.
 
 **Testing.** Vitest 2 for the worker (`worker/vitest.config.ts` injects placeholder env so
 the fail-fast `config.ts` can be imported); pgTAP for the database, run by
@@ -125,6 +130,14 @@ timeout, a cross-process webhook completion, a bounded SIGTERM drain), but no fi
 it as a choice. Rationale not documented in the existing codebase; inferred from
 implementation.
 
+The explicit 8 KiB request-header cap is defense in depth for GHSA-8988-4f7v-96qf.
+Sentry 8 and 9 resolved `@opentelemetry/core` 1.30.1, whose W3C baggage extractor did not
+bound inbound entry count, per-entry length, or aggregate length. Sentry 10 moves the
+worker to OpenTelemetry 2, but the parser cap remains so a future tracing regression cannot
+receive an unbounded header block from this service. Node 22 otherwise defaults to a 16 KiB
+aggregate header limit, while Cloud Run documents request-size limits but no smaller
+header-byte guarantee that the worker can rely on.
+
 ## Alternatives Considered
 
 Two are recoverable from comments:
@@ -140,9 +153,20 @@ The init migration also describes the schema as one that "Ports the Firestore IF
 relational Postgres", indicating a document store preceded this stack. Beyond these,
 alternatives are not documented in the existing codebase.
 
+For the baggage limit, relying only on the OpenTelemetry patch was rejected because it
+would remove the bound again if the telemetry dependency regressed. Checking the
+`baggage` header inside the request listener was also rejected: Sentry instrumentation may
+extract propagation data before the listener runs. A Node parser limit is earlier and uses
+the runtime's existing 431 response path without custom parsing.
+
 ## Outcomes
 
-Outcomes to be documented as the project evolves.
+- **2026-08-10 (GOO-408):** The worker moved through Sentry Node 9.47.1 to 10.69.0.
+  The v8-to-v9 audit found no affected APIs in `worker/src/sentry.ts`; typecheck and the
+  worker suite passed at the intermediate version. The v10 graph resolves OpenTelemetry
+  2.9 or newer and contains no `@opentelemetry/core` below 2.8.0. The shared Node server
+  now enforces the 8 KiB parser limit, with a socket-level regression test proving normal
+  headers reach the listener while overflow receives 431 before dispatch.
 
 ## Related
 

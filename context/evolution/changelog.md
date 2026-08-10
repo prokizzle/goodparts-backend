@@ -172,6 +172,27 @@ First consumer of the vector storage decision (008), and it is caching rather th
 
 ---
 
+## 2026-08-10 — Worker telemetry dependencies and inbound headers hardened
+
+### Changed
+- Upgraded the Cloud Run worker from Sentry Node 8.55.2 through 9.47.1 to 10.69.0,
+  moving its OpenTelemetry graph from vulnerable 1.30.1 to the patched 2.x line.
+- Capped Node's complete inbound request-header block at 8 KiB, before telemetry
+  propagation extraction and route dispatch.
+- Added a migration-gated, tagged no-traffic canary mode to `worker/deploy.sh`.
+
+### Verified
+- A socket-level regression check proves ordinary headers reach the route listener and an
+  oversized `baggage` request receives 431 without dispatch.
+- Typecheck, the worker unit suite, build, dependency inventory, and canary rollout are the
+  release gates for this change.
+
+### Context updated
+- [Decision 001: Technology Stack](../decisions/001-tech-stack.md) — Sentry version,
+  request-header boundary, rationale, alternatives, and outcome.
+
+---
+
 ## 2026-08-09 — Insights gained expanded detail and explicit citations
 
 ### Changed
