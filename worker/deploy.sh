@@ -31,6 +31,7 @@
 #
 # Usage:
 #     ./worker/deploy.sh              # push migrations, verify, deploy code
+#     ./worker/deploy.sh --canary     # same gates, tagged revision with no traffic
 #     ./worker/deploy.sh --dry-run    # show what would happen, change nothing
 set -euo pipefail
 
@@ -43,7 +44,14 @@ SERVICE=goodparts-worker
 cd "$(dirname "$0")/.."
 
 DRY_RUN=false
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=true
+CANARY=false
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=true ;;
+    --canary) CANARY=true ;;
+    *) echo "Usage: $0 [--dry-run] [--canary]" >&2; exit 1 ;;
+  esac
+done
 
 for tool in gcloud supabase node; do
   command -v "$tool" >/dev/null || { echo "$tool not found" >&2; exit 1; }
@@ -78,16 +86,28 @@ echo
 echo "==> 4/4  Deploying the worker image"
 if [[ "$DRY_RUN" == true ]]; then
   echo "(--dry-run) would run:"
-  echo "  gcloud run deploy $SERVICE --source worker/ --region $REGION --project $PROJECT"
+  if [[ "$CANARY" == true ]]; then
+    echo "  gcloud run deploy $SERVICE --source worker/ --region $REGION --project $PROJECT --no-traffic --tag canary"
+  else
+    echo "  gcloud run deploy $SERVICE --source worker/ --region $REGION --project $PROJECT"
+  fi
   exit 0
 fi
 
 echo "About to deploy $SERVICE from source into $PROJECT/$REGION."
-echo "This creates a new revision. Traffic moves to it."
+if [[ "$CANARY" == true ]]; then
+  echo "This creates a tagged revision with no production traffic."
+else
+  echo "This creates a new revision. Traffic moves to it."
+fi
 read -r -p "Continue? [y/N] " reply
 [[ "$reply" == "y" || "$reply" == "Y" ]] || { echo "Aborted."; exit 1; }
 
-gcloud run deploy "$SERVICE" --source worker/ --region "$REGION" --project "$PROJECT"
+if [[ "$CANARY" == true ]]; then
+  gcloud run deploy "$SERVICE" --source worker/ --region "$REGION" --project "$PROJECT" --no-traffic --tag canary
+else
+  gcloud run deploy "$SERVICE" --source worker/ --region "$REGION" --project "$PROJECT"
+fi
 
 echo
 echo "Code deployed. Settings are a separate step and are unchanged by this:"

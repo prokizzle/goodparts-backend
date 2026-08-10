@@ -14,6 +14,10 @@ import { canCompleteTranscription, isUuid } from "./util.ts";
 initSentry();
 
 const MAX_BODY_BYTES = 1_000_000;
+// Bound the complete inbound header block to 8 KiB — intentionally stricter than
+// the W3C Baggage recommendation, which applies to `baggage` alone. Node rejects
+// overflow with 431 before Sentry propagation extraction or route dispatch.
+export const HTTP_SERVER_OPTIONS: http.ServerOptions = { maxHeaderSize: 8 * 1024 };
 
 function readBody(req: http.IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -398,7 +402,7 @@ async function handleReclassifyParts(req: http.IncomingMessage, res: http.Server
 // handlers from this module without binding a real port or kicking off the
 // live DB polling loop / process signal handlers.
 if (shouldStartServer(process.env.VITEST)) {
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(HTTP_SERVER_OPTIONS, (req, res) => {
     if (req.method === "POST" && req.url === "/webhooks/revenuecat") {
       handleRevenueCatWebhook(req, res).catch((err) => {
         console.error("revenuecat webhook: handler crashed", err);

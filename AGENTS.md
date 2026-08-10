@@ -209,6 +209,13 @@ cd worker
 npm run build
 ```
 
+Worker code deployment, from the repository root:
+
+```bash
+./worker/deploy.sh             # migrations first, then production traffic
+./worker/deploy.sh --canary    # same gates, tagged revision with no traffic
+```
+
 Docker image:
 
 ```bash

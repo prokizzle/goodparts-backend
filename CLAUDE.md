@@ -68,10 +68,16 @@ Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `u
 
 ```bash
 ./worker/deploy.sh                                 # code — migrations first, then deploy
+./worker/deploy.sh --canary                       # code — same gates, tagged/no traffic
 ./worker/deploy-config.sh                          # settings — from worker/service.yaml
 ```
 
 **Use `./worker/deploy.sh`, not a bare `gcloud run deploy`.** Migrations are applied by hand and the worker is deployed by hand, and nothing used to connect the two — so code could (and did) go live against a schema that had not been migrated yet. `deploy.sh` applies pending migrations, verifies with `scripts/check-migrations-applied.mjs` that the linked database really has every migration in the checkout, and only then deploys. A pending migration stops the deploy.
+
+For a canary, `./worker/deploy.sh --canary` preserves those gates and deploys the `canary`
+tag with no traffic. Validate its tagged URL, then promote with `gcloud run services
+update-traffic goodparts-worker --to-tags canary=100`; roll back with
+`--to-revisions PREVIOUS_REVISION=100`.
 
 That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
 

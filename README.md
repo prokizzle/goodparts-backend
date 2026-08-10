@@ -20,7 +20,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
 | LLM / embeddings | OpenRouter (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
-| Error reporting | Sentry (`@sentry/node` 8) — no-op without `SENTRY_DSN` |
+| Error reporting | Sentry (`@sentry/node` 10.69.0) — no-op without `SENTRY_DSN` |
 | Worker tests | Vitest 2 |
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |
@@ -71,6 +71,9 @@ The worker also runs an HTTP server for Cloud Run:
 | `POST /webhooks/revenuecat` | subscription status updates, shared-secret auth |
 | `POST /webhooks/transcription` | AssemblyAI completion callback, dedicated shared secret |
 | `POST /admin/backfill-part-summaries` | bounded, idempotent backfill, separate admin secret |
+
+Node caps the complete inbound request-header block at 8 KiB, so an oversized W3C
+`baggage` header is rejected with 431 before telemetry extraction or route dispatch.
 
 `public.entries` and `public.prompts` are published to Realtime so the client sees status transitions and live prompt swaps.
 
@@ -198,6 +201,19 @@ Build and ship the worker container:
 ```bash
 cd worker
 docker build -t goodparts-worker .   # entrypoint: node dist/index.js, listens on $PORT
+```
+
+Deploy code from the repository root. The canary path runs the same linked-project and
+migration gates, but creates a tagged revision with no production traffic:
+
+```bash
+./worker/deploy.sh --canary
+gcloud run services update-traffic goodparts-worker --to-tags canary=100 \
+  --region us-central1 --project goodparts-prod
+
+# Roll back by sending traffic to the previously recorded revision.
+gcloud run services update-traffic goodparts-worker --to-revisions PREVIOUS_REVISION=100 \
+  --region us-central1 --project goodparts-prod
 ```
 
 Seed BecomingOne content from Firestore (dry run by default):
