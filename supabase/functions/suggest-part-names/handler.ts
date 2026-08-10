@@ -150,7 +150,8 @@ async function callGateway(system: string, user: string): Promise<string> {
         ],
         temperature: 0.4,
         max_tokens: 500,
-        response_format: { type: 'json_object' },
+        // No response_format — AI Gateway rejects json_object for deepseek/* (GOO-420).
+        // The system prompt asks for JSON; parseSuggestions handles the body.
         reasoning: { enabled: false },
         // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
         providerOptions: { gateway: { zeroDataRetention: true } },

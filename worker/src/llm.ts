@@ -39,6 +39,13 @@ interface ChatOptions {
   user: string;
   temperature?: number;
   maxTokens?: number;
+  /**
+   * Callers that need structured output already instruct the model in the system
+   * prompt and parse with `extractJsonObject`. Do not map this to OpenAI
+   * `response_format: json_object` — Vercel AI Gateway rejects that param for
+   * the DeepSeek routes we use (GOODPARTS-SERVER-D / GOO-420). Kept as a
+   * documentation flag for stage call sites.
+   */
   json?: boolean;
   /**
    * Allow the model's chain-of-thought reasoning tokens. Default FALSE: every
@@ -101,7 +108,9 @@ export async function chat(opts: ChatOptions): Promise<string> {
         ],
         temperature: opts.temperature ?? 0.3,
         max_tokens: opts.maxTokens ?? 4096,
-        ...(opts.json ? { response_format: { type: "json_object" } } : {}),
+        // Intentionally omit response_format — Gateway returns 400
+        // invalid_request_error on that param for deepseek/* (GOO-420). Stages
+        // request JSON in the prompt and parse with extractJsonObject.
         // Disable reasoning by default so the whole token budget goes to the JSON
         // answer (see ChatOptions.reasoning). Gateway ignores this for models
         // that don't reason.

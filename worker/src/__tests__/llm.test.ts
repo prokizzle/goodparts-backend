@@ -24,6 +24,19 @@ describe("chat", () => {
     await expect(chat({ model: "m", system: "s", user: "u" })).resolves.toBe('{"ok":1}');
   });
 
+  it("does not send response_format even when json:true (Gateway rejects it for deepseek)", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await chat({ model: "m", system: "s", user: "u", json: true });
+    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<
+      string,
+      unknown
+    >;
+    expect(body).not.toHaveProperty("response_format");
+  });
+
   it("throws a clear truncation error when finish_reason is 'length'", async () => {
     vi.stubGlobal(
       "fetch",
