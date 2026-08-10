@@ -21,11 +21,12 @@ them, the patterns that tend to trigger those parts, and the areas where they se
 builds on itself — each refresh takes the current memory as its starting point rather than starting
 over — and a user has one current memory, not a history of versions.
 
-Alongside the memory, the app surfaces a small number of short **insights** for the user to read: each
-one a brief headline and one or two warm, non-clinical sentences about a pattern, a theme, a piece of
-growth, or something tender. Insights are visually distinguished by what kind they are, ordered by
-importance, and tracked as read or unread. The current set replaces the previous one when a new
-synthesis produces insights; a synthesis that produces none leaves the existing ones untouched.
+Alongside the memory, the app surfaces a small number of **insights** for the user to read: each has a
+brief headline and short card body plus an optional expanded, warm, non-clinical explanation about a
+pattern, a theme, a piece of growth, or something tender. The model cites the numbered entries and
+parts it relied on; only valid references are persisted. Insights are visually distinguished by kind,
+ordered by importance, and tracked as read or unread. The current set replaces the previous one when
+a new synthesis produces insights; a synthesis that produces none leaves the existing ones untouched.
 
 Both are explicitly reflective, not clinical. Neither diagnoses, assesses clinical risk, nor
 recommends treatment — they describe trends grounded in what the user actually wrote.
@@ -78,6 +79,8 @@ principle: a user who already had a memory should never lose it to a bad regener
 - [x] A user has exactly one current memory, refreshed in place.
 - [x] A user is shown a small number of short insights, each with a brief headline and one or two
       warm, non-clinical sentences.
+- [x] An insight can include a longer explanation and explicit links to the entries and parts used
+      to support it; invalid model references are discarded rather than stored.
 - [x] Insights are distinguished by kind, ordered by importance, and can be marked as read.
 - [x] Neither the forecast nor the memory diagnoses, assesses clinical risk, or recommends treatment.
 - [x] The user's entry analysis is complete and available before any of this longitudinal work

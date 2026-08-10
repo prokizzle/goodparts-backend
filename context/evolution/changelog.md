@@ -172,6 +172,19 @@ First consumer of the vector storage decision (008), and it is caching rather th
 
 ---
 
+## 2026-08-09 — Insights gained expanded detail and explicit citations
+
+### Changed
+- Memory synthesis now asks for a concise card body, a longer explanation, and numbered
+  references to every recent/recalled entry and current part supplied to the model.
+- References are resolved strictly against those prompt inputs before persistence.
+
+### Added
+- Nullable `insights.detail_body` for backwards-compatible expanded explanations.
+- RLS-protected `insight_parts` links alongside the existing `insight_entries` evidence.
+
+---
+
 ## 2026-07-30 — Memory synthesis retrieves by meaning, not only by recency
 
 Second consumer of decision 008, and the first that changes what a user reads.
@@ -205,4 +218,3 @@ Second consumer of decision 008, and the first that changes what a user reads.
 
 ### Context updated
 - [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
-

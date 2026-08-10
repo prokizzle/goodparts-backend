@@ -3,7 +3,9 @@ import {
   parseMemory,
   clampPriority,
   buildPrompt,
+  buildInsightSourceEntries,
   resolveSourceEntryIds,
+  resolveSourcePartIds,
 } from "../stages/synthesize-memory.ts";
 
 describe("clampPriority", () => {
@@ -30,7 +32,15 @@ describe("parseMemory", () => {
         summary: "A compassionate journey.",
         insights: [
           { type: "Pattern", title: "Work stress returns", body: "It surfaces often.", priority: 4 },
-          { type: "growth", title: "Naming needs", body: "You're getting clearer.", priority: 2 },
+          {
+            type: "growth",
+            title: "Naming needs",
+            body: "You're getting clearer.",
+            detail: "You are naming what you need more directly.\n\nThat clarity seems to create room for choice.",
+            priority: 2,
+            sourceEntries: [1],
+            sourceParts: [2],
+          },
         ],
         activeParts: ["The Manager", "The Exile"],
         recurringThemes: ["work", "family"],
@@ -44,8 +54,15 @@ describe("parseMemory", () => {
       type: "pattern", // lowercased
       title: "Work stress returns",
       body: "It surfaces often.",
+      detailBody: null,
       priority: 4,
-      sourceEntries: [], // uncited — this payload claims no evidence
+      sourceEntries: [],
+      sourceParts: [],
+    });
+    expect(r.insights[1]).toMatchObject({
+      detailBody: "You are naming what you need more directly.\n\nThat clarity seems to create room for choice.",
+      sourceEntries: [1],
+      sourceParts: [2],
     });
     expect(r.activeParts).toEqual(["The Manager", "The Exile"]);
     expect(r.recurringThemes).toEqual(["work", "family"]);
@@ -72,7 +89,15 @@ describe("parseMemory", () => {
   it("skips non-object insight items without throwing", () => {
     const r = parseMemory('{"insights":[null,"x",{"type":"theme","title":"t","body":"b"}]}');
     expect(r.insights).toEqual([
-      { type: "theme", title: "t", body: "b", priority: 3, sourceEntries: [] },
+      {
+        type: "theme",
+        title: "t",
+        body: "b",
+        detailBody: null,
+        priority: 3,
+        sourceEntries: [],
+        sourceParts: [],
+      },
     ]);
   });
 
@@ -114,12 +139,23 @@ describe("parseMemory", () => {
     const r = parseMemory('```json\n{"summary":"Fenced"}\n```');
     expect(r.summary).toBe("Fenced");
   });
+
+  it("drops a blank or non-string detail instead of duplicating the card body", () => {
+    const blank = parseMemory(
+      '{"insights":[{"type":"theme","title":"t","body":"b","detail":"   "}]}',
+    );
+    const nonString = parseMemory(
+      '{"insights":[{"type":"theme","title":"t","body":"b","detail":{"text":"x"}}]}',
+    );
+    expect(blank.insights[0].detailBody).toBeNull();
+    expect(nonString.insights[0].detailBody).toBeNull();
+  });
 });
 
 describe("buildPrompt — hybrid retrieval section", () => {
-  const parts = [{ name: "The Critic", role_category: "PROTECTOR", frequency: 4 }];
-  const recent = [{ summary: "felt tense before the review", themes: ["work"] }];
-  const latest = { summary: "same knot came back", themes: ["work"] };
+  const parts = [{ id: "p1", name: "The Critic", role_category: "PROTECTOR", frequency: 4 }];
+  const recent = [{ id: "r1", summary: "felt tense before the review", themes: ["work"], created_at: null }];
+  const latest = { id: "latest", summary: "same knot came back", themes: ["work"], created_at: null };
 
   it("omits the echo section entirely when there are no similar entries", () => {
     // Cold start, embedding failure, and a user with no history all land here, and the
@@ -171,7 +207,7 @@ describe("buildPrompt — hybrid retrieval section", () => {
 });
 
 describe("parseMemory — per-insight source attribution", () => {
-  it("parses the echo indices an insight says it drew on", () => {
+  it("parses the entry indices an insight says it drew on", () => {
     const r = parseMemory(
       JSON.stringify({
         insights: [{ type: "pattern", title: "t", body: "b", priority: 2, sourceEntries: [1, 3] }],
@@ -181,7 +217,7 @@ describe("parseMemory — per-insight source attribution", () => {
   });
 
   it("defaults to no attribution when the model omits sourceEntries", () => {
-    // The common case for a first synthesis, and for any run with no echoes. It must
+    // The common case for a first synthesis. It must
     // mean "show no evidence", never "show all of it".
     const r = parseMemory('{"insights":[{"type":"theme","title":"t","body":"b"}]}');
     expect(r.insights[0].sourceEntries).toEqual([]);
@@ -195,7 +231,7 @@ describe("parseMemory — per-insight source attribution", () => {
   });
 
   it("drops indices that are not positive integers", () => {
-    // A 1-based index is the only thing that can be resolved against the echo list;
+    // A 1-based index is the only thing that can be resolved against the source list;
     // anything else is model noise and must not become a citation.
     const r = parseMemory(
       JSON.stringify({
@@ -219,6 +255,38 @@ describe("parseMemory — per-insight source attribution", () => {
       }),
     );
     expect(r.insights[0].sourceEntries).toEqual([3, 1]);
+  });
+
+  it("validates part citations with the same strict index contract", () => {
+    const r = parseMemory(
+      JSON.stringify({
+        insights: [
+          {
+            type: "pattern",
+            title: "t",
+            body: "b",
+            sourceParts: [2, 0, 2, "1", 3.5, 1],
+          },
+        ],
+      }),
+    );
+    expect(r.insights[0].sourceParts).toEqual([2, 1]);
+  });
+});
+
+describe("buildInsightSourceEntries", () => {
+  it("uses the latest entry first, then recent entries, then semantic echoes", () => {
+    const sources = buildInsightSourceEntries(
+      { id: "latest", summary: "now", themes: ["work"], created_at: null },
+      [{ id: "recent", summary: "yesterday", themes: [], created_at: "2026-08-08" }],
+      [{ id: "echo", summary: "months ago", themes: [], created_at: "2026-03-01" }],
+    );
+    expect(sources.map((source) => source.id)).toEqual(["latest", "recent", "echo"]);
+  });
+
+  it("dedupes an entry id so the prompt cannot make repetition from one journal", () => {
+    const latest = { id: "same", summary: "now", themes: [], created_at: null };
+    expect(buildInsightSourceEntries(latest, [latest], [latest])).toEqual([latest]);
   });
 });
 
@@ -252,20 +320,42 @@ describe("resolveSourceEntryIds", () => {
   });
 });
 
-describe("buildPrompt — echo numbering", () => {
+describe("resolveSourcePartIds", () => {
+  const parts = [{ id: "p1" }, { id: "p2" }];
+
+  it("maps valid 1-based part references and drops inventions", () => {
+    expect(resolveSourcePartIds([2, 9, 1], parts)).toEqual(["p2", "p1"]);
+  });
+});
+
+describe("buildPrompt — source numbering", () => {
   it("numbers echo lines so the model can cite them by index", () => {
-    // Attribution is only possible if the prompt gives each echo a stable label.
+    // Attribution is only possible if the prompt gives each entry a stable label.
     const prompt = buildPrompt(
       null,
       [],
       [],
-      { summary: "now", themes: [] },
+      { id: "latest", summary: "now", themes: [], created_at: null },
       [
         { id: "a", summary: "first echo", themes: [], created_at: "2026-03-04T00:00:00Z" },
         { id: "b", summary: "second echo", themes: [], created_at: "2026-05-19T00:00:00Z" },
       ],
     );
-    expect(prompt).toContain("[1] (2026-03-04) first echo");
-    expect(prompt).toContain("[2] (2026-05-19) second echo");
+    expect(prompt).toContain("[entry 2] (2026-03-04) first echo");
+    expect(prompt).toContain("[entry 3] (2026-05-19) second echo");
+  });
+
+  it("numbers every entry and part the model is allowed to cite", () => {
+    const prompt = buildPrompt(
+      null,
+      [{ id: "p1", name: "The Critic", role_category: "PROTECTOR", frequency: 4 }],
+      [{ id: "r1", summary: "recent", themes: [], created_at: "2026-08-01" }],
+      { id: "latest", summary: "now", themes: [], created_at: null },
+      [{ id: "e1", summary: "echo", themes: [], created_at: "2026-03-04" }],
+    );
+    expect(prompt).toContain("[part 1] The Critic");
+    expect(prompt).toContain("[entry 1] Summary: now");
+    expect(prompt).toContain("[entry 2] recent");
+    expect(prompt).toContain("[entry 3] (2026-03-04) echo");
   });
 });

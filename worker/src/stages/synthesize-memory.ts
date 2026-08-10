@@ -13,8 +13,9 @@ Return ONLY valid JSON of this shape:
   "summary": "Compassionate narrative of their journey so far",
   "insights": [
     { "type": "pattern|theme|growth|tender", "title": "short headline, 6 words or fewer",
-      "body": "1-2 warm, non-clinical sentences", "priority": 1-5,
-      "sourceEntries": [1, 2] }
+      "body": "1-2 warm, non-clinical sentences for a card",
+      "detail": "2-4 short paragraphs, under 180 words, adding useful context without repeating body",
+      "priority": 1-5, "sourceEntries": [1, 2], "sourceParts": [1] }
   ],
   "activeParts": ["currently active part names"],
   "recurringThemes": ["theme1", ...],
@@ -22,18 +23,20 @@ Return ONLY valid JSON of this shape:
   "growthAreas": ["area1", ...]
 }
 
-"sourceEntries" cites the bracketed numbers of the EARLIER ENTRIES THAT ECHO THIS ONE that
-an insight actually drew on — they are shown to the user as the evidence for that insight,
-so cite only entries the observation genuinely rests on. Omit it, or use [], when an
-insight does not come from those earlier entries. Never cite a number that was not listed.`;
+"sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
+drew on. They are shown to the user as evidence, so cite only records the claim genuinely
+rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.`;
 
 export interface GeneratedInsight {
   type: string;
   title: string;
   body: string;
+  detailBody: string | null;
   priority: number;
-  /** 1-based indices into the echo list shown in the prompt. See parseSourceEntries. */
+  /** 1-based indices into every numbered entry shown in the prompt. */
   sourceEntries: number[];
+  /** 1-based indices into the numbered parts shown in the prompt. */
+  sourceParts: number[];
 }
 
 export interface MemorySynthesis {
@@ -68,7 +71,7 @@ export function clampPriority(value: unknown): number {
 }
 
 /**
- * The 1-based echo indices an insight claims to rest on, keeping only what can actually
+ * The 1-based source indices an insight claims to rest on, keeping only what can actually
  * be resolved: positive integers, deduped, in first-seen order.
  *
  * Strict on purpose. These become the entries shown to the user as "this is where that
@@ -87,19 +90,27 @@ export function parseSourceEntries(value: unknown): number[] {
 }
 
 /**
- * Echo indices → entry ids, dropping any index the prompt never showed.
+ * Source indices → ids, dropping any index the prompt never showed.
  *
  * The out-of-range drop is the hallucination guard: the model can only cite what
- * `buildPrompt` numbered, so an index past the end of `echoes` is invention and is
+ * `buildPrompt` numbered, so an index past the end of the source list is invention and is
  * discarded rather than clamped onto a neighbouring entry.
  */
-export function resolveSourceEntryIds(indices: number[], echoes: SimilarEntryRow[]): string[] {
+function resolveSourceIds(indices: number[], sources: { id: string }[]): string[] {
   const ids = new Set<string>();
   for (const i of indices) {
-    const echo = echoes[i - 1];
-    if (echo) ids.add(echo.id);
+    const source = sources[i - 1];
+    if (source) ids.add(source.id);
   }
   return [...ids];
+}
+
+export function resolveSourceEntryIds(indices: number[], entries: SimilarEntryRow[]): string[] {
+  return resolveSourceIds(indices, entries);
+}
+
+export function resolveSourcePartIds(indices: number[], parts: { id: string }[]): string[] {
+  return resolveSourceIds(indices, parts);
 }
 
 export function parseMemory(raw: string): MemorySynthesis {
@@ -117,12 +128,15 @@ export function parseMemory(raw: string): MemorySynthesis {
     .filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null)
     .map((i) => {
       const t = String(i.type ?? "pattern").toLowerCase();
+      const detail = typeof i.detail === "string" ? i.detail.trim() : "";
       return {
         type: KNOWN_INSIGHT_TYPES.has(t) ? t : "pattern",
         title: String(i.title ?? "").trim(),
         body: String(i.body ?? "").trim(),
+        detailBody: detail || null,
         priority: clampPriority(i.priority),
         sourceEntries: parseSourceEntries(i.sourceEntries),
+        sourceParts: parseSourceEntries(i.sourceParts),
       };
     })
     .filter((i) => i.title.length > 0 && i.body.length > 0);
@@ -136,14 +150,11 @@ export function parseMemory(raw: string): MemorySynthesis {
   };
 }
 
-interface RecentEntryRow {
-  summary: string | null;
-  themes: string[];
-}
-
-/** Recent rows also carry `id`, so similarity retrieval can exclude what we already have. */
-interface RecentEntryIdRow extends RecentEntryRow {
+export interface InsightSourceEntry extends SimilarEntryRow {
   id: string;
+  summary: string | null;
+  themes: string[] | null;
+  created_at: Date | string | null;
 }
 
 // Small on purpose: these are added to an LLM prompt that already carries 10 recent
@@ -152,9 +163,23 @@ interface RecentEntryIdRow extends RecentEntryRow {
 const SIMILAR_LIMIT = 5;
 
 interface PartRow {
+  id: string;
   name: string;
   role_category: string;
   frequency: number;
+}
+
+export function buildInsightSourceEntries(
+  latest: InsightSourceEntry,
+  recent: InsightSourceEntry[],
+  echoes: SimilarEntryRow[],
+): InsightSourceEntry[] {
+  const seen = new Set<string>();
+  return [latest, ...recent, ...echoes].filter((entry): entry is InsightSourceEntry => {
+    if (!entry.id || seen.has(entry.id)) return false;
+    seen.add(entry.id);
+    return true;
+  });
 }
 
 interface MemoryRow {
@@ -167,8 +192,8 @@ interface MemoryRow {
 export function buildPrompt(
   current: MemoryRow | null,
   parts: PartRow[],
-  recent: RecentEntryRow[],
-  latest: { summary: string | null; themes: string[] },
+  recent: InsightSourceEntry[],
+  latest: InsightSourceEntry,
   echoes: SimilarEntryRow[] = [],
 ): string {
   const currentMemory = current
@@ -182,30 +207,31 @@ export function buildPrompt(
 
   const partsList =
     parts.length > 0
-      ? parts.map((p) => `- ${p.name} (${p.role_category}, seen ${p.frequency}x)`).join("\n")
+      ? parts.map((p, index) => `[part ${index + 1}] ${p.name} (${p.role_category}, seen ${p.frequency}x)`).join("\n")
       : "none yet";
+
+  const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
+  const sourceNumber = new Map(sourceEntries.map((entry, index) => [entry.id, index + 1]));
 
   const recentSummaries =
     recent.length > 0
       ? recent
           .map((e) => {
-            const themes = e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
-            return `- ${e.summary ?? "(no summary)"}${themes}`;
+            const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
+            return `[entry ${sourceNumber.get(e.id)}] ${e.summary ?? "(no summary)"}${themes}`;
           })
           .join("\n")
       : "none yet";
 
-  const latestThemes = latest.themes.length > 0 ? latest.themes.join(", ") : "none";
+  const latestThemes = latest.themes && latest.themes.length > 0 ? latest.themes.join(", ") : "none";
 
   // Dated, and labelled as OLDER and non-consecutive, because the model must not read
   // them as the continuation of RECENT ENTRIES. They are deliberately out of sequence --
   // that is the entire signal ("this rhymes with something from months ago") and it would
   // become noise if presented as though it were part of the recent run.
-  // Numbered so an insight can cite which of these it rests on (see parseSourceEntries).
-  // The number is the contract between this prompt and resolveSourceEntryIds: [n] is
-  // echoes[n-1], and nothing else in the prompt is numbered this way.
+  // Numbered in the shared entry list so an insight can cite any supplied entry.
   const echoLines = echoes
-    .map((e, idx) => {
+    .map((e) => {
       const date =
         e.created_at instanceof Date
           ? e.created_at.toISOString().slice(0, 10)
@@ -213,7 +239,7 @@ export function buildPrompt(
             ? e.created_at.slice(0, 10)
             : "unknown date";
       const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
-      return `[${idx + 1}] (${date}) ${e.summary ?? "(no summary)"}${themes}`;
+      return `[entry ${sourceNumber.get(e.id)}] (${date}) ${e.summary ?? "(no summary)"}${themes}`;
     })
     .join("\n");
 
@@ -232,7 +258,7 @@ RECENT ENTRIES:
 ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
-- Summary: ${latest.summary ?? "(no summary)"}
+- [entry ${sourceNumber.get(latest.id)}] Summary: ${latest.summary ?? "(no summary)"}
 - Themes: ${latestThemes}
 
 Update the reflection memory.`;
@@ -248,17 +274,17 @@ export const synthesizeMemoryStage: Stage = {
     const current = currentRows[0] ?? null;
 
     const parts = await sql<PartRow[]>`
-      select name, role_category, frequency
+      select id, name, role_category, frequency
       from public.parts
       where user_id = ${ctx.userId}
       order by frequency desc, last_seen desc nulls last
       limit 50
     `;
 
-    const recent = await sql<RecentEntryIdRow[]>`
-      select id, summary, themes
+    const recent = await sql<InsightSourceEntry[]>`
+      select id, summary, themes, created_at
       from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched'
+      where user_id = ${ctx.userId} and status = 'enriched' and id <> ${ctx.entryId}
       order by created_at desc
       limit 10
     `;
@@ -279,16 +305,19 @@ export const synthesizeMemoryStage: Stage = {
       : [];
 
     const latest = {
+      id: ctx.entryId,
       summary: ctx.analysis?.summary ?? null,
       themes: ctx.analysis?.themes ?? [],
+      created_at: null,
     };
+    const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
 
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
       user: buildPrompt(current, parts, recent, latest, echoes),
       temperature: 0.3,
-      maxTokens: 1024,
+      maxTokens: 2500,
       json: true,
     });
 
@@ -330,30 +359,31 @@ export const synthesizeMemoryStage: Stage = {
           const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
           const [inserted] = await tx<{ id: string }[]>`
             insert into public.insights
-              (user_id, type, title, body, icon, accent_color, priority, is_read)
+              (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
             values (
-              ${ctx.userId}, ${ins.type}, ${ins.title}, ${ins.body},
+              ${ctx.userId}, ${ins.type}, ${ins.title}, ${ins.body}, ${ins.detailBody},
               ${style.icon}, ${style.accent}, ${ins.priority}, false
             )
             returning id
           `;
 
-          // Record which of the numbered echoes this insight said it rested on, so the
-          // app can show the user where the claim came from. Written here rather than
-          // via a second retrieval because `echoes` is already in hand — the ids were
-          // previously discarded after their summaries went into the prompt.
-          //
-          // Only cited-and-resolvable echoes are stored: an insight the model did not
-          // attribute gets no evidence and renders exactly as it does today. Linking
-          // every echo to every insight was considered and rejected — an entry shown
-          // under a claim it did not inform is a false receipt, which is worse than
-          // showing none.
-          const evidenceIds = resolveSourceEntryIds(ins.sourceEntries, echoes);
+          // Store only cited, resolvable records. An invented number degrades to no
+          // evidence rather than a false receipt for a claim it did not support.
+          const evidenceIds = resolveSourceEntryIds(ins.sourceEntries, sourceEntries);
           if (inserted && evidenceIds.length > 0) {
             await tx`
               insert into public.insight_entries (insight_id, entry_id, user_id)
               select ${inserted.id}::uuid, e, ${ctx.userId}::uuid
                 from unnest(${evidenceIds}::uuid[]) as e
+            `;
+          }
+
+          const partIds = resolveSourcePartIds(ins.sourceParts, parts);
+          if (inserted && partIds.length > 0) {
+            await tx`
+              insert into public.insight_parts (insight_id, part_id)
+              select ${inserted.id}::uuid, p
+                from unnest(${partIds}::uuid[]) as p
             `;
           }
         }
