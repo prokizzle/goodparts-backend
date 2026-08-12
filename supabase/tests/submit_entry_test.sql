@@ -1,6 +1,9 @@
--- submit_entry RPC: gate + atomic create + enqueue + idempotent replay (pgTAP).
+-- submit_entry RPC: gate + atomic create + enqueue + idempotent replay (pgTAP), plus the
+-- fresh-vs-re-admit rejection codes added in
+-- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Gina and Hank, at the
+-- bottom).
 begin;
-select plan(26);
+select plan(42);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -231,6 +234,194 @@ select is(
      where entry_id = current_setting('test.text_failed_id')::uuid),
   'pending',
   'the retry resets the pipeline job to pending'
+);
+
+-- ---------------------------------------------------------------------------
+-- Fresh admit and re-admit tell themselves apart (GOO-429)
+-- ---------------------------------------------------------------------------
+-- The client deletes a just-uploaded audio object only when the admit's rejection PROVES
+-- no entry row references it (goodparts src/services/audioCleanupPolicy.ts).
+-- assert_subject_owned runs before the insert but AFTER the idempotent-replay lookup, so
+-- "pre-insert" and "no row exists" are NOT the same property: on a prior FAILED entry the
+-- lookup sets v_re_admit and falls through to the assert, and a raise there rolls back
+-- THIS transaction while a row committed by an earlier one still points at the object.
+-- The `_no_entry` suffix is the only thing separating the two cases, and it sits on the
+-- SAFE branch so that an unrecognized message fails closed (keeps the audio).
+--
+-- Dedicated users, for the reason the Erin comment gives in submit_audio_entry_test.sql:
+-- the assertions above use bare scalar subqueries that assume one entries row per user.
+set local role postgres;
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+values ('99999999-9999-9999-9999-999999999999', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'nina@test.dev', now(), now()),
+       ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'gina@test.dev', now(), now()),
+       ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'hank@test.dev', now(), now());
+
+-- Nina's part is the subject no one else may name. Hank owns two, so an accepted re-admit
+-- can be seen REPLACING a subject rather than merely surviving one.
+insert into public.parts (id, user_id, name, canonical_name, role_category)
+values ('aa000000-0000-0000-0000-0000000000aa', '99999999-9999-9999-9999-999999999999',
+        'The Critic', 'the critic', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000bb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+        'The Planner', 'the planner', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000cc', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+        'The Striver', 'the striver', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000cd', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+        'The Watcher', 'the watcher', 'MANAGER');
+
+-- FRESH (Gina): no row exists yet, so every subject rejection carries `_no_entry` — the
+-- client's proof that discarding what it just uploaded strands nothing.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
+
+select throws_ok(
+  $$ select public.submit_entry('gina names a part that is not hers', 9, null, 'g-not-owned',
+                                'part', 'aa000000-0000-0000-0000-0000000000aa') $$,
+  '42501', 'subject_not_owned_no_entry',
+  'a fresh admit naming another user''s part is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_entry('gina sends a kind with no id', 9, null, 'g-half-kind',
+                                'part', null) $$,
+  '22023', 'subject_incomplete_no_entry',
+  'a fresh admit with a kind but no id is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_entry('gina sends an id with no kind', 9, null, 'g-half-id',
+                                null, 'aa000000-0000-0000-0000-0000000000bb') $$,
+  '22023', 'subject_incomplete_no_entry',
+  'a fresh admit with an id but no kind is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_entry('gina invents a subject kind', 9, null, 'g-bad-kind',
+                                'sandwich', 'aa000000-0000-0000-0000-0000000000bb') $$,
+  '22023', 'subject_kind_unknown_no_entry',
+  'a fresh admit with an unknown subject kind is refused as _no_entry'
+);
+
+-- Nothing was tightened: a subject the caller does own still admits on the fresh path.
+--
+-- This accepted submit doubles as the probe for the client-key advisory lock (GOO-429
+-- review). Measured around a call the suite already makes rather than a bespoke one: a
+-- dedicated probe would need its own seeded user and would add an entry row to whichever
+-- user it borrowed, which the counts below read.
+select set_config(
+  'test.goo429_locks_before',
+  (select count(*)::text from pg_locks
+     where locktype = 'advisory' and pid = pg_backend_pid() and granted),
+  true
+);
+select lives_ok(
+  $$ select public.submit_entry('gina reflects on her own part', 9, null, 'g-owned',
+                                'part', 'aa000000-0000-0000-0000-0000000000bb') $$,
+  'a fresh admit naming a subject the caller owns is still accepted'
+);
+
+-- What `_no_entry` actually claims, checked against the table rather than the message.
+set local role postgres;
+select is(
+  (select count(*)::int from pg_locks
+     where locktype = 'advisory' and pid = pg_backend_pid() and granted)
+    - current_setting('test.goo429_locks_before')::int,
+  1,
+  'a client-keyed submit took exactly one advisory lock, so its replay lookup cannot be overtaken'
+);
+
+select is(
+  (select count(*)::int from public.entries
+     where user_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+  1, 'the four _no_entry rejections left no entries row behind — the suffix told the truth'
+);
+select is(
+  (select count::int from public.rate_limits
+     where user_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' and bucket = 'entries'),
+  1, 'and consumed no quota — a subject rejection precedes every side effect'
+);
+
+-- RE-ADMIT (Hank): a FAILED row committed by an earlier transaction already carries this
+-- client key. The same rejection must now arrive UN-suffixed, because deleting the audio
+-- on the strength of it would strand a live entry. This is the assertion that fails if
+-- someone "simplifies" the v_re_admit flag away and reintroduces the data-loss bug.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","role":"authenticated"}';
+
+select set_config('test.goo429_readmit_id',
+  public.submit_entry('hank first take', 9, null, 'h-readmit',
+                      'part', 'aa000000-0000-0000-0000-0000000000cc')::text, true);
+
+set local role postgres;
+update public.entries
+  set status = 'failed', analysis_error = 'analyze blew up'
+  where id = current_setting('test.goo429_readmit_id')::uuid;
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","role":"authenticated"}';
+select throws_ok(
+  $$ select public.submit_entry('hank retries onto a part that is not his', 9, null,
+                                'h-readmit', 'part',
+                                'aa000000-0000-0000-0000-0000000000aa') $$,
+  '42501', 'subject_not_owned',
+  'the same refusal on a re-admit is UN-suffixed — a committed row already references this key'
+);
+
+-- The other two codes are pinned on the re-admit path as well, not just on the fresh one.
+-- Without these, hardcoding `_no_entry` onto subject_incomplete and subject_kind_unknown
+-- while leaving only subject_not_owned honouring the flag passes every other assertion in
+-- this file — and reintroduces the data-loss bug for two of the three whitelisted codes.
+select throws_ok(
+  $$ select public.submit_entry('hank retries with half a subject', 9, null,
+                                'h-readmit', 'part', null) $$,
+  '22023', 'subject_incomplete',
+  'an incomplete subject on a re-admit is UN-suffixed too'
+);
+
+select throws_ok(
+  $$ select public.submit_entry('hank retries with a nonsense kind', 9, null,
+                                'h-readmit', 'sasquatch',
+                                'aa000000-0000-0000-0000-0000000000cc') $$,
+  '22023', 'subject_kind_unknown',
+  'an unknown subject kind on a re-admit is UN-suffixed too'
+);
+
+-- Refused means refused. The re-admit branch UPDATEs caller-supplied subject columns, so
+-- this is the IDOR property the chosen design preserves: the check could not simply be
+-- skipped when v_re_admit is true.
+set local role postgres;
+select is(
+  (select subject_id from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'aa000000-0000-0000-0000-0000000000cc'::uuid,
+  'the refused re-admit did not store the unowned subject — the IDOR surface stays closed'
+);
+select is(
+  (select status::text from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'failed',
+  'and the entry is otherwise untouched — the raise rolled the whole re-admit back'
+);
+
+-- ...while an owned subject still re-admits, and really is written.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","role":"authenticated"}';
+select lives_ok(
+  $$ select public.submit_entry('hank retries onto his other part', 9, null, 'h-readmit',
+                                'part', 'aa000000-0000-0000-0000-0000000000cd') $$,
+  'a re-admit naming a subject the caller owns is still accepted'
+);
+
+set local role postgres;
+select is(
+  (select status::text from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'received', 'the accepted re-admit reset the failed entry back to received'
+);
+select is(
+  (select subject_id from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'aa000000-0000-0000-0000-0000000000cd'::uuid,
+  'and it REPLACED the stored subject — proof the re-admit UPDATE is a live write path'
 );
 
 select * from finish();

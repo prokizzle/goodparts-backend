@@ -235,7 +235,10 @@ select results_eq(
 -- The helper is not reachable from a client
 -- ---------------------------------------------------------------------------
 select ok(
-  not has_function_privilege('authenticated', 'public.assert_subject_owned(text, uuid, uuid)', 'execute'),
+  -- Signature gained a fourth argument in 20260812000003; the 3-arg form is dropped, and
+  -- has_function_privilege RAISES 42883 rather than returning false for a function that
+  -- does not exist, so a stale signature here aborts the whole transaction.
+  not has_function_privilege('authenticated', 'public.assert_subject_owned(text, uuid, uuid, boolean)', 'execute'),
   'assert_subject_owned is not executable by clients — it reads four tables as definer');
 
 select * from finish();

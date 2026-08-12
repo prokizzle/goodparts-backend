@@ -6,9 +6,12 @@
 -- (revoke update on table public.entries from authenticated), the path-ownership
 -- IDOR guard added in 20260724000006_submit_audio_entry_path_ownership.sql, and the
 -- idempotent-retry guard added in
--- 20260724000008_submit_audio_entry_idempotent_retry.sql (Erin, at the bottom).
+-- 20260724000008_submit_audio_entry_idempotent_retry.sql (Erin), and finally the
+-- fresh-vs-re-admit subject rejection codes added in
+-- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Grace and Ivan, at the
+-- bottom).
 begin;
-select plan(50);
+select plan(67);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -492,6 +495,225 @@ select is(
      where entry_id = current_setting('test.frank_failed_id')::uuid),
   'pending',
   'the retry resets the pipeline job to pending'
+);
+
+-- ---------------------------------------------------------------------------
+-- Fresh admit and re-admit tell themselves apart (GOO-429)
+-- ---------------------------------------------------------------------------
+-- This is the RPC the distinction was written for. The client uploads the WAV first and
+-- then admits it, so a rejection leaves an object sitting in a private bucket that has no
+-- sweeper; it deletes that object only when the rejection PROVES no entry row references
+-- it (goodparts src/services/audioCleanupPolicy.ts).
+--
+-- assert_subject_owned runs before the insert but AFTER the replay lookup, so "pre-insert"
+-- and "no row exists" are NOT the same property: on a prior FAILED entry the lookup sets
+-- v_re_admit and falls through to the assert, and a raise there rolls back THIS
+-- transaction while a row committed by an earlier one still points at that exact object.
+-- Deleting on the strength of such a rejection strands a live entry on missing audio.
+-- The `_no_entry` suffix is the only separator, and it sits on the SAFE branch so an
+-- unrecognized message fails closed (keeps the audio).
+--
+-- Dedicated users, for the reason the Erin comment above gives: the assertions before this
+-- point use bare scalar subqueries that assume one entries row per user.
+set local role postgres;
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+values ('99999999-9999-9999-9999-999999999999', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'nina@test.dev', now(), now()),
+       ('77777777-7777-7777-7777-777777777777', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'grace@test.dev', now(), now()),
+       ('88888888-8888-8888-8888-888888888888', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'ivan@test.dev', now(), now());
+
+-- Nina's part is the subject no one else may name. Ivan owns two, so an accepted re-admit
+-- can be seen REPLACING a subject rather than merely surviving one.
+insert into public.parts (id, user_id, name, canonical_name, role_category)
+values ('aa000000-0000-0000-0000-0000000000aa', '99999999-9999-9999-9999-999999999999',
+        'The Critic', 'the critic', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000bb', '77777777-7777-7777-7777-777777777777',
+        'The Planner', 'the planner', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000cc', '88888888-8888-8888-8888-888888888888',
+        'The Striver', 'the striver', 'MANAGER'),
+       ('aa000000-0000-0000-0000-0000000000cd', '88888888-8888-8888-8888-888888888888',
+        'The Watcher', 'the watcher', 'MANAGER');
+
+-- FRESH (Grace): no row references the object yet, so every subject rejection carries
+-- `_no_entry` — the client's proof that deleting what it just uploaded strands nothing.
+-- Each probe uses its own object key so no rejection can be mistaken for a replay.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"77777777-7777-7777-7777-777777777777","role":"authenticated"}';
+
+select throws_ok(
+  $$ select public.submit_audio_entry('77777777-7777-7777-7777-777777777777/g1.wav', 60,
+                                      null, 'part',
+                                      'aa000000-0000-0000-0000-0000000000aa') $$,
+  '42501', 'subject_not_owned_no_entry',
+  'a fresh admit naming another user''s part is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_audio_entry('77777777-7777-7777-7777-777777777777/g2.wav', 60,
+                                      null, 'part', null) $$,
+  '22023', 'subject_incomplete_no_entry',
+  'a fresh admit with a kind but no id is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_audio_entry('77777777-7777-7777-7777-777777777777/g3.wav', 60,
+                                      null, null,
+                                      'aa000000-0000-0000-0000-0000000000bb') $$,
+  '22023', 'subject_incomplete_no_entry',
+  'a fresh admit with an id but no kind is refused as _no_entry'
+);
+select throws_ok(
+  $$ select public.submit_audio_entry('77777777-7777-7777-7777-777777777777/g4.wav', 60,
+                                      null, 'sandwich',
+                                      'aa000000-0000-0000-0000-0000000000bb') $$,
+  '22023', 'subject_kind_unknown_no_entry',
+  'a fresh admit with an unknown subject kind is refused as _no_entry'
+);
+
+-- Nothing was tightened: a subject the caller does own still admits on the fresh path.
+select lives_ok(
+  $$ select public.submit_audio_entry('77777777-7777-7777-7777-777777777777/g5.wav', 60,
+                                      null, 'part',
+                                      'aa000000-0000-0000-0000-0000000000bb') $$,
+  'a fresh admit naming a subject the caller owns is still accepted'
+);
+
+-- What `_no_entry` actually claims, checked against the table rather than the message: no
+-- row references g1..g4, so those four objects really are the client's to discard.
+set local role postgres;
+select is(
+  (select count(*)::int from public.entries
+     where user_id = '77777777-7777-7777-7777-777777777777'),
+  1, 'the four _no_entry rejections left no entries row behind — the suffix told the truth'
+);
+select is(
+  (select count from public.rate_limits
+     where user_id = '77777777-7777-7777-7777-777777777777' and bucket = 'entries'),
+  1, 'and consumed no quota — a subject rejection precedes every side effect'
+);
+
+-- RE-ADMIT (Ivan): a FAILED row committed by an earlier transaction already points at this
+-- storage path. The same rejection must now arrive UN-suffixed, or the client deletes an
+-- object a live entry still needs. This is the assertion that fails if someone
+-- "simplifies" the v_re_admit flag away and reintroduces the data-loss bug.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"88888888-8888-8888-8888-888888888888","role":"authenticated"}';
+
+select set_config('test.goo429_readmit_id',
+  public.submit_audio_entry('88888888-8888-8888-8888-888888888888/i1.wav', 120, null,
+                            'part', 'aa000000-0000-0000-0000-0000000000cc')::text, true);
+
+-- Staged exactly as the worker leaves a dead transcription (see Frank's block): audio_path
+-- cleared, audio_object_key — the immutable admission key the replay lookup reads — kept.
+set local role postgres;
+update public.entries
+  set status = 'failed', analysis_error = 'Transcription failed. Please try again.',
+      audio_path = null, transcript_provider_id = 'aai-dead'
+  where id = current_setting('test.goo429_readmit_id')::uuid;
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"88888888-8888-8888-8888-888888888888","role":"authenticated"}';
+select throws_ok(
+  $$ select public.submit_audio_entry('88888888-8888-8888-8888-888888888888/i1.wav', 120,
+                                      null, 'part',
+                                      'aa000000-0000-0000-0000-0000000000aa') $$,
+  '42501', 'subject_not_owned',
+  'the same refusal on a re-admit is UN-suffixed — a committed row already points at this object'
+);
+
+-- The other two codes are pinned on the re-admit path as well, not just on the fresh one.
+-- Without these, hardcoding `_no_entry` onto subject_incomplete and subject_kind_unknown
+-- while leaving only subject_not_owned honouring the flag passes every other assertion in
+-- this file — and this is the RPC where that mistake costs the recording, because it is the
+-- one whose rejection the client uses to decide whether to delete the uploaded object.
+select throws_ok(
+  $$ select public.submit_audio_entry('88888888-8888-8888-8888-888888888888/i1.wav', 120,
+                                      null, 'part', null) $$,
+  '22023', 'subject_incomplete',
+  'an incomplete subject on a re-admit is UN-suffixed too'
+);
+
+select throws_ok(
+  $$ select public.submit_audio_entry('88888888-8888-8888-8888-888888888888/i1.wav', 120,
+                                      null, 'sasquatch',
+                                      'aa000000-0000-0000-0000-0000000000cc') $$,
+  '22023', 'subject_kind_unknown',
+  'an unknown subject kind on a re-admit is UN-suffixed too'
+);
+
+-- Refused means refused. The re-admit branch UPDATEs caller-supplied subject columns, so
+-- this is the IDOR property the chosen design preserves: the check could not simply be
+-- skipped when v_re_admit is true.
+set local role postgres;
+select is(
+  (select subject_id from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'aa000000-0000-0000-0000-0000000000cc'::uuid,
+  'the refused re-admit did not store the unowned subject — the IDOR surface stays closed'
+);
+select is(
+  (select status::text from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'failed',
+  'and the entry is otherwise untouched — the raise rolled the whole re-admit back'
+);
+
+-- ...while an owned subject still re-admits, and really is written.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"88888888-8888-8888-8888-888888888888","role":"authenticated"}';
+select lives_ok(
+  $$ select public.submit_audio_entry('88888888-8888-8888-8888-888888888888/i1.wav', 120,
+                                      null, 'part',
+                                      'aa000000-0000-0000-0000-0000000000cd') $$,
+  'a re-admit naming a subject the caller owns is still accepted'
+);
+
+set local role postgres;
+select is(
+  (select status::text from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'transcribing', 'the accepted re-admit reset the failed entry back to transcribing'
+);
+select is(
+  (select subject_id from public.entries
+     where id = current_setting('test.goo429_readmit_id')::uuid),
+  'aa000000-0000-0000-0000-0000000000cd'::uuid,
+  'and it REPLACED the stored subject — proof the re-admit UPDATE is a live write path'
+);
+
+-- GOO-429 review: the `_no_entry` codes are a PROOF the client deletes audio on, and that
+-- proof is only as strong as the replay lookup being un-overtakeable. submit_audio_entry
+-- takes a transaction-scoped advisory lock on (uid, storage path) before the lookup, so a
+-- concurrent admit for the same object cannot commit a referencing row while this caller
+-- is being told none exists.
+--
+-- Asserting the lock is HELD, not that a comment describes one. Measured as a DELTA around
+-- one fresh admit rather than an absolute count: every earlier admit in this transaction
+-- took its own lock on its own key and still holds it, so an absolute count would be
+-- whatever this file happens to have admitted so far.
+set local role postgres;
+select set_config(
+  'test.goo429_locks_before',
+  (select count(*)::text from pg_locks
+     where locktype = 'advisory' and pid = pg_backend_pid() and granted),
+  true
+);
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"88888888-8888-8888-8888-888888888888","role":"authenticated"}';
+select lives_ok(
+  $$ select public.submit_audio_entry('88888888-8888-8888-8888-888888888888/lock1.wav', 60,
+                                      null, null, null) $$,
+  'an admit used to observe the advisory lock succeeds'
+);
+
+set local role postgres;
+select is(
+  (select count(*)::int from pg_locks
+     where locktype = 'advisory' and pid = pg_backend_pid() and granted)
+    - current_setting('test.goo429_locks_before')::int,
+  1,
+  'the admit took exactly one transaction-scoped advisory lock, so its replay lookup cannot be overtaken'
 );
 
 select * from finish();
