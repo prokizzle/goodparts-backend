@@ -46,7 +46,10 @@ jobs:
   integration:
     name: SQL integration
     runs-on: self-hosted
-    timeout-minutes: 20
+    # Raised from 20 for GOO-383: a failing `supabase db start` burned 13-19 minutes on its
+    # own, so the second attempt could not have finished inside the old budget — the job would
+    # have been killed mid-retry and reported as a timeout rather than as whatever it is.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -111,9 +114,72 @@ jobs:
 
       # Applies every migration, so the fixture is the real schema rather than a hand-written
       # approximation of it.
+      #
+      # `--debug` and the diagnostics below exist because of GOO-383. On 2026-08-12 this step
+      # began failing on every PR — two unrelated branches, three attempts each — with only
+      # `container is not ready: unhealthy` to go on. The CLI is pinned, the workflow was
+      # unchanged, and the logs showed the stack dying after the base image's own internal
+      # migrations and BEFORE any migration in this repository, so nothing in the diff was
+      # implicated. There was no way to tell an out-of-memory dind from a re-pushed
+      # supabase/postgres image, because the CLI tears the containers down on failure and
+      # takes their logs with them.
+      #
+      # So: capture the container's health record and logs before anything is torn down, and
+      # report the resources the pod actually has. The retry is secondary — one attempt after
+      # a prune distinguishes "wedged/full pod" from "this build cannot start here" — and it
+      # emits a warning when it rescues the run, so a passing-on-retry step never reads as a
+      # clean pass.
+      - name: Report runner resources
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          echo "--- memory ---"
+          free -m 2>/dev/null || head -3 /proc/meminfo 2>/dev/null || true
+          echo "--- disk ---"
+          df -h / /var/lib/docker 2>/dev/null || df -h || true
+          echo "--- docker ---"
+          docker info --format 'server={{.ServerVersion}} mem={{.MemTotal}} driver={{.Driver}}' || true
+          supabase --version || true
+
       - name: Start local Postgres (applies migrations)
         if: steps.changes.outputs.relevant == 'yes'
-        run: supabase db start
+        run: |
+          # -e as well as -uo: every command here that is allowed to fail is already guarded
+          # by `|| true` or sits in an `if` condition (which -e exempts), so -e costs nothing
+          # today and catches a future unguarded edit that would otherwise fail silently and
+          # make these diagnostics lie. Matches the detect step above.
+          set -euo pipefail
+
+          diagnose() {
+            echo "--- containers ---"
+            docker ps -a || true
+            for c in $(docker ps -aq --filter 'name=supabase_db' 2>/dev/null); do
+              echo "--- health: $c ---"
+              docker inspect --format '{{json .State.Health}}' "$c" || true
+              echo "--- last 200 log lines: $c ---"
+              docker logs --tail 200 "$c" 2>&1 || true
+            done
+            echo "--- disk after failure ---"
+            df -h || true
+          }
+
+          if supabase db start --debug; then
+            exit 0
+          fi
+
+          echo "::warning title=supabase db start failed::First attempt failed; see diagnostics, retrying once after a prune (GOO-383)"
+          diagnose
+
+          supabase stop --no-backup || true
+          docker system prune -f || true
+
+          if supabase db start --debug; then
+            echo "::warning title=supabase db start needed a retry::The stack started only on the second attempt — treat this run as a flake signal, not a clean pass (GOO-383)"
+            exit 0
+          fi
+
+          echo "::error title=supabase db start failed twice::The stack did not start on either attempt; diagnostics above"
+          diagnose
+          exit 1
 
       # INTEGRATION_REQUIRE_DB turns the harness's "no database, skip" into a hard failure.
       # Without it, a stack that failed to start would skip every test and report green —
