@@ -29,7 +29,7 @@ const ids = { near: randomUUID(), mid: randomUUID(), far: randomUUID() };
 async function seedEntry(id: string, userId: string, embedding: number[], summary: string): Promise<void> {
   await sql`
     insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
-    values (${id}, ${userId}, 'enriched', 'transcript', ${summary}, ${sql.array<string>([])},
+    values (${id}, ${userId}, 'enriched', 'transcript', ${summary}, ${sql.array<string[]>([])},
             ${toVectorLiteral(embedding)}::extensions.halfvec(1536), now(), now())
   `;
 }
@@ -104,7 +104,7 @@ describeDb("retrieveSimilarEntries (real database)", () => {
     const pending = randomUUID();
     await sql`
       insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
-      values (${pending}, ${fx.userId}, 'received', 'transcript', 'pending', ${sql.array<string>([])},
+      values (${pending}, ${fx.userId}, 'received', 'transcript', 'pending', ${sql.array<string[]>([])},
               ${toVectorLiteral(axisVector(AXIS.near))}::extensions.halfvec(1536), now(), now())
     `;
     try {

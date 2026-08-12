@@ -8,6 +8,39 @@ const okResponse = (body: unknown) => ({
   text: async () => "",
 });
 
+/**
+ * The parsed JSON body, and the URL, of the i-th recorded fetch call.
+ *
+ * Read through `unknown` rather than vitest's Mock generics on purpose: `vi.fn(async () =>
+ * …)` declares no parameters, so its `mock.calls` is typed as an array of EMPTY tuples and
+ * `calls[0][1]` is a type error (TS2493) — the assertion cannot be written at all. Nobody
+ * noticed because worker/tsconfig.json excluded every test file from typechecking. Fixing
+ * it here rather than annotating each stub keeps the workaround in one place, with the
+ * reason attached.
+ */
+type RecordedCalls = { mock: { calls: unknown[][] } };
+
+/**
+ * Throws rather than defaulting when the call is absent. An earlier version fell back to
+ * parsing "{}", which let `expect(body).not.toHaveProperty("response_format")` pass on a
+ * run where chat() never called fetch at all — the assertion would have been reporting on
+ * an empty object rather than on a request. The direct `calls[0][1]` access this replaced
+ * threw in that case, and losing that was a regression in what the test proves.
+ */
+function recordedCall(m: RecordedCalls, i: number): { url: unknown; init: { body?: string } } {
+  const call = m.mock.calls[i];
+  if (!call) throw new Error(`no fetch call recorded at index ${i}`);
+  return { url: call[0], init: (call[1] ?? {}) as { body?: string } };
+}
+const requestBody = (m: RecordedCalls, i = 0): Record<string, unknown> => {
+  const { init } = recordedCall(m, i);
+  if (typeof init.body !== "string") {
+    throw new Error(`fetch call ${i} carried no string body`);
+  }
+  return JSON.parse(init.body) as Record<string, unknown>;
+};
+const requestUrl = (m: RecordedCalls, i = 0): string => String(recordedCall(m, i).url);
+
 describe("chat", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -30,10 +63,7 @@ describe("chat", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await chat({ model: "m", system: "s", user: "u", json: true });
-    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<
-      string,
-      unknown
-    >;
+    const body = requestBody(fetchMock) as Record<string, unknown>;
     expect(body).not.toHaveProperty("response_format");
   });
 
@@ -46,7 +76,7 @@ describe("chat", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await chat({ model: "m", system: "s", user: "u" });
-    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as {
+    const body = requestBody(fetchMock) as {
       reasoning?: { effort?: string; enabled?: boolean };
     };
     expect(body.reasoning).toEqual({ effort: "none" });
@@ -58,10 +88,7 @@ describe("chat", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await chat({ model: "m", system: "s", user: "u", reasoning: true });
-    const body = JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<
-      string,
-      unknown
-    >;
+    const body = requestBody(fetchMock) as Record<string, unknown>;
     expect(body).not.toHaveProperty("reasoning");
   });
 
@@ -179,7 +206,7 @@ describe("zero data retention guarantee", () => {
     await chat({ model: "m", system: "s", user: "u" });
     const body = bodyOf(fetchMock);
     expect(body.providerOptions).toEqual(zdr.providerOptions);
-    expect(String(fetchMock.mock.calls[0][0])).toMatch(/ai-gateway\.vercel\.sh/);
+    expect(requestUrl(fetchMock)).toMatch(/ai-gateway\.vercel\.sh/);
   });
 
   it("embed() requests them too, and it carries the entire transcript", async () => {

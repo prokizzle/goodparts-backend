@@ -51,7 +51,7 @@ async function seedEntry(opts: SeedOpts = {}): Promise<string> {
   await sql`
     insert into public.entries (id, user_id, status, transcript, transcript_provider_id, analysis_error, analysis_error_code, themes, created_at, updated_at)
     values (${id}, ${fx.userId}, ${status}::public.entry_status, ${transcript}, ${providerId},
-            ${analysisError}, ${analysisErrorCode}, ${sql.array<string>([])}, now(), now())
+            ${analysisError}, ${analysisErrorCode}, ${sql.array<string[]>([])}, now(), now())
   `;
   await sql`
     insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt, created_at, updated_at)

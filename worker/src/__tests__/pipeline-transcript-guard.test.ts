@@ -50,6 +50,10 @@ const ENTRY = {
   cleaned_transcript: null,
   status: "received",
   transcript_provider_id: null,
+  // Added with the columns in 20260812000002 (GOO-430). The fixture stands in for an
+  // EntryRow, so it has to carry every field the type does or it stops representing one.
+  analysis_error: null,
+  analysis_error_code: null,
 };
 
 describe("processEntry with a null transcript (entries.transcript is nullable since the audio-first path)", () => {

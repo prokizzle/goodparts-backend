@@ -21,6 +21,10 @@ function part(p: Partial<DupPart> & { id: string }): DupPart {
     description: p.description ?? null,
     frequency: p.frequency ?? 1,
     id: p.id,
+    // DupPart extends EmbeddingCacheRow. Defaulted rather than omitted so the factory
+    // really returns the type it claims — a caller that needs a cached vector passes one.
+    embedding: p.embedding ?? null,
+    embedding_hash: p.embedding_hash ?? null,
   };
 }
 

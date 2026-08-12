@@ -1,0 +1,25 @@
+// Typecheck-only config for the TEST suite.
+//
+// Separate from tsconfig.typecheck.json for one reason: `noUncheckedIndexedAccess` is
+// relaxed here, and TypeScript applies compiler options to the whole program rather than
+// per-file. Relaxing it in a config that also included `src` would weaken the check for
+// shipped code — which is exactly what the first version of this change did.
+//
+// Why relax it at all: turning typechecking on for tests surfaced 83 errors, 64 of them of
+// the form `bodies[0].max_tokens` in a test that has just asserted the array's length.
+// Indexing a fixture is idiomatic in a test and the failure mode is a failing test, not a
+// production bug. The remaining 19 were real and are fixed.
+//
+// `src` is still pulled into this program — the tests import it — but it is also checked at
+// full strength by tsconfig.typecheck.json and by the build, so an indexed-access violation
+// in shipped code still fails. Nothing is only ever seen through this config.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "noUncheckedIndexedAccess": false
+  },
+  "include": ["src/**/__tests__/**/*.ts"],
+  "exclude": ["dist", "node_modules"]
+}

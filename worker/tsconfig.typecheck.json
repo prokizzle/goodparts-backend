@@ -1,0 +1,24 @@
+// Typecheck-only config for SHIPPED code: the build's exact settings, emitting nothing.
+//
+// Split from tsconfig.tests.json rather than covering both, because the two need different
+// strictness and a single config cannot express that. Relaxing anything here would relax it
+// for `src` as well — the whole program is checked under one set of options — which would
+// quietly make the typecheck step weaker than the build for production code.
+//
+// tsconfig.json stays the BUILD config: it excludes tests because `rootDir: src` with
+// `outDir: dist` would otherwise emit the suite into the shipped image. That exclusion was
+// never meant to define the typecheck's scope, but it did, and two real type errors rode
+// into GOO-430 behind a green gate as a result (a deleted export still imported, and four
+// duplicate object keys). `npm run typecheck` now runs this config AND tsconfig.tests.json.
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    // Widened from `src` only so the vitest configs are covered. Harmless because nothing
+    // is emitted — rootDir constrains output layout, and tsc enforces it even under noEmit,
+    // which is what rejects those files otherwise.
+    "rootDir": "."
+  },
+  "include": ["src/**/*.ts", "*.config.ts"],
+  "exclude": ["dist", "node_modules", "src/**/__tests__/**"]
+}

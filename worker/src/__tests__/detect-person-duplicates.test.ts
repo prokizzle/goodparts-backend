@@ -18,6 +18,9 @@ function person(p: Partial<DupPerson> & { id: string }): DupPerson {
     relationship: p.relationship ?? null,
     frequency: p.frequency ?? 1,
     id: p.id,
+    // DupPerson extends EmbeddingCacheRow — same reasoning as the part factory.
+    embedding: p.embedding ?? null,
+    embedding_hash: p.embedding_hash ?? null,
   };
 }
 
