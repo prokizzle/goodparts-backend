@@ -56,15 +56,25 @@ export function clampConfidence(value: unknown): number {
     : 0;
 }
 
-/** User-facing message written by reconcile_stuck_transcriptions on timeout. */
-export const TRANSCRIPTION_TIMEOUT_ERROR = "Transcription timed out. Please try again.";
+/**
+ * The `entries.analysis_error_code` value written by `reconcile_stuck_transcriptions`
+ * when it gives up on a transcription.
+ *
+ * This is a machine code precisely so that it is NOT the sentence the user reads.
+ * Until GOO-430 the worker matched `analysis_error` — 'Transcription timed out. Please
+ * try again.' — byte-for-byte, which made a copy edit in a migration silently stop late
+ * AssemblyAI webhooks from recovering their transcript: no row matched, so nothing was
+ * updated and nothing was logged. The sentence still exists, in the migration, and is now
+ * free to change without telling anyone. Do not reintroduce a copy of it here.
+ */
+export const TRANSCRIPTION_TIMEOUT_CODE = "transcription_timeout";
 
 /** Minimal entry shape for transcription webhook eligibility checks. */
 export interface TranscriptionCompletableEntry {
   transcript: string | null;
   status: string;
   transcript_provider_id: string | null;
-  analysis_error: string | null;
+  analysis_error_code: string | null;
 }
 
 /** Whether a completed AssemblyAI webhook should apply to this entry row. */
@@ -75,7 +85,7 @@ export function canCompleteTranscription(
   if (entry.transcript !== null) return false;
   if (entry.transcript_provider_id !== transcriptId) return false;
   if (entry.status === "transcribing") return true;
-  return entry.status === "failed" && entry.analysis_error === TRANSCRIPTION_TIMEOUT_ERROR;
+  return entry.status === "failed" && entry.analysis_error_code === TRANSCRIPTION_TIMEOUT_CODE;
 }
 
 /**

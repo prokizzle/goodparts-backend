@@ -24,6 +24,7 @@ vi.mock("../db.ts", () => ({
     status: "transcribing",
     transcript_provider_id: "t_1",
     analysis_error: null,
+    analysis_error_code: null,
   })),
   getEntryAudio: vi.fn(async () => null),
   updateEntry: vi.fn(async () => {}),
@@ -328,6 +329,7 @@ describe("handleTranscriptionWebhook", () => {
       status: "enriched",
       transcript_provider_id: null,
       analysis_error: null,
+      analysis_error_code: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"error"}' });
     const { res, status } = makeRes();
@@ -353,6 +355,7 @@ describe("handleTranscriptionWebhook", () => {
       status: "transcribing",
       transcript_provider_id: "t_2", // a newer transcription superseded t_1
       analysis_error: null,
+      analysis_error_code: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"error"}' });
     const { res, status } = makeRes();
@@ -425,7 +428,10 @@ describe("handleTranscriptionWebhook", () => {
       cleaned_transcript: null,
       status: "failed",
       transcript_provider_id: "t_1",
+      // Both halves, as reconcile_stuck_transcriptions writes them. Recovery keys on the
+      // code; the sentence is here only because the row really carries it (GOO-430).
       analysis_error: "Transcription timed out. Please try again.",
+      analysis_error_code: "transcription_timeout",
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
     const { res, status, body } = makeRes();
@@ -454,6 +460,7 @@ describe("handleTranscriptionWebhook", () => {
       status: "enriched",
       transcript_provider_id: null,
       analysis_error: null,
+      analysis_error_code: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
     const { res, status } = makeRes();
@@ -529,6 +536,7 @@ describe("handleTranscriptionWebhook", () => {
       status: "transcribing",
       transcript_provider_id: "t_2", // a newer transcription superseded t_1
       analysis_error: null,
+      analysis_error_code: null,
     });
     const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
     const { res, status } = makeRes();

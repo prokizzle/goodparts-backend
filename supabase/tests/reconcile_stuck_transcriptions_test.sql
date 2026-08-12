@@ -14,7 +14,7 @@
 -- rolled-back transaction and cron.job is cluster-shared state that a migration-time
 -- `select cron.schedule(...)` already wrote outside of this test's transaction.
 begin;
-select plan(17);
+select plan(21);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -77,6 +77,17 @@ select is(
   (select analysis_error from public.entries where id = 'a0000000-0000-0000-0000-00000000000a'),
   'Transcription timed out. Please try again.',
   'the stuck entry gets a user-facing timeout message'
+);
+
+-- GOO-430. The code is the half the worker matches on, and the ONLY half it may match
+-- on: worker/src/util.ts keys recovery of a late AssemblyAI webhook off
+-- analysis_error_code, so if this assertion fails, late-but-valid transcripts are being
+-- discarded and nothing logs it — the worker simply finds no row to update. The sentence
+-- asserted above is user-facing copy and may be reworded freely; this value may not.
+select is(
+  (select analysis_error_code from public.entries where id = 'a0000000-0000-0000-0000-00000000000a'),
+  'transcription_timeout',
+  'the stuck entry is tagged with the machine code the worker recovers on'
 );
 
 -- 20260724000009: the entry and its job row must reach a terminal state TOGETHER.
@@ -178,6 +189,36 @@ select throws_ok(
   $$ select public.reconcile_stuck_transcriptions() $$,
   '42501', null,
   'anon cannot execute reconcile_stuck_transcriptions directly'
+);
+
+-- ---------------------------------------------------------------------------
+-- GOO-430: the code is cleared with the sentence, not left behind.
+--
+-- Every site that clears analysis_error must clear analysis_error_code too, or a retried
+-- entry keeps claiming 'transcription_timeout' while carrying no error — and if it later
+-- failed for an unrelated reason it would still wear a code meaning "a late AssemblyAI
+-- webhook may overwrite this". Entry ...000a was failed by the sweep at the top of this
+-- file, so reanalysing it is the exact round trip.
+-- ---------------------------------------------------------------------------
+-- Back to postgres first: the assertions above leave the session as anon.
+set local role postgres;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"f1111111-1111-1111-1111-111111111111","role":"authenticated"}';
+select lives_ok(
+  $$ select public.reanalyze_entry('a0000000-0000-0000-0000-00000000000a') $$,
+  'the owner can reanalyse the entry the sweep failed'
+);
+
+set local role postgres;
+select is(
+  (select analysis_error_code from public.entries where id = 'a0000000-0000-0000-0000-00000000000a'),
+  null,
+  'reanalyse clears the timeout code, so the pair never goes out of step'
+);
+select is(
+  (select analysis_error from public.entries where id = 'a0000000-0000-0000-0000-00000000000a'),
+  null,
+  'and clears the sentence alongside it'
 );
 
 select * from finish();

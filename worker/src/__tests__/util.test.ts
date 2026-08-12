@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix, canCompleteTranscription, resultsListBudget, TOKENS_PER_RESULT, TRANSCRIPTION_TIMEOUT_ERROR } from "../util.ts";
+import { canonicalize, clampConfidence, isUuid, mapWithConcurrency, stripRoleSuffix, canCompleteTranscription, resultsListBudget, TOKENS_PER_RESULT, TRANSCRIPTION_TIMEOUT_CODE } from "../util.ts";
 
 describe("stripRoleSuffix", () => {
   it("strips a trailing role suffix", () => {
@@ -115,7 +115,7 @@ describe("canCompleteTranscription", () => {
     transcript: null,
     status: "transcribing",
     transcript_provider_id: "t_1",
-    analysis_error: null,
+    analysis_error_code: null,
   };
 
   it("accepts a transcribing entry with a matching provider id", () => {
@@ -128,7 +128,7 @@ describe("canCompleteTranscription", () => {
         {
           ...base,
           status: "failed",
-          analysis_error: TRANSCRIPTION_TIMEOUT_ERROR,
+          analysis_error_code: TRANSCRIPTION_TIMEOUT_CODE,
         },
         "t_1",
       ),
@@ -138,12 +138,26 @@ describe("canCompleteTranscription", () => {
   it("rejects other terminal failures, stale provider ids, and entries that already have a transcript", () => {
     expect(
       canCompleteTranscription(
-        { ...base, status: "failed", analysis_error: "Transcription failed. Please try again." },
+        { ...base, status: "failed", analysis_error_code: "transcription_failed" },
         "t_1",
       ),
     ).toBe(false);
     expect(canCompleteTranscription({ ...base, transcript_provider_id: "t_2" }, "t_1")).toBe(false);
     expect(canCompleteTranscription({ ...base, transcript: "done" }, "t_1")).toBe(false);
+  });
+
+  /**
+   * GOO-430. A failed entry with no code is not recoverable, whatever its sentence
+   * says. Note that this test cannot even construct the case it is guarding against —
+   * `TranscriptionCompletableEntry` no longer carries `analysis_error`, so there is no
+   * way to hand this function the human sentence at all. That unrepresentability IS the
+   * fix: the sentence is free to be reworded because nothing here can read it.
+   */
+  it("rejects a failed entry carrying no error code, regardless of its human message", () => {
+    expect(canCompleteTranscription({ ...base, status: "failed" }, "t_1")).toBe(false);
+    expect(
+      canCompleteTranscription({ ...base, status: "failed", analysis_error_code: null }, "t_1"),
+    ).toBe(false);
   });
 });
 

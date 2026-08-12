@@ -1,7 +1,7 @@
 import postgres from "postgres";
 import { config } from "./config.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
-import { TRANSCRIPTION_TIMEOUT_ERROR } from "./util.ts";
+import { TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 
 // `prepare: false` is required behind the Supabase transaction-mode pooler
 // (Supavisor). Use the pooler connection string in production.
@@ -127,11 +127,13 @@ export interface EntryRow {
   status: string;
   transcript_provider_id: string | null;
   analysis_error: string | null;
+  analysis_error_code: string | null;
 }
 
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
   const rows = await sql<EntryRow[]>`
-    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id, analysis_error
+    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id,
+           analysis_error, analysis_error_code
     from public.entries where id = ${entryId}
   `;
   return rows[0] ?? null;
@@ -174,7 +176,7 @@ export async function updateEntry(entryId: string, patch: Record<string, unknown
  * neither is what keeps the retry path meaningful.
  *
  * Also accepts entries reconcile_stuck_transcriptions already marked failed with
- * {@link TRANSCRIPTION_TIMEOUT_ERROR}: a late-but-valid completion webhook can still
+ * {@link TRANSCRIPTION_TIMEOUT_CODE}: a late-but-valid completion webhook can still
  * recover the transcript instead of discarding it.
  */
 export async function completeTranscription(
@@ -190,13 +192,14 @@ export async function completeTranscription(
          set transcript = ${transcript},
              status = 'received',
              transcript_provider_id = null,
-             analysis_error = null
+             analysis_error = null,
+             analysis_error_code = null
        where id = ${entryId}
          and transcript is null
          and transcript_provider_id = ${expectedProviderId}
          and (
            status = 'transcribing'
-           or (status = 'failed' and analysis_error = ${TRANSCRIPTION_TIMEOUT_ERROR})
+           or (status = 'failed' and analysis_error_code = ${TRANSCRIPTION_TIMEOUT_CODE})
          )
       returning id
     `;

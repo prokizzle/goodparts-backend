@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { completeTranscription, failTranscription, sql } from "../../db.ts";
-import { TRANSCRIPTION_TIMEOUT_ERROR } from "../../util.ts";
+import { TRANSCRIPTION_TIMEOUT_CODE } from "../../util.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -27,6 +27,14 @@ interface SeedOpts {
   providerId?: string | null;
   transcript?: string | null;
   analysisError?: string | null;
+  /**
+   * The machine half of the failure, and the one the recovery predicate reads
+   * (`db.ts` matches `analysis_error_code`, never the sentence — that separation is the
+   * whole point of GOO-430). Seeding only `analysisError` leaves this null, so a row
+   * meant to represent a timed-out entry does not match and the recovery path under
+   * test is never entered.
+   */
+  analysisErrorCode?: string | null;
   jobStatus?: string;
 }
 
@@ -36,13 +44,14 @@ async function seedEntry(opts: SeedOpts = {}): Promise<string> {
     providerId = "t_provider",
     transcript = null,
     analysisError = null,
+    analysisErrorCode = null,
     jobStatus = "running",
   } = opts;
   const id = randomUUID();
   await sql`
-    insert into public.entries (id, user_id, status, transcript, transcript_provider_id, analysis_error, themes, created_at, updated_at)
+    insert into public.entries (id, user_id, status, transcript, transcript_provider_id, analysis_error, analysis_error_code, themes, created_at, updated_at)
     values (${id}, ${fx.userId}, ${status}::public.entry_status, ${transcript}, ${providerId},
-            ${analysisError}, ${sql.array<string>([])}, now(), now())
+            ${analysisError}, ${analysisErrorCode}, ${sql.array<string>([])}, now(), now())
   `;
   await sql`
     insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt, created_at, updated_at)
@@ -148,7 +157,13 @@ describeDb("transcription transactions (real database)", () => {
   it("recovers a timeout-failed entry and resets its failed job", async () => {
     const id = await seedEntry({
       status: "failed",
-      analysisError: TRANSCRIPTION_TIMEOUT_ERROR,
+      // Both halves, exactly as reconcile_stuck_transcriptions writes them: the sentence a
+      // user reads and the code the worker matches. The sentence is deliberately a
+      // different string from the constant the worker knows about — that independence is
+      // the property GOO-430 buys, and seeding them together is what proves recovery keys
+      // on the code rather than on the copy.
+      analysisError: "Transcription timed out. Please try again.",
+      analysisErrorCode: TRANSCRIPTION_TIMEOUT_CODE,
       jobStatus: "failed",
     });
 
@@ -171,7 +186,15 @@ describeDb("transcription transactions (real database)", () => {
   });
 
   it("leaves a non-timeout failure terminal", async () => {
-    const id = await seedEntry({ status: "failed", analysisError: "something else entirely" });
+    // A DIFFERENT code, not a null one. With `analysis_error_code` left null this test
+    // passes whether the predicate discriminates on the code or merely on its presence —
+    // it would keep passing against a `where analysis_error_code is not null`. Seeding a
+    // real, non-matching code is what makes it prove the thing it claims to.
+    const id = await seedEntry({
+      status: "failed",
+      analysisError: "something else entirely",
+      analysisErrorCode: "analysis_failed",
+    });
 
     const applied = await completeTranscription(id, "t_provider", "too late", QUEUE, {
       entry_id: id,
