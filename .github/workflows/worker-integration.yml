@@ -105,12 +105,100 @@ jobs:
         working-directory: worker
         run: npm ci
 
+      # Installed from npm rather than supabase/setup-cli@v1, which fetches the binary from a
+      # github.com release asset. That is GOO-383's third symptom (`socket hang up`), and it is
+      # not a bandwidth problem: TCP connect and TLS handshake to github.com both succeed 10/10,
+      # and it breaks after the handshake. HTTP/1.1 is the discriminator — curl --http1.1 got
+      # 3/8, curl --http2 got 7/8, and Node's fetch got 0/6 because undici speaks HTTP/1.1 by
+      # default. The action runs on Node, so it fails almost every time. It fails from the host
+      # as well as from pods, and api.github.com, objects.githubusercontent.com, ghcr.io and the
+      # npm registry are all unaffected — this is specific to github.com over HTTP/1.1.
+      #
+      # The npm package ships prebuilt per-platform binaries as optionalDependencies
+      # (@supabase/cli-linux-x64) with no postinstall script, so installing it touches only
+      # registry.npmjs.org. Measured at ~1s on a runner.
+      #
+      # Still pinned to the version pgtap.yml uses, so both suites run the same stack.
       - name: Setup Supabase CLI
         if: steps.changes.outputs.relevant == 'yes'
-        # Pinned to the version pgtap.yml uses, so both suites run the same stack.
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.109.0
+        run: |
+          set -euo pipefail
+          npm i -g --no-audit --no-fund supabase@2.109.0
+          supabase --version
+
+      # GOO-383, root cause. The runner's dind sidecar mounts an emptyDir at /var/lib/docker
+      # and has to: a single Docker graph root cannot be shared by concurrent daemons without
+      # corrupting the image store, and this scale set runs up to 20. So every runner starts
+      # with `Images: 0` and re-pulls the entire Supabase stack from ghcr.io, every run —
+      # which is what "Downloaded newer image" in the logs always meant. It was never evidence
+      # that upstream re-pushed anything.
+      #
+      # Measured egress from these pods is healthy (76 MB/s to the GitHub CDN, normal DNS/TLS
+      # to ghcr.io), so the network is not broken. The cost is the volume of redundant pulls
+      # across concurrent runners, and that is what produced all three symptoms on the issue:
+      # `container is not ready: unhealthy` (the CLI's internal health wait lost), `The
+      # operation was canceled` at the job timeout, and `socket hang up`.
+      #
+      # The fix is to make the fetch local without touching the graph root: a node-local
+      # pull-through registry cache (namespace `registry-cache`, hostPath-backed, one pod per
+      # upstream so each has the single writer that dind cannot have).
+      #
+      # These are pulled by their Docker Hub names, not their ghcr.io ones, because Docker's
+      # --registry-mirror only applies to Docker Hub — so the cache is used transparently and
+      # this file needs no in-cluster hostname, which keeps it working unchanged on a
+      # GitHub-hosted runner (just uncached). Supabase publishes both, and the manifests are
+      # byte-identical: all five digests match across registries, so this is the same image.
+      #
+      # The retag is what makes it count. `supabase db start` checks for an image locally
+      # before pulling, so tagging the Hub copy with the ghcr.io name the CLI asks for turns
+      # its pull into a no-op. Verified on a runner: `supabase db start` completed in 32s with
+      # zero pull lines.
+      #
+      # Best-effort on purpose. This step is an optimization, never a gate: if a pull fails the
+      # tag is simply absent and the CLI fetches from ghcr.io exactly as it does today. A cache
+      # miss must not fail a PR.
+      - name: Warm Supabase images
+        if: steps.changes.outputs.relevant == 'yes'
+        continue-on-error: true
+        run: |
+          # `set +e` explicitly, because Actions runs this with `bash -e {0}` — omitting -e
+          # from the set line below does NOT disable it, it only fails to re-enable what the
+          # shell already had on. Without this an unguarded failure aborts the loop and
+          # silently leaves the remaining images unwarmed, which is the opposite of the
+          # best-effort behaviour this step documents.
+          set +e
+          set -uo pipefail
+
+          # The stack CLI 2.109.0 actually pulls, captured from the "Downloaded newer image"
+          # lines of a green run. If the pinned version above moves, refresh this list the
+          # same way — a stale entry costs a warm miss, not a failure.
+          IMAGES="
+          postgres:17.6.1.140
+          gotrue:v2.192.0
+          realtime:v2.112.1
+          storage-api:v1.61.7
+          edge-runtime:v1.74.2
+          "
+
+          warmed=0
+          missed=0
+          for spec in $IMAGES; do
+            if ! docker pull -q "supabase/${spec}" >/dev/null 2>&1; then
+              echo "::warning title=Warm miss::supabase/${spec} was not warmed; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+              continue
+            fi
+            # The tag is what makes the pull count — `supabase db start` looks for the ghcr.io
+            # name locally, so an untagged pull warms nothing. Counting it as warmed anyway
+            # would report a working cache while every run still pulls from ghcr.io.
+            if docker tag "supabase/${spec}" "ghcr.io/supabase/${spec}"; then
+              warmed=$((warmed + 1))
+            else
+              echo "::warning title=Warm miss::supabase/${spec} pulled but could not be tagged; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+            fi
+          done
+          echo "warmed ${warmed} image(s), ${missed} miss(es)"
 
       # Applies every migration, so the fixture is the real schema rather than a hand-written
       # approximation of it.
