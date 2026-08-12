@@ -173,9 +173,17 @@ check. Being honest about that boundary is what keeps this from becoming the cov
 theatre the original decision was right to refuse.
 
 Migrating the four pre-existing `react-test-renderer` files off the deprecated dependency
-is follow-up work (GOO-393), not part of this decision. From here the count of `.test.tsx`
-files grows, so it is stated as "the four that predate this" rather than a running total
-that the next test invalidates.
+was left as follow-up work (GOO-393), not part of this decision. From here the count of
+`.test.tsx` files grows, so it is stated as "the four that predate this" rather than a
+running total that the next test invalidates.
+
+**Status update — GOO-393 is done.** All four of those files now render through RTL, and
+`react-test-renderer` appears in no import anywhere under `src/`. So the paragraph above
+about the four files, and the deprecation and undeclared-dependency argument in Context,
+both describe the situation *this decision responded to* rather than the situation today —
+they are kept as written because they are why the decision was made, not a claim about the
+current tree. The migration was a port rather than a rewrite: the same 12 test cases assert
+the same behaviour, which is what made it safe to do in one pass.
 
 ## Alternatives Considered
 
