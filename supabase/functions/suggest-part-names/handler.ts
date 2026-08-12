@@ -132,11 +132,137 @@ export function clampLimit(value: unknown): number {
   return Math.min(Math.max(n, 1), MAX_LIMIT);
 }
 
-async function callGateway(system: string, user: string): Promise<string> {
+/** Default completion budget. Doubled once on truncation, as the worker does. */
+const MAX_TOKENS = 500;
+/** Cap for the one-shot truncation retry so a bad prompt cannot unbounded-retry. */
+const TRUNCATION_RETRY_CAP = 2000;
+
+/**
+ * Retry transient gateway failures (429 / 5xx / network) with backoff.
+ *
+ * The worker has had this since GOO-415; this function classified transient errors
+ * correctly and then surfaced them on the first attempt anyway, so a single blip the
+ * worker absorbs became a user-visible 503 here (GOO-425).
+ */
+async function retryTransient<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastErr: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof TransientError) || i === attempts - 1) break;
+      await new Promise((r) => setTimeout(r, 500 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
+/** Token/cost usage as returned by the gateway. Mirrors the worker's LlmUsage. */
+interface LlmUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  total_tokens?: number;
+  cost?: number;
+}
+
+/**
+ * Serving provider from a gateway response. Read defensively across the shapes the
+ * gateway has been seen to use — mirrors servingProviderFromResponse in the worker.
+ * GOO-424 tracks the calls where none of these are present.
+ */
+export function servingProviderFromResponse(data: {
+  provider?: string;
+  gateway?: { provider?: string; routing?: { provider?: string } };
+  openrouter_metadata?: { provider_name?: string; provider?: string };
+}): string | null {
+  return (
+    data.provider ??
+    data.gateway?.provider ??
+    data.gateway?.routing?.provider ??
+    data.openrouter_metadata?.provider_name ??
+    data.openrouter_metadata?.provider ??
+    null
+  );
+}
+
+/**
+ * Write one llm_calls row.
+ *
+ * Uses a SERVICE-ROLE client, and only ever for this insert — every read of user data
+ * in this function stays on the anon+JWT client so RLS keeps scoping it to the caller.
+ * llm_calls has RLS enabled with no policies (20260629000001_llm_calls.sql), so the
+ * service role is the only principal that can write it; the alternative, a
+ * security-definer RPC callable by any authenticated user, would let a client forge
+ * rows into the same table decision 015's audit is read from.
+ *
+ * Best-effort exactly as the worker's recordLlmCall is: telemetry must never fail a
+ * user's request, so every error here is logged and swallowed.
+ */
+async function recordLlmCall(row: {
+  stage: string;
+  model: string;
+  provider: string | null;
+  user_id: string | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  cost_usd: number | null;
+  latency_ms: number;
+}): Promise<void> {
+  try {
+    const url = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !serviceKey) {
+      // Name the variable that is actually absent. Reporting only the service key sent
+      // debugging the wrong way when SUPABASE_URL was the missing one.
+      const missing = [!url && 'SUPABASE_URL', !serviceKey && 'SUPABASE_SERVICE_ROLE_KEY']
+        .filter(Boolean)
+        .join(' and ');
+      console.warn(`llm telemetry skipped: ${missing} not configured`);
+      return;
+    }
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const { error } = await admin.from('llm_calls').insert(row);
+    if (error) console.warn(`recordLlmCall failed (non-fatal): ${error.message}`);
+  } catch (e) {
+    console.warn('recordLlmCall failed (non-fatal)', e);
+  }
+}
+
+/**
+ * Where and how to reach the gateway. Passed in rather than read from env inside the
+ * call so the retry and truncation behaviour below can be tested without --allow-env,
+ * which is what keeps this suite runnable flag-free (see the note at the end of
+ * index.test.ts).
+ */
+export interface GatewayConfig {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+}
+
+/** Resolve the gateway config from env. Throws if the key is absent. */
+export function gatewayConfigFromEnv(): GatewayConfig {
   const apiKey = Deno.env.get('AI_GATEWAY_API_KEY');
   if (!apiKey) throw new Error('AI_GATEWAY_API_KEY is not configured');
-  const baseUrl = Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1';
-  const model = Deno.env.get('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro';
+  return {
+    apiKey,
+    baseUrl: Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1',
+    model: Deno.env.get('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro',
+  };
+}
+
+/** One chat/completions call. Does not interpret truncation — the caller decides. */
+async function chatCompletion(
+  cfg: GatewayConfig,
+  system: string,
+  user: string,
+  maxTokens: number,
+  userId: string | null,
+): Promise<{ text: string; finishReason: string | undefined }> {
+  const { apiKey, baseUrl, model } = cfg;
+  const startedAt = Date.now();
   let res: Response;
   try {
     res = await fetch(`${baseUrl}/chat/completions`, {
@@ -149,10 +275,15 @@ async function callGateway(system: string, user: string): Promise<string> {
           { role: 'user', content: user },
         ],
         temperature: 0.4,
-        max_tokens: 500,
+        max_tokens: maxTokens,
         // No response_format — AI Gateway rejects json_object for deepseek/* (GOO-420).
         // The system prompt asks for JSON; parseSuggestions handles the body.
-        reasoning: { enabled: false },
+        //
+        // Reasoning off via `effort: "none"`, NOT `enabled: false` (GOO-421 / GOO-425).
+        // The latter only hides the reasoning text — the model still burns the completion
+        // budget thinking, which against a 500-token cap on a reasoning model truncated
+        // the JSON and returned zero suggestions with HTTP 200.
+        reasoning: { effort: 'none' },
         // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
         providerOptions: { gateway: { zeroDataRetention: true } },
       }),
@@ -167,12 +298,67 @@ async function callGateway(system: string, user: string): Promise<string> {
   if (!res.ok) {
     throw new Error(`AI Gateway ${res.status}: ${await res.text().catch(() => '')}`);
   }
-  const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-  const content = data.choices?.[0]?.message?.content ?? '';
-  // Empty content is usually a transient provider hiccup — surface it as a 503
-  // (llm_unavailable) so the caller can retry, not a "successful" empty result.
-  if (!content.trim()) throw new TransientError('AI Gateway returned empty content');
-  return content;
+  const data = (await res.json()) as {
+    choices?: { message?: { content?: string }; finish_reason?: string }[];
+    usage?: LlmUsage;
+    provider?: string;
+    gateway?: { provider?: string; routing?: { provider?: string } };
+    openrouter_metadata?: { provider_name?: string; provider?: string };
+  };
+  const choice = data.choices?.[0];
+
+  // Recorded BEFORE the caller decides truncation or empty content is a failure: those
+  // cost real tokens too, and skipping the row for exactly the failure modes worth
+  // trending would hide them. Fire-and-forget, as in the worker.
+  void recordLlmCall({
+    stage: 'suggest-part-names',
+    model,
+    provider: servingProviderFromResponse(data),
+    user_id: userId,
+    prompt_tokens: data.usage?.prompt_tokens ?? null,
+    completion_tokens: data.usage?.completion_tokens ?? null,
+    total_tokens: data.usage?.total_tokens ?? null,
+    cost_usd: data.usage?.cost ?? null,
+    latency_ms: Date.now() - startedAt,
+  });
+
+  return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason };
+}
+
+// Not `async`: it returns the retry wrapper's promise directly and awaits nothing
+// itself, which deno lint's require-await rejects.
+export function callGateway(
+  cfg: GatewayConfig,
+  system: string,
+  user: string,
+  userId: string | null,
+): Promise<string> {
+  return retryTransient(async () => {
+    let result = await chatCompletion(cfg, system, user, MAX_TOKENS, userId);
+
+    // One-shot budget bump on truncation (GOO-421), mirroring the worker. Without this
+    // a truncated body reached parseSuggestions, extractJsonObject returned null, and the
+    // function answered HTTP 200 with zero suggestions — the user saw "no suggestions
+    // available" for what was actually a failed call, and nothing was logged.
+    if (result.finishReason === 'length') {
+      const bumped = Math.min(MAX_TOKENS * 2, TRUNCATION_RETRY_CAP);
+      if (bumped > MAX_TOKENS) result = await chatCompletion(cfg, system, user, bumped, userId);
+    }
+    if (result.finishReason === 'length') {
+      // Plain Error, NOT TransientError: still truncated after a doubled budget is a
+      // permanent condition for this prompt, and retryTransient would re-run the whole
+      // sequence — three attempts of two calls each, six requests to reach the same
+      // answer. The worker throws a plain Error here for the same reason (llm.ts:195).
+      throw new Error(
+        `AI Gateway response truncated (finish_reason=length) for ${cfg.model} — increase max_tokens (or disable reasoning)`,
+      );
+    }
+
+    // Empty content is usually a transient provider hiccup — surface it as a 503
+    // (llm_unavailable) so the caller can retry, not a "successful" empty result.
+    if (!result.text.trim()) throw new TransientError('AI Gateway returned empty content');
+    return result.text;
+  });
 }
 
 class TransientError extends Error {}
@@ -258,7 +444,12 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   try {
-    const raw = await callGateway(SYSTEM, buildUser(part as PartRow, quotes, limit));
+    const raw = await callGateway(
+      gatewayConfigFromEnv(),
+      SYSTEM,
+      buildUser(part as PartRow, quotes, limit),
+      userData.user.id,
+    );
     return json({ suggestions: parseSuggestions(raw, part.name, limit), source: 'ai' });
   } catch (e) {
     const transient = e instanceof TransientError;

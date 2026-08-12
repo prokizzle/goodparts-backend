@@ -168,10 +168,10 @@ type InvariantName = keyof typeof INVARIANTS;
  *   3. An entry must name an invariant that actually applies to that site. Otherwise it
  *      is filtered out before any assertion runs, and rule 2 would never fire for it.
  */
-const KNOWN_GAPS: Record<string, InvariantName[]> = {
-  "supabase/functions/suggest-part-names/handler.ts": ["telemetry", "truncation", "retry"],
-  "supabase/functions/embed-query/handler.ts": ["telemetry", "retry"],
-};
+// Empty since GOO-425. Every gap this recorded is closed, and the suite failed at each
+// step until the corresponding line was deleted — the mechanism worked exactly as
+// designed, with no judgement required about whether a fix had really landed.
+const KNOWN_GAPS: Record<string, InvariantName[]> = {};
 
 describe("AI Gateway privacy contract", () => {
   it("finds the call sites at all", () => {

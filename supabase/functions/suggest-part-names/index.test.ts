@@ -1,7 +1,14 @@
 // Pure-logic tests for the suggest-part-names edge function. Run with:
 //   deno test supabase/functions/suggest-part-names/
 import { assertEquals } from 'jsr:@std/assert@1';
-import { buildUser, clampLimit, extractJsonObject, handler, parseSuggestions } from './handler.ts';
+import {
+  buildUser,
+  callGateway,
+  clampLimit,
+  extractJsonObject,
+  handler,
+  parseSuggestions,
+} from './handler.ts';
 
 const post = (body?: unknown, auth = false) =>
   new Request('http://localhost/suggest-part-names', {
@@ -136,3 +143,120 @@ Deno.test('handler requires an Authorization header', async () => {
 // → 500 server_misconfigured) isn't unit-tested on purpose — reading Deno.env would
 // force the whole suite to require --allow-env. It's a trivial guard verified on
 // deploy; keeping the suite permission-free lets `deno test <dir>` run flag-free.
+
+// --- Gateway behaviour (GOO-425) -------------------------------------------------
+//
+// These stub globalThis.fetch and pass an explicit GatewayConfig, so they assert what
+// the call actually DOES rather than that a keyword appears in the source. The repo-wide
+// contract test (worker/src/__tests__/gateway-privacy-contract.test.ts) greps every call
+// site for these invariants; it cannot tell whether the handling is correct, only that it
+// is present. Both checks are wanted — grep for totality, these for behaviour.
+
+const CFG = { apiKey: 'k', baseUrl: 'https://gw.test/v1', model: 'test/model' };
+
+/** Replace fetch with a scripted sequence of responses; returns the captured bodies. */
+function stubFetch(responses: Array<{ status?: number; body: unknown }>) {
+  const bodies: Array<Record<string, unknown>> = [];
+  const original = globalThis.fetch;
+  let i = 0;
+  globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    const next = responses[Math.min(i, responses.length - 1)];
+    i++;
+    return Promise.resolve(
+      new Response(JSON.stringify(next.body), { status: next.status ?? 200 }),
+    );
+  }) as typeof fetch;
+  return { bodies, restore: () => { globalThis.fetch = original; } };
+}
+
+const completion = (content: string, finish = 'stop') => ({
+  choices: [{ message: { content }, finish_reason: finish }],
+});
+
+Deno.test('gateway request disables reasoning with effort:none, not enabled:false', async () => {
+  const { bodies, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
+  try {
+    await callGateway(CFG, 'sys', 'usr', null);
+  } finally {
+    restore();
+  }
+  // enabled:false only hides the reasoning text — the model still spends the completion
+  // budget thinking, which is what truncated this call's JSON against max_tokens 500.
+  assertEquals(bodies[0].reasoning, { effort: 'none' });
+});
+
+Deno.test('gateway request carries per-request ZDR', async () => {
+  const { bodies, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
+  try {
+    await callGateway(CFG, 'sys', 'usr', null);
+  } finally {
+    restore();
+  }
+  assertEquals(bodies[0].providerOptions, { gateway: { zeroDataRetention: true } });
+});
+
+Deno.test('a truncated response is retried once with a doubled budget', async () => {
+  const { bodies, restore } = stubFetch([
+    { body: completion('{"sugg', 'length') },
+    { body: completion('{"suggestions":[{"name":"The Critic"}]}') },
+  ]);
+  let out = '';
+  try {
+    out = await callGateway(CFG, 'sys', 'usr', null);
+  } finally {
+    restore();
+  }
+  assertEquals(bodies.length, 2);
+  assertEquals(bodies[0].max_tokens, 500);
+  assertEquals(bodies[1].max_tokens, 1000);
+  assertEquals(out.includes('The Critic'), true);
+});
+
+Deno.test('a response still truncated after the bump fails without further retries', async () => {
+  const { bodies, restore } = stubFetch([{ body: completion('{"sugg', 'length') }]);
+  let threw = false;
+  try {
+    await callGateway(CFG, 'sys', 'usr', null);
+  } catch {
+    // Before GOO-425 this path returned HTTP 200 with zero suggestions: the truncated
+    // body reached parseSuggestions, extractJsonObject returned null, and the user saw
+    // "no suggestions available" for a call that had actually failed.
+    threw = true;
+  } finally {
+    restore();
+  }
+  assertEquals(threw, true);
+  // Exactly two calls — the original budget and one doubled retry. An earlier revision
+  // threw TransientError here, so retryTransient re-ran the whole sequence and spent six
+  // requests reaching the same answer. Asserting only that it throws did not catch that;
+  // the call count is the assertion that does.
+  assertEquals(bodies.length, 2);
+});
+
+Deno.test('a transient 500 is retried rather than surfaced on the first attempt', async () => {
+  const { bodies, restore } = stubFetch([
+    { status: 500, body: { error: 'upstream' } },
+    { body: completion('{"suggestions":[{"name":"The Guard"}]}') },
+  ]);
+  let out = '';
+  try {
+    out = await callGateway(CFG, 'sys', 'usr', null);
+  } finally {
+    restore();
+  }
+  assertEquals(bodies.length, 2);
+  assertEquals(out.includes('The Guard'), true);
+});
+
+Deno.test('a permanent 400 is not retried', async () => {
+  const { bodies, restore } = stubFetch([{ status: 400, body: { error: 'bad request' } }]);
+  try {
+    await callGateway(CFG, 'sys', 'usr', null);
+  } catch {
+    // expected
+  } finally {
+    restore();
+  }
+  assertEquals(bodies.length, 1);
+});

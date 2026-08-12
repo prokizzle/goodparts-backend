@@ -1,5 +1,5 @@
 import { assertEquals } from 'jsr:@std/assert@1';
-import { queryFromBody, validEmbedding } from './handler.ts';
+import { TransientError, queryFromBody, retryTransient, validEmbedding } from './handler.ts';
 
 Deno.test('embed-query validates its trust-boundary inputs', () => {
   assertEquals(queryFromBody({ query: '  recurring conflict  ' }), 'recurring conflict');
@@ -43,4 +43,53 @@ Deno.test('validEmbedding rejects non-finite values', () => {
 
   assertEquals(validEmbedding('not an array'), false);
   assertEquals(validEmbedding(null), false);
+});
+
+// --- Retry behaviour (GOO-425) ---------------------------------------------------
+//
+// Asserts what the retry DOES, not that the word appears in the source. The repo-wide
+// contract test greps every call site for the invariant; it cannot tell correct handling
+// from present handling.
+
+Deno.test('retryTransient retries a transient failure and returns the later success', async () => {
+  let calls = 0;
+  const out = await retryTransient(() => {
+    calls++;
+    if (calls < 3) return Promise.reject(new TransientError('gateway 503'));
+    return Promise.resolve('vector');
+  });
+  assertEquals(calls, 3);
+  assertEquals(out, 'vector');
+});
+
+Deno.test('retryTransient gives up after the attempt budget', async () => {
+  let calls = 0;
+  let threw = false;
+  try {
+    await retryTransient(() => {
+      calls++;
+      return Promise.reject(new TransientError('gateway 503'));
+    });
+  } catch {
+    threw = true;
+  }
+  assertEquals(calls, 3);
+  assertEquals(threw, true);
+});
+
+Deno.test('retryTransient does not retry a permanent failure', async () => {
+  let calls = 0;
+  let threw = false;
+  try {
+    await retryTransient(() => {
+      calls++;
+      return Promise.reject(new Error('400 bad request'));
+    });
+  } catch {
+    threw = true;
+  }
+  // One attempt only: a permanent error must surface immediately rather than costing
+  // the user three round trips before the same answer.
+  assertEquals(calls, 1);
+  assertEquals(threw, true);
 });
