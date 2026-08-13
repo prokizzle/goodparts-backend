@@ -1,5 +1,15 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { chat, embed, extractJsonObject, toVectorLiteral, TransientLlmError } from "../llm.ts";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  chat,
+  embed,
+  extractJsonObject,
+  gatewayErrorDetail,
+  toVectorLiteral,
+  TransientLlmError,
+} from "../llm.ts";
 
 const okResponse = (body: unknown) => ({
   ok: true,
@@ -40,6 +50,23 @@ const requestBody = (m: RecordedCalls, i = 0): Record<string, unknown> => {
   return JSON.parse(init.body) as Record<string, unknown>;
 };
 const requestUrl = (m: RecordedCalls, i = 0): string => String(recordedCall(m, i).url);
+
+const errorResponse = (status: number, body: string) => ({
+  ok: false,
+  status,
+  json: async () => JSON.parse(body) as unknown,
+  text: async () => body,
+});
+
+// okResponse hands back an already-parsed object, so it cannot reproduce a parse failure.
+// undici implements Response.json() as JSON.parse(await this.text()); this mirrors that, so
+// the SyntaxError carries the same body window a real malformed 200 would.
+const malformedOkResponse = (body: string) => ({
+  ok: true,
+  status: 200,
+  json: async () => JSON.parse(body) as unknown,
+  text: async () => body,
+});
 
 describe("chat", () => {
   afterEach(() => {
@@ -178,6 +205,222 @@ describe("extractJsonObject", () => {
 describe("toVectorLiteral", () => {
   it("formats a pgvector literal", () => {
     expect(toVectorLiteral([0.1, 0.2, -0.3])).toBe("[0.1,0.2,-0.3]");
+  });
+});
+
+/**
+ * No error message may carry user content, because processEntry writes a failed
+ * stage's `err.message` verbatim into `pipeline_jobs.error` (pipeline.ts) and the
+ * admin operations dashboard renders that column under an explicit promise that it
+ * holds no journal text.
+ *
+ * MARKER stands in for the journal-derived strings that actually flow through here —
+ * a part name, a person, a theme. It is short on purpose: V8's SyntaxError window is
+ * about twenty characters, so a long marker would be truncated out of the message and
+ * the test would pass while the leak it exists to catch was still wide open.
+ */
+describe("errors carry no user content", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  const MARKER = "quokka";
+  /** Brace-balanced (so the scan accepts it) but invalid (so JSON.parse throws). */
+  const MALFORMED = `{"parts":[{"name":"${MARKER}"},]}`;
+
+  it("the fixture really does leak through an unguarded JSON.parse", () => {
+    // The control. Without it, a fixture that V8 happens to describe without quoting
+    // would make every assertion below vacuous — passing because nothing leaked
+    // rather than because the guard caught it.
+    expect(() => JSON.parse(MALFORMED)).toThrow(new RegExp(MARKER));
+  });
+
+  it("extractJsonObject does not echo the malformed span it failed on", () => {
+    expect(() => extractJsonObject(MALFORMED)).toThrow("LLM output was not valid JSON");
+    try {
+      extractJsonObject(MALFORMED);
+      expect.unreachable("extractJsonObject should have thrown");
+    } catch (err) {
+      expect((err as Error).message).not.toContain(MARKER);
+      // Not just the marker: no fragment of the payload at all.
+      expect((err as Error).message).not.toMatch(/parts|name|position|token/i);
+    }
+  });
+
+  it("keeps its other two failure messages fixed as well", () => {
+    expect(() => extractJsonObject(`prose about ${MARKER}, no object`)).toThrow(
+      "no JSON object found in LLM output",
+    );
+    expect(() => extractJsonObject(`{"theme":"${MARKER}"`)).toThrow(
+      "unbalanced JSON object in LLM output",
+    );
+  });
+
+  it("still parses everything it parsed before", () => {
+    // The guard wraps the terminal parse; it must not swallow a valid extraction.
+    expect(extractJsonObject(`Result: {"name":"${MARKER}"} — done.`)).toEqual({ name: MARKER });
+  });
+
+  it("chat() drops the free-text error message from a gateway 4xx", async () => {
+    const body = JSON.stringify({
+      error: {
+        message: `Invalid content in messages[1]: "I felt abandoned at the ${MARKER} funeral"`,
+        type: "invalid_request_error",
+        code: "content_policy_violation",
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => errorResponse(400, body)));
+    await expect(chat({ model: "m", system: "s", user: "u" })).rejects.toThrow(
+      "AI Gateway chat 400: type=invalid_request_error code=content_policy_violation",
+    );
+    await expect(chat({ model: "m", system: "s", user: "u" })).rejects.not.toThrow(
+      new RegExp(MARKER),
+    );
+  });
+
+  it("embed() does too, where the echoed request would be the whole entry", async () => {
+    const body = JSON.stringify({
+      error: {
+        message: `input too long: "today I kept thinking about ${MARKER}..."`,
+        type: "invalid_request_error",
+        code: "context_length_exceeded",
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => errorResponse(400, body)));
+    await expect(embed("the user's entire journal entry")).rejects.toThrow(
+      "AI Gateway embed 400: type=invalid_request_error code=context_length_exceeded",
+    );
+    await expect(embed("the user's entire journal entry")).rejects.not.toThrow(new RegExp(MARKER));
+  });
+
+  it("a malformed 200 does not echo the body either — Response.json() is a JSON.parse", async () => {
+    // The 4xx paths above were the obvious sink. This is the one that hid: undici implements
+    // Response.json() as JSON.parse(await this.text()), so a truncated or non-JSON 200 throws a
+    // SyntaxError carrying a window of the body — and a chat body is model output derived from
+    // the journal. Both success paths are guarded to a fixed message for exactly this reason.
+    // A malformed 200 is transient — a truncated response is worth a retry — so this drives
+    // withRetry's backoff. Fake timers for the same reason the retry tests above use them: with
+    // real ones the run outlives the assertions and vitest tears the worker down mid-log.
+    // Invoked ONCE and asserted against the captured error, rather than awaiting the whole
+    // retry sequence twice to make two assertions about the same failure.
+    vi.useFakeTimers();
+    const truncated = `{"choices":[{"message":{"content":"I felt abandoned at the ${MARKER}`;
+    vi.stubGlobal("fetch", vi.fn(async () => malformedOkResponse(truncated)));
+
+    const pending = chat({ model: "m", system: "s", user: "u" }).catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const err = await pending;
+
+    expect(err).toBeInstanceOf(TransientLlmError);
+    expect((err as Error).message).toBe("AI Gateway chat 200: malformed response body");
+    expect((err as Error).message).not.toContain(MARKER);
+  });
+
+  it("the same guard covers embed(), whose request body is the whole entry", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal("fetch", vi.fn(async () => malformedOkResponse(`not json at all: ${MARKER}`)));
+
+    const pending = embed("the user's entire journal entry").catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    const err = await pending;
+
+    expect(err).toBeInstanceOf(TransientLlmError);
+    expect((err as Error).message).toBe("AI Gateway embed 200: malformed response body");
+    expect((err as Error).message).not.toContain(MARKER);
+  });
+
+  it("no llm.ts throw site can reach a raw body or prompt, in any syntax", () => {
+    // A source scan, for the same reason gateway-privacy-contract.test.ts uses one: the
+    // property is "no call site does X", and a unit test can only ever cover the sites
+    // someone remembered to write a case for.
+    //
+    // This forbids the tainted NAMES at message-building sites rather than enumerating the
+    // syntaxes that could carry them. An earlier version matched only `${body}`, which a
+    // later `"..." + body`, `body + "..."` or `.concat(body)` would have walked straight
+    // past — the same leak, spelled differently.
+    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../llm.ts"), "utf8");
+
+    // Reduce a line to its CODE positions. Literal text is inert and must not be scanned:
+    // the fixed message "malformed response body" contains the word `body` and is exactly
+    // what this guard protects. Inside a template literal only `${...}` is code.
+    const codePositions = (line: string): string =>
+      line
+        .replace(/`(?:[^`\\]|\\.)*`/g, (lit) =>
+          [...lit.matchAll(/\$\{([^}]*)\}/g)].map((m) => m[1]).join(" "),
+        )
+        .replace(/'(?:[^'\\]|\\.)*'/g, "")
+        .replace(/"(?:[^"\\]|\\.)*"/g, "");
+
+    // gatewayErrorDetail() is the ONE sanctioned path from a raw body to a message; it is
+    // unit-tested directly below. Everything else is tainted.
+    const stripSanitizer = (s: string) => s.replace(/gatewayErrorDetail\([^)]*\)/g, "");
+
+    const isMessageSite = (line: string) => /\bnew\s+\w*Error\(|(?:const|let)\s+msg\b/.test(line);
+    const sites = source.split("\n").filter(isMessageSite);
+    // Guards against the scan silently matching nothing after a refactor.
+    expect(sites.length).toBeGreaterThan(3);
+
+    const tainted = [/\bbody\b/, /\btext\b/, /\braw\b/, /\bopts\.(system|user)\b/];
+    for (const line of sites) {
+      const code = stripSanitizer(codePositions(line));
+      for (const name of tainted) {
+        expect(code).not.toMatch(name);
+      }
+    }
+
+    // The scan must actually reject the shapes Copilot flagged, or it proves nothing.
+    for (const planted of [
+      'throw new Error("AI Gateway chat " + body);',
+      "throw new Error(body + ' failed');",
+      'throw new Error("x".concat(body));',
+      "const msg = `${body}`;",
+    ]) {
+      const code = stripSanitizer(codePositions(planted));
+      expect(isMessageSite(planted)).toBe(true);
+      expect(code).toMatch(/\bbody\b/);
+    }
+  });
+});
+
+describe("gatewayErrorDetail", () => {
+  it("keeps the provider's machine-readable taxonomy", () => {
+    const body = JSON.stringify({
+      error: { message: "anything at all", type: "invalid_request_error", code: "bad_route" },
+    });
+    expect(gatewayErrorDetail(body)).toBe("type=invalid_request_error code=bad_route");
+  });
+
+  it("never keeps the message field, whatever else is present", () => {
+    const body = JSON.stringify({ error: { message: "my mother's drinking" } });
+    expect(gatewayErrorDetail(body)).toBe("no machine-readable error code in body");
+  });
+
+  it("rejects a taxonomy field that is carrying prose rather than an identifier", () => {
+    // The whitelist is a charset, not a field name: a provider that puts a sentence
+    // in `code` must not get a free pass just because the field is normally safe.
+    const body = JSON.stringify({
+      error: { code: "the exile who hides", type: "invalid_request_error" },
+    });
+    expect(gatewayErrorDetail(body)).toBe("type=invalid_request_error");
+  });
+
+  it("keeps nothing from a body that is not JSON", () => {
+    expect(gatewayErrorDetail("<html><body>502 Bad Gateway: quokka</body></html>")).toBe(
+      "unparseable error body",
+    );
+  });
+
+  it("keeps nothing from JSON without an error object", () => {
+    expect(gatewayErrorDetail('{"detail":"quokka"}')).toBe("no error object in body");
+    expect(gatewayErrorDetail("null")).toBe("no error object in body");
+  });
+
+  it("preserves the no_providers_available signal that ZDR routing depends on", () => {
+    // Classification reads the raw body, but the operator-visible message must still
+    // name the reason a ZDR-only model could not be served (GOO-415).
+    const body = JSON.stringify({ error: { code: "no_providers_available" } });
+    expect(gatewayErrorDetail(body)).toContain("no_providers_available");
   });
 });
 

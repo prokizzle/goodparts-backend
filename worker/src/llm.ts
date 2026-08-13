@@ -96,6 +96,56 @@ async function gatewayFetch(url: string, init: RequestInit): Promise<Response> {
   }
 }
 
+/**
+ * A gateway error body reduced to the provider's own error taxonomy, with the
+ * free-text `message` dropped.
+ *
+ * WHY the body cannot be included verbatim: processEntry writes a failed stage's
+ * `err.message` straight into `pipeline_jobs.error` (pipeline.ts), and the admin
+ * operations dashboard renders that column. A gateway 4xx routinely quotes the
+ * request back inside `error.message` — and on the embedding request the request
+ * body IS the user's entry, verbatim (see the ZDR note on `embed`). So a raw body
+ * puts journal text on an ops page that promises it holds none.
+ *
+ * WHY NOT truncate it instead: a character cap bounds the VOLUME of such an echo,
+ * not its existence — the first 200 characters of an echoed transcript are still
+ * transcript. Only a whitelist holds, so this keeps the three fields that are
+ * machine identifiers in every OpenAI-compatible error shape (`type`, `code`,
+ * `param`) and drops everything else. `ERROR_TOKEN` is what makes the whitelist
+ * provable rather than merely intended: an identifier with no whitespace and no
+ * sentence punctuation cannot carry a transcript, a title, or a person's name.
+ *
+ * `res.status`, the model and the transient/permanent split are unaffected — they
+ * are computed from the response, not from this string — so the diagnostic value
+ * that survives is the part operations actually acts on.
+ */
+const ERROR_TOKEN = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+/** `label=value`, but only if `value` is an identifier and not prose. */
+function errorToken(label: string, value: unknown): string | undefined {
+  if (typeof value !== "string" || !ERROR_TOKEN.test(value)) return undefined;
+  return `${label}=${value}`;
+}
+
+export function gatewayErrorDetail(body: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    // An HTML error page, a proxy notice, a truncated stream: no field to
+    // whitelist, so nothing survives. The status code is already in the message.
+    return "unparseable error body";
+  }
+  const err = (parsed as { error?: Record<string, unknown> } | null)?.error;
+  if (!err || typeof err !== "object") return "no error object in body";
+  const detail = [
+    errorToken("type", err.type),
+    errorToken("code", err.code),
+    errorToken("param", err.param),
+  ].filter((part): part is string => part !== undefined);
+  return detail.length > 0 ? detail.join(" ") : "no machine-readable error code in body";
+}
+
 /** Serving provider label from a gateway/OpenAI-compatible response body. */
 export function servingProviderFromResponse(data: {
   provider?: string;
@@ -161,10 +211,21 @@ async function chatCompletion(
       res.status === 403 ||
       res.status === 404 ||
       /no_providers_available/i.test(body);
-    const msg = `AI Gateway chat ${res.status}: ${body}`;
+    // Classification above reads the whole body; the MESSAGE gets only the
+    // taxonomy fields, because it ends up in pipeline_jobs.error.
+    const msg = `AI Gateway chat ${res.status}: ${gatewayErrorDetail(body)}`;
     throw permanent ? new Error(msg) : new TransientLlmError(msg);
   }
-  const data = (await res.json()) as GatewayChatResponse;
+  // Response.json() is JSON.parse(await this.text()) in undici, so a malformed 200 throws a
+  // SyntaxError carrying a window of the body — and this body is model output derived from the
+  // journal. Same reduction as the error paths above; transient because a truncated response
+  // is worth one retry.
+  let data: GatewayChatResponse;
+  try {
+    data = (await res.json()) as GatewayChatResponse;
+  } catch {
+    throw new TransientLlmError(`AI Gateway chat ${res.status}: malformed response body`);
+  }
   const choice = data.choices?.[0];
   const provider = servingProviderFromResponse(data);
   // Record telemetry BEFORE callers decide truncation/empty are failures: those
@@ -230,10 +291,19 @@ export async function embed(text: string): Promise<number[]> {
         res.status === 403 ||
         res.status === 404 ||
         /no_providers_available/i.test(body);
-      const msg = `AI Gateway embed ${res.status}: ${body}`;
+      // Same reduction as chat, and it matters more here: the request this failed
+      // on carried `cleanedTranscript ?? transcript` as its input, so an echoing
+      // 400 is an echo of the entire entry.
+      const msg = `AI Gateway embed ${res.status}: ${gatewayErrorDetail(body)}`;
       throw permanent ? new Error(msg) : new TransientLlmError(msg);
     }
-    const data = (await res.json()) as { data?: { embedding?: number[] }[] };
+    // Same guard as chat(): a malformed 200 would otherwise throw a SyntaxError quoting the body.
+    let data: { data?: { embedding?: number[] }[] };
+    try {
+      data = (await res.json()) as { data?: { embedding?: number[] }[] };
+    } catch {
+      throw new TransientLlmError(`AI Gateway embed ${res.status}: malformed response body`);
+    }
     const vector = data.data?.[0]?.embedding;
     if (!Array.isArray(vector) || vector.length === 0) {
       throw new Error("AI Gateway returned an empty embedding");
@@ -243,24 +313,11 @@ export async function embed(text: string): Promise<number[]> {
 }
 
 /**
- * Robustly extract a JSON object from an LLM response: strips markdown fences,
- * then balanced-brace scans (string/escape aware) so trailing prose or stray
- * braces don't break parsing.
+ * Index just past the first balanced `{...}` span at or after `start`, or -1 if the
+ * text runs out first. String/escape aware, so braces inside string values do not
+ * unbalance the count.
  */
-export function extractJsonObject(raw: string): unknown {
-  let text = raw.trim();
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence && fence[1]) text = fence[1].trim();
-
-  try {
-    return JSON.parse(text);
-  } catch {
-    // fall through to balanced scan
-  }
-
-  const start = text.indexOf("{");
-  if (start === -1) throw new Error("no JSON object found in LLM output");
-
+function balancedObjectEnd(text: string, start: number): number {
   let depth = 0;
   let inStr = false;
   let esc = false;
@@ -276,19 +333,54 @@ export function extractJsonObject(raw: string): unknown {
       }
       continue;
     }
-    if (ch === '"') {
-      inStr = true;
-      continue;
-    }
-    if (ch === "{") depth++;
-    else if (ch === "}") {
-      depth--;
-      if (depth === 0) {
-        return JSON.parse(text.slice(start, i + 1));
-      }
-    }
+    if (ch === '"') inStr = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}" && --depth === 0) return i + 1;
   }
-  throw new Error("unbalanced JSON object in LLM output");
+  return -1;
+}
+
+/**
+ * Robustly extract a JSON object from an LLM response: strips markdown fences,
+ * then balanced-brace scans (string/escape aware) so trailing prose or stray
+ * braces don't break parsing.
+ *
+ * Every failure here raises a FIXED message and never the underlying SyntaxError,
+ * because V8 builds that message out of the input: a brace-balanced but invalid
+ * span such as `{"parts":[{"name":"quokka"},]}` throws
+ *   Unexpected token ']', ...""quokka"},]}" is not valid JSON
+ * — a ~20-character window of `text`, which is model output derived from the
+ * user's journal, so the window is a fragment of a part name, a person, a theme.
+ * processEntry writes a failed stage's `err.message` verbatim into
+ * `pipeline_jobs.error` (pipeline.ts), and the admin operations dashboard renders
+ * that column, so the excerpt would land on an ops page.
+ *
+ * Nothing operational is lost. The parser position and the excerpt are only
+ * meaningful against the payload they came from, and the payload is not stored
+ * (per-request Zero Data Retention, above) — so at read time the window can never
+ * be matched back to anything. "It did not parse" is the entire actionable fact.
+ */
+export function extractJsonObject(raw: string): unknown {
+  let text = raw.trim();
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fence && fence[1]) text = fence[1].trim();
+
+  try {
+    return JSON.parse(text);
+  } catch {
+    // fall through to balanced scan
+  }
+
+  const start = text.indexOf("{");
+  if (start === -1) throw new Error("no JSON object found in LLM output");
+  const end = balancedObjectEnd(text, start);
+  if (end === -1) throw new Error("unbalanced JSON object in LLM output");
+
+  try {
+    return JSON.parse(text.slice(start, end));
+  } catch {
+    throw new Error("LLM output was not valid JSON");
+  }
 }
 
 /** Format a number[] as a pgvector literal for SQL inserts. */

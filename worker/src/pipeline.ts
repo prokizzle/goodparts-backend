@@ -239,6 +239,18 @@ export async function processEntry(
     await endLiveActivities(userId, entryId);
     return { status: "done" };
   } catch (err) {
+    // THIS IS THE SINK FOR pipeline_jobs.error, AND IT IS RENDERED ON AN OPS PAGE.
+    // `message` is written verbatim to pipeline_jobs.error by failJob below, and the
+    // admin operations dashboard reads that column and displays it to an operator
+    // who is told it carries no journal content. Nothing sanitizes it here, on
+    // purpose: a filter at this choke point could only cap the length or strip a
+    // charset, and neither distinguishes a leak from a diagnostic — a 200-character
+    // cap on an echoed transcript is still transcript. So the guarantee is made at
+    // every THROW SITE instead, where the code still knows which strings are derived
+    // from user content. If you add a throw anywhere reachable from this try block,
+    // its message must be content-free: no transcript, no model output, no prompt,
+    // no parser excerpt of any of them (see extractJsonObject and gatewayErrorDetail
+    // in llm.ts, which is where this last leaked from).
     const message = err instanceof Error ? err.message : String(err);
     // Report before we only leave a trace in entries.analysis_error — this is the
     // path that produced the invisible "empty content" / truncated-JSON failures.
