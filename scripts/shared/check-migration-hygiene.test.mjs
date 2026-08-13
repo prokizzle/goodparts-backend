@@ -95,6 +95,50 @@ test('findOutOfOrder treats a tie with the base tip as out of order', () => {
   assert.equal(out.length, 1);
 });
 
+// GOO-434 — the two incidents, with their real filenames, classified by KIND. The
+// numeric <= guard above caught both shapes all along; what failed in practice was the
+// reporting (one generic "inserted before the remote tip" message sent incident 2's
+// repair the wrong way) and ref freshness at push time (the hook compared against a
+// stale origin/master). The kind field is what lets the reporter say the right thing.
+
+test('findOutOfOrder classifies same-version-different-name as a version collision (GOO-434 incident 2)', () => {
+  // 2026-08-13: two open branches both minted 20260813000002. The second to merge
+  // failed CI with `duplicate key ... schema_migrations_pkey (23505)` — not the
+  // behind-tip refusal, so the behind-tip repair text ("rename to after the tip" vs
+  // "repair --status applied") did not describe it, and the preview-branch reset both
+  // incidents needed was nowhere in the message.
+  const out = findOutOfOrder(
+    ['20260813000001_role_category_self_note.sql', '20260813000002_entry_parts_stance.sql'],
+    ['20260813000002_hot_path_fk_indexes.sql'],
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, 'version-collision');
+});
+
+test('findOutOfOrder classifies behind-the-tip-colliding-with-nothing as behind-tip (GOO-434 incident 1)', () => {
+  // 2026-08-12: #118 carried 20260812000001 while #120 merged 20260812000002 first.
+  // No version collided — the branch's file was simply older than the new tip, which
+  // `db push` refuses wholesale.
+  const out = findOutOfOrder(
+    ['20260812000002_transcription_timeout_error_code.sql'],
+    ['20260812000001_subject_assert_distinguishes_fresh_admit.sql'],
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, 'behind-tip');
+});
+
+test('findOutOfOrder classifies a mid-list version collision below the tip as a collision, not behind-tip', () => {
+  // A version can equal a NON-tip base version: it is numerically "behind the tip" but
+  // the failure mode is the duplicate-key one, and the repair is the collision repair.
+  // Classification must key on set membership, not on equality with the tip alone.
+  const out = findOutOfOrder(
+    ['20260812000001_a.sql', '20260812000002_b.sql'],
+    ['20260812000001_c.sql'],
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].kind, 'version-collision');
+});
+
 test('findOutOfOrder passes when the base has no migrations', () => {
   // The first migration in a repo has nothing to be out of order with.
   assert.deepEqual(findOutOfOrder([], [TIP]), []);

@@ -159,10 +159,29 @@ export function findOutOfOrder(baseFilenames, addedFilenames, backfilled = new S
     .sort();
   const tip = baseVersions[baseVersions.length - 1];
   if (tip === undefined) return [];
+  const baseSet = new Set(baseVersions);
   return addedFilenames
     .map((name) => ({ name, version: parseVersion(name) }))
     .filter((m) => m.version !== null && m.version <= tip && !backfilled.has(m.version))
-    .map((m) => ({ ...m, tip }));
+    .map((m) => ({
+      ...m,
+      tip,
+      // The two ways a version can sort at-or-before the base tip are different
+      // failures with different repairs, and GOO-434's second incident showed the
+      // generic "inserted before the remote tip" message sending the repair the wrong
+      // way for one of them:
+      //
+      //   'version-collision' — an added file whose VERSION already exists on the base
+      //     under a different filename. The migration runner keys
+      //     supabase_migrations.schema_migrations on version alone, so applying both
+      //     raises duplicate key 23505 (GOO-434 incident 2: two branches both minted
+      //     20260813000002 while both were open; the second to merge detonated in CI).
+      //     A base file with the SAME name is not "added" and never reaches here.
+      //
+      //   'behind-tip' — a version older than the tip and colliding with nothing.
+      //     `db push` refuses the whole batch (GOO-434 incident 1 / GOO-347's shape).
+      kind: baseSet.has(m.version) ? 'version-collision' : 'behind-tip',
+    }));
 }
 
 /** Migration files present on disk that git does not track. */
@@ -695,11 +714,32 @@ function main(argv = process.argv.slice(2)) {
   } else {
     const added = onDisk.filter((name) => !base.includes(name));
     const outOfOrder = findOutOfOrder(base, added, backfilled);
-    if (outOfOrder.length > 0) {
+    const collisions = outOfOrder.filter((m) => m.kind === 'version-collision');
+    const behind = outOfOrder.filter((m) => m.kind === 'behind-tip');
+
+    if (collisions.length > 0) {
+      failed = true;
+      report(
+        `Migration version collisions with ${baseRef} (same version, different filename):`,
+        collisions.map((m) => `${m.name} — version ${m.version} already exists on ${baseRef}`),
+      );
+      console.error('\n  The migration runner keys schema_migrations on VERSION alone, so applying');
+      console.error('  both files raises `duplicate key value violates unique constraint');
+      console.error('  "schema_migrations_pkey" (23505)` — pgTAP, SQL integration, and any db reset');
+      console.error('  fail on every run once the other file is on the base (GOO-434, incident 2:');
+      console.error('  two open branches both minted the same version; the second to merge found out');
+      console.error('  in CI).');
+      console.error('\n  Fix: rename the file to a version AFTER the base tip. Then, if a Supabase');
+      console.error('  preview branch already applied the OLD version, reset that preview branch —');
+      console.error('  it will otherwise report "Remote migration versions not found in local');
+      console.error('  migrations directory" until torn down (both GOO-434 incidents needed this).');
+    }
+
+    if (behind.length > 0) {
       failed = true;
       report(
         `Migrations added out of order (the newest on ${baseRef} is ${outOfOrder[0].tip}):`,
-        outOfOrder.map((m) => m.name),
+        behind.map((m) => m.name),
       );
       console.error('\n  `supabase db push` REFUSES this and applies nothing:');
       console.error('      LegacyDbPushMissingRemoteError: Found local migration files to be');

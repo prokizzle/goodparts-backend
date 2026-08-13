@@ -209,7 +209,18 @@ fi
 UNTRACKED_MIGRATIONS="$(git ls-files --others --exclude-standard -- 'supabase/migrations/*.sql' 2>/dev/null || true)"
 if touches '^supabase/migrations/' || [[ -n "$UNTRACKED_MIGRATIONS" ]]; then
   ran=1
-  log "checking migration hygiene (tracked, unique, in order)"
+  # Fetch origin/master FIRST, and fail if that fetch fails (GOO-434). The hygiene
+  # check's ordering/collision comparison is against origin/master, and a stale local
+  # ref makes it silently vacuous: incident 2 pushed a version that collided with a
+  # migration merged to master hours earlier, this hook said "all checks passed"
+  # against its old ref, and CI found the duplicate-key failure after the fact. A
+  # passed-against-a-stale-ref result must not count as passed — and the push this
+  # hook is guarding needs the same network the fetch does, so failing here does not
+  # block anything the push itself could have done.
+  log "fetching origin/master so the hygiene comparison is against current state"
+  git fetch --quiet origin master \
+    || fail "could not fetch origin/master — the migration ordering check would run against a stale ref (GOO-434)"
+  log "checking migration hygiene (tracked, unique, in order, no version collisions)"
   node scripts/check-migration-hygiene.mjs || fail "migration hygiene check failed"
 fi
 
