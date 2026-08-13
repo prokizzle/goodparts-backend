@@ -1,6 +1,7 @@
 import { assertEquals } from 'jsr:@std/assert@1';
 import {
   ASSEMBLYAI_BASE,
+  runProviderTranscription,
   MAX_AUDIO_BYTES,
   uploadRequest,
   createTranscriptRequest,
@@ -162,3 +163,111 @@ Deno.test('handler rejects an oversized body via Content-Length before touching 
 // getUser(), which would force this suite to require --allow-env or hit the network.
 // Same tradeoff suggest-part-names makes for its env fail-fast branch; the absent-header
 // case above already exercises the pre-network/pre-env 401 guard.
+
+// --- The discard invariant, asserted as BEHAVIOUR (GOO-427) ---------------------------
+//
+// `deleteRequest` is covered above, but only as a pure builder: it proves the DELETE can be
+// constructed, never that it is sent. The property that matters — a transcript this
+// function created is discarded from the provider before it returns — had no test at all,
+// on the one path carrying raw voice audio rather than derived text.
+//
+// These stub fetch and drive the real control flow, so removing the `finally` discard fails
+// them. See also the repo-wide guard in worker/src/__tests__/provider-discard-contract.test.ts,
+// which catches a NEW call site that never discards; this catches THIS one regressing.
+
+interface StubbedCall {
+  method: string;
+  url: string;
+}
+
+/** Routes by "METHOD path", records every call, and 404s anything unscripted. */
+function stubFetch(routes: Record<string, { status?: number; body?: unknown }>) {
+  const calls: StubbedCall[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ method, url });
+    const key = `${method} ${url.replace(ASSEMBLYAI_BASE, '')}`;
+    const route = routes[key];
+    if (!route) return Promise.resolve(new Response('{}', { status: 404 }));
+    return Promise.resolve(
+      new Response(JSON.stringify(route.body ?? {}), { status: route.status ?? 200 }),
+    );
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = original; } };
+}
+
+const AUDIO = new Uint8Array([1, 2, 3]);
+const deleted = (calls: StubbedCall[]) =>
+  calls.filter((c) => c.method === 'DELETE' && c.url === `${ASSEMBLYAI_BASE}/v2/transcript/t1`);
+
+Deno.test('a completed transcript is discarded from the provider', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+    'POST /v2/transcript': { body: { id: 't1' } },
+    'GET /v2/transcript/t1': { body: { status: 'completed', text: 'the words' } },
+    'DELETE /v2/transcript/t1': { body: {} },
+  });
+  try {
+    const res = await runProviderTranscription('k', AUDIO);
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).text, 'the words');
+    assertEquals(deleted(calls).length, 1);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a provider-side transcription error is still discarded', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+    'POST /v2/transcript': { body: { id: 't1' } },
+    'GET /v2/transcript/t1': { body: { status: 'error', error: 'provider said no' } },
+    'DELETE /v2/transcript/t1': { body: {} },
+  });
+  try {
+    const res = await runProviderTranscription('k', AUDIO);
+    assertEquals(res.status, 502);
+    // The audio reached the provider whether or not it transcribed, so the discard is not
+    // conditional on success — that is what putting it in a `finally` buys.
+    assertEquals(deleted(calls).length, 1);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a failing poll still discards the transcript it created', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+    'POST /v2/transcript': { body: { id: 't1' } },
+    'GET /v2/transcript/t1': { status: 500, body: {} },
+    'DELETE /v2/transcript/t1': { body: {} },
+  });
+  try {
+    const res = await runProviderTranscription('k', AUDIO);
+    assertEquals(res.status, 502);
+    assertEquals(deleted(calls).length, 1);
+  } finally {
+    restore();
+  }
+});
+
+// The header's documented caveat, pinned as a test rather than left as prose. This is the
+// ONE path where audio can outlive the request: the upload landed, but no transcript id
+// came back, so there is nothing to address a DELETE to. Asserting it keeps the gap
+// visible and makes it obvious if a future change closes it — this test would start
+// failing, which is the signal to update decision 004 and delete it.
+Deno.test('KNOWN GAP: a failed transcript-create leaves the upload undiscarded', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+    'POST /v2/transcript': { status: 500, body: {} },
+  });
+  try {
+    const res = await runProviderTranscription('k', AUDIO);
+    assertEquals(res.status, 502);
+    assertEquals(calls.filter((c) => c.method === 'DELETE').length, 0);
+  } finally {
+    restore();
+  }
+});

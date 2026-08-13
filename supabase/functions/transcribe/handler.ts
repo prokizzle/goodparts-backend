@@ -137,52 +137,16 @@ function stringField(body: unknown, field: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-export const handler = async (req: Request): Promise<Response> => {
-  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
-  if (req.method !== 'POST') return jsonError(405, 'method not allowed');
-
-  // Guard on header *presence* before any Deno.env/network access, so this branch
-  // (and the OPTIONS/405 branches above) stay unit-testable with a flag-free
-  // `deno test` — mirrors suggest-part-names' not_authenticated fast path.
-  const authHeader = req.headers.get('Authorization');
-  if (!authHeader) return jsonError(401, 'unauthorized');
-
-  // Reject a declared-oversized body before spending a Supabase auth round-trip or
-  // buffering it into memory. Content-Length is client-declared (a lying/absent
-  // header is re-checked against the real buffered length below), but a cheap first
-  // line of defense against a huge payload is worth it even so.
-  if (exceedsMaxAudio(req.headers.get('Content-Length'))) return jsonError(413, 'audio too large');
-
-  // Fail fast on a misconfigured deploy — missing Supabase creds or the provider key —
-  // rather than surfacing it later as a generic upload/transcript failure.
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  const key = Deno.env.get('ASSEMBLYAI_API_KEY');
-  if (!supabaseUrl || !supabaseAnonKey || !key) return jsonError(500, 'server misconfigured');
-
-  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-    global: { headers: { Authorization: authHeader } },
-    auth: { persistSession: false },
-  });
-  // Don't ignore the error — an unusable/expired session or a token-verification
-  // failure both mean we can't establish the caller, so answer 401 either way.
-  const { data: userData, error: userErr } = await supabase.auth.getUser();
-  if (userErr || !userData?.user) return jsonError(401, 'unauthorized');
-
-  // Buffering the body can throw (client abort / malformed chunked transfer); map it
-  // to a clean CORS'd error instead of an unshaped 500.
-  let audio: Uint8Array;
-  try {
-    audio = new Uint8Array(await req.arrayBuffer());
-  } catch (e) {
-    console.error('transcribe: failed to read request body:', e);
-    return jsonError(400, 'could not read audio');
-  }
-  if (audio.byteLength === 0) return jsonError(400, 'empty audio');
-  // Re-check the real buffered size in case Content-Length was absent (or lied about
-  // being under the cap) — the guard above is a fast pre-check, not the only one.
-  if (audio.byteLength > MAX_AUDIO_BYTES) return jsonError(413, 'audio too large');
-
+/**
+ * Upload -> create -> poll -> DELETE, against the provider. Split out of `handler` so the
+ * discard invariant can be tested: driving it through `handler` needs Deno.env plus a
+ * Supabase auth round-trip, which is why "a completed transcript is followed by a DELETE"
+ * had no test at all — only `deleteRequest` as a pure builder, which proves the request can
+ * be BUILT, not that it is ever SENT (GOO-427).
+ *
+ * Everything below is unchanged; only its address is new.
+ */
+export async function runProviderTranscription(key: string, audio: Uint8Array): Promise<Response> {
   // 1) upload — deliberately OUTSIDE the poll try/finally below: there's no `id` yet
   // to discard here, so a network/TLS throw or invalid-JSON response just needs a
   // clean, CORS'd error response, not the discard machinery. Without this catch, a
@@ -258,4 +222,53 @@ export const handler = async (req: Request): Promise<Response> => {
       console.error(`transcribe: failed to discard transcript ${id}:`, e);
     }
   }
+}
+
+export const handler = async (req: Request): Promise<Response> => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return jsonError(405, 'method not allowed');
+
+  // Guard on header *presence* before any Deno.env/network access, so this branch
+  // (and the OPTIONS/405 branches above) stay unit-testable with a flag-free
+  // `deno test` — mirrors suggest-part-names' not_authenticated fast path.
+  const authHeader = req.headers.get('Authorization');
+  if (!authHeader) return jsonError(401, 'unauthorized');
+
+  // Reject a declared-oversized body before spending a Supabase auth round-trip or
+  // buffering it into memory. Content-Length is client-declared (a lying/absent
+  // header is re-checked against the real buffered length below), but a cheap first
+  // line of defense against a huge payload is worth it even so.
+  if (exceedsMaxAudio(req.headers.get('Content-Length'))) return jsonError(413, 'audio too large');
+
+  // Fail fast on a misconfigured deploy — missing Supabase creds or the provider key —
+  // rather than surfacing it later as a generic upload/transcript failure.
+  const supabaseUrl = Deno.env.get('SUPABASE_URL');
+  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const key = Deno.env.get('ASSEMBLYAI_API_KEY');
+  if (!supabaseUrl || !supabaseAnonKey || !key) return jsonError(500, 'server misconfigured');
+
+  const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    global: { headers: { Authorization: authHeader } },
+    auth: { persistSession: false },
+  });
+  // Don't ignore the error — an unusable/expired session or a token-verification
+  // failure both mean we can't establish the caller, so answer 401 either way.
+  const { data: userData, error: userErr } = await supabase.auth.getUser();
+  if (userErr || !userData?.user) return jsonError(401, 'unauthorized');
+
+  // Buffering the body can throw (client abort / malformed chunked transfer); map it
+  // to a clean CORS'd error instead of an unshaped 500.
+  let audio: Uint8Array;
+  try {
+    audio = new Uint8Array(await req.arrayBuffer());
+  } catch (e) {
+    console.error('transcribe: failed to read request body:', e);
+    return jsonError(400, 'could not read audio');
+  }
+  if (audio.byteLength === 0) return jsonError(400, 'empty audio');
+  // Re-check the real buffered size in case Content-Length was absent (or lied about
+  // being under the cap) — the guard above is a fast pre-check, not the only one.
+  if (audio.byteLength > MAX_AUDIO_BYTES) return jsonError(413, 'audio too large');
+
+  return runProviderTranscription(key, audio);
 };

@@ -179,7 +179,80 @@ strictly better than the status quo (mass false-failure on every worker outage)"
 
 ## Outcomes
 
-Outcomes to be documented as the project evolves.
+### The discard invariant now has a test (GOO-427, 2026-08-13)
+
+Discarding the provider-side transcript was enforced by code and a comment, with nothing
+asserting it. That is the configuration that has failed repeatedly here: of the invariants
+on the LLM path, the one with a test (per-request ZDR) held at all three call sites, and
+every one without a test drifted (GOO-425). The audio path had not drifted — but the only
+thing keeping it correct was that nobody had edited it.
+
+Two checks now cover it, deliberately at different levels:
+
+- `supabase/functions/transcribe/index.test.ts` stubs fetch and drives the real control
+  flow, asserting a DELETE is issued on success, on a provider-side transcription error,
+  and on a failing poll. Verified by mutation: removing the `finally` discard fails exactly
+  those three.
+- `worker/src/__tests__/provider-discard-contract.test.ts` is a repo-wide grep guard, a
+  sibling to the gateway privacy contract test. It asserts every file that creates a
+  transcript also contains a DELETE for one, so a NEW call site cannot be added with no
+  discard at all. It cannot prove the DELETE is reached — grep does not know control flow —
+  which is why the behavioural tests exist alongside it.
+
+`runProviderTranscription` was extracted from `handler` to make the first possible: driving
+the flow through `handler` needs `Deno.env` plus a Supabase auth round-trip, which is why
+this property had no test. Only `deleteRequest` was covered, as a pure builder — proof the
+request can be BUILT, never that it is SENT.
+
+### The pre-id gap is accepted, and pinned (GOO-427, 2026-08-13)
+
+The caveat in the handler header is real and stays: if the upload succeeds but
+transcript-CREATE fails before an `id` comes back, there is nothing to address a DELETE to,
+and that audio relies on AssemblyAI's own upload-retention window. Closing it needs either
+a provider API for deleting by upload URL, or the async job + webhook design this decision
+already prefers.
+
+It is now asserted rather than merely described — `KNOWN GAP: a failed transcript-create
+leaves the upload undiscarded` states the current behaviour as a test. If a future change
+closes the gap, that test fails, which is the signal to update this section and delete it.
+A gap recorded only in prose gets fixed silently or not at all; one recorded as a test
+announces its own resolution.
+
+### Training vs retention: not the same guarantee, and only one is asserted (GOO-427)
+
+The shipped copy is "Encrypted · never trains AI". Worth separating what backs that on each
+path, because they are not equivalent:
+
+| path | what is asserted | how |
+| -- | -- | -- |
+| LLM (chat, embeddings) | **retention** — `zeroDataRetention: true` | per request, on every call, enforced by a repo-wide test; the gateway fails closed with `no_providers_available` if no compliant provider can serve |
+| audio (AssemblyAI) | **discard** — the transcript is deleted after use | per request, now tested (above) |
+| audio — **training** | nothing in this repository | account-level setting at the provider |
+
+AssemblyAI's no-training commitment is **opt-out**: their support documentation describes
+"an option for customers to opt out of AssemblyAI using your data to train our artificial
+intelligence and machine learning models", with the commitment itself in their terms
+(§4.3(b)) once elected. Retrieved 2026-08-13 —
+https://support.assemblyai.com/articles/5930031898-how-to-opt-out-of-data-sharing-for-model-training
+
+So on the audio path the training half of the shipped promise rests on a dashboard setting,
+not on anything this repository sends or can verify. That is a different kind of guarantee
+from the LLM path, where the assertion travels with every request and a test fails if any
+call site omits it.
+
+**Open, and deliberately not resolved here** — it needs someone with account access:
+
+1. Confirm whether the Model Improvement Program opt-out is elected on the account the
+   `ASSEMBLYAI_API_KEY` belongs to, and record the evidence (a dated screenshot or support
+   confirmation) so the claim is auditable rather than assumed.
+2. If it is not elected, elect it — or reconcile the copy, because "never trains AI" would
+   not be true of the audio path.
+
+Deliberately NOT closed by adding a per-request flag: AssemblyAI's transcript API has no
+equivalent of the gateway's per-call ZDR option, so there is nothing to assert in the
+request and a test could only check for something that does not exist. The honest record is
+that this half is contractual and account-scoped, and that its verification lives outside
+the codebase.
 
 ## Related
 
