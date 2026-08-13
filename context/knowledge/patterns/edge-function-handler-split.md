@@ -174,7 +174,7 @@ on it would fail all six files at once.
 ## Files Using This Pattern
 
 - `supabase/functions/transcribe/index.ts` — three-line entrypoint; imports `handler` from `./handler.ts` and calls `Deno.serve(handler)`.
-- `supabase/functions/transcribe/handler.ts` — all proxy logic plus exported helpers `uploadRequest`, `createTranscriptRequest`, `pollUrl`, `deleteRequest`, `parseTranscriptText`, `pollPlan`, `exceedsMaxAudio`, and the constants `ASSEMBLYAI_BASE` / `MAX_AUDIO_BYTES`.
+- `supabase/functions/transcribe/handler.ts` — all proxy logic plus exported helpers `uploadRequest`, `createTranscriptRequest`, `pollUrl`, `deleteRequest`, `parseTranscriptText`, `pollPlan`, `exceedsMaxAudio`, `isDeclaredEmpty`, `byteCappedStream`, `runProviderTranscription`, the `AudioTooLargeError` class, and the constants `ASSEMBLYAI_BASE` / `MAX_AUDIO_BYTES`.
 - `supabase/functions/transcribe/index.test.ts` — imports all of the above from `./handler.ts`; asserts the helpers and the pre-env guard branches of `handler`.
 - `supabase/functions/suggest-part-names/index.ts` — byte-identical three-line entrypoint.
 - `supabase/functions/suggest-part-names/handler.ts` — exports `handler` alongside the pure helpers `buildUser`, `extractJsonObject`, `parseSuggestions`, `clampLimit`, and the `PartRow` / `Suggestion` types; same per-function `deno.json` pin of `@supabase/supabase-js@2.112.2` and `CORS` constant.

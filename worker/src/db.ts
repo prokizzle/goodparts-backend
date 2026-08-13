@@ -47,10 +47,13 @@ function parsePgmqMessage(message: unknown): Record<string, unknown> {
   return (message ?? {}) as Record<string, unknown>;
 }
 
-export async function readJobs(queue: string): Promise<PipelineMessage[]> {
+export async function readJobs(
+  queue: string,
+  batch: number = config.batchSize,
+): Promise<PipelineMessage[]> {
   const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
     select msg_id, read_ct, message
-    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${batch})
   `;
   return rows.map((r) => {
     const payload = parsePgmqMessage(r.message) as {

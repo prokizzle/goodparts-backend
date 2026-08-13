@@ -8,10 +8,11 @@ import {
   readSeedJobs,
   updateEntry,
 } from "./db.ts";
+import type { PipelineMessage } from "./db.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
-import { isUuid } from "./util.ts";
+import { isUuid, mapWithConcurrency } from "./util.ts";
 
 let stopped = false;
 export function stop(): void {
@@ -26,6 +27,65 @@ function sleep(ms: number): Promise<void> {
 // readJobs defaults a missing entry_id to "" (db.ts), so a malformed id would raise
 // 22P02, leave the message unarchived, and redeliver forever. Shared with the webhook
 // handler in index.ts, which has the same hazard against AssemblyAI's 5xx retries.
+
+/**
+ * Group a batch's messages by userId, preserving arrival order within each group and
+ * across groups (a group's position is its first message's position). Used by
+ * drainEntryPipeline and drainPostEnrichment so entryConcurrency bounds concurrency
+ * across GROUPS — i.e. across different users — never within one user's own messages,
+ * which always run serially via processGroupSerially below.
+ *
+ * That restriction isn't optional. Before this task, maxScale=1 plus a fully serial
+ * drain loop made two of one user's messages being in flight at once structurally
+ * impossible, so nothing downstream was ever built to tolerate it:
+ *   - endLiveActivities (pipeline.ts) ends a user's Live Activity once THAT USER's
+ *     pending job count reaches zero. Its docstring assumes a single observer of that
+ *     drained-batch state; two of the same user's entries finishing concurrently could
+ *     each independently observe pending===0 and both fire the end-of-batch push.
+ *   - the post-enrichment summary stages (summarize-persons, summarize-parts)
+ *     recompute and last-write persons.summary / parts.summary rows keyed to the
+ *     user's people/parts. Two of that user's messages racing wouldn't corrupt a row
+ *     (each write is a self-consistent recompute), but it burns the LLM call twice and
+ *     leaves the result dependent on write order — redundant spend, nondeterministic
+ *     outcome.
+ * Concurrency across DIFFERENT users hits neither hazard (the audit's original
+ * motivating scenario), so this groups instead of just re-serializing everything.
+ *
+ * A message with no valid userId can't be attributed to a real user's batch — grouping
+ * every such message together would serialize unrelated malformed messages against
+ * each other for no reason, so each gets its own singleton group instead. This is
+ * independent of processOne's isUuid(entryId) guard below: a message can have a fine
+ * userId and a malformed entryId, or vice versa, and each guard handles its own field.
+ */
+function groupByUserId(messages: PipelineMessage[]): PipelineMessage[][] {
+  const groups: PipelineMessage[][] = [];
+  const byUser = new Map<string, PipelineMessage[]>();
+  for (const m of messages) {
+    if (!isUuid(m.userId)) {
+      groups.push([m]); // singleton — no valid user to serialize against
+      continue;
+    }
+    const existing = byUser.get(m.userId);
+    if (existing) {
+      existing.push(m);
+    } else {
+      const group = [m];
+      byUser.set(m.userId, group);
+      groups.push(group);
+    }
+  }
+  return groups;
+}
+
+/** Run one group's messages through `processOne` serially, in arrival order. */
+async function processGroupSerially(
+  group: PipelineMessage[],
+  processOne: (m: PipelineMessage) => Promise<void>,
+): Promise<void> {
+  for (const m of group) {
+    await processOne(m);
+  }
+}
 
 /** Drain the transcription queue (async AssemblyAI submission for long audio). */
 async function drainTranscription(): Promise<number> {
@@ -81,9 +141,9 @@ async function drainTranscription(): Promise<number> {
 }
 
 /** Drain the entry_pipeline queue (the synchronous LLM stages). */
-async function drainEntryPipeline(): Promise<number> {
-  const messages = await readJobs(config.queues.entryPipeline);
-  for (const m of messages) {
+export async function drainEntryPipeline(): Promise<number> {
+  const messages = await readJobs(config.queues.entryPipeline, config.entryConcurrency);
+  async function processOne(m: PipelineMessage): Promise<void> {
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
       // and every query below would raise 22P02 and leave the message for redelivery.
@@ -92,7 +152,7 @@ async function drainEntryPipeline(): Promise<number> {
       if (!isUuid(m.entryId)) {
         console.warn("worker: archiving malformed message (no valid entry_id)", m.msgId);
         await archiveMessage(config.queues.entryPipeline, m.msgId);
-        continue;
+        return;
       }
       if (m.readCt > config.maxAttempts) {
         await updateEntry(m.entryId, {
@@ -102,7 +162,7 @@ async function drainEntryPipeline(): Promise<number> {
         await failJob(m.entryId, "max delivery attempts exceeded");
         await archiveMessage(config.queues.entryPipeline, m.msgId);
         console.warn("worker: poison message archived", m.entryId);
-        continue;
+        return;
       }
       const result = await processEntry(m.entryId, m.userId);
       await archiveMessage(config.queues.entryPipeline, m.msgId);
@@ -112,13 +172,24 @@ async function drainEntryPipeline(): Promise<number> {
       console.error("worker: entry processing error (will retry)", m.entryId, err);
     }
   }
+  // Bounded overlap (perf audit 2026-08-13): with the serial for-of, one entry's
+  // multi-minute LLM run meant no other message on ANY queue was even read. Each
+  // message keeps its own catch — a throw leaves that message for VT redelivery
+  // without touching its neighbors, exactly as the serial loop did. Grouped by user
+  // first (groupByUserId) so the concurrency is across DIFFERENT users only — see
+  // that function's comment for the two hazards that make same-user messages stay
+  // serial.
+  const groups = groupByUserId(messages);
+  await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
+    processGroupSerially(group, processOne),
+  );
   return messages.length;
 }
 
 /** Drain the post_enrichment queue (fire-and-forget forecast/memory/embed). */
-async function drainPostEnrichment(): Promise<number> {
-  const messages = await readJobs(config.queues.postEnrichment);
-  for (const m of messages) {
+export async function drainPostEnrichment(): Promise<number> {
+  const messages = await readJobs(config.queues.postEnrichment, config.entryConcurrency);
+  async function processOne(m: PipelineMessage): Promise<void> {
     try {
       await processPostEnrichment(m.entryId, m.userId);
     } catch (err) {
@@ -127,6 +198,17 @@ async function drainPostEnrichment(): Promise<number> {
     // Always archive — post-enrichment is best-effort and must not loop.
     await archiveMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
   }
+  // Bounded overlap (perf audit 2026-08-13): same motivation as drainEntryPipeline.
+  // Each message stays individually best-effort and is always archived regardless of
+  // its neighbors' outcome, so overlapping them changes nothing about the error
+  // contract — only how many entries' post-enrichment can be in flight at once. Grouped
+  // by user first (groupByUserId), same reason as drainEntryPipeline: this queue's own
+  // summary stages recompute shared per-user rows, so same-user messages must stay
+  // serial even though this loop's error handling was already safe either way.
+  const groups = groupByUserId(messages);
+  await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
+    processGroupSerially(group, processOne),
+  );
   return messages.length;
 }
 

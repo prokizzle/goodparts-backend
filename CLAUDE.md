@@ -40,11 +40,11 @@ Migration lint (what CI runs, per changed file):
 npx --yes squawk-cli --config .squawk.toml supabase/migrations/<migration>.sql
 ```
 
-Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`:
+Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`. The bare `deno test -A <path>` fails standalone (`TS2307: Import "@supabase/supabase-js" not a dependency` — Deno does not auto-discover the function's own `deno.json` from this repo root), so pass `--config`/`--lock` explicitly, same as CI (`.github/workflows/edge-functions.yml`):
 
 ```bash
-deno test -A supabase/functions/transcribe/index.test.ts
-deno test -A supabase/functions/suggest-part-names/index.test.ts
+deno test -A --config=supabase/functions/transcribe/deno.json --lock=supabase/functions/transcribe/deno.lock --frozen supabase/functions/transcribe/index.test.ts
+deno test -A --config=supabase/functions/suggest-part-names/deno.json --lock=supabase/functions/suggest-part-names/deno.lock --frozen supabase/functions/suggest-part-names/index.test.ts
 ```
 
 Seed script and evals:
@@ -96,12 +96,14 @@ post_enrichment  -> POST_ENRICHMENT_STAGES                    (best-effort)
 seed_prompts     -> user-level onboarding seed                (best-effort)
 ```
 
+`entry_pipeline` and `post_enrichment` each process up to `WORKER_ENTRY_CONCURRENCY` different users' messages concurrently (default 2); `transcription` and `seed_prompts` stay fully serial. Within that, one user's own messages always run strictly serially — never two of the same user's entries in flight at once (`worker.ts`'s `groupByUserId` + `processGroupSerially`).
+
 Two entry paths converge on `entry_pipeline`:
 
 - **Text**: `submit_entry` writes the transcript inline and enqueues `entry_pipeline`.
 - **Audio**: client uploads `{uid}/{jobId}.wav` to the `entry-audio` bucket → `submit_audio_entry` enqueues `transcription` → the worker submits to AssemblyAI and **deletes the audio** → AssemblyAI calls `POST /webhooks/transcription?entry_id=…` → `handleTranscriptionWebhook` writes the transcript and enqueues `entry_pipeline` in one transaction.
 
-Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `stages/types.ts`. `ENTRY_STAGES` (cleanup → analyze → detect-persons → summarize-persons → map-relationships) is user-visible and **terminal on failure**: a throw marks the entry `failed` and the job `failed`, and the message is archived. `POST_ENRICHMENT_STAGES` (forecast, summarize-parts, synthesize-memory, embed, suggest-prompts, and three detect-* stages) is wrapped per-stage in try/catch and **always archived** — a failure there must never disturb an already-enriched entry.
+Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `stages/types.ts`. `ENTRY_STAGES` (cleanup → analyze → detect-persons → map-relationships) is user-visible and **terminal on failure**: a throw marks the entry `failed` and the job `failed`, and the message is archived. `POST_ENRICHMENT_STAGES` runs as a serial head [embed, summarize-persons] → concurrent batch of 6 at concurrency 3 [forecast, summarize-parts, synthesize-memory, detect-duplicates, detect-person-duplicates, detect-rename-candidates] → serial tail [suggest-prompts]; per-stage try/catch and **always archived** — a failure there must never disturb an already-enriched entry.
 
 The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` (Cloud Run). The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
 

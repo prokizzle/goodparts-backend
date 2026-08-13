@@ -86,17 +86,23 @@ export const ENTRY_STAGES: Stage[] = [
   cleanupStage,
   analyzeStage,
   detectPersonsStage,
-  summarizePersonsStage,
   mapRelationshipsStage,
 ];
 
 // Post-enrichment stages — run off the post_enrichment queue, fire-and-forget,
 // each non-fatal (a failure here does not fail the already-enriched entry).
+// processPostEnrichment (pipeline.ts) does not run this array as a flat serial loop:
+// the first SERIAL_HEAD_STAGES (2 — embedStage, summarizePersonsStage) run first and
+// in order, the rest run concurrently at mapWithConcurrency(batch, 3, ...) EXCEPT
+// suggestPromptsStage, which is pulled out and run alone as a serial tail after the
+// batch finishes (it reads persons.summary and parts.summary, written by the head and
+// by summarizePartsStage in the batch).
 export const POST_ENRICHMENT_STAGES: Stage[] = [
+  embedStage,
+  summarizePersonsStage,
   forecastStage,
   summarizePartsStage,
   synthesizeMemoryStage,
-  embedStage,
   suggestPromptsStage,
   detectDuplicatesStage,
   detectPersonDuplicatesStage,
@@ -128,7 +134,11 @@ attribution to it:
 - `worker/src/stages/analyze.ts` — stage `"analyzing"`; produces the `AnalysisResult` placed on
   `ctx.analysis`.
 - `worker/src/stages/detect-persons.ts` — stage `"detecting_persons"`.
-- `worker/src/stages/summarize-persons.ts` — stage `"detecting_persons"`.
+- `worker/src/stages/summarize-persons.ts` — stage `"summarizing_persons"`, post-enrichment
+  (moved out of `ENTRY_STAGES` in the 2026-08-13 perf audit — see the `POST_ENRICHMENT_STAGES`
+  comment in `pipeline.ts` for why: up to 5 serial per-person `chat()` calls were delaying the
+  completed push, and `ENTRY_STAGES` being terminal-on-failure meant one flaky call failed the
+  whole entry after cleanup+analyze+detect were already paid for).
 - `worker/src/stages/map-relationships.ts` — stage `"mapping"`.
 - `worker/src/stages/forecast.ts` — stage `"forecasting"`, post-enrichment.
 - `worker/src/stages/summarize-parts.ts` — stage `"summarizing_parts"`, post-enrichment.

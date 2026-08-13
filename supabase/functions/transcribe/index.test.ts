@@ -10,6 +10,7 @@ import {
   parseTranscriptText,
   pollPlan,
   exceedsMaxAudio,
+  isDeclaredEmpty,
   handler,
 } from './handler.ts';
 
@@ -128,6 +129,18 @@ Deno.test('exceedsMaxAudio treats a non-numeric Content-Length as not-yet-exceed
   assertEquals(exceedsMaxAudio('not-a-number'), false);
 });
 
+Deno.test('isDeclaredEmpty flags a Content-Length of exactly zero', () => {
+  assertEquals(isDeclaredEmpty('0'), true);
+});
+
+Deno.test('isDeclaredEmpty allows a missing, non-zero, or non-numeric Content-Length', () => {
+  // A liar or an omitter isn't caught here — that's the post-upload counted() === 0
+  // check in runProviderTranscription, the real enforcement this only fast-paths.
+  assertEquals(isDeclaredEmpty(null), false);
+  assertEquals(isDeclaredEmpty('1000'), false);
+  assertEquals(isDeclaredEmpty('not-a-number'), false);
+});
+
 // Handler GUARD paths that return before touching Deno.env/Supabase/AssemblyAI (no
 // network, no env access) — mirrors suggest-part-names' unit-testable surface.
 Deno.test('handler answers OPTIONS preflight with CORS', async () => {
@@ -158,6 +171,32 @@ Deno.test('handler rejects an oversized body via Content-Length before touching 
   );
   assertEquals(res.status, 413);
 });
+
+Deno.test('handler rejects a declared-empty body via Content-Length with zero fetch calls', async () => {
+  // '0' is unambiguous — this must return before Deno.env/Supabase/AssemblyAI, so
+  // nothing (not even an incidental fetch from a Supabase client) should ever fire.
+  const originalFetch = globalThis.fetch;
+  let fetchCalls = 0;
+  globalThis.fetch = ((...args: Parameters<typeof fetch>) => {
+    fetchCalls++;
+    return originalFetch(...args);
+  }) as typeof fetch;
+  try {
+    const res = await handler(
+      new Request('http://localhost/transcribe', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer test',
+          'Content-Length': '0',
+        },
+      }),
+    );
+    assertEquals(res.status, 400);
+    assertEquals(fetchCalls, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 // Note: a *present-but-invalid* token (e.g. "Bearer test") isn't unit-tested here —
 // verifying it requires reaching Deno.env (SUPABASE_URL/ANON_KEY) and then Supabase's
 // getUser(), which would force this suite to require --allow-env or hit the network.
@@ -180,25 +219,39 @@ interface StubbedCall {
   url: string;
 }
 
-/** Routes by "METHOD path", records every call, and 404s anything unscripted. */
+/** Routes by "METHOD path", records every call, and 404s anything unscripted.
+ *  A fetch body may now be a ReadableStream (the streaming upload) — a stub that never
+ *  consumes it can deadlock a half-duplex fetch, so drain it here before responding. */
 function stubFetch(routes: Record<string, { status?: number; body?: unknown }>) {
   const calls: StubbedCall[] = [];
   const original = globalThis.fetch;
-  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     calls.push({ method, url });
+    if (init?.body instanceof ReadableStream) {
+      const reader = init.body.getReader();
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    }
     const key = `${method} ${url.replace(ASSEMBLYAI_BASE, '')}`;
     const route = routes[key];
-    if (!route) return Promise.resolve(new Response('{}', { status: 404 }));
-    return Promise.resolve(
-      new Response(JSON.stringify(route.body ?? {}), { status: route.status ?? 200 }),
-    );
+    if (!route) return new Response('{}', { status: 404 });
+    return new Response(JSON.stringify(route.body ?? {}), { status: route.status ?? 200 });
   }) as typeof fetch;
   return { calls, restore: () => { globalThis.fetch = original; } };
 }
 
-const AUDIO = new Uint8Array([1, 2, 3]);
+const streamOf = (...chunks: Uint8Array[]): ReadableStream<Uint8Array> =>
+  new ReadableStream({
+    start(c) {
+      for (const chunk of chunks) c.enqueue(chunk);
+      c.close();
+    },
+  });
+
 const deleted = (calls: StubbedCall[]) =>
   calls.filter((c) => c.method === 'DELETE' && c.url === `${ASSEMBLYAI_BASE}/v2/transcript/t1`);
 
@@ -210,7 +263,7 @@ Deno.test('a completed transcript is discarded from the provider', async () => {
     'DELETE /v2/transcript/t1': { body: {} },
   });
   try {
-    const res = await runProviderTranscription('k', AUDIO);
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])));
     assertEquals(res.status, 200);
     assertEquals((await res.json()).text, 'the words');
     assertEquals(deleted(calls).length, 1);
@@ -227,7 +280,7 @@ Deno.test('a provider-side transcription error is still discarded', async () => 
     'DELETE /v2/transcript/t1': { body: {} },
   });
   try {
-    const res = await runProviderTranscription('k', AUDIO);
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])));
     assertEquals(res.status, 502);
     // The audio reached the provider whether or not it transcribed, so the discard is not
     // conditional on success — that is what putting it in a `finally` buys.
@@ -245,7 +298,7 @@ Deno.test('a failing poll still discards the transcript it created', async () =>
     'DELETE /v2/transcript/t1': { body: {} },
   });
   try {
-    const res = await runProviderTranscription('k', AUDIO);
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])));
     assertEquals(res.status, 502);
     assertEquals(deleted(calls).length, 1);
   } finally {
@@ -264,10 +317,129 @@ Deno.test('KNOWN GAP: a failed transcript-create leaves the upload undiscarded',
     'POST /v2/transcript': { status: 500, body: {} },
   });
   try {
-    const res = await runProviderTranscription('k', AUDIO);
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])));
     assertEquals(res.status, 502);
     assertEquals(calls.filter((c) => c.method === 'DELETE').length, 0);
   } finally {
     restore();
+  }
+});
+
+// --- Streaming cap enforcement (Task 5) ------------------------------------------------
+//
+// arrayBuffer() used to buffer the whole body before any real size check ran. The stream
+// now enforces MAX_AUDIO_BYTES as bytes actually flow through it, so an over-cap body
+// aborts mid-upload rather than after being fully buffered — and, either way, never gets
+// far enough to create a transcript that would need discarding.
+
+Deno.test('an over-cap body aborts during upload with 413 and never creates a transcript', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+  });
+  try {
+    const big = new Uint8Array(1024);
+    // MAX_AUDIO_BYTES / 1024 + 1 chunks exceeds the cap mid-stream.
+    const chunks = Array.from({ length: Math.ceil(MAX_AUDIO_BYTES / 1024) + 1 }, () => big);
+    const res = await runProviderTranscription('k', streamOf(...chunks));
+    assertEquals(res.status, 413);
+    assertEquals(calls.filter((c) => c.url.endsWith('/v2/transcript')).length, 0);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a zero-byte body returns 400 and never creates a transcript', async () => {
+  const { calls, restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+  });
+  try {
+    const res = await runProviderTranscription('k', streamOf());
+    assertEquals(res.status, 400);
+    assertEquals(calls.filter((c) => c.url.endsWith('/v2/transcript')).length, 0);
+  } finally {
+    restore();
+  }
+});
+
+// --- Mechanism-sensitivity: decide from state, never from error identity across fetch --
+//
+// Real Deno fetch does not preserve AudioTooLargeError's class identity when a request-body
+// stream errors mid-upload: ext:deno_fetch catches whatever the stream errored with and
+// re-throws `TypeError: fetch failed` whose `.cause` is a brand-new PLAIN Error carrying only
+// the original message. `stubFetch` above is a same-realm function that drains the stream
+// directly, so AudioTooLargeError surfaces to its catch as itself — it never exercises that
+// wrapping, and would pass even if byteCappedStream's caller went back to `e instanceof
+// AudioTooLargeError`. These tests build stubs that reproduce the real shape instead.
+
+Deno.test('an over-cap body still 413s when fetch wraps the abort as real Deno fetch does', async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: StubbedCall[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ method, url });
+    if (init?.body instanceof ReadableStream) {
+      // Drain byteCappedStream's own output. Its transform errors with AudioTooLargeError
+      // once the running count passes the cap, which rejects this read — catch that and
+      // re-wrap it the way ext:deno_fetch does: identity stripped, message preserved.
+      try {
+        const reader = init.body.getReader();
+        for (;;) {
+          const { done } = await reader.read();
+          if (done) break;
+        }
+      } catch (streamErr) {
+        throw new TypeError('fetch failed', { cause: new Error((streamErr as Error).message) });
+      }
+    }
+    const key = `${method} ${url.replace(ASSEMBLYAI_BASE, '')}`;
+    if (key === 'POST /v2/upload') {
+      return new Response(JSON.stringify({ upload_url: 'https://upload/1' }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const big = new Uint8Array(1024);
+    const chunks = Array.from({ length: Math.ceil(MAX_AUDIO_BYTES / 1024) + 1 }, () => big);
+    const res = await runProviderTranscription('k', streamOf(...chunks));
+    assertEquals(res.status, 413);
+    assertEquals(calls.filter((c) => c.url.endsWith('/v2/transcript')).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+Deno.test('an upstream that answers before draining the body returns 502 without creating a transcript', async () => {
+  // fetch can RESOLVE before the request stream finishes — a server that answers early
+  // leaves counted() at a partial, under-cap value with no error ever crossing the fetch
+  // boundary. completed() is what catches this: it's only set in byteCappedStream's
+  // flush(), which never runs unless the stream is read all the way to `done`. The source
+  // here is itself oversized (more chunks than the cap allows if it were fully drained) to
+  // prove this returns 502 rather than 413 — the cap check never even gets the chance to
+  // see the full count, because the response arrives first.
+  const originalFetch = globalThis.fetch;
+  const calls: StubbedCall[] = [];
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    calls.push({ method, url });
+    const key = `${method} ${url.replace(ASSEMBLYAI_BASE, '')}`;
+    if (key === 'POST /v2/upload' && init?.body instanceof ReadableStream) {
+      // Read a couple of chunks, then answer WITHOUT reaching `done` on the rest.
+      const reader = init.body.getReader();
+      await reader.read();
+      await reader.read();
+      return new Response(JSON.stringify({ upload_url: 'https://upload/1' }), { status: 200 });
+    }
+    return new Response('{}', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const big = new Uint8Array(1024);
+    const chunks = Array.from({ length: Math.ceil(MAX_AUDIO_BYTES / 1024) + 1 }, () => big);
+    const res = await runProviderTranscription('k', streamOf(...chunks));
+    assertEquals(res.status, 502);
+    assertEquals(calls.filter((c) => c.url.endsWith('/v2/transcript')).length, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });

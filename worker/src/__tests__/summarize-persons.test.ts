@@ -1,5 +1,48 @@
-import { describe, it, expect } from "vitest";
-import { buildSummaryPrompt, parsePersonSummary } from "../stages/summarize-persons.ts";
+import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
+
+// summarize-persons.ts imports sql from db.ts and chat from llm.ts; the test file also
+// imports pipeline.ts below, which pulls in every stage module (and THEIR db.ts /
+// storage.ts / assemblyai.ts / sentry.ts imports) — mock shape copied verbatim from
+// post-enrichment-concurrency.test.ts, which solves the same "ESM named-import
+// validation needs every binding" problem for the same import graph.
+vi.mock("../db.ts", () => ({
+  sql: vi.fn(),
+  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  getEntryAudio: vi.fn(async () => null),
+  getEntry: vi.fn(async () => null),
+  completeJob: vi.fn(async () => {}),
+  enqueue: vi.fn(async () => {}),
+  incrementTrial: vi.fn(async () => {}),
+  updateEntry: vi.fn(async () => {}),
+  setJobStage: vi.fn(async () => {}),
+  failJob: vi.fn(async () => {}),
+}));
+vi.mock("../storage.ts", () => ({
+  openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
+  deleteAudio: vi.fn(async () => {}),
+}));
+vi.mock("../assemblyai.ts", () => ({ submitTranscription: vi.fn(async () => "t_1") }));
+vi.mock("../sentry.ts", () => ({
+  captureError: vi.fn(),
+  initSentry: vi.fn(),
+  flushSentry: vi.fn(async () => {}),
+}));
+// Only `chat` needs to be controllable per test; extractJsonObject/embed/toVectorLiteral
+// stay real (importOriginal) so parsePersonSummary's own parsing is exercised for real
+// rather than re-implemented in the mock.
+vi.mock("../llm.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../llm.ts")>();
+  return { ...actual, chat: vi.fn() };
+});
+
+import { buildSummaryPrompt, parsePersonSummary, summarizePersonsStage } from "../stages/summarize-persons.ts";
+import { ENTRY_STAGES, POST_ENRICHMENT_STAGES } from "../pipeline.ts";
+import { sql } from "../db.ts";
+import { chat } from "../llm.ts";
+import { captureError } from "../sentry.ts";
+import type { StageContext } from "../stages/types.ts";
+
+beforeEach(() => vi.clearAllMocks());
 
 describe("parsePersonSummary", () => {
   it("extracts the summary string", () => {
@@ -22,6 +65,15 @@ describe("parsePersonSummary", () => {
 
   it("handles fenced JSON", () => {
     expect(parsePersonSummary('```json\n{"summary":"fenced"}\n```')).toBe("fenced");
+  });
+
+  it("returns empty string on malformed output instead of throwing", () => {
+    // Before this change extractJsonObject's throw propagated out of the stage. The
+    // stage sat in ENTRY_STAGES (terminal on failure), so one malformed LLM response
+    // marked the whole entry failed and discarded the cleanup+analyze+detect spend.
+    // Its sibling parsePartSummary already catches; this pins the parity.
+    expect(parsePersonSummary("no json here at all")).toBe("");
+    expect(parsePersonSummary('{"summary": unbalanced')).toBe("");
   });
 });
 
@@ -51,5 +103,107 @@ describe("buildSummaryPrompt", () => {
     expect(
       buildSummaryPrompt({ personName: "X", relationship: "   ", frequency: 1, mentions: [] }),
     ).toContain("RELATIONSHIP: unspecified");
+  });
+});
+
+describe("stage placement", () => {
+  it("summarize-persons is post-enrichment, not entry-fatal", () => {
+    // Identity, not name equality: after the rename below, no ENTRY_STAGES stage is
+    // named "summarizing_persons" either, so a name-based check on ENTRY_STAGES would
+    // pass vacuously. The object itself must not be in that array.
+    expect(ENTRY_STAGES).not.toContain(summarizePersonsStage);
+    expect(POST_ENRICHMENT_STAGES).toContain(summarizePersonsStage);
+  });
+
+  it("embed stays first in post-enrichment (task 3 depends on it)", () => {
+    expect(POST_ENRICHMENT_STAGES[0]?.name).toBe("embedding");
+  });
+});
+
+describe("summarizePersonsStage.run — one person's chat() rejecting (I1)", () => {
+  // 4 persons at mapWithConcurrency's fanout of 4 (see the stage's run()) means all 4
+  // workers start together — exactly the shape the bug report describes: one rejects,
+  // the other three are still mid-await when that rejection would otherwise propagate.
+  const PERSONS = [
+    { id: "p-alice", name: "Alice", relationship: null, frequency: 2 },
+    { id: "p-bob", name: "Bob", relationship: null, frequency: 1 },
+    { id: "p-carol", name: "Carol", relationship: null, frequency: 3 },
+    { id: "p-dave", name: "Dave", relationship: null, frequency: 1 },
+  ];
+  const MENTIONS: Record<string, { context: string; triggered_parts: string[] }[]> = {
+    "p-alice": [{ context: "Alice helped me cook dinner.", triggered_parts: [] }],
+    "p-bob": [{ context: "Bob was late again.", triggered_parts: [] }],
+    "p-carol": [{ context: "Carol called to check in.", triggered_parts: [] }],
+    "p-dave": [{ context: "Dave lent me his car.", triggered_parts: [] }],
+  };
+  const CTX: StageContext = { entryId: "e1", userId: "u1", transcript: "t", cleanedTranscript: null };
+
+  /** Route the stage's three query shapes to fixture data; record writes for assertions.
+   *  Cast through `Mock` rather than `vi.mocked(sql)`: postgres.js's `Sql` type is a
+   *  deeply overloaded callable (tagged template + `.begin`/`.unsafe`/`.array`/…), and
+   *  matching a mock implementation against its full overload set blows TypeScript's
+   *  instantiation depth (TS2589) — the runtime value is a plain `vi.fn()` either way
+   *  (see the `../db.ts` mock factory above). */
+  function installSqlMock(writes: { personId: string; summary: string }[]) {
+    (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("");
+      if (text.includes("distinct p.id")) {
+        return PERSONS; // the stage's own "who was mentioned in this entry" query
+      }
+      if (text.includes("ep.context, ep.triggered_parts")) {
+        return MENTIONS[values[0] as string] ?? []; // per-person mention lookup
+      }
+      if (text.includes("update public.persons set summary")) {
+        writes.push({ summary: values[0] as string, personId: values[1] as string });
+        return [];
+      }
+      throw new Error(`unexpected sql call in test: ${text}`);
+    }));
+  }
+
+  it("resolves, writes the other three persons' summaries, and reports the failing one instead of orphaning workers", async () => {
+    const writes: { personId: string; summary: string }[] = [];
+    installSqlMock(writes);
+    vi.mocked(chat).mockImplementation(async (opts) => {
+      if (opts.user.startsWith("PERSON: Bob")) {
+        throw new Error("gateway boom");
+      }
+      const name = opts.user.match(/^PERSON: (\S+)/)?.[1] ?? "?";
+      return JSON.stringify({ summary: `${name} shows up as a steady presence.` });
+    });
+
+    // A real, unfixed mapWithConcurrency call here would let Bob's rejection propagate
+    // out of run() while Alice/Carol/Dave's calls are still in flight, unawaited — catch
+    // any escaping rejection at the process level as a second, independent signal
+    // alongside the direct resolves/rejects assertion below.
+    let escaped: unknown = "not called";
+    const onUnhandledRejection = (reason: unknown) => {
+      escaped = reason;
+    };
+    process.on("unhandledRejection", onUnhandledRejection);
+    try {
+      await expect(summarizePersonsStage.run(CTX)).resolves.toBeUndefined();
+      // Give any straggling promise a turn to settle (and, in the unfixed code, to
+      // surface as an unhandled rejection) before asserting nothing escaped.
+      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      process.off("unhandledRejection", onUnhandledRejection);
+    }
+    expect(escaped).toBe("not called");
+
+    const writtenIds = writes.map((w) => w.personId).sort();
+    expect(writtenIds).toEqual(["p-alice", "p-carol", "p-dave"]);
+    expect(writes.some((w) => w.personId === "p-bob")).toBe(false);
+
+    expect(vi.mocked(captureError)).toHaveBeenCalledTimes(1);
+    const [reportedErr, tags] = vi.mocked(captureError).mock.calls[0]!;
+    expect((reportedErr as Error).message).toBe("gateway boom");
+    expect(tags).toMatchObject({
+      flow: "postEnrichment",
+      stage: "summarizing_persons",
+      personId: "p-bob",
+      entryId: "e1",
+      userId: "u1",
+    });
   });
 });

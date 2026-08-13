@@ -1,6 +1,40 @@
 # Changelog
 
-## 2026-08-10 — GOO-415: Migrate LLM routing to Vercel AI Gateway
+## 2026-08-13 — Perf audit fix wave: summarize-persons isolation + doc sweep
+
+- **Worker**: `summarize-persons.ts`'s per-person `summarizeOnePerson` now catches its
+  own failures instead of letting one rejecting `chat()` call escape
+  `mapWithConcurrency` (util.ts), which has no cancellation — an uncaught rejection let
+  up to 3 other in-flight per-person writes keep running, unawaited, past the stage
+  boundary (able to outlive the batch/tail phases of the same entry, and even the same
+  user's next `post_enrichment` message). Errors are now reported per person via
+  `captureError`, tagged the same way `pipeline.ts`'s `runOne` tags a post-enrichment
+  stage failure.
+- **Worker config**: `worker/src/config.ts`'s `entryConcurrency` sizing comment was
+  wrong about where `summarize-persons` fans out (it is the post-enrichment SERIAL
+  HEAD, not inside the concurrent batch) — corrected the per-entry peak concurrency
+  math (~4 head / ~9 batch / ~18 worst-case at the default `WORKER_ENTRY_CONCURRENCY=2`)
+  and added two notes: raising `WORKER_ENTRY_CONCURRENCY` lengthens a same-user group's
+  serial duration under one `PGMQ_VT_SECONDS` window (raise both together), and
+  rolling back to `WORKER_ENTRY_CONCURRENCY=1` does not restore the pre-audit ceiling
+  because the batch-3 and fanout-4 numbers are hardcoded elsewhere.
+- **Docs**: decision 003's Outcomes now records the `PGMQ_VT_SECONDS` 300 → 900 default
+  change (already shipped in code, previously undocumented) without rewriting the
+  Decision section's original 300 figure. `CLAUDE.md` corrected `ENTRY_STAGES` (dropped
+  `summarize-persons`, which moved to post-enrichment), described
+  `POST_ENRICHMENT_STAGES`'s actual serial-head/concurrent-batch/serial-tail shape, noted
+  `entry_pipeline`/`post_enrichment` now process multiple users concurrently with
+  same-user messages strictly serial, and replaced the bare `deno test -A <path>`
+  example (which fails standalone with `TS2307`) with the `--config`/`--lock` form CI
+  actually runs. `context/knowledge/patterns/pipeline-stage-module.md` and
+  `edge-function-handler-split.md` had their stage-registry snippets, a stale stage
+  name/tier (`summarize-persons.ts` was still listed as `"detecting_persons"`), and an
+  incomplete exported-helper list corrected against current source.
+- **Tests**: `supabase/tests/hot_path_fk_indexes_test.sql`'s assertion message for
+  `pipeline_jobs_user_idx` softened — `batchStateFor` filters only on `user_id`
+  (`status` is consumed via a `filter (where …)` clause over the aggregate, not a
+  predicate the index needs), so the message no longer claims the composite shape is
+  something `batchStateFor` requires.
 
 - **Worker**: `AI_GATEWAY_API_KEY` + `https://ai-gateway.vercel.sh/v1` replace
   OpenRouter for all `chat()` / `embed()` calls; per-request

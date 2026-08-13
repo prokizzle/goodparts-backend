@@ -20,7 +20,10 @@ export const ASSEMBLYAI_BASE = 'https://api.eu.assemblyai.com';
 
 export type TranscriptStatus = 'queued' | 'processing' | 'completed' | 'error';
 
-export function uploadRequest(key: string, audio: Uint8Array): { url: string; init: RequestInit } {
+export function uploadRequest(
+  key: string,
+  audio: ReadableStream<Uint8Array> | Uint8Array,
+): { url: string; init: RequestInit } {
   return {
     url: `${ASSEMBLYAI_BASE}/v2/upload`,
     init: { method: 'POST', headers: { authorization: key }, body: audio as BodyInit },
@@ -88,15 +91,76 @@ const POLL_MAX_MS = 5000;
 // an authenticated client sending an oversized payload.
 export const MAX_AUDIO_BYTES = 120 * 1024 * 1024; // 120 MB
 
-/** Pure size check usable before we buffer the body: Content-Length is
+/** Pure size check usable before we ever start reading the body: Content-Length is
  *  attacker-controlled and may be absent, so `null`/unparseable values are NOT
- *  flagged here (they're re-checked against the actual buffered length after
- *  `req.arrayBuffer()` in the handler) — this only rejects a value the client
- *  itself declared to be over the cap. */
+ *  flagged here (the real enforcement is `byteCappedStream`, counting bytes as they
+ *  flow through the stream in `runProviderTranscription`) — this only rejects a value
+ *  the client itself declared to be over the cap. */
 export function exceedsMaxAudio(contentLength: string | null): boolean {
   if (!contentLength) return false;
   const n = Number(contentLength);
   return Number.isFinite(n) && n > MAX_AUDIO_BYTES;
+}
+
+/** Content-Length declared as exactly '0' is unambiguous — reject before spending a
+ *  Supabase auth round-trip or starting the stream at all, restoring the free
+ *  rejection the old buffered code got for this common declared case. An absent or
+ *  lying header (a client that claims non-zero but sends nothing) still falls through
+ *  to the post-upload `counted() === 0` check in `runProviderTranscription`, which is
+ *  the real enforcement — this is purely a fast path for the honest, common case. */
+export function isDeclaredEmpty(contentLength: string | null): boolean {
+  return contentLength === '0';
+}
+
+export class AudioTooLargeError extends Error {}
+
+/** Pass-through that counts bytes as they flow, so the whole body is never buffered.
+ *
+ *  Enforcement is decided from THIS CLOSURE'S STATE — `counted()` and `completed()`,
+ *  read after the upload `fetch` settles — never from catching `AudioTooLargeError` by
+ *  identity across that `fetch`. It cannot be caught by identity: Deno's fetch
+ *  machinery (ext:deno_fetch) wraps whatever a request-body stream errors with into a
+ *  generic `TypeError: fetch failed`, and the wrapped `.cause` is a plain `Error` —
+ *  the `AudioTooLargeError` class identity is stripped, only its message survives. A
+ *  same-realm test stub that calls the transform directly without going through real
+ *  fetch would never see that wrapping and would pass with an `instanceof` check that
+ *  is dead code in production. `AudioTooLargeError` is still thrown into
+ *  `controller.error` purely so it's identifiable in logs server-side; nothing may
+ *  branch on catching it as that type.
+ *
+ *  `completed()` covers a second hazard the counter alone misses: an upstream that
+ *  answers before it has drained the whole request body. `fetch` can RESOLVE (not
+ *  reject) in that case, with `counted()` stuck at whatever was read before the
+ *  response arrived — under the cap, so the counter alone would wrongly treat a
+ *  truncated upload as fine. `completed()` is set true only in `flush()`, which only
+ *  runs when the source stream closes normally (every chunk was consumed), so it
+ *  stays false for that early-response case regardless of what the counter says.
+ *
+ *  Memory is bounded by chunk size instead of MAX_AUDIO_BYTES (~120MB buffered on a
+ *  ~256MB isolate meant two concurrent oversized uploads could OOM it — an
+ *  authenticated-abuse hazard, since the header is optional). */
+export function byteCappedStream(
+  source: ReadableStream<Uint8Array>,
+  cap: number,
+): { stream: ReadableStream<Uint8Array>; counted: () => number; completed: () => boolean } {
+  let count = 0;
+  let done = false;
+  const stream = source.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        count += chunk.byteLength;
+        if (count > cap) {
+          controller.error(new AudioTooLargeError());
+          return;
+        }
+        controller.enqueue(chunk);
+      },
+      flush() {
+        done = true;
+      },
+    }),
+  );
+  return { stream, counted: () => count, completed: () => done };
 }
 
 /** Bounded poll cadence: called AFTER each poll attempt with that attempt's 0-based
@@ -144,25 +208,50 @@ function stringField(body: unknown, field: string): string {
  * had no test at all — only `deleteRequest` as a pure builder, which proves the request can
  * be BUILT, not that it is ever SENT (GOO-427).
  *
- * Everything below is unchanged; only its address is new.
+ * `body` streams straight through to the provider upload (see `byteCappedStream`) instead
+ * of being buffered here first — create/poll/discard below are otherwise unchanged.
  */
-export async function runProviderTranscription(key: string, audio: Uint8Array): Promise<Response> {
+export async function runProviderTranscription(
+  key: string,
+  body: ReadableStream<Uint8Array>,
+): Promise<Response> {
   // 1) upload — deliberately OUTSIDE the poll try/finally below: there's no `id` yet
   // to discard here, so a network/TLS throw or invalid-JSON response just needs a
   // clean, CORS'd error response, not the discard machinery. Without this catch, a
   // thrown fetch/json() would propagate straight out of the handler as an unshaped
   // 500 with no CORS headers.
+  const { stream, counted, completed } = byteCappedStream(body, MAX_AUDIO_BYTES);
   let uploadUrl: string;
   try {
-    const up = uploadRequest(key, audio);
+    const up = uploadRequest(key, stream);
     const upRes = await fetch(up.url, up.init);
     if (!upRes.ok) return jsonError(502, `upload failed (${upRes.status})`);
     uploadUrl = stringField(await upRes.json(), 'upload_url');
     if (!uploadUrl) return jsonError(502, 'upload response missing upload_url');
   } catch (e) {
+    // Decide from the counter, not from catching AudioTooLargeError by identity — see
+    // byteCappedStream's doc comment for why identity does not survive real fetch.
+    // count can only exceed cap via our own controlled abort (transform errors the
+    // instant a chunk pushes it over), so this reads as reliably as `instanceof` would
+    // have if fetch actually preserved it.
+    if (counted() > MAX_AUDIO_BYTES) return jsonError(413, 'audio too large');
     console.error('transcribe: upload request threw:', e);
     return jsonError(502, 'upload failed');
   }
+  // The upload fetch resolving does not by itself prove the whole body made it under
+  // the cap or was even fully read — see byteCappedStream's doc comment for both
+  // hazards this guards against (an accepted-then-aborted body, and an upstream that
+  // answers before draining the request stream).
+  if (counted() > MAX_AUDIO_BYTES) return jsonError(413, 'audio too large');
+  // Emptiness is only knowable after the stream ends. An empty upload created no
+  // transcript (we never POST /v2/transcript below), so there is nothing to discard —
+  // same shape as the documented pre-id gap.
+  if (counted() === 0) return jsonError(400, 'empty audio');
+  // fetch resolving does not mean the request stream was drained — an upstream can
+  // answer before consuming the whole body. Creating a transcript from a possibly
+  // truncated recording would be silent data corruption of the user's journal entry,
+  // so treat an undrained stream as a failed upload rather than proceeding.
+  if (!completed()) return jsonError(502, 'upload incomplete');
 
   // 2) create transcript — same reasoning as the upload block: no `id` exists yet if
   // this throws, so there's nothing for the poll try/finally's discard to clean up.
@@ -235,10 +324,16 @@ export const handler = async (req: Request): Promise<Response> => {
   if (!authHeader) return jsonError(401, 'unauthorized');
 
   // Reject a declared-oversized body before spending a Supabase auth round-trip or
-  // buffering it into memory. Content-Length is client-declared (a lying/absent
-  // header is re-checked against the real buffered length below), but a cheap first
-  // line of defense against a huge payload is worth it even so.
+  // starting the streamed upload. Content-Length is client-declared (a lying/absent
+  // header is re-checked as real bytes flow through byteCappedStream in
+  // runProviderTranscription), but a cheap first line of defense against a huge
+  // payload is worth it even so.
   if (exceedsMaxAudio(req.headers.get('Content-Length'))) return jsonError(413, 'audio too large');
+  // Same idea for the declared-empty case: '0' is unambiguous, so reject it here with
+  // zero network calls instead of paying for a full upload attempt just to discover
+  // the same thing afterward. See isDeclaredEmpty's doc comment for why this is a fast
+  // path only, not the enforcement (that's counted() === 0 post-upload).
+  if (isDeclaredEmpty(req.headers.get('Content-Length'))) return jsonError(400, 'empty audio');
 
   // Fail fast on a misconfigured deploy — missing Supabase creds or the provider key —
   // rather than surfacing it later as a generic upload/transcript failure.
@@ -256,19 +351,10 @@ export const handler = async (req: Request): Promise<Response> => {
   const { data: userData, error: userErr } = await supabase.auth.getUser();
   if (userErr || !userData?.user) return jsonError(401, 'unauthorized');
 
-  // Buffering the body can throw (client abort / malformed chunked transfer); map it
-  // to a clean CORS'd error instead of an unshaped 500.
-  let audio: Uint8Array;
-  try {
-    audio = new Uint8Array(await req.arrayBuffer());
-  } catch (e) {
-    console.error('transcribe: failed to read request body:', e);
-    return jsonError(400, 'could not read audio');
-  }
-  if (audio.byteLength === 0) return jsonError(400, 'empty audio');
-  // Re-check the real buffered size in case Content-Length was absent (or lied about
-  // being under the cap) — the guard above is a fast pre-check, not the only one.
-  if (audio.byteLength > MAX_AUDIO_BYTES) return jsonError(413, 'audio too large');
-
-  return runProviderTranscription(key, audio);
+  // Streamed, not buffered — see byteCappedStream. The Content-Length pre-check above
+  // stays as the cheap first line; the stream cap is the enforcement. The old
+  // "re-check the real buffered length" and "empty audio" checks live inside
+  // runProviderTranscription now, where the byte count actually exists.
+  if (req.body === null) return jsonError(400, 'could not read audio');
+  return runProviderTranscription(key, req.body);
 };

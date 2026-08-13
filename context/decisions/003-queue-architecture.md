@@ -186,7 +186,38 @@ Beyond that, alternatives not documented in the existing codebase.
 
 ## Outcomes
 
-Outcomes to be documented as the project evolves.
+### Visibility timeout raised 300 → 900 alongside bounded entry concurrency (2026-08-13)
+
+The Decision section above still shows `PGMQ_VT_SECONDS` defaulting to 300 — that line is
+left as written because it was correct when this decision was accepted, under the
+drain model of that time (`batchSize=1`, one message processed at a time, fully
+serially). This note records what changed and why, rather than editing history in
+place.
+
+`worker/src/config.ts` now defaults `visibilityTimeoutSec` to 900. The trigger was a
+second perf change to the same file: `entry_pipeline` and `post_enrichment` moved from
+one message at a time to up to `WORKER_ENTRY_CONCURRENCY` (default 2) different users'
+messages in flight together (still grouped so one user's own messages stay strictly
+serial — see `worker.ts`'s `groupByUserId` / `processGroupSerially`, and the Pattern:
+Pipeline Stage Module doc for how `POST_ENRICHMENT_STAGES` itself now runs a serial
+head, a concurrent batch, then a serial tail). At 300s, a single entry's worst-case
+pipeline run could already approach the visibility timeout under serial processing —
+survivable there, because the only thing that could reclaim the message was the very
+run still holding it. With more than one consumer possible, an expiry mid-run now hands
+the SAME entry to a second in-process consumer while the first is still running it. The
+idempotency guards described elsewhere in this codebase (claimJob, the
+already-submitted checks in `processTranscription`, the transcript-guard in the
+webhook) make a double-run harmless rather than corrupting, so 900 is not a
+correctness fix — it just makes the redelivery rare instead of routine, cutting
+wasted duplicate LLM spend.
+
+This coupling is directional and needs re-checking on every future change to either
+value: raising `WORKER_ENTRY_CONCURRENCY` further raises how large a same-user group
+inside one poll batch can get (`readJobs` is called with that value as its limit), and
+`processGroupSerially` runs that whole group back-to-back inside ONE claim — so a
+group's total serial duration scales with `WORKER_ENTRY_CONCURRENCY`, not with a fixed
+per-entry bound. `PGMQ_VT_SECONDS` has to move with it, not after it (see the sizing
+comment on `entryConcurrency` in `worker/src/config.ts`).
 
 ## Related
 

@@ -31,13 +31,13 @@ import { endLiveActivities } from "./apns-sender.ts";
 import { stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
+import { mapWithConcurrency } from "./util.ts";
 
 // Core (synchronous) stages — run before the entry is marked enriched.
 export const ENTRY_STAGES: Stage[] = [
   cleanupStage,
   analyzeStage,
   detectPersonsStage,
-  summarizePersonsStage,
   mapRelationshipsStage,
 ];
 
@@ -50,6 +50,18 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
   // on the transcript, so moving it forward is safe; every stage here is independent and
   // individually non-fatal.
   embedStage,
+  // Moved out of ENTRY_STAGES (perf audit 2026-08-13): up to 5 serial chat() calls
+  // delayed the completed push by ~2-20s for cumulative profiles the user is not
+  // waiting on, and — because ENTRY_STAGES is terminal — one flaky per-person call
+  // failed the whole entry after cleanup+analyze+detect were already paid for. Its
+  // exact sibling summarize-parts has always lived here, best-effort.
+  // Ordering note: suggest-prompts DOES read persons.summary (suggest-prompts.ts
+  // selects it and renders it into the prompt), and runs later in this array;
+  // map-relationships and detect-person-duplicates never touch it. Keep this stage
+  // ahead of suggest-prompts — it is in the serial head (SERIAL_HEAD_STAGES, below)
+  // now that this array runs concurrently — so prompts are built from this entry's
+  // summary rather than the previous one's.
+  summarizePersonsStage,
   forecastStage,
   summarizePartsStage,
   synthesizeMemoryStage,
@@ -63,6 +75,25 @@ export interface ProcessResult {
   status: "done" | "skipped" | "failed";
   error?: string;
 }
+
+/**
+ * How many of POST_ENRICHMENT_STAGES run serially, in order, before the rest run
+ * concurrently. Three data dependencies among these stages, all from the ordering
+ * notes on POST_ENRICHMENT_STAGES above:
+ *   - ctx.embedding: embedStage (index 0) writes it; the similarity consumers read it.
+ *   - persons.summary: summarizePersonsStage (index 1) writes it; suggest-prompts
+ *     reads it (selects persons.summary and renders it into the prompt).
+ *   - parts.summary: summarizePartsStage writes it; suggest-prompts reads it the same
+ *     way (selects parts.summary and renders it into the prompt).
+ * The first two are handled by keeping embedStage and summarizePersonsStage in this
+ * serial head — SERIAL_HEAD_STAGES stays 2, not 3, because summarizePartsStage is by
+ * far the longest stage here (up to 5 serial per-part LLM calls), and serializing it
+ * would gut the concurrency win this file exists to get. The third dependency is
+ * handled the other way round instead: suggestPromptsStage is pulled out of the
+ * concurrent batch and run as a SERIAL TAIL, alone, after the whole batch (including
+ * summarizePartsStage) finishes — see the stages.filter split in processPostEnrichment.
+ */
+const SERIAL_HEAD_STAGES = 2;
 
 /**
  * Guard the two env vars that make an AssemblyAI submission *recoverable*, both of
@@ -294,7 +325,9 @@ export async function processPostEnrichment(
     cleanedTranscript: entry.cleaned_transcript,
   };
 
-  for (const stage of stages) {
+  // One stage per call, catching exactly what the old serial loop caught, at the same
+  // loudness (GOO-347 reasoning in the comment below is unchanged and still applies).
+  const runOne = async (stage: Stage): Promise<void> => {
     try {
       await llmContext.run(
         { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
@@ -313,6 +346,46 @@ export async function processPostEnrichment(
         stageFailureLevel(err),
       );
     }
+  };
+
+  // SERIAL_HEAD_STAGES stages run first, in order (see its comment above) — they write
+  // data later stages read (ctx.embedding, persons.summary).
+  //
+  // suggestPromptsStage is then pulled out of everything after the head and run alone,
+  // LAST, as a serial tail, matched by identity so injected test stages that don't
+  // include the real suggestPromptsStage exercise a plain two-bucket head/batch split.
+  // It has to run after summarizePartsStage commits parts.summary, which it also reads
+  // (see SERIAL_HEAD_STAGES's comment for why that dependency is handled this way
+  // instead of by growing the head).
+  //
+  // Four stages write public.prompts, each scoped to its own disjoint slice — verified
+  // before parallelizing any of them: detect-duplicates deletes
+  // type='disambiguate'/target_kind='part', detect-person-duplicates
+  // 'disambiguate'/'person', detect-rename-candidates 'rename', suggest-prompts its own
+  // types ('enrich'/'gap_fill'). suggest-prompts used to run BEFORE the three detect-*
+  // stages; moving it after them (as the tail) is safe on two counts: the prompts
+  // predicates above are disjoint from its own, and none of the three writes any column
+  // suggest-prompts reads — detect-duplicates and detect-person-duplicates only touch
+  // parts.embedding/embedding_hash and persons.embedding/embedding_hash respectively
+  // (suggest-prompts selects id/name/role_category/description/summary/frequency from
+  // parts and id/name/relationship/summary from persons — no overlap), and
+  // detect-rename-candidates writes only to public.prompts.
+  //
+  // Batch concurrency 3, not unbounded: bounded concurrency for background LLM calls is
+  // the stance this codebase already takes elsewhere (detect-duplicates.ts,
+  // summarize-persons.ts) to avoid inviting gateway 429s, and three in flight already
+  // cuts wall clock 2-3x on the remaining stages.
+  const head = stages.slice(0, SERIAL_HEAD_STAGES);
+  const afterHead = stages.slice(SERIAL_HEAD_STAGES);
+  const batch = afterHead.filter((stage) => stage !== suggestPromptsStage);
+  const tail = afterHead.filter((stage) => stage === suggestPromptsStage);
+
+  for (const stage of head) {
+    await runOne(stage);
+  }
+  await mapWithConcurrency(batch, 3, runOne);
+  for (const stage of tail) {
+    await runOne(stage);
   }
   return { status: "done" };
 }

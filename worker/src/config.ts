@@ -59,10 +59,58 @@ export const config = {
     seedPrompts: "seed_prompts",
   },
 
-  /** Visibility timeout (s) while a job is being processed. */
-  visibilityTimeoutSec: optionalInt("PGMQ_VT_SECONDS", 300),
+  // Was 300, which is SHORTER than a worst-case pipeline run. That was survivable with
+  // one consumer (the redelivered message waited behind the very run that held it) but
+  // with entryConcurrency > 1 an expiry mid-run hands the same entry to a second
+  // in-process consumer. The idempotency guards make the double-run harmless; 900
+  // makes it rare instead of routine.
+  visibilityTimeoutSec: optionalInt("PGMQ_VT_SECONDS", 900),
   /** Messages claimed per poll. */
   batchSize: optionalInt("PGMQ_BATCH", 1),
+  // How many DIFFERENT USERS' entry_pipeline / post_enrichment messages are processed
+  // in flight at once (worker.ts groups a batch by userId and keeps each user's own
+  // messages serial — see groupByUserId in worker.ts — so this never means two of the
+  // same user's entries overlap). Transcription and seed stay serial — cheap, and the
+  // transcription drain's already-submitted reasoning was written for one consumer at
+  // a time.
+  // Sizing: NOT ~1 connection per in-flight entry, and NOT summarize-persons fanning
+  // out inside the batch — it's in the SERIAL HEAD (pipeline.ts's
+  // SERIAL_HEAD_STAGES = 2: embed, then summarize-persons; see the doc comment there).
+  // The two phases peak separately, because the head runs before the batch starts:
+  //   - HEAD phase: ~4 connections/LLM calls — summarize-persons.ts fans out per-person
+  //     work at concurrency 4 (mapWithConcurrency(persons, 4, ...)); embed, ahead of it,
+  //     does not fan out.
+  //   - BATCH phase: ~9 — the concurrent batch itself runs at concurrency 3
+  //     (pipeline.ts's mapWithConcurrency(batch, 3, runOne)), and two of those six
+  //     stages (detect-duplicates.ts, detect-person-duplicates.ts) each fan out to
+  //     EMBED_CONCURRENCY=4 internally, so the worst 3 concurrent slots can be
+  //     4 (detect-duplicates) + 4 (detect-person-duplicates) + 1 (any other batch
+  //     stage) = 9.
+  // One entry's peak across its own run is therefore ~9 (the larger of the two phases),
+  // multiplied by entryConcurrency users in flight at once — ~18 worst-case concurrent
+  // queries/LLM calls at this default of 2. postgres.js queues demand past DB_POOL_MAX
+  // (default 5) rather than erroring — no transaction here spans more than one pooled
+  // connection at a time, so undersizing costs latency, not failures — but raise
+  // DB_POOL_MAX alongside this value, not after it, or that latency is where the win
+  // goes.
+  //
+  // Raising this also lengthens how long a same-user group can run under ONE
+  // visibility-timeout window: readJobs is called with THIS value as its batch limit
+  // (worker.ts's drainEntryPipeline/drainPostEnrichment), so a single poll can claim up
+  // to entryConcurrency messages, and groupByUserId can put all of them in one user's
+  // group — which processGroupSerially then runs back-to-back inside the SAME claim, so
+  // the group's total serial duration scales linearly with entryConcurrency against the
+  // fixed PGMQ_VT_SECONDS above. Raise that alongside this value, not after it, or a
+  // busy user's group starts expiring mid-run and redelivering to a second consumer
+  // (survivable — see PGMQ_VT_SECONDS's own comment — but no longer rare).
+  //
+  // Rollback is not symmetric with raising this: WORKER_ENTRY_CONCURRENCY=1 halves the
+  // product above (removes the "multiplied by entryConcurrency" factor) but does NOT
+  // touch the batch-3 or fanout-4 numbers, both hardcoded in pipeline.ts /
+  // detect-duplicates.ts / detect-person-duplicates.ts / summarize-persons.ts.
+  // Restoring the exact pre-branch ceiling (one entry, fully serial, no fanout) needs a
+  // code revert, not just this env var back to 1.
+  entryConcurrency: optionalInt("WORKER_ENTRY_CONCURRENCY", 2),
   /** Idle sleep (ms) when the queue is empty. */
   idlePollMs: optionalInt("IDLE_POLL_MS", 2000),
   /** Max delivery attempts before a job is marked failed and archived. */
