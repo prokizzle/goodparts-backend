@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { ROLE_CATEGORY_GUIDE, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
+import { ROLE_CATEGORY_GUIDE, STANCE_GUIDE, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
-import { coerceRole } from "../stages/types.ts";
+import { coerceRole, coerceStance } from "../stages/types.ts";
 
 describe("buildAnalyzeUser", () => {
   it("returns the raw text when there are no existing parts", () => {
@@ -132,6 +132,104 @@ describe("coerceRole", () => {
   it("falls back to UNKNOWN", () => {
     expect(coerceRole("nonsense")).toBe("UNKNOWN");
     expect(coerceRole(undefined)).toBe("UNKNOWN");
+  });
+});
+
+describe("coerceStance (GOO-377)", () => {
+  // The five, spelled exactly as the CHECK in 20260813000002_entry_parts_stance.sql spells
+  // them. A drift here is a drift against the database, so they round-trip character for
+  // character rather than being asserted as a set.
+  it("round-trips each of the five, unchanged", () => {
+    expect(coerceStance("blended")).toBe("blended");
+    expect(coerceStance("critical")).toBe("critical");
+    expect(coerceStance("observing")).toBe("observing");
+    expect(coerceStance("curious")).toBe("curious");
+    expect(coerceStance("compassionate")).toBe("compassionate");
+  });
+
+  it("normalises case and surrounding whitespace", () => {
+    // Models return "Curious" and "COMPASSIONATE" freely; neither is a different stance.
+    expect(coerceStance("Curious")).toBe("curious");
+    expect(coerceStance("COMPASSIONATE")).toBe("compassionate");
+    expect(coerceStance("  Blended  ")).toBe("blended");
+  });
+
+  // The point of the whole function, and the one way it deliberately differs from
+  // coerceRole: there is no default to fall back on. An unrecognised stance is data we do
+  // not have, and inventing one would be a claim about the user's inner life manufactured
+  // from a parsing failure.
+  it("returns null — never a default — for anything it does not recognise", () => {
+    expect(coerceStance("detached")).toBeNull();
+    expect(coerceStance("nonsense")).toBeNull();
+    expect(coerceStance("")).toBeNull();
+    expect(coerceStance("   ")).toBeNull();
+    expect(coerceStance(undefined)).toBeNull();
+    expect(coerceStance(null)).toBeNull();
+    expect(coerceStance(3)).toBeNull();
+    expect(coerceStance(true)).toBeNull();
+    expect(coerceStance({})).toBeNull();
+    expect(coerceStance(["curious"])).toBeNull();
+  });
+
+  it("does not accept an ordinal — the label is not a 1-5 scale", () => {
+    // Storing the label rather than a number is the whole reason a mean cannot be taken of
+    // it. If a numeric position ever coerced to a stance, that decision would be undone.
+    expect(coerceStance(1)).toBeNull();
+    expect(coerceStance("5")).toBeNull();
+  });
+
+  it("never falls back the way coerceRole does", () => {
+    // Stated as a contrast because the two functions sit side by side and the next reader
+    // will be tempted to make them symmetric. An unrecognised ROLE has a real sentinel;
+    // an unrecognised STANCE has none, because there is no unknown-but-present way of
+    // relating to a part.
+    expect(coerceRole("detached")).toBe("UNKNOWN");
+    expect(coerceStance("detached")).toBeNull();
+  });
+});
+
+describe("parseAnalysis — stance (GOO-377)", () => {
+  const withPart = (part: Record<string, unknown>) =>
+    JSON.stringify({ title: "T", mood: { primary: "flat", score: 5 }, themes: [], summary: "s", parts: [part] });
+
+  it("carries a recognised stance through to the detected part", () => {
+    const a = parseAnalysis(withPart({ name: "The Critic", roleCategory: "MANAGER", stance: "Curious" }));
+    expect(a.parts[0].stance).toBe("curious");
+  });
+
+  it("omitting stance yields null, not a guess", () => {
+    // The prompt tells the model to omit rather than invent. This is the assertion that the
+    // omission survives parsing as an absence instead of being filled in downstream.
+    const a = parseAnalysis(withPart({ name: "The Critic", roleCategory: "MANAGER" }));
+    expect(a.parts[0].stance).toBeNull();
+  });
+
+  it("an unrecognised stance is dropped without dropping the part", () => {
+    const a = parseAnalysis(withPart({ name: "The Critic", roleCategory: "MANAGER", stance: "detached" }));
+    expect(a.parts).toHaveLength(1);
+    expect(a.parts[0].name).toBe("The Critic");
+    expect(a.parts[0].stance).toBeNull();
+  });
+});
+
+describe("STANCE_GUIDE (GOO-377)", () => {
+  it("names exactly the five the CHECK constraint allows", () => {
+    for (const s of ["blended", "critical", "observing", "curious", "compassionate"]) {
+      expect(STANCE_GUIDE).toContain(`- ${s}:`);
+    }
+  });
+
+  it("tells the model to omit rather than guess", () => {
+    // The only lever on the false-positive rate: nothing downstream can tell a confident
+    // wrong stance from a right one, so the instruction not to invent one is load-bearing.
+    expect(STANCE_GUIDE).toContain("OMIT");
+    expect(STANCE_GUIDE).toContain("A guessed stance is worse than a missing one.");
+  });
+
+  it("is in the system prompt, so it costs nothing per entry", () => {
+    // Same reasoning as ROLE_CATEGORY_GUIDE: identical for every entry, therefore cacheable.
+    // buildAnalyzeUser is the per-entry message; the guide must not be in it.
+    expect(buildAnalyzeUser("today was hard", [])).not.toContain("OMIT");
   });
 });
 

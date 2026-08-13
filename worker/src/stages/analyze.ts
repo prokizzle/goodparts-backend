@@ -2,7 +2,7 @@ import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql, updateEntry } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
-import { coerceRole, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
+import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 
 // The four categories, stated by FUNCTION rather than left to the model's own reading of
 // IFS. Exported so a test can pin them.
@@ -29,12 +29,41 @@ export const ROLE_CATEGORY_GUIDE = `The four roleCategory values are functional 
 - PROTECTOR: only when a part clearly guards but the entry does not show whether it acts
   ahead of the burden or after it. Prefer MANAGER or FIREFIGHTER when the entry shows which.`;
 
+// How the user was RELATING to the part in this entry (GOO-377) — a separate axis from what
+// the part does. roleCategory is a property of the part and barely moves; stance is a
+// property of this one moment and is the thing that actually changes with practice.
+//
+// Same register as ROLE_CATEGORY_GUIDE above, and for the same reason: naming five words and
+// leaving the model to infer them from the words alone is what produced the roleCategory
+// misclassification. Each line says what the ENTRY has to show, not what the word connotes.
+//
+// This is the weakest of the four sites the vocabulary lives at — a prompt is a request, not
+// a constraint. `coerceStance` (types.ts) is the enforcement, and the CHECK in
+// 20260813000002_entry_parts_stance.sql is the backstop; a model answering "detached" is an
+// ordinary event that lands as null, not an error. The omit instruction is therefore doing
+// real work: it is the only lever on the false-positive rate, because nothing downstream can
+// tell a confident wrong stance from a right one.
+//
+// In SYSTEM rather than the user message, like ROLE_CATEGORY_GUIDE: identical every entry, so
+// it stays cacheable and costs nothing per analysis.
+export const STANCE_GUIDE = `The optional "stance" records how the USER was relating to the part in THIS entry — not what the part does:
+- blended: speaking AS the part, no separation ("I'm worthless", "I'm just lazy").
+- critical: at war with it, wanting it gone ("I hate this part of me").
+- observing: aware of it as a part, neutral separation ("there's that voice again").
+- curious: interested in it, asking what it wants or what it is afraid of.
+- compassionate: warm toward it, appreciating that it is trying to protect something.
+OMIT "stance" entirely when the entry does not show how the user was relating to the part.
+A guessed stance is worse than a missing one. Never infer it from the part's role, from the
+mood, or from how the entry sounds overall — only from what the user says about this part.`;
+
 const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
 entry, write a short title, then identify the IFS "parts" present, the overall mood,
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
 PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose.
 
 ${ROLE_CATEGORY_GUIDE}
+
+${STANCE_GUIDE}
 
 Return ONLY JSON of this shape:
 {
@@ -44,7 +73,8 @@ Return ONLY JSON of this shape:
   "summary": "string",
   "parts": [
     { "name": "string", "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
-      "description": "string", "quote": "string", "sentiment": -1.0 to 1.0 }
+      "description": "string", "quote": "string", "sentiment": -1.0 to 1.0,
+      "stance": "blended|critical|observing|curious|compassionate (OPTIONAL — omit when the entry does not show it)" }
   ]
 }
 When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT
@@ -173,6 +203,9 @@ export function parseAnalysis(raw: string): AnalysisResult {
       description: p.description ? String(p.description) : undefined,
       quote: p.quote ? String(p.quote) : undefined,
       sentiment: typeof p.sentiment === "number" ? p.sentiment : undefined,
+      // Absent, empty or unrecognised all become null — coerceStance has no default to fall
+      // back on, unlike coerceRole on the line above. See types.ts for why they differ.
+      stance: coerceStance(p.stance),
     }))
     .filter((p) => p.name.length > 0);
 
@@ -207,9 +240,12 @@ async function upsertParts(userId: string, entryId: string, parts: DetectedPart[
     `;
     const partId = rows[0]?.id ?? null;
 
+    // stance is written per APPEARANCE only — entry_parts, never public.parts. It is a fact
+    // about this entry, not about the part, so there is deliberately nothing here that rolls
+    // it up: no latest-stance column, no counter, no average. GOO-377.
     await sql`
-      insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, sentiment, quote)
-      values (${entryId}, ${partId}, ${userId}, ${name}, ${p.roleCategory}, ${p.sentiment ?? null}, ${p.quote ?? null})
+      insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, sentiment, quote, stance)
+      values (${entryId}, ${partId}, ${userId}, ${name}, ${p.roleCategory}, ${p.sentiment ?? null}, ${p.quote ?? null}, ${p.stance})
     `;
   }
 }
