@@ -190,6 +190,14 @@ Production image stays clean because `worker/Dockerfile` runs `npm ci --omit=dev
 runtime stage; a local `npm ci --omit=dev` confirms vitest/vite/postcss/nanoid are absent.
 Configs and scripts (`vitest run`, integration config) needed no obsolete-option rewrites.
 
+### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
+
+The version numbers quoted above were current when this decision was written and
+are kept as-is — this document records the decision (exact pins, frozen
+resolution), not a live version registry. Current pins live in the workflows
+themselves; the bump and its reasoning (including why 2.114.0 was skipped) are
+in [the changelog](../evolution/changelog.md).
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)

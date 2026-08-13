@@ -123,7 +123,7 @@ jobs:
         if: steps.changes.outputs.relevant == 'yes'
         run: |
           set -euo pipefail
-          npm i -g --no-audit --no-fund supabase@2.109.0
+          npm i -g --no-audit --no-fund supabase@2.113.0
           supabase --version
 
       # GOO-383, root cause. The runner's dind sidecar mounts an emptyDir at /var/lib/docker
@@ -169,7 +169,7 @@ jobs:
           set +e
           set -uo pipefail
 
-          # The stack CLI 2.109.0 actually pulls, captured from the "Downloaded newer image"
+          # The stack CLI 2.113.0 actually pulls, captured from the "Downloaded newer image"
           # lines of a green run. If the pinned version above moves, refresh this list the
           # same way — a stale entry costs a warm miss, not a failure.
           IMAGES="

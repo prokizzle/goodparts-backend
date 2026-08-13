@@ -171,6 +171,14 @@ the runtime's existing 431 response path without custom parsing.
   now enforces the 8 KiB parser limit, with a socket-level regression test proving normal
   headers reach the listener while overflow receives 431 before dispatch.
 
+### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
+
+The version numbers quoted above were current when this decision was written and
+are kept as-is — this document records the decision (exact pins, frozen
+resolution), not a live version registry. Current pins live in the workflows
+themselves; the bump and its reasoning (including why 2.114.0 was skipped) are
+in [the changelog](../evolution/changelog.md).
+
 ## Related
 
 - [Project Intent](../intent/project-intent.md)

@@ -42,7 +42,7 @@ jobs:
           # Pinned for reproducible CI (bump intentionally), like migration-lint
           # pins squawk-cli and pgtap pins the Supabase CLI. Deno 2.x matches
           # `edge_runtime.deno_version = 2` in supabase/config.toml.
-          deno-version: v2.9.4
+          deno-version: v2.9.5
 
       # Type-checks each deployed entrypoint with its isolated deno.json (GOO-411)
       # so the exact @supabase/supabase-js pin is applied. A multi-path deno check

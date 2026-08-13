@@ -307,3 +307,20 @@ Second consumer of decision 008, and the first that changes what a user reads.
 
 ### Context updated
 - [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
+
+## 2026-08-13 — CI toolchain pins: Deno 2.9.5, Supabase CLI 2.113.0 (GOO-407)
+
+Deno 2.9.4 → 2.9.5 (edge-functions.yml) and Supabase CLI 2.109.0 → 2.113.0
+(pgtap.yml, migration-drift.yml, worker-integration.yml's npm install).
+
+2.114.0 was latest at execution time and was deliberately NOT taken: it is a
+large Go→TypeScript port release with a known regression in exactly the command
+family this ticket's review scope names — `supabase functions serve <name>`
+fails to parse the positional argument (supabase/cli#6170, fix #6173 released
+only in 2.114.1 betas). 2.113.0 is the newest stable predating the port. Take
+2.114.x only after the serve fix ships stable.
+
+Frozen resolution (`--frozen` deno flags, exact npm version) unchanged. The
+worker-integration warm-images list is validated against what 2.113.0 actually
+pulls on the PR's own CI run, per that comment's instruction. Rollback is a
+pin-only revert of one commit.

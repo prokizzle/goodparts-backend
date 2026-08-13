@@ -55,7 +55,7 @@ jobs:
         with:
           # Matches the version pgtap.yml pins, so both workflows read the same CLI's
           # output format. `migration list --json` is what the script parses.
-          version: 2.109.0
+          version: 2.113.0
 
       # Link before listing: `migration list --linked` resolves the project from the
       # local link, which a fresh checkout does not have. The ref is not a secret (it is

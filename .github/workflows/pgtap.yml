@@ -93,7 +93,7 @@ jobs:
         if: steps.changes.outputs.relevant == 'yes'
         uses: supabase/setup-cli@v1
         with:
-          version: 2.109.0
+          version: 2.113.0
 
       - name: Start local Postgres (applies migrations)
         if: steps.changes.outputs.relevant == 'yes'

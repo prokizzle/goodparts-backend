@@ -297,9 +297,9 @@ Continuous integration runs four path-filtered workflows, one per layer:
 | Workflow | Triggers on | Runs |
 |---|---|---|
 | `migration-lint.yml` | `supabase/migrations/**` | Squawk 2.57.0 over changed migrations only |
-| `pgtap.yml` | `supabase/migrations/**`, `supabase/tests/**` | `supabase test db` (Supabase CLI 2.109.0) |
+| `pgtap.yml` | `supabase/migrations/**`, `supabase/tests/**` | `supabase test db` (Supabase CLI 2.113.0) |
 | `worker.yml` | `worker/**` | `npm ci`, typecheck, Vitest, build (Node 22) |
-| `edge-functions.yml` | `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` (Deno 2.9.4) |
+| `edge-functions.yml` | `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` (Deno 2.9.5) |
 
 All run on the self-hosted runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.
 
