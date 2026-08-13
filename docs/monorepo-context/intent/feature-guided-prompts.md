@@ -11,13 +11,25 @@ large and centred, with the microphone directly beneath it.
    entry has been processed, the backend proposes follow-up questions tied to
    what it heard — a part it wants to know more about, a person who keeps coming
    up, a gap it noticed. These carry a priority and the highest-priority one is
-   shown first.
+   shown first, except in the first-session case below, which is promoted ahead of
+   them.
 2. **A daily reflective prompt built on-device from your own parts and the people
    you have mentioned** ("What is *the Inner Critic* trying to protect you from?",
    "What's alive in your relationship with *Sam* right now?"). This rotates once
    per local day and is stable within the day, so the card does not shuffle every
    time you open the app. It is always present as the last option, so there is
    never a state with nothing to answer.
+
+**The first one back.** Once a user's very first recording has been analysed, the
+card leads with a prompt that names something found in that entry — a part, or a
+person — ahead of everything else, because priority ranks prompts against each
+other and knows nothing about it being someone's first day. If that entry turned
+up no parts and no people, the card still leads with a question about the entry
+itself, quoting its own subject or the user's own words; the generic daily
+question is not good enough on the one occasion the app most needs to sound like
+it listened. Prompts about an entry arrive shortly after the analysis finishes
+rather than with it, so until one does the card looks exactly as it always does —
+nothing is held open waiting for it. Recording a second entry ends this for good.
 
 **Swiping between them.** When more than one prompt is available the card becomes
 a horizontal pager with page dots. Swiping moves between prompts; the one on
@@ -76,7 +88,15 @@ homework.
 - The record card always displays exactly one prompt, and there is always at least
   one prompt available regardless of account age or history.
 - Generated prompts are ordered by priority, highest first, ahead of the daily
-  reflective fallback.
+  reflective fallback. One exception, below: a first-session prompt is promoted to
+  the front regardless of its priority, because the moment it answers is gone by
+  the second entry.
+- A user with exactly one entry, once it has been analysed, is shown a prompt about
+  something found in that entry first — and a prompt about the entry itself when it
+  yielded no parts or people. With nothing yet to say about it, the card is
+  unchanged: no placeholder and no reserved space.
+- Recording against a prompt that names a part or a person stores the resulting
+  entry against that part or person, not only against the prompt.
 - With more than one prompt available, the card can be swiped horizontally and
   shows one page dot per prompt with the current one marked.
 - With exactly one prompt available, no dots and no pager are shown.
