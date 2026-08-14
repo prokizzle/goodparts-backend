@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-08-13 — Gateway routing constrained to non-CN providers (GOO-390)
+
+- **Privacy**: every gateway request (worker chat + embeddings, both edge functions)
+  now sends `only: gatewayAllowedProviders` — fireworks, baseten, togetherai, azure,
+  deepinfra, digitalocean, openai — beside `zeroDataRetention: true`. ZDR is a
+  retention constraint, not a residency one: live probes showed Alibaba inside the
+  ZDR pool and *preferred* by the router's tie-pick for flash, so cleanup calls
+  carrying verbatim transcripts were preferentially routed to a Chinese-jurisdiction
+  provider. Historical share (llm_calls): ~50% of pre-ZDR calls landed on CN-jurisdiction
+  providers (StreamLake 96, Baidu 80, Alibaba 17, SiliconFlow 12 of 406).
+- Pool impact measured by live probe, not assumed: pro keeps 5 providers, flash keeps 5,
+  embeddings keeps azure — which was already its only ZDR route (`openai` skipped
+  `zdr_not_supported`). gmicloud/wafer excluded as unvetted rather than known-CN.
+- The edge functions' inline allowlist copies are held element-equal to the worker's
+  `gatewayAllowedProviders` by two new assertions in `gateway-privacy-contract.test.ts`
+  (each seen killing mutations: dropped provider, added alibaba, `only:` removed).
+- Decision 015 (goodparts repo) amended with the residency position.
+
 ## 2026-08-13 — Eval prompt mirror enforced by contract test (GOO-432)
 
 - **Evals**: `worker/evals/analyze.prompt.js` regenerated from the worker's now-exported

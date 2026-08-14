@@ -177,8 +177,16 @@ export async function handler(req: Request): Promise<Response> {
             body: JSON.stringify({
               model,
               input: query,
-              // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
-              providerOptions: { gateway: { zeroDataRetention: true } },
+              // Per-request ZDR + non-CN provider allowlist on Vercel AI Gateway
+              // (GOO-415, GOO-390) — mirrors the worker's gatewayZdrOptions. The
+              // gateway intersects `only` with the model's own pool; the contract
+              // test holds this inline copy element-equal to gatewayAllowedProviders.
+              providerOptions: {
+                gateway: {
+                  zeroDataRetention: true,
+                  only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+                },
+              },
             }),
           },
         );

@@ -2,15 +2,38 @@ import { config } from "./config.ts";
 import { llmContext, buildLlmCallRow, recordLlmCall, type LlmUsage } from "./observability.ts";
 
 /**
- * Privacy payload shared by every chat and embedding request (GOO-415).
+ * Providers vetted as operating outside Chinese jurisdiction (GOO-390). ZDR alone
+ * is a retention constraint, not a residency one: without this list the gateway's
+ * ZDR pool still contains Alibaba — and the router's tie-pick preferred it for
+ * flash, so cleanup calls carrying verbatim transcripts were landing there.
+ * The gateway intersects this list with each model's own provider pool, so one
+ * union list serves pro (5 providers survive), flash (5), and embeddings (azure —
+ * openai is skipped as `zdr_not_supported`, so azure was already the only ZDR
+ * route). gmicloud and wafer are excluded as unvetted rather than known-CN;
+ * vet before adding.
+ */
+export const gatewayAllowedProviders = [
+  "fireworks",
+  "baseten",
+  "togetherai",
+  "azure",
+  "deepinfra",
+  "digitalocean",
+  "openai",
+] as const;
+
+/**
+ * Privacy payload shared by every chat and embedding request (GOO-415, GOO-390).
  * Per-request Zero Data Retention on Vercel AI Gateway — independent of any
- * team-wide ZDR toggle. If no ZDR-compliant provider can serve the model, the
- * gateway fails closed with `no_providers_available`.
+ * team-wide ZDR toggle — intersected with the non-CN provider allowlist above.
+ * If no compliant provider can serve the model, the gateway fails closed with
+ * `no_providers_available`.
  */
 export const gatewayZdrOptions = {
   providerOptions: {
     gateway: {
       zeroDataRetention: true,
+      only: gatewayAllowedProviders,
     },
   },
 } as const;

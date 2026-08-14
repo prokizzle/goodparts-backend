@@ -284,8 +284,16 @@ async function chatCompletion(
         // budget thinking, which against a 500-token cap on a reasoning model truncated
         // the JSON and returned zero suggestions with HTTP 200.
         reasoning: { effort: 'none' },
-        // Per-request ZDR on Vercel AI Gateway (GOO-415) — mirrors the worker.
-        providerOptions: { gateway: { zeroDataRetention: true } },
+        // Per-request ZDR + non-CN provider allowlist on Vercel AI Gateway
+        // (GOO-415, GOO-390) — mirrors the worker's gatewayZdrOptions. The
+        // gateway intersects `only` with the model's own pool; the contract test
+        // holds this inline copy element-equal to gatewayAllowedProviders.
+        providerOptions: {
+          gateway: {
+            zeroDataRetention: true,
+            only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+          },
+        },
       }),
     });
   } catch {

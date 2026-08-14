@@ -6,6 +6,7 @@ import {
   chat,
   embed,
   extractJsonObject,
+  gatewayAllowedProviders,
   gatewayErrorDetail,
   toVectorLiteral,
   TransientLlmError,
@@ -437,8 +438,14 @@ describe("zero data retention guarantee", () => {
   const bodyOf = (fetchMock: ReturnType<typeof vi.fn>) =>
     JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<string, unknown>;
 
+  // Expected literally rather than by importing gatewayZdrOptions, so a change to
+  // the shipped payload shape fails HERE and has to be mirrored consciously. The
+  // allowlist content itself is shared: the contract test pins the helper to
+  // gatewayAllowedProviders, and this file pins the request bodies to the same list.
   const zdr = {
-    providerOptions: { gateway: { zeroDataRetention: true } },
+    providerOptions: {
+      gateway: { zeroDataRetention: true, only: [...gatewayAllowedProviders] },
+    },
   };
 
   it("chat() requests only ZDR-compliant gateway routes", async () => {

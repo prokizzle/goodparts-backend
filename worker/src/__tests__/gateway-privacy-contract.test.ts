@@ -251,6 +251,49 @@ describe("AI Gateway privacy contract", () => {
     },
   );
 
+  /**
+   * Residency (GOO-390): ZDR is a retention constraint, not a residency one — the
+   * gateway's ZDR pool still contained Alibaba, and the router preferred it for
+   * flash. Every request must therefore also restrict providers via `only`.
+   *
+   * The two Deno edge functions cannot import the worker's constant, so their
+   * inline copies are hand-maintained — exactly the drift class GOO-432 closed for
+   * the analyze prompt, and closed here the same way: each inline list is asserted
+   * ELEMENT-EQUAL to the canonical `gatewayAllowedProviders`, not merely present.
+   */
+  it(`the shared ${ZDR_HELPER} helper restricts providers to gatewayAllowedProviders`, () => {
+    const declarations = callSites
+      .map((site) => ({ relative: site.relative, declared: zdrHelperDeclaration(site.source) }))
+      .filter((d): d is { relative: string; declared: string } => d.declared !== undefined);
+    expect(declarations.length, `no source declares ${ZDR_HELPER}`).toBeGreaterThan(0);
+    for (const { relative, declared } of declarations) {
+      expect(declared, `${relative} declares ${ZDR_HELPER} without an only: allowlist`).toMatch(
+        /only:\s*gatewayAllowedProviders\b/,
+      );
+    }
+  });
+
+  it.each(callSites.flatMap((site) => site.bodies.map((body, i) => [site.relative, i, body])))(
+    "%s request #%i restricts providers to the canonical allowlist",
+    async (relative, _index, body) => {
+      const source = body as string;
+      const { gatewayAllowedProviders } = await import("../llm.ts");
+      if (ZDR_SPREAD.test(source)) return; // helper verified above to carry only:
+      const inline = /only:\s*\[([^\]]*)\]/.exec(source);
+      expect(
+        inline,
+        `${relative as string} neither writes an only: allowlist inline nor spreads ${ZDR_HELPER}`,
+      ).not.toBeNull();
+      const listed = [...(inline as RegExpExecArray)[1]!.matchAll(/['"`]([^'"`]+)['"`]/g)].map(
+        (m) => m[1],
+      );
+      expect(
+        listed,
+        `${relative as string} inline allowlist has drifted from gatewayAllowedProviders`,
+      ).toEqual([...gatewayAllowedProviders]);
+    },
+  );
+
   for (const [name, invariant] of Object.entries(INVARIANTS) as [
     InvariantName,
     (typeof INVARIANTS)[InvariantName],

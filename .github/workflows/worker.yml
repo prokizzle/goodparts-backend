@@ -22,6 +22,10 @@ on:
       - master
     paths:
       - "worker/**"
+      # The gateway privacy contract test (worker Vitest) greps the edge functions'
+      # source for ZDR + the provider allowlist — an edge-only change can break it,
+      # so edge sources are an input to this suite (GOO-390).
+      - "supabase/functions/**"
       - ".github/workflows/worker.yml"
 
 concurrency:
@@ -68,8 +72,13 @@ jobs:
             exit 0
           fi
 
+          # supabase/functions/** is here because the gateway privacy contract test
+          # (worker Vitest) greps the edge functions' source for ZDR + the provider
+          # allowlist — an edge-only PR could otherwise strip those and stay green
+          # (GOO-390 review finding).
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)worker/**' ':(top).github/workflows/worker.yml')"
+            -- ':(top,glob)worker/**' ':(top,glob)supabase/functions/**' \
+            ':(top).github/workflows/worker.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Worker changed:\n%s\n' "$changed"

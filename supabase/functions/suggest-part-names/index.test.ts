@@ -186,14 +186,21 @@ Deno.test('gateway request disables reasoning with effort:none, not enabled:fals
   assertEquals(bodies[0].reasoning, { effort: 'none' });
 });
 
-Deno.test('gateway request carries per-request ZDR', async () => {
+Deno.test('gateway request carries per-request ZDR and the non-CN provider allowlist', async () => {
   const { bodies, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
   try {
     await callGateway(CFG, 'sys', 'usr', null);
   } finally {
     restore();
   }
-  assertEquals(bodies[0].providerOptions, { gateway: { zeroDataRetention: true } });
+  // The allowlist is a hand-maintained copy of the worker's gatewayAllowedProviders
+  // (GOO-390); the worker's gateway-privacy-contract test holds the two element-equal.
+  assertEquals(bodies[0].providerOptions, {
+    gateway: {
+      zeroDataRetention: true,
+      only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+    },
+  });
 });
 
 Deno.test('a truncated response is retried once with a doubled budget', async () => {

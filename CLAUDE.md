@@ -107,7 +107,7 @@ Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `s
 
 The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` (Cloud Run). The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
 
-LLM calls go through OpenRouter with `provider: { data_collection: "deny" }`. Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error.
+LLM calls go through Vercel AI Gateway with per-request `zeroDataRetention: true` plus the non-CN provider allowlist `gatewayAllowedProviders` (`worker/src/llm.ts`; both edge functions carry inline copies held element-equal by `gateway-privacy-contract.test.ts`). Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error.
 
 ## Invariants that will bite you
 
