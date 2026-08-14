@@ -34,6 +34,15 @@ export const gatewayZdrOptions = {
     gateway: {
       zeroDataRetention: true,
       only: gatewayAllowedProviders,
+      // Within the allowlist, prefer the providers measured to HONOR
+      // reasoning effort:"none" (2026-08-14 incident: fireworks/baseten/
+      // togetherai ignore it — 41-50 reasoning tokens on a trivial prompt —
+      // so the first organic entry after the cutover truncated every stage
+      // and failed terminally in detect-persons). azure/deepinfra honor it
+      // on pro; digitalocean additionally on flash; unknown-to-a-model slugs
+      // are ignored. The ignorers remain reachable as availability fallback,
+      // where the one-shot truncation budget bump is the safety net.
+      order: ["azure", "deepinfra", "digitalocean"],
     },
   },
 } as const;

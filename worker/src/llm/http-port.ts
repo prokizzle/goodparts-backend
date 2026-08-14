@@ -10,7 +10,15 @@ import {
 } from "./shared.ts";
 
 type ChatResponse = {
-  choices?: { message?: { content?: string }; finish_reason?: string }[];
+  choices?: {
+    message?: {
+      content?: string;
+      provider_metadata?: {
+        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+      };
+    };
+    finish_reason?: string;
+  }[];
   usage?: LlmUsage;
   provider?: string;
   model?: string;

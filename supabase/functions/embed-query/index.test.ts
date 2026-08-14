@@ -1,5 +1,22 @@
 import { assertEquals } from 'jsr:@std/assert@1';
-import { TransientError, queryFromBody, retryTransient, validEmbedding } from './handler.ts';
+import {
+  TransientError,
+  queryFromBody,
+  retryTransient,
+  servingProviderFromResponse,
+  validEmbedding,
+} from './handler.ts';
+
+Deno.test('provider extraction reads the top-level embeddings providerMetadata shape', () => {
+  assertEquals(
+    servingProviderFromResponse({
+      providerMetadata: { gateway: { routing: { finalProvider: 'azure' } } },
+    } as Parameters<typeof servingProviderFromResponse>[0]),
+    'azure',
+  );
+  // Legacy top-level shape still wins when present.
+  assertEquals(servingProviderFromResponse({ provider: 'openai' }), 'openai');
+});
 
 Deno.test('embed-query validates its trust-boundary inputs', () => {
   assertEquals(queryFromBody({ query: '  recurring conflict  ' }), 'recurring conflict');

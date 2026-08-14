@@ -475,7 +475,12 @@ describe("zero data retention guarantee", () => {
   // gatewayAllowedProviders, and this file pins the request bodies to the same list.
   const zdr = {
     providerOptions: {
-      gateway: { zeroDataRetention: true, only: [...gatewayAllowedProviders] },
+      gateway: {
+        zeroDataRetention: true,
+        only: [...gatewayAllowedProviders],
+        // Reasoning-honoring providers first — see llm-provider-attribution.test.ts.
+        order: ["azure", "deepinfra", "digitalocean"],
+      },
     },
   };
 

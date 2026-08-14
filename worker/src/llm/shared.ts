@@ -83,11 +83,34 @@ export function servingProviderFromResponse(data: {
   // Gateway routing metadata (shape varies; read defensively).
   gateway?: { provider?: string; routing?: { provider?: string } };
   openrouter_metadata?: { provider_name?: string; provider?: string };
+  // Current gateway chat shape (2026-08): the ONLY place the serving provider
+  // appears is nested inside the first choice's message. Every top-level shape
+  // above came back empty on real responses after the GOO-415 cutover deploy,
+  // which is why every llm_calls row since the cutover had provider=null
+  // (2026-08-14 incident). Kept alongside the legacy shapes, not instead of them.
+  choices?: {
+    message?: {
+      content?: string;
+      provider_metadata?: {
+        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+      };
+    };
+  }[];
+  // Current gateway EMBEDDINGS shape (2026-08): same routing object, but at the
+  // response top level under `providerMetadata` (embeddings have no choices).
+  providerMetadata?: {
+    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+  };
 }): string | undefined {
+  const routing =
+    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
+    data.providerMetadata?.gateway?.routing;
   return (
     data.provider ??
     data.gateway?.provider ??
     data.gateway?.routing?.provider ??
+    routing?.resolvedProvider ??
+    routing?.finalProvider ??
     data.openrouter_metadata?.provider_name ??
     data.openrouter_metadata?.provider ??
     undefined

@@ -343,6 +343,23 @@ describe("AI Gateway privacy contract", () => {
         listed,
         `${relative as string} inline allowlist has drifted from gatewayAllowedProviders`,
       ).toEqual([...gatewayAllowedProviders]);
+
+      // The routing preference travels with the allowlist (2026-08-14 incident:
+      // suggest-part-names shipped without `order` and would have kept routing
+      // to reasoning-ignoring providers after the worker was fixed).
+      const { gatewayZdrOptions } = await import("../llm/gateway.ts");
+      const orderInline = /order:\s*\[([^\]]*)\]/.exec(source);
+      expect(
+        orderInline,
+        `${relative as string} writes an only: allowlist without an order: preference`,
+      ).not.toBeNull();
+      const orderListed = [
+        ...(orderInline as RegExpExecArray)[1]!.matchAll(/['"`]([^'"`]+)['"`]/g),
+      ].map((m) => m[1]);
+      expect(
+        orderListed,
+        `${relative as string} inline order has drifted from gatewayZdrOptions`,
+      ).toEqual([...gatewayZdrOptions.providerOptions.gateway.order]);
     },
   );
 

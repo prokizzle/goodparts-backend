@@ -175,11 +175,31 @@ export function servingProviderFromResponse(data: {
   provider?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
   openrouter_metadata?: { provider_name?: string; provider?: string };
+  // Current gateway chat shape (2026-08): provider nested in the first choice's
+  // message; every top-level shape came back empty post-cutover (provider=null
+  // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
+  choices?: {
+    message?: {
+      provider_metadata?: {
+        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+      };
+    };
+  }[];
+  // Current gateway embeddings shape: same routing object, top level.
+  providerMetadata?: {
+    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+  };
 }): string | null {
+  const routing =
+    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
+    data.providerMetadata?.gateway?.routing;
   return (
     data.provider ??
     data.gateway?.provider ??
     data.gateway?.routing?.provider ??
+    routing?.resolvedProvider ??
+    routing?.finalProvider ??
+
     data.openrouter_metadata?.provider_name ??
     data.openrouter_metadata?.provider ??
     null
@@ -292,6 +312,11 @@ async function chatCompletion(
           gateway: {
             zeroDataRetention: true,
             only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+            // Reasoning-honoring providers first (2026-08-14 incident: fireworks/
+            // baseten/togetherai ignore reasoning effort:none and burn the token
+            // budget — this function's 500-token cap is exactly where that bites).
+            // Mirrors the worker's gatewayZdrOptions.
+            order: ['azure', 'deepinfra', 'digitalocean'],
           },
         },
       }),
@@ -307,7 +332,15 @@ async function chatCompletion(
     throw new Error(`AI Gateway ${res.status}: ${await res.text().catch(() => '')}`);
   }
   const data = (await res.json()) as {
-    choices?: { message?: { content?: string }; finish_reason?: string }[];
+    choices?: {
+      message?: {
+        content?: string;
+        provider_metadata?: {
+          gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+        };
+      };
+      finish_reason?: string;
+    }[];
     usage?: LlmUsage;
     provider?: string;
     gateway?: { provider?: string; routing?: { provider?: string } };

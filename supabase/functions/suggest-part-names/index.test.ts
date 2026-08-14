@@ -8,6 +8,7 @@ import {
   extractJsonObject,
   handler,
   parseSuggestions,
+  servingProviderFromResponse,
 } from './handler.ts';
 
 const post = (body?: unknown, auth = false) =>
@@ -193,14 +194,33 @@ Deno.test('gateway request carries per-request ZDR and the non-CN provider allow
   } finally {
     restore();
   }
-  // The allowlist is a hand-maintained copy of the worker's gatewayAllowedProviders
-  // (GOO-390); the worker's gateway-privacy-contract test holds the two element-equal.
+  // The allowlist and order are hand-maintained copies of the worker's
+  // gatewayZdrOptions (GOO-390, 2026-08-14 incident); the worker's
+  // gateway-privacy-contract test holds all copies element-equal.
   assertEquals(bodies[0].providerOptions, {
     gateway: {
       zeroDataRetention: true,
       only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+      order: ['azure', 'deepinfra', 'digitalocean'],
     },
   });
+});
+
+Deno.test('provider extraction reads the nested gateway chat shape', () => {
+  assertEquals(
+    servingProviderFromResponse({
+      choices: [
+        {
+          message: {
+            provider_metadata: { gateway: { routing: { resolvedProvider: 'azure' } } },
+          },
+        },
+      ],
+    } as Parameters<typeof servingProviderFromResponse>[0]),
+    'azure',
+  );
+  // Legacy top-level shape still wins when present.
+  assertEquals(servingProviderFromResponse({ provider: 'Novita' }), 'Novita');
 });
 
 Deno.test('a truncated response is retried once with a doubled budget', async () => {

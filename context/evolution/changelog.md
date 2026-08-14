@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-08-14 — First-entry-after-cutover incident: reasoning burn + lost attribution
+
+- **Incident**: the first organic entry after the Gateway cutover deploy (15:26Z)
+  ran ~5 minutes and failed terminally in detect-persons with
+  `finish_reason=length`. Every stage needed its truncation retry; token counts
+  ran 4-6x the 08-10 baseline. Root cause, measured per provider: the gateway's
+  default routing preferred fireworks/baseten/togetherai, which IGNORE
+  `reasoning effort:"none"` (41-50 reasoning tokens on a trivial prompt), while
+  azure/deepinfra (+digitalocean on flash) honor it (0). Reasoning ate each
+  stage's budget until even the doubled retry truncated.
+- **Fix 1**: `gatewayZdrOptions` gains `order: [azure, deepinfra, digitalocean]`
+  — honoring providers first within the GOO-390 allowlist; ignorers remain as
+  availability fallback where the truncation bump is the safety net.
+- **Fix 2**: every llm_calls row since the cutover had `provider=null` — the
+  gateway now nests the serving provider at
+  `choices[0].message.provider_metadata.gateway.routing`, which
+  `servingProviderFromResponse` did not read. Extraction extended (legacy
+  shapes kept); the dashboard's llm_attribution_broken warn heals on the next
+  call.
+
 ## 2026-08-14 — LlmPort: provider routing behind an adapter port (GOO-418)
 
 - **Worker**: stages call `LlmPort.chat/embed` via the `llm.ts` facade — imports

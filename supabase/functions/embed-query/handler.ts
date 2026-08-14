@@ -59,11 +59,31 @@ export function servingProviderFromResponse(data: {
   provider?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
   openrouter_metadata?: { provider_name?: string; provider?: string };
+  // Current gateway chat shape (2026-08): provider nested in the first choice's
+  // message; every top-level shape came back empty post-cutover (provider=null
+  // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
+  choices?: {
+    message?: {
+      provider_metadata?: {
+        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+      };
+    };
+  }[];
+  // Current gateway embeddings shape — the one THIS function actually receives:
+  // same routing object, at the response top level.
+  providerMetadata?: {
+    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
+  };
 }): string | null {
+  const routing =
+    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
+    data.providerMetadata?.gateway?.routing;
   return (
     data.provider ??
     data.gateway?.provider ??
     data.gateway?.routing?.provider ??
+    routing?.resolvedProvider ??
+    routing?.finalProvider ??
     data.openrouter_metadata?.provider_name ??
     data.openrouter_metadata?.provider ??
     null
@@ -185,6 +205,10 @@ export async function handler(req: Request): Promise<Response> {
                 gateway: {
                   zeroDataRetention: true,
                   only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
+                  // Uniform with the worker + suggest-part-names; inert for
+                  // embeddings (azure is the only ZDR route, and embeddings
+                  // never reason) but keeps the three copies byte-comparable.
+                  order: ['azure', 'deepinfra', 'digitalocean'],
                 },
               },
             }),
