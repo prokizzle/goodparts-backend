@@ -247,3 +247,49 @@ and terms change, and this paragraph is dated 2026-08-08.
   routing constraint and downgraded from a contractual one; amended 2026-08-09 (GOO-389) —
   `zdr: true` now sent alongside it
 - **Ticket**: GOO-365, GOO-385, GOO-389
+
+## Update — 2026-08-13: residency is now a constraint (GOO-390)
+
+GOO-385's second filed gap is answered: **provider residency is a constraint for
+GoodParts** — residency in the sense of *operator jurisdiction*, not data-center
+geography; see "Scope of the claim" below. Every gateway request now sends a provider
+allowlist beside the ZDR flag —
+`only: [fireworks, baseten, togetherai, azure, deepinfra, digitalocean, openai]`
+(`gatewayAllowedProviders`, `worker/src/llm.ts` in `feeling-mindful-supabase`, mirrored
+inline by both edge functions and held element-equal by that repo's
+`gateway-privacy-contract.test.ts`).
+
+Two measurements made the decision concrete rather than precautionary:
+
+1. **ZDR did not answer residency.** The routing layer moved from OpenRouter to Vercel
+   AI Gateway (GOO-415) after the last amendment here, and a live probe of the gateway's
+   ZDR routing metadata showed Alibaba **inside** the ZDR pool for both chat models —
+   and *preferred* by the router's tie-pick for the flash model, which serves the cleanup
+   stage carrying the verbatim transcript. The GOO-385-era hope that requiring ZDR
+   mostly resolved residency as a side effect did not survive the gateway migration.
+2. **The historical share was half, not a quarter.** This ticket's own framing
+   undercounted: `llm_calls` shows ~50% of pre-ZDR analysis calls served by
+   Chinese-jurisdiction providers (StreamLake 96, Baidu 80, Alibaba 17, SiliconFlow 12
+   of 406) — StreamLake, the single highest-volume provider, was missing from the
+   original list.
+
+**The cost was measured before deciding, and it is negligible.** Live probes with the
+allowlist applied: the pro model keeps 5 providers, flash keeps 5, and embeddings keeps
+azure — which was already its only ZDR route (the gateway skips `openai` as
+`zdr_not_supported`). No model slug changes, no quality change (same weights, different
+serving infrastructure), and the gateway still fails closed (`no_providers_available`)
+if no compliant provider can serve.
+
+**Scope of the claim.** The allowlist is a jurisdiction-of-operator vetting, not a
+data-center geography guarantee — `gmicloud` and `wafer` are excluded as *unvetted*
+rather than known-CN, and providers are added only after vetting. As with the ZDR
+finding above, this constrains routing on the gateway's own provider metadata; nobody
+in the chain contractually warrants a third party's infrastructure.
+
+**Disclosure check (the ticket's fourth criterion).** The shipped copy — *"Encrypted ·
+never trains AI"* — makes a training claim only and remains true and unchanged. With
+the constraint in place there is no jurisdiction fact requiring disclosure that the
+copy contradicts; adding an affirmative "processed in US-jurisdiction infrastructure"
+claim is deliberately NOT done, because the allowlist vets operators, not data-center
+locations, and copy should not promise more than the mechanism enforces (the exact
+failure mode the GOO-385 amendment corrected).
