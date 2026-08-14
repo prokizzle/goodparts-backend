@@ -7,6 +7,8 @@ import crypto from "node:crypto";
 export type SubscriptionStatus = "active" | "inGracePeriod" | "expired";
 
 export interface RevenueCatEvent {
+  /** RevenueCat's unique event id — the rc_webhook_events primary key. */
+  id?: string;
   type?: string;
   app_user_id?: string;
   original_app_user_id?: string;
@@ -69,7 +71,8 @@ function firstUuid(candidates: (string | undefined)[]): string | null {
   return null;
 }
 
-function resolveUid(event: RevenueCatEvent): string | null {
+/** Exported for the webhook's audit path (rc_webhook_events.user_id on ignored events). */
+export function resolveUid(event: RevenueCatEvent): string | null {
   return firstUuid([event.app_user_id, ...(event.aliases ?? []), event.original_app_user_id]);
 }
 

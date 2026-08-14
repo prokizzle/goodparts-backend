@@ -362,3 +362,40 @@ export async function upsertSubscription(u: SubscriptionUpdate): Promise<number>
   `;
   return rows.length;
 }
+
+/** Has this RevenueCat event id already been fully applied? (rc_webhook_events
+ * rows are written only AFTER a successful apply — see handleRevenueCatWebhook.) */
+export async function rcEventSeen(eventId: string): Promise<boolean> {
+  const rows = await sql<{ id: string }[]>`
+    select id from public.rc_webhook_events where id = ${eventId}
+  `;
+  return rows.length > 0;
+}
+
+/**
+ * Audit/idempotency row for a processed RevenueCat event. The table existed
+ * since the init schema but nothing ever wrote it — the ops dashboard's
+ * rc_webhook_never alert fired on exactly that gap (0 rows while
+ * profiles.subscription_updated_at was being written).
+ *
+ * The FK retry: user_id references auth.users, and a purchase can race user
+ * creation (same race upsertSubscription's caller handles via 5xx-retry). The
+ * arrival record matters more than the linkage, so on FK violation (23503) the
+ * row is kept with a null user rather than lost.
+ */
+export async function recordRcEvent(eventId: string, userId: string | null, type: string): Promise<void> {
+  try {
+    await sql`
+      insert into public.rc_webhook_events (id, user_id, type)
+      values (${eventId}, ${userId}, ${type})
+      on conflict (id) do nothing
+    `;
+  } catch (err) {
+    if ((err as { code?: string }).code !== "23503" || userId === null) throw err;
+    await sql`
+      insert into public.rc_webhook_events (id, user_id, type)
+      values (${eventId}, ${null}, ${type})
+      on conflict (id) do nothing
+    `;
+  }
+}

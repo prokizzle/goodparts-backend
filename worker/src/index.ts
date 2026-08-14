@@ -1,8 +1,8 @@
 import http from "node:http";
 import { config } from "./config.ts";
-import { closeDb, completeTranscription, failTranscription, getEntry, upsertSubscription } from "./db.ts";
+import { closeDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
-import { authorizeWebhook, parseWebhookBody, mapEventToUpdates } from "./revenuecat.ts";
+import { authorizeWebhook, parseWebhookBody, mapEventToUpdates, resolveUid } from "./revenuecat.ts";
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
@@ -69,8 +69,16 @@ function safeRespond(res: http.ServerResponse, status: number, body?: string): v
  * subscription_status, and persist it (so submit_entry's gate lets payers past
  * the trial). Acks (2xx) anything not worth retrying; 5xx only on transient DB
  * errors so RevenueCat retries those.
+ *
+ * Every authorized, parseable event with an id also lands in rc_webhook_events —
+ * the audit table the init schema created and nothing wrote for two months,
+ * which kept the ops dashboard's rc_webhook_never alert firing while the webhook
+ * was in fact delivering. The row is written AFTER a successful apply, so it
+ * doubles as idempotency: a redelivered id acks without re-applying, and a
+ * failed apply (5xx → RevenueCat retry) never leaves a premature dedup row that
+ * would swallow the retry. Exported for tests.
  */
-async function handleRevenueCatWebhook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+export async function handleRevenueCatWebhook(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
   res.on("error", () => {}); // a write to a dead socket must not crash the process
   if (!authorizeWebhook(req.headers.authorization, config.revenueCatWebhookSecret)) {
     return safeRespond(res, 401);
@@ -85,10 +93,24 @@ async function handleRevenueCatWebhook(req: http.IncomingMessage, res: http.Serv
   const event = parseWebhookBody(body);
   if (!event) return safeRespond(res, 400, "invalid body");
 
+  const eventId = typeof event.id === "string" && event.id !== "" ? event.id : null;
+  if (eventId) {
+    try {
+      if (await rcEventSeen(eventId)) return safeRespond(res, 200, "duplicate");
+    } catch (err) {
+      // Fail OPEN: re-applying is harmless (upsertSubscription's ordering guard),
+      // dropping a paid subscription update is not.
+      console.warn("revenuecat webhook: dedup check failed", (err as { message?: string }).message);
+    }
+  }
+
   const updates = mapEventToUpdates(event, Date.now());
   if (updates.length === 0) {
     // TEST / unknown type / anonymous-only event → nothing to apply. Ack so
-    // RevenueCat doesn't retry.
+    // RevenueCat doesn't retry — but still log the arrival: a TEST event is
+    // exactly how "is the webhook wired at all" gets answered. Keep the uid
+    // when the event resolves one; anonymous-only events audit as null.
+    if (eventId) await auditRcEvent(eventId, resolveUid(event), event.type);
     return safeRespond(res, 200, "ignored");
   }
 
@@ -110,7 +132,23 @@ async function handleRevenueCatWebhook(req: http.IncomingMessage, res: http.Serv
       return safeRespond(res, 500);
     }
   }
+  // Audit only now that every update applied — see the handler doc comment.
+  // Prefer the uid GAINING the entitlement: a TRANSFER's update list puts the
+  // expired donors first and the active recipient last, and updates[0] would
+  // record a donor as the event's user.
+  const auditUid = updates.find((u) => u.status !== "expired")?.appUserId ?? updates[0]?.appUserId ?? null;
+  if (eventId) await auditRcEvent(eventId, auditUid, event.type);
   return safeRespond(res, 200, JSON.stringify({ applied }));
+}
+
+/** Best-effort rc_webhook_events write: an audit failure must never turn an
+ * already-applied event into a 5xx retry loop. */
+async function auditRcEvent(eventId: string, userId: string | null, type: string | undefined): Promise<void> {
+  try {
+    await recordRcEvent(eventId, userId, type ?? "unknown");
+  } catch (err) {
+    console.error("revenuecat webhook: audit insert failed", (err as { message?: string }).message);
+  }
 }
 
 /** Pure parser for the AssemblyAI webhook body (`{ transcript_id, status }`).
