@@ -119,6 +119,35 @@ now call `https://ai-gateway.vercel.sh/v1` with `AI_GATEWAY_API_KEY` and per-req
 env vars may remain for rollback but are not read by request paths. Edge Functions
 `suggest-part-names` and `embed-query` mirror the same contract.
 
+## Update — 2026-08-14: routing behind a port (GOO-418)
+
+Worker stages no longer call a vendor client: they call `chat`/`embed` on an
+`LlmPort` (`worker/src/llm/port.ts`), served by one OpenAI-compatible HTTP
+engine (`http-port.ts`) parameterized by an `AdapterConfig`. Two adapters
+exist — Vercel AI Gateway (`gateway.ts`, production default, ZDR + the GOO-390
+non-CN allowlist) and OpenRouter (`openrouter.ts`, rollback/shadow, the
+pre-GOO-415 `data_collection: "deny"` + `zdr: true` payload preserved).
+Selection is `LLM_PROVIDER` (`vercel` default | `openrouter`), validated
+fail-fast; the OpenRouter key is not required to boot, and a selected adapter
+without a key rejects its first call permanently.
+
+Retry, truncation handling, telemetry and error reduction live in the engine
+on purpose — GOO-425 measured what three parallel implementations of those do.
+The privacy payloads live per adapter on purpose — they are vendor contracts,
+and the repo-wide privacy test asserts every `AdapterConfig` carries one with
+a known shape, so an adapter added without one fails CI by existing.
+
+**Residency caveat:** OpenRouter's payload does NOT carry an equivalent of the
+gateway's non-CN allowlist — its provider slugs differ and no list has been
+vetted (GOO-390 records the constraint as gateway-scoped). A rollback to
+OpenRouter trades residency enforcement away until that vetting happens; that
+trade is visible here rather than discovered later.
+
+**When an AI SDK would be justified** (the ticket's optional later slice):
+streaming or tool-use requirements, or a third adapter making dual fetch
+maintenance more expensive than the SDK's bundle/abstraction cost — and even
+then, behind this same port; stages never import `generateText`.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)

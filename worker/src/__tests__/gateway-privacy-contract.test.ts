@@ -102,16 +102,36 @@ const callSites = ROOTS.flatMap(sourceFiles)
   }));
 
 /**
+ * Every source file under ROOTS, not just call sites (GOO-418). Before the LlmPort
+ * extraction, the worker's ZDR helper and its one call site lived in the same file, so
+ * scoping the declaration search to `callSites` happened to see both. That stopped being
+ * true once the engine moved to `http-port.ts` (a call site with no declaration) and the
+ * declaration stayed in `gateway.ts` (a declaration with no call of its own — it hands
+ * the payload to the engine via AdapterConfig). A search still scoped to `callSites`
+ * would find zero declarations and pass vacuously; this is what the two declaration
+ * checks below actually scan.
+ */
+const allSources = ROOTS.flatMap(sourceFiles).map((path) => ({
+  relative: path.slice(REPO.length + 1),
+  source: readFileSync(path, "utf8"),
+}));
+
+/**
  * ZDR takes two assertions, because it can be broken in two independent places.
  *
- * A body either writes the option inline (both edge functions) or spreads the shared
- * helper (the worker's two requests). Checking application alone is not enough: gutting
- * the helper's declaration drops ZDR from every request that spreads it while each body
- * still shows a spread. So the helper's declaration is verified separately, and a body
- * that relies on the spread is only satisfied if a verified declaration exists.
+ * A body either writes the option inline (both edge functions) or spreads the active
+ * adapter's privacy payload (the worker's two requests, via `cfg.privacyPayload` —
+ * GOO-418 put the engine behind an AdapterConfig, so a worker body no longer names the
+ * gateway helper directly; it spreads whatever payload the selected adapter carries).
+ * Checking application alone is not enough: gutting the helper's declaration, or
+ * unbinding the adapter's `privacyPayload` from it, drops ZDR from every request that
+ * spreads it while each body still shows a spread. So the helper's declaration AND its
+ * binding into the adapter are verified separately (below), and a body that relies on
+ * the spread is only satisfied if that whole chain holds.
  */
 const ZDR_INLINE = /zeroDataRetention:\s*true/;
-const ZDR_SPREAD = new RegExp(`\\.\\.\\.\\s*${ZDR_HELPER}\\b`);
+/** Worker bodies spread the active adapter's privacy payload, not the helper by name (GOO-418). */
+const PRIVACY_SPREAD = /\.\.\.\s*cfg\.privacyPayload\b/;
 
 /**
  * The remaining three invariants, and the source evidence that a call site honours each.
@@ -128,8 +148,9 @@ const INVARIANTS = {
   telemetry: {
     describe: "records an llm_calls row for the call",
     // Matches a CALL, not a mention. An earlier draft accepted the bare word
-    // `llm_calls`, which the explanatory comment above recordLlmCall in llm.ts
-    // satisfied on its own — so deleting the actual call left the suite green.
+    // `llm_calls`, which the explanatory comment above the recordLlmCall call in
+    // llm/http-port.ts satisfied on its own — so deleting the actual call left
+    // the suite green.
     // Every pattern here must key on a code construct for that reason.
     pattern: /recordLlmCall\(|from\(\s*['"`]llm_calls['"`]\s*\)/,
     appliesTo: () => true,
@@ -223,8 +244,9 @@ describe("AI Gateway privacy contract", () => {
 
   it(`the shared ${ZDR_HELPER} helper sets zeroDataRetention: true`, () => {
     // Asserted against the declaration's own object literal, so gutting the helper
-    // fails here even though every request body still shows a spread of it.
-    const declarations = callSites
+    // fails here even though every request body still shows a spread of it. Scanned
+    // across allSources (not callSites) — see the comment on allSources for why.
+    const declarations = allSources
       .map((site) => ({ relative: site.relative, declared: zdrHelperDeclaration(site.source) }))
       .filter((d): d is { relative: string; declared: string } => d.declared !== undefined);
 
@@ -237,17 +259,43 @@ describe("AI Gateway privacy contract", () => {
     }
   });
 
+  /**
+   * Adapter totality, ZDR half (GOO-418): PRIVACY_SPREAD alone only proves a worker body
+   * spreads SOMETHING named `cfg.privacyPayload` — that field is opaque at the engine
+   * level by design, so it can't by itself prove the spread carries ZDR. This closes the
+   * gap by reading the gateway adapter's own source and checking the binding directly:
+   * `privacyPayload` is wired to `gatewayZdrOptions`, and that declaration (verified
+   * above) actually has the ZDR and allowlist shape.
+   */
+  it("gatewayAdapterConfig's privacyPayload is bound to the verified gatewayZdrOptions helper", () => {
+    const gatewaySource = readFileSync(join(REPO, "worker/src/llm/gateway.ts"), "utf8");
+    expect(
+      gatewaySource,
+      "gatewayAdapterConfig.privacyPayload is not bound to gatewayZdrOptions",
+    ).toMatch(/privacyPayload:\s*gatewayZdrOptions\b/);
+
+    const declared = zdrHelperDeclaration(gatewaySource);
+    expect(declared, `worker/src/llm/gateway.ts does not declare ${ZDR_HELPER}`).toBeDefined();
+    expect(declared, `worker/src/llm/gateway.ts's ${ZDR_HELPER} lost zeroDataRetention`).toMatch(
+      ZDR_INLINE,
+    );
+    expect(
+      declared,
+      `worker/src/llm/gateway.ts's ${ZDR_HELPER} lost the provider allowlist`,
+    ).toMatch(/only:\s*gatewayAllowedProviders\b/);
+  });
+
   it.each(callSites.flatMap((site) => site.bodies.map((body, i) => [site.relative, i, body])))(
     "%s request #%i applies zeroDataRetention",
     (relative, _index, body) => {
       const source = body as string;
       if (ZDR_INLINE.test(source)) return;
-      // Relying on the spread is only acceptable because the test above proves the
-      // helper it spreads actually carries ZDR.
+      // Relying on the spread is only acceptable because the tests above prove the
+      // gateway adapter's privacyPayload is bound to a helper that actually carries ZDR.
       expect(
         source,
-        `${relative as string} neither writes zeroDataRetention inline nor spreads ${ZDR_HELPER}`,
-      ).toMatch(ZDR_SPREAD);
+        `${relative as string} neither writes zeroDataRetention inline nor spreads cfg.privacyPayload`,
+      ).toMatch(PRIVACY_SPREAD);
     },
   );
 
@@ -262,7 +310,8 @@ describe("AI Gateway privacy contract", () => {
    * ELEMENT-EQUAL to the canonical `gatewayAllowedProviders`, not merely present.
    */
   it(`the shared ${ZDR_HELPER} helper restricts providers to gatewayAllowedProviders`, () => {
-    const declarations = callSites
+    // Scanned across allSources (not callSites) — see the comment on allSources for why.
+    const declarations = allSources
       .map((site) => ({ relative: site.relative, declared: zdrHelperDeclaration(site.source) }))
       .filter((d): d is { relative: string; declared: string } => d.declared !== undefined);
     expect(declarations.length, `no source declares ${ZDR_HELPER}`).toBeGreaterThan(0);
@@ -277,8 +326,11 @@ describe("AI Gateway privacy contract", () => {
     "%s request #%i restricts providers to the canonical allowlist",
     async (relative, _index, body) => {
       const source = body as string;
+      // Import target is unchanged (../llm.ts), deliberately: the facade still re-exports
+      // gatewayAllowedProviders (GOO-418), so this keeps testing what a real consumer
+      // sees rather than reaching past the facade into ../llm/gateway.ts directly.
       const { gatewayAllowedProviders } = await import("../llm.ts");
-      if (ZDR_SPREAD.test(source)) return; // helper verified above to carry only:
+      if (PRIVACY_SPREAD.test(source)) return; // helper verified above to carry only:
       const inline = /only:\s*\[([^\]]*)\]/.exec(source);
       expect(
         inline,
@@ -329,4 +381,36 @@ describe("AI Gateway privacy contract", () => {
       expect(site.source).not.toMatch(/OPENROUTER_BASE_URL/);
     },
   );
+
+  /**
+   * Adapter totality (GOO-418): every AdapterConfig in worker/src/llm must carry
+   * a privacy payload whose SHAPE this suite knows. Discovery is by source scan
+   * so an adapter added without updating this table fails by existing — the
+   * same closed-world trick as KNOWN_GAPS, pointed at adapters.
+   */
+  const ADAPTER_PRIVACY: Record<string, RegExp[]> = {
+    "worker/src/llm/gateway.ts": [/zeroDataRetention:\s*true/, /only:\s*gatewayAllowedProviders\b/],
+    "worker/src/llm/openrouter.ts": [/data_collection:\s*["']deny["']/, /zdr:\s*true/],
+  };
+
+  it("knows every adapter, and every adapter passes its privacy-shape checks", () => {
+    const adapterDir = join(REPO, "worker/src/llm");
+    const adapters = sourceFiles(adapterDir)
+      .map((path) => ({ relative: path.slice(REPO.length + 1), source: readFileSync(path, "utf8") }))
+      .filter(({ source }) => /AdapterConfig\s*=\s*{/.test(source));
+
+    expect(adapters.length, "no AdapterConfig declarations found — scan broken?").toBeGreaterThanOrEqual(2);
+    for (const { relative, source } of adapters) {
+      const shapes = ADAPTER_PRIVACY[relative];
+      expect(shapes, `${relative} declares an AdapterConfig this contract does not know — add its privacy shape`).toBeDefined();
+      for (const shape of shapes!) {
+        expect(source, `${relative} privacy payload lost ${shape}`).toMatch(shape);
+      }
+    }
+  });
+
+  it("the OpenRouter payload object carries exactly the two privacy controls", async () => {
+    const { openRouterPrivacyOptions } = await import("../llm/openrouter.ts");
+    expect(openRouterPrivacyOptions).toEqual({ provider: { data_collection: "deny", zdr: true } });
+  });
 });

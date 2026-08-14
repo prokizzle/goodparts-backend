@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-08-14 — LlmPort: provider routing behind an adapter port (GOO-418)
+
+- **Worker**: stages call `LlmPort.chat/embed` via the `llm.ts` facade — imports
+  unchanged across all 18 consumers. One HTTP engine (`llm/http-port.ts`) owns
+  retry/truncation/telemetry/error-reduction; adapters own base URL, auth, the
+  privacy payload, and the reasoning-off shape.
+- **Adapters**: gateway (default; ZDR + non-CN allowlist) and OpenRouter
+  (rollback; `data_collection: "deny"` + `zdr: true`). `LLM_PROVIDER=vercel|openrouter`,
+  unknown values fail the boot; `OPENROUTER_API_KEY` is not a boot dependency.
+- **Contract test**: now proves every `AdapterConfig` carries a known-shape
+  privacy payload (closed-world scan — a new adapter without one fails by
+  existing) and that the engine spreads it into every request body.
+- Rollback lever: `worker/service.yaml` carries `LLM_PROVIDER=vercel` and an
+  `OPENROUTER_API_KEY` secretKeyRef, so flipping to OpenRouter is a one-line
+  `service.yaml` edit (`LLM_PROVIDER=openrouter`) applied by `deploy-config.sh`
+  — with the residency caveat recorded in decision 005 (no non-CN allowlist on
+  OpenRouter).
+
 ## 2026-08-13 — Gateway routing constrained to non-CN providers (GOO-390)
 
 - **Privacy**: every gateway request (worker chat + embeddings, both edge functions)

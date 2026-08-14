@@ -30,6 +30,10 @@ export default defineConfig({
       // what they claim to.
       SUPABASE_URL: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
+      // OpenRouter key pinned empty so llm-factory.test.ts can test the unconfigured
+      // error path (GOO-418). Without this, a developer with a real key in their env
+      // would make the factory test silently pass when it should fail on missing key.
+      OPENROUTER_API_KEY: "",
     },
   },
 });

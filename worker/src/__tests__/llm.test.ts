@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -68,6 +68,23 @@ const malformedOkResponse = (body: string) => ({
   json: async () => JSON.parse(body) as unknown,
   text: async () => body,
 });
+
+/**
+ * Every source file under `dir`, recursing into subdirectories. Mirrors
+ * gateway-privacy-contract.test.ts's `sourceFiles` exactly, for the same reason that
+ * file recurses: a scan that stops at the top level of `llm/` silently stops covering
+ * a file the moment it moves into a subdirectory, and nothing here would fail loudly.
+ */
+function llmSourceFiles(dir: string): string[] {
+  let out: string[] = [];
+  for (const name of readdirSync(dir)) {
+    if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
+    const path = join(dir, name);
+    if (statSync(path).isDirectory()) out = out.concat(llmSourceFiles(path));
+    else if (name.endsWith(".ts") && !name.includes(".test.")) out.push(path);
+  }
+  return out;
+}
 
 describe("chat", () => {
   afterEach(() => {
@@ -340,7 +357,21 @@ describe("errors carry no user content", () => {
     // syntaxes that could carry them. An earlier version matched only `${body}`, which a
     // later `"..." + body`, `body + "..."` or `.concat(body)` would have walked straight
     // past — the same leak, spelled differently.
-    const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../llm.ts"), "utf8");
+    //
+    // GOO-418: llm.ts is now a thin facade — chatCompletion/chat/embed (the actual
+    // message-building sites this guards) moved to llm/http-port.ts, the one HTTP engine
+    // behind every adapter. Scanning llm.ts alone would find zero sites and this guard's
+    // own floor check below would catch that — but scan the whole llm/ directory rather
+    // than hardcode http-port.ts by name, so a further split doesn't silently walk this
+    // past wherever the code lands next (same reasoning as gateway-privacy-contract's
+    // directory-recursive scan).
+    const llmDir = join(dirname(fileURLToPath(import.meta.url)), "../llm");
+    const source =
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../llm.ts"), "utf8") +
+      "\n" +
+      llmSourceFiles(llmDir)
+        .map((path) => readFileSync(path, "utf8"))
+        .join("\n");
 
     // Reduce a line to its CODE positions. Literal text is inert and must not be scanned:
     // the fixed message "malformed response body" contains the word `body` and is exactly

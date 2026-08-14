@@ -25,6 +25,17 @@ export const config = {
    */
   aiGatewayApiKey: required("AI_GATEWAY_API_KEY"),
   aiGatewayBaseUrl: process.env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1",
+  // OpenRouter is the rollback/shadow adapter (GOO-418) — NOT required to boot.
+  // `?? ""` is the fail-closed convention: an empty key makes the adapter reject
+  // its first call with a permanent error instead of opening an anonymous hole,
+  // and required() here would make the non-default provider a boot dependency.
+  openRouterApiKey: process.env.OPENROUTER_API_KEY ?? "",
+  openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+  // Which adapter serves LlmPort (GOO-418). "vercel" is the explicit production
+  // default; "openrouter" is the rollback lever. Validated in factory.ts at
+  // startup — an unrecognized value must fail the boot, not silently fall back
+  // to a provider nobody chose (fail-closed convention, decision 007).
+  llmProvider: process.env.LLM_PROVIDER ?? "vercel",
   /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
   sentryDsn: process.env.SENTRY_DSN ?? null,
   /** Deploy environment tag for Sentry events. */

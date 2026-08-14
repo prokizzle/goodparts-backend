@@ -174,6 +174,12 @@ spec:
             # clients by design.
             - name: SENTRY_DSN
               value: https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176
+            # LLM provider selection (GOO-418). Pinned explicitly here, rather than left to
+            # config.ts's "vercel" default, so the rollback lever documented in CLAUDE.md and
+            # decision 005 is a one-line edit in THIS file (flip to "openrouter") applied by
+            # ./worker/deploy-config.sh — not a hunt through code for where the default lives.
+            - name: LLM_PROVIDER
+              value: vercel
 
             # --- Secrets ------------------------------------------------------------------
             - name: DATABASE_URL
@@ -186,12 +192,23 @@ spec:
                 secretKeyRef:
                   name: SUPABASE_SERVICE_ROLE_KEY
                   key: latest
-            # Vercel AI Gateway (GOO-415). OPENROUTER_API_KEY may remain in Secret
-            # Manager for rollback only — production request paths use the gateway.
+            # Vercel AI Gateway (GOO-415). OPENROUTER_API_KEY is wired below for
+            # rollback only — production request paths use the gateway (LLM_PROVIDER=vercel
+            # above).
             - name: AI_GATEWAY_API_KEY
               valueFrom:
                 secretKeyRef:
                   name: AI_GATEWAY_API_KEY
+                  key: latest
+            # OpenRouter rollback key (GOO-418). Not read by production request paths today
+            # (LLM_PROVIDER=vercel above); wired so the rollback lever is a one-line
+            # service.yaml edit (LLM_PROVIDER=openrouter) applied by deploy-config.sh, with
+            # no secret to provision under time pressure. Verified present in Secret Manager
+            # (projects/775330661162/secrets/OPENROUTER_API_KEY, created 2026-04-08).
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: OPENROUTER_API_KEY
                   key: latest
             - name: ASSEMBLYAI_API_KEY
               valueFrom:
