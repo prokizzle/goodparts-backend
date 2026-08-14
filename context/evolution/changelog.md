@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-08-14 — Reasoning-suppression telemetry + dashboard warn (GOO-453)
+
+- **Telemetry**: `llm_calls` gains nullable `reasoning_tokens`
+  (20260814000001), populated from the gateway's
+  `usage.completion_tokens_details.reasoning_tokens` by the worker and by
+  suggest-part-names. Null = provider reported no breakdown; 0 = reported and
+  truly none — the warn keys on > 0, so the distinction is load-bearing.
+- **Dashboard**: eighth verdict condition `reasoning_suppressed_ignored` (warn,
+  24h window, self-clearing) in a full re-creation of
+  `admin_operations_snapshot()` (20260814000002, refinement-chain convention).
+  Any suppressed call that still burned reasoning tokens fires the warn with
+  the provider named — the 2026-08-14 incident signal, turned from manual curl
+  probes into a warning row. `checksEvaluated` shifts 6→7 empty / 7→8 seeded;
+  the snapshot pgTAP counts updated accordingly, and the new condition has its
+  own 8-assertion pgTAP file (fires / silent on zero AND null / unattributed
+  placeholder / ages out).
+- Auto-rerouting on the signal is explicitly out of scope — the warn is for a
+  human; routing changes stay deliberate (the #136 `order` fix is the
+  precedent).
+
 ## 2026-08-14 — First-entry-after-cutover incident: reasoning burn + lost attribution
 
 - **Incident**: the first organic entry after the Gateway cutover deploy (15:26Z)

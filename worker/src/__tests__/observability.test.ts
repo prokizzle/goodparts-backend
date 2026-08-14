@@ -19,9 +19,26 @@ describe("buildLlmCallRow", () => {
       prompt_tokens: 100,
       completion_tokens: 50,
       total_tokens: 150,
+      reasoning_tokens: null,
       cost_usd: 0.0012,
       latency_ms: 1234,
     });
+  });
+
+  it("carries reasoning_tokens from completion_tokens_details (GOO-453)", () => {
+    // Every worker call requests reasoning suppression, so a nonzero value here
+    // means the serving provider ignored it — the 2026-08-14 incident signal.
+    const row = buildLlmCallRow(
+      "m",
+      1,
+      { completion_tokens: 52, completion_tokens_details: { reasoning_tokens: 47 } },
+      "fireworks",
+      { stage: "analyze" },
+    );
+    expect(row.reasoning_tokens).toBe(47);
+    // Absent details → null, not 0: "provider did not report" must stay
+    // distinguishable from "reported zero".
+    expect(buildLlmCallRow("m", 1, { completion_tokens: 6 }, "azure", undefined).reasoning_tokens).toBeNull();
   });
 
   it("defaults stage to 'unknown' and nulls missing usage / provider / context", () => {

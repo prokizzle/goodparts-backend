@@ -18,6 +18,10 @@ export interface LlmUsage {
   completion_tokens?: number;
   total_tokens?: number;
   cost?: number;
+  /** Gateway breakdown; reasoning_tokens > 0 on a suppressed call means the
+   * serving provider ignored reasoning effort:"none" (GOO-453, the 2026-08-14
+   * incident signal). May carry reasoning_tokens_estimated alongside. */
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 export interface LlmCallRow {
@@ -29,6 +33,9 @@ export interface LlmCallRow {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   total_tokens: number | null;
+  /** Null = provider did not report a breakdown; 0 = reported and truly none.
+   * The dashboard's suppression warn keys on > 0, so the distinction matters. */
+  reasoning_tokens: number | null;
   cost_usd: number | null;
   latency_ms: number;
 }
@@ -50,6 +57,7 @@ export function buildLlmCallRow(
     prompt_tokens: usage?.prompt_tokens ?? null,
     completion_tokens: usage?.completion_tokens ?? null,
     total_tokens: usage?.total_tokens ?? null,
+    reasoning_tokens: usage?.completion_tokens_details?.reasoning_tokens ?? null,
     cost_usd: usage?.cost ?? null,
     latency_ms: latencyMs,
   };
@@ -61,10 +69,10 @@ export async function recordLlmCall(row: LlmCallRow): Promise<void> {
   try {
     await sql`
       insert into public.llm_calls
-        (stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms)
+        (stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
       values
         (${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
-         ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.cost_usd}, ${row.latency_ms})
+         ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.reasoning_tokens}, ${row.cost_usd}, ${row.latency_ms})
     `;
   } catch (e) {
     console.warn(

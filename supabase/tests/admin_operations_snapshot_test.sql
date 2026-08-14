@@ -14,7 +14,7 @@
 -- and its own tile disagreeing about one fact is exactly the confusion this rebuild exists to
 -- remove, and inspection did not find it — the empty fixture did.
 --
--- The empty case is also where `checksEvaluated` is pinned at 6, not 7. `firing` is NULL rather
+-- The empty case is also where `checksEvaluated` is pinned at 7, not 8. `firing` is NULL rather
 -- than false for a condition whose inputs do not exist yet, and counting those as passes would
 -- report a check that could not run as one that ran clean. worker_idle is the sixth-and-a-half
 -- here: it cannot be evaluated until an LLM call exists. The seeded block asserts the
@@ -254,9 +254,10 @@ select is(
 -- about a worker that has never been asked to do anything.
 select is((select s->'verdict'->>'status' from snap_empty), 'healthy',
   'an empty database reads healthy, not broken');
-select is((select (s->'verdict'->>'checksEvaluated')::int from snap_empty), 6,
-  'six of the seven checks can be evaluated at all here — worker_idle has no LLM call to measure '
-  'from, so it is left OUT of the denominator rather than counted as a pass');
+select is((select (s->'verdict'->>'checksEvaluated')::int from snap_empty), 7,
+  'seven of the eight checks can be evaluated at all here — worker_idle has no LLM call to measure '
+  'from, so it is left OUT of the denominator rather than counted as a pass '
+  '(reasoning_suppressed_ignored evaluates even empty: a zero count is a real false, GOO-453)');
 select is((select (s->'verdict'->>'checksFailing')::int from snap_empty), 0,
   'none of the evaluable ones fires on an empty database');
 select is((select s->'verdict'->'conditions' from snap_empty), '[]'::jsonb,
@@ -530,9 +531,11 @@ select is((select (s->'people'->>'expiring7d')::int from snap_seeded), 1,
 select is((select s->'verdict'->>'status' from snap_seeded), 'broken',
   'a firing critical condition makes the verdict broken');
 select is((select (s->'verdict'->>'checksFailing')::int from snap_seeded), 6,
-  'six of the seven conditions fire on this fixture');
-select is((select (s->'verdict'->>'checksEvaluated')::int from snap_seeded), 7,
-  'and the denominator climbs back to 7 once an LLM call exists for worker_idle to measure from '
+  'six of the eight conditions fire on this fixture — reasoning_suppressed_ignored stays quiet '
+  'because no seeded call carries reasoning_tokens > 0 (its own fixture lives in '
+  'reasoning_suppression_condition_test.sql)');
+select is((select (s->'verdict'->>'checksEvaluated')::int from snap_seeded), 8,
+  'and the denominator climbs to 8 once an LLM call exists for worker_idle to measure from '
   '— the count tracks what could be checked, in both directions');
 select is((select (s->'rightNow'->>'workerIdleHours')::int from snap_seeded), 24,
   'the worker check measures hours since the last LLM call');

@@ -164,6 +164,9 @@ interface LlmUsage {
   completion_tokens?: number;
   total_tokens?: number;
   cost?: number;
+  /** reasoning_tokens > 0 on a suppressed call = provider ignored effort:"none"
+   * (GOO-453) — feeds the dashboard's reasoning_suppressed_ignored warn. */
+  completion_tokens_details?: { reasoning_tokens?: number };
 }
 
 /**
@@ -227,6 +230,7 @@ async function recordLlmCall(row: {
   prompt_tokens: number | null;
   completion_tokens: number | null;
   total_tokens: number | null;
+  reasoning_tokens: number | null;
   cost_usd: number | null;
   latency_ms: number;
 }): Promise<void> {
@@ -358,6 +362,7 @@ async function chatCompletion(
     user_id: userId,
     prompt_tokens: data.usage?.prompt_tokens ?? null,
     completion_tokens: data.usage?.completion_tokens ?? null,
+    reasoning_tokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? null,
     total_tokens: data.usage?.total_tokens ?? null,
     cost_usd: data.usage?.cost ?? null,
     latency_ms: Date.now() - startedAt,
