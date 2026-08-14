@@ -123,7 +123,7 @@ LLM calls go through OpenRouter with `provider: { data_collection: "deny" }`. Pe
 
 **Malformed queue payloads.** PGMQ payloads are unvalidated and `readJobs` defaults a missing `entry_id` to `""`, which raises Postgres `22P02` and redelivers forever. Guard with `isUuid` (`util.ts`) before any query — same hazard in the webhook handlers against AssemblyAI's 5xx retries.
 
-**Prompt duplication is intentional.** `worker/evals/analyze.prompt.js` mirrors the `SYSTEM` constant in `worker/src/stages/analyze.ts`; they can't share a module (worker is Node ESM, promptfoo is its own runtime). Edit both together. Eval datasets are synthetic on purpose — never paste real journal text into fixtures.
+**Prompt duplication is intentional — and enforced.** `worker/evals/analyze.prompt.js` mirrors the `SYSTEM` constant in `worker/src/stages/analyze.ts`; they can't share a module (worker is Node ESM, promptfoo is its own runtime). Edit both together — `worker/src/__tests__/analyze-prompt-sync.test.ts` fails on any byte of drift, so a worker-prompt change without the mirror update breaks CI instead of silently grading a stale prompt (GOO-432). Eval datasets are synthetic on purpose — never paste real journal text into fixtures.
 
 **Scheduled recovery.** `reconcile_stuck_transcriptions()` runs every 5 minutes via `pg_cron` (migration `20260724000004`, refined by `…000007` and `…000009`). It is the safety net for lost webhooks — several worker branches deliberately do nothing and let it recover the entry, so don't "fix" them into eager failure.
 

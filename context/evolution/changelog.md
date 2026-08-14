@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-13 — Eval prompt mirror enforced by contract test (GOO-432)
+
+- **Evals**: `worker/evals/analyze.prompt.js` regenerated from the worker's now-exported
+  `SYSTEM` (stages/analyze.ts) — the hand-copy had drifted for six weeks, missing
+  `ROLE_CATEGORY_GUIDE`, the reference-archetypes instruction, and carrying the stance
+  guide in the wrong position, so model comparisons graded a prompt production never ran.
+- **Contract test**: new `analyze-prompt-sync.test.ts` dynamically imports the eval
+  file's default export and asserts byte-identity of its system turn with the worker's
+  `SYSTEM`, plus pins the bare-transcript user turn to `buildAnalyzeUser`'s no-context
+  path. Seen failing against the stale copy and against a single-character mutation
+  before the sync landed. The sync obligation now lives in CI (worker.yml), not a comment.
+- `role-category.prompt.js` untouched — current, purpose-built (GOO-333), deliberate.
+
 ## 2026-08-13 — Migration lint: squawk 2.57.0 → 2.62.0 (GOO-409)
 
 - **CI**: `migration-lint.yml` now pins `squawk-cli@2.62.0` (released 2026-08-06,

@@ -194,7 +194,7 @@ npm test
 npm run build
 ```
 
-Prompt or model changes: `worker/evals/analyze.prompt.js` deliberately mirrors the `SYSTEM` constant in `worker/src/stages/analyze.ts` — they cannot share a module, so edit both together and re-run the evals.
+Prompt or model changes: `worker/evals/analyze.prompt.js` deliberately mirrors the `SYSTEM` constant in `worker/src/stages/analyze.ts` — they cannot share a module, so edit both together and re-run the evals. The mirror is enforced: `worker/src/__tests__/analyze-prompt-sync.test.ts` fails on any drift between the two.
 
 Build and ship the worker container:
 

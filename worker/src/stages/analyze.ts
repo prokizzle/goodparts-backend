@@ -56,7 +56,9 @@ OMIT "stance" entirely when the entry does not show how the user was relating to
 A guessed stance is worse than a missing one. Never infer it from the part's role, from the
 mood, or from how the entry sounds overall — only from what the user says about this part.`;
 
-const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
+// Exported so worker/src/__tests__/analyze-prompt-sync.test.ts can hold the eval
+// mirror (worker/evals/analyze.prompt.js) to exact equality with this string.
+export const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
 entry, write a short title, then identify the IFS "parts" present, the overall mood,
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
 PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose.
