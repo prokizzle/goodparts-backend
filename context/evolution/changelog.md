@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-13 — Migration lint: squawk 2.57.0 → 2.62.0 (GOO-409)
+
+- **CI**: `migration-lint.yml` now pins `squawk-cli@2.62.0` (released 2026-08-06,
+  latest; release notes 2.58–2.62 reviewed, no regressions relevant to this repo).
+- **Triage across all 61 migrations: zero net-new findings.** 2.60.0 split
+  `require-timeout-settings` into `require-lock-timeout` + `require-statement-timeout`
+  — name-only churn here, since no `-- squawk-ignore` comment referenced the old name.
+  2.62.0's new `ban-duplicate-column-assignments` rule fires on nothing.
+- Both versions flag the same 10 pre-2026-07 migrations (missing timeout settings):
+  applied production history from before the `set local lock_timeout/statement_timeout`
+  convention, never edited per decision 006, never re-linted because CI lints changed
+  files only. Documented in decision 006's Outcomes rather than suppressed — an ignore
+  comment would require editing landed migrations.
+- `.squawk.toml` unchanged: `prefer-bigint-over-int` still exists in 2.62.0
+  (verified in squawk source), so the exclusion is not silently dead.
+
 ## 2026-08-13 — Perf audit fix wave: summarize-persons isolation + doc sweep
 
 - **Worker**: `summarize-persons.ts`'s per-person `summarizeOnePerson` now catches its

@@ -167,6 +167,16 @@ Alternatives not documented in the existing codebase.
 ## Outcomes
 Outcomes to be documented as the project evolves.
 
+**2026-08-13 — squawk 2.57.0 → 2.62.0 (GOO-409).** The pin above reflects the version
+current when this decision was written; the live pin is in `migration-lint.yml`.
+The bump's triage found zero new findings across all 61 migrations: 2.60.0 split
+`require-timeout-settings` into `require-lock-timeout` + `require-statement-timeout`
+(name-only for this repo — no ignore comment referenced the old name), and 2.62.0's new
+`ban-duplicate-column-assignments` fires nowhere. The 10 files both versions flag are
+the pre-2026-07 migrations that predate the timeout convention — applied production
+history, never edited per this decision, and never re-linted because CI lints changed
+files only. Every convention-era migration lints clean under 2.62.0.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Journal Entry Capture](../intent/feature-journal-entry-capture.md)

@@ -296,7 +296,7 @@ Continuous integration runs four path-filtered workflows, one per layer:
 
 | Workflow | Triggers on | Runs |
 |---|---|---|
-| `migration-lint.yml` | `supabase/migrations/**` | Squawk 2.57.0 over changed migrations only |
+| `migration-lint.yml` | `supabase/migrations/**` | Squawk 2.62.0 over changed migrations only |
 | `pgtap.yml` | `supabase/migrations/**`, `supabase/tests/**` | `supabase test db` (Supabase CLI 2.113.0) |
 | `worker.yml` | `worker/**` | `npm ci`, typecheck, Vitest, build (Node 22) |
 | `edge-functions.yml` | `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` (Deno 2.9.5) |

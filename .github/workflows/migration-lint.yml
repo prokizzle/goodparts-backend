@@ -77,7 +77,7 @@ jobs:
 
       - name: Install squawk-cli
         if: steps.changes.outputs.relevant == 'yes'
-        run: npm install --global squawk-cli@2.57.0
+        run: npm install --global squawk-cli@2.62.0
 
       - name: Show squawk version
         if: steps.changes.outputs.relevant == 'yes'
