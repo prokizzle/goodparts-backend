@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  tokenizeEntryRefs,
   parseMemory,
   clampPriority,
   buildPrompt,
@@ -364,5 +365,27 @@ describe("buildPrompt — source numbering", () => {
     expect(prompt).toContain("[entry 1] Summary: now");
     expect(prompt).toContain("[entry 2] recent");
     expect(prompt).toContain("[entry 3] (2026-03-04) echo");
+  });
+});
+
+describe("tokenizeEntryRefs (GOO-455)", () => {
+  const entries = [{ id: "aaaa" }, { id: "bbbb" }, { id: "cccc" }];
+
+  it("rewrites resolvable inline citations to id tokens", () => {
+    expect(tokenizeEntryRefs("felt close (entry 1), then crashed (entry 3).", entries)).toBe(
+      "felt close [entry:aaaa], then crashed [entry:cccc].",
+    );
+  });
+
+  it("is case-insensitive", () => {
+    expect(tokenizeEntryRefs("(Entry 2)", entries)).toBe("[entry:bbbb]");
+  });
+
+  it("leaves out-of-range and zero ordinals as written — degraded prose beats a wrong link", () => {
+    expect(tokenizeEntryRefs("(entry 9) and (entry 0)", entries)).toBe("(entry 9) and (entry 0)");
+  });
+
+  it("passes text without citations through untouched", () => {
+    expect(tokenizeEntryRefs("no refs here.", entries)).toBe("no refs here.");
   });
 });

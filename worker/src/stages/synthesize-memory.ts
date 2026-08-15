@@ -25,7 +25,8 @@ Return ONLY valid JSON of this shape:
 }
 
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
-drew on. They are shown to the user as evidence, so cite only records the claim genuinely
+drew on. When body or detail references a specific entry inline, cite it as (entry N) with
+the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
 rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.`;
 
 export interface GeneratedInsight {
@@ -112,6 +113,20 @@ export function resolveSourceEntryIds(indices: number[], entries: SimilarEntryRo
 
 export function resolveSourcePartIds(indices: number[], parts: { id: string }[]): string[] {
   return resolveSourceIds(indices, parts);
+}
+
+/** GOO-455: the model cites entries inline as "(entry 3)" using the PROMPT's
+ *  numbering — which only this stage can resolve (the client's evidence array
+ *  is the cited subset, not the prompt list). Rewrite resolvable citations to
+ *  stable id-carrying tokens the client can render as links:
+ *  "(entry 3)" -> "[entry:<uuid>]". An out-of-range ordinal stays as written —
+ *  same never-wrong-evidence rule as resolveSourceIds: degraded prose beats a
+ *  link to an entry that had nothing to do with the claim. */
+export function tokenizeEntryRefs(text: string, entries: { id: string }[]): string {
+  return text.replace(/\(entry (\d+)\)/gi, (match, ordinal: string) => {
+    const entry = entries[Number(ordinal) - 1];
+    return entry ? `[entry:${entry.id}]` : match;
+  });
 }
 
 export function parseMemory(raw: string): MemorySynthesis {
@@ -377,7 +392,9 @@ export const synthesizeMemoryStage: Stage = {
             insert into public.insights
               (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
             values (
-              ${ctx.userId}, ${ins.type}, ${ins.title}, ${ins.body}, ${ins.detailBody},
+              ${ctx.userId}, ${ins.type}, ${ins.title},
+              ${tokenizeEntryRefs(ins.body, sourceEntries)},
+              ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries)},
               ${style.icon}, ${style.accent}, ${ins.priority}, false
             )
             returning id
