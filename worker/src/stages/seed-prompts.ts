@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 
@@ -30,6 +31,8 @@ Each prompt must:
 
 Either hint may be "(none)"; if both are "(none)", write gentle, universal opening prompts.
 No preamble, no numbering, no explanations, no follow-up clauses. Direct address or first person.
+${SECOND_PERSON}
+
 Return ONLY JSON: { "prompts": ["string", "string", ...] }`;
 
 /** Extract the plain prompt strings from the LLM's `{ "prompts": [...] }` object.

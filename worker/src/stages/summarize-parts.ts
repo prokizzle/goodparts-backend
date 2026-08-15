@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import type { Stage } from "./types.ts";
@@ -11,7 +12,9 @@ const SYSTEM = `You are an IFS-informed journaling assistant. Write a brief, war
 the user's internal "parts", synthesizing how it has shown up ACROSS their journaling so far — not
 just the latest entry. Write 2-3 sentences capturing its role, what tends to activate it, the
 feelings around it, and a compassionate framing. Ground it in the data; don't be speculative or
-clinical. Return ONLY JSON of this shape: { "summary": "2-3 sentence cumulative profile" }`;
+clinical. ${SECOND_PERSON}
+
+Return ONLY JSON of this shape: { "summary": "2-3 sentence cumulative profile" }`;
 
 const MAX_PARTS = 5;
 const MAX_APPEARANCES = 12;

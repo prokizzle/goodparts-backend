@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
@@ -8,10 +9,14 @@ import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
 context over time. Be compassionate and insightful. Keep the summary under 200 words.
-Also surface 2-4 gentle, specific insights about their patterns for them to read in the app.
+
+${SECOND_PERSON}
+
+Also surface 2-4 gentle, specific insights about the user's patterns, written in that same
+second-person voice, for display in the app.
 Return ONLY valid JSON of this shape:
 {
-  "summary": "Compassionate narrative of their journey so far",
+  "summary": "Compassionate narrative of the journey so far, addressed to the user as you",
   "insights": [
     { "type": "pattern|theme|growth|tender", "title": "short headline, 6 words or fewer",
       "body": "1-2 warm, non-clinical sentences for a card",

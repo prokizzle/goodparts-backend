@@ -17,6 +17,8 @@ entry, write a short title, then identify the IFS "parts" present, the overall m
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
 PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose.
 
+Write directly TO the user as "you" — this text is shown to them inside their own journal. Never refer to them as "the speaker", "the user", "the journaler", "the author", or in the third person.
+
 The four roleCategory values are functional — what the part DOES, not how it feels:
 - MANAGER: a protector working PROACTIVELY, running things so a burden is never touched.
 - FIREFIGHTER: a protector working REACTIVELY, acting to put out a burden already alight.

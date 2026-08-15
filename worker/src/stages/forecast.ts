@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import type { Stage } from "./types.ts";
@@ -23,6 +24,8 @@ interface MoodHistoryRow {
 const SYSTEM = `Based on recent journaling history (most recent first), summarize emotional
 patterns and direction for reflection. Do not diagnose, assess clinical risk, or make
 treatment recommendations. Describe only reflective trends grounded in the entries provided.
+
+${SECOND_PERSON}
 Return ONLY JSON of this shape:
 {
   "moodTrajectory": "improving" | "stable" | "declining",

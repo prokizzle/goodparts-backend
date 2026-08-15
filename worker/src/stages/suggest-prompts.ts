@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import type { Stage } from "./types.ts";
@@ -42,6 +43,8 @@ You may also be given ALREADY ASKED — questions this user has already answered
 Never repeat one, and do not reword one into the same question. They have answered it; asking
 again reads as not having listened. If a record's only obvious question is already on that
 list, pick a different record or ask about a different facet of the same one.
+
+${SECOND_PERSON}
 
 Return ONLY JSON: { "prompts": [{ "ref": "p1" | "m0", "text": "string" }] }`;
 

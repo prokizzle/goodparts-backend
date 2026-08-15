@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql, updateEntry } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
@@ -63,6 +64,8 @@ export const SYSTEM = `You are an Internal Family Systems (IFS) journaling analy
 entry, write a short title, then identify the IFS "parts" present, the overall mood,
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
 PROTECTOR, EXILE, FIREFIGHTER, or MANAGER. Do not diagnose.
+
+${SECOND_PERSON}
 
 ${ROLE_CATEGORY_GUIDE}
 

@@ -1,4 +1,5 @@
 import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
@@ -9,7 +10,11 @@ import type { Stage, StageContext } from "./types.ts";
 const SYSTEM = `You are an IFS-informed journaling assistant. Write a brief, warm summary about a
 person's role in the user's inner world. Write 2-3 sentences capturing how this person tends to
 show up in the journal, any emotional or parts-based patterns, and a compassionate framing. Keep it
-personal and grounded in the data. Do not be speculative or overly clinical. Return ONLY JSON of
+personal and grounded in the data. Do not be speculative or overly clinical.
+
+${SECOND_PERSON}
+
+Return ONLY JSON of
 this shape: { "summary": "2-3 sentence summary" }`;
 
 // Mirror the Firestore backend: bound how many persons we summarize per entry and
