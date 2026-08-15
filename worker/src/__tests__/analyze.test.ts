@@ -19,6 +19,14 @@ describe("buildAnalyzeUser", () => {
     expect(u).toContain('prompt: "x"');
     expect(u).toContain("JOURNAL ENTRY:\ntoday was hard");
   });
+
+  it("includes the persons roster so generated prose uses current names (GOO-454)", () => {
+    const roster = "KNOWN PEOPLE — the user has corrected these names...\n- Kit (may be transcribed as: Kit)";
+    const u = buildAnalyzeUser("today was hard", [], null, [], roster);
+    expect(u).toContain("Kit (may be transcribed as: Kit)");
+    // Omitted roster adds nothing.
+    expect(buildAnalyzeUser("today was hard", [])).not.toContain("KNOWN PEOPLE");
+  });
   it("combines prompt context and existing parts", () => {
     const u = buildAnalyzeUser("hard", [{ name: "The Critic", role_category: "MANAGER" }], "ctx");
     expect(u.indexOf("PROMPT CONTEXT")).toBeLessThan(u.indexOf("EXISTING PARTS"));

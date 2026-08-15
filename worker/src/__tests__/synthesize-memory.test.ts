@@ -166,6 +166,13 @@ describe("buildPrompt — hybrid retrieval section", () => {
     expect(prompt).toContain("LATEST ENTRY:");
   });
 
+  it("includes the persons roster so insights use current names (GOO-454)", () => {
+    const roster = "KNOWN PEOPLE — the user has corrected these names:\n- Kit (may be transcribed as: Kit)";
+    const prompt = buildPrompt(null, parts, recent, latest, [], roster);
+    expect(prompt).toContain("Kit (may be transcribed as: Kit)");
+    expect(buildPrompt(null, parts, recent, latest)).not.toContain("KNOWN PEOPLE");
+  });
+
   it("labels echoes as older and out of order, so they cannot read as the recent run", () => {
     // The whole value is that these are NOT recent. If the model reads them as the
     // continuation of RECENT ENTRIES it will infer a trend that never happened.

@@ -2,6 +2,7 @@ import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql, updateEntry } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
+import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 
 // The four categories, stated by FUNCTION rather than left to the model's own reading of
@@ -113,9 +114,13 @@ export function buildAnalyzeUser(
   existing: { name: string; role_category: string }[],
   promptContext?: string | null,
   archetypes: { name: string; role_category: string }[] = [],
+  personsRoster?: string | null,
 ): string {
   const sections: string[] = [];
   if (promptContext) sections.push(`PROMPT CONTEXT:\n${promptContext}`);
+  // GOO-454: current person names — the summary is user-facing prose, and
+  // without this it copies whatever spelling the transcriber produced.
+  if (personsRoster) sections.push(personsRoster);
   if (existing.length > 0) {
     const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
     sections.push(`EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}`);
@@ -143,6 +148,16 @@ export function buildAnalyzeUser(
  * role) DB access that bypasses RLS, and `entries.prompt_id` / `prompts.target_id`
  * are soft references, so without explicit scoping a mismatched id could leak
  * another tenant's name or prompt text. */
+/** GOO-454: roster failures degrade to no name corrections, never a failed stage. */
+async function loadRosterSafe(userId: string): Promise<string | null> {
+  try {
+    return personsRosterBlock(await loadPersonsRoster(userId));
+  } catch (e) {
+    console.warn("persons roster unavailable; analyzing without name corrections", e);
+    return null;
+  }
+}
+
 async function loadPromptContext(entryId: string, userId: string): Promise<string | null> {
   const rows = await sql<{ text: string; target_kind: string | null; target_id: string | null }[]>`
     select p.text, p.target_kind, p.target_id
@@ -308,7 +323,7 @@ export const analyzeStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes()),
+      user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes(), await loadRosterSafe(ctx.userId)),
       temperature: 0.4,
       maxTokens: 4096,
       json: true,

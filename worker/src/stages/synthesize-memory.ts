@@ -1,6 +1,7 @@
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 
@@ -195,6 +196,7 @@ export function buildPrompt(
   recent: InsightSourceEntry[],
   latest: InsightSourceEntry,
   echoes: SimilarEntryRow[] = [],
+  personsRoster: string | null = null,
 ): string {
   const currentMemory = current
     ? JSON.stringify({
@@ -248,6 +250,10 @@ export function buildPrompt(
       ? `\n\nEARLIER ENTRIES THAT ECHO THIS ONE (retrieved by meaning, NOT recent, not in order):\n${echoLines}`
       : "";
 
+  // GOO-454: insights are user-facing prose; without the roster they copy
+  // whatever spelling the source summaries carried.
+  const rosterSection = personsRoster ? `\n\n${personsRoster}` : "";
+
   return `CURRENT MEMORY:
 ${currentMemory}
 
@@ -259,9 +265,19 @@ ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
 - [entry ${sourceNumber.get(latest.id)}] Summary: ${latest.summary ?? "(no summary)"}
-- Themes: ${latestThemes}
+- Themes: ${latestThemes}${rosterSection}
 
 Update the reflection memory.`;
+}
+
+/** GOO-454: roster failures degrade to no name corrections, never a failed stage. */
+async function loadRosterSafe(userId: string): Promise<string | null> {
+  try {
+    return personsRosterBlock(await loadPersonsRoster(userId));
+  } catch (e) {
+    console.warn("persons roster unavailable; synthesizing without name corrections", e);
+    return null;
+  }
 }
 
 export const synthesizeMemoryStage: Stage = {
@@ -315,7 +331,7 @@ export const synthesizeMemoryStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
-      user: buildPrompt(current, parts, recent, latest, echoes),
+      user: buildPrompt(current, parts, recent, latest, echoes, await loadRosterSafe(ctx.userId)),
       temperature: 0.3,
       maxTokens: 2500,
       json: true,
