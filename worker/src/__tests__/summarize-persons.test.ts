@@ -35,7 +35,7 @@ vi.mock("../llm.ts", async (importOriginal) => {
   return { ...actual, chat: vi.fn() };
 });
 
-import { buildSummaryPrompt, parsePersonSummary, summarizePersonsStage } from "../stages/summarize-persons.ts";
+import { buildSummaryPrompt, buildSummarySystem, parsePersonSummary, summarizePersonsStage } from "../stages/summarize-persons.ts";
 import { ENTRY_STAGES, POST_ENRICHMENT_STAGES } from "../pipeline.ts";
 import { sql } from "../db.ts";
 import { chat } from "../llm.ts";
@@ -80,7 +80,8 @@ describe("parsePersonSummary", () => {
 describe("buildSummaryPrompt", () => {
   it("renders persons, relationship, count, and numbered mentions with parts", () => {
     const prompt = buildSummaryPrompt({
-      personName: "Mom",
+      subjectName: "Mom",
+      kind: "person",
       relationship: "mother",
       frequency: 3,
       mentions: [
@@ -88,7 +89,7 @@ describe("buildSummaryPrompt", () => {
         { context: "We argued.", triggeredParts: [] },
       ],
     });
-    expect(prompt).toContain("PERSON: Mom");
+    expect(prompt).toContain("SUBJECT: Mom");
     expect(prompt).toContain("RELATIONSHIP: mother");
     expect(prompt).toContain("MENTION COUNT: 3");
     expect(prompt).toContain('1. "She called about dinner." [parts: The Pleaser, The Critic]');
@@ -98,11 +99,36 @@ describe("buildSummaryPrompt", () => {
 
   it("falls back to 'unspecified' for a missing or blank relationship", () => {
     expect(
-      buildSummaryPrompt({ personName: "X", relationship: null, frequency: 1, mentions: [] }),
+      buildSummaryPrompt({ subjectName: "X", kind: "person", relationship: null, frequency: 1, mentions: [] }),
     ).toContain("RELATIONSHIP: unspecified");
     expect(
-      buildSummaryPrompt({ personName: "X", relationship: "   ", frequency: 1, mentions: [] }),
+      buildSummaryPrompt({ subjectName: "X", kind: "person", relationship: "   ", frequency: 1, mentions: [] }),
     ).toContain("RELATIONSHIP: unspecified");
+  });
+});
+
+describe("kind-aware register (GOO-459)", () => {
+  it("pets and places carry a KIND line instead of a person-only RELATIONSHIP line", () => {
+    const pet = buildSummaryPrompt({ subjectName: "Rex", kind: "pet", relationship: null, frequency: 2, mentions: [] });
+    expect(pet).toContain("KIND: pet");
+    expect(pet).not.toContain("RELATIONSHIP:");
+    const place = buildSummaryPrompt({ subjectName: "The lake house", kind: "place", relationship: null, frequency: 1, mentions: [] });
+    expect(place).toContain("KIND: place");
+  });
+
+  it("system prompt register follows kind; unknown kinds read as person", () => {
+    expect(buildSummarySystem("person")).toContain("person's role in the user's inner world");
+    expect(buildSummarySystem("pet")).toContain("animal companion");
+    expect(buildSummarySystem("place")).toContain("what this\nplace holds for the user");
+    expect(buildSummarySystem("mystery")).toContain("person's role");
+  });
+
+  it("every kind's system prompt keeps the voice block and the JSON contract", () => {
+    for (const kind of ["person", "pet", "place"]) {
+      const system = buildSummarySystem(kind);
+      expect(system).toContain('as "you"');
+      expect(system).toContain("Return ONLY JSON");
+    }
   });
 });
 
@@ -165,10 +191,10 @@ describe("summarizePersonsStage.run — one person's chat() rejecting (I1)", () 
     const writes: { personId: string; summary: string }[] = [];
     installSqlMock(writes);
     vi.mocked(chat).mockImplementation(async (opts) => {
-      if (opts.user.startsWith("PERSON: Bob")) {
+      if (opts.user.startsWith("SUBJECT: Bob")) {
         throw new Error("gateway boom");
       }
-      const name = opts.user.match(/^PERSON: (\S+)/)?.[1] ?? "?";
+      const name = opts.user.match(/^SUBJECT: (\S+)/)?.[1] ?? "?";
       return JSON.stringify({ summary: `${name} shows up as a steady presence.` });
     });
 

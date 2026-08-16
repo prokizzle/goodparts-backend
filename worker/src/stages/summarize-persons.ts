@@ -7,15 +7,34 @@ import { stageFailureLevel, stageFailureTags } from "../stage-health.ts";
 import { canonicalize, mapWithConcurrency } from "../util.ts";
 import type { Stage, StageContext } from "./types.ts";
 
-const SYSTEM = `You are an IFS-informed journaling assistant. Write a brief, warm summary about a
+// GOO-459: register follows kind. Pets and places used to get the person
+// prompt ("a person's role in the user's inner world") — a dog summarized as
+// a person reads wrong on the mention card. One body per kind; the shared
+// tail carries the voice and the JSON contract.
+const SYSTEM_BODY: Record<"person" | "pet" | "place", string> = {
+  person: `You are an IFS-informed journaling assistant. Write a brief, warm summary about a
 person's role in the user's inner world. Write 2-3 sentences capturing how this person tends to
-show up in the journal, any emotional or parts-based patterns, and a compassionate framing. Keep it
+show up in the journal, any emotional or parts-based patterns, and a compassionate framing.`,
+  pet: `You are an IFS-informed journaling assistant. Write a brief, warm summary about what this
+animal companion means to the user. Write 2-3 sentences capturing how they show up in the journal,
+the feelings and parts that stir around them, and a compassionate framing.`,
+  place: `You are an IFS-informed journaling assistant. Write a brief, warm summary about what this
+place holds for the user. Write 2-3 sentences capturing when it appears in the journal, what tends
+to stir there, and a compassionate framing.`,
+};
+
+/** System prompt for one subject; unknown kinds read as person (the enum's own
+ *  default posture). Pure. */
+export function buildSummarySystem(kind: string): string {
+  const body = SYSTEM_BODY[kind as keyof typeof SYSTEM_BODY] ?? SYSTEM_BODY.person;
+  return `${body} Keep it
 personal and grounded in the data. Do not be speculative or overly clinical.
 
 ${SECOND_PERSON}
 
 Return ONLY JSON of
 this shape: { "summary": "2-3 sentence summary" }`;
+}
 
 // Mirror the Firestore backend: bound how many persons we summarize per entry and
 // how many mention snippets we feed the model.
@@ -25,6 +44,7 @@ const MAX_MENTIONS = 10;
 interface PersonRow {
   id: string;
   name: string;
+  kind: string;
   relationship: string | null;
   frequency: number;
 }
@@ -35,7 +55,8 @@ interface MentionRow {
 }
 
 export interface SummaryPromptInput {
-  personName: string;
+  subjectName: string;
+  kind: string;
   relationship: string | null;
   frequency: number;
   mentions: { context: string; triggeredParts: string[] }[];
@@ -47,9 +68,16 @@ export function buildSummaryPrompt(input: SummaryPromptInput): string {
     const parts = m.triggeredParts.length > 0 ? ` [parts: ${m.triggeredParts.join(", ")}]` : "";
     return `${i + 1}. "${m.context}"${parts}`;
   });
+  // GOO-459: RELATIONSHIP is a person concept — for a pet or place the line
+  // would always read "unspecified" and nudge the model back into the person
+  // register; the KIND line replaces it there.
+  const subjectLine =
+    input.kind === "pet" || input.kind === "place"
+      ? `KIND: ${input.kind}`
+      : `RELATIONSHIP: ${input.relationship && input.relationship.trim().length > 0 ? input.relationship : "unspecified"}`;
   return [
-    `PERSON: ${input.personName}`,
-    `RELATIONSHIP: ${input.relationship && input.relationship.trim().length > 0 ? input.relationship : "unspecified"}`,
+    `SUBJECT: ${input.subjectName}`,
+    subjectLine,
     `MENTION COUNT: ${input.frequency}`,
     "",
     "RECENT MENTIONS (newest first):",
@@ -95,7 +123,8 @@ async function summarizeOnePersonUnguarded(person: PersonRow): Promise<void> {
   if (mentions.length === 0) return;
 
   const user = buildSummaryPrompt({
-    personName: person.name,
+    subjectName: person.name,
+    kind: person.kind,
     relationship: person.relationship,
     frequency: person.frequency > 0 ? person.frequency : mentions.length,
     mentions,
@@ -103,7 +132,7 @@ async function summarizeOnePersonUnguarded(person: PersonRow): Promise<void> {
 
   const raw = await chat({
     model: config.models.analyze,
-    system: SYSTEM,
+    system: buildSummarySystem(person.kind),
     user,
     temperature: 0.4,
     maxTokens: 256,
@@ -177,7 +206,7 @@ export const summarizePersonsStage: Stage = {
   async run(ctx) {
     // Persons mentioned in THIS entry, joined to the persons catalog row.
     const persons = await sql<PersonRow[]>`
-      select distinct p.id, p.name, p.relationship, p.frequency
+      select distinct p.id, p.name, p.kind, p.relationship, p.frequency
       from public.entry_persons ep
       join public.persons p on p.id = ep.person_id
       where ep.entry_id = ${ctx.entryId} and ep.person_id is not null
