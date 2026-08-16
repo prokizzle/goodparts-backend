@@ -1,9 +1,10 @@
--- reconcile_person RPC (GOO-329): confidence-gated retyping of persons.kind /
--- relationship on re-detection, the guarded pet/place -> person demotion, the
--- unchanged frequency/valence/entry_persons behavior, the no-op path, and the
+-- reconcile_person RPC (GOO-329, decision table since GOO-460): confidence-gated
+-- retyping of persons.kind / relationship on re-detection, the row-3c coexistence
+-- mint that replaced the guarded pet/place -> person demotion, the unchanged
+-- frequency/valence/entry_persons behavior, the no-op path, and the
 -- service-role-only execute grant.
 begin;
-select plan(22);
+select plan(31);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -60,36 +61,68 @@ select is(
   (select kind::text from public.persons where canonical_name = 'charlie'),
   'place', 'pet -> place at 0.9 retypes');
 
--- ---- 8: GUARDED demotion — bare re-mention cannot demote place -> person ----
-select * from public.reconcile_person(
-  'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', null, null,
-  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+-- ---- 8-10: row 3c — a confident person detection against a specialized ----
+-- ---- candidate MINTS a separate person row instead of demoting (GOO-460).  ----
+-- ---- (Was: the guarded demotion, which existed only because one row had    ----
+-- ---- to serve both Charlies.)                                              ----
 select is(
-  (select kind::text from public.persons where canonical_name = 'charlie'),
-  'place', 'place -> person is blocked without a positive relationship signal');
+  (select r.retyped from public.reconcile_person(
+     'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', null, null,
+     0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}') r),
+  false, 'a confident person detection of a place name mints, it does not retype');
+select is(
+  (select kind::text from public.persons where canonical_name = 'charlie' and kind = 'place'),
+  'place', 'the place row survives the person mention untouched');
+select is(
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'person'),
+  1, 'the person mention minted its own row at frequency 1');
 
--- ---- 9: demotion allowed WITH a confident positive relationship ----
+-- ---- 11-13: once both rows exist, mentions route by kind (no thrash) ----
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', 'coworker', null,
   0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
 select is(
-  (select kind::text from public.persons where canonical_name = 'charlie'),
-  'person', 'place -> person retypes when kind AND relationship are confident');
-
--- ---- 10: relationship was overwritten by that confident different value ----
+  (select count(*)::int from public.persons where canonical_name = 'charlie'),
+  2, 'a second confident person mention does not mint a third row');
 select is(
-  (select relationship from public.persons where canonical_name = 'charlie'),
-  'coworker', 'a confident different relationship overwrites the stored one');
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'person'),
+  2, 'it updated the person row (exact-kind candidate wins)');
+select is(
+  (select relationship from public.persons where canonical_name = 'charlie' and kind = 'person'),
+  'coworker', 'a null relationship fills on the routed row');
 
--- ---- 11: a low-confidence different relationship is ignored ----
+-- ---- 14: a low-confidence different relationship is ignored ----
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', 'boss', null,
   0.3, 0.3, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
 select is(
-  (select relationship from public.persons where canonical_name = 'charlie'),
+  (select relationship from public.persons where canonical_name = 'charlie' and kind = 'person'),
   'coworker', 'a below-threshold relationship challenger is kept out');
 
--- ---- 12: relationship FILL when stored is null needs no confidence (today's rule) ----
+-- ---- 15-18: the anti-thrash loop, both directions. With both rows present, ----
+-- ---- a confident specialized mention routes to the specialized row and a   ----
+-- ---- bare mention routes to the person row — neither touches the other.    ----
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'Charlie', 'place', null, null,
+  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'place'),
+  5, 'a confident place mention routes to the place row');
+select is(
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'person'),
+  3, 'without touching the person row');
+
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', null, null,
+  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'person'),
+  4, 'a bare mention routes to the person row');
+select is(
+  (select frequency from public.persons where canonical_name = 'charlie' and kind = 'place'),
+  5, 'without touching the place row');
+
+-- ---- relationship FILL when stored is null needs no confidence (today's rule) ----
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Dana', 'person', null, null,
   0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
@@ -100,7 +133,7 @@ select is(
   (select relationship from public.persons where canonical_name = 'dana'),
   'sister', 'a null relationship fills at any confidence');
 
--- ---- 13: valence last-write-wins when present, kept when absent ----
+-- ---- 16: valence last-write-wins when present, kept when absent ----
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Dana', 'person', null, -0.6,
   0, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
@@ -125,21 +158,17 @@ select is(
   (select kind::text from public.persons where canonical_name = 'rover'),
   'pet', 'pet -> place below 0.7 does not retype');
 
--- demotion with LOW kind confidence is blocked even with a confident relationship
+-- a LOW-kind-confidence person mention updates the pet in place: bare mentions
+-- (which default to kind person) never mint and never move kinds
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Rover', 'person', 'friend', null,
   0.3, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
 select is(
   (select kind::text from public.persons where canonical_name = 'rover'),
-  'pet', 'pet -> person with low kind confidence is blocked');
-
--- demotion with LOW relationship confidence is blocked even with confident kind
-select * from public.reconcile_person(
-  'a1111111-1111-1111-1111-111111111111', 'Rover', 'person', 'friend', null,
-  0.9, 0.3, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  'pet', 'an unconfident person mention leaves the pet a pet');
 select is(
-  (select kind::text from public.persons where canonical_name = 'rover'),
-  'pet', 'pet -> person with low relationship confidence is blocked');
+  (select count(*)::int from public.persons where canonical_name = 'rover'),
+  1, 'and mints nothing');
 
 -- the gate is >= : exactly 0.7 clears it
 select * from public.reconcile_person(
@@ -149,12 +178,24 @@ select is(
   (select kind::text from public.persons where canonical_name = 'rover'),
   'place', 'pet -> place at exactly 0.7 retypes (gate is >=)');
 
+-- a CONFIDENT person mention of the same name is a new subject (row 3c again,
+-- this time from the negative side of the old blocked-demotion tests)
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'Rover', 'person', null, null,
+  0.9, 0.3, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select count(*)::int from public.persons where canonical_name = 'rover'),
+  2, 'a confident person mention of a place name mints its own row');
+select is(
+  (select kind::text from public.persons where canonical_name = 'rover' and kind = 'place'),
+  'place', 'the place row survives that mint');
+
 -- out-of-range valence is clamped by the RPC (sole write path defends the [-1,1] invariant)
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Rover', 'place', null, 5,
   0, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
 select is(
-  (select valence::numeric from public.persons where canonical_name = 'rover'),
+  (select valence::numeric from public.persons where canonical_name = 'rover' and kind = 'place'),
   1::numeric, 'an out-of-range valence is clamped into [-1, 1]');
 
 -- ---- every reconcile writes one entry_persons mention row (scoped to Dana: 4 calls) ----
@@ -164,7 +205,7 @@ select is(
     where p.canonical_name = 'dana'),
   4, 'each reconcile writes one entry_persons row');
 
--- ---- 15: a non-canonicalizable name no-ops (returns no row, writes nothing) ----
+-- ---- a non-canonicalizable name no-ops (returns no row, writes nothing) ----
 select is(
   (select count(*)::int from public.reconcile_person(
      'a1111111-1111-1111-1111-111111111111', '$$$', 'person', null, null,
