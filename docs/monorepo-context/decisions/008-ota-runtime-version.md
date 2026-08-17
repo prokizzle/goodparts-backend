@@ -128,6 +128,11 @@ belonged in the version policy, not in removing the capability.
   `42d53770a90ddfc5a35e93983303586439f99003`). App Store Connect build
   `f483b088-d4ec-429b-826c-ba530bc48e4e` reached internal and external
   `IN_BETA_TESTING` with beta review approved on 2026-08-10.
+- GOO-464's SDK 57 patch refresh moved the clean iOS fingerprint from
+  `d875978e18fecfc4f3dbc858e085f217245173c1` to
+  `b36d266939d284b3d59764138ea6a7e3eb2d285f`. The patch set is intentionally held for the
+  next native store build; the production OTA workflow cannot deliver it to existing
+  binaries.
 
 ## Related
 

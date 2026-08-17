@@ -174,6 +174,14 @@ deleted the usable prefix and restarted the full 148 MB transfer. The downloader
 preserves a non-empty partial file as resumable state, while empty and oversized files
 still restart cleanly.
 
+## chore: refresh Expo SDK 57 patch dependencies (GOO-464) (2026-08-17)
+
+Seventeen Expo packages now match the current SDK 57 patch baseline. TypeScript remains
+temporarily excluded from Expo validation for its separate governance ticket. Clean install,
+Expo validation, all Doctor checks, typecheck, full coverage, and iOS export pass. The iOS
+fingerprint changed to `b36d266939d284b3d59764138ea6a7e3eb2d285f`, so this dependency
+set is held for the next native store build rather than shipped OTA.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

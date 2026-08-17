@@ -13,7 +13,7 @@ than inside any one screen (see [013-recording-surface](013-recording-surface.md
 
 ## Decision
 
-**expo-router `~57.0.11`**, file-based. `package.json` sets `"main": "expo-router/entry"`,
+**expo-router `~57.0.13`**, file-based. `package.json` sets `"main": "expo-router/entry"`,
 and `expo-router` is registered as a config plugin in `app.json` with
 `"scheme": "goodparts"` for deep links.
 

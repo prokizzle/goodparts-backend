@@ -22,11 +22,11 @@ Exact versions (`package.json`):
 
 | Package | Version |
 |---|---|
-| `expo` | `~57.0.11` |
+| `expo` | `~57.0.13` |
 | `react-native` | `0.86.2` |
 | `react` / `react-dom` | `19.2.3` |
 | `typescript` (dev) | `~6.0.3` |
-| `jest` / `jest-expo` (dev) | `^29.7.0` / `~57.0.3` |
+| `jest` / `jest-expo` (dev) | `^29.7.0` / `~57.0.4` |
 | `@react-native/jest-preset` (dev) | `0.86.2` |
 
 `tsconfig.json` extends `expo/tsconfig.base` and adds only `"strict": true` and
@@ -35,7 +35,7 @@ Exact versions (`package.json`):
 The managed-workflow *config* is kept (`app.json` drives the native projects via config
 plugins) but Expo Go is **not** a supported runtime — the app depends on native modules
 Expo Go does not embed. Development runs against an EAS dev client
-(`expo-dev-client ~57.0.10`, `eas build --profile development`), and `npm run ios` /
+(`expo-dev-client ~57.0.12`, `eas build --profile development`), and `npm run ios` /
 `npm run android` are `expo run:*`, i.e. local prebuild + native build.
 
 Native configuration lives in `app.json` rather than in checked-in `ios/` and `android/`
@@ -140,6 +140,19 @@ all cascading from two build-time roots:
 The two rows enumerate every package named by the remaining audit report. `--omit=dev`
 reports the same cascade because Expo and React Native are production dependencies even
 though the vulnerable descendants are CLI/build modules.
+
+### Outcome — 2026-08-17 SDK 57 patch refresh (GOO-464)
+
+Expo's installer aligned all 17 patch-level drifts to the current SDK 57 baseline, including
+Expo 57.0.13, Router 57.0.13, Updates 57.0.14, File System 57.0.4, Notifications 57.0.11,
+and jest-expo 57.0.4. TypeScript 7 remains temporarily excluded from Expo dependency
+validation so this native patch refresh does not absorb the separate governance change in
+GOO-470. A clean install, Expo validation, all 21 Doctor checks, typecheck, full coverage,
+and an iOS export pass.
+
+The clean iOS fingerprint is now `b36d266939d284b3d59764138ea6a7e3eb2d285f`, replacing
+`d875978e18fecfc4f3dbc858e085f217245173c1`. Existing binaries therefore cannot receive
+this dependency set over the air; it must be included in the next native store build.
 
 ## Related
 
