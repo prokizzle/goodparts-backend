@@ -153,6 +153,13 @@ session is the account and must survive a backup restore), existing items are re
 on the next successful read, and a locked-device miss returns the in-memory session
 instead of paging Sentry or minting a second anonymous user.
 
+## fix: include local transcription takes in Activity (2026-08-16)
+
+The Activity screen now merges pending on-device and cloud transcription takes
+with server pipeline jobs in a newest-first timeline. Processing and failed
+filters cover both sources, the empty state reflects both, and failed local takes
+retain the same Retry and Discard recovery controls as the top-bar peek.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

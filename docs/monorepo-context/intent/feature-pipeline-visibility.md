@@ -6,19 +6,17 @@ Speaking an entry is fast. Turning it into transcript, parts, people,
 relationships, and insights is not — it happens elsewhere and takes time. This
 feature is everything the app shows about that gap.
 
-**In the journal feed, immediately.** The moment a recording stops, a card for it
-appears at the top of the feed with its date, time, and length. It states which
-of three things is true: still being turned into text, saved but waiting because
-there is no connection, or unable to finish. There is deliberately no "done"
-state on this card — when the work succeeds the card is replaced by the real
-entry, so success is shown by the entry existing rather than by a badge claiming
-it does.
+**In the app chrome, immediately.** The moment a recording stops, the top-bar
+peek accounts for it from every tab. It states which of three things is true:
+still being turned into text, saved but waiting because there is no connection,
+or unable to finish. There is deliberately no "done" state on this surface —
+when the work succeeds the real entry and its pipeline job replace it.
 
-**Recovery on that card.** A card that could not finish explains what went wrong
-in plain language, states that the recording itself is safe, and offers two
-actions: try again, or discard. Trying again re-uses the same recording rather
-than asking the user to speak it over. Discarding removes both the card and the
-recording.
+**Recovery wherever the take is shown.** A take that could not finish explains
+what went wrong in plain language, states that the recording itself is safe, and
+offers two actions: try again, or discard. Trying again re-uses the same recording
+rather than asking the user to speak it over. Discarding removes both the take
+and the recording.
 
 **In-flight entries, grouped.** Below the greeting, a "Coming in" section lists
 every entry currently being worked on, each showing what is happening to it right
@@ -32,13 +30,13 @@ always opens the activity screen. The in-flight peek strip's chevron separately
 expands and collapses its compact drawer, so neither control changes meaning with
 invisible state.
 
-**The activity screen.** A dedicated screen titled around what the app is tending,
-grouping every job into four sections: working now, waiting, needs you, and
-finished today. A filter narrows to processing, complete, or failed. Each row
-shows the entry, a one-line description of its current state ("Listening for
-parts…", "In line", "Waiting for Wi-Fi", or the actual error), and a state chip.
-When a filter matches nothing, the screen says so and points at the other filters
-rather than implying the journal is empty.
+**The activity screen.** A dedicated screen titled around what the app is tending
+merges local transcription takes with server pipeline jobs, newest first, and
+groups them into four sections: working now, waiting, needs you, and finished
+today. A filter narrows both sources to processing, complete, or failed. Pending
+failures keep Retry and Discard on this screen; pipeline rows open their detailed
+journey. When a filter matches nothing, the screen says so and points at the
+other filters rather than implying the journal is empty.
 
 **A single entry's journey.** Opening any job shows its full path as a vertical
 spine of stages, each named twice: gently for the user ("Tidying the words",
@@ -84,18 +82,18 @@ the user cannot say the same thing twice. So every failure state carries both a
 retry that reuses the original audio and an explicit discard, and the copy says
 out loud that the recording is safe.
 
-The three surfaces exist at three distances deliberately: the feed card answers
-"where did the thing I just said go", the top-bar indicator answers "is anything
-still happening" from anywhere, and the activity screen answers "what exactly, and
-how far along" for anyone who wants it. Only the first is unavoidable.
+The surfaces exist at two distances deliberately: the top-bar peek answers "where
+did the thing I just said go" and "is anything still happening" from anywhere;
+the activity screen answers "what exactly, and how far along" for anyone who
+wants it.
 
 ## Acceptance Criteria
 
-- A card for a just-finished recording appears in the feed without waiting for any
-  backend round trip, showing its date, time, and length.
-- That card distinguishes being transcribed, waiting for connectivity, and failed.
-- The card is never shown in a completed state; a successful entry replaces it.
-- A failed card states that the recording is safe, and offers retry and discard.
+- A just-finished recording appears in the top-bar peek and activity screen
+  without waiting for any backend round trip.
+- Both surfaces distinguish being transcribed, waiting for connectivity, and failed.
+- A pending take is never shown in a completed state; a successful entry replaces it.
+- A failed take states that the recording is safe, and offers retry and discard.
 - Retry reuses the existing recording and returns the card to its in-progress
   state; it never requires the user to speak again.
 - Discard removes the card and the underlying recording.
@@ -104,8 +102,10 @@ how far along" for anyone who wants it. Only the first is unavoidable.
 - The top-bar indicator reflects both the number of entries being processed and
   the number needing attention, stays visible while the feed scrolls, and opens
   the activity screen.
-- The activity screen groups jobs as working now, waiting, needs attention, and
-  finished today.
+- The activity screen merges pending takes and pipeline jobs newest-first. The
+  existing batched resolve-after-insert handoff replaces a successful take with
+  its entry, and the screen groups both sources as working now, waiting, needs
+  attention, and finished today.
 - Filtering the activity screen never produces a section the list would not then
   render; an empty result explains that the filter, not the journal, is empty.
 - Each job row shows a one-line, plain-language description of its current state,
