@@ -151,10 +151,10 @@ Verified rather than assumed, because the original rejection was operational:
 
 * `npm install` resolves cleanly, `npm ci` exits 0 from clean, and the pre-existing suite
   stays green.
-* Both RTL **and its `test-renderer` peer** are declared in `devDependencies`. npm
-  auto-installs peers, so the tests pass either way — but leaving it implicit would
-  reproduce exactly the fragility this decision objects to in `react-test-renderer`, one
-  paragraph after objecting to it.
+* RTL **and its `test-renderer` peer** were both declared in `devDependencies` when this
+  decision was adopted. GOO-472 later superseded that ownership detail after the locked
+  peer graph proved deterministic under clean install: RTL remains direct and
+  `test-renderer` is peer-resolved. See the status update below.
 * **The Expo fingerprint is unchanged** — `169075dd55d373597f7c101753bd59cdd5d54841` both
   with and without the dependency. `runtimeVersion.policy` is `fingerprint`, so a change
   here would have stranded every build already with testers behind a new native build
@@ -184,6 +184,13 @@ both describe the situation *this decision responded to* rather than the situati
 they are kept as written because they are why the decision was made, not a claim about the
 current tree. The migration was a port rather than a rewrite: the same 12 test cases assert
 the same behaviour, which is what made it safe to do in one pass.
+
+**Status update — GOO-472 is done.** The top-level `test-renderer` declaration was removed
+after repository-wide usage checks found no app-owned import or configuration reference.
+It remains resolved as RTL's peer in `package-lock.json`, and a clean `npm ci` plus the full
+suite verifies that the lockfile preserves the seam-test environment without making the app
+claim ownership of the peer. `lodash` and `stacktrace-js` received the same cleanup and
+remain resolved only under `jest-expo`.
 
 ## Alternatives Considered
 
@@ -239,7 +246,8 @@ the same behaviour, which is what made it safe to do in one pass.
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
-- **Status**: Accepted; amended 2026-08-08 (GOO-384) — RTL adopted for seam tests, coverage
+- **Status**: Accepted; amended 2026-08-08 (GOO-384) and 2026-08-17 (GOO-472) — RTL
+  adopted for seam tests, redundant top-level test-tool declarations removed, coverage
   scope unchanged
-- **Ticket**: GOO-384
+- **Ticket**: GOO-384, GOO-393, GOO-472
 - **Note**: Documented from existing implementation

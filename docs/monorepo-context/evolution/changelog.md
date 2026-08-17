@@ -205,6 +205,14 @@ mixed-stage queues use neutral group copy, and the progress track averages the q
 than borrowing the leading entry's fill. The compact drawer remains a four-entry preview,
 but its footer quantifies any entries omitted before routing to the complete Activity list.
 
+## chore: remove redundant direct development dependencies (GOO-472) (2026-08-17)
+
+The app no longer declares `lodash`, `stacktrace-js`, or `test-renderer` as direct
+development dependencies. Clean install leaves them only under the tools that own them:
+`jest-expo` supplies the first two and React Native Testing Library resolves the third as
+its peer. Typecheck, full coverage, and iOS export remain green, and the clean iOS
+fingerprint remains `d4c769f7149a4d8132266cd040aa8f13238d70e3`.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
