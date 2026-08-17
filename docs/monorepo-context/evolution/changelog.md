@@ -198,6 +198,13 @@ build-time reachability, and lack of a released fix are recorded in Decision 001
 metadata is a fingerprint input, so existing binaries cannot receive this merge by OTA;
 the dependency set must ride the next store build.
 
+## fix: describe concurrent activity honestly (GOO-477) (2026-08-17)
+
+The top-bar peek now names a pipeline stage only when every in-flight entry shares it;
+mixed-stage queues use neutral group copy, and the progress track averages the queue rather
+than borrowing the leading entry's fill. The compact drawer remains a four-entry preview,
+but its footer quantifies any entries omitted before routing to the complete Activity list.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

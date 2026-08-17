@@ -28,7 +28,11 @@ being processed and how many need attention. It stays pinned while the feed
 scrolls, so an entry's progress is reachable from anywhere in the journal, and it
 always opens the activity screen. The in-flight peek strip's chevron separately
 expands and collapses its compact drawer, so neither control changes meaning with
-invisible state.
+invisible state. When several entries share a stage, the peek can name it; when
+their stages differ, it describes the group neutrally and its progress track
+represents the group rather than whichever entry happens to come first. The drawer
+remains a short preview and states exactly how many entries continue on the full
+activity screen.
 
 **The activity screen.** A dedicated screen titled around what the app is tending
 merges local transcription takes with server pipeline jobs, newest first, and
@@ -104,6 +108,11 @@ wants it.
 - The top-bar indicator reflects both the number of entries being processed and
   the number needing attention, stays visible while the feed scrolls, and opens
   the activity screen.
+- A multi-entry top-bar peek names a stage only when the entries share it; mixed
+  stages use neutral group copy and group progress rather than presenting the
+  first entry as the whole queue.
+- When the compact drawer cannot show every in-flight entry, its link to the full
+  activity screen states exactly how many entries are not shown.
 - The activity screen merges pending takes and pipeline jobs newest-first. The
   existing batched resolve-after-insert handoff replaces a successful take with
   its entry, and the screen groups both sources as working now, waiting, needs
