@@ -55,7 +55,9 @@ from the Journal and that entry, one privacy-safe banner offers to open the entr
 Nearby completions collapse into one route to Activity. It waits behind recording,
 the app lock, and recording-owned modals, then expires; the same completion push is
 suppressed in the foreground so the user never gets two announcements. Tapping a
-completion notification from outside the app opens that entry.
+completion notification from outside the app opens that entry. Android production
+builds carry the matching Firebase client configuration, and EAS sends those pushes
+through a dedicated FCM V1 service account.
 
 **Honest about entries that predate all of this.** Older entries with no recorded
 progress are shown as finished rather than parked forever in a waiting state that
@@ -120,7 +122,8 @@ wants it.
 - The handoff waits behind recording, app lock, and recording-owned modals; uses
   generic copy; and honors accessibility announcement, Reduce Motion, and timeout.
 - Completion pushes remain visible in the background, are suppressed in the
-  foreground, and route notification taps to the matching entry.
+  foreground, and route notification taps to the matching entry. Android builds
+  initialize the configured Firebase application and EAS has an FCM V1 sender.
 - Entries with no recorded progress information are presented as finished, not as
   perpetually pending.
 - An entry in an unrecognised state is presented as needing attention.

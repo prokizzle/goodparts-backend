@@ -160,6 +160,13 @@ with server pipeline jobs in a newest-first timeline. Processing and failed
 filters cover both sources, the empty state reflects both, and failed local takes
 retain the same Retry and Discard recovery controls as the top-bar peek.
 
+## fix: configure Android completion pushes (GOO-473) (2026-08-16)
+
+Android production builds now initialize the GoodParts Firebase application through
+the generated `google-services.json`, and EAS uses a dedicated least-privilege FCM V1
+service account to send completion pushes. A config contract test keeps the Firebase
+client package aligned with the Expo Android application id.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
