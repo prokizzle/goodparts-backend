@@ -135,6 +135,13 @@ groups with tester notes and auto-notify enabled. A first EAS attempt exposed lo
 artifacts under `node_modules` as a fingerprint input; a clean `npm ci` made the local and
 remote fingerprints deterministic before the successful builds.
 
+## fix: keep the activity button's meaning stable (2026-08-16)
+
+The top-bar activity button now always opens the activity screen, including while pipeline
+work is in flight. The peek strip's chevron remains the sole control for expanding and
+collapsing the compact drawer, and the activity button keeps one stable accessibility label
+with its current processing and failure counts.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

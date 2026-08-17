@@ -28,7 +28,9 @@ empty shelf.
 **On the top bar, always.** A persistent indicator carries how many entries are
 being processed and how many need attention. It stays pinned while the feed
 scrolls, so an entry's progress is reachable from anywhere in the journal, and it
-is the way into the activity screen.
+always opens the activity screen. The in-flight peek strip's chevron separately
+expands and collapses its compact drawer, so neither control changes meaning with
+invisible state.
 
 **The activity screen.** A dedicated screen titled around what the app is tending,
 grouping every job into four sections: working now, waiting, needs you, and
