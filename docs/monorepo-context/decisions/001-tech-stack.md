@@ -154,6 +154,15 @@ The clean iOS fingerprint is now `b36d266939d284b3d59764138ea6a7e3eb2d285f`, rep
 `d875978e18fecfc4f3dbc858e085f217245173c1`. Existing binaries therefore cannot receive
 this dependency set over the air; it must be included in the next native store build.
 
+### Outcome — 2026-08-17 TypeScript governance (GOO-470)
+
+The app returned to Expo SDK 57's TypeScript 6.0.3 baseline, and `@types/node` returned to
+the Node 22 line used by CI. Dependabot now ignores semver-major updates for both packages
+while continuing to offer compatible minor and patch updates. The temporary TypeScript
+validator exclusion from GOO-464 is removed; Expo validation and all Doctor checks pass.
+Because these are development-only dependencies, the clean iOS fingerprint remains
+`b36d266939d284b3d59764138ea6a7e3eb2d285f` and no native rebuild is required.
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)

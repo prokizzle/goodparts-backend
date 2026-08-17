@@ -24,7 +24,7 @@ single test.
 
 **One runner, one gate, one scope.**
 
-Tests run on `jest-expo` (`jest ^29.7.0`, `jest-expo ~57.0.3`) with
+Tests run on `jest-expo` (`jest ^29.7.0`, `jest-expo ~57.0.4`) with
 `resolver: "react-native-worklets/jest/resolver.js"`. `testMatch` is
 `**/__tests__/**/*.test.ts(x)`, and test files live next to the code they cover in
 per-directory `__tests__/` folders (21 of them under `src/`).

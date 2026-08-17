@@ -182,6 +182,13 @@ Expo validation, all Doctor checks, typecheck, full coverage, and iOS export pas
 fingerprint changed to `b36d266939d284b3d59764138ea6a7e3eb2d285f`, so this dependency
 set is held for the next native store build rather than shipped OTA.
 
+## chore: pin the app toolchain to Expo and CI majors (GOO-470) (2026-08-17)
+
+TypeScript is back on Expo SDK 57's 6.0.3 baseline, `@types/node` is back on the Node 22
+line used by CI, and the temporary Expo validator exclusion is gone. Dependabot may still
+offer minor and patch updates for both tools but cannot silently re-land a new major. The
+iOS fingerprint is unchanged, confirming the change is development-only.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
