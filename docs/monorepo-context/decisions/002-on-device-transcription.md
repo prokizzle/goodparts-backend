@@ -114,6 +114,10 @@ development runs against an `eas build --profile development` dev client.
 - Because transcription is decoupled from the recording session, a completed take
   survives an app kill: the WAV plus its queue entry are persisted and replayed on the
   next launch.
+- A completed 2xx response can still contain only a prefix of the model. On Android,
+  deleting that prefix made every bounded retry restart from byte zero and repeat the
+  same failure on constrained connections (GOO-474). A non-empty undersized file is now
+  preserved as resumable state; empty and oversized files still restart cleanly.
 - `CLAUDE.md` and `AGENTS.md` described transcription as realtime ~30 s slices and the
   model as 488 MB — both predating the current implementation. Corrected in the same
   change that added this file, after Copilot flagged the same drift on

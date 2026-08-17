@@ -167,6 +167,13 @@ the generated `google-services.json`, and EAS uses a dedicated least-privilege F
 service account to send completion pushes. A config contract test keeps the Firebase
 client package aligned with the Expo Android application id.
 
+## fix: resume completed-but-truncated voice model downloads (GOO-474) (2026-08-16)
+
+When Expo reported a successful 2xx download with an undersized model file, every retry
+deleted the usable prefix and restarted the full 148 MB transfer. The downloader now
+preserves a non-empty partial file as resumable state, while empty and oversized files
+still restart cleanly.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
