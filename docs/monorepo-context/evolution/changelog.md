@@ -142,6 +142,17 @@ work is in flight. The peek strip's chevron remains the sole control for expandi
 collapsing the compact drawer, and the activity button keeps one stable accessibility label
 with its current processing and failure counts.
 
+## fix: read the session from a locked keychain (GOODPARTS-IOS-17) (2026-08-16)
+
+Every production event was a background `secureStorage.get` (`in_foreground: false`)
+throwing `KeyChainException: User interaction is not allowed`. SecureStore defaults to
+`WHEN_UNLOCKED`, so Supabase's background token refresh could not read the session; the
+adapter treated that as "keychain gone" and either fell back to AsyncStorage or reported
+no session. Writes now use `AFTER_FIRST_UNLOCK` (not `THIS_DEVICE_ONLY` — an anonymous
+session is the account and must survive a backup restore), existing items are rewritten
+on the next successful read, and a locked-device miss returns the in-memory session
+instead of paging Sentry or minting a second anonymous user.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
