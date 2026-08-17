@@ -429,3 +429,14 @@ Frozen resolution (`--frozen` deno flags, exact npm version) unchanged. The
 worker-integration warm-images list is validated against what 2.113.0 actually
 pulls on the PR's own CI run, per that comment's instruction. Rollback is a
 pin-only revert of one commit.
+
+## 2026-08-17 — Worker Node types made explicit (GOO-467)
+
+The worker's shared TypeScript config now names Node's ambient types explicitly. Both the
+production and test typecheck programs inherit the setting, removing their reliance on
+transitive type discovery before a future TypeScript 7 upgrade. Current TypeScript 5.9.3,
+an isolated TypeScript 7.0.2 check, all 654 worker tests, and the production build pass.
+
+### Context updated
+- [Decision 001: Technology Stack](../decisions/001-tech-stack.md) — worker compiler
+  options and the TypeScript 7 compatibility outcome.

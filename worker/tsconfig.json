@@ -7,6 +7,8 @@
     "rootDir": "src",
     "strict": true,
     "noUncheckedIndexedAccess": true,
+    // TypeScript 7 no longer discovers Node's ambient types reliably from every child config.
+    "types": ["node"],
     "esModuleInterop": true,
     "skipLibCheck": true,
     "resolveJsonModule": true,

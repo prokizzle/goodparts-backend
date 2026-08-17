@@ -41,8 +41,9 @@ create extension if not exists pgmq;                                  -- durable
 `vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
-`"allowImportingTsExtensions": true` and `"rewriteRelativeImportExtensions": true` —
-which is why every relative import in `worker/src/` carries an explicit `.ts` extension.
+`"types": ["node"]`, `"allowImportingTsExtensions": true`, and
+`"rewriteRelativeImportExtensions": true` — which is why every relative import in
+`worker/src/` carries an explicit `.ts` extension.
 
 **Database driver.** The `postgres` 3.4 driver, configured in `worker/src/db.ts` with
 prepared statements disabled:
@@ -170,6 +171,12 @@ the runtime's existing 431 response path without custom parsing.
   2.9 or newer and contains no `@opentelemetry/core` below 2.8.0. The shared Node server
   now enforces the 8 KiB parser limit, with a socket-level regression test proving normal
   headers reach the listener while overflow receives 431 before dispatch.
+
+- **2026-08-17 (GOO-467):** The base worker config now includes Node ambient types
+  explicitly, so both inherited typecheck programs resolve `process`, `Buffer`, and
+  `node:*` imports under TypeScript 7 instead of depending on transitive type discovery.
+  The current TypeScript 5.9.3 gate, an isolated TypeScript 7.0.2 check, all 654 worker
+  tests, and the production build pass.
 
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 
