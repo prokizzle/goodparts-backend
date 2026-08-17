@@ -189,6 +189,15 @@ line used by CI, and the temporary Expo validator exclusion is gone. Dependabot 
 offer minor and patch updates for both tools but cannot silently re-land a new major. The
 iOS fingerprint is unchanged, confirming the change is development-only.
 
+## chore: clear actionable npm audit findings (GOO-465) (2026-08-17)
+
+The transitive Nano ID and UUID findings are patched without changing application code,
+reducing `npm audit` from 27 findings to 17 highs and no moderates. The residual findings
+all trace to Metro's archived `image-size` parser; its two denial-of-service advisories,
+build-time reachability, and lack of a released fix are recorded in Decision 001. Package
+metadata is a fingerprint input, so existing binaries cannot receive this merge by OTA;
+the dependency set must ride the next store build.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

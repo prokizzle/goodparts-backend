@@ -163,6 +163,29 @@ validator exclusion from GOO-464 is removed; Expo validation and all Doctor chec
 Because these are development-only dependencies, the clean iOS fingerprint remains
 `b36d266939d284b3d59764138ea6a7e3eb2d285f` and no native rebuild is required.
 
+### Outcome — 2026-08-17 npm audit attribution (GOO-465)
+
+`nanoid` now resolves to 3.3.18, and the existing `package.json` overrides block pins
+`uuid` 11.1.1 only inside Xcode's build-time path. The lockfile changes only those two
+transitive nodes. `npm audit` falls from 27 findings (18 high, 9 moderate) to 17 high
+findings and no moderates.
+
+All 17 residual findings propagate from Metro's `image-size` 1.2.1 dependency. The root
+advisories are GHSA-w3rx-r6r6-pgpr (the ICNS parser) and GHSA-5p2g-fcmc-qvqq (the JXL and
+HEIF parsers); each can loop forever on crafted input. Metro runs this parser only while
+bundling repository assets on a developer or CI host, so it is absent from the mobile
+runtime, but a poisoned asset can still hang a build.
+
+There is no released upstream fix: npm lists 2.0.2 as the latest `image-size` version, both
+advisories cover every version through 2.0.2, and the upstream repository is archived.
+npm's proposed fixes instead downgrade Expo to 53.0.27 or React Native to 0.72.17, which
+violate the SDK 57 baseline. No unofficial fork is substituted into Metro's toolchain.
+
+Although no application or native source changes, `package.json` and `package-lock.json`
+are fingerprint inputs. The merge therefore publishes under a runtime version that current
+binaries cannot receive; the next store build must include this dependency set before later
+OTAs from the same fingerprint can reach users.
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)
@@ -179,5 +202,6 @@ Because these are development-only dependencies, the clean iOS fingerprint remai
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
+- **Updated**: 2026-08-17 (GOO-465)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
