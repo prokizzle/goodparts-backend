@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-08-19 — Worker currency: @sentry/node 10.70.0, vitest 4.1.11 (GOO-469)
+
+- `@sentry/node` 10.69.0 → 10.70.0 (exact) and `vitest` 4.1.10 → 4.1.11 (exact). Neither
+  changes worker behaviour: Sentry's only relevant fix samples errors after `beforeSend`
+  while preserving session updates; vitest's are test-lifecycle concurrency and mocker
+  allowlist fixes. Lockfile moves are confined to `@sentry/*`, `@vitest/*`, `vitest`,
+  `rolldown` + its platform binaries, `@oxc-project/types` and `cjs-module-lexer`.
+- Held on purpose: `@types/node` `^24.13.3` (typings major tracks the runtime major, minor
+  tracks the `engines` floor — Decision 001, GOO-468) and `typescript` `^5.7.3` (7.x is a
+  separate major). `@supabase/supabase-js` already moved under GOO-471.
+- Verified: typecheck, 654 vitest tests and build on real Node 24.13.1 / 24.19.0; the
+  `node:24-slim` image imports `@sentry/node` 10.70.0 and `@supabase/supabase-js` and reaches
+  the fail-closed config guard; `npm audit` 0 vulnerabilities before and after.
+
 ## 2026-08-18 — supabase-js 2.112.2 → 2.112.3 in every home, with a drift guard (GOO-471)
 
 - **Bumped together**: `worker/package.json` (exact `2.112.3`; in the lockfile supabase-js

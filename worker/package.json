@@ -16,13 +16,13 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@sentry/node": "10.69.0",
+    "@sentry/node": "10.70.0",
     "@supabase/supabase-js": "2.112.3",
     "postgres": "^3.4.5"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
     "typescript": "^5.7.3",
-    "vitest": "4.1.10"
+    "vitest": "4.1.11"
   }
 }

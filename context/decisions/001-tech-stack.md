@@ -39,7 +39,7 @@ create extension if not exists pgmq;                                  -- durable
 **Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
 TypeScript 5.7, ESM. `worker/package.json` declares `"type": "module"`,
 `"engines": { "node": ">=24.13.0" }`, and pins `typescript ^5.7.3`,
-`vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.3` (exact),
+`vitest 4.1.11` (exact), `@sentry/node 10.70.0`, `@supabase/supabase-js 2.112.3` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"types": ["node"]`, `"allowImportingTsExtensions": true`, and
@@ -72,7 +72,7 @@ Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
 and added `scripts/check-supabase-js-pins.mjs`, run by `scripts.yml`, so the worker and
 every function must name the same version or CI fails).
 
-**Error reporting and inbound header bound.** `@sentry/node` 10.69.0 is wired in
+**Error reporting and inbound header bound.** `@sentry/node` 10.70.0 (10.69.0 until GOO-469) is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.
 The worker's Node HTTP server sets `maxHeaderSize` to 8 KiB, so oversized `baggage`
 headers are rejected by Node's parser before Sentry instrumentation or route dispatch.
@@ -80,7 +80,7 @@ The cap applies to the complete request-header block; that is intentionally stri
 the W3C Baggage recommendation of 8 KiB for `baggage` alone and keeps enforcement at the
 earliest application-controlled boundary.
 
-**Testing.** Vitest `4.1.10` (exact) for the worker (`worker/vitest.config.ts` injects
+**Testing.** Vitest `4.1.11` (exact; 4.1.10 until GOO-469) for the worker (`worker/vitest.config.ts` injects
 placeholder env so the fail-fast `config.ts` can be imported; Vite/PostCSS/nanoid come in
 as Vitest's graph and stay in `devDependencies`); pgTAP for the database, run by
 `supabase test db` over `supabase/tests/*.sql`; Deno's own test runner for edge functions.
@@ -221,6 +221,19 @@ the runtime's existing 431 response path without custom parsing.
   ceiling. `undici-types` moved 6.21 → 7.18 as `@types/node`'s only transitive dependency;
   the lockfile changed nothing else. Canary deploy + traffic promotion is a separate, gated
   step (`./worker/deploy.sh --canary`).
+
+- **2026-08-19 (GOO-469):** Routine worker currency: `@sentry/node` 10.69.0 → 10.70.0
+  (exact; the only worker-relevant line in its changelog is "sample errors after
+  `beforeSend` while preserving session updates", #22819) and `vitest` 4.1.10 → 4.1.11
+  (exact; revives the global concurrency limit for the test lifecycle and restricts
+  redirect mocks to the fs allowlist — dev-only, its `rolldown` binaries move with it).
+  `@types/node` deliberately stays on `^24.13` — not the `26.2.0` that `npm outdated`
+  advertises — per the GOO-468 rules above: the typings major moves only with the runtime
+  major, and the typings minor equals the `engines` floor minor. `typescript` also stays on
+  `^5.7.3` (resolving 5.9.3): 7.0.2 is a major with its own ticket. `npm audit`: 0
+  vulnerabilities before and after. Verified on real Node 24.13.1 and 24.19.0 (typecheck,
+  654 tests, build) and the `node:24-slim` image imports both bumped packages and reaches
+  the config guard.
 
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 
