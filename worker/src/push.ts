@@ -44,11 +44,21 @@ export const PUSH_COPY = {
 
 export type PushOutcome = keyof typeof PUSH_COPY;
 
+/**
+ * The Android notification channel the app creates at setup ("GoodParts", importance
+ * MAX) and names on its local reminders (goodparts `ANDROID_NOTIFICATION_CHANNEL`,
+ * GOO-486). A push without a channelId lands in expo-notifications' auto-created
+ * "Miscellaneous" channel — the name users then see in Android notification settings —
+ * so every message names this one. Ignored by iOS.
+ */
+export const ANDROID_NOTIFICATION_CHANNEL_ID = 'default';
+
 export interface ExpoPushMessage {
   to: string;
   title: string;
   body: string;
   sound: 'default';
+  channelId: typeof ANDROID_NOTIFICATION_CHANNEL_ID;
   /**
    * Enough for the app to route a tap, and nothing more. The entry id is already known
    * to whoever holds the device — it is not a secret the notification is leaking — but
@@ -81,6 +91,7 @@ export function buildMessages(
     title: copy.title,
     body: copy.body,
     sound: 'default',
+    channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
     data: { entryId, outcome },
   }));
 }

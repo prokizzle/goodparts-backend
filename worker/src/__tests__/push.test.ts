@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ANDROID_NOTIFICATION_CHANNEL_ID,
   batchMessages,
   buildMessages,
   isExpoPushToken,
@@ -66,6 +67,18 @@ describe("isExpoPushToken", () => {
 });
 
 describe("buildMessages", () => {
+  // Android: a push with no channelId lands in expo-notifications' auto-created
+  // "Miscellaneous" channel, which is the name users then see in notification settings.
+  // The app creates and names "default" ("GoodParts") at setup and routes its local
+  // reminders there (goodparts GOO-486); the worker has to name the same channel.
+  it("routes every message to the app's Android notification channel", () => {
+    expect(ANDROID_NOTIFICATION_CHANNEL_ID).toBe("default");
+    for (const message of buildMessages([TOKEN_A, TOKEN_B], ENTRY, "completed")) {
+      expect(message.channelId).toBe(ANDROID_NOTIFICATION_CHANNEL_ID);
+    }
+    expect(buildMessages([TOKEN_A], ENTRY, "failed")[0].channelId).toBe(ANDROID_NOTIFICATION_CHANNEL_ID);
+  });
+
   it("builds one message per token", () => {
     const messages = buildMessages([TOKEN_A, TOKEN_B], ENTRY, "completed");
     expect(messages.map((m) => m.to)).toEqual([TOKEN_A, TOKEN_B]);

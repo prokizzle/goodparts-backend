@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-08-19 — Push payloads name the app's Android notification channel (GOO-486)
+
+- **Bug**: the worker's Expo push messages carried no `channelId`, so on Android every
+  "Your entry is ready" / "We couldn't finish your entry" push landed in
+  expo-notifications' auto-created **"Miscellaneous"** channel — the name users saw in
+  notification settings — instead of the "GoodParts" channel the app creates at setup.
+- **Fix**: `worker/src/push.ts` exports `ANDROID_NOTIFICATION_CHANNEL_ID = 'default'` and
+  `buildMessages` sets `channelId` on every message. The id matches the app's
+  `ANDROID_NOTIFICATION_CHANNEL.id` and its `expo-notifications` plugin `defaultChannel`
+  (goodparts#319). iOS ignores the field.
+- **Tests**: `push.test.ts` +1 — every built message, both outcomes, names the channel.
+- Live on the next worker deploy; the app half (small icon, colour, reminder routing) is
+  in goodparts#319 and needs a new native build.
+
 ## 2026-08-19 — merge_persons preserves user-set relationship ownership (GOO-479)
 
 - **Bug**: `merge_persons` (GOO-460 body, 20260817000001) folded `relationship` with a plain
