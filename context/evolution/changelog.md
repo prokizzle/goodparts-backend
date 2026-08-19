@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-08-18 — supabase-js 2.112.2 → 2.112.3 in every home, with a drift guard (GOO-471)
+
+- **Bumped together**: `worker/package.json` (exact `2.112.3`; in the lockfile supabase-js
+  and its five `@supabase/*` sub-packages moved, nothing else), and each edge function's
+  `deno.json` + `deno.lock` (`embed-query`, `suggest-part-names`, `transcribe`), regenerated
+  with `deno cache --frozen=false` so `--frozen` CI checks still pass. The mobile app
+  (`feeling-mindful/goodparts`) is the third surface and moves in its own PR.
+- **New guard**: `scripts/check-supabase-js-pins.mjs` reads every in-repo home (worker
+  package.json + package-lock, and deno.json + deno.lock for every deployable function —
+  8 today) and exits non-zero if two disagree or one is missing. Both homes are recorded
+  for every function directory that has an `index.ts`, as `(missing)` when the file is
+  absent, so a new function without a `deno.json` cannot slip past it (review catch). Its test file runs it against the real tree
+  under `scripts.yml`, so a bump that misses a home fails the unfiltered ~50 ms job. This
+  answers the ticket's "nothing checks them against each other" without a shared import
+  map, which Decision 010 rejects on purpose (per-function pins keep deploys independent).
+- **Verified**: worker typecheck + 654 vitest tests + build on real Node 24.0.2 / 24.13.1 /
+  24.19.0 binaries (an earlier local method had been resolving `node` from `~/.local/bin`
+  — CI's `24.13` run was always genuine, but the local re-check is now unambiguous);
+  `deno check --frozen`, `deno test --frozen` (8 + 21 + 31 tests) and `deno lint` per
+  function; `node --test scripts/*.test.mjs` 114/114, including scratch-tree cases for a drifted
+  pin, a function missing its `deno.json`, and `_`-prefixed helper dirs being ignored.
+- Docs: Decision 001 (pin + guard), Decision 010 (guard note), edge-function handler-split
+  pattern, CLAUDE.md commands.
+
 ## 2026-08-18 — Worker runtime: Node 22 → Node 24 (GOO-468)
 
 - **Why now**: Node 22 left Active LTS on 2025-10-21 and reaches EOL on 2027-04-30.

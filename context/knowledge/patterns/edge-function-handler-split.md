@@ -38,8 +38,10 @@ supabase/functions/<name>/
 Conventions that travel with the split:
 
 - `@supabase/supabase-js` is **version-pinned exactly** in each function's local
-  `deno.json` (`npm:@supabase/supabase-js@2.112.2`), not a floating `@2` range and not a
+  `deno.json` (`npm:@supabase/supabase-js@2.112.3`), not a floating `@2` range and not a
   shared import map — so a function deploy is reproducible and independently rollable.
+  `scripts/check-supabase-js-pins.mjs` (run by `scripts.yml`) fails CI if any function's
+  pin or lock disagrees with the worker's, so bump every home in one change.
 - A module-level `CORS` constant is spread into every response the handler returns,
   including the error responses, so a failure path is never a CORS-less 500.
 - The per-request Supabase client is constructed with the caller's forwarded `Authorization`

@@ -39,7 +39,7 @@ create extension if not exists pgmq;                                  -- durable
 **Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
 TypeScript 5.7, ESM. `worker/package.json` declares `"type": "module"`,
 `"engines": { "node": ">=24.13.0" }`, and pins `typescript ^5.7.3`,
-`vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact),
+`vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.3` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"types": ["node"]`, `"allowImportingTsExtensions": true`, and
@@ -68,7 +68,9 @@ so a server-side prepared statement created on one connection is not there on th
 Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
 `embed-query/`), each split into `handler.ts`, a one-line `index.ts`, and
 `index.test.ts`, with an isolated `deno.json` pinning `@supabase/supabase-js` exact
-`2.112.2` (GOO-411).
+`2.112.3` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
+and added `scripts/check-supabase-js-pins.mjs`, run by `scripts.yml`, so the worker and
+every function must name the same version or CI fails).
 
 **Error reporting and inbound header bound.** `@sentry/node` 10.69.0 is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.

@@ -54,6 +54,7 @@ node --test 'scripts/*.test.mjs'                     # what scripts.yml runs
 node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
 node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
 node scripts/check-migration-drift.mjs               # needs SUPABASE_ACCESS_TOKEN; read-only
+node scripts/check-supabase-js-pins.mjs              # worker + every edge function pin the same supabase-js
 
 cd worker/evals && export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval                            # analyze-stage model comparison

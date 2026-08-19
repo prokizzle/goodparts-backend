@@ -50,7 +50,10 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey, {
 ```
 
 Each function pins the exact client library version in its local `deno.json` rather than a
-floating range or shared import map (converged to `2.112.2` under GOO-411):
+floating range or shared import map (converged to `2.112.2` under GOO-411, `2.112.3` under
+GOO-471). The cost of several homes is drift, so GOO-471 added
+`scripts/check-supabase-js-pins.mjs` (CI: `scripts.yml`) which fails when the worker and
+the functions disagree — the version has several homes and one guard, not one home:
 
 ```ts
 // Exact pin lives in ./deno.json so this function deploys independently of the others
