@@ -213,6 +213,19 @@ development dependencies. Clean install leaves them only under the tools that ow
 its peer. Typecheck, full coverage, and iOS export remain green, and the clean iOS
 fingerprint remains `d4c769f7149a4d8132266cd040aa8f13238d70e3`.
 
+## chore: bump @supabase/supabase-js to 2.112.3 with the backend (GOO-471) (2026-08-18)
+
+The app moves `@supabase/supabase-js` from `^2.112.2` to `^2.112.3` in the same change set
+as the worker and the three edge functions in `feeling-mindful-supabase` (#147), so all
+three surfaces that share one Postgres schema and Realtime channel run the same client. The
+lockfile moves only the six `@supabase/*` sub-packages. 2.112.3 carries tracing-only fixes;
+nothing here uses supabase-js tracing. Typecheck, the full Jest suite at 100% coverage, and
+the dependency-bump gate pass; the clean iOS fingerprint is unchanged at
+`d4c769f7149a4d8132266cd040aa8f13238d70e3` — measured before and after, not assumed — so
+this can ship over the air. The backend repo now carries a CI guard
+(`scripts/check-supabase-js-pins.mjs`) that fails when its own homes disagree; the app is
+the one home that guard cannot see, so keep this pin moving with GOO-471-style bumps.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)

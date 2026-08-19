@@ -186,6 +186,16 @@ are fingerprint inputs. The merge therefore publishes under a runtime version th
 binaries cannot receive; the next store build must include this dependency set before later
 OTAs from the same fingerprint can reach users.
 
+### Outcome — 2026-08-18 supabase-js converged at 2.112.3 (GOO-471)
+
+`@supabase/supabase-js` moves to `^2.112.3` together with the worker and edge functions in
+`feeling-mindful-supabase` (#147). The lockfile changes only the six `@supabase/*`
+sub-packages; typecheck, full coverage, and the dependency-bump gate pass. The clean iOS
+fingerprint was measured before and after the bump and is unchanged at
+`d4c769f7149a4d8132266cd040aa8f13238d70e3`, so the change is OTA-eligible. The backend
+repo's `scripts/check-supabase-js-pins.mjs` guards its own homes; this app is the third
+surface and is kept level by hand under the same ticket family.
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)
@@ -202,6 +212,6 @@ OTAs from the same fingerprint can reach users.
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
-- **Updated**: 2026-08-17 (GOO-465)
+- **Updated**: 2026-08-18 (GOO-471)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
