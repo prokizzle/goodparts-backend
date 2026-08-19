@@ -42,8 +42,9 @@ Three bets sit under the product:
 
 ## Current State
 
-The app is in production on iOS and Android. All ten features listed below are implemented
-and shipping; none of this document describes planned work.
+The app is in production on iOS; on Android it is in closed testing on Google Play (no
+production-track release yet — see `docs/android-play-release-runbook.md`). All ten features
+listed below are implemented and shipping; none of this document describes planned work.
 
 - Recording, transcription, and submission work end to end. Transcription can run entirely on
   the phone or in the cloud — see [on-device transcription](../decisions/002-on-device-transcription.md)
