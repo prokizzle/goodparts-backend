@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-08-19 — merge_persons preserves user-set relationship ownership (GOO-479)
+
+- **Bug**: `merge_persons` (GOO-460 body, 20260817000001) folded `relationship` with a plain
+  coalesce and never folded `relationship_set_by` (GOO-457). Merging a user-corrected
+  secondary into a blank primary left the survivor's label model-owned, so the next
+  confident detection overwrote what the user had typed. Found by a Cursor bug-hunt
+  automation (#145).
+- **Fix**: `20260818000001_merge_persons_relationship_set_by.sql` — same body, STEP 3 now
+  keeps a user-owned survivor label, adopts a user-owned secondary label as user-owned, and
+  otherwise falls back to the old coalesce with `'model'`. Comments and the "copy the body,
+  patch the arm, say so" header restored per the 20260808000001 precedent.
+- **Tests**: `merge_persons_test.sql` +5 assertions (plan 14 → 19; the automation's draft
+  said 17, which is what failed pgTAP): merge adopts label + ownership, and a confident
+  `reconcile_person` afterwards leaves it alone.
+- Not live until the migration is applied to production (`./worker/deploy.sh` or
+  `supabase db push`).
+
 ## 2026-08-19 — Worker currency: @sentry/node 10.70.0, vitest 4.1.11 (GOO-469)
 
 - `@sentry/node` 10.69.0 → 10.70.0 (exact) and `vitest` 4.1.10 → 4.1.11 (exact). Neither

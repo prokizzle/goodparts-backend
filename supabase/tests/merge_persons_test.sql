@@ -1,9 +1,10 @@
 -- merge_persons RPC: auth gating, cross-user isolation, self-merge guard, and
 -- the fold semantics (frequency sum, entry_persons repoint+dedup, alias union,
--- p_summary override, first/last_mentioned widening incl. null-skipping),
--- mirroring part_mutations_test's merge coverage for persons (pgTAP).
+-- p_summary override, first/last_mentioned widening incl. null-skipping, and
+-- GOO-479's relationship_set_by ownership fold + survival of a confident
+-- re-detection), mirroring part_mutations_test's merge coverage for persons (pgTAP).
 begin;
-select plan(14);
+select plan(19);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -101,6 +102,40 @@ select is((select first_mentioned from public.persons where id = 'c0000000-0000-
           '2026-02-01'::timestamptz, 'null first_mentioned took the secondary value (least ignores null)');
 select is((select last_mentioned from public.persons where id = 'c0000000-0000-0000-0000-000000000003'),
           '2026-02-05'::timestamptz, 'null last_mentioned took the secondary value (greatest ignores null)');
+
+-- ---- GOO-479: user-set relationship ownership (GOO-457) survives merge ----
+insert into public.persons (id, user_id, name, canonical_name, relationship, relationship_set_by, frequency)
+values
+  ('c0000000-0000-0000-0000-000000000005', 'a1111111-1111-1111-1111-111111111111',
+   'Kit', 'kit', null, 'model', 1),
+  ('c0000000-0000-0000-0000-000000000006', 'a1111111-1111-1111-1111-111111111111',
+   'Kit Work', 'kit_work', 'friend', 'user', 1);
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a1111111-1111-1111-1111-111111111111","role":"authenticated"}';
+select lives_ok(
+  $$ select public.merge_persons('c0000000-0000-0000-0000-000000000005','c0000000-0000-0000-0000-000000000006') $$,
+  'Alice can merge a user-corrected secondary into a blank primary'
+);
+set local role postgres;
+
+select is(
+  (select relationship from public.persons where id = 'c0000000-0000-0000-0000-000000000005'),
+  'friend', 'merge copied the user-set relationship from the secondary');
+select is(
+  (select relationship_set_by from public.persons where id = 'c0000000-0000-0000-0000-000000000005'),
+  'user', 'merge preserved user ownership when the secondary was user-corrected');
+
+-- A confident re-detection must not stomp the merged user label.
+select lives_ok(
+  $$select * from public.reconcile_person(
+      'a1111111-1111-1111-1111-111111111111', 'Kit', 'person', 'coworker',
+      0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-0000000000ee', 'work again', '{}')$$,
+  'post-merge re-detection runs');
+
+select is(
+  (select relationship from public.persons where id = 'c0000000-0000-0000-0000-000000000005'),
+  'friend', 'merged user-set relationship survives a confident re-detection');
 
 -- ---- anon is blocked at the execute grant (revoke from anon) ----
 set local role anon;
