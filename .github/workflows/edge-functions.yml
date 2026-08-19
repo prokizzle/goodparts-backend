@@ -7,11 +7,13 @@ name: Edge Functions
 # response parsing, the audio size cap, the polling backoff — plus the handler's
 # auth and method gating. Self-hosted like migration-lint; no Docker needed.
 
+# The pull_request trigger is deliberately NOT path-filtered, while the push one is — the
+# same shape as worker.yml, pgtap.yml and migration-lint.yml, for the same reason. This job
+# is a required status check (GOO-478), and GitHub never reports a check whose workflow a
+# path filter skipped, so a filtered PR trigger would wedge auto-merge on every PR that does
+# not touch the functions. Filtering moves onto the work instead, in the detect step below.
 on:
   pull_request:
-    paths:
-      - "supabase/functions/**"
-      - ".github/workflows/edge-functions.yml"
   push:
     branches:
       - master
@@ -35,8 +37,42 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
+      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
+      # `glob` for the same reason as pgtap.yml: without it `**` is matched as an ordinary `*`.
+      - name: Detect edge-function changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Three-dot: diff against the merge-base, so commits that landed on master after
+          # this branch forked do not count as this PR's changes (they would with two-dot,
+          # which compares the two tips' trees) — failing closed into an unnecessary run.
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
+            -- ':(glob)supabase/functions/**' '.github/workflows/edge-functions.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'Edge functions changed:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No edge-function changes; skipping check, lint and tests (reported as success so the required check is satisfied)."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Deno
+        if: steps.changes.outputs.relevant == 'yes'
         uses: denoland/setup-deno@v2
         with:
           # Pinned for reproducible CI (bump intentionally), like migration-lint
@@ -48,6 +84,7 @@ jobs:
       # so the exact @supabase/supabase-js pin is applied. A multi-path deno check
       # does not pick up nested deno.json files.
       - name: Type check
+        if: steps.changes.outputs.relevant == 'yes'
         run: |
           set -euo pipefail
           for fn_dir in supabase/functions/*/; do
@@ -64,6 +101,7 @@ jobs:
           done
 
       - name: Lint
+        if: steps.changes.outputs.relevant == 'yes'
         run: deno lint supabase/functions/
 
       # `deno fmt --check` is deliberately NOT run here. These files use single
@@ -75,6 +113,7 @@ jobs:
       # network and read access to resolve. The tests themselves stub fetch and
       # reach no real service. Per-function --config + --lock/--frozen pins the graph.
       - name: Tests
+        if: steps.changes.outputs.relevant == 'yes'
         run: |
           set -euo pipefail
           for fn_dir in supabase/functions/*/; do

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-19 — scripts.yml and edge-functions.yml become required status checks (GOO-478)
+
+- **Why**: `Unit tests, migration hygiene` (scripts.yml — GOO-347 migration-hygiene guard +
+  GOO-471 supabase-js pin guard) and `Check, lint, test` (edge-functions.yml — the only
+  typecheck/tests for the Deno functions) were not in branch protection, so under auto-merge a
+  red run of either was visible but did not block the merge.
+- **Precondition fixed first**: `edge-functions.yml` WAS path-filtered on `pull_request`
+  (the ticket assumed otherwise); a required check that never reports wedges auto-merge on
+  every unrelated PR. It now has the unfiltered-trigger-plus-detect-step shape of
+  `worker.yml`: on PRs that do not touch `supabase/functions/**` the Deno steps are skipped
+  and the job reports success.
+- **Then**: both contexts added to `required_status_checks` on `master` via the GitHub API
+  (after this PR merged, so the new trigger shape was already live). Decision 011 records the
+  full required list and the rule.
+- Local check: `actionlint` on the workflow.
+
 ## 2026-08-19 — Push payloads name the app's Android notification channel (GOO-486)
 
 - **Bug**: the worker's Expo push messages carried no `channelId`, so on Android every

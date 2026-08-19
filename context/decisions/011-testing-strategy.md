@@ -190,6 +190,26 @@ Production image stays clean because `worker/Dockerfile` runs `npm ci --omit=dev
 runtime stage; a local `npm ci --omit=dev` confirms vitest/vite/postcss/nanoid are absent.
 Configs and scripts (`vitest run`, integration config) needed no obsolete-option rewrites.
 
+### Required status checks on `master` (2026-08-19, GOO-478)
+
+"Four workflows, one per layer" only gates merges if all four are **required** in branch
+protection. Until today only `pgTAP`, `Squawk`, `Typecheck, test, build` (worker.yml) and
+`SQL integration` were; `Unit tests, migration hygiene` (scripts.yml — which carries the
+GOO-347 migration-hygiene guard and the GOO-471 supabase-js pin guard) and `Check, lint, test`
+(edge-functions.yml — the only typecheck/tests for the Deno functions) were red-but-mergeable
+under auto-merge. Both are now required.
+
+The precondition: a required check must **always report** on a PR, and GitHub never reports
+a check whose workflow a path filter skipped. `scripts.yml` already had an unfiltered PR
+trigger; `edge-functions.yml` did not (contrary to what the ticket assumed), so it gained the
+same unfiltered-trigger-plus-detect-step shape as `worker.yml`, skipping the Deno work (and
+reporting success) on PRs that do not touch `supabase/functions/**`. If any required workflow
+ever becomes path-filtered on `pull_request` again, add a no-op success job for the
+filtered-out case or auto-merge wedges on every unrelated PR.
+
+Required contexts as of 2026-08-19: `pgTAP`, `Squawk`, `Typecheck, test, build`,
+`SQL integration`, `Unit tests, migration hygiene`, `Check, lint, test`.
+
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 
 The version numbers quoted above were current when this decision was written and
