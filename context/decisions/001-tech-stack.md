@@ -36,8 +36,9 @@ create extension if not exists pg_cron;                               -- schedul
 create extension if not exists pgmq;                                  -- durable queues (Cloud Tasks replacement)
 ```
 
-**Worker runtime.** Node.js 22 with TypeScript 5.7, ESM. `worker/package.json` declares
-`"type": "module"`, `"engines": { "node": ">=22" }`, and pins `typescript ^5.7.3`,
+**Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
+TypeScript 5.7, ESM. `worker/package.json` declares `"type": "module"`,
+`"engines": { "node": ">=24.13.0" }`, and pins `typescript ^5.7.3`,
 `vitest 4.1.10` (exact), `@sentry/node 10.69.0`, `@supabase/supabase-js 2.112.2` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
@@ -89,7 +90,7 @@ as Vitest's graph and stay in `devDependencies`); pgTAP for the database, run by
 **Prompt evaluation.** promptfoo, run locally against the configs in `worker/evals/`.
 
 **Packaging.** Docker targeting Cloud Run. `worker/Dockerfile` is a two-stage
-`node:22-slim` build ending in `EXPOSE 8080` / `CMD ["node", "dist/index.js"]`, and
+`node:24-slim` build ending in `EXPOSE 8080` / `CMD ["node", "dist/index.js"]`, and
 `worker/src/index.ts` notes "Cloud Run requires the container to listen on `$PORT`" above
 the server it binds.
 
@@ -138,8 +139,8 @@ The explicit 8 KiB request-header cap is defense in depth for GHSA-8988-4f7v-96q
 Sentry 8 and 9 resolved `@opentelemetry/core` 1.30.1, whose W3C baggage extractor did not
 bound inbound entry count, per-entry length, or aggregate length. Sentry 10 moves the
 worker to OpenTelemetry 2, but the parser cap remains so a future tracing regression cannot
-receive an unbounded header block from this service. Node 22 otherwise defaults to a 16 KiB
-aggregate header limit, while Cloud Run documents request-size limits but no smaller
+receive an unbounded header block from this service. Node 24 (like 22 before it) otherwise
+defaults to a 16 KiB aggregate header limit, while Cloud Run documents request-size limits but no smaller
 header-byte guarantee that the worker can rely on.
 
 ## Alternatives Considered
@@ -177,6 +178,47 @@ the runtime's existing 431 response path without custom parsing.
   `node:*` imports under TypeScript 7 instead of depending on transitive type discovery.
   The current TypeScript 5.9.3 gate, an isolated TypeScript 7.0.2 check, all 654 worker
   tests, and the production build pass.
+
+- **2026-08-18 (GOO-468):** The worker runtime moved from Node 22 to **Node 24**. Node 22
+  ("Jod") left Active LTS on 2025-10-21 and reaches end-of-life on 2027-04-30; nothing in
+  the dependency tree forced the move — the EOL date did. Node 24 ("Krypton": LTS since
+  2025-10-28, Maintenance from 2026-10-20, EOL 2028-04-30) was chosen over waiting for
+  Node 26 (LTS from 2026-10-28, EOL 2029-04-30) because it is the line that is LTS *today*:
+  a two-month wait would have bought a year of runway at the price of shipping the first
+  LTS month of a new major to production. **The next EOL is a lookup, not a
+  re-derivation: revisit before 2028-04-30 and target whichever line
+  [nodejs/Release schedule.json](https://github.com/nodejs/Release/blob/main/schedule.json)
+  then marks LTS.** Do not reason from the odd/even rule this repo grew up with — the
+  Node project announced (2026-03-10) one major per year with *every* major becoming LTS
+  from Node 27; Node 26 is the last line under the old model, so at that deadline the
+  LTS line is expected to be Node 27 (LTS from October 2027), not 26 and not 28.
+  Four surfaces name the same line and must keep moving together: `worker/Dockerfile`
+  (`node:24-slim`, both stages), `engines.node` (`>=24.13.0`), every workflow's
+  `setup-node` (`24`, and `worker.yml` at the `24.13` floor so the gate runs the minimum
+  supported runtime), and `@types/node` (`^24.13.3`). Two rules fall out of that. (1)
+  `@types/node`'s **major** moves only when the runtime major moves, in the same change:
+  a typings major ahead of the runtime lets the type-checker approve APIs the container
+  lacks — the concrete case that motivated the rule was `URLPattern`, which became a Node
+  global in 24.0.0, so `@types/node@24` on the old Node 22 container compiled a
+  `new URLPattern(...)` that threw `ReferenceError` at runtime; the same trap recurs for
+  anything `@types/node@26` describes that 24 lacks. (2) The `engines` floor's **minor**
+  equals `@types/node`'s minor (24.13 ↔ ^24.13) — `@types/node` 24.13 already types APIs
+  absent from 24.0.x (`tls.setDefaultCACertificates`, added 24.5; `import.meta.main`), so a
+  `>=24.0.0` floor would have re-opened the same gap one level down; when the typings
+  minor is bumped, bump the floor and the `worker.yml` pin with it. Also dropped
+  `--experimental-strip-types` from the `dev` script: type stripping is on by default from
+  Node 23.6 (backported to 22.18), so on 24 the flag was a no-op. Verified: typecheck, all
+  654 vitest tests and the production build pass on 24.13.1 (the floor), 24.0.2 and
+  24.19.0; the image builds on `node:24-slim` (Node 24.19.0, npm 11.17.0, Debian 12) and
+  reaches the fail-closed config guard at start-up; a Sentry envelope, an ALS-through-fetch
+  probe, the http2 APNs flow and a postgres.js probe behave identically on 22.22 / 24.0.2 /
+  24.19; zero deprecation warnings under `--throw-deprecation --pending-deprecation`. The
+  GOO-338 memory probe was re-run on the new image (`worker/scripts/memprobe.mjs`, `stream`
+  mode, 60 MiB payload, 3 rounds): peak RSS 210 MB at 512Mi and 212 MB at 256Mi, versus
+  182–196 MB on Node 22 — ~15 MB more (V8 13.6 / undici 7), still well inside the 512Mi
+  ceiling. `undici-types` moved 6.21 → 7.18 as `@types/node`'s only transitive dependency;
+  the lockfile changed nothing else. Canary deploy + traffic promotion is a separate, gated
+  step (`./worker/deploy.sh --canary`).
 
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 

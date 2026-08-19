@@ -49,8 +49,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           # `node --test` and the glob argument below both need a modern runtime;
-          # matches the floor worker.yml pins.
-          node-version: "22"
+          # same Node line as worker.yml (which pins the exact floor).
+          node-version: "24"
 
       # Quoted glob: node expands it itself. Unquoted, a shell with no matching files
       # would pass the literal pattern through and `node --test` would exit 0 having run

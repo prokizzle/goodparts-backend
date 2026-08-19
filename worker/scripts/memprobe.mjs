@@ -59,6 +59,16 @@
  *   buffer       OOM-killed 3/3              (not re-run)
  *   stream       183.6 / 196.0 / 182.1 MB    184.7 / 191.8 / 192.9 MB
  *
+ * RE-RUN (2026-08-18, node:24-slim = node 24.19.0, GOO-468 runtime move, same 60 MiB payload,
+ * 3 rounds per cell, `stream` only — the shipped path) — the runtime changed under the code,
+ * so the row above stopped being true of the image that ships:
+ *
+ *   mode         512Mi                       256Mi
+ *   stream       210.1 MB peak               211.9 MB peak
+ *
+ * ~15 MB above the Node 22 numbers (V8 13.6, undici 7); the 512Mi ceiling still holds with
+ * >2x headroom, and 256Mi still survives.
+ *
  * 512Mi was taken rather than 256Mi. Not because 256 failed — it did not — but because 193 of
  * 256 MB is 75% of the cap against a kernel OOM-killer with no swap, on a payload fixed at the
  * bucket's hard limit, and the extra step is worth about a dollar a month (see below).

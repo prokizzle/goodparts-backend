@@ -15,7 +15,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 |---|---|
 | Database | PostgreSQL 17 via the Supabase stack (Auth, Realtime, Storage, Studio) |
 | Postgres extensions | `pgvector` (halfvec 1536 + HNSW), `pgmq` (durable queues), `pg_cron` (scheduled sweeps), `pg_net` |
-| Worker | Node.js 22+, TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
+| Worker | Node.js 24 (LTS), TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
 | DB access | `postgres` 3.4 (`prepare: false` for Supavisor transaction pooling) |
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
 | LLM / embeddings | OpenRouter (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
@@ -79,7 +79,7 @@ Node caps the complete inbound request-header block at 8 KiB, so an oversized W3
 
 ## Getting Started
 
-Prerequisites: Node.js 22+, npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions.
+Prerequisites: Node.js 24.13+ (the `engines` floor; CI runs exactly that), npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions.
 
 Start Supabase locally:
 
@@ -298,7 +298,7 @@ Continuous integration runs four path-filtered workflows, one per layer:
 |---|---|---|
 | `migration-lint.yml` | `supabase/migrations/**` | Squawk 2.62.0 over changed migrations only |
 | `pgtap.yml` | `supabase/migrations/**`, `supabase/tests/**` | `supabase test db` (Supabase CLI 2.113.0) |
-| `worker.yml` | `worker/**` | `npm ci`, typecheck, Vitest, build (Node 22) |
+| `worker.yml` | `worker/**` | `npm ci`, typecheck, Vitest, build (Node 24.13 floor) |
 | `edge-functions.yml` | `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` (Deno 2.9.5) |
 
 All run on the self-hosted runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.

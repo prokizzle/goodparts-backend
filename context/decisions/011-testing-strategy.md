@@ -5,7 +5,7 @@
 The system spans four runtimes that cannot test each other. Authorization, grants, and RPC
 transactional semantics live in Postgres and are invisible to TypeScript's type system — a
 type-checked worker cannot tell you whether `authenticated` can update a billing column.
-Worker pipeline logic is Node 22 TypeScript. The two edge functions are Deno modules. And
+Worker pipeline logic is Node 24 TypeScript (moved from 22 in GOO-468). The two edge functions are Deno modules. And
 the LLM prompts themselves have a quality dimension no unit test can assert: whether a
 generated question is anchored to something the reader can see, or whether an analysis is
 warm rather than clinical.
@@ -32,7 +32,7 @@ CI runs four path-filtered workflows, one per layer:
 - `.github/workflows/pgtap.yml` — Supabase CLI pinned to `2.109.0`, `ubuntu-latest`.
 - `.github/workflows/migration-lint.yml` — `squawk-cli@2.57.0`, self-hosted runner, changed
   migration files only.
-- `.github/workflows/worker.yml` — Node 22, `npm ci`, typecheck, Vitest, build; self-hosted.
+- `.github/workflows/worker.yml` — Node 24 (pinned to the `24.13` floor; moved from 22 in GOO-468), `npm ci`, typecheck, Vitest, build; self-hosted.
 - `.github/workflows/edge-functions.yml` — Deno `v2.9.4`, `deno check`, `deno lint`,
   `deno test -A`; self-hosted.
 

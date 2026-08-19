@@ -8,7 +8,7 @@ Main components:
 
 - `supabase/migrations/`: ordered SQL migrations for schema, RLS, grants, RPCs, queues, and extensions.
 - `supabase/tests/`: pgTAP database tests for RLS, RPC, and permission behavior.
-- `worker/`: Node.js 22 TypeScript worker that polls `entry_pipeline` and `post_enrichment`.
+- `worker/`: Node.js 24 TypeScript worker that polls `entry_pipeline` and `post_enrichment`.
 - `worker/src/stages/`: individual pipeline stages.
 - `worker/evals/`: promptfoo evals for analyze-stage model and prompt changes.
 - `scripts/`: one-off and migration support scripts, currently BecomingOne Firestore-to-Supabase seeding.

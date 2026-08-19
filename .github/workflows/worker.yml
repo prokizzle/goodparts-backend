@@ -92,11 +92,13 @@ jobs:
         if: steps.changes.outputs.relevant == 'yes'
         uses: actions/setup-node@v6
         with:
-          # Matches the `engines.node: >=22.12.0` floor in worker/package.json
-          # (Vite 8 / Vitest 4 require Node ^20.19 || >=22.12). Pinned to the
-          # floor rather than `latest` so CI fails on syntax the minimum
-          # supported runtime can't execute.
-          node-version: "22.12"
+          # Matches the `engines.node: >=24.13.0` floor in worker/package.json
+          # (Node 24 is the LTS line the Cloud Run image runs on; see Decision
+          # 001). Pinned to the floor rather than `latest` so CI fails on syntax
+          # the minimum supported runtime can't execute. The floor's minor
+          # tracks @types/node's minor (24.13 ↔ ^24.13) on purpose: typings
+          # never describe an API the floor lacks, so the two move together.
+          node-version: "24.13"
           cache: npm
           cache-dependency-path: worker/package-lock.json
 

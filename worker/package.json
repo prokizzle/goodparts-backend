@@ -5,12 +5,12 @@
   "type": "module",
   "description": "External pipeline worker: polls the entry_pipeline pgmq queue and runs the LLM stages, writing results to Supabase Postgres.",
   "engines": {
-    "node": ">=22.12.0"
+    "node": ">=24.13.0"
   },
   "scripts": {
     "build": "tsc",
     "start": "node dist/index.js",
-    "dev": "node --watch --experimental-strip-types src/index.ts",
+    "dev": "node --watch src/index.ts",
     "typecheck": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.tests.json",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts"
@@ -21,7 +21,7 @@
     "postgres": "^3.4.5"
   },
   "devDependencies": {
-    "@types/node": "^22.10.5",
+    "@types/node": "^24.13.3",
     "typescript": "^5.7.3",
     "vitest": "4.1.10"
   }

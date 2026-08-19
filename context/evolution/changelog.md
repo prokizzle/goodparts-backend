@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-08-18 — Worker runtime: Node 22 → Node 24 (GOO-468)
+
+- **Why now**: Node 22 left Active LTS on 2025-10-21 and reaches EOL on 2027-04-30.
+  Nothing in the dependency tree forced the move; the calendar did. Node 24 is the LTS
+  line today (Maintenance from 2026-10-20, EOL 2028-04-30). Node 26 becomes LTS on
+  2026-10-28 and was deliberately not waited for — see Decision 001, Outcomes, which also
+  records that the odd/even LTS rule ends with Node 27 (every major is LTS from then), so
+  the next move should read `schedule.json` rather than assume "the next even line".
+- **What moved, together**: `worker/Dockerfile` (`node:22-slim` → `node:24-slim`, both
+  stages), `engines.node` (`>=22.12.0` → `>=24.13.0`), `@types/node` (`^22.10.5` →
+  `^24.13.3`, resolving 24.13.3; `undici-types` 6.21 → 7.18 rides along as its only
+  transitive dependency, nothing else in the lockfile changed), and every workflow's
+  `setup-node` (`worker.yml` `22.12` → `24.13`, the floor; the other four `22` → `24`).
+- **Floor rule (new)**: the `engines` minor equals `@types/node`'s minor. `@types/node`
+  24.13 already types APIs that 24.0.x lacks (`tls.setDefaultCACertificates`,
+  `import.meta.main`), so a `>=24.0.0` floor would let `tsc` approve calls the CI runtime
+  cannot make. Bump typings minor ⇒ bump the floor and the `worker.yml` pin with it.
+- **Also**: the `dev` script drops `--experimental-strip-types` — type stripping has been
+  on by default since Node 23.6 (backported to 22.18), so on 24 the flag was inert.
+- **Verified**: typecheck, all 654 vitest tests and `tsc` build pass on Node 24.13.1
+  (the floor), 24.0.2 and 24.19.0; the image builds on `node:24-slim` (Node 24.19.0,
+  npm 11.17.0) and the container reaches the fail-closed config guard at start-up; runtime
+  probes (Sentry envelope, AsyncLocalStorage through fetch, http2 APNs flow, postgres.js)
+  behave identically on 22.22 / 24.0.2 / 24.19; zero deprecation warnings under
+  `--throw-deprecation`. The GOO-338 memory probe was re-run on the new image: `stream`
+  mode peaks at 210 MB (512Mi) / 212 MB (256Mi), ~15 MB above the Node 22 numbers, still
+  far inside the 512Mi ceiling (row added to `worker/scripts/memprobe.mjs`).
+- **Not in this change**: the canary deploy and traffic promotion
+  (`./worker/deploy.sh --canary`), which are gated on a human watching Sentry and an
+  entry running submitted → enriched on the tagged revision.
+- Docs touched: README (stack table, prerequisites, CI table), AGENTS.md (worker line),
+  CLAUDE.md (dev-script comment, CI line), Decision 001 (runtime, packaging, header-limit
+  note, Outcomes), Decision 011 (runtime, workflow list), memprobe RE-RUN block.
+
 ## 2026-08-14 — Reasoning-suppression telemetry + dashboard warn (GOO-453)
 
 - **Telemetry**: `llm_calls` gains nullable `reasoning_tokens`
