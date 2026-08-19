@@ -133,6 +133,14 @@ belonged in the version policy, not in removing the capability.
   `b36d266939d284b3d59764138ea6a7e3eb2d285f`. The patch set is intentionally held for the
   next native store build; the production OTA workflow cannot deliver it to existing
   binaries.
+- 2026-08-19 (GOO-496): the Android runtime is tracked separately from here on — the
+  autolinking sources differ per platform, so the two hashes move independently. Android on
+  `main` measured `d50d57a748dc4b4c4ada2bed330746b96c24c36c`; the closed-testing AAB
+  (vC12) runs `42d53770a90ddfc5a35e93983303586439f99003`, and the production branch's
+  Android runtime has moved three times since it was built, so no shipped Android binary is
+  an OTA target until the GOO-488 candidate ships. Measure both:
+  `npx @expo/fingerprint fingerprint:generate --platform ios` and
+  `npx @expo/fingerprint fingerprint:generate --platform android`.
 
 ## Related
 

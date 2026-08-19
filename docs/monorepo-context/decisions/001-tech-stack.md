@@ -196,6 +196,21 @@ fingerprint was measured before and after the bump and is unchanged at
 repo's `scripts/check-supabase-js-pins.mjs` guards its own homes; this app is the third
 surface and is kept level by hand under the same ticket family.
 
+
+### Outcome — 2026-08-19 Android is its own fingerprint (GOO-496)
+
+Every fingerprint recorded above is the **iOS** one. Android has its own — the autolinking
+sources differ (`expoAutolinkingConfig:android` vs `:ios`), so the two move independently
+and an "unchanged, OTA-eligible" conclusion drawn from the iOS hash alone says nothing
+about Android. Measured on `main` at `d50d57a748dc4b4c4ada2bed330746b96c24c36c` on
+2026-08-19 (19f9a6e); the closed-testing AAB (vC12, 2026-08-16) was built at
+`42d53770a90ddfc5a35e93983303586439f99003`, and `eas update:list --branch production`
+shows the Android runtime moved three times since (`2165655e…` → `27f00e31…` →
+`d50d57a7…`) while no Android binary was cut — every shipped Android install is off OTA
+until GOO-488's build. From here, dependency outcomes record both hashes, CI exports both
+bundles (`npx expo export --platform all`), and the dependency gate's OTA-severance
+advice (`scripts/check-dependency-bump.mjs`) names both platforms (landed in #321).
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)
