@@ -81,8 +81,10 @@ sets the provider-level `error`, because `configure` succeeding means purchase, 
 and restore all still work.
 
 The paywall screen itself is hand-built (`src/components/PaywallView.tsx`) against the
-provider's context. `react-native-purchases-ui` is declared in `package.json` but is not
-imported anywhere in `src/` or `app/`.
+provider's context. `react-native-purchases-ui` was declared in `package.json` without a
+single import; GOO-503 removed it (2026-08-20) — adopting RevenueCatUI's prebuilt paywall
+in place of `PaywallView` remains an open product choice, and a re-add must land together
+with the import that uses it (`packageDependenciesContract.test.ts` pins the absence).
 
 ## Rationale
 

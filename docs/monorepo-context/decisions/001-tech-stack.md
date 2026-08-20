@@ -230,6 +230,16 @@ removal condition is a deliberate tablet/foldable pass — landscape, split-scre
 resizable-window layouts — before the targetSdk moves past 36. Until then the launcher
 behaviour on large screens matches phones: portrait, pillarboxed where the OS insists.
 
+### Outcome — 2026-08-20 react-native-purchases-ui removed (GOO-503)
+
+`react-native-purchases-ui` was declared since the paywall work but never imported —
+the paywall is hand-built (`src/components/PaywallView.tsx`, see
+[007-iap-revenuecat](007-iap-revenuecat.md)), so every build autolinked RevenueCatUI's
+native code (Jetpack Compose on Android, SwiftUI on iOS) for nothing. Removed; pinned
+out by `src/__tests__/packageDependenciesContract.test.ts`. **This is a native
+autolinking change — it moves BOTH platform fingerprints** and rides the next store
+build (GOO-488). `react-native-purchases` (the SDK the app imports) stays.
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)
