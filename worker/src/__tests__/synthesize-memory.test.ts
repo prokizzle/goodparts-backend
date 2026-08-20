@@ -388,4 +388,33 @@ describe("tokenizeEntryRefs (GOO-455)", () => {
   it("passes text without citations through untouched", () => {
     expect(tokenizeEntryRefs("no refs here.", entries)).toBe("no refs here.");
   });
+
+  // Found live on 2026-08-17: four detail bodies opened "In entry 11, you described…" —
+  // the model cited by prompt ordinal in PROSE, without the parentheses the system prompt
+  // asks for, and the parenthesized-only regex let the raw ordinal reach the client. The
+  // client renders an unresolved ordinal as meaningless text ("entry 11" is not a number
+  // the user has ever seen), so prose-form citations must tokenize too.
+  it("rewrites prose-form citations — the live leak shape", () => {
+    expect(tokenizeEntryRefs("In entry 2, you compared conflict styles.", entries)).toBe(
+      "In [entry:bbbb], you compared conflict styles.",
+    );
+    expect(tokenizeEntryRefs("Entry 1 and entry 3 both show it.", entries)).toBe(
+      "[entry:aaaa] and [entry:cccc] both show it.",
+    );
+    expect(tokenizeEntryRefs("in entry #2 you noticed", entries)).toBe(
+      "in [entry:bbbb] you noticed",
+    );
+  });
+
+  it("leaves prose-form out-of-range ordinals as written", () => {
+    expect(tokenizeEntryRefs("In entry 12, you said…", entries)).toBe("In entry 12, you said…");
+  });
+
+  it("does not touch its own output tokens or non-ordinal uses", () => {
+    expect(tokenizeEntryRefs("[entry:aaaa] stays; the entry itself was short.", entries)).toBe(
+      "[entry:aaaa] stays; the entry itself was short.",
+    );
+    // "entry" followed by a year-like number in ordinary prose is still an ordinal by this
+    // rule — acceptable: insight prose has no other legitimate "entry <digits>" reading.
+  });
 });

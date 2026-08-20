@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-08-19 — Insight citations tokenize in prose form too (GOO-511)
+
+- **Bug**: four live `insights.detail_body` rows (2026-08-17 batch) opened "In entry 11,
+  you described…" — the model cited by PROMPT ordinal in prose, without the parentheses
+  the system prompt asks for, and GOO-455's `tokenizeEntryRefs` only matched `(entry N)`.
+  A raw prompt ordinal is meaningless to the user; the client's token renderer would have
+  shown the entry's title (or "an earlier entry") instead.
+- **Fix**: the tokenizer now also matches `entry N` / `Entry N` / `entry #N` with the same
+  in-range-or-leave-as-written guard; its own `[entry:uuid]` output is never re-matched.
+  +5 vitest assertions including the live leak shape. The four production rows were
+  rewritten to "In an earlier entry," (the ordinal→uuid mapping is not recoverable
+  post-hoc — the prompt list is not stored — and a guessed link would violate the
+  never-wrong-evidence rule).
+- Live on the next worker deploy.
+
 ## 2026-08-19 — scripts.yml and edge-functions.yml become required status checks (GOO-478)
 
 - **Why**: `Unit tests, migration hygiene` (scripts.yml — GOO-347 migration-hygiene guard +

@@ -126,12 +126,25 @@ export function resolveSourcePartIds(indices: number[], parts: { id: string }[])
  *  stable id-carrying tokens the client can render as links:
  *  "(entry 3)" -> "[entry:<uuid>]". An out-of-range ordinal stays as written —
  *  same never-wrong-evidence rule as resolveSourceIds: degraded prose beats a
- *  link to an entry that had nothing to do with the claim. */
+ *  link to an entry that had nothing to do with the claim.
+ *
+ *  Prose-form citations tokenize too ("In entry 11, you described…" — found live
+ *  on 2026-08-17): the system prompt asks for the parenthesized form, but the
+ *  model does not always comply, and a raw prompt ordinal is meaningless to the
+ *  user (they have never seen entries numbered). `entry\s*#?\s*N` covers
+ *  "entry 3", "Entry 3" and "entry #3"; the token this function writes is never
+ *  re-matched ("entry:" has no ordinal after a word boundary). When the
+ *  parenthesized form resolves, the parentheses are consumed with it. */
 export function tokenizeEntryRefs(text: string, entries: { id: string }[]): string {
-  return text.replace(/\(entry (\d+)\)/gi, (match, ordinal: string) => {
-    const entry = entries[Number(ordinal) - 1];
-    return entry ? `[entry:${entry.id}]` : match;
-  });
+  return text.replace(
+    /\((?:entry\s*#?\s*(\d+))\)|\bentry\s*#?\s*(\d+)\b/gi,
+    (match, parenOrd: string | undefined, proseOrd: string | undefined) => {
+      const ordinal = parenOrd ?? proseOrd;
+      if (!ordinal) return match;
+      const entry = entries[Number(ordinal) - 1];
+      return entry ? `[entry:${entry.id}]` : match;
+    },
+  );
 }
 
 export function parseMemory(raw: string): MemorySynthesis {
