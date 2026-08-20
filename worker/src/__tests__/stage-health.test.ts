@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   isSchemaShapedError,
+  isUserGoneFkError,
   SCHEMA_ERROR_CODES,
   stageFailureLevel,
   stageFailureMessage,
@@ -112,5 +113,42 @@ describe("SCHEMA_ERROR_CODES", () => {
   it("is exported so an alert rule and a runbook can name the same set", () => {
     expect(SCHEMA_ERROR_CODES.has("42703")).toBe(true);
     expect(SCHEMA_ERROR_CODES.has("42601")).toBe(false);
+  });
+});
+
+describe("isUserGoneFkError (GOO-510)", () => {
+  // delete_account cascade-deletes the user while post-enrichment is mid-run; the next
+  // user-keyed write then violates its FK (observed live: memory_user_id_fkey, five
+  // events on 2026-08-19, all from deploy-verification probes). That is "the user is
+  // gone", not a pipeline defect — but ONLY together with a userExists() check, which
+  // the caller owns; this predicate is just the error's shape.
+  it("matches a 23503 whose constraint is a user_id FK", () => {
+    expect(
+      isUserGoneFkError({ code: "23503", constraint_name: "memory_user_id_fkey", message: "x" }),
+    ).toBe(true);
+    expect(
+      isUserGoneFkError({ code: "23503", constraint_name: "forecasts_user_id_fkey" }),
+    ).toBe(true);
+  });
+
+  it("matches a 23503 that names auth.users when the constraint is absent", () => {
+    expect(
+      isUserGoneFkError({
+        code: "23503",
+        detail: 'Key (user_id)=(x) is not present in table "users".',
+      }),
+    ).toBe(true);
+  });
+
+  it("rejects other FK violations, other codes, and shapeless throws", () => {
+    expect(isUserGoneFkError({ code: "23503", constraint_name: "entry_parts_entry_id_fkey", detail: "entry gone" })).toBe(false);
+    expect(isUserGoneFkError({ code: "42703", constraint_name: "memory_user_id_fkey" })).toBe(false);
+    expect(isUserGoneFkError(new Error("memory_user_id_fkey"))).toBe(false);
+    expect(isUserGoneFkError(null)).toBe(false);
+  });
+
+  it("is not schema-shaped — the two classifications stay disjoint", () => {
+    const err = { code: "23503", constraint_name: "memory_user_id_fkey" };
+    expect(isSchemaShapedError(err)).toBe(false);
   });
 });

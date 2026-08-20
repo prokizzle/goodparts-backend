@@ -133,6 +133,17 @@ export interface EntryRow {
   analysis_error_code: string | null;
 }
 
+/**
+ * Whether the user still exists. Post-enrichment consults this when a stage throws a
+ * user_id FK violation (GOO-510): `delete_account` racing a mid-run pipeline is a
+ * quiet skip, while the same error against a live user is a genuine bug that must
+ * still page. One indexed primary-key lookup.
+ */
+export async function userExists(userId: string): Promise<boolean> {
+  const rows = await sql`select 1 from auth.users where id = ${userId} limit 1`;
+  return rows.length > 0;
+}
+
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
   const rows = await sql<EntryRow[]>`
     select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id,

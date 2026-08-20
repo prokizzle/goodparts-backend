@@ -11,6 +11,7 @@ vi.mock("../db.ts", () => ({
   enqueue: vi.fn(async () => {}),
   incrementTrial: vi.fn(async () => {}),
   updateEntry: vi.fn(async () => {}),
+  userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
   failJob: vi.fn(async () => {}),
 }));

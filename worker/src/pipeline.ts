@@ -9,6 +9,7 @@ import {
   incrementTrial,
   setJobStage,
   updateEntry,
+  userExists,
 } from "./db.ts";
 import { openAudioStream, deleteAudio } from "./storage.ts";
 import { submitTranscription } from "./assemblyai.ts";
@@ -28,7 +29,7 @@ import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.t
 import { captureError } from "./sentry.ts";
 import { sendEntryPush } from "./push-sender.ts";
 import { endLiveActivities } from "./apns-sender.ts";
-import { stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
+import { isUserGoneFkError, stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
 import { mapWithConcurrency } from "./util.ts";
@@ -325,15 +326,32 @@ export async function processPostEnrichment(
     cleanedTranscript: entry.cleaned_transcript,
   };
 
+  // Set when a stage's failure proves the user was deleted mid-run (GOO-510):
+  // delete_account cascade-deletes everything the remaining stages would read or
+  // write, so each subsequent runOne returns early instead of burning an LLM call
+  // to fail on the same FK. Batch stages already in flight finish on their own —
+  // this queue is best-effort by contract either way.
+  let userGone = false;
+
   // One stage per call, catching exactly what the old serial loop caught, at the same
   // loudness (GOO-347 reasoning in the comment below is unchanged and still applies).
   const runOne = async (stage: Stage): Promise<void> => {
+    if (userGone) return;
     try {
       await llmContext.run(
         { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
         () => stage.run(ctx),
       );
     } catch (err) {
+      // A user_id FK violation from a CONFIRMED-deleted user is not a pipeline
+      // failure — it is delete_account racing this run (GOO-510; observed live as
+      // memory_user_id_fkey bursts). Quiet skip, no Sentry. The existence check is
+      // what keeps a genuine FK bug against a live user on the error path below.
+      if (isUserGoneFkError(err) && !(await userExists(userId).catch(() => true))) {
+        console.log("worker: post-enrichment skipped, user deleted mid-run", entryId, stage.name);
+        userGone = true;
+        return;
+      }
       // Still non-fatal to the entry — the loop continues and the enriched analysis the
       // user already has is untouched. What changes is how loudly this lands: a failure
       // that means the code and the schema disagree will recur for every entry until a
@@ -387,5 +405,5 @@ export async function processPostEnrichment(
   for (const stage of tail) {
     await runOne(stage);
   }
-  return { status: "done" };
+  return { status: userGone ? "skipped" : "done" };
 }

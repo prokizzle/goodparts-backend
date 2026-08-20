@@ -19,6 +19,7 @@ vi.mock("../db.ts", () => ({
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
+  userExists: vi.fn(async () => true),
 }));
 vi.mock("../pipeline.ts", () => ({
   processEntry: vi.fn(async () => ({ status: "done" })),

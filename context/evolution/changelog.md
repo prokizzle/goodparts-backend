@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-08-20 — delete_account racing post-enrichment is a quiet skip (GOO-510)
+
+- **Bug**: `delete_account` cascade-deletes the user while post-enrichment is mid-run;
+  the next user-keyed write (memory, forecasts) violates its FK and landed in Sentry as
+  an error (GOODPARTS-SERVER-F, five events on 2026-08-19 — all deploy-verification
+  probes) and spawned auto-filed Linear duplicates. Messages were already always-archived
+  (no retry burn); the defect was classification + wasted stage work.
+- **Fix**: `isUserGoneFkError` in stage-health.ts (a 23503 pointing at a user_id FK —
+  disjoint from the schema-drift codes) + `db.userExists`. The stage loop confirms the
+  user is actually gone before downgrading: quiet console skip, no Sentry, remaining
+  stages short-circuit, run returns `skipped`. The same FK against a LIVE user, or an
+  existence check that itself fails, stays on the loud path — a genuine bug still pages.
+- **Tests**: stage-health +4 (shape matching, disjointness); pipeline-user-gone.test.ts
+  +4 (quiet skip / live-user pages / check-failure fails safe / non-FK untouched).
+- Live on the next worker deploy; the verification-probe pattern then runs clean even
+  without its 90 s post-enrichment grace.
+
 ## 2026-08-19 — Insight citations tokenize in prose form too (GOO-511)
 
 - **Bug**: four live `insights.detail_body` rows (2026-08-17 batch) opened "In entry 11,

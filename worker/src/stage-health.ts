@@ -116,3 +116,27 @@ export function stageFailureMessage(err: unknown, stage: string): string {
     ? `post-enrichment stage ${stage} cannot run against this schema — every entry will fail here until the migration is applied or the code is rolled back (GOO-347)`
     : `post-enrichment stage ${stage} failed (non-fatal)`;
 }
+
+/**
+ * Whether this failure means THE USER IS GONE rather than the pipeline is broken
+ * (GOO-510). `delete_account` cascade-deletes the user while post-enrichment is
+ * mid-run, and the next user-keyed write (memory, forecasts) violates its FK —
+ * observed live as `memory_user_id_fkey` bursts from the deploy-verification probes.
+ *
+ * Shape only: a 23503 whose constraint or detail points at a user_id FK. The caller
+ * must pair this with a `userExists()` check before downgrading the report — a
+ * genuine FK bug against a live user still deserves the error path. Deliberately NOT
+ * added to SCHEMA_ERROR_CODES: this is per-entry weather, the opposite of drift.
+ */
+export function isUserGoneFkError(err: unknown): boolean {
+  if (codeOf(err) !== "23503") return false;
+  const { constraint_name, detail, message } = err as {
+    constraint_name?: unknown;
+    detail?: unknown;
+    message?: unknown;
+  };
+  const texts = [constraint_name, detail, message].filter(
+    (t): t is string => typeof t === "string",
+  );
+  return texts.some((t) => /user_id/i.test(t) || /table "users"/i.test(t) || /auth\.users/i.test(t));
+}
