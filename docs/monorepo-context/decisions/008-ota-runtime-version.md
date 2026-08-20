@@ -133,6 +133,14 @@ belonged in the version policy, not in removing the capability.
   `b36d266939d284b3d59764138ea6a7e3eb2d285f`. The patch set is intentionally held for the
   next native store build; the production OTA workflow cannot deliver it to existing
   binaries.
+- 2026-08-19 (GOO-488): the `internal` build profile now sets `channel: "production"`.
+  It pinned `channel: "internal"` — a channel with zero updates ever published (the only
+  publisher, `.eas/workflows/publish-production-update.yml`, targets `production`) — so the
+  vC12 closed-testing AAB shipped permanently unreachable by OTA. Internal-track builds are
+  production release candidates and now ride the production channel; a binary's channel is
+  fixed at prebuild, so vC12 itself stays stranded and is retired by the vC14 candidate.
+  Deliberately `channel: "production"` rather than deleting the key: a build with no channel
+  receives no updates at all. Pinned by `easSubmitContract.test.ts`.
 - 2026-08-19 (GOO-496): the Android runtime is tracked separately from here on — the
   autolinking sources differ per platform, so the two hashes move independently. Android on
   `main` measured `d50d57a748dc4b4c4ada2bed330746b96c24c36c`; the closed-testing AAB
