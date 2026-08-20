@@ -211,6 +211,25 @@ until GOO-488's build. From here, dependency outcomes record both hashes, CI exp
 bundles (`npx expo export --platform all`), and the dependency gate's OTA-severance
 advice (`scripts/check-dependency-bump.mjs`) names both platforms (landed in #321).
 
+
+### Outcome — 2026-08-20 large screens: temporary portrait opt-out (GOO-494)
+
+Android 16 ignores orientation/resizability/aspect-ratio restrictions for apps targeting
+SDK 36 on displays ≥ sw600dp, so `orientation: "portrait"` stops holding on tablets and
+unfolded foldables — surfaces this app has had **zero** validation on (the record sheet,
+tab bar, paywall and onboarding are phone-portrait designs). Of the three options —
+validate large screens now, opt out temporarily, or accept resizable behaviour — the
+release takes the documented temporary opt-out:
+`plugins/withAndroidLargeScreenPortrait.js` sets the application-level
+`android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` property (verified in the
+introspected manifest; pinned by `androidLargeScreenContract.test.ts`).
+
+**This is a loan, not a fix.** Google removes the property at the next major API level,
+and Play's large-screen quality guidelines already flag letterboxed/locked apps. The
+removal condition is a deliberate tablet/foldable pass — landscape, split-screen, and
+resizable-window layouts — before the targetSdk moves past 36. Until then the launcher
+behaviour on large screens matches phones: portrait, pillarboxed where the OS insists.
+
 ## Related
 
 - [project-intent](../intent/project-intent.md)
