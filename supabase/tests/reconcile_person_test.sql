@@ -1,10 +1,10 @@
 -- reconcile_person RPC (GOO-329, decision table since GOO-460): confidence-gated
 -- retyping of persons.kind / relationship on re-detection, the row-3c coexistence
 -- mint that replaced the guarded pet/place -> person demotion, the unchanged
--- frequency/valence/entry_persons behavior, the no-op path, and the
--- service-role-only execute grant.
+-- frequency/valence/entry_persons behavior, the no-op path, the raised
+-- situation retype bar (GOO-461), and the service-role-only execute grant.
 begin;
-select plan(31);
+select plan(39);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -229,6 +229,78 @@ select throws_ok(
       0, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}')$$,
   '42501', 'permission denied for function reconcile_person',
   'authenticated cannot execute reconcile_person');
+
+-- Back to the superuser for the ladder tests below — the role switch above was
+-- scoped to the execute-grant assertion.
+reset role;
+
+-- ---- GOO-461: retyping INTO situation needs 0.85, not 0.7 ----
+-- Situations are fuzzier than pets/places, so a detection may clear the old
+-- 0.7 gate while still being a guess; the raised bar keeps mid-confidence
+-- situation readings from moving an established person/pet/place row.
+
+-- A bare mention creates the person row (the default posture).
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Standup', 'person', null, null,
+  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+
+-- person -> situation at 0.8 clears the old gate but not the situation gate:
+-- the mention attaches (frequency bumps), the kind stays put.
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Standup', 'situation', null, null,
+  0.8, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select kind::text from public.persons where canonical_name = 'the_standup'),
+  'person', 'person -> situation at 0.8 does not retype (situation bar is 0.85)');
+select is(
+  (select frequency from public.persons where canonical_name = 'the_standup'),
+  2, 'the sub-bar situation mention still attaches to the row');
+
+-- person -> situation at 0.9 is strong evidence: retype, and report it.
+select is(
+  (select r.retyped from public.reconcile_person(
+     'a1111111-1111-1111-1111-111111111111', 'The Standup', 'situation', null, null,
+     0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}') r),
+  true, 'person -> situation at 0.9 retypes');
+
+-- 3b (specialized correction) is held to the same raised bar when the target
+-- is situation, and the gate is >= : exactly 0.85 clears it.
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Office', 'place', null, null,
+  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Office', 'situation', null, null,
+  0.8, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select kind::text from public.persons where canonical_name = 'the_office'),
+  'place', 'place -> situation at 0.8 does not retype');
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Office', 'situation', null, null,
+  0.85, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select kind::text from public.persons where canonical_name = 'the_office'),
+  'situation', 'place -> situation at exactly 0.85 retypes (gate is >=)');
+
+-- The raised bar is one-directional: corrections OUT of situation keep 0.7.
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Office', 'place', null, null,
+  0.7, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select kind::text from public.persons where canonical_name = 'the_office'),
+  'place', 'situation -> place at 0.7 retypes (raised bar is one-directional)');
+
+-- Row 3c holds against a situation candidate: a confident PERSON mention of a
+-- situation name mints its own row — coworker "Standup" coexists with the
+-- meeting under the kind-scoped key (GOO-460).
+select * from public.reconcile_person(
+  'a1111111-1111-1111-1111-111111111111', 'The Standup', 'person', null, null,
+  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+select is(
+  (select count(*)::int from public.persons where canonical_name = 'the_standup'),
+  2, 'a confident person mention of a situation name mints its own row');
+select is(
+  (select kind::text from public.persons where canonical_name = 'the_standup' and kind = 'situation'),
+  'situation', 'the situation row survives that mint');
 
 select * from finish();
 rollback;

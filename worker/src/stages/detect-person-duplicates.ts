@@ -213,9 +213,9 @@ export const detectPersonDuplicatesStage: Stage = {
   name: "detecting_person_duplicates",
   async run(ctx) {
     // People only: this stage's semantics are "same PERSON recorded two ways"
-    // (prompt text + the client's merge banner say so), so the pet/place rows
-    // GOO-328 added must not pair into person-merge suggestions. Same-kind
-    // dedup for pets/places is a follow-up.
+    // (prompt text + the client's merge banner say so), so the non-person rows
+    // (pets/places since GOO-328, situations since GOO-461) must not pair into
+    // person-merge suggestions. Same-kind dedup for the other kinds is a follow-up.
     const people = await sql<DupPerson[]>`
       select id, name, canonical_name, relationship, frequency,
              embedding, embedding_hash

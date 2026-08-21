@@ -191,8 +191,8 @@ export const suggestPromptsStage: Stage = {
       order by frequency desc, last_seen desc nulls last limit 40
     `;
     // People only: the PEOPLE prompt section (and its person-phrased questions)
-    // shouldn't consume the pet/place rows GOO-328 added; kind-aware prompts for
-    // those are a follow-up.
+    // shouldn't consume the non-person rows (pets/places since GOO-328, situations
+    // since GOO-461); kind-aware prompts for those are a follow-up.
     const persons = await sql<PersonRow[]>`
       select id, name, relationship, summary from public.persons
       where user_id = ${ctx.userId} and kind = 'person'

@@ -117,15 +117,22 @@ describe("kind-aware register (GOO-459)", () => {
     expect(place).toContain("KIND: place");
   });
 
+  it("situations carry the KIND line too — never the person RELATIONSHIP register (GOO-461)", () => {
+    const situation = buildSummaryPrompt({ subjectName: "The standup", kind: "situation", relationship: null, frequency: 3, mentions: [] });
+    expect(situation).toContain("KIND: situation");
+    expect(situation).not.toContain("RELATIONSHIP:");
+  });
+
   it("system prompt register follows kind; unknown kinds read as person", () => {
     expect(buildSummarySystem("person")).toContain("person's role in the user's inner world");
     expect(buildSummarySystem("pet")).toContain("animal companion");
     expect(buildSummarySystem("place")).toContain("what this\nplace holds for the user");
+    expect(buildSummarySystem("situation")).toContain("recurring situation");
     expect(buildSummarySystem("mystery")).toContain("person's role");
   });
 
   it("every kind's system prompt keeps the voice block and the JSON contract", () => {
-    for (const kind of ["person", "pet", "place"]) {
+    for (const kind of ["person", "pet", "place", "situation"]) {
       const system = buildSummarySystem(kind);
       expect(system).toContain('as "you"');
       expect(system).toContain("Return ONLY JSON");

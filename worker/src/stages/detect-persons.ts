@@ -4,15 +4,16 @@ import { sql } from "../db.ts";
 import { canonicalize, clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
 
-/** The kinds a detected subject can be classified as (GOO-328). Unknown/missing
- *  values fall back to 'person' in parsePersonDetection. */
-export type MentionKind = "person" | "pet" | "place";
-const MENTION_KINDS = new Set<string>(["person", "pet", "place"]);
+/** The kinds a detected subject can be classified as (GOO-328; 'situation'
+ *  since GOO-461). Unknown/missing values fall back to 'person' in
+ *  parsePersonDetection. */
+export type MentionKind = "person" | "pet" | "place" | "situation";
+const MENTION_KINDS = new Set<string>(["person", "pet", "place", "situation"]);
 
 export interface DetectedPerson {
   name: string;
   relationship: string;
-  /** person | pet | place — what kind of subject this mention is (GOO-328). */
+  /** person | pet | place | situation — what kind of subject this mention is (GOO-328). */
   kind: MentionKind;
   /** How the speaker feels toward this person in this entry: -1 (tense) .. 1 (warm),
    *  null when it can't be inferred (GOO-331). */
@@ -27,13 +28,17 @@ export interface DetectedPerson {
 }
 
 const SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
-(by name, role, or relationship), pets, and named/specific places. For each subject identify:
-- name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house")
-- kind: one of "person", "pet", or "place".
+(by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
+context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:
+- name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house", "the standup")
+- kind: one of "person", "pet", "place", or "situation".
 - kindConfidence: 0..1 — how certain you are of kind. Report high (>= 0.8) ONLY on an explicit
   cue in THIS entry (an animal word, a location phrase, a human relationship). A bare name with
   no cue defaults to kind "person" with a MODEST kindConfidence (about 0.3) — never 1.0 without evidence.
-- relationship: for a person, their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.). Use "" for pets and places.
+  Situations are held to a HIGHER bar: report kind "situation" ONLY on an explicit recurring-context
+  cue in THIS entry ("again", "every week", "the usual", a named recurring event) — a one-off event
+  is not a situation — and report kindConfidence >= 0.85 only when that recurring cue is unmistakable.
+- relationship: for a person, their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.). Use "" for pets, places, and situations.
 - relationshipConfidence: 0..1 — how certain you are of relationship. High (>= 0.8) only when the
   relationship is explicit in the text; 0 when relationship is "".
 - valence: how the speaker feels toward this subject in THIS entry, from -1 (tense, hurt, dreaded) to 1 (warm, safe, loved), 0 for neutral or mixed. Use null if there isn't enough to tell. (A beloved dog is positive; a dreaded office is negative.)
@@ -47,13 +52,13 @@ A FORMER SPELLINGS list may follow, as "old => current". If the entry uses one o
 old spellings, return the CURRENT name on the right, never the old one and never the
 arrow line itself. Those are the same subject renamed, not a second one.
 Be conservative: only include a subject that is specific and identifiable. If the entry
-mentions no specific person, pet, or place, return { "persons": [] }.
+mentions no specific person, pet, place, or situation, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
-{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
+{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place"|"situation", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
 
 /** Build the detect-persons user message, seeding known subjects (dupe prevention).
- *  The seed list spans all kinds (people, pets, places), so it's labelled "subjects"
- *  to match the broadened detector rather than "people" (GOO-328). */
+ *  The seed list spans all kinds (people, pets, places, situations), so it's labelled
+ *  "subjects" to match the broadened detector rather than "people" (GOO-328). */
 export function buildDetectUser(
   text: string,
   detectedParts: string,

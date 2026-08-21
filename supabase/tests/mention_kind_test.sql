@@ -1,7 +1,7 @@
 -- GOO-328 — mention_kind enum + persons.kind column: default, enum labels,
 -- non-person storage, and owner isolation for non-person kinds (pgTAP).
 begin;
-select plan(9);
+select plan(10);
 
 -- kind is worker-derived: a client (authenticated) must not be able to UPDATE it.
 select ok(
@@ -29,12 +29,12 @@ values
   ('b2222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'bob@test.dev', now(), now());
 
--- Enum shape: exactly person, pet, place.
+-- Enum shape: exactly person, pet, place, situation (GOO-461 appended situation).
 select is(
   (select array_agg(enumlabel::text order by enumsortorder)
      from pg_enum where enumtypid = 'public.mention_kind'::regtype),
-  array['person', 'pet', 'place'],
-  'mention_kind has exactly person/pet/place'
+  array['person', 'pet', 'place', 'situation'],
+  'mention_kind has exactly person/pet/place/situation'
 );
 
 -- Default: a row inserted without kind is a person.
@@ -50,13 +50,19 @@ select is(
 select lives_ok(
   $$insert into public.persons (id, user_id, name, canonical_name, kind)
     values ('90000000-0000-0000-0000-000000000002', 'a1111111-1111-1111-1111-111111111111', 'Rex', 'rex', 'pet'),
-           ('90000000-0000-0000-0000-000000000003', 'a1111111-1111-1111-1111-111111111111', 'the lake house', 'the_lake_house', 'place')$$,
-  'pet and place rows insert'
+           ('90000000-0000-0000-0000-000000000003', 'a1111111-1111-1111-1111-111111111111', 'the lake house', 'the_lake_house', 'place'),
+           ('90000000-0000-0000-0000-000000000004', 'a1111111-1111-1111-1111-111111111111', 'the standup', 'the_standup', 'situation')$$,
+  'pet, place, and situation rows insert'
 );
 select is(
   (select kind::text from public.persons where id = '90000000-0000-0000-0000-000000000002'),
   'pet',
   'a pet row keeps kind = pet'
+);
+select is(
+  (select kind::text from public.persons where id = '90000000-0000-0000-0000-000000000004'),
+  'situation',
+  'a situation row keeps kind = situation (GOO-461)'
 );
 
 -- Owner isolation still holds for non-person kinds.
@@ -70,7 +76,7 @@ select is(
 
 set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
 select is(
-  (select count(*)::int from public.persons where kind in ('pet', 'place')),
+  (select count(*)::int from public.persons where kind in ('pet', 'place', 'situation')),
   0,
   'a different user sees none of the owner''s non-person rows (RLS is kind-agnostic)'
 );

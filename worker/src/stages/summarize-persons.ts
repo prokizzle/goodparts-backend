@@ -11,7 +11,7 @@ import type { Stage, StageContext } from "./types.ts";
 // prompt ("a person's role in the user's inner world") — a dog summarized as
 // a person reads wrong on the mention card. One body per kind; the shared
 // tail carries the voice and the JSON contract.
-const SYSTEM_BODY: Record<"person" | "pet" | "place", string> = {
+const SYSTEM_BODY: Record<"person" | "pet" | "place" | "situation", string> = {
   person: `You are an IFS-informed journaling assistant. Write a brief, warm summary about a
 person's role in the user's inner world. Write 2-3 sentences capturing how this person tends to
 show up in the journal, any emotional or parts-based patterns, and a compassionate framing.`,
@@ -21,6 +21,9 @@ the feelings and parts that stir around them, and a compassionate framing.`,
   place: `You are an IFS-informed journaling assistant. Write a brief, warm summary about what this
 place holds for the user. Write 2-3 sentences capturing when it appears in the journal, what tends
 to stir there, and a compassionate framing.`,
+  situation: `You are an IFS-informed journaling assistant. Write a brief, warm summary about what this
+recurring situation stirs in the user. Write 2-3 sentences capturing when it comes up in the journal,
+the feelings and parts that activate around it, and a compassionate framing.`,
 };
 
 /** System prompt for one subject; unknown kinds read as person (the enum's own
@@ -72,7 +75,7 @@ export function buildSummaryPrompt(input: SummaryPromptInput): string {
   // would always read "unspecified" and nudge the model back into the person
   // register; the KIND line replaces it there.
   const subjectLine =
-    input.kind === "pet" || input.kind === "place"
+    input.kind === "pet" || input.kind === "place" || input.kind === "situation"
       ? `KIND: ${input.kind}`
       : `RELATIONSHIP: ${input.relationship && input.relationship.trim().length > 0 ? input.relationship : "unspecified"}`;
   return [

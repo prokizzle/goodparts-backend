@@ -76,6 +76,13 @@ describe("parsePersonDetection", () => {
     expect(r.persons.map((p) => p.kind)).toEqual(["pet", "place", "person"]);
   });
 
+  it("preserves the situation kind, casing/whitespace tolerant (GOO-461)", () => {
+    const r = parsePersonDetection(
+      '{"persons":[{"name":"the standup","kind":"situation"},{"name":"Sunday dinner","kind":" Situation "}]}',
+    );
+    expect(r.persons.map((p) => p.kind)).toEqual(["situation", "situation"]);
+  });
+
   it("clamps valence into [-1, 1] and nulls a missing or non-numeric value", () => {
     const r = parsePersonDetection(
       '{"persons":[{"name":"A","valence":2.5},{"name":"B","valence":-9},{"name":"C","valence":"warm"},{"name":"D"}]}',
