@@ -226,6 +226,15 @@ this can ship over the air. The backend repo now carries a CI guard
 (`scripts/check-supabase-js-pins.mjs`) that fails when its own homes disagree; the app is
 the one home that guard cannot see, so keep this pin moving with GOO-471-style bumps.
 
+## fix: skip orphan WAV cleanup when transcription queue is unreadable (2026-08-30)
+
+When `readPersistedJobs()` failed (AsyncStorage throw or corrupt JSON), startup still
+deleted every on-disk `recording-*.wav` because the survivor set was empty. Sign-in was
+already blocked via `pendingTakeCount() === null`, but the WAVs were gone before that gate
+mattered — permanent recording loss on a transient storage read failure. Orphan cleanup now
+runs only when `shouldDeleteOrphanWavs(persistedJobsUnreadable)` allows it, matching the
+fail-safe destructive gating pattern used elsewhere in the transcription pipeline.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
