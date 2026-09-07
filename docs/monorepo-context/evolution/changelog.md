@@ -235,6 +235,13 @@ mattered — permanent recording loss on a transient storage read failure. Orpha
 runs only when `shouldDeleteOrphanWavs(persistedJobsUnreadable)` allows it, matching the
 fail-safe destructive gating pattern used elsewhere in the transcription pipeline.
 
+## 2026-09-07 — Startup sweep orchestration pinned in transcriptionQueue
+
+Extracted `planStartupPersistedRewrite`, `planOrphanWavDeletions`, `resolvedPendingTakeCount`,
+and `queueAfterPersistAdd` so the GOO-350/353 fail-closed wiring in `recording.ts` is
+unit-testable without mocking AsyncStorage or the file system. `recording.ts` now delegates
+to these planners; behavior unchanged.
+
 ## Status
 
 - **Created**: 2026-07-29 (Phase: Intent)
