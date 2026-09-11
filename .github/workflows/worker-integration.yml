@@ -1,0 +1,280 @@
+name: Worker Integration
+
+# The worker's SQL, run against a real Postgres.
+#
+# worker.yml covers the worker's LOGIC with a database client that is constructed lazily and
+# never connects. That cannot see the failure this exists for: a query that is valid
+# TypeScript and wrong at the database. GOO-335 has the case — an empty `excludeIds` was
+# substituted with a `[""]` sentinel, which is not a uuid, so the query raised 22P02 and the
+# surrounding catch reported it as "no similar entries". Silent degradation in a retrieval
+# function, invisible to every other gate.
+#
+# Separate from worker.yml because the requirements are opposite: that job must stay fast and
+# run on every push, this one starts a database. Separate from pgtap.yml because that tests
+# the database's own functions (RPCs, RLS, grants) and this tests the client's queries
+# against them — different code, different failure.
+#
+# Runs on the self-hosted ARC runners, which DO have Docker: the runner pod carries a
+# `docker:dind` sidecar, and the two containers share the pod's network namespace, so a port
+# published by dockerd is reachable at 127.0.0.1 from the runner. (This was not true until
+# the dind sidecar was given `--host=unix:///run/docker/docker.sock` to match the runner's
+# DOCKER_HOST — before that the socket was created one directory above the shared mount and
+# no workflow could reach Docker at all, which is why pgtap.yml is still on ubuntu-latest.)
+
+on:
+  # Not path-filtered, deliberately — the same reason as pgtap.yml, migration-lint.yml and
+  # worker.yml. GitHub never reports a check whose workflow a path filter skipped, so a
+  # required + path-filtered check blocks every PR that does not touch those paths. The
+  # filtering is on the work instead, in the detect step below.
+  pull_request:
+  push:
+    branches:
+      - master
+    paths:
+      - "worker/**"
+      - "supabase/migrations/**"
+      - ".github/workflows/worker-integration.yml"
+
+concurrency:
+  group: worker-integration-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    name: SQL integration
+    runs-on: self-hosted
+    # Raised from 20 for GOO-383: a failing `supabase db start` burned 13-19 minutes on its
+    # own, so the second attempt could not have finished inside the old budget — the job would
+    # have been killed mid-retry and reported as a timeout rather than as whatever it is.
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Migrations are in scope as well as worker code, and that is the point rather than
+      # caution: these tests assert the worker's queries against the live schema, so a
+      # migration that drops a column or tightens a grant breaks them without touching a
+      # single line of TypeScript. That is the pairing nothing else in CI covers.
+      #
+      # `:(top)` is required — `defaults` is not set here, but the pathspecs are written to
+      # survive being moved under one — and `glob` because without it `**` is matched as an
+      # ordinary `*` and the `/` after it has nothing to match.
+      - name: Detect worker or schema changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+            -- ':(top,glob)worker/**' \
+               ':(top,glob)supabase/migrations/**' \
+               ':(top).github/workflows/worker-integration.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'Relevant changes:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No worker or migration changes; skipping the database run."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Node.js
+        if: steps.changes.outputs.relevant == 'yes'
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Install dependencies
+        if: steps.changes.outputs.relevant == 'yes'
+        working-directory: worker
+        run: npm ci
+
+      # Installed from npm rather than supabase/setup-cli@v1, which fetches the binary from a
+      # github.com release asset. That is GOO-383's third symptom (`socket hang up`), and it is
+      # not a bandwidth problem: TCP connect and TLS handshake to github.com both succeed 10/10,
+      # and it breaks after the handshake. HTTP/1.1 is the discriminator — curl --http1.1 got
+      # 3/8, curl --http2 got 7/8, and Node's fetch got 0/6 because undici speaks HTTP/1.1 by
+      # default. The action runs on Node, so it fails almost every time. It fails from the host
+      # as well as from pods, and api.github.com, objects.githubusercontent.com, ghcr.io and the
+      # npm registry are all unaffected — this is specific to github.com over HTTP/1.1.
+      #
+      # The npm package ships prebuilt per-platform binaries as optionalDependencies
+      # (@supabase/cli-linux-x64) with no postinstall script, so installing it touches only
+      # registry.npmjs.org. Measured at ~1s on a runner.
+      #
+      # Still pinned to the version pgtap.yml uses, so both suites run the same stack.
+      - name: Setup Supabase CLI
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          set -euo pipefail
+          npm i -g --no-audit --no-fund supabase@2.113.0
+          supabase --version
+
+      # GOO-383, root cause. The runner's dind sidecar mounts an emptyDir at /var/lib/docker
+      # and has to: a single Docker graph root cannot be shared by concurrent daemons without
+      # corrupting the image store, and this scale set runs up to 20. So every runner starts
+      # with `Images: 0` and re-pulls the entire Supabase stack from ghcr.io, every run —
+      # which is what "Downloaded newer image" in the logs always meant. It was never evidence
+      # that upstream re-pushed anything.
+      #
+      # Measured egress from these pods is healthy (76 MB/s to the GitHub CDN, normal DNS/TLS
+      # to ghcr.io), so the network is not broken. The cost is the volume of redundant pulls
+      # across concurrent runners, and that is what produced all three symptoms on the issue:
+      # `container is not ready: unhealthy` (the CLI's internal health wait lost), `The
+      # operation was canceled` at the job timeout, and `socket hang up`.
+      #
+      # The fix is to make the fetch local without touching the graph root: a node-local
+      # pull-through registry cache (namespace `registry-cache`, hostPath-backed, one pod per
+      # upstream so each has the single writer that dind cannot have).
+      #
+      # These are pulled by their Docker Hub names, not their ghcr.io ones, because Docker's
+      # --registry-mirror only applies to Docker Hub — so the cache is used transparently and
+      # this file needs no in-cluster hostname, which keeps it working unchanged on a
+      # GitHub-hosted runner (just uncached). Supabase publishes both, and the manifests are
+      # byte-identical: all five digests match across registries, so this is the same image.
+      #
+      # The retag is what makes it count. `supabase db start` checks for an image locally
+      # before pulling, so tagging the Hub copy with the ghcr.io name the CLI asks for turns
+      # its pull into a no-op. Verified on a runner: `supabase db start` completed in 32s with
+      # zero pull lines.
+      #
+      # Best-effort on purpose. This step is an optimization, never a gate: if a pull fails the
+      # tag is simply absent and the CLI fetches from ghcr.io exactly as it does today. A cache
+      # miss must not fail a PR.
+      - name: Warm Supabase images
+        if: steps.changes.outputs.relevant == 'yes'
+        continue-on-error: true
+        run: |
+          # `set +e` explicitly, because Actions runs this with `bash -e {0}` — omitting -e
+          # from the set line below does NOT disable it, it only fails to re-enable what the
+          # shell already had on. Without this an unguarded failure aborts the loop and
+          # silently leaves the remaining images unwarmed, which is the opposite of the
+          # best-effort behaviour this step documents.
+          set +e
+          set -uo pipefail
+
+          # The stack CLI 2.113.0 actually pulls, captured from the "Downloaded newer image"
+          # lines of a green run. If the pinned version above moves, refresh this list the
+          # same way — a stale entry costs a warm miss, not a failure.
+          IMAGES="
+          postgres:17.6.1.140
+          gotrue:v2.192.0
+          realtime:v2.112.1
+          storage-api:v1.61.7
+          edge-runtime:v1.74.2
+          "
+
+          warmed=0
+          missed=0
+          for spec in $IMAGES; do
+            if ! docker pull -q "supabase/${spec}" >/dev/null 2>&1; then
+              echo "::warning title=Warm miss::supabase/${spec} was not warmed; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+              continue
+            fi
+            # The tag is what makes the pull count — `supabase db start` looks for the ghcr.io
+            # name locally, so an untagged pull warms nothing. Counting it as warmed anyway
+            # would report a working cache while every run still pulls from ghcr.io.
+            if docker tag "supabase/${spec}" "ghcr.io/supabase/${spec}"; then
+              warmed=$((warmed + 1))
+            else
+              echo "::warning title=Warm miss::supabase/${spec} pulled but could not be tagged; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+            fi
+          done
+          echo "warmed ${warmed} image(s), ${missed} miss(es)"
+
+      # Applies every migration, so the fixture is the real schema rather than a hand-written
+      # approximation of it.
+      #
+      # `--debug` and the diagnostics below exist because of GOO-383. On 2026-08-12 this step
+      # began failing on every PR — two unrelated branches, three attempts each — with only
+      # `container is not ready: unhealthy` to go on. The CLI is pinned, the workflow was
+      # unchanged, and the logs showed the stack dying after the base image's own internal
+      # migrations and BEFORE any migration in this repository, so nothing in the diff was
+      # implicated. There was no way to tell an out-of-memory dind from a re-pushed
+      # supabase/postgres image, because the CLI tears the containers down on failure and
+      # takes their logs with them.
+      #
+      # So: capture the container's health record and logs before anything is torn down, and
+      # report the resources the pod actually has. The retry is secondary — one attempt after
+      # a prune distinguishes "wedged/full pod" from "this build cannot start here" — and it
+      # emits a warning when it rescues the run, so a passing-on-retry step never reads as a
+      # clean pass.
+      - name: Report runner resources
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          echo "--- memory ---"
+          free -m 2>/dev/null || head -3 /proc/meminfo 2>/dev/null || true
+          echo "--- disk ---"
+          df -h / /var/lib/docker 2>/dev/null || df -h || true
+          echo "--- docker ---"
+          docker info --format 'server={{.ServerVersion}} mem={{.MemTotal}} driver={{.Driver}}' || true
+          supabase --version || true
+
+      - name: Start local Postgres (applies migrations)
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          # -e as well as -uo: every command here that is allowed to fail is already guarded
+          # by `|| true` or sits in an `if` condition (which -e exempts), so -e costs nothing
+          # today and catches a future unguarded edit that would otherwise fail silently and
+          # make these diagnostics lie. Matches the detect step above.
+          set -euo pipefail
+
+          diagnose() {
+            echo "--- containers ---"
+            docker ps -a || true
+            for c in $(docker ps -aq --filter 'name=supabase_db' 2>/dev/null); do
+              echo "--- health: $c ---"
+              docker inspect --format '{{json .State.Health}}' "$c" || true
+              echo "--- last 200 log lines: $c ---"
+              docker logs --tail 200 "$c" 2>&1 || true
+            done
+            echo "--- disk after failure ---"
+            df -h || true
+          }
+
+          if supabase db start --debug; then
+            exit 0
+          fi
+
+          echo "::warning title=supabase db start failed::First attempt failed; see diagnostics, retrying once after a prune (GOO-383)"
+          diagnose
+
+          supabase stop --no-backup || true
+          docker system prune -f || true
+
+          if supabase db start --debug; then
+            echo "::warning title=supabase db start needed a retry::The stack started only on the second attempt — treat this run as a flake signal, not a clean pass (GOO-383)"
+            exit 0
+          fi
+
+          echo "::error title=supabase db start failed twice::The stack did not start on either attempt; diagnostics above"
+          diagnose
+          exit 1
+
+      # INTEGRATION_REQUIRE_DB turns the harness's "no database, skip" into a hard failure.
+      # Without it, a stack that failed to start would skip every test and report green —
+      # a workflow that starts a database and then asserts nothing is worse than no workflow.
+      - name: Run SQL integration tests
+        if: steps.changes.outputs.relevant == 'yes'
+        working-directory: worker
+        env:
+          INTEGRATION_REQUIRE_DB: "1"
+        run: npm run test:integration

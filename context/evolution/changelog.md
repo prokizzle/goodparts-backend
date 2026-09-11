@@ -1,0 +1,593 @@
+# Changelog
+
+## 2026-08-20 — delete_account racing post-enrichment is a quiet skip (GOO-510)
+
+- **Bug**: `delete_account` cascade-deletes the user while post-enrichment is mid-run;
+  the next user-keyed write (memory, forecasts) violates its FK and landed in Sentry as
+  an error (GOODPARTS-SERVER-F, five events on 2026-08-19 — all deploy-verification
+  probes) and spawned auto-filed Linear duplicates. Messages were already always-archived
+  (no retry burn); the defect was classification + wasted stage work.
+- **Fix**: `isUserGoneFkError` in stage-health.ts (a 23503 pointing at a user_id FK —
+  disjoint from the schema-drift codes) + `db.userExists`. The stage loop confirms the
+  user is actually gone before downgrading: quiet console skip, no Sentry, remaining
+  stages short-circuit, run returns `skipped`. The same FK against a LIVE user, or an
+  existence check that itself fails, stays on the loud path — a genuine bug still pages.
+- **Tests**: stage-health +4 (shape matching, disjointness); pipeline-user-gone.test.ts
+  +4 (quiet skip / live-user pages / check-failure fails safe / non-FK untouched).
+- Live on the next worker deploy; the verification-probe pattern then runs clean even
+  without its 90 s post-enrichment grace.
+
+## 2026-08-19 — Insight citations tokenize in prose form too (GOO-511)
+
+- **Bug**: four live `insights.detail_body` rows (2026-08-17 batch) opened "In entry 11,
+  you described…" — the model cited by PROMPT ordinal in prose, without the parentheses
+  the system prompt asks for, and GOO-455's `tokenizeEntryRefs` only matched `(entry N)`.
+  A raw prompt ordinal is meaningless to the user; the client's token renderer would have
+  shown the entry's title (or "an earlier entry") instead.
+- **Fix**: the tokenizer now also matches `entry N` / `Entry N` / `entry #N` with the same
+  in-range-or-leave-as-written guard; its own `[entry:uuid]` output is never re-matched.
+  +5 vitest assertions including the live leak shape. The four production rows were
+  rewritten to "In an earlier entry," (the ordinal→uuid mapping is not recoverable
+  post-hoc — the prompt list is not stored — and a guessed link would violate the
+  never-wrong-evidence rule).
+- Live on the next worker deploy.
+
+## 2026-08-19 — scripts.yml and edge-functions.yml become required status checks (GOO-478)
+
+- **Why**: `Unit tests, migration hygiene` (scripts.yml — GOO-347 migration-hygiene guard +
+  GOO-471 supabase-js pin guard) and `Check, lint, test` (edge-functions.yml — the only
+  typecheck/tests for the Deno functions) were not in branch protection, so under auto-merge a
+  red run of either was visible but did not block the merge.
+- **Precondition fixed first**: `edge-functions.yml` WAS path-filtered on `pull_request`
+  (the ticket assumed otherwise); a required check that never reports wedges auto-merge on
+  every unrelated PR. It now has the unfiltered-trigger-plus-detect-step shape of
+  `worker.yml`: on PRs that do not touch `supabase/functions/**` the Deno steps are skipped
+  and the job reports success.
+- **Then**: both contexts added to `required_status_checks` on `master` via the GitHub API
+  (after this PR merged, so the new trigger shape was already live). Decision 011 records the
+  full required list and the rule.
+- Local check: `actionlint` on the workflow.
+
+## 2026-08-19 — Push payloads name the app's Android notification channel (GOO-486)
+
+- **Bug**: the worker's Expo push messages carried no `channelId`, so on Android every
+  "Your entry is ready" / "We couldn't finish your entry" push landed in
+  expo-notifications' auto-created **"Miscellaneous"** channel — the name users saw in
+  notification settings — instead of the "GoodParts" channel the app creates at setup.
+- **Fix**: `worker/src/push.ts` exports `ANDROID_NOTIFICATION_CHANNEL_ID = 'default'` and
+  `buildMessages` sets `channelId` on every message. The id matches the app's
+  `ANDROID_NOTIFICATION_CHANNEL.id` and its `expo-notifications` plugin `defaultChannel`
+  (goodparts#319). iOS ignores the field.
+- **Tests**: `push.test.ts` +1 — every built message, both outcomes, names the channel.
+- Live on the next worker deploy; the app half (small icon, colour, reminder routing) is
+  in goodparts#319 and needs a new native build.
+
+## 2026-08-19 — merge_persons preserves user-set relationship ownership (GOO-479)
+
+- **Bug**: `merge_persons` (GOO-460 body, 20260817000001) folded `relationship` with a plain
+  coalesce and never folded `relationship_set_by` (GOO-457). Merging a user-corrected
+  secondary into a blank primary left the survivor's label model-owned, so the next
+  confident detection overwrote what the user had typed. Found by a Cursor bug-hunt
+  automation (#145).
+- **Fix**: `20260818000001_merge_persons_relationship_set_by.sql` — same body, STEP 3 now
+  keeps a user-owned survivor label, adopts a user-owned secondary label as user-owned, and
+  otherwise falls back to the old coalesce with `'model'`. Comments and the "copy the body,
+  patch the arm, say so" header restored per the 20260808000001 precedent.
+- **Tests**: `merge_persons_test.sql` +5 assertions (plan 14 → 19; the automation's draft
+  said 17, which is what failed pgTAP): merge adopts label + ownership, and a confident
+  `reconcile_person` afterwards leaves it alone.
+- Not live until the migration is applied to production (`./worker/deploy.sh` or
+  `supabase db push`).
+
+## 2026-08-19 — Worker currency: @sentry/node 10.70.0, vitest 4.1.11 (GOO-469)
+
+- `@sentry/node` 10.69.0 → 10.70.0 (exact) and `vitest` 4.1.10 → 4.1.11 (exact). Neither
+  changes worker behaviour: Sentry's only relevant fix samples errors after `beforeSend`
+  while preserving session updates; vitest's are test-lifecycle concurrency and mocker
+  allowlist fixes. Lockfile moves are confined to `@sentry/*`, `@vitest/*`, `vitest`,
+  `rolldown` + its platform binaries, `@oxc-project/types` and `cjs-module-lexer`.
+- Held on purpose: `@types/node` `^24.13.3` (typings major tracks the runtime major, minor
+  tracks the `engines` floor — Decision 001, GOO-468) and `typescript` `^5.7.3` (7.x is a
+  separate major). `@supabase/supabase-js` already moved under GOO-471.
+- Verified: typecheck, 654 vitest tests and build on real Node 24.13.1 / 24.19.0; the
+  `node:24-slim` image imports `@sentry/node` 10.70.0 and `@supabase/supabase-js` and reaches
+  the fail-closed config guard; `npm audit` 0 vulnerabilities before and after.
+
+## 2026-08-18 — supabase-js 2.112.2 → 2.112.3 in every home, with a drift guard (GOO-471)
+
+- **Bumped together**: `worker/package.json` (exact `2.112.3`; in the lockfile supabase-js
+  and its five `@supabase/*` sub-packages moved, nothing else), and each edge function's
+  `deno.json` + `deno.lock` (`embed-query`, `suggest-part-names`, `transcribe`), regenerated
+  with `deno cache --frozen=false` so `--frozen` CI checks still pass. The mobile app
+  (`feeling-mindful/goodparts`) is the third surface and moves in its own PR.
+- **New guard**: `scripts/check-supabase-js-pins.mjs` reads every in-repo home (worker
+  package.json + package-lock, and deno.json + deno.lock for every deployable function —
+  8 today) and exits non-zero if two disagree or one is missing. Both homes are recorded
+  for every function directory that has an `index.ts`, as `(missing)` when the file is
+  absent, so a new function without a `deno.json` cannot slip past it (review catch). Its test file runs it against the real tree
+  under `scripts.yml`, so a bump that misses a home fails the unfiltered ~50 ms job. This
+  answers the ticket's "nothing checks them against each other" without a shared import
+  map, which Decision 010 rejects on purpose (per-function pins keep deploys independent).
+- **Verified**: worker typecheck + 654 vitest tests + build on real Node 24.0.2 / 24.13.1 /
+  24.19.0 binaries (an earlier local method had been resolving `node` from `~/.local/bin`
+  — CI's `24.13` run was always genuine, but the local re-check is now unambiguous);
+  `deno check --frozen`, `deno test --frozen` (8 + 21 + 31 tests) and `deno lint` per
+  function; `node --test scripts/*.test.mjs` 114/114, including scratch-tree cases for a drifted
+  pin, a function missing its `deno.json`, and `_`-prefixed helper dirs being ignored.
+- Docs: Decision 001 (pin + guard), Decision 010 (guard note), edge-function handler-split
+  pattern, CLAUDE.md commands.
+
+## 2026-08-18 — Worker runtime: Node 22 → Node 24 (GOO-468)
+
+- **Why now**: Node 22 left Active LTS on 2025-10-21 and reaches EOL on 2027-04-30.
+  Nothing in the dependency tree forced the move; the calendar did. Node 24 is the LTS
+  line today (Maintenance from 2026-10-20, EOL 2028-04-30). Node 26 becomes LTS on
+  2026-10-28 and was deliberately not waited for — see Decision 001, Outcomes, which also
+  records that the odd/even LTS rule ends with Node 27 (every major is LTS from then), so
+  the next move should read `schedule.json` rather than assume "the next even line".
+- **What moved, together**: `worker/Dockerfile` (`node:22-slim` → `node:24-slim`, both
+  stages), `engines.node` (`>=22.12.0` → `>=24.13.0`), `@types/node` (`^22.10.5` →
+  `^24.13.3`, resolving 24.13.3; `undici-types` 6.21 → 7.18 rides along as its only
+  transitive dependency, nothing else in the lockfile changed), and every workflow's
+  `setup-node` (`worker.yml` `22.12` → `24.13`, the floor; the other four `22` → `24`).
+- **Floor rule (new)**: the `engines` minor equals `@types/node`'s minor. `@types/node`
+  24.13 already types APIs that 24.0.x lacks (`tls.setDefaultCACertificates`,
+  `import.meta.main`), so a `>=24.0.0` floor would let `tsc` approve calls the CI runtime
+  cannot make. Bump typings minor ⇒ bump the floor and the `worker.yml` pin with it.
+- **Also**: the `dev` script drops `--experimental-strip-types` — type stripping has been
+  on by default since Node 23.6 (backported to 22.18), so on 24 the flag was inert.
+- **Verified**: typecheck, all 654 vitest tests and `tsc` build pass on Node 24.13.1
+  (the floor), 24.0.2 and 24.19.0; the image builds on `node:24-slim` (Node 24.19.0,
+  npm 11.17.0) and the container reaches the fail-closed config guard at start-up; runtime
+  probes (Sentry envelope, AsyncLocalStorage through fetch, http2 APNs flow, postgres.js)
+  behave identically on 22.22 / 24.0.2 / 24.19; zero deprecation warnings under
+  `--throw-deprecation`. The GOO-338 memory probe was re-run on the new image: `stream`
+  mode peaks at 210 MB (512Mi) / 212 MB (256Mi), ~15 MB above the Node 22 numbers, still
+  far inside the 512Mi ceiling (row added to `worker/scripts/memprobe.mjs`).
+- **Not in this change**: the canary deploy and traffic promotion
+  (`./worker/deploy.sh --canary`), which are gated on a human watching Sentry and an
+  entry running submitted → enriched on the tagged revision.
+- Docs touched: README (stack table, prerequisites, CI table), AGENTS.md (worker line),
+  CLAUDE.md (dev-script comment, CI line), Decision 001 (runtime, packaging, header-limit
+  note, Outcomes), Decision 011 (runtime, workflow list), memprobe RE-RUN block.
+
+## 2026-08-14 — Reasoning-suppression telemetry + dashboard warn (GOO-453)
+
+- **Telemetry**: `llm_calls` gains nullable `reasoning_tokens`
+  (20260814000001), populated from the gateway's
+  `usage.completion_tokens_details.reasoning_tokens` by the worker and by
+  suggest-part-names. Null = provider reported no breakdown; 0 = reported and
+  truly none — the warn keys on > 0, so the distinction is load-bearing.
+- **Dashboard**: eighth verdict condition `reasoning_suppressed_ignored` (warn,
+  24h window, self-clearing) in a full re-creation of
+  `admin_operations_snapshot()` (20260814000002, refinement-chain convention).
+  Any suppressed call that still burned reasoning tokens fires the warn with
+  the provider named — the 2026-08-14 incident signal, turned from manual curl
+  probes into a warning row. `checksEvaluated` shifts 6→7 empty / 7→8 seeded;
+  the snapshot pgTAP counts updated accordingly, and the new condition has its
+  own 8-assertion pgTAP file (fires / silent on zero AND null / unattributed
+  placeholder / ages out).
+- Auto-rerouting on the signal is explicitly out of scope — the warn is for a
+  human; routing changes stay deliberate (the #136 `order` fix is the
+  precedent).
+
+## 2026-08-14 — First-entry-after-cutover incident: reasoning burn + lost attribution
+
+- **Incident**: the first organic entry after the Gateway cutover deploy (15:26Z)
+  ran ~5 minutes and failed terminally in detect-persons with
+  `finish_reason=length`. Every stage needed its truncation retry; token counts
+  ran 4-6x the 08-10 baseline. Root cause, measured per provider: the gateway's
+  default routing preferred fireworks/baseten/togetherai, which IGNORE
+  `reasoning effort:"none"` (41-50 reasoning tokens on a trivial prompt), while
+  azure/deepinfra (+digitalocean on flash) honor it (0). Reasoning ate each
+  stage's budget until even the doubled retry truncated.
+- **Fix 1**: `gatewayZdrOptions` gains `order: [azure, deepinfra, digitalocean]`
+  — honoring providers first within the GOO-390 allowlist; ignorers remain as
+  availability fallback where the truncation bump is the safety net.
+- **Fix 2**: every llm_calls row since the cutover had `provider=null` — the
+  gateway now nests the serving provider at
+  `choices[0].message.provider_metadata.gateway.routing`, which
+  `servingProviderFromResponse` did not read. Extraction extended (legacy
+  shapes kept); the dashboard's llm_attribution_broken warn heals on the next
+  call.
+
+## 2026-08-14 — LlmPort: provider routing behind an adapter port (GOO-418)
+
+- **Worker**: stages call `LlmPort.chat/embed` via the `llm.ts` facade — imports
+  unchanged across all 18 consumers. One HTTP engine (`llm/http-port.ts`) owns
+  retry/truncation/telemetry/error-reduction; adapters own base URL, auth, the
+  privacy payload, and the reasoning-off shape.
+- **Adapters**: gateway (default; ZDR + non-CN allowlist) and OpenRouter
+  (rollback; `data_collection: "deny"` + `zdr: true`). `LLM_PROVIDER=vercel|openrouter`,
+  unknown values fail the boot; `OPENROUTER_API_KEY` is not a boot dependency.
+- **Contract test**: now proves every `AdapterConfig` carries a known-shape
+  privacy payload (closed-world scan — a new adapter without one fails by
+  existing) and that the engine spreads it into every request body.
+- Rollback lever: `worker/service.yaml` carries `LLM_PROVIDER=vercel` and an
+  `OPENROUTER_API_KEY` secretKeyRef, so flipping to OpenRouter is a one-line
+  `service.yaml` edit (`LLM_PROVIDER=openrouter`) applied by `deploy-config.sh`
+  — with the residency caveat recorded in decision 005 (no non-CN allowlist on
+  OpenRouter).
+
+## 2026-08-13 — Gateway routing constrained to non-CN providers (GOO-390)
+
+- **Privacy**: every gateway request (worker chat + embeddings, both edge functions)
+  now sends `only: gatewayAllowedProviders` — fireworks, baseten, togetherai, azure,
+  deepinfra, digitalocean, openai — beside `zeroDataRetention: true`. ZDR is a
+  retention constraint, not a residency one: live probes showed Alibaba inside the
+  ZDR pool and *preferred* by the router's tie-pick for flash, so cleanup calls
+  carrying verbatim transcripts were preferentially routed to a Chinese-jurisdiction
+  provider. Historical share (llm_calls): ~50% of pre-ZDR calls landed on CN-jurisdiction
+  providers (StreamLake 96, Baidu 80, Alibaba 17, SiliconFlow 12 of 406).
+- Pool impact measured by live probe, not assumed: pro keeps 5 providers, flash keeps 5,
+  embeddings keeps azure — which was already its only ZDR route (`openai` skipped
+  `zdr_not_supported`). gmicloud/wafer excluded as unvetted rather than known-CN.
+- The edge functions' inline allowlist copies are held element-equal to the worker's
+  `gatewayAllowedProviders` by two new assertions in `gateway-privacy-contract.test.ts`
+  (each seen killing mutations: dropped provider, added alibaba, `only:` removed).
+- Decision 015 (goodparts repo) amended with the residency position.
+
+## 2026-08-13 — Eval prompt mirror enforced by contract test (GOO-432)
+
+- **Evals**: `worker/evals/analyze.prompt.js` regenerated from the worker's now-exported
+  `SYSTEM` (stages/analyze.ts) — the hand-copy had drifted for six weeks, missing
+  `ROLE_CATEGORY_GUIDE`, the reference-archetypes instruction, and carrying the stance
+  guide in the wrong position, so model comparisons graded a prompt production never ran.
+- **Contract test**: new `analyze-prompt-sync.test.ts` dynamically imports the eval
+  file's default export and asserts byte-identity of its system turn with the worker's
+  `SYSTEM`, plus pins the bare-transcript user turn to `buildAnalyzeUser`'s no-context
+  path. Seen failing against the stale copy and against a single-character mutation
+  before the sync landed. The sync obligation now lives in CI (worker.yml), not a comment.
+- `role-category.prompt.js` untouched — current, purpose-built (GOO-333), deliberate.
+
+## 2026-08-13 — Migration lint: squawk 2.57.0 → 2.62.0 (GOO-409)
+
+- **CI**: `migration-lint.yml` now pins `squawk-cli@2.62.0` (released 2026-08-06,
+  latest; release notes 2.58–2.62 reviewed, no regressions relevant to this repo).
+- **Triage across all 61 migrations: zero net-new findings.** 2.60.0 split
+  `require-timeout-settings` into `require-lock-timeout` + `require-statement-timeout`
+  — name-only churn here, since no `-- squawk-ignore` comment referenced the old name.
+  2.62.0's new `ban-duplicate-column-assignments` rule fires on nothing.
+- Both versions flag the same 10 pre-2026-07 migrations (missing timeout settings):
+  applied production history from before the `set local lock_timeout/statement_timeout`
+  convention, never edited per decision 006, never re-linted because CI lints changed
+  files only. Documented in decision 006's Outcomes rather than suppressed — an ignore
+  comment would require editing landed migrations.
+- `.squawk.toml` unchanged: `prefer-bigint-over-int` still exists in 2.62.0
+  (verified in squawk source), so the exclusion is not silently dead.
+
+## 2026-08-13 — Perf audit fix wave: summarize-persons isolation + doc sweep
+
+- **Worker**: `summarize-persons.ts`'s per-person `summarizeOnePerson` now catches its
+  own failures instead of letting one rejecting `chat()` call escape
+  `mapWithConcurrency` (util.ts), which has no cancellation — an uncaught rejection let
+  up to 3 other in-flight per-person writes keep running, unawaited, past the stage
+  boundary (able to outlive the batch/tail phases of the same entry, and even the same
+  user's next `post_enrichment` message). Errors are now reported per person via
+  `captureError`, tagged the same way `pipeline.ts`'s `runOne` tags a post-enrichment
+  stage failure.
+- **Worker config**: `worker/src/config.ts`'s `entryConcurrency` sizing comment was
+  wrong about where `summarize-persons` fans out (it is the post-enrichment SERIAL
+  HEAD, not inside the concurrent batch) — corrected the per-entry peak concurrency
+  math (~4 head / ~9 batch / ~18 worst-case at the default `WORKER_ENTRY_CONCURRENCY=2`)
+  and added two notes: raising `WORKER_ENTRY_CONCURRENCY` lengthens a same-user group's
+  serial duration under one `PGMQ_VT_SECONDS` window (raise both together), and
+  rolling back to `WORKER_ENTRY_CONCURRENCY=1` does not restore the pre-audit ceiling
+  because the batch-3 and fanout-4 numbers are hardcoded elsewhere.
+- **Docs**: decision 003's Outcomes now records the `PGMQ_VT_SECONDS` 300 → 900 default
+  change (already shipped in code, previously undocumented) without rewriting the
+  Decision section's original 300 figure. `CLAUDE.md` corrected `ENTRY_STAGES` (dropped
+  `summarize-persons`, which moved to post-enrichment), described
+  `POST_ENRICHMENT_STAGES`'s actual serial-head/concurrent-batch/serial-tail shape, noted
+  `entry_pipeline`/`post_enrichment` now process multiple users concurrently with
+  same-user messages strictly serial, and replaced the bare `deno test -A <path>`
+  example (which fails standalone with `TS2307`) with the `--config`/`--lock` form CI
+  actually runs. `context/knowledge/patterns/pipeline-stage-module.md` and
+  `edge-function-handler-split.md` had their stage-registry snippets, a stale stage
+  name/tier (`summarize-persons.ts` was still listed as `"detecting_persons"`), and an
+  incomplete exported-helper list corrected against current source.
+- **Tests**: `supabase/tests/hot_path_fk_indexes_test.sql`'s assertion message for
+  `pipeline_jobs_user_idx` softened — `batchStateFor` filters only on `user_id`
+  (`status` is consumed via a `filter (where …)` clause over the aggregate, not a
+  predicate the index needs), so the message no longer claims the composite shape is
+  something `batchStateFor` requires.
+
+- **Worker**: `AI_GATEWAY_API_KEY` + `https://ai-gateway.vercel.sh/v1` replace
+  OpenRouter for all `chat()` / `embed()` calls; per-request
+  `providerOptions.gateway.zeroDataRetention: true`.
+- **Edge Functions**: `suggest-part-names` and `embed-query` use the same gateway
+  key, base URL, and ZDR payload.
+- **Config**: fail-closed on `AI_GATEWAY_API_KEY`; Cloud Run `service.yaml` wires the
+  new secret name (OPENROUTER may remain in Secret Manager for rollback only).
+- **Tests**: privacy contract greps for `zeroDataRetention` across worker + functions;
+  llm unit tests assert ZDR body shape and gateway host.
+- **Docs**: decision 005 retitled and updated.
+
+## 2026-08-10 — GOO-410: Upgrade worker Vitest 2 → 4.1.10
+
+- **Worker devDependencies**: `vitest` pinned exact `4.1.10` (was `^2.1.8` / 2.1.9).
+- **Transitive graph**: Vite `8.2.1`, PostCSS `8.5.26`, nanoid `3.3.18` — all above the
+  security floors named in the issue; `npm audit` is clean.
+- **No test API rewrites**: existing `vitest.config.ts` / `vitest.integration.config.ts`
+  and `vi.mock` usage run green (32 files / 520 tests).
+- **Prod isolation**: runtime `npm ci --omit=dev` still excludes the Vitest graph.
+- **Docs**: `001-tech-stack`, `011-testing-strategy` Outcomes, changelog.
+
+## 2026-08-10 — GOO-411: Converge supabase-js to 2.112.2
+
+- **Worker**: `@supabase/supabase-js` pinned exact `2.112.2` (was `^2.110.8`).
+- **Edge Functions** (`embed-query`, `transcribe`, `suggest-part-names`): each has an
+  isolated `deno.json` importing `npm:@supabase/supabase-js@2.112.2`; handlers import
+  `@supabase/supabase-js` instead of an inline `npm:…@2.45.0` specifier.
+- **Tracing**: no supabase-js `/tracing` usage in the repo; worker Sentry remains
+  errors-only — no opt-in path required.
+- **Docs**: `001-tech-stack`, `010-edge-functions`, and the edge-function handler-split
+  pattern updated to the new pin shape.
+
+## [Current State] - Context Mesh Added
+
+Context Mesh documentation was added on top of an existing, working codebase. Nothing in
+this entry is new work — it records what already existed at the moment the documentation
+tree was introduced.
+
+### Existing Features (documented)
+
+- **Journal Entry Capture** — a person writes an entry, it is accepted through a gated
+  submission path, its processing status is observable, and a failure surfaces as an error
+  rather than a silent loss.
+- **Voice Journaling** — a person speaks an entry instead of typing it; short recordings
+  transcribe synchronously and long recordings transcribe in the background, with a
+  recovery sweep for lost completions.
+- **Entry Analysis** — each entry yields a primary mood, a mood score, themes, a summary,
+  and the IFS parts that appeared in it.
+- **Parts Directory** — parts accumulate into a personal, deduplicated catalogue the owner
+  can rename, merge, unmerge, and delete, with duplicate and rename candidates surfaced
+  automatically.
+- **People and Relationships** — people mentioned in entries are recognised, summarised,
+  carry an emotional valence, and are linked to the parts they relate to.
+- **Guided Prompts** — typed follow-up prompts are generated for thin, ambiguous, or
+  unresolved areas; a person can answer one with a new entry or dismiss it, and open
+  prompts appear live.
+- **Forecast and Memory** — a forward-looking read on emotional trajectory with risk and
+  protective factors, plus a rolling synthesis of key insights, active parts, recurring
+  themes, trigger patterns, and growth areas.
+- **Semantic Recall** — entries carry a stored semantic representation, computed after
+  analysis and not read back by any retrieval path today; parts and people are embedded
+  transiently for duplicate detection only. The `parts_knowledge_base` embedding column is
+  declared but never written by any code in the repository.
+- **Subscription and Trial** — a counted free-entry trial gives way to a paid
+  subscription, with entitlement state kept accurate against the store of record and never
+  writable by the client.
+- **Guided Meditations** — a shared, read-only catalogue of meditations, audio chunks, and
+  courses, with private per-user reflections and meditation session history.
+- **Account Deletion** — a person can delete their own account and all associated data
+  from inside the app, including telemetry that is not reached by cascading deletes.
+- **Usage and Cost Observability** — every model call records tokens, provider, latency,
+  and actual cost, attributed to the pipeline stage that spent it.
+
+### Tech Stack (documented)
+
+- **Database**: PostgreSQL 17 on the Supabase stack (Auth, Realtime, Storage, Studio).
+- **Postgres extensions**: `pgvector` (`halfvec(1536)` with HNSW cosine indexes), `pgmq`
+  (durable queues), `pg_cron` (scheduled sweeps), `pg_net`.
+- **Worker**: Node.js 22+ with TypeScript 5.7, ESM, `strict` and
+  `noUncheckedIndexedAccess` enabled.
+- **Database driver**: `postgres` 3.4 with `prepare: false`, required behind the Supabase
+  Supavisor transaction-mode pooler.
+- **Storage access from the worker**: `@supabase/supabase-js` 2.
+- **Edge functions**: Deno 2 (`deno_version = 2` in the local stack config).
+- **LLM and embeddings**: OpenRouter — DeepSeek V4 Flash for the cheap cleanup pass,
+  DeepSeek V4 Pro for quality-critical analysis, OpenAI `text-embedding-3-small` for
+  embeddings.
+- **Speech-to-text**: AssemblyAI, EU endpoint.
+- **Error reporting**: Sentry (`@sentry/node` 8), a no-op when no DSN is configured.
+- **Worker tests**: Vitest 2.
+- **Database tests**: pgTAP via the Supabase CLI.
+- **Migration lint**: Squawk, configured for Postgres 17 with `assume_in_transaction` and
+  `prefer-bigint-over-int` excluded.
+- **Prompt and model evaluation**: promptfoo, offline and local-only, on synthetic
+  fixtures.
+- **Packaging and runtime**: Docker image, Cloud Run compatible, health endpoint on the
+  configured port.
+
+### Patterns Identified
+
+Patterns:
+
+- **Pipeline Stage Module** — every enrichment step is a small module implementing one
+  shared stage shape, so stages are composable, individually testable, and orderable.
+- **Idempotent Queue Consumer** — a consumer must survive redelivery: it re-checks the
+  work's real state before acting, and distinguishes "already done" from "never started".
+- **Webhook Idempotency Guard** — every status-writing branch of a webhook sits behind one
+  guard combining current state and a correlating identifier, so duplicate or late
+  deliveries cannot overwrite newer state.
+- **Security-Definer RPC** — clients call a gated server-side procedure that checks
+  entitlement, validates input, writes rows, and enqueues follow-on work, instead of
+  writing tables directly.
+- **Transactional Write and Enqueue** — the state change and the queue message that
+  depends on it are committed together, so an entry can never be updated without its
+  follow-on work being queued.
+- **Fail-Closed Config** — required configuration throws at import; optional secrets
+  default to empty, which rejects every caller rather than opening a hole.
+- **pgTAP Test** — authorization, grants, procedure semantics, queue behaviour, and
+  cross-user isolation are asserted in SQL against the real migrated schema.
+- **LLM JSON Parsing** — model output is extracted and validated defensively rather than
+  trusted, because truncated or fenced JSON is a routine failure mode.
+- **Edge Function Handler Split** — logic and pure helpers live in a handler module, and
+  the entry point is a bare serve call, so tests exercise the handler without binding a
+  port.
+- **Additive Migration Refinement Chain** — a landed migration is never edited; each
+  correction is a new ordered migration, so a capability's real definition is a chain of
+  successive files.
+
+Anti-patterns (documented as hazards this codebase deliberately avoids):
+
+- **Count-Based Poison Detection** — treating a high delivery count as proof of a poison
+  message, which wrongly fails healthy in-flight work that was merely redelivered because
+  an archive call did not land.
+- **Non-Terminal Status Treated as Failure** — treating any provider status that is not
+  "completed" as a failure, which discards transcripts that are still queued or
+  processing.
+- **Split Write and Enqueue** — committing a state change and its follow-on queue message
+  separately, which strands records when the process dies between the two.
+
+---
+*Context Mesh added: 2026-07-28*
+*This changelog documents the state when Context Mesh was added.*
+*Future changes will be tracked below.*
+
+---
+
+## 2026-07-28 — CI extended to the worker and the edge functions
+
+Closes the coverage gap recorded when this tree was written: the 21 Vitest files and the
+2 Deno edge-function test files did not run on a pull request.
+
+### Added
+- `.github/workflows/worker.yml` — Node 22, `npm ci`, typecheck, Vitest, build. Path-filtered
+  to `worker/**`, self-hosted runner.
+- `.github/workflows/edge-functions.yml` — Deno 2.9.4, `deno check`, `deno lint`,
+  `deno test -A`. Path-filtered to `supabase/functions/**`, self-hosted runner.
+
+### Notes
+- `deno fmt --check` is deliberately not gated; it disagrees with the single-quote style used
+  throughout the edge functions.
+- Both suites were verified green before being gated — 281 Vitest tests, 34 Deno tests, clean
+  `tsc --noEmit`, successful build.
+
+### Context updated
+- [Decision 011: Testing Strategy](../decisions/011-testing-strategy.md) — CI section rewritten,
+  and an Outcomes entry added recording that the gap it described is now closed.
+- [Project Intent](../intent/project-intent.md) — Current State no longer claims CI covers SQL only.
+- [Pattern: Edge Function Handler Split](../knowledge/patterns/edge-function-handler-split.md) —
+  documents the directory-wide test invocation CI uses.
+- `README.md`, `CLAUDE.md`, `AGENTS.md` — CI tables and review checklists brought in line.
+
+---
+
+## 2026-07-30 — Entity embeddings cached instead of recomputed
+
+First consumer of the vector storage decision (008), and it is caching rather than search.
+
+### Changed
+- `detect-duplicates` and `detect-person-duplicates` reuse persisted vectors instead of
+  re-embedding up to 40 parts and 40 people on every entry.
+- `EMBED_CAP` now bounds new embeddings per run rather than batch size, so a user with a
+  large parts directory keeps full embedding quality instead of dropping to the pure
+  name/role heuristic.
+
+### Added
+- `20260730000001_cache_entity_embeddings.sql` — `embedding` + `embedding_hash` on
+  `public.parts` and `public.persons`, with a column-level UPDATE lock on `parts`
+  preserving the client's pre-existing privileges exactly.
+- `worker/src/embedding-cache.ts` — embed-text builders, hash key, defensive literal
+  parser, and the hit/miss planner, with 14 unit tests.
+- `supabase/tests/entity_embedding_cache_test.sql` — 8 pgTAP assertions on the column lock.
+
+### Notes
+- The cache key is a hash of the embedded text, not `updated_at`: `frequency` bumps on
+  every mention and fires the `set_updated_at` trigger, so a timestamp key would miss
+  constantly and cache nothing.
+- `parts_knowledge_base` is deliberately still unpopulated — see decision 008 Outcomes for
+  why the cache does not live there.
+
+### Context updated
+- [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
+
+---
+
+## 2026-08-10 — Worker telemetry dependencies and inbound headers hardened
+
+### Changed
+- Upgraded the Cloud Run worker from Sentry Node 8.55.2 through 9.47.1 to 10.69.0,
+  moving its OpenTelemetry graph from vulnerable 1.30.1 to the patched 2.x line.
+- Capped Node's complete inbound request-header block at 8 KiB, before telemetry
+  propagation extraction and route dispatch.
+- Added a migration-gated, tagged no-traffic canary mode to `worker/deploy.sh`.
+
+### Verified
+- A socket-level regression check proves ordinary headers reach the route listener and an
+  oversized `baggage` request receives 431 without dispatch.
+- Typecheck, the worker unit suite, build, dependency inventory, and canary rollout are the
+  release gates for this change.
+
+### Context updated
+- [Decision 001: Technology Stack](../decisions/001-tech-stack.md) — Sentry version,
+  request-header boundary, rationale, alternatives, and outcome.
+
+---
+
+## 2026-08-09 — Insights gained expanded detail and explicit citations
+
+### Changed
+- Memory synthesis now asks for a concise card body, a longer explanation, and numbered
+  references to every recent/recalled entry and current part supplied to the model.
+- References are resolved strictly against those prompt inputs before persistence.
+
+### Added
+- Nullable `insights.detail_body` for backwards-compatible expanded explanations.
+- RLS-protected `insight_parts` links alongside the existing `insight_entries` evidence.
+
+---
+
+## 2026-07-30 — Memory synthesis retrieves by meaning, not only by recency
+
+Second consumer of decision 008, and the first that changes what a user reads.
+
+### Changed
+- `synthesize-memory` now supplements its ten-entry recency window with up to five older
+  entries retrieved by embedding similarity, labelled in the prompt as older and
+  out-of-sequence so the model cannot read them as a continuation of the recent run.
+- `embedStage` moved to the FRONT of `POST_ENRICHMENT_STAGES` and now puts the vector on
+  `ctx.embedding`. It previously ran *after* synthesize-memory, so the current entry's
+  vector did not exist at the moment the stage that most wants it ran.
+
+### Added
+- `worker/src/retrieval.ts` — `retrieveSimilarEntries`, the filtered-ANN read path the
+  migration comment at `init_schema.sql:79` specified when the index was created.
+
+### Deliberately unchanged
+- `forecast` still uses pure recency. It builds a chronological mood series and asks the
+  model to extrapolate a trajectory; injecting non-consecutive older entries into that
+  list would corrupt the series rather than enrich it. Similarity belongs where the input
+  is an unordered set, not a time series.
+
+### Notes
+- Existing entries have no embedding, so similarity contributes nothing until a user
+  accumulates enriched entries after this ships. The query filters on
+  `embedding is not null` and the stage degrades to its previous behaviour.
+- A hand-run probe against the local stack caught a latent bug before merge: an empty
+  `excludeIds` array had been substituted with a `[""]` sentinel, which is not a uuid, so
+  the query raised 22P02 and the catch reported it as "no similar entries". No caller hits
+  that path today, and no unit test could have.
+
+### Context updated
+- [Decision 008: Vector Storage](../decisions/008-vector-storage.md) — Outcomes entry.
+
+## 2026-08-13 — CI toolchain pins: Deno 2.9.5, Supabase CLI 2.113.0 (GOO-407)
+
+Deno 2.9.4 → 2.9.5 (edge-functions.yml) and Supabase CLI 2.109.0 → 2.113.0
+(pgtap.yml, migration-drift.yml, worker-integration.yml's npm install).
+
+2.114.0 was latest at execution time and was deliberately NOT taken: it is a
+large Go→TypeScript port release with a known regression in exactly the command
+family this ticket's review scope names — `supabase functions serve <name>`
+fails to parse the positional argument (supabase/cli#6170, fix #6173 released
+only in 2.114.1 betas). 2.113.0 is the newest stable predating the port. Take
+2.114.x only after the serve fix ships stable.
+
+Frozen resolution (`--frozen` deno flags, exact npm version) unchanged. The
+worker-integration warm-images list is validated against what 2.113.0 actually
+pulls on the PR's own CI run, per that comment's instruction. Rollback is a
+pin-only revert of one commit.
+
+## 2026-08-17 — Worker Node types made explicit (GOO-467)
+
+The worker's shared TypeScript config now names Node's ambient types explicitly. Both the
+production and test typecheck programs inherit the setting, removing their reliance on
+transitive type discovery before a future TypeScript 7 upgrade. Current TypeScript 5.9.3,
+an isolated TypeScript 7.0.2 check, all 654 worker tests, and the production build pass.
+
+### Context updated
+- [Decision 001: Technology Stack](../decisions/001-tech-stack.md) — worker compiler
+  options and the TypeScript 7 compatibility outcome.

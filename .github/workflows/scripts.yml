@@ -1,0 +1,71 @@
+name: Scripts
+
+# Runs the `scripts/` unit tests and the credential-free migration checks.
+#
+# These tests existed before this workflow did and nothing ran them — not CI, not the
+# pre-push hook. `scripts/check-migrations-applied.test.mjs` is the test for the gate
+# that stops the worker shipping ahead of its schema (GOO-343/344), and it had never
+# executed anywhere. An unrun test is documentation with a false badge on it.
+#
+# Deliberately NOT path-filtered on `pull_request`, and deliberately without the
+# detect-step machinery the other workflows carry. Both exist to keep a required check
+# from hanging on PRs that miss the filter; the work here is a checkout and ~50ms of
+# `node --test`, so running it on every PR is cheaper than the boilerplate that would
+# let it be skipped, and it cannot fall into that trap. `push` keeps a filter: nothing
+# gates on those runs.
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+    paths:
+      - "scripts/**"
+      - "supabase/migrations/**/*.sql"
+      - ".github/workflows/scripts.yml"
+
+concurrency:
+  group: scripts-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Unit tests, migration hygiene
+    runs-on: self-hosted
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # check-migration-hygiene compares added migrations against the merge base.
+          # A shallow clone has no merge base, and the script fails closed on that
+          # rather than passing — so the full history is a requirement, not a nicety.
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          # `node --test` and the glob argument below both need a modern runtime;
+          # same Node line as worker.yml (which pins the exact floor).
+          node-version: "24"
+
+      # Quoted glob: node expands it itself. Unquoted, a shell with no matching files
+      # would pass the literal pattern through and `node --test` would exit 0 having run
+      # nothing — the silent-success failure these scripts are written to avoid.
+      - name: Unit tests
+        run: node --test 'scripts/*.test.mjs'
+
+      # The checks that need no production access: filenames parse, versions are unique,
+      # nothing is added out of order relative to master. The out-of-order case is the
+      # one that defeated `supabase db push` and left production four migrations behind
+      # for five days (GOO-347) — catching it here means renaming a file, not debugging
+      # a LegacyDbPushMissingRemoteError mid-deploy.
+      #
+      # `origin/master` is passed explicitly. The script defaults to it, but on a PR the
+      # checkout is a merge commit and being explicit keeps the compared ref obvious in
+      # the log when this fails.
+      - name: Migration hygiene
+        run: node scripts/check-migration-hygiene.mjs origin/master
