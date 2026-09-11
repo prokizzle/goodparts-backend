@@ -205,6 +205,33 @@ export async function processTranscription(entryId: string, userId: string): Pro
 }
 
 /**
+ * Run a side effect that happens AFTER the entry is enriched and the job is completed,
+ * where a rejection must not be allowed to fail the entry.
+ *
+ * Failure is reported at `warning` rather than swallowed. These calls are not optional —
+ * losing one has a real consequence — but that consequence is smaller than telling a user
+ * their finished entry failed, and the queue has already treated the job as done, so there
+ * is nothing left to retry into.
+ *
+ * Returns whether the effect succeeded, so a caller can branch on it. Never throws:
+ * captureError is itself guarded.
+ */
+async function afterCompletion(
+  flow: string,
+  entryId: string,
+  userId: string,
+  run: () => Promise<void>,
+): Promise<boolean> {
+  try {
+    await run();
+    return true;
+  } catch (err) {
+    captureError(err, { flow, entryId, userId }, "warning");
+    return false;
+  }
+}
+
+/**
  * Process one entry through the pipeline. Idempotent: a stale redelivery of an
  * already-finished job is skipped. Failures are recorded on the entry + job and
  * are terminal (the caller archives the message).
@@ -258,8 +285,25 @@ export async function processEntry(
 
     await updateEntry(entryId, { status: "enriched" });
     await completeJob(entryId);
-    await incrementTrial(userId); // count the successful entry toward the trial
-    await enqueue(config.queues.postEnrichment, { entry_id: entryId, user_id: userId });
+
+    // PAST THIS LINE THE ENTRY IS ANALYSED AND THE JOB IS ALREADY COMPLETE, so nothing
+    // below may reach the catch. If it did, failJob would overwrite a finished job with an
+    // error, the caller would archive the message as terminal, and an entry whose analysis
+    // succeeded would be shown to the user as failed — with no retry, because the work
+    // genuinely is done and a redelivery is skipped as stale.
+    //
+    // The two calls below the push were already made non-throwing for exactly this reason
+    // (GOO-355). incrementTrial and enqueue were not, and both are bare `await sql` calls
+    // that a transient database or pgmq error rejects.
+    //
+    // Reported rather than silent: a lost trial increment under-counts a user against the
+    // gate in submit_entry, and a lost enqueue means post-enrichment never runs for this
+    // entry, so it gets no prompts and no refreshed part summaries. Neither is worth
+    // failing a finished entry over. Neither should pass unnoticed either.
+    await afterCompletion("incrementTrial", entryId, userId, () => incrementTrial(userId));
+    await afterCompletion("enqueuePostEnrichment", entryId, userId, () =>
+      enqueue(config.queues.postEnrichment, { entry_id: entryId, user_id: userId }),
+    );
     // Here, not after post-enrichment: this is the moment the user's analysis exists and
     // the entry is worth opening. Post-enrichment is additive, individually non-fatal,
     // and may legitimately do nothing — waiting for it would make the notification late
