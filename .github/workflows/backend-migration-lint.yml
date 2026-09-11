@@ -43,7 +43,8 @@ jobs:
           fetch-depth: 0
 
       # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
-      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
+      # still path-filtered by the trigger, so it starts relevant and the lint step narrows the
+      # exact migration list.
       - name: Detect migration changes
         id: changes
         env:
@@ -98,6 +99,14 @@ jobs:
           if [[ "$BASE_SHA" =~ ^0+$ ]]; then
             echo "No previous revision for this push; skipping changed-migration lint."
             exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            merge_parent="$(git rev-parse --verify "$HEAD_SHA^2" 2>/dev/null || true)"
+            if [[ -n "$merge_parent" ]]; then
+              echo "Push head is a merge commit; linting migration changes made by the merge resolution."
+              BASE_SHA="$merge_parent"
+            fi
           fi
 
           git diff --name-only --relative --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" -- "supabase/migrations" \

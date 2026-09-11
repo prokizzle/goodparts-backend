@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-09-11 — Migration lint handles monorepo-import merge pushes
+
+- **Bug**: the first `main` push after PR #358 folded the backend into `backend/` compared
+  the merge commit against the frontend-only first parent. Squawk treated all 67 imported
+  historical migrations as changed and failed on the 10 known pre-timeout files that decision
+  006 says must not be edited after landing.
+- **Fix**: `backend-migration-lint.yml` keeps PR and direct-push diffs unchanged, but for
+  push merge commits it rebases the lint diff to the merge commit's second parent. That
+  preserves linting for merge-resolution SQL edits while avoiding a whole-history re-lint of
+  the already-reviewed PR branch.
+- Local check: reproduced the old diff selecting 67 migrations for `8391697..b47514f`, then
+  verified the merge-parent baseline selects 0 migrations for the same failed push.
+
 ## 2026-08-20 — delete_account racing post-enrichment is a quiet skip (GOO-510)
 
 - **Bug**: `delete_account` cascade-deletes the user while post-enrichment is mid-run;

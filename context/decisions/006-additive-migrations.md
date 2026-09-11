@@ -177,6 +177,14 @@ the pre-2026-07 migrations that predate the timeout convention — applied produ
 history, never edited per this decision, and never re-linted because CI lints changed
 files only. Every convention-era migration lints clean under 2.62.0.
 
+**2026-09-11 — monorepo import push lint baseline.** The first `main` push after folding the
+backend into `backend/` made GitHub compare the merge commit against the frontend-only first
+parent, so Squawk saw every imported historical migration as newly added and failed on the
+known pre-2026-07 timeout findings above. `backend-migration-lint.yml` now uses a push merge
+commit's second parent as the lint base, linting only migration edits made by merge
+resolution. Pull-request runs still diff base-to-head, and non-merge pushes still diff
+`github.event.before` to `github.sha`.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Journal Entry Capture](../intent/feature-journal-entry-capture.md)
