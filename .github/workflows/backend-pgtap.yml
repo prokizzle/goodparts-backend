@@ -81,7 +81,7 @@ jobs:
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
             -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
                ':(top,glob)backend/supabase/tests/**/*.sql' \
-               '.github/workflows/backend-pgtap.yml')"
+               ':(top).github/workflows/backend-pgtap.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'SQL changed:\n%s\n' "$changed"

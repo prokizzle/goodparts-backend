@@ -17,7 +17,7 @@ on:
     paths:
       - "backend/supabase/migrations/**/*.sql"
       - ".github/workflows/backend-migration-lint.yml"
-      - ".squawk.toml"
+      - "backend/.squawk.toml"
 
 concurrency:
   group: migration-lint-${{ github.event.pull_request.number || github.ref }}
@@ -63,7 +63,7 @@ jobs:
           changed="$(git diff --name-only --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" \
             -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
                '.squawk.toml' \
-               '.github/workflows/backend-migration-lint.yml')"
+               ':(top).github/workflows/backend-migration-lint.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Migrations changed:\n%s\n' "$changed"
@@ -100,7 +100,7 @@ jobs:
             exit 0
           fi
 
-          git diff --name-only --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" -- "supabase/migrations" \
+          git diff --name-only --relative --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" -- "supabase/migrations" \
             | grep -E '\.sql$' > changed-migrations.txt || true
 
           if [ ! -s changed-migrations.txt ]; then

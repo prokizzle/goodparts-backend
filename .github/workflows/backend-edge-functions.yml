@@ -65,7 +65,7 @@ jobs:
           # this branch forked do not count as this PR's changes (they would with two-dot,
           # which compares the two tips' trees) — failing closed into an unnecessary run.
           changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
-            -- ':(top,glob)backend/supabase/functions/**' '.github/workflows/backend-edge-functions.yml')"
+            -- ':(top,glob)backend/supabase/functions/**' ':(top).github/workflows/backend-edge-functions.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Edge functions changed:\n%s\n' "$changed"
