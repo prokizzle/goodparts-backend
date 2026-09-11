@@ -128,14 +128,16 @@ port = 54324
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
 #
-# Must be >= the largest per-bucket limit below. entry-audio asks for 60MiB, and a
+# Must be >= the largest per-bucket limit below. entry-audio's migration asks for
+# 60MiB (62914560 bytes), so the Supabase Branching config uses the smallest
+# accepted decimal spelling above that cap.
 # global ceiling under that is not a smaller bucket — it is a bucket that cannot be
 # applied at all: the API rejects the update with
 #   413 EntityTooLarge {"code":"EntityTooLarge","message":"The object exceeded the maximum allowed size"}
 # which is what failed every Supabase Preview deploy, on master as well as on PRs.
-# Production already runs entry-audio at 60MiB (62914560 bytes), so this raises the
-# declared ceiling to match the deployed reality rather than changing it.
-file_size_limit = "60MiB"
+# Production already runs entry-audio at 60MiB (62914560 bytes), so this keeps the
+# declared ceiling above the deployed reality rather than lowering it.
+file_size_limit = "63MB"
 
 # Uncomment to configure local storage buckets
 # [storage.buckets.images]
@@ -155,7 +157,7 @@ file_size_limit = "60MiB"
 # allowed_mime_types below.
 [storage.buckets.entry-audio]
 public = false
-file_size_limit = "60MiB"
+file_size_limit = "63MB"
 allowed_mime_types = ["audio/wav", "audio/x-wav"]
 
 # Allow connections via S3 compatible clients

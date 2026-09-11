@@ -14,9 +14,10 @@ device and the device-side copy is released, losing it loses the entry. So the d
 to answer three things at once — how the audio gets to the provider, how long it is
 resident anywhere, and what happens when the completion signal does not arrive.
 
-The bucket is sized for the workload: `supabase/config.toml` and
-`20260724000002_entry_audio_bucket.sql` cap `entry-audio` at 60 MiB, annotated
-"(~30 min @ 16 kHz mono 16-bit is ~57 MB)".
+The bucket is sized for the workload: `20260724000002_entry_audio_bucket.sql`
+creates `entry-audio` with a 60 MiB byte cap, annotated "(~30 min @ 16 kHz mono
+16-bit is ~57 MB)". `supabase/config.toml` expresses the same deployed intent as
+`63MB`, the smallest Supabase Branching-accepted decimal spelling above 60 MiB.
 
 ## Decision
 
