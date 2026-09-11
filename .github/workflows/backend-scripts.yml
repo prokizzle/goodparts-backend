@@ -17,11 +17,11 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "scripts/**"
-      - "supabase/migrations/**/*.sql"
-      - ".github/workflows/scripts.yml"
+      - "backend/scripts/**"
+      - "backend/supabase/migrations/**/*.sql"
+      - ".github/workflows/backend-scripts.yml"
 
 concurrency:
   group: scripts-${{ github.event.pull_request.number || github.ref }}
@@ -29,6 +29,10 @@ concurrency:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: backend
 
 jobs:
   scripts:
@@ -64,8 +68,8 @@ jobs:
       # for five days (GOO-347) — catching it here means renaming a file, not debugging
       # a LegacyDbPushMissingRemoteError mid-deploy.
       #
-      # `origin/master` is passed explicitly. The script defaults to it, but on a PR the
+      # `origin/main` is passed explicitly. The script defaults to it, but on a PR the
       # checkout is a merge commit and being explicit keeps the compared ref obvious in
       # the log when this fails.
       - name: Migration hygiene
-        run: node scripts/check-migration-hygiene.mjs origin/master
+        run: node scripts/check-migration-hygiene.mjs origin/main

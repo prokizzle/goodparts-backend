@@ -16,10 +16,10 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "supabase/functions/**"
-      - ".github/workflows/edge-functions.yml"
+      - "backend/supabase/functions/**"
+      - ".github/workflows/backend-edge-functions.yml"
 
 concurrency:
   group: edge-functions-${{ github.event.pull_request.number || github.ref }}
@@ -27,6 +27,10 @@ concurrency:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: backend
 
 jobs:
   deno:
@@ -61,7 +65,7 @@ jobs:
           # this branch forked do not count as this PR's changes (they would with two-dot,
           # which compares the two tips' trees) — failing closed into an unnecessary run.
           changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
-            -- ':(glob)supabase/functions/**' '.github/workflows/edge-functions.yml')"
+            -- ':(top,glob)backend/supabase/functions/**' '.github/workflows/backend-edge-functions.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Edge functions changed:\n%s\n' "$changed"

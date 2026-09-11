@@ -13,10 +13,10 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "supabase/migrations/**/*.sql"
-      - ".github/workflows/migration-lint.yml"
+      - "backend/supabase/migrations/**/*.sql"
+      - ".github/workflows/backend-migration-lint.yml"
       - ".squawk.toml"
 
 concurrency:
@@ -25,6 +25,10 @@ concurrency:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: backend
 
 jobs:
   squawk:
@@ -57,9 +61,9 @@ jobs:
           # GitHub `paths:` glob, and without the prefix this pattern matches none of the
           # migrations, which live directly in that directory. It would fail open.
           changed="$(git diff --name-only --diff-filter=AM "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(glob)supabase/migrations/**/*.sql' \
+            -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
                '.squawk.toml' \
-               '.github/workflows/migration-lint.yml')"
+               '.github/workflows/backend-migration-lint.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Migrations changed:\n%s\n' "$changed"

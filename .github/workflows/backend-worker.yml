@@ -19,14 +19,14 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "worker/**"
+      - "backend/worker/**"
       # The gateway privacy contract test (worker Vitest) greps the edge functions'
       # source for ZDR + the provider allowlist — an edge-only change can break it,
       # so edge sources are an input to this suite (GOO-390).
-      - "supabase/functions/**"
-      - ".github/workflows/worker.yml"
+      - "backend/supabase/functions/**"
+      - ".github/workflows/backend-worker.yml"
 
 concurrency:
   group: worker-${{ github.event.pull_request.number || github.ref }}
@@ -37,7 +37,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: worker
+    working-directory: backend/worker
 
 jobs:
   worker:
@@ -77,8 +77,8 @@ jobs:
           # allowlist — an edge-only PR could otherwise strip those and stay green
           # (GOO-390 review finding).
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)worker/**' ':(top,glob)supabase/functions/**' \
-            ':(top).github/workflows/worker.yml')"
+            -- ':(top,glob)backend/worker/**' ':(top,glob)backend/supabase/functions/**' \
+            ':(top).github/workflows/backend-worker.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Worker changed:\n%s\n' "$changed"
@@ -100,7 +100,7 @@ jobs:
           # never describe an API the floor lacks, so the two move together.
           node-version: "24.13"
           cache: npm
-          cache-dependency-path: worker/package-lock.json
+          cache-dependency-path: backend/worker/package-lock.json
 
       # `npm ci` (not `install`) so the committed lockfile is authoritative and a
       # lockfile that has drifted from package.json fails here rather than

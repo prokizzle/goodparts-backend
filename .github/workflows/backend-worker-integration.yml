@@ -29,11 +29,11 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "worker/**"
-      - "supabase/migrations/**"
-      - ".github/workflows/worker-integration.yml"
+      - "backend/worker/**"
+      - "backend/supabase/migrations/**"
+      - ".github/workflows/backend-worker-integration.yml"
 
 concurrency:
   group: worker-integration-${{ github.event.pull_request.number || github.ref }}
@@ -41,6 +41,10 @@ concurrency:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: backend
 
 jobs:
   integration:
@@ -80,9 +84,9 @@ jobs:
           fi
 
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)worker/**' \
-               ':(top,glob)supabase/migrations/**' \
-               ':(top).github/workflows/worker-integration.yml')"
+            -- ':(top,glob)backend/worker/**' \
+               ':(top,glob)backend/supabase/migrations/**' \
+               ':(top).github/workflows/backend-worker-integration.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'Relevant changes:\n%s\n' "$changed"
@@ -98,11 +102,11 @@ jobs:
         with:
           node-version: "24"
           cache: npm
-          cache-dependency-path: worker/package-lock.json
+          cache-dependency-path: backend/worker/package-lock.json
 
       - name: Install dependencies
         if: steps.changes.outputs.relevant == 'yes'
-        working-directory: worker
+        working-directory: backend/worker
         run: npm ci
 
       # Installed from npm rather than supabase/setup-cli@v1, which fetches the binary from a
@@ -274,7 +278,7 @@ jobs:
       # a workflow that starts a database and then asserts nothing is worse than no workflow.
       - name: Run SQL integration tests
         if: steps.changes.outputs.relevant == 'yes'
-        working-directory: worker
+        working-directory: backend/worker
         env:
           INTEGRATION_REQUIRE_DB: "1"
         run: npm run test:integration

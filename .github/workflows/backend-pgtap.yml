@@ -24,11 +24,11 @@ on:
   pull_request:
   push:
     branches:
-      - master
+      - main
     paths:
-      - "supabase/migrations/**/*.sql"
-      - "supabase/tests/**/*.sql"
-      - ".github/workflows/pgtap.yml"
+      - "backend/supabase/migrations/**/*.sql"
+      - "backend/supabase/tests/**/*.sql"
+      - ".github/workflows/backend-pgtap.yml"
 
 concurrency:
   group: pgtap-${{ github.event.pull_request.number || github.ref }}
@@ -36,6 +36,10 @@ concurrency:
 
 permissions:
   contents: read
+
+defaults:
+  run:
+    working-directory: backend
 
 jobs:
   pgtap:
@@ -75,9 +79,9 @@ jobs:
           # open, skipping the database run on exactly the PRs it exists to gate.
           # Brace expansion is not supported either; each path needs its own pathspec.
           changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(glob)supabase/migrations/**/*.sql' \
-               ':(glob)supabase/tests/**/*.sql' \
-               '.github/workflows/pgtap.yml')"
+            -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
+               ':(top,glob)backend/supabase/tests/**/*.sql' \
+               '.github/workflows/backend-pgtap.yml')"
 
           if [[ -n "$changed" ]]; then
             printf 'SQL changed:\n%s\n' "$changed"

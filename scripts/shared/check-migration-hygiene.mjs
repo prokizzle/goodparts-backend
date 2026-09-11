@@ -53,7 +53,7 @@
  * CI, where a fresh clone has no untracked files by construction.
  *
  * Usage:
- *   node scripts/check-migration-hygiene.mjs [base-ref]     # default: origin/master
+ *   node scripts/check-migration-hygiene.mjs [base-ref]     # default: origin/main
  *
  * Exit codes: 0 clean, 1 a problem was found (or the repo could not be inspected —
  * an unverifiable tree must never read as a verified one).
@@ -649,7 +649,7 @@ function report(title, lines) {
 }
 
 function main(argv = process.argv.slice(2)) {
-  const baseRef = argv[0] ?? 'origin/master';
+  const baseRef = argv[0] ?? 'origin/main';
   let failed = false;
 
   let onDisk;
@@ -710,7 +710,7 @@ function main(argv = process.argv.slice(2)) {
   if (base === null) {
     failed = true;
     console.error(`\nCould not resolve a merge base against ${baseRef} — order was NOT checked.`);
-    console.error('  Fetch it first (a shallow clone cannot answer this):  git fetch origin master');
+    console.error('  Fetch it first (a shallow clone cannot answer this):  git fetch origin main');
   } else {
     const added = onDisk.filter((name) => !base.includes(name));
     const outOfOrder = findOutOfOrder(base, added, backfilled);
