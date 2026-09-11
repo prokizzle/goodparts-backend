@@ -1,0 +1,177 @@
+/**
+ * Telling a closed app that its entry is ready (GOO-355).
+ *
+ * The pipeline finishes minutes after the user put their phone away, so the moment they
+ * would want to know about is a moment the app is not running for. A local notification
+ * cannot cover it — scheduling one requires the app to be awake at the time the work
+ * completes, which is precisely what is not true — so this is a push from the worker.
+ *
+ * Everything here is pure: message construction, batching, and reading Expo's per-ticket
+ * verdict. The `fetch` and the database live in `push-sender.ts`, so the parts with rules
+ * worth arguing about are testable without a network.
+ *
+ * ## The copy is a privacy boundary, not a style choice
+ *
+ * `liveActivityState.ts` established that the in-app stage vocabulary ("Listening for
+ * parts", "Noticing who came up") must never reach a Lock Screen, because anyone standing
+ * near the phone can read it. A completion notification lands on the same surface and
+ * inherits the same rule. No stage name, no entry title, no transcript, no part or person
+ * name — this is a journal about the things people least want read over their shoulder.
+ *
+ * The ceiling is "your entry is ready". The constants below are the whole vocabulary, and
+ * a test asserts that nothing entry-specific can be interpolated into them.
+ */
+
+/** Expo's push endpoint. Needs no credential to send to an ExponentPushToken. */
+export const EXPO_PUSH_ENDPOINT = 'https://exp.host/--/api/v2/push/send';
+
+/**
+ * Expo rejects requests above 100 messages. Batching is our job, not theirs.
+ */
+export const MAX_MESSAGES_PER_REQUEST = 100;
+
+/** The entire user-facing vocabulary. Deliberately free of anything entry-specific. */
+export const PUSH_COPY = {
+  completed: {
+    title: 'Your entry is ready',
+    body: 'Open GoodParts to see it.',
+  },
+  failed: {
+    title: "We couldn't finish your entry",
+    body: 'Open GoodParts to try again.',
+  },
+} as const;
+
+export type PushOutcome = keyof typeof PUSH_COPY;
+
+/**
+ * The Android notification channel the app creates at setup ("GoodParts", importance
+ * MAX) and names on its local reminders (goodparts `ANDROID_NOTIFICATION_CHANNEL`,
+ * GOO-486). A push without a channelId lands in expo-notifications' auto-created
+ * "Miscellaneous" channel — the name users then see in Android notification settings —
+ * so every message names this one. Ignored by iOS.
+ */
+export const ANDROID_NOTIFICATION_CHANNEL_ID = 'default';
+
+export interface ExpoPushMessage {
+  to: string;
+  title: string;
+  body: string;
+  sound: 'default';
+  channelId: typeof ANDROID_NOTIFICATION_CHANNEL_ID;
+  /**
+   * Enough for the app to route a tap, and nothing more. The entry id is already known
+   * to whoever holds the device — it is not a secret the notification is leaking — but
+   * it stays out of `title`/`body` because those are what render on the Lock Screen.
+   */
+  data: { entryId: string; outcome: PushOutcome };
+}
+
+/**
+ * Whether this looks like a token Expo will accept.
+ *
+ * Checked before sending rather than after failing: a malformed token in a batch does
+ * not fail the batch, it comes back as one error ticket among many, and the row that
+ * produced it would sit in the table forever being retried. Filtering here keeps the
+ * prune logic below concerned only with tokens that were once valid.
+ */
+export function isExpoPushToken(token: string): boolean {
+  return /^Expo(nent)?PushToken\[[^\]]+\]$/.test(token);
+}
+
+/** One message per token, all carrying the same outcome-appropriate copy. */
+export function buildMessages(
+  tokens: readonly string[],
+  entryId: string,
+  outcome: PushOutcome,
+): ExpoPushMessage[] {
+  const copy = PUSH_COPY[outcome];
+  return tokens.filter(isExpoPushToken).map((to) => ({
+    to,
+    title: copy.title,
+    body: copy.body,
+    sound: 'default',
+    channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
+    data: { entryId, outcome },
+  }));
+}
+
+/**
+ * Split into request-sized batches. An empty input yields no batches, not one empty one.
+ *
+ * A size below 1 THROWS rather than being clamped. The loop advances by `size`, so zero
+ * or negative would never terminate — and a silent clamp would turn a caller's bug into
+ * a behaviour that merely looks odd in production instead of failing where it was
+ * written. Unreachable from the sender, which always passes the default; this guards the
+ * export, and the sender wraps everything anyway, so it cannot reach the pipeline.
+ */
+export function batchMessages(
+  messages: readonly ExpoPushMessage[],
+  size: number = MAX_MESSAGES_PER_REQUEST,
+): ExpoPushMessage[][] {
+  if (!Number.isInteger(size) || size < 1) {
+    throw new RangeError(`batchMessages needs a positive integer size, got ${size}`);
+  }
+  const batches: ExpoPushMessage[][] = [];
+  for (let index = 0; index < messages.length; index += size) {
+    batches.push(messages.slice(index, index + size));
+  }
+  return batches;
+}
+
+/** One entry in Expo's `data` array — a ticket per message, in request order. */
+export interface ExpoTicket {
+  status?: string;
+  message?: string;
+  details?: { error?: string };
+}
+
+/**
+ * Tokens Expo says will never work again.
+ *
+ * `DeviceNotRegistered` means the app was uninstalled, or the token was rotated and this
+ * one retired. It is permanent, and Expo's documentation is explicit that a sender must
+ * stop using such a token — keep sending and the whole project can be rate-limited.
+ *
+ * Everything else is left alone. A transient failure must not delete the row that is the
+ * only way to reach that device: the cost of keeping a dead token is one wasted message
+ * per entry, and the cost of deleting a live one is that the user silently stops being
+ * told anything, forever, with nothing to notice it by.
+ *
+ * Tickets come back positionally, so a response shorter than the batch tells us nothing
+ * about the messages it did not cover; those are simply not pruned.
+ */
+export function tokensToPrune(
+  batch: readonly ExpoPushMessage[],
+  tickets: readonly ExpoTicket[],
+): string[] {
+  const dead: string[] = [];
+  for (const [index, ticket] of tickets.entries()) {
+    const message = batch[index];
+    if (!message) break;
+    if (ticket?.status === 'error' && ticket.details?.error === 'DeviceNotRegistered') {
+      dead.push(message.to);
+    }
+  }
+  return dead;
+}
+
+/**
+ * Whether the whole request failed rather than individual messages.
+ *
+ * Expo answers a malformed or over-large request with an `errors` array and no `data`.
+ * That is a bug on our side, not a dead device, and must not be read as "no tickets, so
+ * nothing to prune, so all fine".
+ */
+export function isRequestLevelFailure(payload: unknown): boolean {
+  if (typeof payload !== 'object' || payload === null) return true;
+  const { data, errors } = payload as { data?: unknown; errors?: unknown };
+  if (Array.isArray(errors) && errors.length > 0) return true;
+  return !Array.isArray(data);
+}
+
+/** The tickets from a well-formed response, or an empty list. */
+export function ticketsOf(payload: unknown): ExpoTicket[] {
+  if (isRequestLevelFailure(payload)) return [];
+  return (payload as { data: ExpoTicket[] }).data;
+}

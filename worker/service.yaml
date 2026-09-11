@@ -1,0 +1,264 @@
+# Cloud Run service definition for goodparts-worker.
+#
+# Until this file existed, the only thing in the repo describing the deployed service was a
+# Dockerfile ending in `EXPOSE 8080`, which makes it read like an HTTP service that scales on
+# request volume. It is not. It is a PGMQ **pull worker**: `worker/src/worker.ts:runLoop`
+# polls four queues in a fixed order (transcription, entry_pipeline, post_enrichment,
+# seed_prompts) and sleeps `IDLE_POLL_MS` (2s) whenever a pass drains nothing. The HTTP server
+# exists for `GET /health` and for two inbound webhooks it cannot function without; no request
+# ever drives the pipeline.
+#
+# That distinction is the whole reason this file is worth having, because it makes two
+# settings load-bearing that would otherwise look like defaults worth tidying up:
+#
+#   autoscaling.knative.dev/minScale: '1'
+#       Cloud Run scales an idle request-driven service to zero. This one has no requests to
+#       scale up on, so at zero the queues simply stop draining. Nothing errors — work sits
+#       until something else wakes the service, and the 20-minute pg_cron timeout eventually
+#       fails the job. The user-visible symptom is a voice entry that never finishes, which
+#       reads as a transcription bug and sends you into AssemblyAI rather than here.
+#
+#   run.googleapis.com/cpu-throttling: 'false'
+#       Cloud Run throttles CPU to near-zero between requests by default. The poll loop runs
+#       *between* requests — that is the only place it ever runs — so throttling starves the
+#       thing this service exists to do. Also not an error: just arbitrarily slow draining.
+#
+# Both are the kind of setting a cost review deletes on sight. See GOO-337 (push-based wakeup)
+# for the change that would legitimately allow scale-to-zero; until that lands, these stay.
+#
+# maxScale is 1 as well, so exactly one instance drains the queues. PGMQ's visibility timeout
+# means a second instance would not corrupt anything, but it would double the LLM spend on
+# redelivered work for no throughput gain on a queue this shallow.
+#
+# ---------------------------------------------------------------------------------------
+# Applying this file
+#
+#   ./worker/deploy-config.sh
+#
+# NOT `gcloud run services replace worker/service.yaml` directly — `image` below is a
+# placeholder. See deploy-config.sh for why: this file is the source of truth for the
+# service's SETTINGS, never for which build is deployed.
+#
+# Code deploys are unchanged and still go through `gcloud run deploy --source`, which patches
+# the service and leaves everything here intact.
+#
+# ---------------------------------------------------------------------------------------
+# Known divergences from the live service, deliberate
+#
+#   REVENUECAT_WEBHOOK_SECRET is a secretKeyRef here and a PLAINTEXT env var in production.
+#       Every other secret on this service already uses secretKeyRef; this one is the
+#       exception, and committing the live config verbatim would have put a live webhook
+#       signing secret into git. It is wired the way the other five are instead.
+#
+#       Applying this file therefore requires the secret to exist first:
+#
+#         gcloud secrets create REVENUECAT_WEBHOOK_SECRET --project goodparts-prod \
+#           --replication-policy=automatic
+#         # then add the current live value as version 1
+#
+#       Do NOT point this at the existing REVENUECAT_WEBHOOK_AUTH secret. That name is
+#       suggestive but its value does not match what the service is running (verified by
+#       digest), so wiring to it would reject every RevenueCat webhook — and the failure is
+#       silent from the deploy's perspective: subscription_status simply stops updating and
+#       entitlements drift.
+#
+#       Worth rotating rather than copying. A value that has lived in plaintext service
+#       config is readable by anyone with run.services.get on the project.
+#
+#   The stale service-level `run.googleapis.com/maxScale: '20'` annotation is dropped. The
+#       template-level autoscaling.knative.dev/maxScale governs revisions; the service-level
+#       one is a leftover that contradicts it and has no effect.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: goodparts-worker
+  namespace: goodparts-prod
+  annotations:
+    run.googleapis.com/ingress: all
+
+spec:
+  template:
+    metadata:
+      annotations:
+        # See the header. These two are the service's design, not tuning.
+        autoscaling.knative.dev/minScale: '1'
+        run.googleapis.com/cpu-throttling: 'false'
+        # One drainer. PGMQ visibility makes a second safe but not free.
+        autoscaling.knative.dev/maxScale: '1'
+        # Only affects the cold start after a deploy, since minScale keeps one warm.
+        run.googleapis.com/startup-cpu-boost: 'true'
+
+    spec:
+      serviceAccountName: 775330661162-compute@developer.gserviceaccount.com
+
+      # Generous because the ceiling that matters is set by the poll loop, not by requests:
+      # the two webhook handlers return quickly, and the LLM stages run outside any request.
+      containerConcurrency: 80
+
+      # Applies to requests only. The pipeline stages are not bounded by it.
+      timeoutSeconds: 300
+
+      containers:
+        - name: goodparts-worker
+          # PLACEHOLDER — substituted by deploy-config.sh with whatever image the service is
+          # currently running. Pinning a digest here would mean re-applying settings silently
+          # rolls the code back to whenever this file was last touched.
+          image: IMAGE_PLACEHOLDER
+
+          ports:
+            - name: http1
+              containerPort: 8080
+
+          # Memory halved per GOO-338. CPU deliberately NOT halved — it cannot be, and that is
+          # the more useful half of this comment.
+          #
+          # GOO-338 asked for the 512Mi ceiling to be verified first, and the first probe said
+          # no. It was right about the code in front of it and wrong about the service: it
+          # measured the audio path as it existed that morning, and GOO-342 replaced it hours
+          # later. Re-run against the streaming path this worker actually ships
+          # (worker/scripts/memprobe.mjs, 60 MiB payload — the entry-audio bucket's hard cap):
+          #
+          #   mode      512Mi                     256Mi
+          #   buffer    OOM-killed, 3 of 3        OOM-killed      <- what GOO-338 measured
+          #   stream    184 / 196 / 182 MB peak   185 / 192 / 193 MB peak
+          #
+          # Production agrees: 7 days of run.googleapis.com/container/memory/utilizations at
+          # hourly p99 put memory at 14% median, 16% max of 1Gi — about 164 MB.
+          #
+          # CPU stays at a full vCPU even though the same 7 days put it at 1.0% median and 9.7%
+          # max, which looks like 10x of waste and is not reducible. Cloud Run only permits a
+          # sub-1 vCPU value under REQUEST-BASED billing, and request-based billing is exactly
+          # `cpu-throttling: true` — the setting the header of this file explains we cannot
+          # have, because the poll loop runs between requests and nowhere else. Fractional CPU
+          # and always-allocated CPU are mutually exclusive on this platform, so a polling
+          # worker held warm by minScale has a hard floor of one full vCPU.
+          #
+          # That floor is the whole cost story. At us-central1 list price as of 2026-08, the
+          # vCPU is ~$59/mo of the ~$64 bill and memory is ~$6 — so this change saves ~$3/mo
+          # and no config edit saves the other $59. Treat the dollar figures as dated and the
+          # RATIO as the durable part: an always-allocated vCPU costs roughly ten times the
+          # memory beside it, so memory is never where the money is, whatever the rate card
+          # says this year. Only running fewer instance-seconds touches the vCPU — which is
+          # GOO-337, and is why that ticket is the real lever rather than the optional one its
+          # own description suggests.
+          #
+          # Reverting is `memory: 1Gi` here, then ./worker/deploy-config.sh.
+          resources:
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+
+          # tcpSocket, not an HTTP GET against /health: the listener binds before the first
+          # poll pass, and a readiness definition that waited on queue work would fail a
+          # deploy made while the queues are empty — which is most of them.
+          startupProbe:
+            tcpSocket:
+              port: 8080
+            failureThreshold: 1
+            periodSeconds: 240
+            timeoutSeconds: 240
+
+          env:
+            # --- Non-secret configuration -------------------------------------------------
+            - name: DB_SSL
+              value: require
+            - name: SUPABASE_URL
+              value: https://leedktubqleobkmejral.supabase.co
+            # Where AssemblyAI is told to call back. Must be a URL that resolves to THIS
+            # service — `assertTranscriptionCallbackConfigured` refuses to submit audio when
+            # this is unset, because the callback could never arrive and the audio is deleted
+            # immediately after submission.
+            - name: PUBLIC_WEBHOOK_BASE
+              value: https://goodparts-worker-tubrdxd4zq-uc.a.run.app
+            # A Sentry DSN is not a credential; it is write-only ingest and ships inside
+            # clients by design.
+            - name: SENTRY_DSN
+              value: https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176
+            # LLM provider selection (GOO-418). Pinned explicitly here, rather than left to
+            # config.ts's "vercel" default, so the rollback lever documented in CLAUDE.md and
+            # decision 005 is a one-line edit in THIS file (flip to "openrouter") applied by
+            # ./worker/deploy-config.sh — not a hunt through code for where the default lives.
+            - name: LLM_PROVIDER
+              value: vercel
+
+            # --- Secrets ------------------------------------------------------------------
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: DATABASE_URL
+                  key: latest
+            - name: SUPABASE_SERVICE_ROLE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: SUPABASE_SERVICE_ROLE_KEY
+                  key: latest
+            # Vercel AI Gateway (GOO-415). OPENROUTER_API_KEY is wired below for
+            # rollback only — production request paths use the gateway (LLM_PROVIDER=vercel
+            # above).
+            - name: AI_GATEWAY_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: AI_GATEWAY_API_KEY
+                  key: latest
+            # OpenRouter rollback key (GOO-418). Not read by production request paths today
+            # (LLM_PROVIDER=vercel above); wired so the rollback lever is a one-line
+            # service.yaml edit (LLM_PROVIDER=openrouter) applied by deploy-config.sh, with
+            # no secret to provision under time pressure. Verified present in Secret Manager
+            # (projects/775330661162/secrets/OPENROUTER_API_KEY, created 2026-04-08).
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: OPENROUTER_API_KEY
+                  key: latest
+            - name: ASSEMBLYAI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: ASSEMBLYAI_API_KEY
+                  key: latest
+            - name: TRANSCRIPTION_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: TRANSCRIPTION_WEBHOOK_SECRET
+                  key: latest
+            # Plaintext in production today. See the header before applying.
+            - name: REVENUECAT_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: REVENUECAT_WEBHOOK_SECRET
+                  key: latest
+            # Gate on the two /admin/* backfills. It was never set, and `config.adminSecret`
+            # defaults to "" — which authorizeWebhook treats as deny (`if (!secret ||
+            # !header) return false`), so both endpoints answered 401 to everything. Fail
+            # closed, so nothing was exposed; they were simply unreachable, and
+            # /admin/backfill-part-summaries had been since it was written.
+            #
+            # Deliberately NOT the webhook secrets. Least privilege: a leaked RevenueCat or
+            # AssemblyAI webhook secret should not also let someone drive a backfill.
+            - name: ADMIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: ADMIN_SECRET
+                  key: latest
+            # Ending a Live Activity needs raw APNs; Expo does not proxy
+            # `apns-push-type: liveactivity` (GOO-355). The key is the second of the two
+            # APNs auth keys Apple allows per team — Expo's push service holds the other,
+            # so revoking either breaks a different feature.
+            - name: APNS_AUTH_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_AUTH_KEY
+                  key: latest
+            - name: APNS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_KEY_ID
+                  key: latest
+            - name: APNS_TEAM_ID
+              valueFrom:
+                secretKeyRef:
+                  name: APNS_TEAM_ID
+                  key: latest
+
+  traffic:
+    - latestRevision: true
+      percent: 100

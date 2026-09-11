@@ -1,0 +1,46 @@
+-- Revoke direct client INSERT on public.parts and public.persons (GOO-340).
+--
+-- Follow-up to 20260804000001, which revoked UPDATE on parts on the finding that no client
+-- used it. INSERT was deliberately left alone there, because establishing it was a separate
+-- audit and a separate change to the client contract. This is that audit.
+--
+-- The result is stronger than the UPDATE case. The goodparts client contains NO `.insert()`
+-- or `.upsert()` call at all — not on these tables, not on any table. Every write it makes
+-- goes through a SECURITY DEFINER RPC, and of the twenty functions in this schema only
+-- set_updated_at and canonicalize_part_name are SECURITY INVOKER, neither of which touches a
+-- table. The worker holds service_role, which bypasses grants and RLS. The one edge function
+-- that reaches either table, suggest-part-names, runs as `authenticated` but only selects.
+--
+-- Worth naming the near-miss: onboarding asks "who shows up for you most often?", which looks
+-- exactly like a client-side part insert. It is not. `seedPrompts` passes the answer to the
+-- `seed_prompts` RPC as `p_first_part`, where it seeds a PROMPT. No part row is created until
+-- the pipeline detects one.
+--
+-- So `authenticated` has held INSERT on both tables since the initial schema without a single
+-- caller, and 20260730000001 re-granted it column by column purely to withhold the two
+-- embedding columns.
+--
+-- persons is included because it is the same finding, not because the scope drifted:
+-- 20260730000001 gave it the identical per-column re-grant for the identical reason, and
+-- leaving it would keep exactly the maintenance hazard this removes. Its UPDATE was already
+-- revoked in 20260709000005; this makes the pair consistent.
+--
+-- On severity, stated as plainly as in 20260804000001: RLS already constrains what could be
+-- inserted. `parts_owner_all` and `persons_owner_all` both carry
+-- `with check (user_id = (select auth.uid()))`, so a client could never have inserted a row
+-- owned by someone else. The reachable abuse was narrower — forging an (embedding,
+-- embedding_hash) pair on one's OWN new row to poison duplicate detection for one's own
+-- account — and 20260730000001 already closed that by withholding those two columns.
+--
+-- The maintenance argument is the one that carries it, and it is the same one as last time.
+-- A per-column re-grant has to be re-derived by hand on every migration that adds a column,
+-- and that has already gone wrong once: the first UPDATE list in 20260730000001 was
+-- enumerated from the initial schema and silently dropped `summary`, added in between by
+-- 20260627000002. The INSERT lists have that shape and that failure still ahead of them.
+-- Revoking deletes the lists, and every future omission with them.
+--
+-- One statement each, because a table-level revoke also clears the per-column grants --
+-- "when revoking privileges on a table, the corresponding column privileges (if any) are
+-- automatically revoked on each column of the table, as well".
+revoke insert on table public.parts from authenticated;
+revoke insert on table public.persons from authenticated;

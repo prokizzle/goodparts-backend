@@ -1,0 +1,108 @@
+name: pgTAP
+
+# Runs the pgTAP SQL tests (supabase/tests/*.sql) against a local Postgres with
+# the migrations applied. These cover the security-definer RPCs (rename/delete/
+# merge_parts, resolve_prompt, submit_entry) — auth gating, owner isolation, and
+# transactional semantics that squawk/migration-lint can't see. Kept separate
+# from migration-lint so a lint-only change doesn't spin up Docker.
+
+# The pull_request trigger is deliberately NOT path-filtered, while the push one is.
+#
+# This job is a required status check, and GitHub never reports a check whose workflow a path
+# filter skipped — it reads as pending forever, so a required + path-filtered check blocks
+# every PR that does not touch the filtered paths. A worker-only PR would wait on a pgTAP run
+# that is never coming.
+#
+# So the trigger fires on every PR and the WORK is filtered instead, by the detect step below.
+# An unrelated PR costs a checkout and a git diff; `supabase db start` only runs when SQL
+# actually changed. Same shape as the dependency gate in the goodparts repo, and for the same
+# reason.
+#
+# `push` keeps its path filter: nothing gates on those runs, so there is no reason to pay for
+# them.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/supabase/migrations/**/*.sql"
+      - "backend/supabase/tests/**/*.sql"
+      - ".github/workflows/backend-pgtap.yml"
+
+concurrency:
+  group: pgtap-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  pgtap:
+    name: pgTAP
+    # ubuntu-latest guarantees Docker, which `supabase db start` needs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
+      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
+      - name: Detect SQL changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # `:(glob)` is REQUIRED, not decoration. A git pathspec is not a GitHub `paths:`
+          # glob: without the magic prefix, `**` is matched by fnmatch as an ordinary `*` and
+          # the literal `/` after it then has nothing to match, so
+          # `supabase/migrations/**/*.sql` matches NOTHING for a file sitting directly in that
+          # directory — which is every migration. Verified against the GOO-334 commit: the
+          # unprefixed pattern returns 0 files, this returns 1. Getting that wrong here fails
+          # open, skipping the database run on exactly the PRs it exists to gate.
+          # Brace expansion is not supported either; each path needs its own pathspec.
+          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
+            -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
+               ':(top,glob)backend/supabase/tests/**/*.sql' \
+               ':(top).github/workflows/backend-pgtap.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'SQL changed:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No migration or test SQL changed; skipping the database run."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Supabase CLI
+        # Pinned for reproducible CI (bump intentionally), like migration-lint
+        # pins squawk-cli. Matches the version the suite was validated against.
+        if: steps.changes.outputs.relevant == 'yes'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.113.0
+
+      - name: Start local Postgres (applies migrations)
+        if: steps.changes.outputs.relevant == 'yes'
+        run: supabase db start
+
+      - name: Run pgTAP tests
+        if: steps.changes.outputs.relevant == 'yes'
+        run: supabase test db

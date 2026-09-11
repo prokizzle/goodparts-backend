@@ -1,0 +1,221 @@
+import { config } from "../config.ts";
+import { chat, extractJsonObject } from "../llm.ts";
+import { sql } from "../db.ts";
+import { canonicalize, clampConfidence } from "../util.ts";
+import type { Stage } from "./types.ts";
+
+/** The kinds a detected subject can be classified as (GOO-328; 'situation'
+ *  since GOO-461). Unknown/missing values fall back to 'person' in
+ *  parsePersonDetection. */
+export type MentionKind = "person" | "pet" | "place" | "situation";
+const MENTION_KINDS = new Set<string>(["person", "pet", "place", "situation"]);
+
+export interface DetectedPerson {
+  name: string;
+  relationship: string;
+  /** person | pet | place | situation — what kind of subject this mention is (GOO-328). */
+  kind: MentionKind;
+  /** How the speaker feels toward this person in this entry: -1 (tense) .. 1 (warm),
+   *  null when it can't be inferred (GOO-331). */
+  valence: number | null;
+  /** 0..1 — how sure the model is about `kind`; parsed via clampConfidence, so a
+   *  missing/invalid value reads 0 and can never clear the retype gate (GOO-329). */
+  kindConfidence: number;
+  /** 0..1 — how sure the model is about `relationship`; same fail-safe (GOO-329). */
+  relationshipConfidence: number;
+  context: string;
+  triggeredParts: string[];
+}
+
+const SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
+(by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
+context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:
+- name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house", "the standup")
+- kind: one of "person", "pet", "place", or "situation".
+- kindConfidence: 0..1 — how certain you are of kind. Report high (>= 0.8) ONLY on an explicit
+  cue in THIS entry (an animal word, a location phrase, a human relationship). A bare name with
+  no cue defaults to kind "person" with a MODEST kindConfidence (about 0.3) — never 1.0 without evidence.
+  Situations are held to a HIGHER bar: report kind "situation" ONLY on an explicit recurring-context
+  cue in THIS entry ("again", "every week", "the usual", a named recurring event) — a one-off event
+  is not a situation — and report kindConfidence >= 0.85 only when that recurring cue is unmistakable.
+- relationship: for a person, their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.). Use "" for pets, places, and situations.
+- relationshipConfidence: 0..1 — how certain you are of relationship. High (>= 0.8) only when the
+  relationship is explicit in the text; 0 when relationship is "".
+- valence: how the speaker feels toward this subject in THIS entry, from -1 (tense, hurt, dreaded) to 1 (warm, safe, loved), 0 for neutral or mixed. Use null if there isn't enough to tell. (A beloved dog is positive; a dreaded office is negative.)
+- context: brief description of how they were mentioned
+- triggeredParts: which IFS parts from the provided list seem to activate around this subject (may be empty)
+
+When a list of KNOWN SUBJECTS is provided, reuse an existing subject's EXACT name when
+this entry refers to that same one, instead of a new variant (e.g. reuse "Mom"
+rather than adding "my mother").
+A FORMER SPELLINGS list may follow, as "old => current". If the entry uses one of those
+old spellings, return the CURRENT name on the right, never the old one and never the
+arrow line itself. Those are the same subject renamed, not a second one.
+Be conservative: only include a subject that is specific and identifiable. If the entry
+mentions no specific person, pet, place, or situation, return { "persons": [] }.
+Return ONLY valid JSON of this shape:
+{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place"|"situation", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
+
+/** Build the detect-persons user message, seeding known subjects (dupe prevention).
+ *  The seed list spans all kinds (people, pets, places, situations), so it's labelled
+ *  "subjects" to match the broadened detector rather than "people" (GOO-328). */
+export function buildDetectUser(
+  text: string,
+  detectedParts: string,
+  knownSubjects: string[],
+  formerSpellings: string[] = [],
+): string {
+  // Former spellings go on their OWN line rather than inside the subject name (GOO-346).
+  //
+  // The first attempt rendered them as "Sarah (also: Sara)" in the subject list, which put
+  // the user message in direct conflict with the system prompt's "reuse an existing
+  // subject's EXACT name" — read literally, the exact name IS the whole rendered string. A
+  // model that complied would return "Sarah (also: Sara)", which canonicalizes to something
+  // no row holds and mints a duplicate. The reconcile redirect cannot rescue that, because
+  // the canonical is novel rather than a known former spelling.
+  //
+  // Keeping the subject list as clean names removes the ambiguity instead of instructing
+  // around it, which is the sturdier fix when the two instructions live in different
+  // messages and the system prompt normally wins.
+  const known = knownSubjects.length > 0
+    ? `KNOWN SUBJECTS (reuse the exact name when referring to the same one): ${knownSubjects.join(", ")}\n\n`
+    : "";
+  const former = formerSpellings.length > 0
+    ? `FORMER SPELLINGS (same subject, renamed — return the CURRENT name on the right): ` +
+      `${formerSpellings.join("; ")}\n\n`
+    : "";
+  return `DETECTED PARTS: ${detectedParts}\n\n${known}${former}JOURNAL ENTRY:\n"""\n${text}\n"""`;
+}
+
+// Allowlist the kind, trimming/lowercasing first so a valid-but-restyled label
+// ("Pet", " place ") isn't silently downgraded; anything missing/unknown still
+// degrades to 'person' so this core entry stage never throws on an off-menu
+// label (GOO-328).
+function normalizeKind(raw: unknown): MentionKind {
+  const k = String(raw ?? "").trim().toLowerCase();
+  return MENTION_KINDS.has(k) ? (k as MentionKind) : "person";
+}
+
+export function parsePersonDetection(raw: string): { persons: DetectedPerson[] } {
+  const obj = extractJsonObject(raw) as Record<string, unknown>;
+  const rawPersons = Array.isArray(obj.persons) ? (obj.persons as Record<string, unknown>[]) : [];
+
+  const persons: DetectedPerson[] = rawPersons
+    .map((p) => ({
+      name: String(p.name ?? "").trim(),
+      relationship: String(p.relationship ?? "").trim(),
+      kind: normalizeKind(p.kind),
+      // Reject non-finite (NaN/Infinity) and clamp into [-1, 1]; null when absent.
+      valence:
+        typeof p.valence === "number" && Number.isFinite(p.valence)
+          ? Math.max(-1, Math.min(1, p.valence))
+          : null,
+      kindConfidence: clampConfidence(p.kindConfidence),
+      relationshipConfidence: clampConfidence(p.relationshipConfidence),
+      context: String(p.context ?? "").trim(),
+      triggeredParts: Array.isArray(p.triggeredParts)
+        ? (p.triggeredParts as unknown[]).map(String).filter((s) => s.length > 0)
+        : [],
+    }))
+    .filter((p) => p.name.length > 0);
+
+  return { persons };
+}
+
+/** Pure mapping from a parsed detection to reconcile_person's params — the unit-
+ *  testable seam in front of the RPC call (the merge semantics themselves are
+ *  pgTAP-tested on the SQL side, GOO-329). */
+export interface ReconcileArgs {
+  userId: string;
+  entryId: string;
+  name: string;
+  kind: MentionKind;
+  relationship: string | null;
+  valence: number | null;
+  kindConfidence: number;
+  relationshipConfidence: number;
+  context: string | null;
+  triggeredParts: string[];
+}
+
+export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson): ReconcileArgs {
+  const name = p.name.trim();
+  return {
+    userId,
+    entryId,
+    name,
+    kind: p.kind,
+    relationship: p.relationship.length > 0 ? p.relationship : null,
+    valence: p.valence,
+    kindConfidence: p.kindConfidence,
+    relationshipConfidence: p.relationshipConfidence,
+    context: p.context.length > 0 ? p.context : null,
+    triggeredParts: p.triggeredParts,
+  };
+}
+
+async function upsertPersons(
+  userId: string,
+  entryId: string,
+  persons: DetectedPerson[],
+): Promise<void> {
+  for (const p of persons) {
+    const a = reconcileArgs(userId, entryId, p);
+    const cn = canonicalize(a.name);
+    if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
+
+    // The RPC owns the persons upsert (confidence-gated retyping, GOO-329) and the
+    // entry_persons mention insert, atomically. service_role connection required.
+    const rows = await sql<{ person_id: string; old_kind: string; new_kind: string; retyped: boolean }[]>`
+      select * from public.reconcile_person(
+        ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
+        ${a.kindConfidence}, ${a.relationshipConfidence},
+        ${a.entryId}, ${a.context}, ${a.triggeredParts}
+      )
+    `;
+    const r = rows[0];
+    if (r?.retyped) {
+      // Cheap thrash observability: retypes should be rare and evidence-driven.
+      console.log(`reconcile_person retyped ${r.person_id}: ${r.old_kind} -> ${r.new_kind}`, entryId);
+    }
+  }
+}
+
+export const detectPersonsStage: Stage = {
+  name: "detecting_persons",
+  async run(ctx) {
+    const text = ctx.cleanedTranscript ?? ctx.transcript;
+    const partNames = ctx.analysis?.parts.map((p) => p.name).filter((n) => n.length > 0) ?? [];
+    const detectedParts = partNames.length > 0 ? partNames.join(", ") : "none detected";
+
+    // name_aliases carries spellings this subject was previously known by — recorded by
+    // rename_person and merge_persons. Seeding them lets the model return the CURRENT name
+    // when an entry still uses an old one, which is the cheap half of the fix; the alias
+    // redirect in reconcile_person is the deterministic backstop for when it does not.
+    const known = await sql<{ name: string; name_aliases: string[] }[]>`
+      select name, name_aliases from public.persons
+      where user_id = ${ctx.userId}
+      order by frequency desc, last_mentioned desc nulls last
+      limit 40
+    `;
+
+    const raw = await chat({
+      model: config.models.analyze,
+      system: SYSTEM,
+      user: buildDetectUser(
+        text,
+        detectedParts,
+        known.map((p) => p.name),
+        known.flatMap((p) => p.name_aliases.map((a) => `${a} => ${p.name}`)),
+      ),
+      temperature: 0.2,
+      maxTokens: 1024,
+      json: true,
+    });
+
+    const { persons } = parsePersonDetection(raw);
+    if (persons.length === 0) return;
+
+    await upsertPersons(ctx.userId, ctx.entryId, persons);
+  },
+};

@@ -1,0 +1,20 @@
+# Migrations whose version is older than master's tip, and which production has
+# ALREADY APPLIED. check-migration-hygiene.mjs skips its out-of-order check for these.
+#
+# This file is an assertion by a human, not a fact the tooling can verify: the hygiene
+# check has no production access by design. Confirm before adding a line —
+# `node scripts/check-migration-drift.mjs` lists what production actually has.
+#
+# Only add a version when BOTH are true:
+#   1. Production has already recorded it (so `db push` sees nothing pending, and
+#      the out-of-order refusal cannot apply to it).
+#   2. Renaming it would be WRONG for exactly that reason — a rename makes an applied
+#      migration look pending and the next push re-runs it.
+#
+# Format: one 14-digit version per line. `#` starts a comment.
+
+# search_entries — applied straight to production on 2026-08-05 and never committed.
+# Confirmed against production with pg_get_functiondef before this line was added: the
+# committed file is the deployed definition, byte for byte. Its version predates
+# 20260806000001 (claim_anonymous_data), which merged first, so it lands out of order.
+20260805000003

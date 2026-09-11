@@ -1,0 +1,134 @@
+name: Edge Functions
+
+# Type-checks, lints, and tests the Deno edge functions (supabase/functions/).
+# These are invisible to every other workflow: Vitest never sees them (different
+# runtime), and the SQL workflows are path-filtered away from them. Their tests
+# cover the pure helpers each handler is split around — request construction,
+# response parsing, the audio size cap, the polling backoff — plus the handler's
+# auth and method gating. Self-hosted like migration-lint; no Docker needed.
+
+# The pull_request trigger is deliberately NOT path-filtered, while the push one is — the
+# same shape as worker.yml, pgtap.yml and migration-lint.yml, for the same reason. This job
+# is a required status check (GOO-478), and GitHub never reports a check whose workflow a
+# path filter skipped, so a filtered PR trigger would wedge auto-merge on every PR that does
+# not touch the functions. Filtering moves onto the work instead, in the detect step below.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/supabase/functions/**"
+      - ".github/workflows/backend-edge-functions.yml"
+
+concurrency:
+  group: edge-functions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  deno:
+    name: Check, lint, test
+    runs-on: self-hosted
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # The detect step diffs against the PR base, which a shallow clone may not contain.
+          fetch-depth: 0
+
+      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
+      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
+      # `glob` for the same reason as pgtap.yml: without it `**` is matched as an ordinary `*`.
+      - name: Detect edge-function changes
+        id: changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Three-dot: diff against the merge-base, so commits that landed on master after
+          # this branch forked do not count as this PR's changes (they would with two-dot,
+          # which compares the two tips' trees) — failing closed into an unnecessary run.
+          changed="$(git diff --name-only "$BASE_SHA...$HEAD_SHA" \
+            -- ':(top,glob)backend/supabase/functions/**' ':(top).github/workflows/backend-edge-functions.yml')"
+
+          if [[ -n "$changed" ]]; then
+            printf 'Edge functions changed:\n%s\n' "$changed"
+            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "No edge-function changes; skipping check, lint and tests (reported as success so the required check is satisfied)."
+            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Deno
+        if: steps.changes.outputs.relevant == 'yes'
+        uses: denoland/setup-deno@v2
+        with:
+          # Pinned for reproducible CI (bump intentionally), like migration-lint
+          # pins squawk-cli and pgtap pins the Supabase CLI. Deno 2.x matches
+          # `edge_runtime.deno_version = 2` in supabase/config.toml.
+          deno-version: v2.9.5
+
+      # Type-checks each deployed entrypoint with its isolated deno.json (GOO-411)
+      # so the exact @supabase/supabase-js pin is applied. A multi-path deno check
+      # does not pick up nested deno.json files.
+      - name: Type check
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          set -euo pipefail
+          for fn_dir in supabase/functions/*/; do
+            [[ -f "${fn_dir}index.ts" ]] || continue
+            cfg="${fn_dir}deno.json"
+            lock="${fn_dir}deno.lock"
+            if [[ -f "$cfg" && -f "$lock" ]]; then
+              deno check --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.ts"
+            elif [[ -f "$cfg" ]]; then
+              deno check --config="$cfg" "${fn_dir}index.ts"
+            else
+              deno check "${fn_dir}index.ts"
+            fi
+          done
+
+      - name: Lint
+        if: steps.changes.outputs.relevant == 'yes'
+        run: deno lint supabase/functions/
+
+      # `deno fmt --check` is deliberately NOT run here. These files use single
+      # quotes throughout; deno fmt rewrites them to double, so gating on it would
+      # fail every one of them and force an unrelated reformat of the whole
+      # directory. Revisit only alongside a deliberate formatting decision.
+
+      # -A because the handler modules import an npm: specifier, which needs
+      # network and read access to resolve. The tests themselves stub fetch and
+      # reach no real service. Per-function --config + --lock/--frozen pins the graph.
+      - name: Tests
+        if: steps.changes.outputs.relevant == 'yes'
+        run: |
+          set -euo pipefail
+          for fn_dir in supabase/functions/*/; do
+            [[ -f "${fn_dir}index.test.ts" ]] || continue
+            cfg="${fn_dir}deno.json"
+            lock="${fn_dir}deno.lock"
+            if [[ -f "$cfg" && -f "$lock" ]]; then
+              deno test -A --config="$cfg" --lock="$lock" --frozen "${fn_dir}index.test.ts"
+            elif [[ -f "$cfg" ]]; then
+              deno test -A --config="$cfg" "${fn_dir}index.test.ts"
+            else
+              deno test -A "${fn_dir}index.test.ts"
+            fi
+          done

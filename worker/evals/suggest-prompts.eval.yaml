@@ -1,0 +1,100 @@
+# suggest-prompts anchoring eval.
+#
+# Separate config from promptfooconfig.yaml (which owns the analyze-stage model
+# comparison) because this one answers a different question: not "which model is
+# cheapest/best" but "does the prompt reliably produce ANCHORED questions".
+#
+# Run from worker/evals/:
+#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c suggest-prompts.eval.yaml
+#   npx promptfoo@latest view
+#
+# Records below are SYNTHETIC — never commit real user parts, descriptions or summaries
+# here. promptfooconfig.yaml has carried that warning since it was written; this file did
+# not, and a real part record with a formative memory in its summary reached source
+# control as a result. A fixture only has to be REALISTIC, which invented material is.
+#
+# The regression this pins (2026-07-25): with a strongly-stated "never name the part"
+# prohibition and a weakly-stated "evoke its theme" requirement, the model satisfied the
+# prohibition by saying nothing — emitting "What does that feeling want you to know about
+# it?" for a part that had a 214-char description and a 294-char summary. The prompt is
+# rendered ALONE on a card — the client maps server prompts to text only and drops
+# target_id, so no part name appears beside the question and a bare pointer refers to
+# nothing the user can see. (That rendering lives in the separate goodparts client repo,
+# src/components/journal/promptGenerator.ts — named for traceability, not a path in this
+# repo.)
+#
+# Records below are SYNTHETIC — never commit real user journal text here.
+description: suggest-prompts — anchored-question check
+
+prompts:
+  - file://suggest-prompts.prompt.js
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    config:
+      temperature: 0.5
+      response_format: { type: json_object }
+  - id: openrouter:deepseek/deepseek-v4-flash
+    config:
+      temperature: 0.5
+      response_format: { type: json_object }
+
+defaultTest:
+  options:
+    # The GRADER for the llm-rubric below. Deliberately NOT listed under `providers:` —
+    # that list is what gets tested, and Sonnet is not a candidate here. Grading with a
+    # stronger model than the ones under test is the point. (`promptfoo validate`
+    # confirms a grader outside `providers:` is valid; in promptfooconfig.yaml Sonnet
+    # appears in both lists only because there it IS a candidate under comparison.)
+    provider: openrouter:anthropic/claude-sonnet-4.6
+  assert:
+    - type: is-json
+    - type: javascript
+      value: file://assert-anchored.js
+    - type: llm-rubric
+      value: >
+        Every question is ANCHORED: a reader seeing the question completely alone — with
+        no part name, label, or description anywhere on screen — can tell which specific
+        experience of theirs is being asked about, because the question names a concrete
+        situation, felt quality, or behaviour drawn from the record. Score LOW if any
+        question leans on a bare pointer ("that feeling", "that pressure", "this thing",
+        a standalone "it") that would leave the reader asking "which feeling?". Also
+        require: the part's name and its IFS role label (PROTECTOR/EXILE/FIREFIGHTER/
+        MANAGER) never appear; the question is genuinely open rather than confirming the
+        system's read; the tone is warm and non-clinical. A descriptive phrase like "that
+        watchful voice" is GOOD — it anchors without labelling.
+
+tests:
+  # The exact shape that failed in production: rich description + summary, no excuse for
+  # a placeholder.
+  - vars:
+      record: |
+        PARTS:
+        [p0] The Time-Keeper (MANAGER, freq 1) — desc: Tracks how long everything is taking and narrates how far behind we are. Shows up hardest on Sunday nights and before deadlines, counting hours out loud. — summary: Keeps a running ledger of lost time. Believes that if it stops counting, the day will collapse and nothing will get done at all.
+
+        PEOPLE:
+        (none)
+  - vars:
+      record: |
+        PARTS:
+        [p0] The Tin Soldier (EXILE, freq 1) — desc: Carries the sense of having to stay upright whatever happens, and of not being allowed to want anything for itself. — summary: Stands very still when attention arrives. Learned early that needing something was what made things worse; still braces for that now.
+
+        PEOPLE:
+        (none)
+  # Thin record — the model has only the situation to work with, and STILL must not fall
+  # back to "that feeling".
+  - vars:
+      record: |
+        PARTS:
+        [p0] The Second-Guesser (MANAGER, freq 1) — desc: Rereads sent messages looking for the wrong word. — summary: (none)
+
+        PEOPLE:
+        (none)
+  # Mixed: a person may be named, a part may not — checks the asymmetry holds.
+  - vars:
+      record: |
+        PARTS:
+        [p0] The Peacekeeper (MANAGER, freq 3) — desc: Smooths the room before anyone raises their voice, changing the subject or making a joke. — summary: (none)
+
+        PEOPLE:
+        [m0] Dana (sister) — summary: (none)

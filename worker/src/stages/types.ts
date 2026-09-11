@@ -1,0 +1,103 @@
+/** Shared state threaded through the pipeline stages for one entry. */
+export interface StageContext {
+  entryId: string;
+  userId: string;
+  transcript: string;
+  cleanedTranscript: string | null;
+  analysis?: AnalysisResult;
+  /**
+   * This entry's embedding, set by `embedStage` for the stages that run after it.
+   * Absent when embedding failed or the transcript was empty — every consumer must
+   * treat that as "no similarity available" and fall back, never as an error.
+   */
+  embedding?: number[];
+}
+
+export interface Stage {
+  /** Value written to pipeline_jobs.stage while this stage runs. */
+  name: string;
+  run(ctx: StageContext): Promise<void>;
+}
+
+export interface DetectedPart {
+  name: string;
+  roleCategory: "PROTECTOR" | "EXILE" | "FIREFIGHTER" | "MANAGER" | "UNKNOWN";
+  description?: string;
+  quote?: string;
+  sentiment?: number;
+  /**
+   * How the user was relating to this part in this entry — not which part it is, but
+   * whether they spoke AS it or ABOUT it. Null when the entry did not show one.
+   *
+   * Roughly ordered (blended at one end, compassionate at the other) and deliberately a
+   * label rather than a 1-5 number, so no mean can be taken of it without someone
+   * choosing a mapping on purpose. GOO-377.
+   */
+  stance: "blended" | "critical" | "observing" | "curious" | "compassionate" | null;
+}
+
+export interface AnalysisResult {
+  title: string | null;
+  mood: { primary: string; score: number };
+  themes: string[];
+  summary: string;
+  parts: DetectedPart[];
+}
+
+const VALID_ROLES = new Set(["PROTECTOR", "EXILE", "FIREFIGHTER", "MANAGER", "UNKNOWN"]);
+
+export function coerceRole(value: unknown): DetectedPart["roleCategory"] {
+  const v = String(value ?? "").toUpperCase();
+  return (VALID_ROLES.has(v) ? v : "UNKNOWN") as DetectedPart["roleCategory"];
+}
+
+/**
+ * The stance vocabulary (GOO-377). Lower-case everywhere, exactly these five.
+ *
+ * THIS IS THE ENFORCEMENT COPY. The vocabulary exists at four sites, which is a known
+ * hazard rather than an oversight — it crosses a process boundary (worker → db) and a
+ * network one (db → client):
+ *
+ *   here                                       VALID_STANCES + coerceStance — the enforcement
+ *   supabase/migrations/20260813000002_…sql     the entry_parts_stance_known CHECK — the backstop
+ *   ./analyze.ts                                STANCE_GUIDE in the prompt — only a request
+ *   goodparts client                            per-appearance rendering — degrades structurally
+ *
+ * A fifth copy lags on purpose: worker/evals/analyze.prompt.js mirrors the SYSTEM constant
+ * for the model-comparison rig (CLAUDE.md requires editing both together). It carries the
+ * stance additions, but predates other worker prompt changes — GOO-432 tracks that.
+ *
+ * One collision worth knowing before you grep: "blended" is ALSO a part-to-part relationship
+ * type in ./map-relationships.ts, written to a different table on a different axis. A search
+ * for it returns both vocabularies, and they are unrelated — one is how the user relates to a
+ * part, the other is how two parts relate to each other.
+ *
+ * Every detected part passes through coerceStance before any write, so the CHECK should
+ * never fire in normal operation; it is there for a write that bypassed this function. The
+ * prompt cannot enforce anything at all — a model returning "detached" is an ordinary
+ * event, not an error, and it lands here as null.
+ */
+const VALID_STANCES = new Set(["blended", "critical", "observing", "curious", "compassionate"]);
+
+/**
+ * Mirrors `coerceRole` in shape, and differs from it in exactly one way that matters:
+ * an unrecognised value becomes NULL, never a default.
+ *
+ * coerceRole has UNKNOWN to fall back on — a real not-yet-classified sentinel, and every
+ * part genuinely has SOME functional role even before we can name it. Stance has no such
+ * sentinel, because there is no unknown-but-present way of relating: either the entry
+ * showed how the user was meeting the part or it did not. Coercing an unrecognised label
+ * to, say, "observing" would be inventing a claim about somebody's inner life from a
+ * parsing failure. Null is the honest answer and the client renders nothing for it.
+ *
+ * The `typeof` guard is the second, smaller divergence, and it is not pedantry: coerceRole's
+ * `String(value ?? "")` accepts a one-element array, because `String(["curious"])` is
+ * `"curious"`. A hedging model returning `"stance": ["curious"]` is exactly that shape, and
+ * unwrapping it would be reading a stance out of a structure we never asked for. Only a
+ * string is a stance.
+ */
+export function coerceStance(value: unknown): DetectedPart["stance"] {
+  if (typeof value !== "string") return null;
+  const v = value.trim().toLowerCase();
+  return (VALID_STANCES.has(v) ? v : null) as DetectedPart["stance"];
+}

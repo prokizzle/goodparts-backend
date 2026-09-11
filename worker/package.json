@@ -1,0 +1,28 @@
+{
+  "name": "goodparts-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "External pipeline worker: polls the entry_pipeline pgmq queue and runs the LLM stages, writing results to Supabase Postgres.",
+  "engines": {
+    "node": ">=24.13.0"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "node --watch src/index.ts",
+    "typecheck": "tsc -p tsconfig.typecheck.json && tsc -p tsconfig.tests.json",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
+  },
+  "dependencies": {
+    "@sentry/node": "10.70.0",
+    "@supabase/supabase-js": "2.112.3",
+    "postgres": "^3.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "typescript": "^5.7.3",
+    "vitest": "4.1.11"
+  }
+}
