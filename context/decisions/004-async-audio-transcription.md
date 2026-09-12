@@ -16,8 +16,9 @@ resident anywhere, and what happens when the completion signal does not arrive.
 
 The bucket is sized for the workload: `20260724000002_entry_audio_bucket.sql`
 creates `entry-audio` with a 60 MiB byte cap, annotated "(~30 min @ 16 kHz mono
-16-bit is ~57 MB)". `supabase/config.toml` expresses the same deployed intent as
-`63MB`, the smallest Supabase Branching-accepted decimal spelling above 60 MiB.
+16-bit is ~57 MB)". `supabase/config.toml` keeps the global Storage ceiling at
+`63MB`, the smallest Supabase Branching-accepted decimal spelling above 60 MiB,
+but does not redeclare the bucket; the migration is the sole owner of that row.
 
 ## Decision
 

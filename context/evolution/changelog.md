@@ -1,15 +1,18 @@
 # Changelog
 
-## 2026-09-11 — Supabase Preview accepts the entry-audio size config
+## 2026-09-11 — Supabase Preview stops re-applying the entry-audio bucket
 
 - **Bug**: Supabase Preview failed branch setup with `EntityTooLarge` while applying the
   `entry-audio` Storage bucket. The config used `60MiB`; the Branching API accepts decimal
   `file_size_limit` suffixes such as `MB`, and the invalid suffix surfaced as the same
-  payload-too-large error the earlier global-ceiling fix was trying to prevent.
-- **Fix**: `supabase/config.toml` now uses `63MB` for the global and `entry-audio` bucket
-  limits, which stays above the migration's 60 MiB byte cap without using the rejected
-  suffix. `scripts/check-supabase-config.test.mjs` asserts committed Storage limits use the
-  decimal suffixes Supabase Branching accepts.
+  payload-too-large error the earlier global-ceiling fix was trying to prevent. A PR preview
+  branch accepted `63MB`, but the production-branch sync still failed because `config.toml`
+  continued to re-apply a live bucket that the SQL migration already owns.
+- **Fix**: `supabase/config.toml` now uses `63MB` only for the global Storage ceiling and no
+  longer declares `[storage.buckets.entry-audio]`; preview branches still create the bucket
+  from `20260724000002_entry_audio_bucket.sql`, while production sync stops rewriting the
+  live bucket. `scripts/check-supabase-config.test.mjs` asserts both the accepted decimal
+  limit units and that `entry-audio` stays migration-owned.
 
 ## 2026-09-11 — Migration lint handles monorepo-import merge pushes
 

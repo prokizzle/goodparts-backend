@@ -144,7 +144,7 @@ Configuration is **fail-closed**: `DATABASE_URL` and `AI_GATEWAY_API_KEY` throw 
 ├── docs/superpowers/           # design specs and implementation plans
 ├── scripts/                    # BecomingOne Firestore -> Supabase seeding (+ node:test)
 ├── supabase/
-│   ├── config.toml             # local stack, entry-audio storage bucket
+│   ├── config.toml             # local stack + global Storage ceiling (buckets are migration-owned)
 │   ├── functions/              # Deno edge functions (transcribe, suggest-part-names)
 │   ├── migrations/             # ordered SQL: schema, RLS, grants, RPCs, queues, cron
 │   └── tests/                  # pgTAP

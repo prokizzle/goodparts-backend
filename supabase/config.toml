@@ -128,37 +128,27 @@ port = 54324
 enabled = true
 # The maximum file size allowed (e.g. "5MB", "500KB").
 #
-# Must be >= the largest per-bucket limit below. entry-audio's migration asks for
-# 60MiB (62914560 bytes), so the Supabase Branching config uses the smallest
-# accepted decimal spelling above that cap.
-# global ceiling under that is not a smaller bucket — it is a bucket that cannot be
-# applied at all: the API rejects the update with
+# Must be >= the largest bucket cap created by migrations. entry-audio asks for 60MiB
+# (62914560 bytes), so the Supabase Branching config uses the smallest accepted decimal
+# spelling above that cap.
+#
+# A global ceiling under the migration-owned bucket is not a smaller bucket — it is a
+# bucket that cannot be applied at all: the API rejects the update with
 #   413 EntityTooLarge {"code":"EntityTooLarge","message":"The object exceeded the maximum allowed size"}
-# which is what failed every Supabase Preview deploy, on master as well as on PRs.
-# Production already runs entry-audio at 60MiB (62914560 bytes), so this keeps the
-# declared ceiling above the deployed reality rather than lowering it.
+# which is what failed Supabase Preview deploys.
 file_size_limit = "63MB"
 
-# Uncomment to configure local storage buckets
+# Bucket rows are migration-owned here, not config-owned. Keeping `entry-audio` out of
+# this block prevents the Supabase Git integration from re-applying a live bucket's cap on
+# production-branch sync; preview branches still get the bucket from
+# 20260724000002_entry_audio_bucket.sql.
+#
+# Uncomment to configure a bucket that is intentionally owned by config.toml.
 # [storage.buckets.images]
 # public = false
 # file_size_limit = "50MiB"
 # allowed_mime_types = ["image/png", "image/jpeg"]
 # objects_path = "./images"
-
-# entry-audio: transient private bucket for long-recording WAV uploads (Phase 4
-# async transcription). Client uploads {uid}/{jobId}.wav; the worker downloads
-# + deletes it after handing it to AssemblyAI. See migration 20260724000002.
-# No objects_path: nothing needs pre-seeding into local storage — every object
-# here is uploaded transiently by the client at runtime, and the local CLI's
-# directory-seeding step sniffs each seed file's mime type from its bytes
-# (resolving real WAV audio to "audio/wave", not "audio/wav"/"audio/x-wav"),
-# which would fail bucket validation against our intentionally narrow
-# allowed_mime_types below.
-[storage.buckets.entry-audio]
-public = false
-file_size_limit = "63MB"
-allowed_mime_types = ["audio/wav", "audio/x-wav"]
 
 # Allow connections via S3 compatible clients
 [storage.s3_protocol]
