@@ -1,6 +1,6 @@
 {
-  "purpose": "Every rejection the two admit RPCs and assert_subject_owned can raise, classified by whether reaching it PROVES no public.entries row references the audio object the caller just uploaded. The mobile client (goodparts/src/services/audioCleanupPolicy.ts) deletes that object only on codes marked provesNoEntryRow. A wrong true costs the user their recording; a wrong false costs one orphaned object in a private bucket. When they disagree, choose false.",
-  "checkedBy": "scripts/check-migration-hygiene.mjs — replays the migrations in version order, extracts every `raise exception` literal reachable from the current effective definitions of submit_entry, submit_audio_entry and assert_subject_owned, and fails if this file does not list all of them with matching sqlstate and raisedIn. A raise it cannot parse fails the check rather than being skipped.",
+  "purpose": "Every rejection the two admit RPCs, assert_subject_owned and assert_expected_caller can raise, classified by whether reaching it PROVES no public.entries row references the audio object the caller just uploaded. The mobile client (goodparts/src/services/audioCleanupPolicy.ts) deletes that object only on codes marked provesNoEntryRow. A wrong true costs the user their recording; a wrong false costs one orphaned object in a private bucket. When they disagree, choose false.",
+  "checkedBy": "scripts/check-migration-hygiene.mjs — replays the migrations in version order, extracts every `raise exception` literal reachable from the current effective definitions of submit_entry, submit_audio_entry, assert_subject_owned and assert_expected_caller, and fails if this file does not list all of them with matching sqlstate and raisedIn. A raise it cannot parse fails the check rather than being skipped. scripts/admit-manifest-copy.test.mjs separately fails if the mobile app's copy (apps/goodparts/src/services/admit-rejection-codes.json) disagrees with this file on the code set or on any code's sqlstate, raisedIn, provesNoEntryRow or noEntryRowProof.",
   "fields": {
     "sqlstate": "The errcode on the raise, verbatim.",
     "raisedIn": "The function(s) whose body literally contains the raise. assert_subject_owned's codes surface through both admit RPCs, which call it.",
@@ -12,7 +12,7 @@
     },
     "why": "Why the classification holds."
   },
-  "definitionsFrom": "supabase/migrations/20260812000003_subject_assert_distinguishes_fresh_admit.sql (all three functions) and supabase/migrations/20260808000002_entry_subject_reference.sql (the 3-arg submit_entry delegator, a `language sql` wrapper that raises nothing of its own).",
+  "definitionsFrom": "supabase/migrations/20260812000003_subject_assert_distinguishes_fresh_admit.sql (all three functions) and supabase/migrations/20260808000002_entry_subject_reference.sql (the 3-arg submit_entry delegator, a `language sql` wrapper that raises nothing of its own), superseded for submit_entry and submit_audio_entry by supabase/migrations/20260913000001_rpcs_reject_unexpected_caller.sql, which also defines assert_expected_caller.",
   "codes": {
     "not_authenticated": {
       "sqlstate": "28000",
@@ -125,6 +125,13 @@
       "provesNoEntryRow": false,
       "noEntryRowProof": "none",
       "why": "A FAILED row for this audio_object_key was found and its status changed under the re-admit UPDATE, so a row certainly references the object."
+    },
+    "session_mismatch": {
+      "sqlstate": "28000",
+      "raisedIn": ["assert_expected_caller"],
+      "provesNoEntryRow": false,
+      "noEntryRowProof": "none",
+      "why": "The call arrived under a different account than the client stated (GOO-557). It is rejected at the top, before any lookup, but that proves nothing about the object: the account the client meant may already have admitted an entry for it on an earlier attempt, and this call cannot see that account's rows. Deleting the object on this code could strand a live entry, so it is not whitelisted."
     }
   }
 }

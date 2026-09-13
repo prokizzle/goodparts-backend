@@ -70,9 +70,11 @@ const MANIFEST_FILE = 'supabase/manifests/admit-rejection-codes.json';
 /**
  * The functions whose rejections the client acts on. `assert_subject_owned` is here in
  * its own right rather than only through its callers: it is where the `_no_entry` suffix
- * is decided, and its raises never appear in an admit RPC's body.
+ * is decided, and its raises never appear in an admit RPC's body. `assert_expected_caller`
+ * is here for the same reason: both admit RPCs call it, and its `session_mismatch` raise
+ * appears only in its own body (GOO-557).
  */
-const ADMIT_FUNCTIONS = ['submit_entry', 'submit_audio_entry', 'assert_subject_owned'];
+const ADMIT_FUNCTIONS = ['submit_entry', 'submit_audio_entry', 'assert_subject_owned', 'assert_expected_caller'];
 
 /** Values `noEntryRowProof` may take; see the manifest's own `fields` block for what each means. */
 const PROOF_KINDS = new Set(['ordering', 'rollback', 'none']);
