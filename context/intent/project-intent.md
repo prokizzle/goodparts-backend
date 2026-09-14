@@ -106,7 +106,9 @@ Testing and CI, stated honestly:
   the repository's migrations with production.
 - **An offline evaluation harness** compares models and prompts against synthetic
   fixtures. It is local-only and is not wired into CI.
-- The repository contains no license file.
+- The monorepo root carries a proprietary `LICENSE`. Third-party dependencies remain under
+  their own licenses, and CI gates the tracked lockfiles against the repository allowlist
+  before any install runs.
 
 ## Current Features
 

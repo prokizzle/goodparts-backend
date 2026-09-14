@@ -345,4 +345,8 @@ Further guidance: [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
-No license file is present in this repository.
+See the repository-root [LICENSE](../LICENSE).
+
+The repository's own source is proprietary and confidential. Third-party dependencies remain
+under their own licenses, and `scripts/check-licenses.mjs` gates the tracked lockfiles in CI
+before any install runs.

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-09-14 — Backend docs follow the proprietary root license gate
+
+- **Why**: PR #380 added a proprietary root `LICENSE` and the cross-surface
+  `scripts/check-licenses.mjs` gate, but backend-facing docs still claimed the repository had
+  no license file.
+- **Fix**: `backend/README.md` now points at the monorepo root `LICENSE` and says the source
+  is proprietary while third-party dependencies keep their own licenses. The backend project
+  intent now records the same CI gate and fail-closed timing: lockfiles are checked before any
+  install runs.
+- **Deliberately unchanged**: `apps/becomingone/packages/meditation-audio/package.json` and
+  `apps/becomingone/packages/meditation-popup/package.json` still declare `"license": "MIT"`.
+  That mismatch with the proprietary repo-level notice is deferred on purpose, because those
+  native modules ship inside existing app binaries and changing their manifests is bundled with
+  Expo fingerprint / store-build handling tracked separately from the CI gate.
+
 ## 2026-09-14 — Backend workflows path-filtered, all CI on the self-hosted pool (GOO-583)
 
 - **Why**: after the monorepo fold the six backend workflows still carried GOO-478's premise
