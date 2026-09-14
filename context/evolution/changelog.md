@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-09-13 — Separate Shanks Awareness Training catalog
+
+Added independent content, reflections, and session tables with the existing owner-RLS
+and column-grant contract. A shared client table map selects the catalog without changing
+old BecomingOne clients. See decision 014. Migration requires deployment before Shanks
+can read its catalog; the design handoff contains no recordings to seed.
+
 ## 2026-09-11 — Supabase Preview stops re-applying the entry-audio bucket
 
 - **Bug**: Supabase Preview failed branch setup with `EntityTooLarge` while applying the

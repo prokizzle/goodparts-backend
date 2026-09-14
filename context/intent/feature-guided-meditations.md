@@ -2,7 +2,8 @@
 
 ## What
 
-A library of guided meditation and course content that every signed-in user shares. The
+Each app has its own library of guided meditation and course content. Signed-in users
+of that app share its library; courses and personal practice history stay separate between apps. The
 library holds meditations (each with a title, theme, duration, cover art, narrator,
 mantra, and optional ambient audio), the ordered audio segments some meditations are
 built from (introduction, body, rescue, closing), and courses that group meditations into
@@ -61,7 +62,11 @@ content they already valued instead of starting from an empty shelf.
 - [x] A user's own reflections and sessions reach their device as they change, and a user
       never receives another user's changes.
 
+- Separate apps do not show each other’s catalog or personal practice history.
+
 ## Related
+
+- [Separate Meditation Catalogs](../decisions/014-separate-meditation-catalogs.md)
 
 - [Project Intent](project-intent.md)
 - [Decision: Database as Authority](../decisions/002-database-as-authority.md)
