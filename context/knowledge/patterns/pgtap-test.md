@@ -141,8 +141,9 @@ rollback;
   `resolve_prompt_test.sql`, `prompts_realtime_test.sql`,
   `expire_stale_insights_test.sql`, `becomingone_rls_test.sql` — same shape applied to
   their respective RPCs and policies.
-- `.github/workflows/pgtap.yml` — runs `supabase test db` in CI for changes under
-  `supabase/**`.
+- `.github/workflows/backend-pgtap.yml` (at the repository root) — runs `supabase test db`
+  on the self-hosted pool for changes to `backend/supabase/migrations/**/*.sql`,
+  `backend/supabase/tests/**/*.sql` or `backend/supabase/config.toml`.
 
 ## Related
 - [Decision: Testing Strategy](../../decisions/011-testing-strategy.md)

@@ -40,15 +40,7 @@ The `@` prefix below is an agent-tooling reference convention (the form Claude C
 
 ## Setup Commands
 
-Enable the pre-push hook (once per clone — cloning does not carry `core.hooksPath`):
-
-```bash
-git config core.hooksPath .githooks
-```
-
-**Set this only on a branch that actually contains `.githooks/`** — i.e. once this has landed on `master`. `core.hooksPath` is repository-wide configuration, but `.githooks/` is branch *content*. Point it at a directory that does not exist on your checked-out branch and git runs **no hooks at all** — not the repo's, and not the global ones in `~/.codex/git-hooks` that this setting overrides. It fails silently, which is the worst way for a verification tool to fail. If you ever check out a branch predating this directory, `git config --unset core.hooksPath` restores the global hooks.
-
-It runs only the checks the changed paths warrant, chains the global ECC hook so nothing is lost, and skips the pgTAP suite with a warning when Docker or the local stack is unavailable rather than blocking the push. Bypass with `SKIP_PREPUSH=1 git push`.
+`.githooks/pre-push` is the standalone backend repository's hook and is **not wired up** in the monorepo (see the root `CLAUDE.md`). Do not set `core.hooksPath` for it; `README.md` explains why and lists what it checks. Run the commands under Testing Instructions for the paths you changed.
 
 Install worker dependencies:
 
@@ -281,7 +273,7 @@ Before considering an implementation complete:
 - [ ] A decision file exists for any new technical choice, written before the implementation.
 - [ ] Code follows the documented patterns.
 - [ ] Existing decisions are respected, or explicitly superseded.
-- [ ] The relevant tests pass — `supabase test db` and Squawk for migrations; `npm test` and `npm run typecheck` in `worker/`; `deno test -A supabase/functions/` for edge functions. CI runs all four, but path filters mean only the workflows matching your changed paths will fire.
+- [ ] The relevant tests pass — `supabase test db` and Squawk for migrations; `npm test` and `npm run typecheck` in `worker/`; `deno test -A` with each changed function's own `--config`, `--lock` and `--frozen` for edge functions (the commands are in `CLAUDE.md`). CI runs only the backend workflows whose paths you changed. None of them is a required check: a red one does not block the merge by itself.
 - [ ] Context updated to reflect the change.
 - [ ] Changelog updated.
 

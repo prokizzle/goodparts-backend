@@ -1,9 +1,9 @@
 # Feeling Mindful Supabase
 
-[![pgTAP](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/pgtap.yml/badge.svg)](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/pgtap.yml)
-[![Migration Lint](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/migration-lint.yml/badge.svg)](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/migration-lint.yml)
-[![Worker](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/worker.yml/badge.svg)](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/worker.yml)
-[![Edge Functions](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/edge-functions.yml/badge.svg)](https://github.com/feeling-mindful/feeling-mindful-supabase/actions/workflows/edge-functions.yml)
+[![pgTAP](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-pgtap.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-pgtap.yml)
+[![Migration Lint](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-migration-lint.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-migration-lint.yml)
+[![Worker](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-worker.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-worker.yml)
+[![Edge Functions](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-edge-functions.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-edge-functions.yml)
 
 Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The repo owns the Postgres schema, row-level security policies, the queue-backed entry analysis pipeline, async long-audio transcription, RevenueCat subscription webhook handling, and BecomingOne meditation content migration tooling.
 
@@ -79,7 +79,7 @@ Node caps the complete inbound request-header block at 8 KiB, so an oversized W3
 
 ## Getting Started
 
-Prerequisites: Node.js 24.13+ (the `engines` floor; CI runs exactly that), npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions.
+Prerequisites: Node.js 24.13+ (the `engines` floor; `backend-worker.yml` tests on that minor), npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions.
 
 Start Supabase locally:
 
@@ -140,7 +140,7 @@ Configuration is **fail-closed**: `DATABASE_URL` and `AI_GATEWAY_API_KEY` throw 
 
 ```text
 .
-├── .github/workflows/          # migration-lint (Squawk), pgtap
+├── .githooks/pre-push          # standalone-repo hook; not wired up in the monorepo
 ├── docs/superpowers/           # design specs and implementation plans
 ├── scripts/                    # BecomingOne Firestore -> Supabase seeding (+ node:test)
 ├── supabase/
@@ -174,7 +174,7 @@ Each edge function splits into `handler.ts` (all logic plus pure, testable helpe
 
 ## Development Workflow
 
-Branch off `master` and open a pull request; both CI workflows key off `master` and pull requests.
+Branch off `main` and open a pull request against it. The backend's CI workflows run on pull requests and on pushes to `main` that touch their paths; the list is under Testing below.
 
 Database changes — migrations are the source of truth and are **additive**. Never edit a migration that has landed; add a new ordered one (the `submit_audio_entry` and `reconcile_*` chains are each a sequence of refinements):
 
@@ -292,33 +292,33 @@ npx promptfoo@latest view
 
 See [`worker/evals/README.md`](worker/evals/README.md) for the rubric, the schema assertions, and why word count is deliberately not asserted.
 
-Continuous integration runs four path-filtered workflows, one per layer:
+Continuous integration lives in `.github/workflows/` at the monorepo root. Six workflows cover the backend. Each is path-filtered on both pull requests and pushes to `main`, and each also triggers on its own workflow file. Paths are from the repository root:
 
-| Workflow | Triggers on | Runs |
-|---|---|---|
-| `migration-lint.yml` | `supabase/migrations/**` | Squawk 2.62.0 over changed migrations only |
-| `pgtap.yml` | `supabase/migrations/**`, `supabase/tests/**` | `supabase test db` (Supabase CLI 2.113.0) |
-| `worker.yml` | `worker/**` | `npm ci`, typecheck, Vitest, build (Node 24.13 floor) |
-| `edge-functions.yml` | `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` (Deno 2.9.5) |
+| Workflow | Check | Triggers on | Runs |
+|---|---|---|---|
+| `backend-migration-lint.yml` | `Squawk` | `backend/supabase/migrations/**/*.sql`, `backend/.squawk.toml` | Squawk 2.62.0 over changed migrations only |
+| `backend-pgtap.yml` | `pgTAP` | `backend/supabase/migrations/**/*.sql`, `backend/supabase/tests/**/*.sql`, `backend/supabase/config.toml` | `supabase db start`, then `supabase test db` (Supabase CLI 2.113.0) |
+| `backend-worker.yml` | `Typecheck, test, build` | `backend/worker/**`, `backend/supabase/functions/**` | `npm ci`, typecheck, Vitest, build (Node 24.13 floor) |
+| `backend-edge-functions.yml` | `Check, lint, test` | `backend/supabase/functions/**` | per-function `deno check`, `deno lint`, per-function `deno test -A` (Deno 2.9.5) |
+| `backend-worker-integration.yml` | `SQL integration` | `backend/worker/**`, `backend/supabase/migrations/**`, `backend/supabase/config.toml` | `npm ci`, `supabase db start`, `npm run test:integration` against the local stack |
+| `backend-scripts.yml` | `Unit tests, migration hygiene` | `backend/scripts/**`, `backend/supabase/**`, `backend/worker/package.json`, `backend/worker/package-lock.json`, `apps/goodparts/src/services/admit-rejection-codes.json` | `node --test 'scripts/*.test.mjs'` (including the supabase-js pin and admit-manifest copy checks), then `check-migration-hygiene.mjs origin/main` |
 
-All run on the self-hosted runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.
+`backend-migration-drift.yml` runs daily at 14:00 UTC or by manual dispatch and compares the repository's migrations with production, read-only; see [`docs/ci-migration-drift.md`](docs/ci-migration-drift.md).
 
-Those filters leave gaps — `supabase/config.toml` is in no workflow's paths, yet a bad value there breaks the stack `pgtap.yml` runs against. `.githooks/pre-push` covers them locally. Enable it once per clone:
+None of these is a required check. Branch protection on `main` requires only `ci`, `deps` and `actionlint`, which belong to the mobile app's `ci.yml` and to `lint-workflows.yml`. A red backend check shows on the PR but does not block the merge by itself, and a green PR means only that the workflows matching its paths passed. When a test starts reading a new path, add that path to its workflow's filters, on both triggers.
 
-```bash
-git config core.hooksPath .githooks
-```
+Every job runs on the self-hosted Linux pool (`runs-on: [self-hosted, linux]`), pgTAP and SQL integration included: each runner pod carries a `docker:dind` sidecar, which is where `supabase db start` gets Docker. Nothing runs on GitHub-hosted runners, whose minutes are capped for the org (GOO-583). `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.
 
-> **Set it only while on a branch that contains `.githooks/`.** `core.hooksPath` is repo-wide config; `.githooks/` is branch content. Aimed at a directory absent from your current branch, git runs **no hooks at all** — neither the repo's nor the global ones this setting overrides — and says nothing. `git config --unset core.hooksPath` restores the global hooks.
+`.githooks/pre-push` is the standalone backend repository's pre-push hook. It is kept but **not wired up** in the monorepo (see the root `CLAUDE.md`), and `git config core.hooksPath .githooks` would not enable it: that value resolves against the repository root, where there is no `.githooks/`, so git would run no hooks at all, including the global ones the setting overrides. Pointed at `backend/.githooks` it would still check nothing, because it matches paths relative to `backend/` (`^worker/`, `^supabase/`) while git reports them from the repository root. Its references to `origin/master`, for the merge base and for the fetch before the hygiene check, are also wrong for this repository, which has only `main`. What it checked, keyed on paths relative to `backend/`:
 
 | Changed paths | Hook runs |
 |---|---|
 | `worker/**` | typecheck + Vitest |
-| `supabase/functions/**` | `deno check`, `deno lint`, `deno test -A` |
-| `supabase/migrations/**` | Squawk on the changed files |
+| `supabase/functions/**` | per-function `deno check`, `deno lint`, per-function `deno test -A` |
+| `supabase/migrations/**` | migration hygiene, then Squawk (unpinned) on the changed files |
 | `supabase/{migrations,tests}/**`, `supabase/config.toml` | `supabase migration up` + `supabase test db` |
 
-Nothing relevant changed means the hook exits immediately. It applies pending migrations with `migration up`, never `db reset`, so it cannot wipe local dev data. Missing Docker, a stopped local stack, or absent Deno produce a warning and a skip rather than a blocked push — only real check failures block. Bypass with `SKIP_PREPUSH=1 git push`, or persistently with `touch .git/hooks-disable`.
+It has no counterpart to `backend-scripts.yml`'s unit tests, supabase-js pin guard or admit-manifest copy check, and does not run the SQL integration suite.
 
 ## Contributing
 

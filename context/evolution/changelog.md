@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-09-14 — Backend workflows path-filtered, all CI on the self-hosted pool (GOO-583)
+
+- **Why**: after the monorepo fold the six backend workflows still carried GOO-478's premise
+  that they were required checks, so all six started on every PR. Five took a runner pod on
+  every push only for an in-job detect step to skip the work, and `backend-scripts.yml` ran
+  its tests in full. Branch protection on `main` requires only
+  `ci`, `deps` and `actionlint`. pgTAP also still ran on `ubuntu-latest`, and the org's
+  GitHub-hosted minutes are capped by a hard budget.
+- **Fix (#388)**: `backend-edge-functions.yml`, `backend-migration-lint.yml`,
+  `backend-pgtap.yml`, `backend-scripts.yml`, `backend-worker.yml` and
+  `backend-worker-integration.yml` are path-filtered on both `pull_request` and `push`, with
+  identical lists, and the five detect steps are gone. `backend-scripts.yml`'s list is what its
+  tests read (`backend/scripts/**`, `backend/supabase/**`, the worker's package files, the
+  app's admit-manifest copy); pgTAP and Worker Integration also watch
+  `backend/supabase/config.toml`. `backend-pgtap.yml` moved to `[self-hosted, linux]`: Docker
+  comes from the runner pod's `docker:dind` sidecar, and the steps mirror Worker Integration's
+  (npm-installed Supabase CLI, best-effort image warm, one retry of `supabase db start`). Bare
+  `runs-on: self-hosted` became `[self-hosted, linux]`, since the bare label also matches the
+  org's macOS runner. In the app's `ci.yml`, `ci` and `deps` stay unfiltered but skip their
+  steps when nothing they read changed; a migration PR still runs `ci` in full for the
+  PostgREST embed check.
+- **Follow-up (#390)**: no `setup-node` step uses an Actions npm cache (`cache` inputs removed,
+  `package-manager-cache: false` on every step). On these pods `~/.npm` is already populated,
+  so each entry was 4.4–4.7 GB whatever the lockfile; restores and saves took minutes and often
+  failed, while `npm ci` took about 10–12 s with or without a hit.
+- **Context updated**: Decision 011 marks its GOO-478 section as pre-fold history and records
+  the post-fold required/optional split. README (badges, CI table, pre-push hook), AGENTS.md,
+  project intent, Decisions 001/006/010, the pgTAP and handler-split patterns, and
+  `docs/ci-migration-drift.md` now point at the `backend-*.yml` workflows.
+
 ## 2026-09-13 — Separate Shanks Awareness Training catalog
 
 Added independent content, reflections, and session tables with the existing owner-RLS

@@ -6,7 +6,7 @@ caught GOO-343/344.
 
 | Check | When it runs | Needs production access | Catches |
 | -- | -- | -- | -- |
-| `check-migration-hygiene.mjs` | PRs and pushes to main that touch `backend-scripts.yml`'s paths (`backend/supabase/**`, `backend/scripts/**`, and the other inputs listed in that workflow's header), pre-push | no | out-of-order additions, duplicate/malformed versions, uncommitted migration files |
+| `check-migration-hygiene.mjs` | PRs and pushes to main that touch `backend-scripts.yml`'s paths (`backend/supabase/**`, `backend/scripts/**`, and the other inputs listed in that workflow's header); by hand | no | out-of-order additions, duplicate/malformed versions, uncommitted migration files |
 | `check-migrations-applied.mjs` | `./worker/deploy.sh` | yes | code about to ship ahead of its schema |
 | `check-migration-drift.mjs` | daily (`backend-migration-drift.yml`), manual | yes | drift in either direction while nobody deployed |
 | `supabase db push` | `./worker/deploy.sh` | yes | refuses to apply an out-of-order migration |
@@ -26,7 +26,7 @@ on the strength of green CI.
 
 **It ignores the other direction on purpose.** A database ahead of the checkout is the
 normal state of a feature branch that has not rebased, so the gate prints a note and
-passes. On master that same condition means production is running SQL no checkout
+passes. On `main` that same condition means production is running SQL no checkout
 contains — real, and worth failing on. The daily check is the one that reads it that way.
 
 ## Setup — the one thing this needs
@@ -37,7 +37,7 @@ contains — real, and worth failing on. The daily check is the one that reads i
 ```bash
 # 1. Create a token at https://supabase.com/dashboard/account/tokens
 # 2. Add it to the repo (or the org, if other repos will want it)
-gh secret set SUPABASE_ACCESS_TOKEN --repo feeling-mindful/feeling-mindful-supabase
+gh secret set SUPABASE_ACCESS_TOKEN --repo feeling-mindful/goodparts
 # 3. Prove it works before waiting a day for the schedule
 gh workflow run backend-migration-drift.yml
 ```
@@ -90,5 +90,7 @@ drift check answers:
 
 The working-tree half of the previous case, caught before it becomes drift. Commit them.
 
-This one is only meaningful where there is a working tree, so it earns its keep in the
-pre-push hook; a fresh CI clone has no untracked files by construction.
+This one is only meaningful where there is a working tree, and nothing runs it there
+automatically now. `backend/.githooks/pre-push` used to, but that hook is not wired up in the
+monorepo. Run `node scripts/check-migration-hygiene.mjs` from `backend/` before pushing a
+migration. A fresh CI clone has no untracked files by construction.

@@ -40,8 +40,8 @@ Conventions that travel with the split:
 - `@supabase/supabase-js` is **version-pinned exactly** in each function's local
   `deno.json` (`npm:@supabase/supabase-js@2.112.3`), not a floating `@2` range and not a
   shared import map — so a function deploy is reproducible and independently rollable.
-  `scripts/check-supabase-js-pins.mjs` (run by `scripts.yml`) fails CI if any function's
-  pin or lock disagrees with the worker's, so bump every home in one change.
+  `scripts/check-supabase-js-pins.mjs` (run by `backend-scripts.yml`) fails CI if any
+  function's pin or lock disagrees with the worker's, so bump every home in one change.
 - A module-level `CORS` constant is spread into every response the handler returns,
   including the error responses, so a failure path is never a CORS-less 500.
 - The per-request Supabase client is constructed with the caller's forwarded `Authorization`
@@ -154,24 +154,22 @@ Deno.test('handler requires an Authorization header', async () => {
 });
 ```
 
-Run them with:
+Run them with that function's own `deno.json` and `deno.lock`, as CI does. A bare
+`deno test -A <path>` fails with `TS2307: Import "@supabase/supabase-js" not a dependency`,
+because Deno does not pick up the function's `deno.json` from `backend/`:
 
 ```bash
-deno test -A supabase/functions/transcribe/index.test.ts
-deno test -A supabase/functions/suggest-part-names/index.test.ts
+deno test -A --config=supabase/functions/transcribe/deno.json \
+  --lock=supabase/functions/transcribe/deno.lock --frozen supabase/functions/transcribe/index.test.ts
 ```
 
-Or, as CI runs them, over the whole directory at once:
-
-```bash
-deno test -A supabase/functions/
-```
-
-`.github/workflows/edge-functions.yml` gates every change under `supabase/functions/` on
-`deno check` (both entrypoints, which type-checks the handler modules transitively),
-`deno lint`, and that directory-wide `deno test -A`. `deno fmt --check` is deliberately
+`.github/workflows/backend-edge-functions.yml` (at the repository root) runs on every change
+under `backend/supabase/functions/`: `deno check` on each function's `index.ts` with its own
+config and lock (which type-checks the handler module transitively), `deno lint` over the
+directory, and `deno test -A` on each `index.test.ts` the same way. It is not a required
+check, so a red run does not block a merge by itself. `deno fmt --check` is deliberately
 excluded — these files use single quotes and `deno fmt` rewrites them to double, so gating
-on it would fail all six files at once.
+on it would fail every file at once.
 
 ## Files Using This Pattern
 

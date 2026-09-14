@@ -69,8 +69,8 @@ Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
 `embed-query/`), each split into `handler.ts`, a one-line `index.ts`, and
 `index.test.ts`, with an isolated `deno.json` pinning `@supabase/supabase-js` exact
 `2.112.3` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
-and added `scripts/check-supabase-js-pins.mjs`, run by `scripts.yml`, so the worker and
-every function must name the same version or CI fails).
+and added `scripts/check-supabase-js-pins.mjs`, run by `backend-scripts.yml`, so the worker
+and every function must name the same version or CI fails).
 
 **Error reporting and inbound header bound.** `@sentry/node` 10.70.0 (10.69.0 until GOO-469) is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.
@@ -87,7 +87,9 @@ as Vitest's graph and stay in `devDependencies`); pgTAP for the database, run by
 
 **Migration linting.** Squawk, configured by `.squawk.toml` and run per changed file by
 `.github/workflows/migration-lint.yml` (pinned `squawk-cli@2.57.0`).
-`.github/workflows/pgtap.yml` pins Supabase CLI `2.109.0`.
+`.github/workflows/pgtap.yml` pins Supabase CLI `2.109.0`. (Pre-fold file names and
+decision-time pins. The workflows are now `backend-migration-lint.yml` and
+`backend-pgtap.yml` and carry the current pins; see the GOO-407 section below.)
 
 **Prompt evaluation.** promptfoo, run locally against the configs in `worker/evals/`.
 

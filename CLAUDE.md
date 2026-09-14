@@ -39,7 +39,7 @@ supabase migration new <name>
 Migration lint (what CI runs, per changed file):
 
 ```bash
-npx --yes squawk-cli --config .squawk.toml supabase/migrations/<migration>.sql
+npx --yes squawk-cli@2.62.0 --config .squawk.toml supabase/migrations/<migration>.sql
 ```
 
 Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`. The bare `deno test -A <path>` fails standalone (`TS2307: Import "@supabase/supabase-js" not a dependency` — Deno does not auto-discover the function's own `deno.json` from this repo root), so pass `--config`/`--lock` explicitly, same as CI (`backend-edge-functions.yml`):
@@ -53,7 +53,7 @@ deno test -A --config=supabase/functions/embed-query/deno.json --lock=supabase/f
 Seed script and evals:
 
 ```bash
-node --test 'scripts/*.test.mjs'                     # what scripts.yml runs
+node --test 'scripts/*.test.mjs'                     # what backend-scripts.yml runs
 node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
 node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
 node scripts/check-migration-drift.mjs               # needs SUPABASE_ACCESS_TOKEN; read-only

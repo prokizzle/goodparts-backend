@@ -27,7 +27,8 @@ Four suites, one per layer:
 - **promptfoo** (`worker/evals/`) — offline prompt and model evaluation, run manually with
   `npx promptfoo@latest eval`.
 
-CI runs four path-filtered workflows, one per layer:
+When this decision was written, CI ran four path-filtered workflows, one per layer (what runs
+today is recorded under Outcomes, 2026-09-14):
 
 - `.github/workflows/pgtap.yml` — Supabase CLI pinned to `2.109.0`, `ubuntu-latest`.
 - `.github/workflows/migration-lint.yml` — `squawk-cli@2.57.0`, self-hosted runner, changed
@@ -36,7 +37,7 @@ CI runs four path-filtered workflows, one per layer:
 - `.github/workflows/edge-functions.yml` — Deno `v2.9.4`, `deno check`, `deno lint`,
   `deno test -A`; self-hosted.
 
-Only `pgtap.yml` uses `ubuntu-latest`, because `supabase db start` needs Docker.
+Only `pgtap.yml` used `ubuntu-latest`, because `supabase db start` needed Docker.
 
 ## Rationale
 
@@ -66,7 +67,8 @@ all.
 **Why the two CI workflows are split.** The comment above says it: keeping pgTAP separate
 from migration-lint means a lint-only change does not spin up Docker. `pgtap.yml` needs
 `ubuntu-latest` specifically — `# ubuntu-latest guarantees Docker, which \`supabase db start\`
-needs.`
+needs.` (Historical: pgTAP now runs on the self-hosted pool, whose runner pods get Docker from
+a dind sidecar; see Outcomes, 2026-09-14.)
 
 **Why the CI tool versions are pinned.** From `pgtap.yml`:
 
@@ -96,6 +98,12 @@ installs npm dependencies, and a worker-only change never starts Docker. The cos
 "CI is green" means only that the workflows matching the changed paths are green — which is
 why `AGENTS.md` still names the local commands per change type rather than deferring
 entirely to CI.
+
+(Historical: the two paragraphs above describe the four workflows of the standalone
+repository. Six backend workflows now run on PRs. A worker change also starts Worker
+Integration, which runs `supabase db start`, and a migration change starts Worker
+Integration's `npm ci` and pgTAP's npm install of the Supabase CLI. See Outcomes,
+2026-09-14.)
 
 **Two pgTAP operational facts worth knowing**, both recorded in `CLAUDE.md`:
 
@@ -192,6 +200,10 @@ Configs and scripts (`vitest run`, integration config) needed no obsolete-option
 
 ### Required status checks on `master` (2026-08-19, GOO-478)
 
+*Pre-fold history. This section applied to `master` in the standalone
+`feeling-mindful/feeling-mindful-supabase` repository. None of the contexts it lists is
+required on `main` in the monorepo; see the 2026-09-14 section below.*
+
 "Four workflows, one per layer" only gates merges if all four are **required** in branch
 protection. Until today only `pgTAP`, `Squawk`, `Typecheck, test, build` (worker.yml) and
 `SQL integration` were; `Unit tests, migration hygiene` (scripts.yml — which carries the
@@ -209,6 +221,43 @@ filtered-out case or auto-merge wedges on every unrelated PR.
 
 Required contexts as of 2026-08-19: `pgTAP`, `Squawk`, `Typecheck, test, build`,
 `SQL integration`, `Unit tests, migration hygiene`, `Check, lint, test`.
+
+### Required and optional checks after the monorepo fold (2026-09-14, GOO-583)
+
+The backend now lives in `backend/` of `feeling-mindful/goodparts`, and its workflows are
+`.github/workflows/backend-*.yml` at that repository's root. The GOO-478 list above did not
+carry over: branch protection on `main` requires exactly `ci` and `deps` (the mobile app's
+`ci.yml`) and `actionlint` (`lint-workflows.yml`). The six backend contexts are optional.
+
+The precondition GOO-478 relied on still holds, and it now applies to those three. Their
+triggers are not path-filtered, so they report on every PR. `actionlint` always runs in full.
+Right after checkout, `ci` and `deps` each run a step that diffs the PR's merge commit against
+its first parent and, when nothing the job reads changed, skips the remaining steps and reports
+success.
+`ci` runs in full on pushes to `main`, and both run in full on a PR whose base is not `main`.
+`ci` ignores `backend/` except `backend/supabase/migrations/`, so a migration PR still runs the
+app suite for its live-schema PostgREST embed check.
+
+A skipped optional check costs nothing, so the backend workflows no longer start on every PR.
+Edge Functions, Migration Lint, pgTAP, Worker and Worker Integration dropped their unfiltered
+`pull_request` triggers and in-job detect steps, which had taken a runner pod on every PR push
+only to skip. Scripts, which had no detect step and ran its tests in full on every PR, lost its
+unfiltered trigger too. All six are now path-filtered on both `pull_request` and `push` with
+identical lists. Each list names what the workflow reads, not just its directory:
+`backend/supabase/config.toml` for pgTAP and Worker Integration, and for Scripts the worker's
+package files and the app's copy of the admit manifest. Migration Drift stays schedule and
+manual dispatch only.
+
+Every job runs on the self-hosted ARC pool as `runs-on: [self-hosted, linux]` (a bare
+`self-hosted` label also matches the org's macOS runner). The org's GitHub-hosted minutes are
+capped by a hard budget, so pgTAP no longer uses `ubuntu-latest`, the choice recorded in the
+Decision and Rationale above. It gets Docker from the `docker:dind` sidecar each runner pod
+carries and follows Worker Integration's steps: the Supabase CLI installed from npm, a
+best-effort image warm, and one retry of `supabase db start` after a prune.
+
+For a backend PR, "CI is green" therefore means the three required checks passed, plus
+whichever backend workflows the PR's paths started. A red backend check is visible on the PR
+but does not block the merge by itself.
 
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 

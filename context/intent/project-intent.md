@@ -98,12 +98,12 @@ Testing and CI, stated honestly:
   semantics, queue behaviour, and cross-user leakage. There is no per-file filter; the
   suite runs in one pass.
 - **Worker unit tests** run under Vitest, and **edge-function tests** run under Deno.
-- **CI covers every layer, one workflow each.** All four GitHub Actions workflows are
-  path-filtered to the area they verify: migration lint on changed files under
-  `supabase/migrations`, pgTAP on `supabase/migrations` and `supabase/tests`, the worker
-  workflow on `worker/`, and the edge-function workflow on `supabase/functions/` (each also
-  triggers on its own workflow file). Because the filters are narrow, a green run means the
-  workflows matching the changed paths passed — not that the whole repository was verified.
+- **CI covers every layer.** Six GitHub Actions workflows at the monorepo root verify the
+  backend (migration lint, pgTAP, SQL integration, worker, edge functions and scripts). Each
+  is path-filtered to the files it reads; `README.md` lists them. None of them is a required
+  check. Because the filters are narrow, a green run means the workflows matching the changed
+  paths passed — not that the whole repository was verified. A separate daily job compares
+  the repository's migrations with production.
 - **An offline evaluation harness** compares models and prompts against synthetic
   fixtures. It is local-only and is not wired into CI.
 - The repository contains no license file.

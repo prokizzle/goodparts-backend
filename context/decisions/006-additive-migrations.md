@@ -131,6 +131,11 @@ It also short-circuits when there is no previous revision to diff against
 (`if [[ "$BASE_SHA" =~ ^0+$ ]]`). `AGENTS.md` documents the same command for local
 use: `npx --yes squawk-cli --config .squawk.toml supabase/migrations/<migration>.sql`.
 
+This excerpt is the pre-fold `migration-lint.yml`. The workflow is now
+`.github/workflows/backend-migration-lint.yml` at the monorepo root; it runs from `backend/`,
+hence `git diff --relative`, and how it chooses the lint base for a merge push is under
+Outcomes, 2026-09-11.
+
 ## Rationale
 
 The convention itself is recorded (`CLAUDE.md`, `AGENTS.md`), but the underlying
@@ -168,7 +173,7 @@ Alternatives not documented in the existing codebase.
 Outcomes to be documented as the project evolves.
 
 **2026-08-13 — squawk 2.57.0 → 2.62.0 (GOO-409).** The pin above reflects the version
-current when this decision was written; the live pin is in `migration-lint.yml`.
+current when this decision was written; the live pin is in `backend-migration-lint.yml`.
 The bump's triage found zero new findings across all 61 migrations: 2.60.0 split
 `require-timeout-settings` into `require-lock-timeout` + `require-statement-timeout`
 (name-only for this repo — no ignore comment referenced the old name), and 2.62.0's new
