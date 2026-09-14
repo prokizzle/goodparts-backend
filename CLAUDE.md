@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+Paths below are relative to `backend/`. The workflows live at the repo root as `.github/workflows/backend-*.yml`.
+
 Worker (`cd worker` first — all npm scripts are scoped there):
 
 ```bash
@@ -40,11 +42,12 @@ Migration lint (what CI runs, per changed file):
 npx --yes squawk-cli --config .squawk.toml supabase/migrations/<migration>.sql
 ```
 
-Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`. The bare `deno test -A <path>` fails standalone (`TS2307: Import "@supabase/supabase-js" not a dependency` — Deno does not auto-discover the function's own `deno.json` from this repo root), so pass `--config`/`--lock` explicitly, same as CI (`.github/workflows/edge-functions.yml`):
+Edge functions are Deno, not Node — Vitest never sees them, so run them directly after touching `supabase/functions/`. The bare `deno test -A <path>` fails standalone (`TS2307: Import "@supabase/supabase-js" not a dependency` — Deno does not auto-discover the function's own `deno.json` from this repo root), so pass `--config`/`--lock` explicitly, same as CI (`backend-edge-functions.yml`):
 
 ```bash
 deno test -A --config=supabase/functions/transcribe/deno.json --lock=supabase/functions/transcribe/deno.lock --frozen supabase/functions/transcribe/index.test.ts
 deno test -A --config=supabase/functions/suggest-part-names/deno.json --lock=supabase/functions/suggest-part-names/deno.lock --frozen supabase/functions/suggest-part-names/index.test.ts
+deno test -A --config=supabase/functions/embed-query/deno.json --lock=supabase/functions/embed-query/deno.lock --frozen supabase/functions/embed-query/index.test.ts
 ```
 
 Seed script and evals:
@@ -61,9 +64,9 @@ npx promptfoo@latest eval                            # analyze-stage model compa
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 ```
 
-CI (`.github/workflows/`): `migration-lint.yml` (Squawk 2.62.0, changed migrations only), `pgtap.yml` (Supabase CLI 2.113.0), `worker.yml` (Node 24: `npm ci`, typecheck, Vitest, build), `edge-functions.yml` (Deno 2.9.5: `deno check`, `deno lint`, `deno test -A`), `scripts.yml` (`node --test scripts/*.test.mjs` + migration hygiene, unfiltered because it costs ~50ms), and `migration-drift.yml` (daily, read-only, repo vs production). All on the **self-hosted** runner except `pgtap.yml`, which needs `ubuntu-latest` for Docker. Path filters mean a migration-only change never runs npm, and a worker-only change never spins up Postgres — so check which workflow your change actually triggers before assuming it is covered.
+CI (`.github/workflows/` at the repo root): `backend-migration-lint.yml` (Squawk 2.62.0, changed migrations only), `backend-pgtap.yml` (Supabase CLI 2.113.0), `backend-worker.yml` (Node 24: `npm ci`, typecheck, Vitest, build), `backend-edge-functions.yml` (Deno 2.9.5: `deno check`, `deno lint`, `deno test -A`), `backend-worker-integration.yml` (`npm ci` + local Supabase Postgres, integration tests on worker or migration changes), `backend-scripts.yml` (`node --test scripts/*.test.mjs` + migration hygiene, unfiltered because it costs ~50ms), and `backend-migration-drift.yml` (daily or manual, read-only, repo vs production). All on the **self-hosted** runner except `backend-pgtap.yml`, which needs `ubuntu-latest` for Docker. Pull-request triggers are not path-filtered; every pull-request workflow except `backend-scripts.yml` has a detect step that skips its work when its files did not change (only the `push` triggers carry `paths:`), so check which jobs your change actually runs before assuming it is covered.
 
-**Every one of those validates migrations against a throwaway local stack, which proves a migration is correct and never that it is deployed.** That distinction is GOO-347: production ran four migrations behind for five days with CI green throughout. `migration-drift.yml` is the check that asks production; `docs/ci-migration-drift.md` covers which check fires when, and what to do about each.
+**pgTAP and worker integration validate migrations against a throwaway local stack, which proves a migration is correct and never that it is deployed.** That distinction is GOO-347: production ran four migrations behind for five days with CI green throughout. `backend-migration-drift.yml` is the check that asks production; `docs/ci-migration-drift.md` covers which check fires when, and what to do about each.
 
 Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `us-central1`):
 
