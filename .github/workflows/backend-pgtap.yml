@@ -64,6 +64,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "24"
+          package-manager-cache: false
 
       # Installed from npm rather than supabase/setup-cli@v1. That action downloads a github.com
       # release asset over HTTP/1.1, which fails from these pods almost every time (GOO-383; the

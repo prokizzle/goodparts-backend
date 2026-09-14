@@ -78,8 +78,8 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          cache: npm
-          cache-dependency-path: backend/worker/package-lock.json
+          # No Actions npm cache, on purpose: see the `ci` job's Setup Node.js step in ci.yml.
+          package-manager-cache: false
 
       - name: Install dependencies
         working-directory: backend/worker

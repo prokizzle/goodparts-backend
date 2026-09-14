@@ -63,8 +63,8 @@ jobs:
           # tracks @types/node's minor (24.13 ↔ ^24.13) on purpose: typings
           # never describe an API the floor lacks, so the two move together.
           node-version: "24.13"
-          cache: npm
-          cache-dependency-path: backend/worker/package-lock.json
+          # No Actions npm cache, on purpose: see the `ci` job's Setup Node.js step in ci.yml.
+          package-manager-cache: false
 
       # `npm ci` (not `install`) so the committed lockfile is authoritative and a
       # lockfile that has drifted from package.json fails here rather than
