@@ -7,20 +7,38 @@ name: Scripts
 # that stops the worker shipping ahead of its schema (GOO-343/344), and it had never
 # executed anywhere. An unrun test is documentation with a false badge on it.
 #
-# Deliberately NOT path-filtered on `pull_request`, and deliberately without the
-# detect-step machinery the other workflows carry. Both exist to keep a required check
-# from hanging on PRs that miss the filter; the work here is a checkout and ~50ms of
-# `node --test`, so running it on every PR is cheaper than the boilerplate that would
-# let it be skipped, and it cannot fall into that trap. `push` keeps a filter: nothing
-# gates on those runs.
+# Path-filtered on both triggers. This is not a required status check (branch protection on main
+# requires only `ci`, `deps` and `actionlint`), so a skipped run costs nothing. It used to run on
+# every PR because a filter looked like more trouble than ~50ms of `node --test`, but the real
+# cost was a runner pod per push on every PR (GOO-583).
+#
+# The list is what these scripts and their tests READ, not the directory they live in, and it is
+# wider than the old push filter:
+#   - check-migration-hygiene: supabase/migrations, backfilled-versions.txt, manifests/
+#   - check-supabase-config.test: supabase/config.toml
+#   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock} and
+#     worker/package{,-lock}.json
+#   - admit-manifest-copy.test: the app's copy of the admit manifest
+# `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
+# list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
   pull_request:
+    paths:
+      - "backend/scripts/**"
+      - "backend/supabase/**"
+      - "backend/worker/package.json"
+      - "backend/worker/package-lock.json"
+      - "apps/goodparts/src/services/admit-rejection-codes.json"
+      - ".github/workflows/backend-scripts.yml"
   push:
     branches:
       - main
     paths:
       - "backend/scripts/**"
-      - "backend/supabase/migrations/**/*.sql"
+      - "backend/supabase/**"
+      - "backend/worker/package.json"
+      - "backend/worker/package-lock.json"
+      - "apps/goodparts/src/services/admit-rejection-codes.json"
       - ".github/workflows/backend-scripts.yml"
 
 concurrency:
@@ -37,7 +55,7 @@ defaults:
 jobs:
   scripts:
     name: Unit tests, migration hygiene
-    runs-on: self-hosted
+    runs-on: [self-hosted, linux]
     timeout-minutes: 10
 
     steps:

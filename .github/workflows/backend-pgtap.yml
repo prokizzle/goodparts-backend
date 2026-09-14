@@ -6,28 +6,29 @@ name: pgTAP
 # transactional semantics that squawk/migration-lint can't see. Kept separate
 # from migration-lint so a lint-only change doesn't spin up Docker.
 
-# The pull_request trigger is deliberately NOT path-filtered, while the push one is.
+# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
+# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
+# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
+# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
+# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
+# required, drop the pull_request filter first (see the header of ci.yml).
 #
-# This job is a required status check, and GitHub never reports a check whose workflow a path
-# filter skipped — it reads as pending forever, so a required + path-filtered check blocks
-# every PR that does not touch the filtered paths. A worker-only PR would wait on a pgTAP run
-# that is never coming.
-#
-# So the trigger fires on every PR and the WORK is filtered instead, by the detect step below.
-# An unrelated PR costs a checkout and a git diff; `supabase db start` only runs when SQL
-# actually changed. Same shape as the dependency gate in the goodparts repo, and for the same
-# reason.
-#
-# `push` keeps its path filter: nothing gates on those runs, so there is no reason to pay for
-# them.
+# Keep the two path lists identical. `backend/supabase/config.toml` is on both because
+# `supabase db start` reads it (extensions, schemas, auth); the old detect step missed it.
 on:
   pull_request:
+    paths:
+      - "backend/supabase/migrations/**/*.sql"
+      - "backend/supabase/tests/**/*.sql"
+      - "backend/supabase/config.toml"
+      - ".github/workflows/backend-pgtap.yml"
   push:
     branches:
       - main
     paths:
       - "backend/supabase/migrations/**/*.sql"
       - "backend/supabase/tests/**/*.sql"
+      - "backend/supabase/config.toml"
       - ".github/workflows/backend-pgtap.yml"
 
 concurrency:
@@ -44,65 +45,91 @@ defaults:
 jobs:
   pgtap:
     name: pgTAP
-    # ubuntu-latest guarantees Docker, which `supabase db start` needs.
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # On the self-hosted ARC pool, NOT ubuntu-latest. The org's GitHub-hosted Actions minutes are
+    # exhausted for the billing cycle and capped by a hard budget, and this job used to bill at
+    # least a minute on every run (GOO-583). The pool has Docker: each runner pod carries a
+    # `docker:dind` sidecar reachable from the runner, which backend-worker-integration.yml already
+    # relies on to start this same Supabase stack. The steps below mirror that workflow's, for the
+    # same reasons it documents (GOO-383).
+    runs-on: [self-hosted, linux]
+    # Matches backend-worker-integration.yml: a cold `supabase db start` plus one retry after a
+    # prune can take most of this on a pod with an empty image store.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-        with:
-          # The detect step diffs against the PR base, which a shallow clone may not contain.
-          fetch-depth: 0
 
-      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
-      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
-      - name: Detect SQL changes
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      # Installed from npm rather than supabase/setup-cli@v1. That action downloads a github.com
+      # release asset over HTTP/1.1, which fails from these pods almost every time (GOO-383; the
+      # full diagnosis is in backend-worker-integration.yml). The npm package ships the same
+      # prebuilt binary and touches only the npm registry.
+      #
+      # Pinned for reproducible CI (bump intentionally), and to the same version as
+      # backend-worker-integration.yml so both suites run the same stack.
+      - name: Setup Supabase CLI
         run: |
           set -euo pipefail
+          npm i -g --no-audit --no-fund supabase@2.113.0
+          supabase --version
 
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
+      # Best-effort warm of the Supabase images through the node-local pull-through cache, then
+      # retagged with the ghcr.io names the CLI asks for, so `supabase db start` finds them locally.
+      # Identical in purpose and list to the step in backend-worker-integration.yml, which explains
+      # why a runner pod starts with an empty image store; keep the two lists in step. A miss only
+      # means the CLI pulls from ghcr.io itself.
+      - name: Warm Supabase images
+        continue-on-error: true
+        run: |
+          set +e
+          set -uo pipefail
+          IMAGES="
+          postgres:17.6.1.140
+          gotrue:v2.192.0
+          realtime:v2.112.1
+          storage-api:v1.61.7
+          edge-runtime:v1.74.2
+          "
+          warmed=0
+          missed=0
+          for spec in $IMAGES; do
+            if ! docker pull -q "supabase/${spec}" >/dev/null 2>&1; then
+              echo "::warning title=Warm miss::supabase/${spec} was not warmed; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+              continue
+            fi
+            if docker tag "supabase/${spec}" "ghcr.io/supabase/${spec}"; then
+              warmed=$((warmed + 1))
+            else
+              echo "::warning title=Warm miss::supabase/${spec} pulled but could not be tagged; the CLI will pull ghcr.io directly"
+              missed=$((missed + 1))
+            fi
+          done
+          echo "warmed ${warmed} image(s), ${missed} miss(es)"
+
+      # One retry after a prune, as in backend-worker-integration.yml: a stack that starts only on
+      # the second attempt is surfaced as a warning rather than read as a clean pass.
+      - name: Start local Postgres (applies migrations)
+        run: |
+          set -euo pipefail
+          if supabase db start; then
             exit 0
           fi
-
-          # `:(glob)` is REQUIRED, not decoration. A git pathspec is not a GitHub `paths:`
-          # glob: without the magic prefix, `**` is matched by fnmatch as an ordinary `*` and
-          # the literal `/` after it then has nothing to match, so
-          # `supabase/migrations/**/*.sql` matches NOTHING for a file sitting directly in that
-          # directory — which is every migration. Verified against the GOO-334 commit: the
-          # unprefixed pattern returns 0 files, this returns 1. Getting that wrong here fails
-          # open, skipping the database run on exactly the PRs it exists to gate.
-          # Brace expansion is not supported either; each path needs its own pathspec.
-          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)backend/supabase/migrations/**/*.sql' \
-               ':(top,glob)backend/supabase/tests/**/*.sql' \
-               ':(top).github/workflows/backend-pgtap.yml')"
-
-          if [[ -n "$changed" ]]; then
-            printf 'SQL changed:\n%s\n' "$changed"
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "No migration or test SQL changed; skipping the database run."
-            echo "relevant=no" >> "$GITHUB_OUTPUT"
+          echo "::warning title=supabase db start failed::First attempt failed; retrying once after a prune (GOO-383)"
+          docker ps -a || true
+          supabase stop --no-backup || true
+          docker system prune -f || true
+          if supabase db start; then
+            echo "::warning title=supabase db start needed a retry::The stack started only on the second attempt; treat this run as a flake signal, not a clean pass (GOO-383)"
+            exit 0
           fi
-
-      - name: Setup Supabase CLI
-        # Pinned for reproducible CI (bump intentionally), like migration-lint
-        # pins squawk-cli. Matches the version the suite was validated against.
-        if: steps.changes.outputs.relevant == 'yes'
-        uses: supabase/setup-cli@v1
-        with:
-          version: 2.113.0
-
-      - name: Start local Postgres (applies migrations)
-        if: steps.changes.outputs.relevant == 'yes'
-        run: supabase db start
+          echo "::error title=supabase db start failed twice::The stack did not start on either attempt"
+          exit 1
 
       - name: Run pgTAP tests
-        if: steps.changes.outputs.relevant == 'yes'
         run: supabase test db

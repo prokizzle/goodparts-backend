@@ -19,20 +19,35 @@ name: Worker Integration
 # published by dockerd is reachable at 127.0.0.1 from the runner. (This was not true until
 # the dind sidecar was given `--host=unix:///run/docker/docker.sock` to match the runner's
 # DOCKER_HOST — before that the socket was created one directory above the shared mount and
-# no workflow could reach Docker at all, which is why pgtap.yml is still on ubuntu-latest.)
+# no workflow could reach Docker at all, which is why pgTAP used to run on ubuntu-latest. It no
+# longer does: GitHub-hosted minutes are capped and exhausted, and backend-pgtap.yml now mirrors
+# the steps below on this pool, GOO-583.)
 
+# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
+# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
+# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
+# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
+# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
+# required, drop the pull_request filter first (see the header of ci.yml).
+#
+# Keep the two path lists identical. Migrations are an input as well as worker code, and that
+# is the point: these tests assert the worker's queries against the live schema, so a migration
+# that drops a column or tightens a grant breaks them without touching TypeScript. config.toml is
+# on both because `supabase db start` reads it; the old detect step missed it.
 on:
-  # Not path-filtered, deliberately — the same reason as pgtap.yml, migration-lint.yml and
-  # worker.yml. GitHub never reports a check whose workflow a path filter skipped, so a
-  # required + path-filtered check blocks every PR that does not touch those paths. The
-  # filtering is on the work instead, in the detect step below.
   pull_request:
+    paths:
+      - "backend/worker/**"
+      - "backend/supabase/migrations/**"
+      - "backend/supabase/config.toml"
+      - ".github/workflows/backend-worker-integration.yml"
   push:
     branches:
       - main
     paths:
       - "backend/worker/**"
       - "backend/supabase/migrations/**"
+      - "backend/supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
 
 concurrency:
@@ -49,7 +64,7 @@ defaults:
 jobs:
   integration:
     name: SQL integration
-    runs-on: self-hosted
+    runs-on: [self-hosted, linux]
     # Raised from 20 for GOO-383: a failing `supabase db start` burned 13-19 minutes on its
     # own, so the second attempt could not have finished inside the old budget — the job would
     # have been killed mid-retry and reported as a timeout rather than as whatever it is.
@@ -58,46 +73,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          # The detect step diffs against the PR base, which a shallow clone may not contain.
-          fetch-depth: 0
-
-      # Migrations are in scope as well as worker code, and that is the point rather than
-      # caution: these tests assert the worker's queries against the live schema, so a
-      # migration that drops a column or tightens a grant breaks them without touching a
-      # single line of TypeScript. That is the pairing nothing else in CI covers.
-      #
-      # `:(top)` is required — `defaults` is not set here, but the pathspecs are written to
-      # survive being moved under one — and `glob` because without it `**` is matched as an
-      # ordinary `*` and the `/` after it has nothing to match.
-      - name: Detect worker or schema changes
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)backend/worker/**' \
-               ':(top,glob)backend/supabase/migrations/**' \
-               ':(top).github/workflows/backend-worker-integration.yml')"
-
-          if [[ -n "$changed" ]]; then
-            printf 'Relevant changes:\n%s\n' "$changed"
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "No worker or migration changes; skipping the database run."
-            echo "relevant=no" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Setup Node.js
-        if: steps.changes.outputs.relevant == 'yes'
         uses: actions/setup-node@v6
         with:
           node-version: "24"
@@ -105,7 +82,6 @@ jobs:
           cache-dependency-path: backend/worker/package-lock.json
 
       - name: Install dependencies
-        if: steps.changes.outputs.relevant == 'yes'
         working-directory: backend/worker
         run: npm ci
 
@@ -124,7 +100,6 @@ jobs:
       #
       # Still pinned to the version pgtap.yml uses, so both suites run the same stack.
       - name: Setup Supabase CLI
-        if: steps.changes.outputs.relevant == 'yes'
         run: |
           set -euo pipefail
           npm i -g --no-audit --no-fund supabase@2.113.0
@@ -162,7 +137,6 @@ jobs:
       # tag is simply absent and the CLI fetches from ghcr.io exactly as it does today. A cache
       # miss must not fail a PR.
       - name: Warm Supabase images
-        if: steps.changes.outputs.relevant == 'yes'
         continue-on-error: true
         run: |
           # `set +e` explicitly, because Actions runs this with `bash -e {0}` — omitting -e
@@ -222,7 +196,6 @@ jobs:
       # emits a warning when it rescues the run, so a passing-on-retry step never reads as a
       # clean pass.
       - name: Report runner resources
-        if: steps.changes.outputs.relevant == 'yes'
         run: |
           echo "--- memory ---"
           free -m 2>/dev/null || head -3 /proc/meminfo 2>/dev/null || true
@@ -233,12 +206,11 @@ jobs:
           supabase --version || true
 
       - name: Start local Postgres (applies migrations)
-        if: steps.changes.outputs.relevant == 'yes'
         run: |
           # -e as well as -uo: every command here that is allowed to fail is already guarded
           # by `|| true` or sits in an `if` condition (which -e exempts), so -e costs nothing
           # today and catches a future unguarded edit that would otherwise fail silently and
-          # make these diagnostics lie. Matches the detect step above.
+          # make these diagnostics lie.
           set -euo pipefail
 
           diagnose() {
@@ -277,7 +249,6 @@ jobs:
       # Without it, a stack that failed to start would skip every test and report green —
       # a workflow that starts a database and then asserts nothing is worse than no workflow.
       - name: Run SQL integration tests
-        if: steps.changes.outputs.relevant == 'yes'
         working-directory: backend/worker
         env:
           INTEGRATION_REQUIRE_DB: "1"

@@ -6,9 +6,9 @@ caught GOO-343/344.
 
 | Check | When it runs | Needs production access | Catches |
 | -- | -- | -- | -- |
-| `check-migration-hygiene.mjs` | every PR (`scripts.yml`), pre-push | no | out-of-order additions, duplicate/malformed versions, uncommitted migration files |
+| `check-migration-hygiene.mjs` | PRs and pushes to main that touch `backend-scripts.yml`'s paths (`backend/supabase/**`, `backend/scripts/**`, and the other inputs listed in that workflow's header), pre-push | no | out-of-order additions, duplicate/malformed versions, uncommitted migration files |
 | `check-migrations-applied.mjs` | `./worker/deploy.sh` | yes | code about to ship ahead of its schema |
-| `check-migration-drift.mjs` | daily (`migration-drift.yml`), manual | yes | drift in either direction while nobody deployed |
+| `check-migration-drift.mjs` | daily (`backend-migration-drift.yml`), manual | yes | drift in either direction while nobody deployed |
 | `supabase db push` | `./worker/deploy.sh` | yes | refuses to apply an out-of-order migration |
 
 ## Why the deploy gate was not enough
@@ -31,7 +31,7 @@ contains — real, and worth failing on. The daily check is the one that reads i
 
 ## Setup — the one thing this needs
 
-`migration-drift.yml` needs a Supabase personal access token. It is used only for
+`backend-migration-drift.yml` needs a Supabase personal access token. It is used only for
 `supabase migration list`, which reads; CI is never given permission to apply DDL.
 
 ```bash
@@ -39,7 +39,7 @@ contains — real, and worth failing on. The daily check is the one that reads i
 # 2. Add it to the repo (or the org, if other repos will want it)
 gh secret set SUPABASE_ACCESS_TOKEN --repo feeling-mindful/feeling-mindful-supabase
 # 3. Prove it works before waiting a day for the schedule
-gh workflow run migration-drift.yml
+gh workflow run backend-migration-drift.yml
 ```
 
 Until the secret exists the scheduled run fails with `SUPABASE_ACCESS_TOKEN is not set —

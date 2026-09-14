@@ -6,25 +6,29 @@ name: Worker
 # retry can delete a user's only recording) and neither squawk nor pgTAP can see
 # them. Kept separate from the SQL workflows so a migration-only change doesn't
 # run npm, and self-hosted like migration-lint because nothing here needs Docker
-# (pgtap.yml is on ubuntu-latest only because `supabase db start` requires it).
+# (pgTAP and Worker Integration are the ones that start Docker, on the same pool's dind sidecar).
 
-# The pull_request trigger is deliberately NOT path-filtered, while the push one is — the
-# same shape as pgtap.yml and migration-lint.yml, for the same reason.
+# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
+# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
+# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
+# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
+# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
+# required, drop the pull_request filter first (see the header of ci.yml).
 #
-# This job is a required status check, and GitHub never reports a check whose workflow a path
-# filter skipped: it reads as pending forever, so a required + path-filtered check blocks
-# every PR that does not touch the filtered paths. Filtering moves onto the work instead, in
-# the detect step below.
+# Keep the two path lists identical. The edge functions are on both because the gateway
+# privacy and provider-discard contract tests (worker Vitest) read their source for ZDR and the
+# provider allowlist, so an edge-only change can break this suite (GOO-390).
 on:
   pull_request:
+    paths:
+      - "backend/worker/**"
+      - "backend/supabase/functions/**"
+      - ".github/workflows/backend-worker.yml"
   push:
     branches:
       - main
     paths:
       - "backend/worker/**"
-      # The gateway privacy contract test (worker Vitest) greps the edge functions'
-      # source for ZDR + the provider allowlist — an edge-only change can break it,
-      # so edge sources are an input to this suite (GOO-390).
       - "backend/supabase/functions/**"
       - ".github/workflows/backend-worker.yml"
 
@@ -42,54 +46,14 @@ defaults:
 jobs:
   worker:
     name: Typecheck, test, build
-    runs-on: self-hosted
+    runs-on: [self-hosted, linux]
     timeout-minutes: 15
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          # The detect step diffs against the PR base, which a shallow clone may not contain.
-          fetch-depth: 0
-
-      # Replaces the path filter this workflow used to carry on `pull_request`. A push run is
-      # still path-filtered by the trigger, so it is relevant by definition and skips the diff.
-      #
-      # Both pathspecs need `:(top)` because `defaults.run.working-directory` is `worker`, and
-      # a pathspec is resolved relative to the CWD — without it, `worker/**` would be read as
-      # `worker/worker/**` and match nothing, failing OPEN. `glob` is required for the same
-      # reason it is in pgtap.yml: without it `**` is matched as an ordinary `*`.
-      - name: Detect worker changes
-        id: changes
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          set -euo pipefail
-
-          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          # supabase/functions/** is here because the gateway privacy contract test
-          # (worker Vitest) greps the edge functions' source for ZDR + the provider
-          # allowlist — an edge-only PR could otherwise strip those and stay green
-          # (GOO-390 review finding).
-          changed="$(git diff --name-only "$BASE_SHA" "$HEAD_SHA" \
-            -- ':(top,glob)backend/worker/**' ':(top,glob)backend/supabase/functions/**' \
-            ':(top).github/workflows/backend-worker.yml')"
-
-          if [[ -n "$changed" ]]; then
-            printf 'Worker changed:\n%s\n' "$changed"
-            echo "relevant=yes" >> "$GITHUB_OUTPUT"
-          else
-            echo "No worker changes; skipping install, typecheck, tests and build."
-            echo "relevant=no" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Setup Node.js
-        if: steps.changes.outputs.relevant == 'yes'
         uses: actions/setup-node@v6
         with:
           # Matches the `engines.node: >=24.13.0` floor in worker/package.json
@@ -106,22 +70,18 @@ jobs:
       # lockfile that has drifted from package.json fails here rather than
       # silently resolving to different versions than a developer ran locally.
       - name: Install dependencies
-        if: steps.changes.outputs.relevant == 'yes'
         run: npm ci
 
       - name: Type check
-        if: steps.changes.outputs.relevant == 'yes'
         run: npm run typecheck
 
       # vitest.config.ts injects the env this needs; no secrets are required, and
       # the DB client is constructed lazily and never connects.
       - name: Unit tests
-        if: steps.changes.outputs.relevant == 'yes'
         run: npm test
 
       # Catches what --noEmit cannot: emit-time failures, and the
       # rewriteRelativeImportExtensions rewriting that makes the .ts-extension
       # imports resolve in dist/.
       - name: Build
-        if: steps.changes.outputs.relevant == 'yes'
         run: npm run build
