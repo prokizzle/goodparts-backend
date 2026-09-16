@@ -4,6 +4,7 @@ import {
   failEntryAndJob,
   failJob,
   getEntryAudio,
+  getJobStatus,
   readJobs,
   readSeedJobs,
   updateEntry,
@@ -155,13 +156,29 @@ export async function drainEntryPipeline(): Promise<number> {
         return;
       }
       if (m.readCt > config.maxAttempts) {
-        await updateEntry(m.entryId, {
-          status: "failed",
-          analysis_error: "Pipeline failed repeatedly. Please try again.",
-        });
-        await failJob(m.entryId, "max delivery attempts exceeded");
+        // Repeated redelivery does NOT imply a broken entry — the same reasoning
+        // drainTranscription applies twelve lines above, which this loop was missing
+        // (GOO-551). An entry whose enrichment finished still gets redelivered whenever
+        // the archive didn't land (archiveMessage threw, or the instance recycled between
+        // the completion and the archive), and each redelivery bumps readCt. Failing on
+        // count alone showed a user their successfully analysed entry as failed, and the
+        // obvious response — Retry, i.e. reanalyze_entry — re-ran the whole pipeline.
+        //
+        // completeJob sets 'done' only after every stage has written its output, so the
+        // job row is the signal. Anything else, including no row at all, is not proof of
+        // success: archiving without recording a failure would strand a genuinely stuck
+        // entry with nothing left to retry into. Archive either way — that is what stops
+        // the redelivery loop — but only fail an entry that did not finish.
+        const jobStatus = await getJobStatus(m.entryId);
+        if (jobStatus !== "done") {
+          await updateEntry(m.entryId, {
+            status: "failed",
+            analysis_error: "Pipeline failed repeatedly. Please try again.",
+          });
+          await failJob(m.entryId, "max delivery attempts exceeded");
+        }
         await archiveMessage(config.queues.entryPipeline, m.msgId);
-        console.warn("worker: poison message archived", m.entryId);
+        console.warn("worker: poison message archived", m.entryId, jobStatus ?? "no job row");
         return;
       }
       const result = await processEntry(m.entryId, m.userId);

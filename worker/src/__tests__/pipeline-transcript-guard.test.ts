@@ -7,9 +7,9 @@ vi.mock("../db.ts", () => ({
   claimJob: vi.fn(async () => ({ attempt: 1 })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
-  completeJob: vi.fn(async () => {}),
+  completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
-  incrementTrial: vi.fn(async () => {}),
+  chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
@@ -27,7 +27,7 @@ vi.mock("../sentry.ts", () => ({
 }));
 
 import { processEntry, processPostEnrichment } from "../pipeline.ts";
-import { getEntry, updateEntry, failJob, completeJob, enqueue, incrementTrial } from "../db.ts";
+import { getEntry, updateEntry, failJob, completeJob, enqueue, chargeTrialOnce } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import type { Stage } from "../stages/types.ts";
 
@@ -79,7 +79,7 @@ describe("processEntry with a null transcript (entries.transcript is nullable si
     await processEntry("e1", "u1", [recordingStage([])]);
 
     expect(completeJob).not.toHaveBeenCalled();
-    expect(incrementTrial).not.toHaveBeenCalled();
+    expect(chargeTrialOnce).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
     expect(updateEntry).not.toHaveBeenCalledWith("e1", { status: "enriched" });
   });

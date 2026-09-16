@@ -336,17 +336,98 @@ export async function setJobStage(entryId: string, stage: string): Promise<void>
   await sql`update public.pipeline_jobs set stage = ${stage}, updated_at = now() where entry_id = ${entryId}`;
 }
 
-export async function completeJob(entryId: string): Promise<void> {
-  await sql`update public.pipeline_jobs set status = 'done', stage = 'enriched', updated_at = now() where entry_id = ${entryId}`;
+/**
+ * Mark the job complete, and report whether THIS call is the one that did it (GOO-551).
+ *
+ * The guard is `status <> 'done'`, so a second completion of the same job writes nothing
+ * and returns false. Everything processEntry does after this line — the trial charge, the
+ * post-enrichment enqueue, the "your entry is ready" push, the Lock Screen card — is a
+ * duplicate the user can see if it runs twice, so the caller stops on false.
+ *
+ * Not a lease, and deliberately not one: see {@link claimJob}'s comment and the header of
+ * 20260916000001_trial_charge_once_per_entry.sql. Claiming stays permissive because
+ * processTranscription depends on redelivery; only the COMPLETION is made once-only.
+ */
+export async function completeJob(entryId: string): Promise<boolean> {
+  const rows = await sql`
+    update public.pipeline_jobs
+       set status = 'done', stage = 'enriched', updated_at = now()
+     where entry_id = ${entryId} and status <> 'done'
+    returning entry_id
+  `;
+  return rows.length > 0;
+}
+
+/**
+ * The job row's status, or null when there is no job row.
+ *
+ * Read by drainEntryPipeline's max-delivery-attempts guard to tell a genuinely stuck entry
+ * apart from a finished one whose archive never landed. Null is not "finished": absence
+ * proves nothing, and treating it as success would archive a stuck entry with no failure
+ * recorded and nothing left to retry into.
+ */
+export async function getJobStatus(entryId: string): Promise<string | null> {
+  const rows = await sql<{ status: string }[]>`
+    select status from public.pipeline_jobs where entry_id = ${entryId}
+  `;
+  return rows[0]?.status ?? null;
 }
 
 export async function failJob(entryId: string, error: string): Promise<void> {
   await sql`update public.pipeline_jobs set status = 'failed', error = ${error}, updated_at = now() where entry_id = ${entryId}`;
 }
 
-/** Counts a successful entry toward the user's lifetime trial usage. */
-export async function incrementTrial(userId: string): Promise<void> {
-  await sql`update public.profiles set trial_entries_used = trial_entries_used + 1, updated_at = now() where user_id = ${userId}`;
+/**
+ * Count an entry toward its owner's lifetime trial usage, at most once ever (GOO-551).
+ *
+ * Returns whether this call was the one that charged. False means the entry was already
+ * counted — the ordinary outcome of a re-analysis, not an error.
+ *
+ * Keyed on the ENTRY, not the user. `reanalyze_entry` resets the job and re-enqueues with
+ * no guard on the entry's state, so the pipeline legitimately runs again; the old
+ * `incrementTrial(userId)` had nothing to stop it charging a second of five free entries
+ * against a hard cap with no refund path.
+ *
+ * `where trial_counted_at is null` is sufficient without an advisory lock: under READ
+ * COMMITTED a concurrent second UPDATE blocks on the row lock, then re-evaluates its
+ * predicate against the committed row rather than its original snapshot, and matches
+ * nothing. Proven in integration/trial-charge-once.integration.test.ts.
+ *
+ * The owner comes from the entry row, never from the queued payload. `claim_anonymous_data`
+ * re-owns entries without rewriting queued pgmq messages, so a message can still carry the
+ * pre-merge uid; charging that would credit an account that no longer holds the entry —
+ * and, after the merge, no longer exists.
+ *
+ * Both writes are one transaction. A stamp without its increment would silently forfeit
+ * the charge forever, so a missing profiles row rolls the stamp back and throws. The
+ * caller runs this inside afterCompletion, which reports at warning and never fails a
+ * finished entry over it.
+ */
+export async function chargeTrialOnce(entryId: string): Promise<boolean> {
+  const charged = await sql.begin(async (tx) => {
+    const owners = await tx<{ user_id: string }[]>`
+      update public.entries
+         set trial_counted_at = now()
+       where id = ${entryId} and trial_counted_at is null
+      returning user_id
+    `;
+    const owner = owners[0];
+    if (!owner) return false;
+    const counted = await tx`
+      update public.profiles
+         set trial_entries_used = trial_entries_used + 1, updated_at = now()
+       where user_id = ${owner.user_id}
+      returning user_id
+    `;
+    if (counted.length === 0) {
+      // Every submit RPC inserts the profiles row before admitting an entry, so this is
+      // an invariant break rather than an expected state. Throwing rolls back the stamp,
+      // which keeps the entry chargeable once the row exists again.
+      throw new Error("trial charge found no profile row for the entry owner");
+    }
+    return true;
+  });
+  return charged as boolean;
 }
 
 /**

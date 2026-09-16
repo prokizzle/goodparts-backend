@@ -16,6 +16,7 @@ vi.mock("../db.ts", () => ({
   failEntryAndJob: vi.fn(async () => {}),
   failJob: vi.fn(async () => {}),
   getEntryAudio: vi.fn(async () => null),
+  getJobStatus: vi.fn(async () => "running"),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),

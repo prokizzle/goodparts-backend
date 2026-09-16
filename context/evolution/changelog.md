@@ -670,3 +670,56 @@ an isolated TypeScript 7.0.2 check, all 654 worker tests, and the production bui
 ### Context updated
 - [Decision 001: Technology Stack](../decisions/001-tech-stack.md) — worker compiler
   options and the TypeScript 7 compatibility outcome.
+
+## 2026-09-16 — The free trial is charged once per entry (GOO-551)
+
+A re-analysis charged the user a second time. `incrementTrial` was a bare
+`trial_entries_used + 1` keyed on nothing, and `reanalyze_entry` resets the job to
+`pending` and re-enqueues with no guard on the entry's state, so the whole pipeline ran
+again and counted again — against a hard cap of five, with no refund path and no
+reconciliation. The only ops metric is `count(*) filter (where trial_entries_used >= 5)`,
+which folds an over-counted user into the legitimately-capped bucket, so it was also
+invisible.
+
+The retry was not hypothetical. `drainEntryPipeline`'s max-delivery-attempts guard failed
+an entry on the redelivery count alone, with no check that it had already been enriched —
+the check `drainTranscription` twelve lines above has carried since the audio-first path.
+So an entry whose enrichment succeeded but whose `archiveMessage` kept throwing was shown
+to the user as failed, and Retry is the obvious response.
+
+Three changes, all in the worker and the schema; no app surface, so no fingerprint
+movement and no OTA involvement:
+
+- `entries.trial_counted_at` (new, nullable) plus `chargeTrialOnce(entryId)`, which stamps
+  the entry and increments the owner's count in one transaction and reports whether this
+  call was the one that charged. The owner comes from the entry row, never from the queued
+  payload — `claim_anonymous_data` re-owns entries without rewriting queued pgmq messages.
+- `completeJob` is now a guarded transition (`status <> 'done'`). A run that loses returns
+  `skipped` and fires no post-completion effect, so the push and the post-enrichment
+  enqueue cannot double-fire.
+- `drainEntryPipeline`'s poison guard reads the job row and only fails an entry that did
+  not finish. It archives either way; absence of a job row is not read as success.
+
+Deliberately NOT a claim lease, which is how the issue was originally written.
+`processTranscription` leaves its job `running` and never releases it, and `worker.ts`
+archives a `skipped` result with no sweep covering `entry_pipeline`, so an exclusive claim
+predicate would archive every audio-originated entry — silent, permanent loss of the
+user's only recording, since the audio is deleted at submission. The claim stays
+permissive; only the completion and the charge are made once-only.
+
+The backfill stamps entries whose job already reached `done`, so the first post-deploy
+re-analysis of an old entry cannot charge again. It errs toward under-counting: an entry
+whose `afterCompletion('incrementTrial')` had rejected is stamped despite never having
+been counted. That is the same direction the pre-existing merge gap already leans
+(`claim_anonymous_data` drops the anonymous `profiles` row, so merged entries arrive
+uncharged) and the side of the error a user should never notice.
+
+One-way door: once `trial_counted_at` is set, rolling back to the unconditional increment
+re-enables re-charging.
+
+Corrected alongside: `service.yaml` claimed a second instance "would not corrupt
+anything" on the strength of PGMQ's visibility timeout, which only makes a double-run
+rare. What makes it harmless is the two guards above. `deploy.sh --canary` and
+`backend/CLAUDE.md` both implied a canary is isolated from production work; it is not —
+this is a pull worker, `runLoop` starts at container boot regardless of traffic, and the
+tagged revision inherits `minScale: '1'`.

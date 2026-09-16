@@ -26,9 +26,21 @@
 # Both are the kind of setting a cost review deletes on sight. See GOO-337 (push-based wakeup)
 # for the change that would legitimately allow scale-to-zero; until that lands, these stay.
 #
-# maxScale is 1 as well, so exactly one instance drains the queues. PGMQ's visibility timeout
-# means a second instance would not corrupt anything, but it would double the LLM spend on
-# redelivered work for no throughput gain on a queue this shallow.
+# maxScale is 1 as well, so exactly one instance drains the queues — per REVISION, which is
+# the part that matters below.
+#
+# A second consumer is safe but wasteful: it would double the LLM spend on redelivered work
+# for no throughput gain on a queue this shallow. Safe is a property of the guards, not of
+# PGMQ's visibility timeout, which only makes a double-run rare. What actually makes it
+# harmless is that the completion is once-only (db.ts's completeJob is a guarded transition)
+# and the trial charge is keyed on the entry (entries.trial_counted_at, GOO-551). Before
+# those landed, a second consumer could charge a user twice and push twice.
+#
+# `./worker/deploy.sh --canary` does NOT avoid this. --no-traffic keeps REQUESTS away, and
+# this is a pull worker: runLoop starts at container boot regardless of traffic, and the
+# tagged revision inherits minScale '1' from the template below. So a canary drains the same
+# production queues alongside the live revision, as does the overlap during any ordinary
+# revision swap.
 #
 # ---------------------------------------------------------------------------------------
 # Applying this file

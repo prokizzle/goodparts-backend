@@ -97,6 +97,8 @@ fi
 echo "About to deploy $SERVICE from source into $PROJECT/$REGION."
 if [[ "$CANARY" == true ]]; then
   echo "This creates a tagged revision with no production traffic."
+  echo "NOTE: no traffic is not no work. This is a pull worker — the tagged revision's poll"
+  echo "loop starts at container boot and drains the SAME production queues as the live one."
 else
   echo "This creates a new revision. Traffic moves to it."
 fi

@@ -8,9 +8,9 @@ vi.mock("../db.ts", () => ({
   claimJob: vi.fn(async () => ({ attempt: 1 })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
-  completeJob: vi.fn(async () => {}),
+  completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
-  incrementTrial: vi.fn(async () => {}),
+  chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
@@ -30,7 +30,7 @@ vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { processEntry } from "../pipeline.ts";
-import { getEntry, failJob, completeJob, updateEntry, enqueue, incrementTrial } from "../db.ts";
+import { getEntry, failJob, completeJob, updateEntry, enqueue, chargeTrialOnce } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { sendEntryPush } from "../push-sender.ts";
 import type { Stage } from "../stages/types.ts";
@@ -53,7 +53,7 @@ const noopStage: Stage = { name: "cleaning", run: async () => {} };
 /**
  * Post-completion bookkeeping must not be able to fail a finished entry.
  *
- * incrementTrial and enqueue run after updateEntry(enriched) and completeJob. Both are bare
+ * The trial charge and the enqueue run after updateEntry(enriched) and completeJob. Both are bare
  * `await sql` calls in db.ts, so a transient database or pgmq error rejects them. Before this
  * guard, that rejection fell into processEntry's catch, which calls failJob — overwriting a
  * completed job with an error and surfacing a successfully analysed entry to the user as
@@ -61,9 +61,9 @@ const noopStage: Stage = { name: "cleaning", run: async () => {} };
  * work genuinely was done so a redelivery would be skipped as stale anyway.
  */
 describe("processEntry post-completion bookkeeping", () => {
-  it("still reports done when incrementTrial rejects, and never fails the job", async () => {
+  it("still reports done when the trial charge rejects, and never fails the job", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
-    vi.mocked(incrementTrial).mockRejectedValueOnce(new Error("deadlock detected"));
+    vi.mocked(chargeTrialOnce).mockRejectedValueOnce(new Error("deadlock detected"));
 
     const res = await processEntry("e1", "u1", [noopStage]);
 
@@ -75,14 +75,14 @@ describe("processEntry post-completion bookkeeping", () => {
     expect(updateEntry).not.toHaveBeenCalledWith("e1", expect.objectContaining({ status: "failed" }));
   });
 
-  it("continues to post-enrichment even when the trial increment was the thing that failed", async () => {
+  it("continues to post-enrichment even when the trial charge was the thing that failed", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
-    vi.mocked(incrementTrial).mockRejectedValueOnce(new Error("deadlock detected"));
+    vi.mocked(chargeTrialOnce).mockRejectedValueOnce(new Error("deadlock detected"));
 
     await processEntry("e1", "u1", [noopStage]);
 
     // Each effect is guarded independently, so one failing does not skip the next. If they
-    // shared a try block, losing the trial increment would silently cost the user their
+    // shared a try block, losing the trial charge would silently cost the user their
     // prompts and part summaries too.
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(sendEntryPush).toHaveBeenCalledWith("u1", "e1", "completed");
@@ -120,7 +120,7 @@ describe("processEntry post-completion bookkeeping", () => {
     const res = await processEntry("e1", "u1", [noopStage]);
 
     expect(res).toEqual({ status: "done" });
-    expect(incrementTrial).toHaveBeenCalledWith("u1");
+    expect(chargeTrialOnce).toHaveBeenCalledWith("e1");
     expect(enqueue).toHaveBeenCalledTimes(1);
     expect(captureError).not.toHaveBeenCalled();
     expect(failJob).not.toHaveBeenCalled();

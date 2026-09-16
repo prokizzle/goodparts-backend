@@ -1,12 +1,12 @@
 import { config } from "./config.ts";
 import {
+  chargeTrialOnce,
   claimJob,
   completeJob,
   enqueue,
   failJob,
   getEntry,
   getEntryAudio,
-  incrementTrial,
   setJobStage,
   updateEntry,
   userExists,
@@ -284,7 +284,13 @@ export async function processEntry(
     }
 
     await updateEntry(entryId, { status: "enriched" });
-    await completeJob(entryId);
+    // The guarded transition, and the point at which this run takes ownership of every
+    // post-completion effect below (GOO-551). False means another run already completed
+    // this job, so it has already charged the trial, enqueued post-enrichment, sent the
+    // push and ended the Lock Screen card — repeating any of them is a duplicate the user
+    // can see. Not a failure: the work is done, just not by this run, which is exactly
+    // what 'skipped' means to the caller (it archives the message and moves on).
+    if (!(await completeJob(entryId))) return { status: "skipped" };
 
     // PAST THIS LINE THE ENTRY IS ANALYSED AND THE JOB IS ALREADY COMPLETE, so nothing
     // below may reach the catch. If it did, failJob would overwrite a finished job with an
@@ -293,14 +299,20 @@ export async function processEntry(
     // genuinely is done and a redelivery is skipped as stale.
     //
     // The two calls below the push were already made non-throwing for exactly this reason
-    // (GOO-355). incrementTrial and enqueue were not, and both are bare `await sql` calls
-    // that a transient database or pgmq error rejects.
+    // (GOO-355). The trial charge and the enqueue were not, and both are bare `await sql`
+    // calls that a transient database or pgmq error rejects.
     //
-    // Reported rather than silent: a lost trial increment under-counts a user against the
+    // Reported rather than silent: a lost trial charge under-counts a user against the
     // gate in submit_entry, and a lost enqueue means post-enrichment never runs for this
     // entry, so it gets no prompts and no refreshed part summaries. Neither is worth
     // failing a finished entry over. Neither should pass unnoticed either.
-    await afterCompletion("incrementTrial", entryId, userId, () => incrementTrial(userId));
+    //
+    // chargeTrialOnce's own `false` is NOT one of those losses and is deliberately not
+    // reported: it means the entry was already counted, which is the ordinary outcome of a
+    // re-analysis and the whole point of the guard (GOO-551).
+    await afterCompletion("chargeTrialOnce", entryId, userId, async () => {
+      await chargeTrialOnce(entryId);
+    });
     await afterCompletion("enqueuePostEnrichment", entryId, userId, () =>
       enqueue(config.queues.postEnrichment, { entry_id: entryId, user_id: userId }),
     );

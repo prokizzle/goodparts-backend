@@ -83,6 +83,14 @@ tag with no traffic. Validate its tagged URL, then promote with `gcloud run serv
 update-traffic goodparts-worker --to-tags canary=100`; roll back with
 `--to-revisions PREVIOUS_REVISION=100`.
 
+**A canary isolates HTTP, not queue work.** This is a pull worker: `runLoop` starts at
+container boot regardless of traffic, and the tagged revision inherits
+`autoscaling.knative.dev/minScale: '1'` from the template, so it drains the same production
+queues alongside the live revision. Use `--canary` to validate the webhook handlers and
+`/health` on a tagged URL; do not read it as "this code is not touching production work."
+The same overlap exists for a few seconds during any ordinary revision swap, which is why a
+migration whose old and new code disagree about a column should land off-peak.
+
 That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
 
 `worker/service.yaml` is the versioned record of the service's configuration; read its header before changing anything there. Two of its settings are load-bearing rather than tuning: `minScale=1` and `cpu-throttling=false`. The worker is a **pull** worker, so it has no requests to scale up on — at zero instances, or with CPU throttled between requests, the queues simply stop draining. Neither failure raises an error; a voice entry just never finishes and it reads as a transcription bug.

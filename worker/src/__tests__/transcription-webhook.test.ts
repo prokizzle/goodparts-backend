@@ -33,9 +33,9 @@ vi.mock("../db.ts", () => ({
   failTranscription: vi.fn(async () => true),
   claimJob: vi.fn(async () => null),
   setJobStage: vi.fn(async () => {}),
-  completeJob: vi.fn(async () => {}),
+  completeJob: vi.fn(async () => true),
   failJob: vi.fn(async () => {}),
-  incrementTrial: vi.fn(async () => {}),
+  chargeTrialOnce: vi.fn(async () => true),
   upsertSubscription: vi.fn(async () => 0),
 }));
 
