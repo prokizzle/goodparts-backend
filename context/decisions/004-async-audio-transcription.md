@@ -242,13 +242,69 @@ not on anything this repository sends or can verify. That is a different kind of
 from the LLM path, where the assertion travels with every request and a test fails if any
 call site omits it.
 
-**Open, and deliberately not resolved here** — it needs someone with account access:
+### RESOLVED 2026-09-17 (GOO-652): it is not elected, and it cannot be on this plan
 
-1. Confirm whether the Model Improvement Program opt-out is elected on the account the
-   `ASSEMBLYAI_API_KEY` belongs to, and record the evidence (a dated screenshot or support
-   confirmation) so the claim is auditable rather than assumed.
-2. If it is not elected, elect it — or reconcile the copy, because "never trains AI" would
-   not be true of the audio path.
+Both questions above were put to the account. The answers change the shape of the problem.
+
+**The opt-out is not elected, and is not electable.** The dashboard answers: *"Data controls
+not available on the free plan. Free users do not have the ability to opt out of model
+improvement program."* So the audio path's training half is not merely unverified, it is
+**false by default** — AssemblyAI's terms (§4.3) grant the training right, and the opt-out is
+qualified "to the extent applicable to Customer's pricing plan".
+
+**Measured exposure is nil, which is the only reason this is not urgent.** Across the whole
+production database, 3 entries from ONE account took the audio path (2026-08-14..17), and
+that account is the owner's own. Every other account has written zero entries. No third
+party's audio has ever reached AssemblyAI, so the shipped claim has not been false for any
+real user. Recorded in full at
+`apps/goodparts-web/context/decisions/009-regulated-data-classification.md`.
+
+That matters specifically because the opt-out is **forward-looking only** — AssemblyAI
+cannot apply it retroactively. Had real audio gone through while opted in, no later action
+could have repaired it. The owner's own three recordings are inside the model improvement
+program and stay there; no user notice is warranted, because no user is affected.
+
+**The fix, and why it is small.** Data Controls unlock on a *paid plan*, and the only
+self-serve paid state is pay-as-you-go: add a card, no contract, no minimum, billed per
+second, and failed transcripts are not charged. Universal-2 is $0.15/hr and Universal-3.5 Pro
+$0.21/hr, so a 30-minute entry costs about 10 cents. At current volume the bill is
+effectively zero. EU residency is available at the same price via `api.eu.assemblyai.com`.
+
+**Sign the BAA rather than flipping the toggle.** It is self-serve on the same tier, no sales
+call and no premium, and signing it **automatically opts the account out and locks the
+toggle** so it cannot be flipped back. That converts the weakest guarantee in the table above
+from a dashboard setting into a contract term — which is the specific defect this section was
+written to name.
+
+**But do not describe GoodParts as HIPAA compliant because of it.** Decision 009 determines
+that journal content is not PHI and that no BAA is legally required; the BAA is being used
+here as a *mechanism* to make no-training contractual and irreversible, not as a compliance
+posture. The FTC charged GoodRx in part for implying HIPAA compliance it did not have, so the
+BAA belongs in this record and in no user-facing copy.
+
+**Two things to verify while doing it**, neither load-bearing enough to block:
+- AssemblyAI's docs do not state in so many words that pay-as-you-go satisfies the "paid
+  plan" test — it is an inference from there being only one non-Enterprise paid state.
+  Confirm by re-opening Data Controls after adding the card.
+- A legacy support article claims opting out forfeits the published discounts and is done by
+  email; the current docs say self-serve at no additional cost. Treat the article as stale
+  and check the effective rate on the first invoice.
+
+**The considered alternative, recorded so the choice is not lost.** Speechmatics does not
+train on customer data by default on **any** tier including free, and makes training an
+explicit opt-IN traded for a discount — the exact inverse of this arrangement, and a
+structurally better fit for a product whose differentiator is a no-training promise on
+fourteen surfaces. It was not chosen because the AssemblyAI fix costs minutes and pennies
+while a provider swap re-opens decision 003 and rewrites the `transcribe` edge function. If
+the promise ever needs to rest on a vendor's *default* rather than on a maintained plan
+state, Speechmatics is where to start. (Groq is contractually no-training with free ZDR but
+its file-size caps are a real risk for long journal audio; OpenAI passes the training test
+but caps transcription at 25 minutes, which fails a 30-minute entry; Deepgram, Gladia and AWS
+Transcribe all train by default.)
+
+**Still open, and it is one action:** add a card and sign the BAA before the first real user
+records. Until then the claim is true in practice and false in principle, which is a state
+with an expiry date rather than a stable one.
 
 Deliberately NOT closed by adding a per-request flag: AssemblyAI's transcript API has no
 equivalent of the gateway's per-call ZDR option, so there is nothing to assert in the
