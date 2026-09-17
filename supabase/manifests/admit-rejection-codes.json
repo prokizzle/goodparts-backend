@@ -10,126 +10,192 @@
       "rollback": "A row HAD been inserted in this transaction; it does not persist only because the raise aborts the transaction. Real today, but a property of the whole call being one transaction rather than of where this raise sits.",
       "none": "A row committed by an earlier transaction may — or does — reference the object. The audio must be kept."
     },
-    "why": "Why the classification holds."
+    "why": "Why the classification holds.",
+    "recoverable": "Whether the caller can succeed by retrying this take after changing something it controls — re-signing-in, for instance. provesNoEntryRow answers a question about the DATABASE ('would deleting the uploaded object strand an entry?'); this answers one about the USER ('is the recording still needed?'). They came apart for the first time with account_claimed, where no entry row exists (so deleting is safe for the database) but the take has not been stored yet (so deleting loses it). A code that is provesNoEntryRow AND recoverable must NOT be whitelisted for audio cleanup."
   },
   "definitionsFrom": "supabase/migrations/20260812000003_subject_assert_distinguishes_fresh_admit.sql (all three functions) and supabase/migrations/20260808000002_entry_subject_reference.sql (the 3-arg submit_entry delegator, a `language sql` wrapper that raises nothing of its own), superseded for submit_entry and submit_audio_entry by supabase/migrations/20260913000001_rpcs_reject_unexpected_caller.sql, which also defines assert_expected_caller.",
   "codes": {
     "not_authenticated": {
       "sqlstate": "28000",
-      "raisedIn": ["submit_entry", "submit_audio_entry"],
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "auth.uid() is null, checked at the top of both RPCs before any lookup or write, so this call created nothing and no admit could have written a row for a caller that has no uid."
     },
     "empty_transcript": {
       "sqlstate": "22023",
-      "raisedIn": ["submit_entry"],
+      "raisedIn": [
+        "submit_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "Blank transcript, rejected at the top of submit_entry before the client-key lookup and before any write; false not because a row might exist but because submit_entry is the transcript path and never has an uploaded audio object to decide about."
     },
     "empty_storage_path": {
       "sqlstate": "22023",
-      "raisedIn": ["submit_audio_entry"],
+      "raisedIn": [
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "Blank path, rejected before the audio_object_key lookup and before any write, and no row can carry the empty key this check just refused to accept."
     },
     "storage_path_not_owned": {
       "sqlstate": "42501",
-      "raisedIn": ["submit_audio_entry"],
+      "raisedIn": [
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "The path is not under the caller's uid prefix, rejected before the lookup and before any write; every row this caller could have created passed the identical prefix check, so none of them reference this path."
     },
     "subject_incomplete": {
       "sqlstate": "22023",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "Only one of subject_kind/subject_id was supplied, and the un-suffixed form means the replay lookup found a FAILED row committed by an earlier transaction that still points at this audio object."
     },
     "subject_incomplete_no_entry": {
       "sqlstate": "22023",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "The same rejection on a fresh admit: the _no_entry suffix is the server stating that the replay lookup found no row, and nothing has been written yet. submit_audio_entry takes a per-object advisory lock before that lookup, so no concurrent admit can insert a row for this object between the lookup and this raise — which is what makes the statement a proof rather than a snapshot."
     },
     "subject_kind_unknown": {
       "sqlstate": "22023",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "subject_kind is not one of insight/part/mention/entry, raised while a FAILED row already references this audio object."
     },
     "subject_kind_unknown_no_entry": {
       "sqlstate": "22023",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "The same rejection with the server's assertion that no entry row exists yet, so the just-uploaded object is unreferenced. Held across the transaction by the per-object advisory lock submit_audio_entry takes before the replay lookup."
     },
     "subject_not_owned": {
       "sqlstate": "42501",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "The referenced subject belongs to someone else, raised while a FAILED row committed earlier already points at this audio object — this is the GOO-429 case, and deleting here strands that entry."
     },
     "subject_not_owned_no_entry": {
       "sqlstate": "42501",
-      "raisedIn": ["assert_subject_owned"],
+      "raisedIn": [
+        "assert_subject_owned"
+      ],
       "provesNoEntryRow": true,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "The same rejection on a fresh admit, where the replay lookup found no row and the insert has not run. The per-object advisory lock taken before that lookup is what prevents a concurrent admit for the same object from committing a referencing row while this caller is being told none exists."
     },
     "trial_exhausted": {
       "sqlstate": "P0001",
-      "raisedIn": ["submit_entry", "submit_audio_entry"],
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "ordering",
       "why": "Free-trial cap; the raise does precede the entries insert and sits inside `if not v_re_admit`, so the ordering proof genuinely holds — but it stays out of the delete whitelist because the client already discards the object on trial/quota through isExpectedGateRejection (goodparts/src/data/trial.ts), so admitting it here would buy nothing while making the whitelist depend on where the quota gate happens to sit relative to the insert."
     },
     "daily_quota_exceeded": {
       "sqlstate": "P0001",
-      "raisedIn": ["submit_entry", "submit_audio_entry"],
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "rollback",
       "why": "Daily cap, and the only rejection reached AFTER the entries insert has already executed; no row persists, but solely because the raise aborts the transaction, so the safety is a property of the whole call being one transaction and would stop holding the moment that insert sat inside a block with an EXCEPTION clause."
     },
     "entry_conflict_unresolved": {
       "sqlstate": "40001",
-      "raisedIn": ["submit_entry"],
+      "raisedIn": [
+        "submit_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "The insert hit the client_submit_key conflict — so a row existed — and the follow-up lookup then found none, which is a concurrent writer, not an absence."
     },
     "entry_readmit_failed": {
       "sqlstate": "40001",
-      "raisedIn": ["submit_entry"],
+      "raisedIn": [
+        "submit_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "A row was found and its status moved out of 'failed' under the re-admit UPDATE, so a row certainly exists."
     },
     "audio_entry_conflict_unresolved": {
       "sqlstate": "40001",
-      "raisedIn": ["submit_audio_entry"],
+      "raisedIn": [
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "The insert conflicted on (user_id, audio_object_key), which means a row for THIS object existed, and the follow-up lookup then found none — the audio must be kept."
     },
     "audio_entry_readmit_failed": {
       "sqlstate": "40001",
-      "raisedIn": ["submit_audio_entry"],
+      "raisedIn": [
+        "submit_audio_entry"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "A FAILED row for this audio_object_key was found and its status changed under the re-admit UPDATE, so a row certainly references the object."
     },
+    "account_claimed": {
+      "sqlstate": "28000",
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
+      "provesNoEntryRow": true,
+      "recoverable": true,
+      "noEntryRowProof": "ordering",
+      "why": "The caller's account was claimed and deleted by claim_anonymous_data while this request was in flight. Raised immediately after the account lock is taken and before the profiles upsert, which is the first write either RPC performs, so this call created nothing. Before GOO-594 this surfaced as a raw foreign-key violation on profiles_user_id_fkey (23503) with no classification, and the client could not tell it apart from a transient write error it should retry."
+    },
     "session_mismatch": {
       "sqlstate": "28000",
-      "raisedIn": ["assert_expected_caller"],
+      "raisedIn": [
+        "assert_expected_caller"
+      ],
       "provesNoEntryRow": false,
+      "recoverable": false,
       "noEntryRowProof": "none",
       "why": "The call arrived under a different account than the client stated (GOO-557). It is rejected at the top, before any lookup, but that proves nothing about the object: the account the client meant may already have admitted an entry for it on an earlier attempt, and this call cannot see that account's rows. Deleting the object on this code could strand a live entry, so it is not whitelisted."
     }

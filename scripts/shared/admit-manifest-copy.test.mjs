@@ -19,7 +19,10 @@ const BACKEND = new URL('../supabase/manifests/admit-rejection-codes.json', impo
 const APP = new URL('../../apps/goodparts/src/services/admit-rejection-codes.json', import.meta.url);
 
 /** The behavioural fields of one code. Prose is excluded on purpose; see above. */
-const CLASSIFICATION = ['sqlstate', 'raisedIn', 'provesNoEntryRow', 'noEntryRowProof'];
+// `recoverable` is here because it is load-bearing, not descriptive: the app whitelists a code
+// for audio cleanup only when it proves no entry row AND is not recoverable, so a copy that
+// drifted on this field would delete a recording the user could still have resubmitted (GOO-594).
+const CLASSIFICATION = ['sqlstate', 'raisedIn', 'provesNoEntryRow', 'recoverable', 'noEntryRowProof'];
 
 const load = (url) => JSON.parse(readFileSync(url, 'utf8'));
 

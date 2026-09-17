@@ -3,7 +3,7 @@
 -- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Gina and Hank, at the
 -- bottom).
 begin;
-select plan(42);
+select plan(43);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -303,7 +303,7 @@ select throws_ok(
 
 -- Nothing was tightened: a subject the caller does own still admits on the fresh path.
 --
--- This accepted submit doubles as the probe for the client-key advisory lock (GOO-429
+-- This accepted submit doubles as the probe for the advisory locks it takes (GOO-429
 -- review). Measured around a call the suite already makes rather than a bespoke one: a
 -- dedicated probe would need its own seeded user and would add an entry row to whichever
 -- user it borrowed, which the counts below read.
@@ -321,12 +321,43 @@ select lives_ok(
 
 -- What `_no_entry` actually claims, checked against the table rather than the message.
 set local role postgres;
+-- Both advisory locks this submit takes, named rather than counted. The count alone was
+-- pinned at 1 until GOO-594 added the account-write lock, and a bare number never could say
+-- WHICH lock was held -- it would go on passing if the replay lock were dropped and some
+-- unrelated lock took its place. Identifying them keeps the original guarantee (the
+-- client-key lock is held across the lookup, so the replay lookup cannot be overtaken) and
+-- pins the new one beside it.
+--
+-- pg_locks splits an advisory lock two ways: objsubid = 1 is the single-bigint form, whose
+-- key is (classid << 32) | objid, and objsubid = 2 is the two-int form, where classid and
+-- objid are the two arguments in order. Both columns are oid -- unsigned -- so the expected
+-- values are cast TO oid rather than the columns cast to int, which is what makes a negative
+-- hashtext (every other uuid, in practice) compare equal instead of silently never matching.
+select is(
+  (select array_agg(held order by held) from (
+     select 'client-key'::text as held
+       from pg_locks
+      where locktype = 'advisory' and pid = pg_backend_pid() and granted and objsubid = 1
+        and ((classid::bigint << 32) | objid::bigint)
+            = hashtextextended('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' || ':' || 'g-owned', 0)
+     union all
+     select 'account-write'
+       from pg_locks
+      where locktype = 'advisory' and pid = pg_backend_pid() and granted and objsubid = 2
+        and classid = hashtext('goodparts.account_write')::oid
+        and objid   = hashtext('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')::oid
+   ) t),
+  array['account-write', 'client-key'],
+  'a client-keyed submit holds its replay lock and the account-write lock, both keyed to the caller'
+);
+
+-- And nothing else: an extra lock is how a deadlock cycle would arrive unnoticed.
 select is(
   (select count(*)::int from pg_locks
      where locktype = 'advisory' and pid = pg_backend_pid() and granted)
     - current_setting('test.goo429_locks_before')::int,
-  1,
-  'a client-keyed submit took exactly one advisory lock, so its replay lookup cannot be overtaken'
+  2,
+  'and took no advisory lock beyond those two'
 );
 
 select is(
