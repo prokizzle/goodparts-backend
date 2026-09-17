@@ -1,0 +1,54 @@
+-- Revoke direct client DELETE on entries (GOO-629).
+--
+-- THE DEFECT. `/chatgpt` tells users the connector "cannot edit or delete any existing
+-- journal entry" and answers "Can ChatGPT delete my entries?" with "No. There is no
+-- delete tool." The first half of that answer is true and the second half does not
+-- follow from it, because the tool surface is not the boundary.
+--
+-- apps/goodparts-web/src/app/mcp/route.ts:52-55 builds the Supabase client for every MCP
+-- tool by passing the caller's OAuth access token straight through as the PostgREST
+-- bearer:
+--
+--     createClient(supabaseUrl(), requireEnv("NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY"), {
+--       global: { headers: { Authorization: `Bearer ${auth.token}` } },
+--     })
+--
+-- That token is an ordinary Supabase `authenticated` JWT. It therefore reaches the REST
+-- API directly, with or without the MCP server, and the thirteen registered tools bound
+-- nothing about what it can do — they bound only what it can do THROUGH /mcp.
+--
+-- Meanwhile 20260621000001_init_schema.sql:342-346 granted `authenticated` table-level
+-- `select, insert, update, delete` on entries, and 20260724000003_submit_audio_entry.sql:143
+-- revoked only UPDATE. The repo has said so twice since, both times in passing while
+-- reasoning about something else: 20260729000001:85 ("revoked only UPDATE") and
+-- 20260916000001:35 ("revoked UPDATE on public.entries from authenticated with no
+-- re-grant"). Nothing revisited DELETE.
+--
+-- WHAT THIS IS AND IS NOT. It is not a cross-account hole. Policy `entries_owner_all`
+-- keys on auth.uid(), so a caller could only ever have deleted their own rows, and that
+-- remains true. It is a scope-of-authority hole: a third-party client held destructive
+-- authority over the user's journal that the product does not intend to grant and
+-- publicly states it has not granted. The only scope enforcement anywhere is
+-- `requiredScopes: ["openid"]` in the Next.js layer (route.ts:501); no policy or grant in
+-- this schema is scope-aware, so the database cannot tell an MCP-issued token from the
+-- app's own and must not rely on being able to.
+--
+-- AUDIT OF LEGITIMATE DIRECT CLIENT DELETES, done for this migration the way
+-- 20260724000003 did it for UPDATE: none exist. No client anywhere issues a PostgREST
+-- delete — every `.delete(` occurrence across apps/goodparts, apps/goodparts-web,
+-- backend/worker/src and backend/supabase/functions is a JavaScript Map/Set operation.
+-- No migration contains `delete from public.entries`. Entries are removed in exactly one
+-- place, by ON DELETE CASCADE from auth.users when `delete_account()` runs, and that
+-- function is SECURITY DEFINER (20260704000004:18-22) so it never consults the caller's
+-- table grants. The worker uses a service-role client, which bypasses grants and RLS.
+-- So there is no column or predicate to grant back; as with UPDATE, the whole
+-- table-level privilege goes.
+--
+-- SCOPE. Only entries, because that is the object of the public claim and the unit of
+-- the user's journal. The identical exposure exists on the other user-data tables in the
+-- same init_schema grant — parts, entry_parts, part_relationships, persons,
+-- entry_persons, forecasts, memory, profiles, insights — none of which any client
+-- deletes directly either. Widening the revoke is the obvious follow-up and is tracked
+-- on GOO-629; it is deliberately not bundled here so this migration stays the minimal,
+-- reviewable answer to the claim on the page.
+revoke delete on table public.entries from authenticated;
