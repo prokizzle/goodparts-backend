@@ -1,0 +1,105 @@
+# Decision: Zero Data Retention Is the Guarantee, and What It Is Worth
+
+## Context
+
+GOO-633 asked for a recorded answer to a question nobody had written down: is
+`zeroDataRetention: true` contractually backed by the gateway account's terms, or is it a
+JSON field the gateway may quietly ignore?
+
+The question matters because the answer is load-bearing for public copy. The marketing site
+and the in-app settings row both promise that entries are never used to train AI, and
+`apps/goodparts-web/context/decisions/009-regulated-data-classification.md` records that an
+unsubstantiated privacy claim is the specific thing the FTC charges.
+
+The app-side `apps/goodparts/context/decisions/015-cloud-analysis.md` answered this for the
+previous provider: the mechanism was OpenRouter's `provider: { data_collection: "deny" }`.
+That document is now stale on the mechanism, though not on the reasoning. Production routes
+through Vercel AI Gateway (`backend/worker/src/llm/gateway.ts`), and the two synchronous edge
+functions inline the same options.
+
+## Decision
+
+**Treat `zeroDataRetention: true` as a real, documented product behaviour rather than an
+advisory field — and record its two documented limits rather than rounding it up to an
+absolute.**
+
+What Vercel documents, and what the code therefore relies on:
+
+1. **ZDR subsumes the training guarantee.** "Disallow prompt training is a subset of Zero Data
+   Retention (ZDR). All ZDR-compliant providers also disallow prompt training." This retires a
+   standing worry that the gateway path asserted *less* than the OpenRouter path it replaced,
+   because `gateway.ts` sends only ZDR while `openrouter.ts` sends both fields and its own
+   comment calls them "complementary, both required". The gateway path is not weaker.
+2. **It fails closed at provider granularity.** A provider whose ZDR status Vercel does not
+   know is treated as non-compliant and filtered out of routing. This is why `openai` is inert
+   under ZDR — it is absent from the ZDR table — so every embedding is served by Azure, which
+   `gateway.ts` already records from observed routing.
+3. **It does NOT fail closed at feature granularity.** "In some cases, certain models or
+   functionalities may be excluded from a provider's ZDR policy. AI Gateway will not fail these
+   requests if zero data retention is enabled." A partial exclusion is therefore silent.
+
+So the field is honoured by a documented routing mechanism, not merely accepted. That is a
+stronger answer than "the gateway may ignore it", and a weaker one than "the account is
+contractually bound".
+
+## Rationale
+
+The distinction the ticket drew — contract versus field — is the right one, and the honest
+answer sits between its two options.
+
+The mechanism is verifiable from outside: the allowlist intersected with Vercel's published
+ZDR table leaves a known set of providers, and a request that cannot be served compliantly
+fails with `no_providers_available` rather than falling back. That is auditable in a diff and
+in a test, which is the same property that made `data_collection: "deny"` preferable to an
+architecture change in the app-side decision 015.
+
+What is **not** established here is whether the *account's* terms — plan tier, DPA, any signed
+addendum — contractually bind Vercel to that behaviour, or whether it is product documentation
+that could change. Nothing in this repository can answer that; it is an account fact of the
+same class as the AssemblyAI opt-out in GOO-652. It is recorded as open rather than assumed,
+because the FTC's published position is that a no-training claim must be backed by written
+terms rather than an unverified setting, and because a claim cannot be walked back later once
+data has been collected under it.
+
+Practical consequence for copy, and the reason this is recorded rather than left implicit: the
+technical guarantee is good enough to say the analysis and search paths do not train on user
+content, and it is **not** good enough to support an unqualified claim covering every path and
+every recipient. The public wording was narrowed accordingly.
+
+## Alternatives Considered
+
+**Set `disallowPromptTraining: true` as well.** Not rejected — filed as GOO-653. It is free,
+filters combine as AND, and it changes no routing. It is worth doing for legibility, since the
+asymmetry with `openrouter.ts` is what made this read as a gap in the first place. It is not a
+fix, because the guarantee is already present.
+
+**Rely on the team-wide ZDR toggle instead of the per-request field.** Rejected: a per-request
+option is visible in the code and in a test, and does not depend on a dashboard setting nobody
+reviewing a diff can see. This is the same reasoning that put the allowlist in the repository.
+
+**Claim nothing about training.** Rejected as worse than the evidence supports; the mechanism
+is real and the products that receive content are known.
+
+## Outcomes
+
+- The search path's processor is now disclosed on `/chatgpt` and named in the privacy policy,
+  reconciled against the code by `backend/scripts/provider-disclosure.test.mjs` rather than by
+  memory.
+- The "does the gateway honour it" question is answered and cited.
+- The "is the account contractually bound" question is recorded as open and assigned to the
+  owner, not silently resolved.
+
+## Related
+
+- [App decision 015 — Analysis Runs in the Cloud](../../../apps/goodparts/context/decisions/015-cloud-analysis.md) — the same reasoning for the previous provider; stale on mechanism
+- [Decision 005 — LLM Provider Routing](005-llm-provider-routing.md)
+- [Decision 009 — LLM Cost Observability](009-llm-cost-observability.md)
+- `apps/goodparts-web/context/decisions/009-regulated-data-classification.md`
+
+## Status
+
+- **Created**: 2026-09-17
+- **Status**: Accepted on the mechanism; **open on the contractual question**, which needs the
+  gateway account's terms and belongs with the owner alongside GOO-652.
+- **Revisit if** the provider allowlist changes, ZDR is relaxed for any request, or the gateway
+  is swapped — each changes who can receive journal text.

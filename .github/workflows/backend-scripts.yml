@@ -19,6 +19,8 @@ name: Scripts
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock} and
 #     worker/package{,-lock}.json
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
+#   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
+#     policy, so both are filtered paths even though neither lives under backend/scripts
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -29,6 +31,8 @@ on:
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
+      - "backend/worker/src/llm/gateway.ts"
+      - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       - ".github/workflows/backend-scripts.yml"
   push:
     branches:
@@ -39,6 +43,8 @@ on:
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
+      - "backend/worker/src/llm/gateway.ts"
+      - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       - ".github/workflows/backend-scripts.yml"
 
 concurrency:
