@@ -229,7 +229,7 @@ path, because they are not equivalent:
 | -- | -- | -- |
 | LLM (chat, embeddings) | **retention** — `zeroDataRetention: true` | per request, on every call, enforced by a repo-wide test; the gateway fails closed with `no_providers_available` if no compliant provider can serve |
 | audio (AssemblyAI) | **discard** — the transcript is deleted after use | per request, now tested (above) |
-| audio — **training** | nothing in this repository | account-level setting at the provider |
+| audio — **training** | **no-training**, contractually | a signed BAA (2026-09-17), which auto-opts-out and locks the toggle. Still not assertable per request — see below |
 
 AssemblyAI's no-training commitment is **opt-out**: their support documentation describes
 "an option for customers to opt out of AssemblyAI using your data to train our artificial
@@ -302,9 +302,32 @@ its file-size caps are a real risk for long journal audio; OpenAI passes the tra
 but caps transcription at 25 minutes, which fails a 30-minute entry; Deepgram, Gladia and AWS
 Transcribe all train by default.)
 
-**Still open, and it is one action:** add a card and sign the BAA before the first real user
-records. Until then the claim is true in practice and false in principle, which is a state
-with an expiry date rather than a stable one.
+### CLOSED 2026-09-17: card added, BAA signed
+
+The owner added a payment method and signed the BAA the same day this was written, which
+answers it. Signing auto-opts the account out of the model improvement program and locks the
+toggle, so the audio path's training guarantee is now a contract term rather than a setting
+someone could flip. "Never trains AI" is true of every path going forward, and this section's
+original complaint — that one row of the table above rested on nothing the repository could
+point at — no longer holds.
+
+Two residues, both small and both stated rather than tidied away:
+
+1. **The owner's own three recordings stay in the program.** The opt-out is forward-looking
+   only. Those are the 2026-08-14..17 entries from `@prokes.ch`; no other account has ever
+   taken the audio path, so nothing belonging to a user is affected and no notice is owed.
+2. **It is still not assertable per request.** AssemblyAI's transcript API has no equivalent
+   of the gateway's per-call ZDR option, so this remains the one guarantee in the table that
+   a test cannot enforce — now contractual and locked rather than merely account-scoped,
+   which is as close as this path gets. The verification that would make it auditable is a
+   dated artifact (the BAA confirmation) attached to GOO-652, not a check in CI.
+
+**Newly available and worth doing separately:** the BAA also unlocks Data Controls' TTL, which
+bounds AssemblyAI's own retention. Without it, async audio is deleted over 24-48h and final
+transcripts are kept 72h by default — and indefinitely if no TTL and no BAA. Presets go down
+to 1 day, with custom values to 1 hour, and the TTL also covers LLM Gateway inputs and
+outputs. The privacy policy's "our copy is deleted" describes GoodParts' copy, not the
+processor's; setting a short TTL makes the processor's retention match the spirit of it.
 
 Deliberately NOT closed by adding a per-request flag: AssemblyAI's transcript API has no
 equivalent of the gateway's per-call ZDR option, so there is nothing to assert in the
