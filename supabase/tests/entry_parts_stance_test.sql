@@ -168,8 +168,12 @@ select matches(
 );
 
 -- ---------------------------------------------------------------------------
--- The client holds INSERT on this table, so the constraint has to hold for it too.
--- This is the reason the backstop is not ceremony.
+-- The client no longer writes this table at all (GOO-656). This section used to assert
+-- that the CHECK held against a direct client INSERT, on the premise that the client held
+-- INSERT here. It did -- by Supabase's default grant, not by design: no client has
+-- written entry_parts in any commit, and the worker writes it as postgres. With the grant
+-- gone the constraint still backstops the worker (asserted above); the client is stopped
+-- one layer earlier, at the privilege, before any constraint is consulted.
 -- ---------------------------------------------------------------------------
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
@@ -178,14 +182,15 @@ select throws_ok(
   $$ insert into public.entry_parts (entry_id, part_id, user_id, name, stance)
      values ('dd000000-0000-0000-0000-000000000001', 'aa000000-0000-0000-0000-000000000001',
              '11111111-1111-1111-1111-111111111111', 'The Critic', 'thriving') $$,
-  '23514', null,
-  'a client writing entry_parts directly cannot invent a sixth stance either');
+  '42501', null,
+  'a client cannot write entry_parts directly, invalid stance or not');
 
-select lives_ok(
+select throws_ok(
   $$ insert into public.entry_parts (entry_id, part_id, user_id, name, stance)
      values ('dd000000-0000-0000-0000-000000000001', 'aa000000-0000-0000-0000-000000000001',
              '11111111-1111-1111-1111-111111111111', 'The Critic', 'observing') $$,
-  'and a valid one from the client is admitted — the constraint filters, it does not lock out');
+  '42501', null,
+  'and not with a valid one either -- the privilege refuses before the constraint is asked');
 
 select * from finish();
 rollback;

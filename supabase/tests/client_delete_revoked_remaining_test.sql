@@ -79,12 +79,16 @@ select ok(has_table_privilege('authenticated', 'public.parts', 'SELECT'),
   'authenticated keeps SELECT on parts');
 select ok(has_table_privilege('authenticated', 'public.persons', 'SELECT'),
   'authenticated keeps SELECT on persons');
-select ok(has_table_privilege('authenticated', 'public.entry_parts', 'INSERT'),
-  'authenticated keeps INSERT on entry_parts');
-select ok(has_table_privilege('authenticated', 'public.entry_parts', 'UPDATE'),
-  'authenticated keeps UPDATE on entry_parts');
-select ok(has_table_privilege('authenticated', 'public.profiles', 'INSERT'),
-  'authenticated keeps INSERT on profiles');
+-- These three were "keeps" assertions when this migration landed: it revoked DELETE only
+-- and deferred the rest as "a separate audit". GOO-656 was that audit, found no client in
+-- any commit using any of them, and revoked them. They are asserted here in their new
+-- direction so this file stays true; client_grant_surface_test.sql holds the full surface.
+select ok(not has_table_privilege('authenticated', 'public.entry_parts', 'INSERT'),
+  'authenticated holds no INSERT on entry_parts (GOO-656)');
+select ok(not has_table_privilege('authenticated', 'public.entry_parts', 'UPDATE'),
+  'authenticated holds no UPDATE on entry_parts (GOO-656)');
+select ok(not has_table_privilege('authenticated', 'public.profiles', 'INSERT'),
+  'authenticated holds no INSERT on profiles (GOO-656) -- every profile row is created inside a definer RPC');
 
 -- ---------------------------------------------------------------------------
 -- Behaviour: the direct delete is refused, and the row survives

@@ -39,9 +39,13 @@ select ok(
 select ok(
   has_table_privilege('authenticated', 'public.entries', 'SELECT'),
   'authenticated keeps SELECT on entries');
+-- Was "keeps INSERT on entries". That INSERT is how a client skipped submit_entry's trial
+-- and quota by writing its own entry directly, so GOO-656 revoked it; no client has ever
+-- inserted into entries in any commit. Every admit goes through submit_entry or
+-- submit_audio_entry.
 select ok(
-  has_table_privilege('authenticated', 'public.entries', 'INSERT'),
-  'authenticated keeps INSERT on entries');
+  not has_table_privilege('authenticated', 'public.entries', 'INSERT'),
+  'authenticated holds no INSERT on entries (GOO-656): every admit goes through a definer RPC');
 
 -- ---------------------------------------------------------------------------
 -- The behaviour, which is what the public claim is actually about

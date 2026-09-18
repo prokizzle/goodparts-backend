@@ -85,7 +85,7 @@ select throws_ok(
   $$ insert into public.entries (user_id, transcript) values ('22222222-2222-2222-2222-222222222222', 'forged') $$,
   '42501',
   null,
-  'alice CANNOT insert an entry owned by bob (RLS WITH CHECK)'
+  'alice CANNOT insert an entry owned by bob -- refused at the privilege since GOO-656, before RLS WITH CHECK is consulted'
 );
 
 select lives_ok(
