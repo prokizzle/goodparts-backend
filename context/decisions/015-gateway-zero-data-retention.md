@@ -73,6 +73,18 @@ filters combine as AND, and it changes no routing. It is worth doing for legibil
 asymmetry with `openrouter.ts` is what made this read as a gap in the first place. It is not a
 fix, because the guarantee is already present.
 
+*Done in GOO-653, in all three payloads:* `gatewayZdrOptions` and the two inline copies in
+`suggest-part-names` and `embed-query`. Before adding it, every provider in
+`gatewayAllowedProviders` was checked against Vercel's no-prompt-training list (2026-09-18), so
+the AND removed no route. `gateway-privacy-contract.test.ts` now asserts the field wherever it
+asserts ZDR, including per request in the edge functions. `embed-query` has no test of its own
+that pins the payload, so this is the only thing that would catch it drifting.
+
+It closes neither limit ZDR leaves open. ZDR's per-feature exclusions do not fail the request,
+because Vercel fails closed per provider, not per feature. And neither filter is enforced on BYOK
+requests. The code authenticates with the gateway's own key, but BYOK is a dashboard setting
+the repository cannot see.
+
 **Rely on the team-wide ZDR toggle instead of the per-request field.** Rejected: a per-request
 option is visible in the code and in a test, and does not depend on a dashboard setting nobody
 reviewing a diff can see. This is the same reasoning that put the allowlist in the repository.

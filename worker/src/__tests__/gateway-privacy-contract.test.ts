@@ -130,6 +130,12 @@ const allSources = ROOTS.flatMap(sourceFiles).map((path) => ({
  * the spread is only satisfied if that whole chain holds.
  */
 const ZDR_INLINE = /zeroDataRetention:\s*true/;
+/**
+ * GOO-653. Implied by ZDR on the gateway, but asserted wherever ZDR is, so that the three
+ * hand-written copies cannot drift apart on it the way the asymmetry with openrouter.ts
+ * once read as a missing guarantee.
+ */
+const TRAINING_INLINE = /disallowPromptTraining:\s*true/;
 /** Worker bodies spread the active adapter's privacy payload, not the helper by name (GOO-418). */
 const PRIVACY_SPREAD = /\.\.\.\s*cfg\.privacyPayload\b/;
 
@@ -242,7 +248,7 @@ describe("AI Gateway privacy contract", () => {
     }
   });
 
-  it(`the shared ${ZDR_HELPER} helper sets zeroDataRetention: true`, () => {
+  it(`the shared ${ZDR_HELPER} helper sets zeroDataRetention and disallowPromptTraining`, () => {
     // Asserted against the declaration's own object literal, so gutting the helper
     // fails here even though every request body still shows a spread of it. Scanned
     // across allSources (not callSites) — see the comment on allSources for why.
@@ -253,6 +259,9 @@ describe("AI Gateway privacy contract", () => {
     expect(declarations.length, `no source declares ${ZDR_HELPER}`).toBeGreaterThan(0);
     for (const { relative, declared } of declarations) {
       expect(declared, `${relative} declares ${ZDR_HELPER} without ZDR`).toMatch(ZDR_INLINE);
+      expect(declared, `${relative} declares ${ZDR_HELPER} without disallowPromptTraining`).toMatch(
+        TRAINING_INLINE,
+      );
       expect(declared, `${relative} declares ${ZDR_HELPER} without providerOptions.gateway`).toMatch(
         /providerOptions[\s\S]*gateway/,
       );
@@ -283,6 +292,10 @@ describe("AI Gateway privacy contract", () => {
       declared,
       `worker/src/llm/gateway.ts's ${ZDR_HELPER} lost the provider allowlist`,
     ).toMatch(/only:\s*gatewayAllowedProviders\b/);
+    expect(
+      declared,
+      `worker/src/llm/gateway.ts's ${ZDR_HELPER} lost disallowPromptTraining`,
+    ).toMatch(TRAINING_INLINE);
   });
 
   it.each(callSites.flatMap((site) => site.bodies.map((body, i) => [site.relative, i, body])))(
@@ -295,6 +308,20 @@ describe("AI Gateway privacy contract", () => {
       expect(
         source,
         `${relative as string} neither writes zeroDataRetention inline nor spreads cfg.privacyPayload`,
+      ).toMatch(PRIVACY_SPREAD);
+    },
+  );
+
+  it.each(callSites.flatMap((site) => site.bodies.map((body, i) => [site.relative, i, body])))(
+    "%s request #%i applies disallowPromptTraining",
+    (relative, _index, body) => {
+      const source = body as string;
+      if (TRAINING_INLINE.test(source)) return;
+      // Same rule as ZDR: a spread is enough only because the helper it spreads is
+      // verified above to carry the field.
+      expect(
+        source,
+        `${relative as string} neither writes disallowPromptTraining inline nor spreads cfg.privacyPayload`,
       ).toMatch(PRIVACY_SPREAD);
     },
   );
@@ -406,7 +433,11 @@ describe("AI Gateway privacy contract", () => {
    * same closed-world trick as KNOWN_GAPS, pointed at adapters.
    */
   const ADAPTER_PRIVACY: Record<string, RegExp[]> = {
-    "worker/src/llm/gateway.ts": [/zeroDataRetention:\s*true/, /only:\s*gatewayAllowedProviders\b/],
+    "worker/src/llm/gateway.ts": [
+      /zeroDataRetention:\s*true/,
+      /disallowPromptTraining:\s*true/,
+      /only:\s*gatewayAllowedProviders\b/,
+    ],
     "worker/src/llm/openrouter.ts": [/data_collection:\s*["']deny["']/, /zdr:\s*true/],
   };
 

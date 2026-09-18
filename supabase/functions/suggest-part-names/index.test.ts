@@ -200,6 +200,7 @@ Deno.test('gateway request carries per-request ZDR and the non-CN provider allow
   assertEquals(bodies[0].providerOptions, {
     gateway: {
       zeroDataRetention: true,
+      disallowPromptTraining: true,
       only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
       order: ['azure', 'deepinfra', 'digitalocean'],
     },

@@ -204,6 +204,9 @@ export async function handler(req: Request): Promise<Response> {
               providerOptions: {
                 gateway: {
                   zeroDataRetention: true,
+                  // Implied by ZDR, stated so all three copies say it; no route changes.
+                  // See worker/src/llm/gateway.ts gatewayZdrOptions (GOO-653).
+                  disallowPromptTraining: true,
                   only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
                   // Uniform with the worker + suggest-part-names; inert for
                   // embeddings (azure is the only ZDR route, and embeddings

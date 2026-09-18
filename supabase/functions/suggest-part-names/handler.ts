@@ -315,6 +315,10 @@ async function chatCompletion(
         providerOptions: {
           gateway: {
             zeroDataRetention: true,
+            // Implied by ZDR (Vercel: prompt-training is a subset of ZDR), stated so all
+            // three copies say it. Every allowed provider is on the no-training list, so no
+            // route changes. See worker/src/llm/gateway.ts gatewayZdrOptions (GOO-653).
+            disallowPromptTraining: true,
             only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
             // Reasoning-honoring providers first (2026-08-14 incident: fireworks/
             // baseten/togetherai ignore reasoning effort:none and burn the token

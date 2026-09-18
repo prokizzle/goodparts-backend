@@ -477,6 +477,7 @@ describe("zero data retention guarantee", () => {
     providerOptions: {
       gateway: {
         zeroDataRetention: true,
+        disallowPromptTraining: true,
         only: [...gatewayAllowedProviders],
         // Reasoning-honoring providers first — see llm-provider-attribution.test.ts.
         order: ["azure", "deepinfra", "digitalocean"],

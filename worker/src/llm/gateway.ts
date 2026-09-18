@@ -33,6 +33,26 @@ export const gatewayZdrOptions = {
   providerOptions: {
     gateway: {
       zeroDataRetention: true,
+      // GOO-653. Implied by the line above, stated here so a reader can see it. Vercel:
+      // "Disallow prompt training is a subset of Zero Data Retention (ZDR). All
+      // ZDR-compliant providers also disallow prompt training, but not all providers
+      // that disallow prompt training offer full zero data retention."
+      // (https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training)
+      // So openrouter.ts pairing `data_collection: "deny"` with `zdr: true` is not a
+      // gap this adapter was missing -- OpenRouter's flags are independent; these nest.
+      //
+      // Filters combine as AND, and every provider in gatewayAllowedProviders is on
+      // Vercel's no-prompt-training list (checked 2026-09-18), so this removes no route.
+      // It fails closed like ZDR does: no compliant provider for a model -> 400
+      // `no_providers_available`, fallbacks included.
+      //
+      // Two limits neither flag closes. ZDR's per-feature exclusions do NOT fail the
+      // request: "certain models or functionalities may be excluded from a provider's
+      // ZDR policy. AI Gateway will not fail these requests" -- fail-closed is per
+      // provider, not per feature. And neither filter is enforced on BYOK requests. This
+      // code authenticates with the gateway's own key, but BYOK is a Vercel dashboard
+      // setting, so nothing in this repo can prove it is off.
+      disallowPromptTraining: true,
       only: gatewayAllowedProviders,
       // Within the allowlist, prefer the providers measured to HONOR
       // reasoning effort:"none" (2026-08-14 incident: fireworks/baseten/
