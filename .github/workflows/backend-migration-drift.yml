@@ -79,3 +79,17 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/check-migration-drift.mjs
+
+      # GOO-658. The step above compares the LIST of applied migrations, which could not see the
+      # four owner policies GOO-656 found in production and in no migration. This compares the
+      # client grant surface and every policy against client_grant_surface_test.sql, the same
+      # assertions pgTAP proves the migrations produce. Read-only endpoint: it runs as
+      # supabase_read_only_user and cannot write.
+      #
+      # `!cancelled()` rather than the default: a migration drifting must not hide a grant or
+      # policy drifting in the same run, and the two failures mean different things.
+      - name: Check grant and policy drift
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-grant-drift.mjs --project-ref leedktubqleobkmejral

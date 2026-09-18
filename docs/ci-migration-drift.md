@@ -75,6 +75,36 @@ would silently lack it, and so would every local stack and every pgTAP run.
 Recover the SQL and commit it. Do **not** reverse it out of production to make the
 check pass.
 
+### "DRIFT: <surface>" (grant and policy drift, GOO-658)
+
+`scripts/check-grant-drift.mjs` runs after the migration check, in the same daily job. It reads
+`supabase/tests/client_grant_surface_test.sql` -- the pgTAP file that asserts the exact client
+grant surface and every policy on a stack built from migrations -- runs that file's own queries
+against production through the Management API's **read-only** endpoint, and diffs the result
+against the file's expected rows. One source of truth: the pgTAP rows are what production is
+expected to hold.
+
+It runs as `supabase_read_only_user` inside a read-only transaction, so it cannot change
+production even if the script is wrong (a write is refused with `25006`).
+
+- **"in production, not in the migrations"** -- something was created out of band. That is how
+  GOO-656 happened: four FOR ALL owner policies existed in production and in no migration, and
+  one of them turned a latent grant into a live quota reset. **Find out how it got there before
+  removing it**, or it will come back. Then either remove it with a migration, or, if it is
+  genuinely wanted, add it to a migration and to the pgTAP file's expected rows.
+- **"in the migrations, missing from production"** -- a migration did not apply, or someone
+  reverted its effect by hand. Check the migration drift result above first.
+- **A platform object** (Supabase creates a few in `public`, like `rls_auto_enable()`): add it to
+  `PLATFORM_ROWS` in the script *with the reason*, never to the pgTAP expected rows. The pgTAP
+  file describes what the migrations produce; the platform list describes what Supabase adds.
+
+**Why the logs cannot answer "who created it".** GOO-658 tried: the project logs DDL
+statement-by-statement and retains it back to at least June, but the pipeline drops some
+statements -- the DO block that created `shanks_reflections_owner_all` on 2026-09-14 is absent
+while the statements on either side of it are present to the millisecond. So a log search can
+confirm a creation it finds, and cannot rule out one it does not. This check exists because
+the logs are not a record.
+
 ### "Migrations added out of order"
 
 The remedy depends on whether the database has already recorded that version, which the

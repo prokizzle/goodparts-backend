@@ -18,15 +18,18 @@
 -- write the revokes/grants in the migration that creates it, and add exactly those rows
 -- here. Every row is a claim about the product, so each block says why it exists.
 --
--- WHAT THIS CANNOT SEE: production. It runs on a stack built from these migrations. The
--- four owner policies GOO-656 drops were created out of band and never existed on such a
--- stack, and nothing here would notice them coming back. That needs a check against the
--- live database; see GOO-656.
+-- WHAT THIS CANNOT SEE: production. It runs on a stack built from these migrations, and the
+-- four owner policies GOO-656 dropped were created out of band -- they never existed on such a
+-- stack. scripts/check-grant-drift.mjs covers that side (GOO-658): it extracts this file's
+-- set_eq queries and expected rows, runs the queries against production through the
+-- read-only Management API endpoint every day, and fails on any difference. So the rows below
+-- are the expected state for BOTH checks, and changing one changes the other. Keep every
+-- actual-side query schema-agnostic: it runs as supabase_read_only_user in production.
 --
 -- Extension-owned objects are excluded by pg_depend, not by name: the test runner installs
 -- pgTAP into public, and its views arrive carrying the same default grants.
 begin;
-select plan(13);
+select plan(14);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -251,6 +254,51 @@ select is_empty(
         and tablename in ('rate_limits', 'parts_knowledge_base', 'pipeline_jobs',
                           'rc_webhook_events', 'llm_calls', 'account_merge_claims') $$,
   'the server-only tables carry no policy a client could match'
+);
+
+-- ---------------------------------------------------------------------------
+-- 4b. Every policy in public, exactly (GOO-658). A policy is half of what a client can reach: the
+--     four FOR ALL owner policies GOO-656 dropped existed in production and in no migration, and
+--     a grant only became a live quota reset because one of them matched. Asserted by name,
+--     table, command, roles and permissiveness -- not by predicate text, which renders
+--     differently across PostgreSQL versions. scripts/check-grant-drift.mjs runs this same query
+--     against production daily and diffs it against these rows, so a policy created out of
+--     band is caught within a day rather than in the next audit.
+-- ---------------------------------------------------------------------------
+select set_eq(
+  $$ select tablename::text, policyname::text, cmd::text, array_to_string(roles, ',')::text, permissive::text
+       from pg_policies
+      where schemaname = 'public' $$,
+  $$ values
+       ('chunks',                     'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('courses',                    'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('entries',                    'entries_owner_all',                    'ALL', 'authenticated', 'PERMISSIVE'),
+       ('entry_parts',                'entry_parts_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
+       ('entry_persons',              'entry_persons_owner_all',              'ALL', 'authenticated', 'PERMISSIVE'),
+       ('forecasts',                  'forecasts_owner_all',                  'ALL', 'authenticated', 'PERMISSIVE'),
+       ('insight_entries',            'insight_entries_select_own',           'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('insight_parts',              'insight_parts_select_own',             'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('insights',                   'insights_select_own',                  'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('insights',                   'insights_update_isread',               'UPDATE', 'authenticated', 'PERMISSIVE'),
+       ('meditation_sessions',        'meditation_sessions_owner_all',        'ALL', 'authenticated', 'PERMISSIVE'),
+       ('meditations',                'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('memory',                     'memory_owner_all',                     'ALL', 'authenticated', 'PERMISSIVE'),
+       ('part_merge_history',         'part_merge_history_owner',             'ALL', 'public', 'PERMISSIVE'),
+       ('part_relationships',         'part_relationships_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
+       ('parts',                      'parts_owner_all',                      'ALL', 'authenticated', 'PERMISSIVE'),
+       ('persons',                    'persons_owner_all',                    'ALL', 'authenticated', 'PERMISSIVE'),
+       ('profiles',                   'profiles_insert_own',                  'INSERT', 'authenticated', 'PERMISSIVE'),
+       ('profiles',                   'profiles_select_own',                  'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('profiles',                   'profiles_update_own',                  'UPDATE', 'authenticated', 'PERMISSIVE'),
+       ('prompts',                    'prompts_select_own',                   'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('reflections',                'reflections_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
+       ('shanks_chunks',              'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('shanks_courses',             'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('shanks_meditation_sessions', 'shanks_meditation_sessions_owner_all', 'ALL', 'authenticated', 'PERMISSIVE'),
+       ('shanks_meditations',         'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('shanks_reflections',         'shanks_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE')
+  $$,
+  'public carries exactly the policies the migrations create, and no others'
 );
 
 -- ---------------------------------------------------------------------------
