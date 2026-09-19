@@ -27,46 +27,9 @@ const EDGE_FUNCTIONS = [
 ];
 const PRIVACY_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/privacy/page.tsx', import.meta.url);
 
-/**
- * Providers on the allowlist that are deliberately NOT named in the policy, with the reason.
- *
- * `openai` is on the allowlist but cannot receive anything while `zeroDataRetention: true` is
- * set: it is absent from Vercel's ZDR table, so the gateway filters it out of routing. The
- * worker records the same conclusion from observed routing at gateway.ts ("openai is skipped as
- * `zdr_not_supported`"). Naming it as a recipient would over-disclose — the opposite error, but
- * still an inaccurate policy.
- *
- * If ZDR is ever relaxed, openai becomes a real recipient and must be named. That is why this
- * is an explicit exclusion with a reason rather than a silent filter.
- */
-const NOT_DISCLOSED = new Map([
-  ['openai', 'filtered out of routing by zeroDataRetention — not on Vercel\'s ZDR table'],
-]);
-
-/** How each provider slug appears in prose. The policy is written for people, not for grep. */
-const PROSE_NAME = new Map([
-  ['fireworks', 'Fireworks'],
-  ['baseten', 'Baseten'],
-  ['togetherai', 'Together AI'],
-  ['azure', 'Azure'],
-  ['deepinfra', 'DeepInfra'],
-  ['digitalocean', 'DigitalOcean'],
-]);
-
+const INVENTORY = new URL('../../apps/goodparts-web/src/lib/subprocessors.json', import.meta.url);
 const read = (url) => readFileSync(url, 'utf8');
-
-/**
- * The disclosure is the THIRD_PARTY_SERVICES array, not the whole file.
- *
- * Reading the file wholesale matched the header comment that explains which names USED to be
- * published, so the first version of this test failed on its own explanation. Scope it to the
- * literal a reader of the page actually sees.
- */
-export function disclosedServices(policySource) {
-  const match = policySource.match(/THIRD_PARTY_SERVICES[^=]*=\s*\[([^\]]*)\]/);
-  assert.ok(match, 'could not find THIRD_PARTY_SERVICES in the privacy page');
-  return match[1];
-}
+const inventory = JSON.parse(read(INVENTORY));
 
 /** Pull a string-array literal out of a source file by the name it is bound to. */
 export function providerList(source, binding) {
@@ -92,36 +55,44 @@ test('the worker and both edge functions agree on the provider allowlist', () =>
   }
 });
 
-test('the privacy policy names every provider that can receive journal text', () => {
-  const policy = disclosedServices(read(PRIVACY_PAGE));
+test('the published inventory exactly covers every permitted gateway provider', () => {
+  // Include conditional routes: a vendor can become ZDR-eligible without a code change.
   const allowed = providerList(read(GATEWAY), 'gatewayAllowedProviders');
-
-  for (const slug of allowed) {
-    if (NOT_DISCLOSED.has(slug)) continue;
-    const prose = PROSE_NAME.get(slug);
-    assert.ok(prose, `no prose name recorded for provider \`${slug}\` — add one and name it in the policy`);
-    assert.ok(
-      policy.includes(prose),
-      `the privacy policy does not name \`${prose}\`, which can receive journal text`,
-    );
-  }
+  const disclosed = inventory.gatewayProviders.map(({ id }) => id);
+  assert.equal(new Set(disclosed).size, disclosed.length, 'duplicate provider IDs');
+  assert.deepEqual(disclosed.toSorted(), allowed.toSorted(),
+    'review recipients and update subprocessors.json when the provider allowlist changes');
 });
 
-test('the policy does not name a provider that cannot receive anything', () => {
-  const policy = disclosedServices(read(PRIVACY_PAGE));
-  const allowed = new Set(providerList(read(GATEWAY), 'gatewayAllowedProviders'));
-
-  // The specific names that were published while being wrong. Kept as a regression list: each
-  // was in the policy and in no allowlist, which is how the drift went unnoticed.
-  for (const [slug, prose] of [['openrouter', 'OpenRouter'], ['gemini', 'Google Gemini']]) {
-    if (allowed.has(slug)) continue;
-    assert.ok(
-      !policy.includes(prose),
-      `the privacy policy names \`${prose}\`, which is not on the gateway allowlist`,
-    );
+test('the recipient inventory has a review date and describes data and purposes', () => {
+  assert.match(inventory.lastReviewed, /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(new Date(inventory.lastReviewed).toISOString().slice(0, 10), inventory.lastReviewed);
+  assert.ok(inventory.services.length > 0);
+  for (const service of inventory.services) {
+    for (const field of ['name', 'data', 'purpose']) {
+      assert.equal(typeof service[field], 'string');
+      assert.ok(service[field].trim(), `${service.name} is missing ${field}`);
+    }
   }
+  for (const provider of inventory.gatewayProviders) assert.ok(provider.name.trim());
+  assert.ok(inventory.gatewayData.trim());
+  assert.ok(inventory.gatewayRouting.trim());
+});
 
-  for (const [slug, reason] of NOT_DISCLOSED) {
-    assert.ok(allowed.has(slug), `\`${slug}\` is listed as a documented exclusion but is no longer on the allowlist — drop the entry (${reason})`);
-  }
+test('the privacy page renders the maintained inventory and review date', () => {
+  const page = read(PRIVACY_PAGE);
+  assert.match(page, /import subprocessors from "@\/lib\/subprocessors\.json"/);
+  for (const expression of [
+    'subprocessors.lastReviewed', 'subprocessors.services.map',
+    'service.name', 'service.data', 'service.purpose',
+    'subprocessors.gatewayProviders.map', 'provider.name',
+    'subprocessors.gatewayData', 'subprocessors.gatewayRouting',
+  ]) assert.ok(page.includes(expression), `privacy page stopped rendering ${expression}`);
+});
+
+test('the configured worker route still matches the gateway disclosure', () => {
+  // The rollback adapter has different recipients; switching it requires a disclosure review.
+  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
+  assert.match(deployment, /name: LLM_PROVIDER\s+value: vercel\b/,
+    'review the public recipient inventory before changing the deployed LLM provider');
 });

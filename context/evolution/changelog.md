@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-19 — Maintained recipient disclosures (GOO-654)
+
+- GOO-654: extended `scripts/provider-disclosure.test.mjs` to compare the complete gateway
+  allowlist with the web's maintained recipient inventory, validate its disclosure fields,
+  and guard the configured worker route. Both edge-function allowlists remain checked.
+- Scripts CI now includes the inventory and worker deployment configuration in both triggers.
+- The [web disclosure audit](../../../apps/goodparts-web/context/decisions/009-regulated-data-classification.md#disclosure-and-consent-audit-2026-09-19-goo-654)
+  records the review evidence and remaining owner-review and implementation gates; this check does not certify compliance.
+
 ## 2026-09-14 — Backend docs follow the proprietary root license gate
 
 - **Why**: PR #380 added a proprietary root `LICENSE` and the cross-surface

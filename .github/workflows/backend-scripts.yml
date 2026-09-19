@@ -32,6 +32,8 @@ on:
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
       - "backend/worker/src/llm/gateway.ts"
+      - "backend/worker/service.yaml"
+      - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       - ".github/workflows/backend-scripts.yml"
   push:
@@ -44,6 +46,8 @@ on:
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
       - "backend/worker/src/llm/gateway.ts"
+      - "backend/worker/service.yaml"
+      - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       - ".github/workflows/backend-scripts.yml"
 
