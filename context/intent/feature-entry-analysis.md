@@ -38,7 +38,8 @@ the app made, analysis knows what the user was responding to and weights that,
 while staying faithful to what they actually said.
 
 Analysis runs in the background after the entry is saved, and its progress is
-visible on the entry as it advances. If analysis fails at any point, the entry is
+visible on the entry as it advances. The mobile journey follows the same core
+stage order and ends at mapping; forecast and memory run after completion. If analysis fails at any point, the entry is
 marked as failed and carries the reason, so the user sees a real outcome instead
 of an entry that hangs in progress forever. The user can retry a failed entry,
 which clears the error and runs the analysis again from the start. Failed-entry retries

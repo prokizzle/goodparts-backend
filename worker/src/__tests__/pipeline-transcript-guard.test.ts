@@ -29,7 +29,7 @@ vi.mock("../sentry.ts", () => ({
   flushSentry: vi.fn(async () => {}),
 }));
 
-import { processEntry, processPostEnrichment } from "../pipeline.ts";
+import { ENTRY_STAGES, processEntry, processPostEnrichment } from "../pipeline.ts";
 import {
   getEntry,
   updateEntry,
@@ -40,6 +40,12 @@ import {
 } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import type { Stage } from "../stages/types.ts";
+
+import { ENTRY_STAGE_KEYS } from "../entry-stage-keys.ts";
+
+it("executes the ordered entry contract with matching persisted stage names", () => {
+  expect(ENTRY_STAGES.map((stage) => stage.name)).toEqual([...ENTRY_STAGE_KEYS]);
+});
 
 beforeEach(() => vi.clearAllMocks());
 

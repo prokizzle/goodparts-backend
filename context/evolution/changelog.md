@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-09-20 — Backend-owned mobile contracts (GOO-553)
+
+- One ordered core-stage contract drives the worker registry and generates the app copy.
+- A root generator also copies the admission manifest byte-for-byte. Required CI checks both
+  outputs even when backend-only changes skip the mobile build. SQL hygiene and the existing
+  cross-surface Supabase pin guard remain in place.
+- Execution order and completion behavior are unchanged; no migration or deployment required.
+
 ## 2026-09-20 — Account deletion residue is recorded and actually erased (GOO-670, GOO-580)
 
 - `deletion_register` records, inside the deleting transaction, every artifact the cascade

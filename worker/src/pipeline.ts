@@ -1,3 +1,4 @@
+import { ENTRY_STAGE_KEYS } from "./entry-stage-keys.ts";
 import { config } from "./config.ts";
 import {
   chargeTrialOnce,
@@ -40,12 +41,13 @@ import { llmContext } from "./observability.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 
 // Core (synchronous) stages — run before the entry is marked enriched.
-export const ENTRY_STAGES: Stage[] = [
-  cleanupStage,
-  analyzeStage,
-  detectPersonsStage,
-  mapRelationshipsStage,
-];
+const entryStages: Record<(typeof ENTRY_STAGE_KEYS)[number], Stage> = {
+  cleaning: cleanupStage,
+  analyzing: analyzeStage,
+  detecting_persons: detectPersonsStage,
+  mapping: mapRelationshipsStage,
+};
+export const ENTRY_STAGES: Stage[] = ENTRY_STAGE_KEYS.map((key) => entryStages[key]);
 
 // Post-enrichment stages — run off the post_enrichment queue, fire-and-forget,
 // each non-fatal (a failure here does not fail the already-enriched entry).

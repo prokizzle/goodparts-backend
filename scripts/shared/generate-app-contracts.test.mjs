@@ -1,0 +1,48 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { generateAppContracts } from './generate-app-contracts.mjs';
+
+test('committed app contracts match their backend sources', () => {
+  generateAppContracts(true);
+});
+
+test('generation refreshes both contracts; check detects drift without rewriting it', () => {
+  const root = mkdtempSync(join(tmpdir(), 'app-contracts-'));
+  const manifest = 'apps/goodparts/src/services/admit-rejection-codes.json';
+  const stages = 'apps/goodparts/src/data/entry-stage-keys.ts';
+  try {
+    for (const path of [
+      'scripts/generate-app-contracts.mjs',
+      'backend/worker/src/entry-stage-keys.ts',
+      'backend/supabase/manifests/admit-rejection-codes.json',
+      manifest, stages,
+    ]) {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
+    }
+    const run = (...args) => spawnSync(process.execPath,
+      [join(root, 'scripts/generate-app-contracts.mjs'), ...args], { cwd: tmpdir(), encoding: 'utf8' });
+    // A changed source, including prose alone, must require regenerated output.
+    const source = join(root, 'backend/supabase/manifests/admit-rejection-codes.json');
+    writeFileSync(source, '{"codes":{},"why":"updated provenance"}\n');
+    const stale = readFileSync(join(root, manifest), 'utf8');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(readFileSync(join(root, manifest), 'utf8'), stale);
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, manifest), 'utf8'), readFileSync(source, 'utf8'));
+    assert.equal(run('--check').status, 0);
+
+    writeFileSync(join(root, stages), '// stale\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(readFileSync(join(root, stages), 'utf8'), '// stale\n');
+    assert.equal(run().status, 0);
+    assert.equal(run('--check').status, 0);
+    assert.notEqual(run('--chek').status, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
