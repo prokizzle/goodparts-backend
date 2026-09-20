@@ -18,10 +18,16 @@ insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt)
 values ('67000000-0000-0000-0000-000000000002', '67000000-0000-0000-0000-000000000001',
         'transcribing', 'running', 2);
 
+-- 60 minutes, not 30: the age has to exceed the sweep's OWN default, which is 45 minutes
+-- because this path has no heartbeat during the upload (see the migration header). Ageing
+-- by less than the default makes every assertion below read "nothing was recovered", which
+-- is indistinguishable from the sweep being broken -- and is exactly how this test came to
+-- fail on main: the default was raised from 15 to 45 without the ageing following it.
+--
 -- set_updated_at() assigns now() on every UPDATE, so the heartbeat cannot be aged by an
 -- ordinary write. Reach past the trigger rather than pretending a writer could forge it.
 alter table public.pipeline_jobs disable trigger pipeline_jobs_updated_at;
-update public.pipeline_jobs set updated_at = now() - interval '30 minutes'
+update public.pipeline_jobs set updated_at = now() - interval '60 minutes'
   where entry_id = '67000000-0000-0000-0000-000000000002';
 alter table public.pipeline_jobs enable trigger pipeline_jobs_updated_at;
 
@@ -56,7 +62,7 @@ update public.entries set transcript_provider_id = 'tid-1'
 update public.pipeline_jobs set status = 'running'
   where entry_id = '67000000-0000-0000-0000-000000000002';
 alter table public.pipeline_jobs disable trigger pipeline_jobs_updated_at;
-update public.pipeline_jobs set updated_at = now() - interval '30 minutes'
+update public.pipeline_jobs set updated_at = now() - interval '60 minutes'
   where entry_id = '67000000-0000-0000-0000-000000000002';
 alter table public.pipeline_jobs enable trigger pipeline_jobs_updated_at;
 select is(public.recover_unsubmitted_transcriptions(), 0,
@@ -66,7 +72,7 @@ select is(public.recover_unsubmitted_transcriptions(), 0,
 update public.entries set transcript_provider_id = null, audio_path = null
   where id = '67000000-0000-0000-0000-000000000002';
 alter table public.pipeline_jobs disable trigger pipeline_jobs_updated_at;
-update public.pipeline_jobs set updated_at = now() - interval '30 minutes'
+update public.pipeline_jobs set updated_at = now() - interval '60 minutes'
   where entry_id = '67000000-0000-0000-0000-000000000002';
 alter table public.pipeline_jobs enable trigger pipeline_jobs_updated_at;
 select is(public.recover_unsubmitted_transcriptions(), 0,
