@@ -161,15 +161,58 @@ describe("chat", () => {
     expect(second.max_tokens).toBe(2048);
   });
 
-  it("throws a clear truncation error when the budget bump still finishes with length", async () => {
+  // GOO-680 / SERVER-G: one doubling was not enough for analyze, which asks for 4096 and so
+  // gave up at 8192 while TRUNCATION_RETRY_CAP allowed 16384 — half the headroom went unused.
+  // The bump now keeps doubling until the cap rather than stopping after a single attempt.
+  it("keeps doubling the budget past one bump until the response fits", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+      )
+      .mockResolvedValueOnce(
+        okResponse({ choices: [{ message: { content: '{"still partial"' }, finish_reason: "length" }] }),
+      )
+      .mockResolvedValueOnce(
+        okResponse({ choices: [{ message: { content: '{"ok":1}' }, finish_reason: "stop" }] }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 4096 })).resolves.toBe(
+      '{"ok":1}',
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const budgets = (fetchMock as unknown as RecordedCalls).mock.calls.map(
+      (call) => (JSON.parse((call[1] as { body: string }).body) as { max_tokens: number }).max_tokens,
+    );
+    expect(budgets).toEqual([4096, 8192, 16384]);
+  });
+
+  it("stops doubling at the truncation cap and throws a clear truncation error", async () => {
     const fetchMock = vi.fn(async () =>
       okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
     );
     vi.stubGlobal("fetch", fetchMock);
-    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 512 })).rejects.toThrow(
+    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 4096 })).rejects.toThrow(
       /truncated/i,
     );
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    // 4096 -> 8192 -> 16384 (TRUNCATION_RETRY_CAP), then give up rather than climb further.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    const budgets = (fetchMock as unknown as RecordedCalls).mock.calls.map(
+      (call) => (JSON.parse((call[1] as { body: string }).body) as { max_tokens: number }).max_tokens,
+    );
+    expect(budgets).toEqual([4096, 8192, 16384]);
+  });
+
+  // A budget already at or above the cap has nowhere to climb, so it must not retry at all.
+  it("does not retry when the requested budget is already at the cap", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(chat({ model: "m", system: "s", user: "u", maxTokens: 16_384 })).rejects.toThrow(
+      /truncated/i,
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("retries empty content as a transient error, then fails", async () => {

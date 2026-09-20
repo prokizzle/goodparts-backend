@@ -124,14 +124,26 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       const baseBudget = opts.maxTokens ?? DEFAULT_MAX_TOKENS;
       let result = await chatCompletion(opts, baseBudget);
 
-      // One-shot budget bump on truncation (GOO-421 / SERVER-B). DeepSeek-V4-pro
-      // may still reason even after effort:none depending on provider mapping; a
-      // doubled budget is often enough for reasoning+JSON without failing the stage.
-      if (result.finishReason === "length") {
-        const bumped = Math.min(baseBudget * 2, TRUNCATION_RETRY_CAP);
-        if (bumped > baseBudget) {
-          result = await chatCompletion(opts, bumped);
-        }
+      // Escalating budget bump on truncation (GOO-421 / SERVER-B, widened by GOO-680 /
+      // SERVER-G). DeepSeek-V4-pro may still reason even after effort:none depending on
+      // provider mapping, so a larger budget is often enough for reasoning+JSON without
+      // failing the stage.
+      //
+      // This doubles until TRUNCATION_RETRY_CAP rather than bumping once. A single bump
+      // left half the allowed headroom unused for exactly the stage that needed it:
+      // analyze asks for 4096, so it gave up at 8192 while the cap permitted 16384, and
+      // SERVER-G is that give-up surfacing as a failed pipeline run. The cap still bounds
+      // the climb, and each step is a doubling, so a stage starting at the default reaches
+      // it in two extra calls at most.
+      //
+      // The loop exits when the budget stops growing, which also covers a stage that asks
+      // for the cap outright: there is nowhere to climb, so it must not spend a retry.
+      let budget = baseBudget;
+      while (result.finishReason === "length") {
+        const bumped = Math.min(budget * 2, TRUNCATION_RETRY_CAP);
+        if (bumped <= budget) break;
+        budget = bumped;
+        result = await chatCompletion(opts, budget);
       }
 
       if (result.finishReason === "length") {
