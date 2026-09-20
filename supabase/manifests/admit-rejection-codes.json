@@ -198,6 +198,16 @@
       "recoverable": false,
       "noEntryRowProof": "none",
       "why": "The call arrived under a different account than the client stated (GOO-557). It is rejected at the top, before any lookup, but that proves nothing about the object: the account the client meant may already have admitted an entry for it on an earlier attempt, and this call cannot see that account's rows. Deleting the object on this code could strand a live entry, so it is not whitelisted."
+    },
+    "transcript_too_short": {
+      "sqlstate": "22023",
+      "raisedIn": [
+        "submit_entry"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": false,
+      "noEntryRowProof": "none",
+      "why": "Fewer than five whitespace-separated words, rejected before any write. A failed entry may already exist on re-admission; this text-only rejection never authorizes deleting audio."
     }
   }
 }

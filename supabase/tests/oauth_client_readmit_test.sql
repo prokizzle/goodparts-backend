@@ -118,7 +118,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a3","role":"authenticated"}';
 
 select lives_ok(
-  $$ select public.submit_entry('the first attempt', 12, null, '9-1700000000009') $$,
+  $$ select public.submit_entry('the first attempt for this journal entry', 12, null, '9-1700000000009') $$,
   'a session admits a text entry'
 );
 
@@ -129,7 +129,7 @@ update public.entries set status = 'failed'
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a3","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('the retried attempt', 12, null, '9-1700000000009') $$,
+  $$ select public.submit_entry('the retried attempt for this journal entry', 12, null, '9-1700000000009') $$,
   'the same session retries under the same key'
 );
 
@@ -143,7 +143,7 @@ select is(
 select is(
   (select transcript from public.entries
     where user_id = '0a510000-0000-0000-0000-0000000000a3' and client_submit_key = '9-1700000000009'),
-  'the retried attempt',
+  'the retried attempt for this journal entry',
   'with the retried transcript'
 );
 

@@ -349,7 +349,7 @@ select is(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"55555555-5555-5555-5555-555555555555","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('erin text one'), public.submit_entry('erin text two') $$,
+  $$ select public.submit_entry('erin text one for this journal entry'), public.submit_entry('erin text two for this journal entry') $$,
   'two text entries by the same user coexist — multiple NULL audio_object_key rows stay legal'
 );
 

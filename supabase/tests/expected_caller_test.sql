@@ -101,7 +101,7 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"a1111111-1111-1111-1111-111111111111","role":"authenticated"}';
 set local request.headers = '{"x-goodparts-expected-uid":"a1111111-1111-1111-1111-111111111111"}';
 select lives_ok(
-  $$ select public.submit_entry('meant for anna') $$,
+  $$ select public.submit_entry('this reflection is meant for anna') $$,
   'submit_entry admits when the stated account is the caller');
 
 select lives_ok(

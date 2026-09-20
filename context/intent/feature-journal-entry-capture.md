@@ -15,7 +15,8 @@ refresh or reopen anything.
 Submission is deliberately gated rather than unlimited:
 
 - An empty or whitespace-only reflection is rejected — there is nothing to
-  analyze.
+  analyze. New text submissions and retries of failed entries need at least five
+  words. Replaying an already accepted entry still returns that entry.
 - A user who has used up their free introductory entries and does not have an
   active subscription is refused with a distinct explanation, so the app can show
   them how to continue rather than a generic error.

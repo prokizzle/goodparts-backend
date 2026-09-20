@@ -14,7 +14,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select lives_ok(
-  $$ select public.submit_entry('a journal entry') $$,
+  $$ select public.submit_entry('a journal entry for this journal entry') $$,
   'authenticated user can submit an entry via the RPC'
 );
 
@@ -43,8 +43,8 @@ set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111",
 -- race gave up without cancelling it, and the retry re-sends the SAME key. Both calls sit
 -- in one statement, so whichever runs first admits and the other replays.
 select is(
-  (select public.submit_entry('idempotent take', null, null, '7-1700000000000')),
-  (select public.submit_entry('idempotent take', null, null, '7-1700000000000')),
+  (select public.submit_entry('idempotent take for this journal entry', null, null, '7-1700000000000')),
+  (select public.submit_entry('idempotent take for this journal entry', null, null, '7-1700000000000')),
   'two calls with the same client key return the same entry id'
 );
 
@@ -57,7 +57,7 @@ select is(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('a different take', null, null, '8-1700000000001') $$,
+  $$ select public.submit_entry('a different take for this journal entry', null, null, '8-1700000000001') $$,
   'a different client key admits a new entry'
 );
 
@@ -73,11 +73,11 @@ select is(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('blank key one', null, null, '') $$,
+  $$ select public.submit_entry('blank key one for this journal entry', null, null, '') $$,
   'a blank client key is accepted'
 );
 select lives_ok(
-  $$ select public.submit_entry('blank key two', null, null, '   ') $$,
+  $$ select public.submit_entry('blank key two for this journal entry', null, null, '   ') $$,
   'a second blank client key does not collide with the first'
 );
 
@@ -99,11 +99,11 @@ select is(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('legacy caller one') $$,
+  $$ select public.submit_entry('legacy caller one for this journal entry') $$,
   'the 3-arg form still admits an entry'
 );
 select lives_ok(
-  $$ select public.submit_entry('legacy caller one') $$,
+  $$ select public.submit_entry('legacy caller one for this journal entry') $$,
   'the 3-arg form admits an identical transcript again (no accidental dedupe)'
 );
 
@@ -141,7 +141,7 @@ values ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-0000000
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_entry('bob reuses alice key', null, null, '7-1700000000000') $$,
+  $$ select public.submit_entry('bob reuses alice key for this journal entry', null, null, '7-1700000000000') $$,
   'another user may reuse the same key string — uniqueness is scoped per user'
 );
 
@@ -159,7 +159,7 @@ update public.profiles
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 select throws_ok(
-  $$ select public.submit_entry('should be blocked') $$,
+  $$ select public.submit_entry('should be blocked for this journal entry') $$,
   'P0001', 'trial_exhausted',
   'trial-exhausted free user is blocked by the gate'
 );
@@ -168,7 +168,7 @@ select throws_ok(
 -- path sits above the trial gate: re-gating a replay would reject a save that already
 -- succeeded, surfacing a paywall for an entry the user can see in their own feed.
 select is(
-  (select public.submit_entry('idempotent take', null, null, '7-1700000000000')),
+  (select public.submit_entry('idempotent take for this journal entry', null, null, '7-1700000000000')),
   (select id from public.entries
      where user_id = '11111111-1111-1111-1111-111111111111'
        and client_submit_key = '7-1700000000000'),
@@ -192,7 +192,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select set_config('test.text_failed_id',
-  public.submit_entry('failed retry take', null, null, '9-1700000000002')::text, true);
+  public.submit_entry('failed retry take for this journal entry', null, null, '9-1700000000002')::text, true);
 
 set local role postgres;
 update public.entries
@@ -208,7 +208,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select is(
-  public.submit_entry('failed retry take v2', null, null, '9-1700000000002')::text,
+  public.submit_entry('failed retry take v2 for this journal entry', null, null, '9-1700000000002')::text,
   current_setting('test.text_failed_id'),
   'a retry after pipeline failure returns the same entry id'
 );
@@ -221,7 +221,7 @@ select is(
 );
 select is(
   (select transcript from public.entries where id = current_setting('test.text_failed_id')::uuid),
-  'failed retry take v2',
+  'failed retry take v2 for this journal entry',
   'the retry stores the new transcript'
 );
 select is(
@@ -379,7 +379,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","role":"authenticated"}';
 
 select set_config('test.goo429_readmit_id',
-  public.submit_entry('hank first take', 9, null, 'h-readmit',
+  public.submit_entry('hank first take for this journal entry', 9, null, 'h-readmit',
                       'part', 'aa000000-0000-0000-0000-0000000000cc')::text, true);
 
 set local role postgres;

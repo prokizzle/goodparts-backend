@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-09-20 — Minimum text admission (GOO-548)
+
+- `submit_entry` rejects fewer than five whitespace-separated words before writes or
+  queueing, while preserving accepted-key replay and requiring valid failed-entry retries.
+- Both rejection manifests retain audio on `transcript_too_short`; the audio admission
+  path is unchanged. Client guidance remains GOO-527.
+- Updated [journal entry capture intent](../intent/feature-journal-entry-capture.md).
+
 ## 2026-09-20 — Worker Vitest 5 (GOO-566)
 
 - Upgraded the worker test runner from 4.1.11 to 5.0.1 with the default mock-history

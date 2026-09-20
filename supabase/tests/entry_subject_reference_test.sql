@@ -86,7 +86,7 @@ set local role authenticated;
 set local request.jwt.claims = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select lives_ok(
-  $$ select public.submit_entry('reflecting on the caretaker', 12, null, 'k-part', 'part',
+  $$ select public.submit_entry('reflecting on the caretaker for this journal entry', 12, null, 'k-part', 'part',
                                 'aa000000-0000-0000-0000-000000000001') $$,
   'a part reflection is admitted');
 
@@ -101,15 +101,15 @@ select results_eq(
   'and no prompt row was invented for it — the reason (b) was chosen over (a)');
 
 select lives_ok(
-  $$ select public.submit_entry('reflecting on dana', 9, null, 'k-mention', 'mention',
+  $$ select public.submit_entry('reflecting on dana for this journal entry', 9, null, 'k-mention', 'mention',
                                 'bb000000-0000-0000-0000-000000000001') $$,
   'a mention reflection is admitted');
 select lives_ok(
-  $$ select public.submit_entry('reflecting on an insight', 9, null, 'k-insight', 'insight',
+  $$ select public.submit_entry('reflecting on an insight for this journal entry', 9, null, 'k-insight', 'insight',
                                 'cc000000-0000-0000-0000-000000000001') $$,
   'an insight reflection is admitted');
 select lives_ok(
-  $$ select public.submit_entry('reflecting on an entry', 9, null, 'k-entry', 'entry',
+  $$ select public.submit_entry('reflecting on an entry for this journal entry', 9, null, 'k-entry', 'entry',
                                 'dd000000-0000-0000-0000-000000000001') $$,
   'an entry reflection is admitted');
 
@@ -117,17 +117,17 @@ select lives_ok(
 -- Ownership — the point of validating at the door
 -- ---------------------------------------------------------------------------
 select throws_ok(
-  $$ select public.submit_entry('pointing at mallory''s part', 9, null, 'k-steal', 'part',
+  $$ select public.submit_entry('pointing at mallory''s part for this journal entry', 9, null, 'k-steal', 'part',
                                 'aa000000-0000-0000-0000-000000000002') $$,
   '42501', null, 'a subject belonging to another user is refused');
 
 select throws_ok(
-  $$ select public.submit_entry('pointing at nothing', 9, null, 'k-ghost', 'part',
+  $$ select public.submit_entry('pointing at nothing for this journal entry', 9, null, 'k-ghost', 'part',
                                 'aa000000-0000-0000-0000-00000000dead') $$,
   '42501', null, 'a subject that does not exist is refused');
 
 select throws_ok(
-  $$ select public.submit_entry('half a subject', 9, null, 'k-half', 'part', null) $$,
+  $$ select public.submit_entry('half a subject for this journal entry', 9, null, 'k-half', 'part', null) $$,
   '22023', null, 'a kind without an id is refused before any row is written');
 
 select is_empty(
@@ -138,7 +138,7 @@ select is_empty(
 -- Free takes and old clients
 -- ---------------------------------------------------------------------------
 select lives_ok(
-  $$ select public.submit_entry('a plain take', 9, null, 'k-free') $$,
+  $$ select public.submit_entry('a plain take for this journal entry', 9, null, 'k-free') $$,
   'the four-argument form still resolves — builds already in TestFlight call it');
 
 select results_eq(
@@ -162,12 +162,12 @@ select is(
 -- the function it calls, so that DROP succeeds silently and leaves the delegator raising
 -- at CALL time, not at migration time. Only actually invoking it catches that.
 select lives_ok(
-  $$ select public.submit_entry('via the three-argument delegator', 7, null) $$,
+  $$ select public.submit_entry('via the three-argument delegator for this journal entry', 7, null) $$,
   'the three-argument delegator still resolves after the four-argument form was dropped');
 
 select results_eq(
   $$ select subject_kind, subject_id from public.entries
-      where transcript = 'via the three-argument delegator' $$,
+      where transcript = 'via the three-argument delegator for this journal entry' $$,
   $$ values (null::text, null::uuid) $$,
   'and it admits an entry with no subject');
 
@@ -175,7 +175,7 @@ select results_eq(
 -- Idempotent replay stays side-effect free
 -- ---------------------------------------------------------------------------
 select is(
-  (select public.submit_entry('reflecting on the caretaker', 12, null, 'k-part', 'mention',
+  (select public.submit_entry('reflecting on the caretaker for this journal entry', 12, null, 'k-part', 'mention',
                               'bb000000-0000-0000-0000-000000000001')),
   (select id from public.entries where client_submit_key = 'k-part'),
   'replaying an admitted key returns the same entry');
@@ -189,7 +189,7 @@ select results_eq(
 -- server would reject must still get the existing entry back: the subject is not written
 -- on that path, so failing the call would break idempotency to protect nothing.
 select is(
-  (select public.submit_entry('reflecting on the caretaker', 12, null, 'k-part', 'part',
+  (select public.submit_entry('reflecting on the caretaker for this journal entry', 12, null, 'k-part', 'part',
                               'aa000000-0000-0000-0000-000000000002')),
   (select id from public.entries where client_submit_key = 'k-part'),
   'replay with an unowned subject still returns the existing entry rather than raising');
