@@ -20,7 +20,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
 | LLM / embeddings | OpenRouter (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
-| Error reporting | Sentry (`@sentry/node` 10.70.0) — no-op without `SENTRY_DSN` |
+| Error reporting | Sentry (`@sentry/node` 10.74.0) — no-op without `SENTRY_DSN` |
 | Worker tests | Vitest 4.1.11 |
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |
