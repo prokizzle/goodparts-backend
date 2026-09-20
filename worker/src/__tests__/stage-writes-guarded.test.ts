@@ -11,6 +11,15 @@ vi.mock("../db.ts", () => ({
   updateEntryForGeneration: vi.fn(async () => true),
 }));
 vi.mock("../llm.ts", () => ({ chat: vi.fn(async () => "cleaned text") }));
+// The subject here is WHICH write function the stage calls, not how it assembles its
+// prompt. cleanup.ts composes its system prompt through withPartsRoster, which loads the
+// user's corrected parts from the database (GOO-661) -- unmocked, that runs against the
+// `sql` stub above and throws on the undefined result. Stubbing it as a pass-through keeps
+// this test pinned to its own subject instead of breaking whenever the prompt gains
+// another database-backed input.
+vi.mock("../stages/parts-roster.ts", () => ({
+  withPartsRoster: vi.fn(async (system: string) => system),
+}));
 
 import { cleanupStage } from "../stages/cleanup.ts";
 import { updateEntry, updateEntryForGeneration } from "../db.ts";

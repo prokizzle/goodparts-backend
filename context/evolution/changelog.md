@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-20 — Part corrections carry forward (GOO-661)
+
+- Added rename/merge aliases, user-owned role/description overrides with clear-to-model
+  semantics, atomic worker reconciliation, and correction-aware merge undo.
+- Generation stages consume the scoped corrections roster and fail closed if it cannot
+  be read. The administrative reclassifier preserves user-owned roles.
+- [Decision and rollout](../decisions/016-part-corrections.md) document the RPC contract
+  and prospective scope; no client editor, prose backfill, or production deployment.
+
 ## 2026-09-20 — Backend-owned mobile contracts (GOO-553)
 
 - One ordered core-stage contract drives the worker registry and generates the app copy.

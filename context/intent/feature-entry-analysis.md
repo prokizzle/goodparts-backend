@@ -37,6 +37,14 @@ inventing a near-duplicate. When an entry was recorded in answer to a suggestion
 the app made, analysis knows what the user was responding to and weights that,
 while staying faithful to what they actually said.
 
+User corrections have precedence over future model guesses. Renames and merges retain
+old names as aliases; reconciliation routes those names to the current part. Role and
+description overrides are marked as user-owned and survive detection and administrative
+reclassification. Clearing an override returns that field to model control. Generation
+receives a tenant-scoped corrections roster; an unavailable roster stops generation rather
+than treating corrections as absent. This changes future prose, not raw transcripts.
+See [part corrections](../decisions/016-part-corrections.md).
+
 Analysis runs in the background after the entry is saved, and its progress is
 visible on the entry as it advances. The mobile journey follows the same core
 stage order and ends at mapping; forecast and memory run after completion. If analysis fails at any point, the entry is

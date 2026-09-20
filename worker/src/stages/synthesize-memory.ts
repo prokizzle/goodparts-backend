@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -363,7 +364,7 @@ export const synthesizeMemoryStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildPrompt(current, parts, recent, latest, echoes, await loadRosterSafe(ctx.userId)),
       temperature: 0.3,
       maxTokens: 2500,

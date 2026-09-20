@@ -184,6 +184,7 @@ describe("summarizePersonsStage.run — one person's chat() rejecting (I1)", () 
   function installSqlMock(writes: { personId: string; summary: string }[]) {
     (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = strings.join("");
+      if (text.includes("name_aliases")) return [];
       if (text.includes("distinct p.id")) {
         return PERSONS; // the stage's own "who was mentioned in this entry" query
       }
@@ -242,5 +243,53 @@ describe("summarizePersonsStage.run — one person's chat() rejecting (I1)", () 
       entryId: "e1",
       userId: "u1",
     });
+  });
+});
+
+describe("the roster load is fatal, not per-person (review catch on #482)", () => {
+  const CTX2: StageContext = { entryId: "e1", userId: "u1", transcript: "t", cleanedTranscript: null };
+
+  it("rejects the stage when corrections cannot be read, instead of summarizing without them", async () => {
+    // withPartsRoster fails closed on purpose: unavailable corrections must not look like
+    // no corrections. Loading it inside summarizeOnePerson's guard undid that -- the guard
+    // is for transient per-person failures, and it would log the database error and then
+    // summarize every remaining person as though the user had never corrected anything.
+    (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray) => {
+      const text = strings.join("");
+      if (text.includes("from public.parts where user_id")) throw new Error("roster offline");
+      if (text.includes("distinct p.id")) return [{ id: "p1", name: "Alice", kind: "person", relationship: null, frequency: 1 }];
+      return [];
+    }));
+
+    await expect(summarizePersonsStage.run(CTX2)).rejects.toThrow("roster offline");
+    // Nothing was summarized on the way out, and the failure was not swallowed into Sentry
+    // as a per-person warning -- it belongs at the stage boundary.
+    expect(vi.mocked(chat)).not.toHaveBeenCalled();
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+  });
+
+  it("reads the roster once for the whole stage, not once per person", async () => {
+    const rosterReads: string[] = [];
+    (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("");
+      if (text.includes("from public.parts where user_id")) {
+        rosterReads.push(String(values[1] ?? values[0]));
+        return [];
+      }
+      if (text.includes("distinct p.id")) {
+        return [
+          { id: "p1", name: "Alice", kind: "person", relationship: null, frequency: 1 },
+          { id: "p2", name: "Bob", kind: "person", relationship: null, frequency: 1 },
+          { id: "p3", name: "Carol", kind: "person", relationship: null, frequency: 1 },
+        ];
+      }
+      if (text.includes("ep.context, ep.triggered_parts")) return [{ context: "They called.", triggered_parts: [] }];
+      return [];
+    }));
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "steady" }));
+
+    await summarizePersonsStage.run(CTX2);
+
+    expect(rosterReads).toHaveLength(1);
   });
 });

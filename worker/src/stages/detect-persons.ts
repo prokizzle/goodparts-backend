@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
@@ -201,7 +202,7 @@ export const detectPersonsStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildDetectUser(
         text,
         detectedParts,

@@ -151,7 +151,7 @@ interface PartRow {
 
 /** Reviewable = not yet looked at, and with something to judge from. */
 const REVIEWABLE = sql`
-  p.role_category_reviewed_at is null
+  p.role_category_reviewed_at is null and p.role_category_set_by = 'model'
   and (p.description is not null
        or p.summary is not null
        or exists (select 1 from public.entry_parts ep where ep.part_id = p.id and ep.quote is not null))
@@ -209,20 +209,41 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
     });
 
     const decision = decideReclassification(part.role_category, parseVerdict(raw));
+    let applied = false;
     if (decision.change && decision.to) {
       // Category ONLY. The name is the user's word for their own part and is never
       // touched here — the same boundary GOO-333 and GOO-363 hold.
-      await sql`
+      // `returning id` because the ownership predicate can match zero rows: the user may
+      // have claimed this category while chat() was in flight. Counting the write
+      // unconditionally would report a reclassification that never happened, and this
+      // result is what the admin endpoint shows -- a wrong number here reads as evidence
+      // that the pass worked (review catch on #482).
+      const written = await sql<{ id: string }[]>`
         update public.parts
         set role_category = ${decision.to}::role_category,
             role_category_reviewed_at = now(),
             updated_at = now()
-        where id = ${part.id}
+        where id = ${part.id} and role_category_set_by = 'model'
+        returning id
       `;
-      changed++;
-      changes.push({ name: part.name, from: part.role_category, to: decision.to, why: decision.why });
-    } else {
-      await sql`update public.parts set role_category_reviewed_at = now() where id = ${part.id}`;
+      applied = written.length > 0;
+      if (applied) {
+        changed++;
+        changes.push({ name: part.name, from: part.role_category, to: decision.to, why: decision.why });
+      }
+    }
+    if (!applied) {
+      // Same ownership recheck as the change branch, and for the same race: the user can
+      // set an override while the chat() above is in flight. Stamping a part the user now
+      // owns is wrong on its own terms — the pass did not review THIS category, it reviewed
+      // the one the user just replaced — and losing the stamp only costs one re-review,
+      // which is the cheap direction. (set_part_overrides clears the stamp when the user
+      // hands the field back, so a stray stamp is no longer permanent; it would still make
+      // the part skip one review it was owed.)
+      await sql`
+        update public.parts set role_category_reviewed_at = now()
+        where id = ${part.id} and role_category_set_by = 'model'
+      `;
     }
     reviewed++;
   }

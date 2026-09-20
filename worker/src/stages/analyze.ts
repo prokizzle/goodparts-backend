@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -247,26 +248,19 @@ async function upsertParts(userId: string, entryId: string, parts: DetectedPart[
     const cn = canonicalize(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
-    const rows = await sql<{ id: string }[]>`
-      insert into public.parts (user_id, name, canonical_name, role_category, description, frequency, first_seen, last_seen)
-      values (${userId}, ${name}, ${cn}, ${p.roleCategory}, ${p.description ?? null}, 1, now(), now())
-      on conflict (user_id, canonical_name) do update
-        set frequency     = public.parts.frequency + 1,
-            last_seen      = now(),
-            role_category  = excluded.role_category,
-            description    = coalesce(excluded.description, public.parts.description),
-            updated_at     = now()
-      returning id
+    const rows = await sql<{ name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
+      select * from public.reconcile_part(
+        ${userId}::uuid, ${entryId}::uuid, ${name}, ${p.roleCategory}::public.role_category,
+        ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance}
+      )
     `;
-    const partId = rows[0]?.id ?? null;
-
-    // stance is written per APPEARANCE only — entry_parts, never public.parts. It is a fact
-    // about this entry, not about the part, so there is deliberately nothing here that rolls
-    // it up: no latest-stance column, no counter, no average. GOO-377.
-    await sql`
-      insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, sentiment, quote, stance)
-      values (${entryId}, ${partId}, ${userId}, ${name}, ${p.roleCategory}, ${p.sentiment ?? null}, ${p.quote ?? null}, ${p.stance})
-    `;
+    // Later stages use the actual persisted identity/overrides, never the model's alias.
+    const stored = rows[0];
+    if (stored) {
+      p.name = stored.name;
+      p.roleCategory = stored.role_category;
+      p.description = stored.description ?? undefined;
+    }
   }
 }
 
@@ -325,7 +319,7 @@ export const analyzeStage: Stage = {
     }
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes(), await loadRosterSafe(ctx.userId)),
       temperature: 0.4,
       maxTokens: 4096,

@@ -16,12 +16,18 @@ export interface RosterPerson {
  *  prompt budget (40 x ~10 tokens is noise next to the transcript). */
 export const ROSTER_CAP = 40;
 
+/** Per-person alias cap. The row cap above bounds how many people are listed but not how
+ *  long any one of them is: `name_aliases` gains an entry on every rename and merge and is
+ *  never pruned, so a single much-renamed person could outweigh the other 39. Same bound,
+ *  and same reason, as MAX_ALIASES in parts-roster.ts. */
+export const ALIAS_CAP = 12;
+
 export async function loadPersonsRoster(userId: string): Promise<RosterPerson[]> {
   // Aliased people only, BEFORE the cap — a user with many frequently
   // mentioned alias-less people must not push the renamed ones out of the
   // window (review catch on #138).
   return await sql<RosterPerson[]>`
-    select name, name_aliases
+    select name, name_aliases[1:${ALIAS_CAP}] as name_aliases
     from public.persons
     where user_id = ${userId}
       and cardinality(name_aliases) > 0

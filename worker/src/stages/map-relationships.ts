@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
@@ -131,7 +132,7 @@ export const mapRelationshipsStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user,
       temperature: 0.2,
       maxTokens: 1024,

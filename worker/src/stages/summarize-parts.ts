@@ -1,3 +1,4 @@
+import { applyPartsRoster, loadPartsRoster, partsRosterBlock, withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -21,6 +22,7 @@ const MAX_APPEARANCES = 12;
 
 interface PartRow {
   id: string;
+  user_id: string;
   name: string;
   role_category: string;
   description: string | null;
@@ -81,7 +83,7 @@ export function parsePartSummary(raw: string): string {
  * across all entries. Returns true if a summary was written. Shared by the
  * per-entry stage and the one-off backfill.
  */
-export async function summarizeOnePart(part: PartRow): Promise<boolean> {
+export async function summarizeOnePart(part: PartRow, roster?: string | null): Promise<boolean> {
   const appRows = await sql<AppearanceRow[]>`
     select ep.quote, ep.sentiment
     from public.entry_parts ep
@@ -110,7 +112,11 @@ export async function summarizeOnePart(part: PartRow): Promise<boolean> {
 
   const raw = await chat({
     model: config.models.analyze,
-    system: SYSTEM,
+    // `roster === undefined` means the caller did not load one (the backfill), so load it
+    // here from the PART's own owner. The stage passes its already-loaded block, including
+    // an explicit null for "this user has no corrections" -- which must not be mistaken for
+    // "not supplied" and re-read per part.
+    system: roster === undefined ? await withPartsRoster(SYSTEM, part.user_id) : applyPartsRoster(SYSTEM, roster),
     user,
     temperature: 0.4,
     maxTokens: 256,
@@ -140,7 +146,7 @@ export async function backfillPartSummaries(limit: number): Promise<{ written: n
   // Sanitize — this is exported; keep the batch a sane bounded integer.
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 25;
   const parts = await sql<PartRow[]>`
-    select p.id, p.name, p.role_category, p.description, p.frequency
+    select p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
     from public.parts p
     where ${BACKFILLABLE}
     order by p.frequency desc
@@ -161,16 +167,25 @@ export const summarizePartsStage: Stage = {
   async run(ctx) {
     // Parts surfaced in THIS entry, joined to the parts catalog row.
     const parts = await sql<PartRow[]>`
-      select distinct p.id, p.name, p.role_category, p.description, p.frequency
+      select distinct p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
       from public.entry_parts ep
-      join public.parts p on p.id = ep.part_id
-      where ep.entry_id = ${ctx.entryId} and ep.part_id is not null
+      join public.parts p on p.id = ep.part_id and p.user_id = ${ctx.userId}
+      where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
+        and ep.part_id is not null
       order by p.frequency desc
       limit ${MAX_PARTS}
     `;
 
+    // One read for the whole stage, from the ENTRY's owner rather than from a row reached
+    // through the join above (review catch on #482). Deriving the roster's tenant from
+    // joined data made a mismatched entry_parts.part_id enough to put one user's
+    // corrections into another user's prompt; the predicates above now make that row
+    // unreachable, and taking the user from ctx means the roster does not depend on them
+    // being right.
+    const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
+
     for (const part of parts) {
-      await summarizeOnePart(part);
+      await summarizeOnePart(part, roster);
     }
   },
 };

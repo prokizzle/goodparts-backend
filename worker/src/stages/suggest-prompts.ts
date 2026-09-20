@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -221,7 +222,7 @@ export const suggestPromptsStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildSuggestUser(parts, persons, asked),
       temperature: 0.5,
       maxTokens: 800,

@@ -1,3 +1,4 @@
+import { applyPartsRoster, loadPartsRoster, partsRosterBlock } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -103,7 +104,7 @@ export function parsePersonSummary(raw: string): string {
 
 /** Summarize + write a summary for one person mentioned in this entry. Extracted from
  *  the stage's loop body (unchanged) so it can be handed to mapWithConcurrency below. */
-async function summarizeOnePersonUnguarded(person: PersonRow): Promise<void> {
+async function summarizeOnePersonUnguarded(person: PersonRow, roster: string | null): Promise<void> {
   const cn = canonicalize(person.name);
   if (!cn) return; // skip non-canonicalizable names (matches the Firestore backend)
 
@@ -135,7 +136,7 @@ async function summarizeOnePersonUnguarded(person: PersonRow): Promise<void> {
 
   const raw = await chat({
     model: config.models.analyze,
-    system: buildSummarySystem(person.kind),
+    system: applyPartsRoster(buildSummarySystem(person.kind), roster),
     user,
     temperature: 0.4,
     maxTokens: 256,
@@ -181,9 +182,9 @@ async function summarizeOnePersonUnguarded(person: PersonRow): Promise<void> {
  * chat() call, a malformed LLM response) does not cost the other persons in this
  * entry their summaries.
  */
-async function summarizeOnePerson(person: PersonRow, ctx: StageContext): Promise<void> {
+async function summarizeOnePerson(person: PersonRow, ctx: StageContext, roster: string | null): Promise<void> {
   try {
-    await summarizeOnePersonUnguarded(person);
+    await summarizeOnePersonUnguarded(person, roster);
   } catch (err) {
     console.warn("worker: summarize-persons failed for person", person.id, err);
     captureError(
@@ -211,8 +212,9 @@ export const summarizePersonsStage: Stage = {
     const persons = await sql<PersonRow[]>`
       select distinct p.id, p.name, p.kind, p.relationship, p.frequency
       from public.entry_persons ep
-      join public.persons p on p.id = ep.person_id
-      where ep.entry_id = ${ctx.entryId} and ep.person_id is not null
+      join public.persons p on p.id = ep.person_id and p.user_id = ${ctx.userId}
+      where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
+        and ep.person_id is not null
       limit ${MAX_PERSONS}
     `;
 
@@ -222,6 +224,16 @@ export const summarizePersonsStage: Stage = {
     // summarizeOnePerson never rejects (see its doc comment) — mapWithConcurrency
     // cannot cancel an in-flight worker, so a rejection here would let up to 3 others
     // keep running past this await, unawaited.
-    await mapWithConcurrency(persons, 4, (person) => summarizeOnePerson(person, ctx));
+    // Loaded ONCE, and outside the per-person guard below (review catch on #482). The
+    // guard exists for transient per-person failures; a roster read is neither. Inside it,
+    // a database error would be logged and swallowed, and every remaining person would be
+    // summarized as though the user had never corrected anything — the exact silent
+    // reversion withPartsRoster's fail-closed contract exists to prevent. Out here the
+    // throw reaches processPostEnrichment's stage boundary, which is where "corrections
+    // unavailable" belongs. One read per stage rather than one per person is a side
+    // benefit, not the reason.
+    const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
+
+    await mapWithConcurrency(persons, 4, (person) => summarizeOnePerson(person, ctx, roster));
   },
 };

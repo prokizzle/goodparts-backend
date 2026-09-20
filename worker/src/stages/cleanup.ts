@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat } from "../llm.ts";
 import { updateEntry, updateEntryForGeneration } from "../db.ts";
@@ -30,7 +31,7 @@ export const cleanupStage: Stage = {
     const cleaned = (
       await chat({
         model: config.models.cleanup,
-        system: await buildCleanSystem(ctx.userId),
+        system: await withPartsRoster(await buildCleanSystem(ctx.userId), ctx.userId),
         user: ctx.transcript,
         temperature: 0.1,
         maxTokens: 4096,

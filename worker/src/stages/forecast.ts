@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -88,7 +89,7 @@ export const forecastStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: `MOOD HISTORY:\n${moodHistory.join("\n")}`,
       temperature: 0.3,
       maxTokens: 512,

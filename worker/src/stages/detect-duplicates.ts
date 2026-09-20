@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
@@ -260,7 +261,7 @@ export const detectDuplicatesStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildDuplicateUser(candidates),
       temperature: 0.1,
       // Derived from the pair cap above, not a fixed number: the reply carries one

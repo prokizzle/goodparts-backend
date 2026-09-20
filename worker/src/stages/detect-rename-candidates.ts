@@ -1,3 +1,4 @@
+import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
@@ -272,7 +273,7 @@ export const detectRenameCandidatesStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: SYSTEM,
+      system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildRenameUser(candidates, quotesByPart, archetypeByPart),
       temperature: 0.3,
       // Derived from the candidate cap above, not a fixed number: the reply carries
