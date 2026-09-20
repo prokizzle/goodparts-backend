@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-09-20 — Worker TypeScript 7 (GOO-567, step 2)
+
+- After the separate TypeScript 6 prerequisite merged, upgraded to `^7.0.2`
+  (locked at 7.0.2) and removed the transitional `stableTypeOrdering` flag.
+  NodeNext, ES2022, explicit rootDir and Node types remain unchanged.
+- No configured worker tool imports the compiler API; no TypeScript 6 compatibility
+  package is needed. Typecheck/build and 687 unit plus 27 SQL integration tests pass
+  on Node 24. All 46 emitted JavaScript files match the saved 5.9 build byte-for-byte;
+  11 source maps differ only in their mappings.
+- The Node 24 Docker image builds. Deployed through the migration-gated canary script
+  to `goodparts-worker-00064-jol`; `/health` returned OK, and its revision log confirms
+  synthetic entry `4cca0bcc-a873-45d5-9877-4d67904a8ccc` completed on 2026-09-20.
+  The job was done/enriched without error; background work finished and test data was
+  removed. HTTP traffic remains 100% on `goodparts-worker-00058-sgk` (canary 0%).
+
 ## 2026-09-20 — Shared Supabase client version (GOO-568)
 
 - Worker and three edge functions now pin 2.116.0; the app already resolved 2.116.0

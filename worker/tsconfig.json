@@ -6,8 +6,6 @@
     "outDir": "dist",
     "rootDir": "src",
     "strict": true,
-    // Exercise TypeScript 7-compatible ordering during the required 6.0 migration.
-    "stableTypeOrdering": true,
     "noUncheckedIndexedAccess": true,
     // TypeScript 7 no longer discovers Node's ambient types reliably from every child config.
     "types": ["node"],
