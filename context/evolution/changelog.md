@@ -11,6 +11,16 @@
   expected-caller header reaches the fetch boundary. Run the production header verifier
   after deployment; this change has not deployed the backend.
 
+## 2026-09-20 — TypeScript 6 prerequisite (GOO-567, step 1)
+
+- Worker compilation moves from 5.9.3 to 6.0.3 with `stableTypeOrdering: true` and
+  no `ignoreDeprecations`. Existing NodeNext, ES2022, rootDir and node-type settings
+  already satisfy the transition; child configs inherit the ordering flag.
+- Typecheck, build, 687 unit tests and 27 SQL integration tests pass on Node 24.
+  All 92 emitted JavaScript/source-map files are byte-identical to the 5.9 build.
+- The compiler is used through `tsc` scripts only. No worker ESLint, ts-node, compiler
+  API imports or Vitest typecheck mode are configured; no compatibility API package
+  is needed. TypeScript 7 and canary validation follow after this prerequisite lands.
 
 ## 2026-09-20 — Minimum text admission (GOO-548)
 
