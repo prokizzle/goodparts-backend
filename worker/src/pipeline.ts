@@ -4,11 +4,16 @@ import {
   claimJob,
   completeJob,
   enqueue,
-  failJob,
+  failEntryAndJob,
+  StaleGenerationError,
+  handOffMessage,
   getEntry,
   getEntryAudio,
+  getJobStatus,
+  recordTranscriptionSubmission,
   setJobStage,
   updateEntry,
+  updateEntryForGeneration,
   userExists,
 } from "./db.ts";
 import { openAudioStream, deleteAudio } from "./storage.ts";
@@ -32,7 +37,7 @@ import { endLiveActivities } from "./apns-sender.ts";
 import { isUserGoneFkError, stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import { llmContext } from "./observability.ts";
-import { mapWithConcurrency } from "./util.ts";
+import { isUuid, mapWithConcurrency } from "./util.ts";
 
 // Core (synchronous) stages — run before the entry is marked enriched.
 export const ENTRY_STAGES: Stage[] = [
@@ -73,7 +78,17 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
 ];
 
 export interface ProcessResult {
-  status: "done" | "skipped" | "failed";
+  /**
+   * `retry` means: do NOT archive this message, leave it for visibility-timeout
+   * redelivery. It exists for one case — a re-owned entry whose replacement message could
+   * not be enqueued. Both entry-pipeline and post-enrichment archive unconditionally
+   * otherwise, so without it a transient pgmq failure silently discards the work.
+   *
+   * `handed-off` means the opposite: the leased message has ALREADY been archived, in the
+   * same transaction that enqueued its replacement (`handOffMessage`). The drain must not
+   * archive it a second time.
+   */
+  status: "done" | "skipped" | "failed" | "retry" | "handed-off";
   error?: string;
 }
 
@@ -140,11 +155,76 @@ export function assertTranscriptionCallbackConfigured(webhookBase: string, webho
  * transcript_provider_id set) — see the check inside for why a null audio_path
  * alone must not be treated as "audio missing".
  */
-export async function processTranscription(entryId: string, userId: string): Promise<ProcessResult> {
-  const claim = await claimJob(entryId);
+export async function processTranscription(
+  entryId: string,
+  userId: string,
+  generation: number | null = null,
+  msgId: number | null = null,
+): Promise<ProcessResult> {
+  // The claim IS the reservation for the irreversible step below (GOO-659).
+  //
+  // Two workers can hold the same take at once: a visibility-timeout redelivery, or a
+  // claim_anonymous_data handoff whose replacement becomes visible while the original is
+  // still leased. Both would open the audio and submit it to AssemblyAI, billing two
+  // transcriptions and leaving one of the two webhooks addressed to a provider id the entry
+  // no longer holds. Every guard before this was a snapshot taken BEFORE the submit, which
+  // is the wrong side of an operation that cannot be undone.
+  //
+  // Claiming at the message's generation makes the reservation atomic instead: the claim
+  // advances the number in the same statement that tests it, so the first worker wins and
+  // the second is refused before it opens the stream. Archiving the refused one is safe
+  // because recover_unsubmitted_transcriptions (20260920000018) now retries a take whose
+  // worker died before submitting -- without that sweep this tightening would strand any
+  // run that crashed between claiming and submitting, since redelivery could no longer
+  // re-claim it.
+  const claim = await claimJob(entryId, generation);
   if (!claim) return { status: "skipped" };
 
   const info = await getEntryAudio(entryId);
+  // A claim can land while THIS message is leased -- claim_anonymous_data deletes and
+  // re-sends q_transcription, and a re-send cannot reach a message pgmq.read already holds.
+  // So the replacement is visible to another worker while this run is still going, and
+  // both would submit the same audio to AssemblyAI and bill two transcriptions. The entry
+  // row is the one thing correct on both sides of a claim: if it has moved, this run is the
+  // stale one and the replacement owns the work.
+  // The empty-owner case is excluded from the comparison, not folded into it. readJobs
+  // defaults a MISSING or malformed user_id to "", and this drain validates only the ENTRY
+  // id -- so for a valid-entry message with a broken owner field this test was always true,
+  // and a perfectly good take was archived without ever being submitted. The entry row is
+  // the authority on both sides of a claim, so no usable payload owner means "trust the
+  // row", not "hand it away".
+  //
+  // Deliberately `!== ""` rather than isUuid: a non-empty owner that simply does not match
+  // IS a real mismatch and must still hand off. Only the absent case is exempt.
+  if (info && userId !== "" && info.userId !== userId) {
+    // Hand the message over rather than dropping it. Returning `skipped` made the drain
+    // archive the leased message, and the claim that re-owned the entry CANNOT have
+    // replaced it -- pgmq.read had already handed it out. With audio_path still set and no
+    // provider id, the take was then left with no message driving it; it is recoverable
+    // now that recover_unsubmitted_transcriptions exists, but only after the sweep's
+    // timeout, and only because that sweep landed in this same branch. An atomic handoff
+    // makes the replacement exist in the transaction that retires this one.
+    if (msgId !== null) {
+      const handed = await handOffMessage(
+        config.queues.transcription,
+        msgId,
+        generation === null
+          ? { entry_id: entryId, user_id: info.userId }
+          : { entry_id: entryId, user_id: info.userId, generation: claim.attempt },
+      ).then(
+        () => true,
+        () => false,
+      );
+      console.warn("worker: take re-owned mid-run, handed to the new owner", entryId, info.userId);
+      // `retry` keeps the leased message when the handoff failed: it is then the only copy.
+      return { status: handed ? "handed-off" : "retry" };
+    }
+    console.warn("worker: take re-owned mid-run, leaving it to the replacement", entryId, info.userId);
+    return { status: "skipped" };
+  }
+  if (info && userId === "") {
+    console.warn("worker: transcription payload owner missing, using the entry row", entryId, info.userId);
+  }
   if (!info?.audioPath) {
     // audio_path is cleared as the LAST step of a successful submission
     // (below, right before the object is deleted) — so a null audio_path does
@@ -167,8 +247,27 @@ export async function processTranscription(entryId: string, userId: string): Pro
     }
     const err = new Error("audio_path missing");
     captureError(err, { flow: "processTranscription", entryId, userId });
-    await updateEntry(entryId, { status: "failed", analysis_error: "audio missing" });
-    await failJob(entryId, "audio_path missing");
+    // Guarded on the entry still being 'transcribing'. This path never claimed a job, so
+    // it has no generation to compare -- but reanalyze_entry moves the entry to 'received'
+    // as part of the same reset, so the status IS the generation from here. Without it a
+    // stale run could fail the entry the retry is about to work on, and claimJob would then
+    // skip the message that RPC just enqueued.
+    // owner + status + GENERATION. This path does claim a job, and submit_audio_entry
+    // re-admits a failed entry by putting it back to 'transcribing' with a fresh job -- so
+    // owner and status alone still match after a re-admit, and a stale worker would fail
+    // the new attempt. The generation is what distinguishes them.
+    const applied = await failEntryAndJob(entryId, "audio missing", "audio_path missing", {
+      owner: userId,
+      entryStatus: "transcribing",
+      attempt: claim.attempt,
+    }).catch((err: unknown) => {
+      if (err instanceof StaleGenerationError) return false;
+      throw err;
+    });
+    if (!applied) {
+      console.warn("worker: transcription terminal write was stale, leaving the entry", entryId);
+      return { status: "skipped" };
+    }
     return { status: "failed", error: "audio_path missing" };
   }
 
@@ -199,7 +298,19 @@ export async function processTranscription(entryId: string, userId: string): Pro
   // fail permanently, even though AssemblyAI may already hold/complete the
   // transcript. Persisting first makes the submission durable before we touch the
   // object, so a retry after this point only has to (re-)delete, not re-download.
-  await updateEntry(entryId, { audio_path: null, transcript_provider_id: transcriptId });
+  //
+  // Guarded on the audio_path this run opened. submit_audio_entry can re-admit the entry
+  // during the upload above, putting a NEW recording at a new path into 'transcribing'; an
+  // unconditional write would clear that take's audio_path and install this run's provider
+  // id over it, so the replacement reads as already-submitted and the new recording is
+  // deleted with nothing holding its transcript.
+  const recorded = await recordTranscriptionSubmission(entryId, info.audioPath, transcriptId, claim.attempt);
+  if (!recorded) {
+    // The entry moved on: this upload is the orphan. Do NOT delete the object -- it is no
+    // longer the one this run read, and the run that owns it still needs it.
+    console.warn("worker: take was re-admitted during upload, leaving the new one alone", entryId);
+    return { status: "skipped" };
+  }
   await deleteAudio(info.audioPath); // residency ends here — AssemblyAI now holds it
   return { status: "done" }; // "done" = submitted; the webhook completes it
 }
@@ -240,12 +351,72 @@ export async function processEntry(
   entryId: string,
   userId: string,
   stages: Stage[] = ENTRY_STAGES,
+  msgId: number | null = null,
+  generation: number | null = null,
 ): Promise<ProcessResult> {
-  const claim = await claimJob(entryId);
-  if (!claim) return { status: "skipped" }; // already done
-
+  // The owner is read BEFORE the claim, not after. claimJob increments attempt, so a stale
+  // message that claims first bumps the generation out from under the destination's run --
+  // whose guarded stage and completion writes then match nothing, discarding a full
+  // pipeline's work and forcing yet another replacement. Reading first means a message that
+  // is going to be handed back never touches the generation at all.
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" }; // entry deleted
+  if (entry.user_id !== userId && msgId !== null) {
+    // This message's own generation: nothing has claimed, so the job has not moved.
+    const handed = await requeueEntryPipeline(entryId, entry.user_id, msgId, generation);
+    console.warn("pipeline: entry re-owned before the claim, handed back", entryId, entry.user_id);
+    return { status: handed ? "handed-off" : "retry" };
+  }
+
+  // Claiming AT the generation this message was enqueued for. A mismatch means the job has
+  // moved on since -- a reanalysis reset it, or the sweep recovered it -- so this delivery
+  // is redundant work whose guarded writes would all match nothing anyway. Refusing the
+  // claim is what stops it paying for a full stage list first (GOO-659). Null skips the
+  // check, for messages queued before the generation was carried.
+  const claim = await claimJob(entryId, generation);
+  if (!claim) return { status: "skipped" }; // already done, or a superseded generation
+
+  // The OWNER comes from the entry row, not from the queued payload.
+  //
+  // claim_anonymous_data re-owns an anonymous account's entries and rewrites the queued
+  // messages that still name it (20260920000010). What it cannot reach is a message a
+  // worker has ALREADY leased via pgmq.read — that payload is in this process's memory,
+  // holding a uid the claim is about to delete. Trusting it would charge the trial and the
+  // cost telemetry to a non-existent account, and enqueue post_enrichment under it, where
+  // the FK-backed writes fail. The entry row moved inside the claim's transaction, so it is
+  // the one source that is correct on both sides of the claim.
+  //
+  // Same reasoning as the transcription webhook, which already sources the uid this way
+  // (index.ts) rather than taking it from the request.
+  // From the CLAIM, not the pre-claim snapshot. claimJob reads the owner in the same
+  // statement that claims, so a claim_anonymous_data commit landing between the snapshot
+  // above and the claim cannot leave this run holding the anonymous uid while it works on
+  // the destination's job -- which would write under the wrong account AND advance the
+  // generation out from under the destination's own replacement message (GOO-659).
+  const owner = claim.ownerId;
+  if (owner !== userId && msgId !== null) {
+    // Hand it back rather than carry on under the new owner.
+    //
+    // drainEntryPipeline groups a batch by the owner it resolved BEFORE dispatch, and that
+    // resolution is a snapshot: a claim committing between it and this run leaves this
+    // message grouped under the anonymous uid while the destination's own messages sit in a
+    // different group. Both then resolve to the destination here and run concurrently --
+    // exactly the same-user overlap the grouping exists to prevent, and the one the
+    // per-user summary stages and the Live Activity end-of-batch push are not built for.
+    //
+    // A fresh message is re-grouped correctly on its next read, and the handoff retires
+    // this one in the same transaction. Nothing is marked failed: the run simply has not
+    // happened yet, which is true.
+    // The claim already advanced the generation, so the replacement must name the number
+    // the row holds NOW -- passing this message's original would make the handoff its own
+    // stale message and the drain would archive the work instead of doing it.
+    const handed = await requeueEntryPipeline(entryId, owner, msgId, claim.attempt);
+    console.warn("pipeline: entry re-owned since enqueue, handed back", entryId, owner);
+    return { status: handed ? "handed-off" : "retry" };
+  }
+  if (owner !== userId) {
+    console.warn("pipeline: entry re-owned since enqueue, using the entry row", entryId, owner);
+  }
 
   // entries.transcript is nullable since the audio-first path (see EntryRow), and the
   // enrichment stages genuinely must not run without one — every stage interpolates
@@ -257,43 +428,85 @@ export async function processEntry(
   // other stage failure, rather than papering over it with a non-null assertion.
   if (entry.transcript === null) {
     const message = "transcript missing";
-    captureError(new Error(message), { flow: "processEntry", entryId, userId });
-    await updateEntry(entryId, { status: "failed", analysis_error: message });
-    await failJob(entryId, message);
-    await sendEntryPush(userId, entryId, "failed");
-    // After failJob, so this entry already counts as finished when the queue is checked.
-    await endLiveActivities(userId, entryId);
+    captureError(new Error(message), { flow: "processEntry", entryId, userId: owner });
+    // One guarded transaction rather than two loose writes. The entry update and the job
+    // update must agree, and BOTH must be conditional on this run still being the current
+    // one: reanalyze_entry can reset the job and enqueue a retry while this run is in
+    // flight, and a stale terminal write would then overwrite the new run's status and
+    // notify the user about a failure that no longer applies. The user-visible effects
+    // below happen only when the guarded transition actually landed.
+    // Only a STALE generation becomes false here. A transient database error must not be
+    // read as "another run owns this" -- that returns skipped, the drain archives the only
+    // message, and the entry is left unfinished with nothing to retry into. Let it throw:
+    // the drain's catch leaves the message for visibility-timeout redelivery.
+    const applied = await failEntryAndJob(entryId, message, message, {
+      owner,
+      attempt: claim.attempt,
+    }).catch((err: unknown) => {
+      if (err instanceof StaleGenerationError) return false;
+      throw err;
+    });
+    if (!applied) {
+      console.warn("worker: terminal write was stale, another run owns this entry", entryId);
+      return { status: "skipped" };
+    }
+    await sendEntryPush(owner, entryId, "failed");
+    await endLiveActivities(owner, entryId);
     return { status: "failed", error: message };
   }
 
   const ctx: StageContext = {
+    // The generation this run claimed, so a stage's own writes to `entries` can be
+    // conditioned on it rather than landing after the run that superseded this one.
+    attempt: claim.attempt,
     entryId,
-    userId,
+    // The stages and the LLM cost telemetry bill this uid; it has to be the owner, not the
+    // payload, or a claim that lands mid-flight attributes the work to a deleted account.
+    userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
   };
 
   try {
     for (const stage of stages) {
-      await setJobStage(entryId, stage.name);
-      await updateEntry(entryId, { status: stage.name });
+      await setJobStage(entryId, stage.name, claim.attempt);
+      // Checked at every stage boundary, BEFORE the stage runs. A superseded run used to
+      // carry on through the whole list, paying for each LLM call, and only have its job
+      // writes rejected at the end; the entry writes were not guarded at all, so it also
+      // dragged the status the user is watching backwards through stages the live run had
+      // already passed. Stopping here bounds the waste at the stage in progress when the
+      // claim landed rather than the remainder of the pipeline (GOO-659).
+      //
+      // This is a boundary check, not a lease: a claim committing DURING a stage is not
+      // noticed until that stage returns. Closing that window entirely would mean holding
+      // a lock across a multi-minute LLM call, which is a worse trade.
+      if (!(await updateEntryForGeneration(entryId, { status: stage.name }, claim.attempt))) {
+        console.warn("pipeline: generation superseded mid-run, stopping", entryId, stage.name);
+        return { status: "skipped" };
+      }
       await llmContext.run(
         { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
         () => stage.run(ctx),
       );
     }
 
-    await updateEntry(entryId, { status: "enriched" });
+    // Guarded for the same reason, and this is the write that mattered most: 'enriched' is
+    // what the user sees as "done". A stale run writing it left an entry presented as
+    // finished whose own job was still pending, with the real run yet to produce anything.
+    if (!(await updateEntryForGeneration(entryId, { status: "enriched" }, claim.attempt))) {
+      console.warn("pipeline: generation superseded before completion, stopping", entryId);
+      return { status: "skipped" };
+    }
     // The guarded transition, and the point at which this run takes ownership of every
     // post-completion effect below (GOO-551). False means another run already completed
     // this job, so it has already charged the trial, enqueued post-enrichment, sent the
     // push and ended the Lock Screen card — repeating any of them is a duplicate the user
     // can see. Not a failure: the work is done, just not by this run, which is exactly
     // what 'skipped' means to the caller (it archives the message and moves on).
-    if (!(await completeJob(entryId))) return { status: "skipped" };
+    if (!(await completeJob(entryId, claim.attempt))) return { status: "skipped" };
 
     // PAST THIS LINE THE ENTRY IS ANALYSED AND THE JOB IS ALREADY COMPLETE, so nothing
-    // below may reach the catch. If it did, failJob would overwrite a finished job with an
+    // below may reach the catch. If it did, the terminal write would overwrite a finished job with an
     // error, the caller would archive the message as terminal, and an entry whose analysis
     // succeeded would be shown to the user as failed — with no retry, because the work
     // genuinely is done and a redelivery is skipped as stale.
@@ -310,25 +523,60 @@ export async function processEntry(
     // chargeTrialOnce's own `false` is NOT one of those losses and is deliberately not
     // reported: it means the entry was already counted, which is the ordinary outcome of a
     // re-analysis and the whole point of the guard (GOO-551).
-    await afterCompletion("chargeTrialOnce", entryId, userId, async () => {
+    // Re-read the owner here rather than reusing the one from before the stages.
+    //
+    // The stages take minutes, and claim_anonymous_data can commit anywhere in that
+    // window — the single read above is correct when it happens and stale by the time
+    // these effects run. This is the point where staleness actually costs something: the
+    // trial charge bills an account, the enqueue writes a uid the NEXT worker will act on,
+    // and the push and Lock Screen card address a device. Paying one extra SELECT to get
+    // them right is cheap next to a post-enrichment run attributed to a deleted account.
+    //
+    // This narrows the window rather than closing it — a claim landing between this read
+    // and the effects below is still possible, and genuinely closing it would mean holding
+    // lock_account_for_write across a multi-minute LLM run, which would block the user's
+    // own writes for the duration. What remains is bounded and self-correcting: the claim
+    // re-owns llm_calls rows it can see, and any telemetry written under the old uid during
+    // the stages is an orphaned row with no FK, not a failed write or a lost effect.
+    //
+    // `.catch` is load-bearing, not defensive noise: this await sits BELOW completeJob, and
+    // the block comment above that line says nothing past it may reach the catch. A bare
+    // await here would break exactly that invariant — a transient database error on this
+    // re-read would fall through to the terminal write, overwrite a completed job, and
+    // show the user a successfully analysed entry as failed, with no retry because the
+    // caller archives the message as terminal. Falling back to the pre-stage owner is the
+    // right failure mode: it is the value this code used before the re-read existed.
+    const current = (await getEntry(entryId).catch(() => null))?.user_id ?? owner;
+    if (current !== owner) {
+      console.warn("pipeline: entry re-owned during the run, billing the new owner", entryId, current);
+    }
+
+    await afterCompletion("chargeTrialOnce", entryId, current, async () => {
       await chargeTrialOnce(entryId);
     });
-    await afterCompletion("enqueuePostEnrichment", entryId, userId, () =>
-      enqueue(config.queues.postEnrichment, { entry_id: entryId, user_id: userId }),
+    await afterCompletion("enqueuePostEnrichment", entryId, current, () =>
+      enqueue(config.queues.postEnrichment, {
+        entry_id: entryId,
+        user_id: current,
+        // The generation this run completed under. A reanalysis started while this message
+        // is queued advances it, which is what lets the consumer tell a stale delivery from
+        // the one its own run enqueued (GOO-659).
+        generation: claim.attempt,
+      }),
     );
     // Here, not after post-enrichment: this is the moment the user's analysis exists and
     // the entry is worth opening. Post-enrichment is additive, individually non-fatal,
     // and may legitimately do nothing — waiting for it would make the notification late
     // and, when every stage no-ops, never send it at all. Cannot throw (GOO-355).
-    await sendEntryPush(userId, entryId, "completed");
+    await sendEntryPush(current, entryId, "completed");
     // The Lock Screen card is the same news on a different surface, so it ends here for
     // the same reason — except that it ends only once the user's whole queue has drained,
     // because one card covers all of it. Cannot throw (GOO-355).
-    await endLiveActivities(userId, entryId);
+    await endLiveActivities(current, entryId);
     return { status: "done" };
   } catch (err) {
     // THIS IS THE SINK FOR pipeline_jobs.error, AND IT IS RENDERED ON AN OPS PAGE.
-    // `message` is written verbatim to pipeline_jobs.error by failJob below, and the
+    // `message` is written verbatim to pipeline_jobs.error below, and the
     // admin operations dashboard reads that column and displays it to an operator
     // who is told it carries no journal content. Nothing sanitizes it here, on
     // purpose: a filter at this choke point could only cap the length or strip a
@@ -342,12 +590,172 @@ export async function processEntry(
     const message = err instanceof Error ? err.message : String(err);
     // Report before we only leave a trace in entries.analysis_error — this is the
     // path that produced the invisible "empty content" / truncated-JSON failures.
-    captureError(err, { flow: "processEntry", entryId, userId });
-    await updateEntry(entryId, { status: "failed", analysis_error: message });
-    await failJob(entryId, message);
-    await sendEntryPush(userId, entryId, "failed");
-    await endLiveActivities(userId, entryId);
+    // A claim can delete the old owner while a stage is mid-flight, and the stages write
+    // user-scoped rows (analyze inserts parts and entry_parts), so the first one to touch
+    // them fails the FK. Failing the entry there would be wrong in the most visible way:
+    // the journal is alive under the destination account, and the user would be shown a
+    // terminal analysis failure for a merge they just completed. Same distinction as in
+    // processPostEnrichment — the entry row survives a claim and does not survive a
+    // deletion — so a re-owned entry is handed back rather than failed.
+    // The probe stays INSIDE the FK branch: a non-FK failure must not pay for a round trip,
+    // and one test pins exactly that.
+    //
+    // An unknown answer is NOT "the user is alive". Swallowing the throw used to fall
+    // through to the terminal failure path -- and during a claim the old owner
+    // disappearing is the EXPECTED reading, so this is precisely when the probe matters
+    // most. Leave the message instead; the next delivery re-resolves it.
+    const ownerState = isUserGoneFkError(err)
+      ? await userExists(owner).then(
+          (exists) => (exists ? "alive" : "gone"),
+          () => "unknown",
+        )
+      : "alive";
+    if (ownerState === "unknown") {
+      console.warn("worker: owner probe failed after FK error, leaving for redelivery", entryId);
+      return { status: "retry" };
+    }
+    if (ownerState === "gone") {
+      // A throw here is not "no entry". Falling through on a transient lookup failure would
+      // mark a possibly-healthy entry terminally failed, so it gets its own answer.
+      let lookup: Awaited<ReturnType<typeof getEntry>> | "unknown";
+      try {
+        lookup = await getEntry(entryId);
+      } catch {
+        lookup = "unknown";
+      }
+      if (lookup === "unknown") {
+        console.warn("worker: owner lookup failed after FK error, leaving for redelivery", entryId);
+        return { status: "retry" };
+      }
+      if (lookup === null) {
+        // The account cascade removed the entry. That is the expected shape of this race,
+        // not a fault: failing it would write to a row that no longer exists, push a
+        // failure notification to a deleted account and report the whole thing to Sentry.
+        // processPostEnrichment already treats this as a quiet skip; match it.
+        console.log("worker: entry deleted mid-run, skipping", entryId);
+        return { status: "skipped" };
+      }
+      const reowned = lookup.user_id ?? null;
+      if (reowned && reowned !== owner) {
+        // A FRESH message, not redelivery of this one. drainEntryPipeline applies its
+        // readCt poison guard BEFORE processEntry, so a claim landing on the last allowed
+        // delivery would see readCt > maxAttempts next time and fail a perfectly healthy
+        // re-owned entry — the recovery turning into the permanent failure it exists to
+        // prevent. A new message starts at readCt 0, out of that guard's reach.
+        // The generation this run holds, not the one the message arrived with: the claim
+        // advanced it, and the replacement has to match the row to be claimable at all.
+        const requeued = await requeueEntryPipeline(entryId, reowned, msgId, claim.attempt);
+        console.warn("worker: entry re-owned mid-run, requeued under the new owner", entryId, reowned);
+        // Nothing is marked failed and no push is sent: from the user's side this run
+        // simply has not finished yet, which is the truth.
+        //
+        // `handed-off` says the leased message is already gone: handOffMessage archived it
+        // in the same transaction that enqueued the replacement, so the drain must not
+        // archive again. If the handoff failed, nothing moved — the leased message is all
+        // that is left and must survive, which is what `retry` asks for.
+        return { status: requeued ? (msgId === null ? "skipped" : "handed-off") : "retry" };
+      }
+    }
+    captureError(err, { flow: "processEntry", entryId, userId: owner });
+    // One guarded transaction rather than two loose writes. The entry update and the job
+    // update must agree, and BOTH must be conditional on this run still being the current
+    // one: reanalyze_entry can reset the job and enqueue a retry while this run is in
+    // flight, and a stale terminal write would then overwrite the new run's status and
+    // notify the user about a failure that no longer applies. The user-visible effects
+    // below happen only when the guarded transition actually landed.
+    // Only a STALE generation becomes false here. A transient database error must not be
+    // read as "another run owns this" -- that returns skipped, the drain archives the only
+    // message, and the entry is left unfinished with nothing to retry into. Let it throw:
+    // the drain's catch leaves the message for visibility-timeout redelivery.
+    const applied = await failEntryAndJob(entryId, message, message, {
+      owner,
+      attempt: claim.attempt,
+    }).catch((err: unknown) => {
+      if (err instanceof StaleGenerationError) return false;
+      throw err;
+    });
+    if (!applied) {
+      console.warn("worker: terminal write was stale, another run owns this entry", entryId);
+      return { status: "skipped" };
+    }
+    await sendEntryPush(owner, entryId, "failed");
+    await endLiveActivities(owner, entryId);
     return { status: "failed", error: message };
+  }
+}
+
+/**
+ * Hand an entry-pipeline run back to the queue under a given owner, as a NEW message.
+ *
+ * Deliberately not redelivery of the leased one: drainEntryPipeline checks readCt against
+ * maxAttempts before it calls processEntry, so a re-owned entry redelivered near that
+ * ceiling gets failed and archived without anyone ever resolving its new owner. A fresh
+ * message starts at readCt 0.
+ *
+ * The generation travels with the work. A handoff moves the same run to a new owner, not a
+ * new run, so dropping the field here would quietly downgrade the replacement to the
+ * permissive claim — and every subsequent handoff of that entry with it (GOO-659). Omitted
+ * rather than sent as null when there is none, so the payload shape matches what the RPCs
+ * enqueue.
+ */
+async function requeueEntryPipeline(
+  entryId: string,
+  userId: string,
+  msgId: number | null,
+  generation: number | null = null,
+): Promise<boolean> {
+  try {
+    const payload =
+      generation === null
+        ? { entry_id: entryId, user_id: userId }
+        : { entry_id: entryId, user_id: userId, generation };
+    if (msgId === null) {
+      await enqueue(config.queues.entryPipeline, payload);
+    } else {
+      await handOffMessage(config.queues.entryPipeline, msgId, payload);
+    }
+    return true;
+  } catch (err) {
+    captureError(err, { flow: "entryPipelineRequeue", entryId });
+    return false;
+  }
+}
+
+/**
+ * Hand a post-enrichment run back to the queue under a given owner.
+ *
+ * Its own function because the two callers below reach it for opposite reasons — a
+ * confirmed re-own, and a lookup that could not say — and both need the same thing: a
+ * fresh message, since drainPostEnrichment archives the leased one unconditionally.
+ *
+ * Returns whether the replacement is durably enqueued. A `false` has to reach the caller
+ * rather than stopping here: this enqueue IS the remedy, so a transient pgmq failure would
+ * otherwise let the drain archive the original and discard the work for good. The caller
+ * turns it into a `retry`, which keeps the leased message for redelivery.
+ */
+async function requeuePostEnrichment(
+  entryId: string,
+  userId: string,
+  msgId: number | null,
+  generation: number | null = null,
+): Promise<boolean> {
+  try {
+    // The generation travels with the handoff: this moves the same run to a new owner, not
+    // a new run, so dropping it would downgrade the replacement to an unchecked delivery
+    // and every later handoff of that entry with it (GOO-659).
+    const payload =
+      generation === null
+        ? { entry_id: entryId, user_id: userId }
+        : { entry_id: entryId, user_id: userId, generation };
+    if (msgId === null) {
+      await enqueue(config.queues.postEnrichment, payload);
+    } else {
+      await handOffMessage(config.queues.postEnrichment, msgId, payload);
+    }
+    return true;
+  } catch (err) {
+    captureError(err, { flow: "postEnrichmentRequeue", entryId });
+    return false;
   }
 }
 
@@ -360,9 +768,28 @@ export async function processPostEnrichment(
   entryId: string,
   userId: string,
   stages: Stage[] = POST_ENRICHMENT_STAGES,
+  msgId: number | null = null,
+  generation: number | null = null,
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };
+
+  // These stages are best-effort, but they are not free and they are not isolated: they
+  // recompute shared per-user rows (part and person summaries, memory) and each one is an
+  // LLM call. A reanalysis started while this message was queued means the old delivery and
+  // the new run's own post-enrichment message both process the same entry, repeating the
+  // spend and leaving the shared rows dependent on which finished last.
+  //
+  // The generation separates them. A null one is "do not check", for messages queued before
+  // this shipped; a missing job row is also left alone, since post-enrichment legitimately
+  // runs after the job is done and there is nothing to compare against.
+  if (generation !== null) {
+    const job = await getJobStatus(entryId);
+    if (job && job.attempt !== generation) {
+      console.warn("pipeline: post-enrichment generation superseded, skipping", entryId);
+      return { status: "skipped" };
+    }
+  }
 
   // Same nullable-transcript reality as processEntry, but this queue is best-effort
   // by contract (the user already has their analysis), so a missing transcript is a
@@ -375,9 +802,39 @@ export async function processPostEnrichment(
     return { status: "skipped" };
   }
 
+  // The owner comes from the entry ROW, for the same reason processEntry takes it there:
+  // claim_anonymous_data rewrites the queued messages naming an anonymous account, but
+  // cannot reach one a worker has already leased. A stale payload uid here means every
+  // post-enrichment write — prompts, part summaries, memory — is attempted for an account
+  // that no longer exists, and the run is written off as "user deleted mid-run" when the
+  // user is very much still there under a different uid.
+  const owner = entry.user_id;
+  if (owner !== userId && msgId !== null) {
+    // Hand it back rather than carry on under the new owner.
+    //
+    // drainPostEnrichment groups a batch by the owner it resolved BEFORE dispatch, and that
+    // resolution is a snapshot: a claim committing between it and this run leaves this
+    // message grouped under the anonymous uid while the destination's own messages sit in a
+    // different group. Both then resolve to the destination here and run concurrently --
+    // exactly the same-user overlap the grouping exists to prevent, and this queue is the
+    // one that cannot tolerate it: summarize-persons and summarize-parts recompute shared
+    // per-user rows, so an overlap burns the LLM call twice and leaves the result dependent
+    // on write order.
+    //
+    // POST_ENRICHMENT, not entry_pipeline. Requeueing onto the wrong queue would re-run the
+    // whole entry pipeline AND try to archive this msgId from a queue it was never on, so
+    // the handoff reports failure and the message loops until the poison guard eats it.
+    const handed = await requeuePostEnrichment(entryId, owner, msgId, generation);
+    console.warn("pipeline: post-enrichment entry re-owned since enqueue, handed back", entryId, owner);
+    return { status: handed ? "handed-off" : "retry" };
+  }
+  if (owner !== userId) {
+    console.warn("pipeline: entry re-owned since enqueue, using the entry row", entryId, owner);
+  }
+
   const ctx: StageContext = {
     entryId,
-    userId,
+    userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
   };
@@ -388,6 +845,24 @@ export async function processPostEnrichment(
   // to fail on the same FK. Batch stages already in flight finish on their own —
   // this queue is best-effort by contract either way.
   let userGone = false;
+  // Set when the replacement message could not be enqueued. The run then asks the drain to
+  // leave the leased message alone so redelivery can retry, rather than letting it archive
+  // and lose the work.
+  let requeueFailed = false;
+  // Set when handOffMessage archived this message together with its replacement.
+  let handedOff = false;
+  /**
+   * The owner a replacement message is owed to, recorded by a stage and acted on only once
+   * every stage has settled (GOO-659).
+   *
+   * The batch stages run under mapWithConcurrency, so enqueueing from inside one of them
+   * publishes the replacement while its siblings are still in flight -- another worker can
+   * pick it up immediately and re-run the same entry's remaining stages alongside this
+   * invocation, racing the shared per-user summary rows and paying for the LLM calls twice.
+   * Deferring costs nothing: the handoff exists to move work to the destination account,
+   * and a few seconds later is still the destination account.
+   */
+  let pendingHandoff: string | null = null;
 
   // One stage per call, catching exactly what the old serial loop caught, at the same
   // loudness (GOO-347 reasoning in the comment below is unchanged and still applies).
@@ -403,9 +878,76 @@ export async function processPostEnrichment(
       // failure — it is delete_account racing this run (GOO-510; observed live as
       // memory_user_id_fkey bursts). Quiet skip, no Sentry. The existence check is
       // what keeps a genuine FK bug against a live user on the error path below.
-      if (isUserGoneFkError(err) && !(await userExists(userId).catch(() => true))) {
-        console.log("worker: post-enrichment skipped, user deleted mid-run", entryId, stage.name);
+      //
+      // But "the uid this run started under is gone" has TWO causes, and they want
+      // opposite responses. delete_account means there is nothing left to enrich.
+      // claim_anonymous_data means the entry was re-owned and the old anonymous uid
+      // deleted — the journal is alive under the destination account, and treating that
+      // as a deletion would skip every remaining stage and quietly cost a real user their
+      // prompts, part summaries and memory. The entry row is what distinguishes them: it
+      // survives a claim (re-owned) and does not survive a deletion.
+      // Probed only for an FK failure -- a non-FK one stays on the loud path below without
+      // paying for a round trip, which a test pins.
+      const ownerState = isUserGoneFkError(err)
+        ? await userExists(owner).then(
+            (exists) => (exists ? "alive" : "gone"),
+            () => "unknown",
+          )
+        : "alive";
+      if (ownerState === "unknown") {
+        // An unknown probe during a claim must not read as a live owner: drainPostEnrichment
+        // always archives, so the work would be lost outright. Keep the message AND still
+        // report -- GOO-510's contract is that a failing probe is never swallowed, and that
+        // is independent of whether the work is retried.
+        console.warn("worker: post-enrichment owner probe failed, keeping the message", entryId);
+        captureError(err, { ...stageFailureTags(err, stage.name), entryId, userId: owner });
+        requeueFailed = true;
+        return;
+      }
+      if (ownerState === "gone") {
+        // Claim the recovery BEFORE any await. The batch stages run concurrently, so
+        // several can be inside this branch at once; if the guard were set after the
+        // lookup and the enqueue, each would enqueue its own replacement message and the
+        // entry would be post-enriched several times over, at full LLM cost.
+        if (userGone) return;
         userGone = true;
+
+        // Three outcomes, not two. `null` from a THROW is not the same as `null` from no
+        // row: a transient lookup failure would otherwise read as "entry deleted", and
+        // since drainPostEnrichment always archives, that reading loses the work outright.
+        let lookup: Awaited<ReturnType<typeof getEntry>> | "unknown";
+        try {
+          lookup = await getEntry(entryId);
+        } catch {
+          lookup = "unknown";
+        }
+
+        if (lookup === "unknown") {
+          // Cannot tell a deletion from a claim, so assume the work is still owed and hand
+          // it back to the queue. The next run re-resolves the owner from the entry row at
+          // the top, so a recovered database lands on the right account; a genuinely
+          // deleted entry is skipped there in one cheap query.
+          console.warn("worker: post-enrichment owner lookup failed, will re-enqueue", entryId);
+          pendingHandoff = owner;
+          return;
+        }
+
+        const reowned = lookup?.user_id ?? null;
+        if (reowned && reowned !== owner) {
+          // Not a deletion — re-enqueue rather than skip.
+          //
+          // Continuing this run is not an option: ctx was built once with the old uid, so
+          // every remaining stage would fail the same FK. Nor can it simply stop, because
+          // drainPostEnrichment ALWAYS archives this message — there is no redelivery to
+          // fall back on, so stopping silently would cost a live user their prompts, part
+          // summaries and memory. A fresh message under the current owner is the only path
+          // that actually does the work. It terminates: after the claim the entry belongs
+          // to the destination, so the next run does not reach this branch.
+          console.warn("worker: post-enrichment entry re-owned mid-run, will re-enqueue", entryId, reowned);
+          pendingHandoff = reowned;
+          return;
+        }
+        console.log("worker: post-enrichment skipped, user deleted mid-run", entryId, stage.name);
         return;
       }
       // Still non-fatal to the entry — the loop continues and the enriched analysis the
@@ -416,7 +958,7 @@ export async function processPostEnrichment(
       console.warn(stageFailureMessage(err, stage.name), entryId, err);
       captureError(
         err,
-        { ...stageFailureTags(err, stage.name), entryId, userId },
+        { ...stageFailureTags(err, stage.name), entryId, userId: owner },
         stageFailureLevel(err),
       );
     }
@@ -461,5 +1003,18 @@ export async function processPostEnrichment(
   for (const stage of tail) {
     await runOne(stage);
   }
+  // Now that every stage has settled, hand the work over if one of them asked for it.
+  // Doing it here rather than inside the stage is what keeps the replacement from being
+  // consumed while this invocation is still running.
+  if (pendingHandoff !== null) {
+    requeueFailed = !(await requeuePostEnrichment(entryId, pendingHandoff, msgId, generation));
+    handedOff = !requeueFailed && msgId !== null;
+  }
+  // `retry` outranks `skipped`: the replacement never landed, so the leased message is the
+  // only remaining copy of this work and must not be archived.
+  if (requeueFailed) return { status: "retry" };
+  // A handoff archived this message inside its own transaction; archiving again is the
+  // drain's default, so say so explicitly.
+  if (handedOff) return { status: "handed-off" };
   return { status: userGone ? "skipped" : "done" };
 }

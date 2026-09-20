@@ -41,7 +41,9 @@ Analysis runs in the background after the entry is saved, and its progress is
 visible on the entry as it advances. If analysis fails at any point, the entry is
 marked as failed and carries the reason, so the user sees a real outcome instead
 of an entry that hangs in progress forever. The user can retry a failed entry,
-which clears the error and runs the analysis again from the start.
+which clears the error and runs the analysis again from the start. Failed-entry retries
+remain free. Re-running a non-failed entry is limited to five times per user per day,
+separate from the trial allowance; a refused re-run leaves the entry unchanged.
 
 ## Why
 

@@ -24,17 +24,21 @@ vi.mock("../db.ts", () => ({
   getEntry: vi.fn(async () => null),
   getEntryAudio: vi.fn(async () => null),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   completeTranscription: vi.fn(async () => true),
   failTranscription: vi.fn(async () => true),
   claimJob: vi.fn(async () => null),
   setJobStage: vi.fn(async () => {}),
   completeJob: vi.fn(async () => true),
-  failJob: vi.fn(async () => {}),
+  failEntryAndJob: vi.fn(async () => true),
   chargeTrialOnce: vi.fn(async () => true),
   upsertSubscription: vi.fn(async () => 1),
   rcEventSeen: vi.fn(async () => false),
   recordRcEvent: vi.fn(async () => {}),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
+  entryOwners: vi.fn(async () => new Map<string, string>()),
 }));
 
 vi.mock("../storage.ts", () => ({
@@ -43,7 +47,7 @@ vi.mock("../storage.ts", () => ({
 }));
 
 import { handleRevenueCatWebhook } from "../index.ts";
-import { upsertSubscription, rcEventSeen, recordRcEvent } from "../db.ts";
+import { failEntryAndJob, upsertSubscription, rcEventSeen, recordRcEvent } from "../db.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
 

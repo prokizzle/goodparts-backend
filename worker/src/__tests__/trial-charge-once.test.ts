@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // fails on a missing binding.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  claimJob: vi.fn(async () => ({ attempt: 1, ownerId: "u1" })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
   getJobStatus: vi.fn(async () => "running"),
@@ -13,9 +13,12 @@ vi.mock("../db.ts", () => ({
   enqueue: vi.fn(async () => {}),
   chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  failEntryAndJob: vi.fn(async () => true),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../storage.ts", () => ({
   openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
@@ -31,7 +34,7 @@ vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { processEntry } from "../pipeline.ts";
-import { getEntry, completeJob, chargeTrialOnce, enqueue, failJob } from "../db.ts";
+import { failEntryAndJob, getEntry, completeJob, chargeTrialOnce, enqueue } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { sendEntryPush } from "../push-sender.ts";
 import { endLiveActivities } from "../apns-sender.ts";
@@ -100,7 +103,7 @@ describe("processEntry trial charging", () => {
     const res = await processEntry("e1", "u1", [noopStage]);
 
     expect(res).toEqual({ status: "done" });
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(captureError).toHaveBeenCalledWith(
       expect.any(Error),
       expect.objectContaining({ flow: "chargeTrialOnce", entryId: "e1" }),
@@ -130,7 +133,7 @@ describe("processEntry completion guard", () => {
     expect(sendEntryPush).not.toHaveBeenCalled();
     expect(endLiveActivities).not.toHaveBeenCalled();
     // A lost race is not a failure: the work is done, just not by this run.
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(captureError).not.toHaveBeenCalled();
   });
 

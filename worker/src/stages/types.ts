@@ -2,6 +2,19 @@
 export interface StageContext {
   entryId: string;
   userId: string;
+  /**
+   * The job generation this run claimed, when there is one (GOO-659).
+   *
+   * Stages that write to `entries` must condition those writes on it. The status patches
+   * processEntry issues were generation-guarded, but a stage's own output -- the cleaned
+   * transcript, the summary and title -- was not, so a run whose generation had been
+   * superseded could still commit its analysis after the replacement started, leaving the
+   * entry's final content decided by completion order.
+   *
+   * Absent for POST_ENRICHMENT_STAGES, which run after the job is done and never claimed
+   * one; those stages fall back to the unguarded write.
+   */
+  attempt?: number;
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;

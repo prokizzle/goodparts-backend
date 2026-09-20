@@ -85,6 +85,78 @@
   after deployment; this change has not deployed the backend.
 
 
+## 2026-09-20 — Reanalysis daily allowance (GOO-659)
+
+- `reanalyze_entry` meters non-failed runs in a dedicated `reanalyze` bucket, capped
+  at five per user per database day (product choice confirmed). Failed retries are
+  exempt and trial markers remain untouched. The account advisory lock is taken before
+  the ownership read, so a concurrent `claim_anonymous_data` cannot delete the
+  anonymous bucket row after this call incremented it; the entry row lock then precedes
+  the failed-state check, and the quota upsert and entry/job/queue changes remain one
+  transaction.
+- `consume_mcp_entry_read` now takes the account lock too. It was the one `rate_limits` writer
+  that did not, so an MCP read committing between the claim's counter copy and its source
+  delete was lost and that budget forgiven — the same bypass as the reanalyze bucket, a
+  different row.
+- The drains group by the entry's CURRENT owner, not the queued payload's. The claim rewrites
+  the queue tables but cannot reach a message `pgmq.read` already handed out, so a leased
+  anonymous message would otherwise run concurrently with the destination account's own work,
+  racing the shared per-user rows that grouping exists to protect.
+- The claim also carries `profiles.trial_entries_used`. The target's profile still wins for
+  everything describing the ACCOUNT, but a counter is not that: discarding the anonymous one
+  forgave every trial entry written before signing in, and those entries carry
+  `trial_counted_at`, so they were marked charged while nobody was charged for them and no
+  later pass could find them. Upserted, so a destination with no profile row yet still gets it.
+- A re-owned entry is requeued as a FRESH message rather than left for redelivery.
+  `drainEntryPipeline` applies its `readCt` poison guard BEFORE `processEntry`, so a claim
+  landing on the last allowed delivery would fail a healthy entry before anyone resolved its
+  new owner. The guard itself also now checks for a re-own and hands the entry over instead of
+  burying it.
+- A claim landing mid-run no longer fails the entry either. The stages write user-scoped rows,
+  so the first one after a claim hits the old uid's FK; `processEntry` used to mark the entry
+  and job failed, showing a live user a terminal analysis failure for a merge they had just
+  completed. It now returns `retry`, and both drains leave that message for redelivery rather
+  than archiving — the one case where the always-archive contract does not hold, because the
+  leased message is the only remaining copy of the work.
+- A claim landing mid-run no longer reads as a deletion. `processPostEnrichment` saw the old
+  uid gone, concluded `delete_account`, and skipped every remaining stage — costing a live
+  user their prompts, part summaries and memory. The entry row distinguishes the two (it
+  survives a claim, not a deletion), and since this queue always archives, the run re-enqueues
+  under the current owner rather than stopping.
+- The worker now takes an entry's owner from the entry ROW, not the queued payload, in both
+  `processEntry` and `processPostEnrichment`. The claim rewrites queued messages on all four
+  account-scoped queues. `seed_prompts` gets a DELETE plus a fresh `pgmq.send` rather than an
+  in-place rewrite: it has no entry_id to re-read an owner from, so `drainSeedPrompts` uses
+  the payload it parsed at lease time and then archives by msg_id — which would take a
+  rewritten row with it and leave the destination unseeded. A new msg_id is beyond that
+  archive's reach, and the original row is gone either way, so nobody is seeded twice. The owner is re-read again after the stages, before the
+  effects that bill and enqueue, since a claim can commit during a multi-minute run. That
+  narrows the window rather than closing it; closing it would mean holding
+  `lock_account_for_write` across the LLM stages and blocking the user's own writes.
+- The client no longer treats the cap as a fault: `services/reanalyzeGate.ts` classifies
+  the refusal, so both retry surfaces show limit-specific copy and skip Sentry rather
+  than reporting a connection error and printing the raw SQLSTATE. The retry button also
+  guards against a double tap, which used to spend the free failed-entry retry and then a
+  metered re-run against the same entry.
+- The account claim now carries the counters instead of dropping them. Deleting the
+  anonymous `rate_limits` rows forgave everything spent before signing in, so the same
+  human got a second allowance on the same day; the lock only orders a retry against a
+  claim and never carried that state across. The counts are summed for the same
+  `day_key`, and the claim also rewrites queued pgmq messages from the anonymous uid to
+  the destination. The worker no longer bills against the payload uid — `processEntry`
+  and `chargeTrialOnce` both resolve the owner from the entry row — but the payload is
+  still what the drain groups by when that lookup fails, what the poison guards compare
+  against, and all there is for the entry-less seed queue, which is re-sent rather than
+  rewritten so an in-flight archive cannot take it. That rewrite reads through
+  `pgmq_payload()`, because `enqueue` stored a jsonb *string* rather than an object, so
+  a plain `message->>'user_id'` matched nothing for exactly the messages the worker
+  enqueued; the cast is fixed and already-queued rows are repaired as they are claimed.
+- pgTAP covers the cap, free retries, rollback, day rollover, ownership, and denied
+  client counter writes, plus source-level assertions on the lock ordering, which one
+  session in one transaction cannot exercise behaviourally.
+  `claim_carries_quota_test` pins the retry-before-claim bypass and fails on the old
+  definition. Updated [entry analysis intent](../intent/feature-entry-analysis.md).
+
 ## 2026-09-20 — Minimum text admission (GOO-548)
 
 - `submit_entry` rejects fewer than five whitespace-separated words before writes or

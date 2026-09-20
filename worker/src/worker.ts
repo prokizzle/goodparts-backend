@@ -1,13 +1,17 @@
 import { config } from "./config.ts";
 import {
   archiveMessage,
+  entryOwners,
   failEntryAndJob,
-  failJob,
   getEntryAudio,
   getJobStatus,
+  handOffMessage,
   readJobs,
   readSeedJobs,
+  StaleGenerationError,
   updateEntry,
+  userExists,
+  userExistsForWrite,
 } from "./db.ts";
 import type { PipelineMessage } from "./db.ts";
 import { drainDeletionRegister } from "./deletion-register.ts";
@@ -59,24 +63,43 @@ function sleep(ms: number): Promise<void> {
  * independent of processOne's isUuid(entryId) guard below: a message can have a fine
  * userId and a malformed entryId, or vice versa, and each guard handles its own field.
  */
-function groupByUserId(messages: PipelineMessage[]): PipelineMessage[][] {
+function groupByUserId(
+  messages: PipelineMessage[],
+  owners: Map<string, string> = new Map(),
+): PipelineMessage[][] {
   const groups: PipelineMessage[][] = [];
   const byUser = new Map<string, PipelineMessage[]>();
   for (const m of messages) {
-    if (!isUuid(m.userId)) {
-      groups.push([m]); // singleton — no valid user to serialize against
+    // The CURRENT owner, not the payload's. A claim can re-own an entry after its message
+    // was enqueued, and it cannot reach a message pgmq.read has already handed out -- so
+    // grouping on the payload would let a re-owned message run alongside the destination
+    // account's own work and race it on the shared per-user rows this grouping protects.
+    const key = owners.get(m.entryId) ?? m.userId;
+    if (!isUuid(key)) {
+      groups.push([m]); // singleton - no valid user to serialize against
       continue;
     }
-    const existing = byUser.get(m.userId);
+    const existing = byUser.get(key);
     if (existing) {
       existing.push(m);
     } else {
       const group = [m];
-      byUser.set(m.userId, group);
+      byUser.set(key, group);
       groups.push(group);
     }
   }
   return groups;
+}
+
+/**
+ * Resolve the current owners for a leased batch, tolerating a lookup failure.
+ *
+ * An empty map means "group by the payload uid", which is the behaviour this replaced -- a
+ * transient database error must not stop a drain, only cost it the sharper grouping.
+ */
+async function ownersForBatch(messages: PipelineMessage[]): Promise<Map<string, string>> {
+  const ids = messages.map((m) => m.entryId).filter(isUuid);
+  return entryOwners(ids).catch(() => new Map<string, string>());
 }
 
 /** Run one group's messages through `processOne` serially, in arrival order. */
@@ -90,7 +113,7 @@ async function processGroupSerially(
 }
 
 /** Drain the transcription queue (async AssemblyAI submission for long audio). */
-async function drainTranscription(): Promise<number> {
+export async function drainTranscription(): Promise<number> {
   const messages = await readJobs(config.queues.transcription);
   for (const m of messages) {
     try {
@@ -118,21 +141,117 @@ async function drainTranscription(): Promise<number> {
         // provider id set means an earlier attempt already submitted. Archive either
         // way — that is what stops the redelivery loop — but only fail the entry when
         // it was genuinely never submitted.
+        // A re-owned entry is not poison here either. claim_anonymous_data rewrites
+        // q_transcription, but pgmq.read has already leased THIS message, so the rewrite
+        // cannot reach it: the payload still names the anonymous uid while the entry row
+        // belongs to the destination. Without this check a claim landing on the last
+        // allowed delivery marks a healthy re-owned take failed — and its audio is already
+        // deleted, so there is nothing to retry into. Hand it over instead, as a fresh
+        // message (readCt 0) archived in the same transaction.
+        const owners = await entryOwners([m.entryId]).then(
+          (map) => map,
+          () => null,
+        );
+        if (owners === null) {
+          console.warn("worker: transcription owner lookup failed, left for redelivery", m.entryId);
+          continue;
+        }
+        const currentOwner = owners.get(m.entryId);
+        if (!currentOwner) {
+          // The lookup SUCCEEDED and the entry is not in it: the row is gone, deleted with
+          // its account. There is nothing to fail and nothing to hand over, and the guarded
+          // failEntryAndJob below would return false for that reason -- which this branch
+          // would read as an ownership race and leave the message unarchived, redelivering
+          // an orphan forever. Archive it.
+          console.warn("worker: transcription entry no longer exists, archiving", m.entryId);
+          await archiveMessage(config.queues.transcription, m.msgId);
+          continue;
+        }
+        if (currentOwner !== m.userId) {
+          // The generation travels with the handoff. Dropping it downgrades the
+          // replacement to a permissive claim -- and since every later handoff of that take
+          // copies this payload, the guard would be gone for good rather than for one
+          // delivery (GOO-659). Omitted rather than sent as null when the message carries
+          // none, so the shape matches what submit_audio_entry enqueues.
+          const handed = await handOffMessage(
+            config.queues.transcription,
+            m.msgId,
+            m.generation === null
+              ? { entry_id: m.entryId, user_id: currentOwner }
+              : { entry_id: m.entryId, user_id: currentOwner, generation: m.generation },
+          ).then(
+            () => true,
+            () => false,
+          );
+          if (!handed) {
+            console.warn("worker: transcription re-own handoff failed, left for redelivery", m.entryId);
+            continue;
+          }
+          console.warn("worker: poison-age take was re-owned, handed over", m.entryId, currentOwner);
+          continue;
+        }
+
         const info = await getEntryAudio(m.entryId);
         const alreadySubmitted = !info?.audioPath && !!info?.transcriptProviderId;
         if (!alreadySubmitted) {
           // One transaction: the entry and its job row must go terminal together, or
           // the job stays 'running' behind a 'failed' entry and remains claimable.
-          await failEntryAndJob(
+          //
+          // Guarded on the owner read above, because that read is a SNAPSHOT: a claim can
+          // commit between it and this write, and failing then would bury a healthy
+          // destination-owned take whose audio is already gone. A false means the owner
+          // moved under us, so leave the message and let the next delivery re-resolve it.
+          // entryStatus alone was the generation SURROGATE for this path: it never claimed a
+          // job, and reanalyze_entry moves the entry to 'received' as part of the same reset
+          // that advances the generation, so "still transcribing" stood in for "still the
+          // run this message belongs to".
+          //
+          // That surrogate breaks on re-admission. submit_audio_entry re-admits a FAILED
+          // audio entry and restores status = 'transcribing', so a stale message matches the
+          // status predicate AGAIN and fails the freshly re-admitted run before anything has
+          // processed it -- the user retried, and the retry is what killed it. The message's
+          // own generation (20260920000017) names the run the ceiling decision was actually
+          // about, so it can no longer land on that run's replacement.
+          //
+          // Still guarded on the owner too, because the owner read above is a snapshot: a
+          // claim can commit between it and this write, and failing then would bury a
+          // healthy destination-owned take whose audio is already gone.
+          const failed = await failEntryAndJob(
             m.entryId,
             "Transcription failed repeatedly. Please try again.",
             "max delivery attempts exceeded",
+            m.generation === null
+              ? { owner: m.userId, entryStatus: "transcribing" }
+              : { owner: m.userId, entryStatus: "transcribing", attempt: m.generation },
           );
+          if (!failed) {
+            // A false here is NOT only an ownership race. The entryStatus predicate also
+            // fails when a same-owner reanalyze_entry has moved the entry to 'received',
+            // and later when the replacement run has finished -- in both cases the ceiling
+            // decision was about a run that is already over. Keeping the message then
+            // redelivers a stale decision forever. Fall through to the archive: the entry
+            // is not marked failed either way, so nothing is lost by retiring the message.
+            console.warn("worker: ceiling decision no longer applies, archiving", m.entryId);
+          }
         }
         await archiveMessage(config.queues.transcription, m.msgId);
         continue;
       }
-      await processTranscription(m.entryId, m.userId);
+      const result = await processTranscription(m.entryId, m.userId, m.generation, m.msgId);
+      if (result.status === "handed-off") {
+        // handOffMessage archived this message in the transaction that enqueued its
+        // replacement. Archiving again would be a no-op today, but saying so keeps the
+        // one-owner-of-the-archive rule readable.
+        console.log("worker: take handed to its new owner", m.entryId);
+        continue;
+      }
+      if (result.status === "retry") {
+        // The handoff failed, so no replacement exists and this leased message is the only
+        // copy of the work. Archiving here would strand a take whose audio is still in
+        // storage with nothing left to submit it.
+        console.warn("worker: take left for redelivery", m.entryId);
+        continue;
+      }
       await archiveMessage(config.queues.transcription, m.msgId);
     } catch (err) {
       // Unexpected: leave the message so VT expiry redelivers it.
@@ -170,19 +289,147 @@ export async function drainEntryPipeline(): Promise<number> {
         // success: archiving without recording a failure would strand a genuinely stuck
         // entry with nothing left to retry into. Archive either way — that is what stops
         // the redelivery loop — but only fail an entry that did not finish.
-        const jobStatus = await getJobStatus(m.entryId);
-        if (jobStatus !== "done") {
-          await updateEntry(m.entryId, {
-            status: "failed",
-            analysis_error: "Pipeline failed repeatedly. Please try again.",
+        // A re-owned entry is not poison. claim_anonymous_data can move an entry to the
+        // destination account while its message is near the delivery ceiling; the run then
+        // fails on the old uid's FK and requeues, but if THIS delivery is the last allowed
+        // one the guard would fail a perfectly healthy entry before anyone resolved its new
+        // owner. Hand it to the new owner instead of burying it.
+        // A throw here is NOT "no re-owner". Collapsing the error into an empty map let a
+        // transient database blip fall straight through to the failure path below and mark
+        // a healthy re-owned entry failed on its last delivery — the very race this branch
+        // exists to prevent. Leave the leased message instead; the ceiling has already been
+        // passed, so one more redelivery costs nothing and this check runs again.
+        const owners = await entryOwners([m.entryId]).then(
+          (map) => map,
+          () => null,
+        );
+        if (owners === null) {
+          console.warn("worker: owner lookup failed at the ceiling, left for redelivery", m.entryId);
+          return;
+        }
+        const currentOwner = owners.get(m.entryId);
+        if (currentOwner && currentOwner !== m.userId) {
+          // Archive ONLY once the replacement message exists. Swallowing the enqueue error
+          // and archiving anyway drops the entry for good: the new owner never gets the
+          // work, the old message is gone, and nothing is marked failed — the same silent
+          // loss the "retry" status below exists to prevent. Leaving this leased message
+          // costs one more redelivery, which this branch handles again.
+          // The generation travels with the handoff, same as requeueEntryPipeline does. A
+          // poison-age message carrying one would otherwise be replaced by a PERMISSIVE
+          // message, so a reanalysis or sweep that advanced the job could no longer reject
+          // this stale work and the entry would be processed again (GOO-659).
+          const requeued = await handOffMessage(
+            config.queues.entryPipeline,
+            m.msgId,
+            m.generation === null
+              ? { entry_id: m.entryId, user_id: currentOwner }
+              : { entry_id: m.entryId, user_id: currentOwner, generation: m.generation },
+          ).then(
+            () => true,
+            () => false,
+          );
+          if (!requeued) {
+            console.warn("worker: re-own handoff failed, left for redelivery", m.entryId);
+            return;
+          }
+          console.warn("worker: poison-age message was re-owned, requeued", m.entryId, currentOwner);
+          return;
+        }
+
+        if (!currentOwner) {
+          // The lookup SUCCEEDED and has no row for this entry: it is gone, deleted with its
+          // account. There is nothing to fail and nothing to hand over, and the guarded
+          // write below would return false for that reason -- which this path would read as
+          // "the entry moved" and keep the message, redelivering an orphan forever. Archive
+          // it, exactly as drainTranscription does for the same shape.
+          console.warn("worker: entry no longer exists, archiving", m.entryId);
+          await archiveMessage(config.queues.entryPipeline, m.msgId);
+          return;
+        }
+
+        const job = await getJobStatus(m.entryId);
+        // Set by the catch below when the terminal write found the generation had moved on.
+        let staleDecision = false;
+        if (job?.status !== "done") {
+          // Guarded on the owner this message names AND on the generation the read above
+          // saw. The owner half covers a claim landing between the lookup and this write.
+          // The generation half covers the other race: a reanalysis reset, or simply a
+          // newer claim, between reading the status and acting on it -- a decision taken
+          // about a run that is already over must not fail the run that replaced it, or
+          // the queued retry finds a failed job and is archived as stale.
+          //
+          // A rejection here is NOT a non-match. Treating every error as "the entry moved"
+          // archived the only message after a transient database failure, leaving the entry
+          // unfinished with nothing to retry into. Let it throw to the loop's catch, which
+          // leaves the message for redelivery; only a clean false means the entry moved.
+          const failed = await failEntryAndJob(
+            m.entryId,
+            "Pipeline failed repeatedly. Please try again.",
+            "max delivery attempts exceeded",
+            // The generation the MESSAGE was enqueued for, preferred over the one the read
+            // above happened to see. getJobStatus reports current state, so a reanalysis
+            // committing between the enqueue and that read would have this decision --
+            // taken about a run that is already over -- name the FRESH run's generation
+            // and fail it, after which claimJob skips the retry the RPC just queued. The
+            // message's own number can only ever match the run this delivery belongs to.
+            //
+            // Falling back to job.attempt keeps messages queued before the generation was
+            // carried behaving exactly as before. No job row at all is the one case with
+            // no generation to name -- failEntryAndJob's guard treats that as its own case
+            // rather than as a mismatch.
+            job ? { owner: m.userId, attempt: m.generation ?? job.attempt } : { owner: m.userId },
+          ).catch((err: unknown) => {
+            // A stale generation is TERMINAL for this message, and must be told apart from
+            // a plain false.
+            //
+            // failEntryAndJob does not return false when the job has moved on: it rolls
+            // back the entry half and throws StaleGenerationError, to stop a half-write.
+            // Without this catch that throw reached the loop's outer handler, which leaves
+            // the message leased -- and the message is already past the delivery ceiling,
+            // so every redelivery lands here and throws again. It loops forever while the
+            // replacement run finishes beside it.
+            //
+            // Returning false would not fix it either: false below means "the entry moved,
+            // a replacement may not exist, keep this message", which is the same endless
+            // lease. Stale is the opposite -- the decision was about a run that is already
+            // over, so there is nothing to do and nothing to lose. `staleDecision` routes
+            // it to the archive instead. Genuine database errors still propagate and still
+            // buy a redelivery.
+            if (err instanceof StaleGenerationError) {
+              staleDecision = true;
+              return false;
+            }
+            throw err;
           });
-          await failJob(m.entryId, "max delivery attempts exceeded");
+          if (!failed && !staleDecision) {
+            // A false proves the owner-guarded write did not apply. It does NOT prove a
+            // replacement exists: a claim can move the entry after the owner snapshot above
+            // while this message is already leased, and then this is the only copy of the
+            // work. Leave it -- the next delivery re-resolves the owner and hands it over
+            // through the branch above, which is the path that creates a replacement.
+            console.warn("worker: poison-age entry moved, left for redelivery", m.entryId);
+            return;
+          }
         }
         await archiveMessage(config.queues.entryPipeline, m.msgId);
-        console.warn("worker: poison message archived", m.entryId, jobStatus ?? "no job row");
+        console.warn("worker: poison message archived", m.entryId, job?.status ?? "no job row");
         return;
       }
-      const result = await processEntry(m.entryId, m.userId);
+      const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation);
+      if (result.status === "retry") {
+        // No replacement message exists — either the owner lookup itself failed, or the
+        // requeue did. This leased message is the only remaining copy, so it is left for
+        // visibility-timeout redelivery rather than archived.
+        console.warn("worker: entry left for redelivery", m.entryId);
+        return;
+      }
+      if (result.status === "handed-off") {
+        // handOffMessage already archived this message in the transaction that enqueued
+        // its replacement. Archiving again would be a no-op today, but saying so keeps the
+        // one-owner-of-the-archive rule readable.
+        console.log("worker: entry handed to its new owner", m.entryId);
+        return;
+      }
       await archiveMessage(config.queues.entryPipeline, m.msgId);
       console.log("worker: entry processed", m.entryId, result.status);
     } catch (err) {
@@ -197,7 +444,7 @@ export async function drainEntryPipeline(): Promise<number> {
   // first (groupByUserId) so the concurrency is across DIFFERENT users only — see
   // that function's comment for the two hazards that make same-user messages stay
   // serial.
-  const groups = groupByUserId(messages);
+  const groups = groupByUserId(messages, await ownersForBatch(messages));
   await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
     processGroupSerially(group, processOne),
   );
@@ -209,11 +456,23 @@ export async function drainPostEnrichment(): Promise<number> {
   const messages = await readJobs(config.queues.postEnrichment, config.entryConcurrency);
   async function processOne(m: PipelineMessage): Promise<void> {
     try {
-      await processPostEnrichment(m.entryId, m.userId);
+      const result = await processPostEnrichment(m.entryId, m.userId, undefined, m.msgId, m.generation);
+      if (result.status === "retry") {
+        // The ONE case that is not best-effort: the run found the entry re-owned and could
+        // not enqueue a replacement, so this leased message is the only remaining copy of
+        // the work. Archiving it here would discard a live user's prompts, summaries and
+        // memory over a transient pgmq failure. Left for visibility-timeout redelivery.
+        console.warn("worker: post-enrichment left for redelivery", m.entryId);
+        return;
+      }
+      if (result.status === "handed-off") {
+        console.log("worker: post-enrichment handed to its new owner", m.entryId);
+        return;
+      }
     } catch (err) {
       console.error("worker: post-enrichment error", m.entryId, err);
     }
-    // Always archive — post-enrichment is best-effort and must not loop.
+    // Always archive otherwise — post-enrichment is best-effort and must not loop.
     await archiveMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
   }
   // Bounded overlap (perf audit 2026-08-13): same motivation as drainEntryPipeline.
@@ -223,7 +482,7 @@ export async function drainPostEnrichment(): Promise<number> {
   // by user first (groupByUserId), same reason as drainEntryPipeline: this queue's own
   // summary stages recompute shared per-user rows, so same-user messages must stay
   // serial even though this loop's error handling was already safe either way.
-  const groups = groupByUserId(messages);
+  const groups = groupByUserId(messages, await ownersForBatch(messages));
   await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
     processGroupSerially(group, processOne),
   );
@@ -231,13 +490,41 @@ export async function drainPostEnrichment(): Promise<number> {
 }
 
 /** Drain the seed_prompts queue (user-level onboarding seed, fire-and-forget). */
-async function drainSeedPrompts(): Promise<number> {
+export async function drainSeedPrompts(): Promise<number> {
   const messages = await readSeedJobs(config.queues.seedPrompts);
   for (const m of messages) {
+    // null means the lookup itself failed -- told apart from a definite false below.
+    let existence: boolean | null = null;
     try {
       if (m.readCt > config.maxAttempts) {
         // Poison message: don't burn another LLM call, just drop it below.
         console.warn("worker: seed poison message archived", m.userId);
+      } else if ((existence = await userExistsForWrite(m.userId).then((v) => v, () => null)) === null) {
+        // UNKNOWN, not "gone". A transient database error used to propagate to the catch
+        // below, which archives unconditionally -- and seed_prompts stamps
+        // profiles.prompts_seeded_at BEFORE enqueueing, so no later client call recreates
+        // the work. A brief outage therefore discarded a user's onboarding prompts
+        // permanently, which is not what "best-effort" was meant to license.
+        //
+        // Leaving the message unarchived costs one redelivery, and the readCt ceiling
+        // above still bounds it: a persistently failing lookup is archived as poison
+        // rather than looping forever.
+        console.warn("worker: seed existence unknown, left for redelivery", m.userId);
+        continue;
+      } else if (!existence) {
+        // The uid this message names is gone -- claimed into another account, or deleted.
+        //
+        // The claim deletes and re-sends this queue precisely so the destination gets the
+        // seed, but a re-send cannot cancel a message pgmq.read has ALREADY leased: this
+        // worker still holds the anonymous uid and would spend an LLM call producing
+        // prompts for an account that no longer exists, while the fresh message spends
+        // another for the destination. "Nobody is seeded twice" needs this check as well
+        // as the re-send, because only the consumer can see a lease.
+        //
+        // A throw from userExists propagates to the catch below and the message is archived
+        // -- best-effort, as the whole queue is: seeding again later costs one prompt set,
+        // looping costs one per redelivery.
+        console.warn("worker: seed target no longer exists, skipping", m.userId);
       } else {
         // entryId is intentionally absent — seeding is user-level, so llm_calls
         // rows carry a null entry_id (buildLlmCallRow handles the missing field).

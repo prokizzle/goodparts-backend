@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
-import { chargeTrialOnce, completeJob, sql } from "../../db.ts";
+import { chargeTrialOnce, claimJob, completeJob, sql, updateEntryForGeneration, userExistsForWrite } from "../../db.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -116,6 +116,149 @@ describeDb("chargeTrialOnce", () => {
   });
 });
 
+describeDb("claimJob generation guard", () => {
+  beforeAll(async () => {
+    fx = await seedUser();
+  });
+  afterAll(async () => {
+    await teardown(fx);
+  });
+
+  it("claims at the generation the message names, and advances it", async () => {
+    const id = await seedEntry(); // attempt 0
+
+    await expect(claimJob(id, 0)).resolves.toEqual({ attempt: 1, ownerId: fx.userId });
+  });
+
+  it("refuses a superseded generation and leaves the row alone", async () => {
+    // The shape this exists for: a reanalysis (or the abandonment sweep) reset the job and
+    // advanced it to 2 while an older message for generation 0 was still queued. Claiming
+    // it would run the whole stage list a second time and bill the LLM for output every
+    // guarded write would then reject anyway.
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set attempt = 2 where entry_id = ${id}`;
+
+    await expect(claimJob(id, 0)).resolves.toBeNull();
+
+    const rows = await sql<{ status: string; attempt: number }[]>`
+      select status, attempt from public.pipeline_jobs where entry_id = ${id}
+    `;
+    // Untouched: a refused claim must not consume a generation of its own, or the live
+    // run's number would move out from under it.
+    expect(rows[0]).toEqual({ status: "running", attempt: 2 });
+  });
+
+  it("still claims when the message carries no generation", async () => {
+    // Messages queued before 20260920000015 have no generation field. Null means "do not
+    // check" -- reading it as generation zero would archive every one of them whose job
+    // had since been claimed, which is most of a live backlog.
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set attempt = 7 where entry_id = ${id}`;
+
+    await expect(claimJob(id, null)).resolves.toEqual({ attempt: 8, ownerId: fx.userId });
+  });
+
+  it("refuses a terminal job even at a matching generation", async () => {
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set status = 'done' where entry_id = ${id}`;
+
+    await expect(claimJob(id, 0)).resolves.toBeNull();
+  });
+});
+
+describeDb("updateEntryForGeneration", () => {
+  beforeAll(async () => {
+    fx = await seedUser();
+  });
+  afterAll(async () => {
+    await teardown(fx);
+  });
+
+  it("writes while the run still owns the generation", async () => {
+    const id = await seedEntry(); // job at attempt 0
+
+    await expect(updateEntryForGeneration(id, { status: "analyzing" }, 0)).resolves.toBe(true);
+
+    const rows = await sql<{ status: string }[]>`
+      select status::text from public.entries where id = ${id}
+    `;
+    expect(rows[0]?.status).toBe("analyzing");
+  });
+
+  it("refuses the write once the generation has moved on, leaving the entry untouched", async () => {
+    // The bug this closes: the job writes were guarded and the ENTRY writes beside them
+    // were not, so a superseded run wrote its stage status over the live run's and could
+    // present an entry as 'enriched' while the job that owns it was still pending.
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set attempt = 3 where entry_id = ${id}`;
+
+    await expect(updateEntryForGeneration(id, { status: "enriched" }, 0)).resolves.toBe(false);
+
+    const rows = await sql<{ status: string }[]>`
+      select status::text from public.entries where id = ${id}
+    `;
+    expect(rows[0]?.status).toBe("received");
+  });
+
+  it("refuses the write when there is no job row at all", async () => {
+    // Nothing owns the generation, and an entry with no job has nothing left to drive it
+    // either -- so the run must stop rather than keep writing to it.
+    const id = await seedEntry();
+    await sql`delete from public.pipeline_jobs where entry_id = ${id}`;
+
+    await expect(updateEntryForGeneration(id, { status: "enriched" }, 0)).resolves.toBe(false);
+  });
+});
+
+describeDb("userExistsForWrite", () => {
+  beforeAll(async () => {
+    fx = await seedUser();
+  });
+  afterAll(async () => {
+    await teardown(fx);
+  });
+
+  it("answers truthfully for a live account", async () => {
+    await expect(userExistsForWrite(fx.userId)).resolves.toBe(true);
+  });
+
+  it("answers false for an account that is gone", async () => {
+    await expect(userExistsForWrite(randomUUID())).resolves.toBe(false);
+  });
+
+  it("waits for an in-flight claim on the same account rather than reading past it", async () => {
+    // The bug: a bare read cannot see a claim_anonymous_data transaction that has not
+    // committed, so it returns true and the caller spends an LLM call producing work for an
+    // account in the act of disappearing. Holding the same advisory lock in another
+    // transaction proves this call serializes against it instead of racing.
+    const other = await seedUser();
+    let released = false;
+    // The holder has to be PROVEN to hold the lock before the call under test starts.
+    // Without this the two race for it, and the call can simply win -- which is a green
+    // test that asserts nothing.
+    let acquired!: () => void;
+    const lockHeld = new Promise<void>((r) => {
+      acquired = r;
+    });
+
+    const holder = sql.begin(async (tx) => {
+      await tx`select public.lock_account_for_write(${other.userId}::uuid)`;
+      acquired();
+      await new Promise((r) => setTimeout(r, 150));
+      released = true;
+    });
+
+    await lockHeld;
+    const answer = await userExistsForWrite(other.userId);
+
+    // If the lock were not taken, this would have resolved while the holder still slept.
+    expect(released).toBe(true);
+    expect(answer).toBe(true);
+    await holder;
+    await teardown(other);
+  });
+});
+
 describeDb("completeJob", () => {
   beforeAll(async () => {
     fx = await seedUser();
@@ -127,8 +270,10 @@ describeDb("completeJob", () => {
   it("wins once and then reports the job already complete", async () => {
     const id = await seedEntry();
 
-    await expect(completeJob(id)).resolves.toBe(true);
-    await expect(completeJob(id)).resolves.toBe(false);
+    // 0 is the generation seedEntry wrote; completeJob only applies to the run that
+    // claimed it, so a stale worker cannot complete a job reanalysis has moved on (GOO-659).
+    await expect(completeJob(id, 0)).resolves.toBe(true);
+    await expect(completeJob(id, 0)).resolves.toBe(false);
 
     const rows = await sql<{ status: string; stage: string }[]>`
       select status, stage from public.pipeline_jobs where entry_id = ${id}
@@ -139,12 +284,45 @@ describeDb("completeJob", () => {
   it("has exactly one winner among concurrent completions", async () => {
     const id = await seedEntry();
 
-    const results = await Promise.all([completeJob(id), completeJob(id)]);
+    const results = await Promise.all([completeJob(id, 0), completeJob(id, 0)]);
 
     expect(results.filter(Boolean)).toHaveLength(1);
   });
 
   it("reports no completion when there is no job row", async () => {
-    await expect(completeJob(randomUUID())).resolves.toBe(false);
+    await expect(completeJob(randomUUID(), 0)).resolves.toBe(false);
+  });
+
+  it("does not complete a generation that has already been failed", async () => {
+    // The poison guard in worker.ts can fail the very generation a run is still executing.
+    // That run then reaches completeJob with the entry ALREADY showing the user a failure.
+    // The old `status <> 'done'` guard let it flip failed -> done and return true, so the
+    // caller went on to charge the trial, enqueue post-enrichment and push "your entry is
+    // ready" over a row that still said failed. Completion transitions out of 'running'
+    // only, so the first terminal write wins and the two cannot contradict each other.
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set status = 'failed' where entry_id = ${id}`;
+
+    await expect(completeJob(id, 0)).resolves.toBe(false);
+
+    const rows = await sql<{ status: string }[]>`
+      select status from public.pipeline_jobs where entry_id = ${id}
+    `;
+    expect(rows[0]!.status).toBe("failed");
+  });
+
+  it("does not complete a job whose generation has moved on", async () => {
+    // reanalyze_entry leaves attempt monotonic, so a retry claims a strictly greater
+    // number. A worker still finishing under the old one must not mark the new run done —
+    // claimJob would then skip the message the RPC just enqueued.
+    const id = await seedEntry();
+    await sql`update public.pipeline_jobs set attempt = 1 where entry_id = ${id}`;
+
+    await expect(completeJob(id, 0)).resolves.toBe(false);
+
+    const rows = await sql<{ status: string }[]>`
+      select status from public.pipeline_jobs where entry_id = ${id}
+    `;
+    expect(rows[0]!.status).toBe("running");
   });
 });

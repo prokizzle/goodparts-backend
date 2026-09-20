@@ -28,15 +28,19 @@ vi.mock("../db.ts", () => ({
   })),
   getEntryAudio: vi.fn(async () => null),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   completeTranscription: vi.fn(async () => true),
   failTranscription: vi.fn(async () => true),
   claimJob: vi.fn(async () => null),
   setJobStage: vi.fn(async () => {}),
   completeJob: vi.fn(async () => true),
-  failJob: vi.fn(async () => {}),
+  failEntryAndJob: vi.fn(async () => true),
   chargeTrialOnce: vi.fn(async () => true),
   upsertSubscription: vi.fn(async () => 0),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
+  entryOwners: vi.fn(async () => new Map<string, string>()),
 }));
 
 vi.mock("../storage.ts", () => ({
@@ -63,11 +67,10 @@ import {
   handleTranscriptionWebhook,
   shouldStartServer,
 } from "../index.ts";
-import {
+import { failEntryAndJob,
   getEntry,
   updateEntry,
   enqueue,
-  failJob,
   completeTranscription,
   failTranscription,
 } from "../db.ts";
@@ -271,7 +274,7 @@ describe("handleTranscriptionWebhook", () => {
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     // The completed branch must never fail the pipeline_jobs row — that call
     // belongs exclusively to the non-completed branch below.
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(status()).toBe(200);
     expect(body()).toBe(JSON.stringify({ ok: true }));
   });
@@ -293,7 +296,7 @@ describe("handleTranscriptionWebhook", () => {
       "assemblyai status: error",
     );
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(enqueue).not.toHaveBeenCalled();
     expect(fetchTranscriptText).not.toHaveBeenCalled();
@@ -340,7 +343,7 @@ describe("handleTranscriptionWebhook", () => {
     // The whole point: a late error callback must NOT destroy a finished entry.
     expect(updateEntry).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     // Cleanup of the remote transcript stays idempotent and still happens.
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
@@ -364,7 +367,7 @@ describe("handleTranscriptionWebhook", () => {
     await handleTranscriptionWebhook(req, res);
 
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
   });
@@ -377,7 +380,7 @@ describe("handleTranscriptionWebhook", () => {
     await handleTranscriptionWebhook(req, res);
 
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
   });
@@ -391,7 +394,7 @@ describe("handleTranscriptionWebhook", () => {
 
     expect(enqueue).not.toHaveBeenCalled();
     expect(fetchTranscriptText).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
   });
@@ -472,7 +475,7 @@ describe("handleTranscriptionWebhook", () => {
     expect(updateEntry).not.toHaveBeenCalled();
     expect(completeTranscription).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     // Cleanup of the remote transcript stays idempotent and still happens.
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
@@ -494,7 +497,7 @@ describe("handleTranscriptionWebhook", () => {
       { entry_id: "11111111-1111-1111-1111-111111111111", user_id: "u1" },
     );
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(status()).toBe(200);
     expect(body()).toBe(JSON.stringify({ ok: true }));
   });
@@ -516,7 +519,7 @@ describe("handleTranscriptionWebhook", () => {
       expect(updateEntry).not.toHaveBeenCalled();
       expect(completeTranscription).not.toHaveBeenCalled();
       expect(enqueue).not.toHaveBeenCalled();
-      expect(failJob).not.toHaveBeenCalled();
+      expect(failEntryAndJob).not.toHaveBeenCalled();
       // The critical one: the transcript is still being produced, so deleting it here
       // would be irreversible data loss.
       expect(deleteTranscript).not.toHaveBeenCalled();
@@ -547,7 +550,7 @@ describe("handleTranscriptionWebhook", () => {
     expect(fetchTranscriptText).not.toHaveBeenCalled();
     expect(updateEntry).not.toHaveBeenCalled();
     expect(enqueue).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
   });

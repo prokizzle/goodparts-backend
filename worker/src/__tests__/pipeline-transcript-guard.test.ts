@@ -4,16 +4,19 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // complete so ESM named-import validation doesn't choke on a missing binding.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  claimJob: vi.fn(async () => ({ attempt: 1, ownerId: "u1" })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
   completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
   chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
+  failEntryAndJob: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../storage.ts", () => ({
   openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
@@ -27,7 +30,14 @@ vi.mock("../sentry.ts", () => ({
 }));
 
 import { processEntry, processPostEnrichment } from "../pipeline.ts";
-import { getEntry, updateEntry, failJob, completeJob, enqueue, chargeTrialOnce } from "../db.ts";
+import {
+  getEntry,
+  updateEntry,
+  failEntryAndJob,
+  completeJob,
+  enqueue,
+  chargeTrialOnce,
+} from "../db.ts";
 import { captureError } from "../sentry.ts";
 import type { Stage } from "../stages/types.ts";
 
@@ -66,11 +76,16 @@ describe("processEntry with a null transcript (entries.transcript is nullable si
 
     expect(res).toEqual({ status: "failed", error: "transcript missing" });
     expect(seen).toEqual([]); // no stage ran — no null ever reached StageContext
-    expect(updateEntry).toHaveBeenCalledWith("e1", {
-      status: "failed",
-      analysis_error: "transcript missing",
-    });
-    expect(failJob).toHaveBeenCalledWith("e1", "transcript missing");
+    // ONE guarded transaction, not two loose writes. The last two arguments are the owner
+    // and the generation this run claimed at: a claim can re-own the entry and
+    // reanalyze_entry can reset the job underneath an in-flight worker, and a terminal
+    // write from a stale run must land on neither (GOO-659).
+    expect(failEntryAndJob).toHaveBeenCalledWith(
+      "e1",
+      "transcript missing",
+      "transcript missing",
+      { owner: "u1", attempt: 1 },
+    );
   });
 
   it("does not enrich, complete the job, count the trial, or enqueue post-enrichment", async () => {
@@ -103,7 +118,7 @@ describe("processEntry with a null transcript (entries.transcript is nullable si
 
     expect(res).toEqual({ status: "done" });
     expect(seen).toEqual(["spoken words"]);
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
   });
 
   it("treats an empty-string transcript as present (only null is the broken invariant)", async () => {
@@ -127,7 +142,7 @@ describe("processPostEnrichment with a null transcript", () => {
     expect(res).toEqual({ status: "skipped" });
     expect(seen).toEqual([]);
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(failJob).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
   });
 
   it("runs the stages normally when the transcript is present", async () => {

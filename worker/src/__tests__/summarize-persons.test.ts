@@ -7,16 +7,19 @@ import { describe, it, expect, vi, beforeEach, type Mock } from "vitest";
 // validation needs every binding" problem for the same import graph.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  claimJob: vi.fn(async () => ({ attempt: 1, ownerId: "u1" })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
   completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
   chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  failEntryAndJob: vi.fn(async () => true),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../storage.ts", () => ({
   openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
@@ -38,7 +41,7 @@ vi.mock("../llm.ts", async (importOriginal) => {
 
 import { buildSummaryPrompt, buildSummarySystem, parsePersonSummary, summarizePersonsStage } from "../stages/summarize-persons.ts";
 import { ENTRY_STAGES, POST_ENRICHMENT_STAGES } from "../pipeline.ts";
-import { sql } from "../db.ts";
+import { failEntryAndJob, sql } from "../db.ts";
 import { chat } from "../llm.ts";
 import { captureError } from "../sentry.ts";
 import type { StageContext } from "../stages/types.ts";

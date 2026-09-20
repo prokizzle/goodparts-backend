@@ -11,7 +11,7 @@
 -- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Grace and Ivan, at the
 -- bottom).
 begin;
-select plan(67);
+select plan(68);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -65,6 +65,14 @@ select is(
 select is(
   (select count(*)::int from pgmq.q_transcription),
   1, 'a message was enqueued to the transcription queue'
+);
+-- The payload names the job generation, so the delivery-ceiling guard can name the run its
+-- decision was about instead of leaning on entries.status as a surrogate. That surrogate
+-- breaks on re-admission: restoring status = 'transcribing' makes a stale message match the
+-- predicate again and fail the freshly re-admitted run (GOO-659).
+select is(
+  (select (message->>'generation')::int from pgmq.q_transcription),
+  0, 'and it carries the job generation'
 );
 
 -- ---------------------------------------------------------------------------

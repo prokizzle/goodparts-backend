@@ -3,7 +3,7 @@
 -- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Gina and Hank, at the
 -- bottom).
 begin;
-select plan(43);
+select plan(44);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000',
@@ -31,6 +31,14 @@ select is(
 select is(
   (select count(*)::int from pgmq.q_entry_pipeline),
   1, 'a message was enqueued to entry_pipeline'
+);
+-- The payload names the generation of the job just inserted, so the worker's claim can
+-- refuse a delivery the job has since moved past (GOO-659). A first submission is
+-- generation 0 -- a real value, which is why the worker reads a MISSING field as "do not
+-- check" rather than folding it to zero.
+select is(
+  (select (message->>'generation')::int from pgmq.q_entry_pipeline),
+  0, 'and it carries the job generation'
 );
 
 -- ---------------------------------------------------------------------------

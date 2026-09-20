@@ -13,13 +13,17 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
   archiveMessage: vi.fn(async () => {}),
-  failEntryAndJob: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  // Required by the wholesale mock: the drains CALL this, so a missing binding is
+  // `undefined is not a function` at drain time. (It is not a module-init failure — suites
+  // that mock db.ts but never run a drain, like revenuecat-webhook, pass without it.)
+  entryOwners: vi.fn(async () => new Map<string, string>()),
+  failEntryAndJob: vi.fn(async () => true),
   getEntryAudio: vi.fn(async () => null),
   getJobStatus: vi.fn(async () => "running"),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   // worker.ts now also pulls in deletion-register.ts, which imports these four from
   // db.ts. ESM named-import validation runs before any test, so a mock of a shared
@@ -29,6 +33,8 @@ vi.mock("../db.ts", () => ({
   markDeletionErased: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../pipeline.ts", () => ({
   processEntry: vi.fn(async () => ({ status: "done" })),
@@ -41,7 +47,7 @@ vi.mock("../stages/seed-prompts.ts", () => ({
 
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainPostEnrichment } from "../worker.ts";
-import { archiveMessage, readJobs } from "../db.ts";
+import { failEntryAndJob, archiveMessage, entryOwners, readJobs } from "../db.ts";
 import type { PipelineMessage } from "../db.ts";
 import { processEntry, processPostEnrichment } from "../pipeline.ts";
 
@@ -55,7 +61,7 @@ const USER_A = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 const USER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
 
 function message(overrides: Partial<PipelineMessage>): PipelineMessage {
-  return { msgId: 1, readCt: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A, ...overrides };
+  return { msgId: 1, readCt: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A, generation: null, ...overrides };
 }
 
 describe("worker concurrency config", () => {
@@ -125,6 +131,79 @@ describe("drainEntryPipeline concurrency", () => {
       `start:${m2.entryId}`,
       `end:${m2.entryId}`,
     ]);
+  });
+
+  it("serializes a re-owned message against the destination's own work", async () => {
+    // The payload uid is a snapshot from enqueue time. claim_anonymous_data rewrites the
+    // queue TABLE, but cannot reach a message pgmq.read has already handed out — so a
+    // leased anonymous message still carries the old uid while its entry now belongs to the
+    // destination. Grouping on the payload let those two run concurrently, racing exactly
+    // the shared per-user rows this grouping exists to protect.
+    const log: string[] = [];
+    const reowned = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_B });
+    const own = message({ msgId: 2, entryId: "22222222-2222-2222-2222-222222222222", userId: USER_A });
+    vi.mocked(readJobs).mockResolvedValueOnce([reowned, own]);
+    // The database says both entries now belong to USER_A.
+    vi.mocked(entryOwners).mockResolvedValueOnce(
+      new Map([
+        [reowned.entryId, USER_A],
+        [own.entryId, USER_A],
+      ]),
+    );
+    vi.mocked(processEntry).mockImplementation(async (entryId: string) => {
+      log.push(`start:${entryId}`);
+      await new Promise((r) => setTimeout(r, 10));
+      log.push(`end:${entryId}`);
+      return { status: "done" };
+    });
+
+    await drainEntryPipeline();
+
+    expect(log).toEqual([
+      `start:${reowned.entryId}`,
+      `end:${reowned.entryId}`,
+      `start:${own.entryId}`,
+      `end:${own.entryId}`,
+    ]);
+  });
+
+  it("does NOT archive an entry message the run asked to retry", async () => {
+    // The retry status means the entry was re-owned mid-run and this leased message is the
+    // only remaining copy of the work. Archiving it would leave a live user a terminal
+    // analysis failure for a merge they just completed.
+    const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1]);
+    vi.mocked(processEntry).mockResolvedValueOnce({ status: "retry" });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await drainEntryPipeline();
+
+    expect(archiveMessage).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("does NOT archive an entry message the run already handed over", async () => {
+    // The handoff retired this message in the same transaction that enqueued its
+    // replacement, so the drain's archive would be a second retire of a message it no
+    // longer owns.
+    const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1]);
+    vi.mocked(processEntry).mockResolvedValueOnce({ status: "handed-off" });
+
+    await drainEntryPipeline();
+
+    expect(archiveMessage).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the payload uid when the owner lookup fails", async () => {
+    // A transient database error must cost the sharper grouping, not the drain itself.
+    const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A });
+    const m2 = message({ msgId: 2, entryId: "22222222-2222-2222-2222-222222222222", userId: USER_B });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1, m2]);
+    vi.mocked(entryOwners).mockRejectedValueOnce(new Error("db down"));
+
+    await expect(drainEntryPipeline()).resolves.toBe(2);
+    expect(processEntry).toHaveBeenCalledTimes(2);
   });
 
   it("one message throwing does not prevent the other from processing", async () => {
@@ -209,5 +288,34 @@ describe("drainPostEnrichment concurrency", () => {
     // messages are archived regardless of outcome.
     expect(archiveMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m1.msgId);
     expect(archiveMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m2.msgId);
+  });
+
+  it("does NOT archive a post-enrichment message the run asked to retry", async () => {
+    // `retry` is the ONE exception to the best-effort contract asserted just above, and it
+    // had no drain-level test: the cases covered both archive, so a regression that treated
+    // `retry` like any other result would pass while discarding a live user's prompts,
+    // summaries and memory. It means the replacement enqueue failed, so this leased message
+    // is the only remaining copy of the work.
+    const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111" });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1]);
+    vi.mocked(processPostEnrichment).mockResolvedValueOnce({ status: "retry" });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await drainPostEnrichment();
+
+    expect(archiveMessage).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("does NOT archive again when the run already handed the message over", async () => {
+    // handOffMessage retires the leased message inside the transaction that enqueues its
+    // replacement, so the drain's unconditional archive would be a second, unowned retire.
+    const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111" });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1]);
+    vi.mocked(processPostEnrichment).mockResolvedValueOnce({ status: "handed-off" });
+
+    await drainPostEnrichment();
+
+    expect(archiveMessage).not.toHaveBeenCalled();
   });
 });

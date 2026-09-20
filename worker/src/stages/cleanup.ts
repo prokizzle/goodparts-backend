@@ -1,6 +1,6 @@
 import { config } from "../config.ts";
 import { chat } from "../llm.ts";
-import { updateEntry } from "../db.ts";
+import { updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 
@@ -38,6 +38,19 @@ export const cleanupStage: Stage = {
     ).trim();
 
     ctx.cleanedTranscript = cleaned.length > 0 ? cleaned : ctx.transcript;
-    await updateEntry(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript });
+    // Conditioned on the generation when this run has one. A superseded run committing
+    // its cleaned transcript after the replacement started leaves the entry's content
+    // decided by completion order, even though the status writes beside it are guarded
+    // (GOO-659). A false simply skips the write -- processEntry's next boundary check
+    // stops the run.
+    if (ctx.attempt === undefined) {
+      await updateEntry(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript });
+    } else {
+      await updateEntryForGeneration(
+        ctx.entryId,
+        { cleaned_transcript: ctx.cleanedTranscript },
+        ctx.attempt,
+      );
+    }
   },
 };

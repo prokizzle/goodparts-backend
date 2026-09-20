@@ -74,11 +74,15 @@ async function seedEntry(opts: SeedOpts = {}): Promise<string> {
  * on the read side. This mirrors that, so the assertion reflects what the worker really
  * sees rather than what the payload looks like in TypeScript.
  */
-async function queuedFor(entryId: string): Promise<number> {
+async function queuedPayloads(entryId: string): Promise<{ generation?: number }[]> {
   const rows = await sql<{ message: unknown }[]>`select message from pgmq.q_entry_pipeline`;
   return rows
     .map((r) => (typeof r.message === "string" ? JSON.parse(r.message) : r.message))
-    .filter((p: { entry_id?: string }) => p?.entry_id === entryId).length;
+    .filter((p: { entry_id?: string }) => p?.entry_id === entryId);
+}
+
+async function queuedFor(entryId: string): Promise<number> {
+  return (await queuedPayloads(entryId)).length;
 }
 
 describeDb("transcription transactions (real database)", () => {
@@ -181,8 +185,20 @@ describeDb("transcription transactions (real database)", () => {
     const [job] = await sql<{ status: string; stage: string; attempt: number; error: string | null }[]>`
       select status, stage, attempt, error from public.pipeline_jobs where entry_id = ${id}
     `;
-    expect(job).toMatchObject({ status: "pending", stage: "received", attempt: 0, error: null });
-    expect(await queuedFor(id)).toBe(1);
+    // attempt is 1, not the 0 this recovery passes: a transition into 'pending' ADVANCES
+    // the generation, enforced by a trigger on pipeline_jobs (GOO-659). The worker's
+    // terminal writes are guarded on that number, so a reset reusing a generation still in
+    // flight would let the stale run mark this fresh one terminal — after which claimJob
+    // skips the message this recovery just enqueued.
+    expect(job).toMatchObject({ status: "pending", stage: "received", attempt: 1, error: null });
+    const queued = await queuedPayloads(id);
+    expect(queued).toHaveLength(1);
+    // And the message names that ADVANCED generation, not the 0 the recovery passed. The
+    // payload is stamped after the reset, inside the same transaction, precisely so the
+    // trigger's increment is reflected -- a payload built beforehand would name a
+    // generation the row had already moved past and the claim would refuse it, stranding
+    // the transcript this recovery exists to rescue (GOO-659).
+    expect(queued[0]?.generation).toBe(1);
   });
 
   it("leaves a non-timeout failure terminal", async () => {

@@ -9,6 +9,8 @@ vi.mock("../db.ts", () => ({
   markDeletionErased: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 // The provider modules are mocked so the drain's confirmation semantics can be exercised
 // directly: "the provider confirmed" is a resolve, "it did not" is a throw. The mapping

@@ -6,16 +6,20 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 // problem for processEntry/processPostEnrichment.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  claimJob: vi.fn(async () => ({ attempt: 1 })),
+  claimJob: vi.fn(async () => ({ attempt: 1, ownerId: "u1" })),
   getEntryAudio: vi.fn(async () => null),
   getEntry: vi.fn(async () => null),
   completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
   chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
+  getJobStatus: vi.fn(async () => null),
+  updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  failEntryAndJob: vi.fn(async () => true),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../storage.ts", () => ({
   openAudioStream: vi.fn(async () => ({ body: new ReadableStream<Uint8Array>(), contentLength: 1 })),
@@ -29,7 +33,7 @@ vi.mock("../sentry.ts", () => ({
 }));
 
 import { processPostEnrichment } from "../pipeline.ts";
-import { getEntry } from "../db.ts";
+import { failEntryAndJob, getEntry, getJobStatus } from "../db.ts";
 import { suggestPromptsStage } from "../stages/suggest-prompts.ts";
 import type { Stage } from "../stages/types.ts";
 
@@ -62,6 +66,25 @@ function recordingStage(name: string, log: string[], opts?: { failing?: boolean;
 }
 
 describe("post-enrichment concurrency", () => {
+  it("skips a delivery whose generation the job has moved past", async () => {
+    // These stages are best-effort but neither free nor isolated: they recompute shared
+    // per-user rows and each is an LLM call. A reanalysis started while this message was
+    // queued means the old delivery and the new run's own post-enrichment message both
+    // process the same entry -- repeating the spend and leaving the shared rows dependent
+    // on which finished last (GOO-659).
+    vi.mocked(getJobStatus).mockResolvedValueOnce({ status: "pending", attempt: 4 });
+    const ran = vi.fn(async () => {});
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await processPostEnrichment("e1", "u1", [
+      { name: "embed", run: ran } as unknown as Stage,
+    ], null, 2);
+
+    expect(res).toEqual({ status: "skipped" });
+    expect(ran).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
   // The serial head is TWO stages, not one: embedStage writes ctx.embedding (read by
   // similarity consumers), and summarizePersonsStage writes persons.summary (read by
   // suggest-prompts) — see the SERIAL_HEAD_STAGES comment in pipeline.ts.

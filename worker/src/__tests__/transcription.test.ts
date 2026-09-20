@@ -6,16 +6,20 @@ vi.mock("../db.ts", () => ({
   // missing binding, even though processTranscription only touches the ones
   // actually asserted on below.
   sql: vi.fn(),
-  claimJob: vi.fn(async () => ({ attempt: 1 })),
-  getEntryAudio: vi.fn(async () => ({ audioPath: "uid/j1.wav", transcriptProviderId: null })),
+  claimJob: vi.fn(async () => ({ attempt: 1, ownerId: "u1" })),
+  getEntryAudio: vi.fn(async () => ({ audioPath: "uid/j1.wav", transcriptProviderId: null, userId: "u1" })),
   getEntry: vi.fn(async () => null),
   completeJob: vi.fn(async () => true),
   enqueue: vi.fn(async () => {}),
   chargeTrialOnce: vi.fn(async () => true),
   updateEntry: vi.fn(async () => {}),
+  updateEntryForGeneration: vi.fn(async () => true),
+  recordTranscriptionSubmission: vi.fn(async () => true),
+  failEntryAndJob: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
-  failJob: vi.fn(async () => {}),
+  handOffMessage: vi.fn(async () => true),
+  StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../storage.ts", () => ({
   // Matches openAudioStream's contract: an UNREAD stream plus the declared length. The
@@ -42,7 +46,13 @@ vi.mock("../sentry.ts", () => ({
 import { processTranscription, assertTranscriptionCallbackConfigured } from "../pipeline.ts";
 import { openAudioStream, deleteAudio } from "../storage.ts";
 import { submitTranscription } from "../assemblyai.ts";
-import { claimJob, getEntryAudio, updateEntry, failJob } from "../db.ts";
+import {
+  claimJob,
+  getEntryAudio,
+  updateEntry,
+  failEntryAndJob,
+  recordTranscriptionSubmission,
+} from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { config } from "../config.ts";
 
@@ -74,10 +84,14 @@ describe("processTranscription", () => {
   it("persists the provider transcript id and clears audio_path before deleting the object", async () => {
     await processTranscription("e1", "u1");
 
-    expect(updateEntry).toHaveBeenCalledWith("e1", {
-      audio_path: null,
-      transcript_provider_id: "t_1",
-    });
+    // Guarded on the audio_path this run opened: a re-admit during the upload puts a NEW
+    // recording at a new path, and an unconditional write would clear ITS audio_path and
+    // install this run's provider id over it (GOO-659).
+    // The generation is part of the guard too: audio_path is NOT a unique admission token,
+    // because the idempotent replay path re-admits a failed take against the SAME storage
+    // path. Without it, an old upload completing after a re-admit installs its stale
+    // provider id on the fresh take and the shared object is deleted underneath it.
+    expect(recordTranscriptionSubmission).toHaveBeenCalledWith("e1", "uid/j1.wav", "t_1", 1);
   });
 
   it("persists the provider transcript id BEFORE the irreversible delete (retry-safe ordering)", async () => {
@@ -88,8 +102,9 @@ describe("processTranscription", () => {
     // transcript. Persisting first (submission is durable) before touching the
     // object closes that gap.
     const calls: string[] = [];
-    vi.mocked(updateEntry).mockImplementationOnce(async () => {
+    vi.mocked(recordTranscriptionSubmission).mockImplementationOnce(async () => {
       calls.push("update");
+      return true;
     });
     vi.mocked(deleteAudio).mockImplementationOnce(async () => {
       calls.push("delete");
@@ -101,7 +116,7 @@ describe("processTranscription", () => {
   });
 
   it("does not delete the object when persisting the transcript id fails (object stays intact for retry)", async () => {
-    vi.mocked(updateEntry).mockRejectedValueOnce(new Error("db unavailable"));
+    vi.mocked(recordTranscriptionSubmission).mockRejectedValueOnce(new Error("db unavailable"));
 
     await expect(processTranscription("e1", "u1")).rejects.toThrow("db unavailable");
 
@@ -119,22 +134,28 @@ describe("processTranscription", () => {
   });
 
   it("fails the job and marks the entry failed when audio_path AND transcript_provider_id are both missing (genuine failure)", async () => {
-    vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: null });
+    vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: null, userId: "u1" });
 
     const res = await processTranscription("e1", "u1");
 
     expect(res).toEqual({ status: "failed", error: "audio_path missing" });
-    expect(updateEntry).toHaveBeenCalledWith("e1", {
-      status: "failed",
-      analysis_error: "audio missing",
+    // One guarded transaction. This path never claimed a job, so it has no generation —
+    // but reanalyze_entry moves the entry to 'received' as part of the same reset, so the
+    // entry status serves as one here (GOO-659).
+    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "audio missing", "audio_path missing", {
+      owner: "u1",
+      entryStatus: "transcribing",
+      // submit_audio_entry re-admits a failed entry as 'transcribing' with a fresh job, so
+      // owner and status alone still match afterwards; the generation is what separates a
+      // stale worker from the run that replaced it.
+      attempt: 1,
     });
-    expect(failJob).toHaveBeenCalledWith("e1", "audio_path missing");
     expect(openAudioStream).not.toHaveBeenCalled();
     expect(submitTranscription).not.toHaveBeenCalled();
   });
 
   it("reports the audio_path-missing terminal failure to Sentry, matching processEntry's tag shape", async () => {
-    vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: null });
+    vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: null, userId: "u1" });
 
     await processTranscription("e1", "u1");
 
@@ -166,10 +187,7 @@ describe("processTranscription", () => {
 
   describe("redelivery of an already-submitted job (audio_path null, transcript_provider_id set)", () => {
     it("returns done without re-submitting to AssemblyAI", async () => {
-      vi.mocked(getEntryAudio).mockResolvedValueOnce({
-        audioPath: null,
-        transcriptProviderId: "t_already_submitted",
-      });
+      vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: "t_already_submitted", userId: "u1" });
 
       const res = await processTranscription("e1", "u1");
 
@@ -179,22 +197,16 @@ describe("processTranscription", () => {
     });
 
     it("does not fail the entry or the job", async () => {
-      vi.mocked(getEntryAudio).mockResolvedValueOnce({
-        audioPath: null,
-        transcriptProviderId: "t_already_submitted",
-      });
+      vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: "t_already_submitted", userId: "u1" });
 
       await processTranscription("e1", "u1");
 
       expect(updateEntry).not.toHaveBeenCalled();
-      expect(failJob).not.toHaveBeenCalled();
+      expect(failEntryAndJob).not.toHaveBeenCalled();
     });
 
     it("does not report to Sentry (this is not an error, just a stale redelivery)", async () => {
-      vi.mocked(getEntryAudio).mockResolvedValueOnce({
-        audioPath: null,
-        transcriptProviderId: "t_already_submitted",
-      });
+      vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: "t_already_submitted", userId: "u1" });
 
       await processTranscription("e1", "u1");
 
@@ -235,7 +247,7 @@ describe("processTranscription", () => {
 
       expect(deleteAudio).not.toHaveBeenCalled();
       expect(updateEntry).not.toHaveBeenCalled();
-      expect(failJob).not.toHaveBeenCalled();
+      expect(failEntryAndJob).not.toHaveBeenCalled();
       // Not even the download runs — nothing irreversible has happened at all.
       expect(openAudioStream).not.toHaveBeenCalled();
     });
@@ -243,10 +255,7 @@ describe("processTranscription", () => {
     it("still lets an already-submitted redelivery archive cleanly (it needs no callback config)", async () => {
       mutable.publicWebhookBase = "";
       mutable.transcriptionWebhookSecret = "";
-      vi.mocked(getEntryAudio).mockResolvedValueOnce({
-        audioPath: null,
-        transcriptProviderId: "t_already_submitted",
-      });
+      vi.mocked(getEntryAudio).mockResolvedValueOnce({ audioPath: null, transcriptProviderId: "t_already_submitted", userId: "u1" });
 
       // Must NOT throw: a healthy in-flight entry would otherwise loop to
       // maxAttempts and be wrongly failed just because the deploy is misconfigured.
@@ -283,5 +292,42 @@ describe("assertTranscriptionCallbackConfigured", () => {
 
   it("treats whitespace-only values as missing", () => {
     expect(() => assertTranscriptionCallbackConfigured("   ", "  ")).toThrow(/not configured/);
+  });
+
+  it("leaves a take that was re-owned mid-run to its replacement", async () => {
+    // claim_anonymous_data deletes and re-sends q_transcription, and a re-send cannot reach
+    // a message pgmq.read already holds — so the replacement becomes visible to another
+    // worker while this run is still going. Both would submit the same audio to AssemblyAI
+    // and bill two transcriptions. The entry row is correct on both sides of a claim, so a
+    // moved owner means this run is the stale one.
+    vi.mocked(claimJob).mockResolvedValueOnce({ attempt: 1, ownerId: "u1" });
+    vi.mocked(getEntryAudio).mockResolvedValueOnce({
+      audioPath: "u1/take.wav",
+      transcriptProviderId: null,
+      userId: "destination",
+    });
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await processTranscription("e1", "u1");
+
+    expect(res).toEqual({ status: "skipped" });
+    expect(submitTranscription).not.toHaveBeenCalled();
+    expect(failEntryAndJob).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
+  });
+
+  it("does not delete the object when the entry was re-admitted during the upload", async () => {
+    // submit_audio_entry can re-admit the same failed entry while this upload is in flight,
+    // putting a NEW recording at a new path into 'transcribing'. The guarded write then
+    // matches nothing — and deleting here would destroy the take that belongs to the run
+    // that replaced this one, which is the user's only copy of what they said.
+    vi.mocked(recordTranscriptionSubmission).mockResolvedValueOnce(false);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const res = await processTranscription("e1", "u1");
+
+    expect(res).toEqual({ status: "skipped" });
+    expect(deleteAudio).not.toHaveBeenCalled();
+    warnSpy.mockRestore();
   });
 });

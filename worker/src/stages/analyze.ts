@@ -1,7 +1,7 @@
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
-import { sql, updateEntry } from "../db.ts";
+import { sql, updateEntry, updateEntryForGeneration } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
@@ -335,13 +335,23 @@ export const analyzeStage: Stage = {
     const analysis = parseAnalysis(raw);
     ctx.analysis = analysis;
 
-    await updateEntry(ctx.entryId, {
+    // Conditioned on the generation when this run has one. This is the entry's visible
+    // content -- title, mood, themes, summary -- and a superseded run committing it after
+    // the replacement started leaves what the user reads decided by completion order, even
+    // though the status writes beside it are guarded (GOO-659). A false skips the write;
+    // processEntry's next boundary check stops the run.
+    const analysisPatch = {
       ...(analysis.title ? { title: analysis.title } : {}),
       mood_primary: analysis.mood.primary,
       mood_score: analysis.mood.score,
       themes: analysis.themes,
       summary: analysis.summary,
-    });
+    };
+    if (ctx.attempt === undefined) {
+      await updateEntry(ctx.entryId, analysisPatch);
+    } else {
+      await updateEntryForGeneration(ctx.entryId, analysisPatch, ctx.attempt);
+    }
 
     await upsertParts(ctx.userId, ctx.entryId, analysis.parts);
   },
