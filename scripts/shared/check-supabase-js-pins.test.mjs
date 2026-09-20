@@ -102,11 +102,13 @@ test('formatReport names every home under its version', () => {
 // collectRepoPins over a synthetic tree: both homes per function are always rows, and a
 // function that lacks one reads as null so findDisagreements can name it as (missing).
 function scratchRepo() {
-  const root = mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-'));
+  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-')), 'backend');
   const write = (rel, text) => {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), text);
   };
+  write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
+  write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('worker/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('worker/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('supabase/functions/alpha/index.ts', '');
@@ -118,6 +120,8 @@ function scratchRepo() {
 test('collectRepoPins records deno.json and deno.lock for every deployable function', () => {
   const { root } = scratchRepo();
   assert.deepEqual(collectRepoPins(root).map((p) => p.label), [
+    '../apps/goodparts/package.json',
+    '../apps/goodparts/package-lock.json',
     'worker/package.json',
     'worker/package-lock.json',
     'supabase/functions/alpha/deno.json',
@@ -155,6 +159,8 @@ test('collectRepoPins ignores _-prefixed helper dirs and dirs without an index.t
 test('collectRepoPins reads a missing worker manifest as null instead of throwing', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-empty-'));
   assert.deepEqual(collectRepoPins(root), [
+    { label: '../apps/goodparts/package.json', version: null },
+    { label: '../apps/goodparts/package-lock.json', version: null },
     { label: 'worker/package.json', version: null },
     { label: 'worker/package-lock.json', version: null },
   ]);
@@ -164,7 +170,17 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
   // Worker package.json + lock, and deno.json + deno.lock for each of the three functions.
-  assert.ok(pins.length >= 8, `expected at least 8 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  assert.ok(pins.length >= 10, `expected at least 10 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
   const disagreements = findDisagreements(pins);
   assert.deepEqual(disagreements, [], formatReport(disagreements));
+});
+
+test('collectRepoPins catches app manifest and resolved-version drift', () => {
+  const { root, write } = scratchRepo();
+  write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.115.0' } }));
+  write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.116.0' } } }));
+  const pins = collectRepoPins(root);
+  assert.equal(pins.find(p => p.label === '../apps/goodparts/package.json')?.version, '2.115.0');
+  assert.equal(pins.find(p => p.label === '../apps/goodparts/package-lock.json')?.version, '2.116.0');
+  assert.equal(findDisagreements(pins).length, 3);
 });

@@ -2,10 +2,10 @@
 /**
  * Asserts that every in-repo pin of `@supabase/supabase-js` names the same version.
  *
- * The client library is pinned exactly in two kinds of place here, on purpose:
+ * The client library is pinned exactly across the app, worker and edge functions, on purpose:
  *
- *   worker/package.json                      "@supabase/supabase-js": "2.112.3"   (exact)
- *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.112.3"
+ *   worker/package.json                      "@supabase/supabase-js": "2.116.0"   (exact)
+ *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.116.0"
  *
  * plus the lockfiles that freeze each of those (`worker/package-lock.json`, each
  * function's `deno.lock`). Decision 010 keeps the edge-function pins per function rather
@@ -14,9 +14,8 @@
  * they agreed. This script is that check. It reads every home, and exits non-zero the
  * moment two of them disagree or one is missing.
  *
- * The mobile app (feeling-mindful/goodparts, `package.json`) is the third surface and lives
- * in another repo, so it is out of reach here; keep it on the same version by hand when
- * bumping, and say so in the PR.
+ * The monorepo app's package.json and lockfile are checked too. Dependencies remain
+ * isolated; this guard enforces agreement without hoisting or sharing lockfiles.
  *
  * Wired into CI via scripts.yml (`node --test scripts/*.test.mjs`): the test file runs this
  * against the real tree, so a bump that misses a home fails the unfiltered ~50 ms job
@@ -99,6 +98,8 @@ export function collectRepoPins(root) {
     return existsSync(abs) ? reader(readFileSync(abs, 'utf8')) : null;
   };
   const pins = [
+    { label: '../apps/goodparts/package.json', version: readOrNull('../apps/goodparts/package.json', packageJsonPin) },
+    { label: '../apps/goodparts/package-lock.json', version: readOrNull('../apps/goodparts/package-lock.json', packageLockPin) },
     { label: 'worker/package.json', version: readOrNull('worker/package.json', packageJsonPin) },
     { label: 'worker/package-lock.json', version: readOrNull('worker/package-lock.json', packageLockPin) },
   ];
