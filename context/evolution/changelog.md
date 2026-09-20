@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-09-20 — Account deletion residue is recorded and actually erased (GOO-670, GOO-580)
+
+- `deletion_register` records, inside the deleting transaction, every artifact the cascade
+  cannot reach: `entry-audio` objects the client's best-effort purge missed, and AssemblyAI
+  transcript ids that die with their entries row. Service-role only; RLS on with no policy.
+- The worker now drains it (`worker/src/deletion-register.ts`, last in `runLoop`). `erased_at`
+  is written ONLY on a confirmed provider response; an explicit 404 status counts as
+  confirmation, since absence is the end state asked for — but only the status, never a
+  "not found" in the message, which a 500 or a misconfiguration can also say. Both provider
+  calls are time-bounded, and so is the pass as a whole: the drain shares the poll loop with
+  the live queues, and a per-call bound alone still allowed 25 serial timeouts to hold that
+  loop for six minutes. Whatever the budget cuts short stays outstanding for the next pass. Failures record `attempts` and a truncated `last_error` and are
+  retried; a ceiling parks a poisoned row and logs it rather than dropping it. Storage is gated
+  per artifact kind, so a worker without Storage credentials still erases transcripts.
+- `delete_claimed_anonymous_accounts` erases the journal written before signing in when the
+  account it was owed to is deleted. It pins the caller, locks the claim rows before any
+  account lock (matching `claim_anonymous_data`'s order, which otherwise deadlocks), re-reads
+  `is_anonymous` after the lock, and returns one row per token actually acted on so the client
+  says per token what happened to it — `deleted`, `absent`, or `retained` — because the client
+  has to treat them differently. A `retained` token (expired past the TTL, or naming an account
+  that is no longer anonymous) still names a journal on the server and is the device's only
+  handle on it; dropping it during a deletion left `pendingClaimDecision` staring at a
+  destination uid that no longer existed, holding forever with nothing to redeem. Only claims
+  bound to the deleting uid qualify — an unbound token can be
+  stale from a different interrupted sign-in.
+- `delete_account` pins the caller, takes the account lock before its residue queries, and
+  returns the count of artifacts it registered; the client sums that with the claim RPC's count,
+  so the UI cannot report a complete deletion while a transcript is still outstanding.
+- That sum also carries whether it was actually learned. The claim-erasure call is best-effort,
+  and a busy gate, an unreadable claim store or a lost response all used to report zero — which
+  reads exactly like "nothing outstanding". A lost response is unrecoverable by construction
+  (the claim row went with the cascade, so no retry can recover the count), so the honest answer
+  is `residueKnown: false`, and `deletionFullyConfirmed` refuses to claim completion on it.
+- 710 worker unit tests, 31 SQL integration tests (4 new, against the real table), pgTAP for
+  both RPCs including source-level assertions on the lock ordering and the post-lock re-check.
+
 ## 2026-09-20 — Worker TypeScript 7 (GOO-567, step 2)
 
 - After the separate TypeScript 6 prerequisite merged, upgraded to `^7.0.2`

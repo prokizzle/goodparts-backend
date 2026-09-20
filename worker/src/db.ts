@@ -491,3 +491,96 @@ export async function recordRcEvent(eventId: string, userId: string | null, type
     `;
   }
 }
+
+// ---------------------------------------------------------------------------
+// deletion_register (GOO-670)
+// ---------------------------------------------------------------------------
+
+/** One outstanding artifact an account deletion could not reach. Mirrors the columns the
+ *  drain needs; the row itself is the audit trail and is never deleted from here. */
+export interface DeletionRegisterRow {
+  id: number;
+  userId: string;
+  artifactKind: string;
+  artifactRef: string;
+  attempts: number;
+}
+
+/**
+ * The drain's work queue: outstanding artifacts, oldest registration first, excluding the
+ * ones already past the attempts ceiling.
+ *
+ * Oldest-first because a register row is a promise to a user who has already left — the
+ * longest-standing breach of that promise is the one to clear next — and because it makes
+ * the batch window advance instead of re-presenting the same head rows every pass.
+ *
+ * The ceiling is applied in SQL rather than filtered in the worker so a pile of poisoned
+ * rows cannot crowd the batch and starve healthy ones behind them forever; they are
+ * surfaced separately by {@link countBlockedDeletions}.
+ */
+export async function readOutstandingDeletions(
+  limit: number,
+  maxAttempts: number,
+): Promise<DeletionRegisterRow[]> {
+  const rows = await sql<
+    { id: string; user_id: string; artifact_kind: string; artifact_ref: string; attempts: number }[]
+  >`
+    select id, user_id, artifact_kind, artifact_ref, attempts
+      from public.deletion_register
+     where erased_at is null
+       and attempts < ${maxAttempts}
+     order by recorded_at
+     limit ${limit}
+  `;
+  // id is bigint, which postgres.js hands back as a string to avoid a silent precision
+  // loss past 2^53. Number() is safe for an identity counter of deletion residue and
+  // keeps the id printable in a log line.
+  return rows.map((r) => ({
+    id: Number(r.id),
+    userId: r.user_id,
+    artifactKind: r.artifact_kind,
+    artifactRef: r.artifact_ref,
+    attempts: Number(r.attempts),
+  }));
+}
+
+/** How many outstanding artifacts the drain is refusing to touch because they have hit the
+ *  attempts ceiling. Nothing else would ever report them: they are excluded from the work
+ *  query, and the register row stays put by design, so without this count a permanently
+ *  failing erasure would be indistinguishable from an empty queue. */
+export async function countBlockedDeletions(maxAttempts: number): Promise<number> {
+  const rows = await sql<{ count: string }[]>`
+    select count(*)::text as count
+      from public.deletion_register
+     where erased_at is null and attempts >= ${maxAttempts}
+  `;
+  return Number(rows[0]?.count ?? 0);
+}
+
+/**
+ * Record a CONFIRMED erasure. The only writer of erased_at anywhere in the system.
+ *
+ * `erased_at is null` in the predicate keeps the first confirmation's timestamp when two
+ * worker instances sweep the same row concurrently (minScale is 1, but a revision swap
+ * overlaps two). Re-erasing is harmless — the second provider call 404s, which is itself
+ * confirmation — but the audit trail should say when the artifact actually went, not when
+ * the last redundant pass noticed.
+ */
+export async function markDeletionErased(id: number): Promise<void> {
+  await sql`
+    update public.deletion_register
+       set erased_at = now()
+     where id = ${id} and erased_at is null
+  `;
+}
+
+/** Record an UNCONFIRMED erasure attempt: bump attempts, keep the provider's message, and
+ *  leave erased_at null so a later pass retries. Never deletes the row — an artifact that
+ *  could not be erased is exactly what this table exists to keep visible. */
+export async function recordDeletionFailure(id: number, error: string): Promise<void> {
+  await sql`
+    update public.deletion_register
+       set attempts = attempts + 1, last_error = ${error}
+     where id = ${id} and erased_at is null
+  `;
+}

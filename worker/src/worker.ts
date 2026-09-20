@@ -10,6 +10,7 @@ import {
   updateEntry,
 } from "./db.ts";
 import type { PipelineMessage } from "./db.ts";
+import { drainDeletionRegister } from "./deletion-register.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
@@ -273,6 +274,15 @@ export async function runLoop(): Promise<void> {
       processed += await drainEntryPipeline();
       processed += await drainPostEnrichment();
       processed += await drainSeedPrompts();
+      // The deletion-register drain (GOO-670) runs last and its count is deliberately NOT
+      // added to `processed`. Two reasons, both about not letting departed users' cleanup
+      // interfere with present users' work:
+      //   - `processed > 0` suppresses the idle sleep. A register row that keeps failing
+      //     would be re-read every pass, so counting it would spin this loop hot against
+      //     a provider that is already refusing — the sleep is what paces the retries.
+      //   - it never throws (best-effort by contract), so a failure here cannot reach the
+      //     catch below and cannot disturb the queue drains above.
+      await drainDeletionRegister();
     } catch (err) {
       console.error("worker: poll loop error", err);
     }

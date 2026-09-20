@@ -97,6 +97,75 @@ export function parseContentLength(raw: string | null): number | null {
 }
 
 /**
+ * Whether this deployment can talk to Storage at all.
+ *
+ * Exported so a best-effort background caller can decide NOT to start rather than
+ * discover the same missing-env failure once per candidate row (see
+ * deletion-register.ts). getClient()'s throw is the right answer for a job that cannot
+ * do its work without Storage; it is the wrong answer for a sweep that should simply
+ * not run on an unconfigured worker — and the deletion register's attempts/last_error
+ * columns would otherwise fill with local configuration noise that reads, on inspection,
+ * like a provider refusing to erase a user's data.
+ */
+export function isStorageConfigured(): boolean {
+  return !!config.supabaseUrl?.trim() && !!config.supabaseServiceKey?.trim();
+}
+
+/**
+ * A Storage error that means "the object is not there", which for an erasure request is
+ * the desired end state rather than a failure. Supabase surfaces it as a 404 with a
+ * "not found" message; `statusCode` arrives as a string on the StorageApiError shape and
+ * as a number on some transports, so both are matched.
+ *
+ * This distinction is load-bearing for the deletion register: a caller that treated an
+ * absent object as an error would keep the register row outstanding forever, retry an
+ * artifact nobody can erase because it is already gone, and eventually park it at the
+ * max-attempts ceiling — reporting an unerased artifact that does not exist.
+ */
+export function isAlreadyGoneError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { statusCode, status } = error as { statusCode?: unknown; status?: unknown };
+  // An explicit 404 ONLY. The message was matched on /not found/i before, which is far too
+  // generous for a check whose true answer writes erased_at: a 500 or 403 whose body says
+  // "bucket not found", or any configuration error phrased that way, would be read as
+  // confirmation that the user's audio is gone. That marks an artifact erased without any
+  // provider having confirmed it, and because the drain never deletes a register row, the
+  // retry and the audit signal are both lost permanently. A genuine 404 arrives as a status;
+  // anything relying on prose is a guess, and this is not a place to guess.
+  return String(statusCode) === "404" || String(status) === "404";
+}
+
+/**
+ * Erase one object from the entry-audio bucket, THROWING unless the provider confirmed
+ * it is gone. The counterpart to {@link deleteAudio}, which is non-throwing by contract.
+ *
+ * Both behaviours are needed and neither can stand in for the other: the transcription
+ * path must never fail a submission over cleanup, while the deletion register may only
+ * write erased_at on a confirmed response — an unconfirmed erasure recorded as done is
+ * precisely the swallowed-success bug the register exists to prevent.
+ */
+/**
+ * Same bound, same reason, as the AssemblyAI erase: the drain shares the poll loop with the
+ * live queues, so an unbounded Storage call against a stalled connection stops serving users
+ * who are still here. supabase-js takes no abort signal on `remove`, so the bound is a race —
+ * the request may still be in flight afterwards, which is fine: it is idempotent, and the row
+ * stays outstanding until some pass confirms it.
+ */
+const ERASE_TIMEOUT_MS = 15_000;
+
+export async function eraseStorageObject(path: string): Promise<void> {
+  const removal = getClient().storage.from("entry-audio").remove([path]);
+  const timeout = new Promise<never>((_, reject) =>
+    setTimeout(
+      () => reject(new Error(`storage remove timed out after ${ERASE_TIMEOUT_MS}ms`)),
+      ERASE_TIMEOUT_MS,
+    ).unref(),
+  );
+  const { error } = await Promise.race([removal, timeout]);
+  if (error && !isAlreadyGoneError(error)) throw error;
+}
+
+/**
  * Delete the uploaded audio object. Non-throwing by contract — callers must not fail
  * the transcription submission just because cleanup failed — but a swallowed failure
  * here would silently leave user audio resident indefinitely, defeating the
@@ -106,8 +175,7 @@ export function parseContentLength(raw: string | null): number | null {
  */
 export async function deleteAudio(path: string): Promise<void> {
   try {
-    const { error } = await getClient().storage.from("entry-audio").remove([path]);
-    if (error) throw error;
+    await eraseStorageObject(path);
   } catch (err) {
     captureError(err, { flow: "deleteAudio", path });
     console.error("storage: deleteAudio failed — audio object may remain resident", path, err);

@@ -101,18 +101,56 @@ export async function fetchTranscriptText(id: string): Promise<string> {
   return body.text;
 }
 
+/**
+ * Erase the remote transcript, THROWING unless AssemblyAI confirmed it is gone.
+ *
+ * A 404 is confirmation, not a failure: the transcript is absent, which is the end state
+ * being asked for. It is also the ordinary outcome of a retry, since the deletion
+ * register keeps a row until a pass confirms it and a previous pass may have succeeded
+ * with its own bookkeeping write lost. Treating that as an error would keep an
+ * already-erased artifact outstanding forever and eventually park it at the max-attempts
+ * ceiling, reporting residue that does not exist.
+ *
+ * Note this checks the response status, which the non-throwing {@link deleteTranscript}
+ * historically did not — that caller is on an ack path and had nothing to do with a
+ * failed status anyway. The register does: it may only write erased_at on a confirmed
+ * response, so an unchecked 500 recorded as success would be the swallowed-success bug
+ * the register exists to prevent.
+ */
+/**
+ * How long one erase request may take before it becomes a recorded retry.
+ *
+ * Bounded because drainDeletionRegister runs on the SAME poll loop as the transcription
+ * and entry queues, serially. An unbounded fetch against a stalled connection does not
+ * merely delay background cleanup for users who have already left — it wedges the loop and
+ * stops serving users who are still here. A timeout turns that into one failed row with a
+ * last_error, which the next pass retries.
+ */
+const ERASE_TIMEOUT_MS = 15_000;
+
+export async function eraseTranscript(id: string): Promise<void> {
+  const res = await fetch(`${ASSEMBLYAI_BASE}/v2/transcript/${id}`, {
+    method: "DELETE",
+    headers: { authorization: requireApiKey() },
+    signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
+  });
+  // Only an explicit 404 is confirmation that the transcript is absent. Every other
+  // non-2xx throws, so the register row keeps erased_at null and is retried.
+  if (!res.ok && res.status !== 404) {
+    throw new Error(`assemblyai delete failed: ${res.status}`);
+  }
+}
+
 /** Discard the remote transcript + audio after we've stored the text.
  *  Best-effort and non-throwing by contract — every caller is on an ack path
  *  (handleTranscriptionWebhook responds 2xx right after), so a cleanup failure must
  *  not turn an acked delivery into a 500 that makes AssemblyAI retry forever. The
  *  try/catch (rather than the old trailing `.catch()`) covers requireApiKey's
- *  synchronous throw too. */
+ *  synchronous throw too, and now also eraseTranscript's non-2xx throw — which stays
+ *  swallowed HERE on purpose: this path has no bookkeeping riding on the outcome. */
 export async function deleteTranscript(id: string): Promise<void> {
   try {
-    await fetch(`${ASSEMBLYAI_BASE}/v2/transcript/${id}`, {
-      method: "DELETE",
-      headers: { authorization: requireApiKey() },
-    });
+    await eraseTranscript(id);
   } catch {
     /* best-effort cleanup */
   }

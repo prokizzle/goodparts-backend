@@ -201,6 +201,11 @@ select set_eq(
        ('create_merge_claim()',                              'authenticated'),
        ('consume_mcp_entry_read()',                          'authenticated'),
        ('delete_account()',                                  'authenticated'),
+       -- Authorised by the claim token, not by ownership: the claim row records anon_user_id
+       -- and nothing about its destination, so only the device knows which anonymous accounts
+       -- were owed to the caller (GOO-580). Same authenticated-only reach as its sibling
+       -- claim_anonymous_data, and it refuses any token whose account is not still anonymous.
+       ('delete_claimed_anonymous_accounts(uuid[])',          'authenticated'),
        ('delete_part(uuid)',                                 'authenticated'),
        ('get_undoable_merge(uuid)',                          'authenticated'),
        ('merge_parts(uuid,uuid,text,text)',                  'authenticated'),

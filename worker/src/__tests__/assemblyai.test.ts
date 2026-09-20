@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { submitTranscription, fetchTranscriptText, deleteTranscript, WEBHOOK_AUTH_HEADER } from "../assemblyai.ts";
+import { submitTranscription, fetchTranscriptText, deleteTranscript, eraseTranscript, WEBHOOK_AUTH_HEADER } from "../assemblyai.ts";
 import { config } from "../config.ts";
 
 const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => "" });
@@ -228,5 +228,40 @@ describe("missing ASSEMBLYAI_API_KEY", () => {
     vi.stubGlobal("fetch", vi.fn());
 
     await expect(fetchTranscriptText("t_1")).rejects.toThrow(/ASSEMBLYAI_API_KEY is not configured/);
+  });
+});
+
+// The deletion register may only write erased_at on a CONFIRMED response, so this path —
+// unlike deleteTranscript, which is on an ack path and ignores the outcome — has to
+// distinguish "gone" from "the provider did not say so".
+describe("eraseTranscript", () => {
+  it("resolves on a 200 (provider confirmed the transcript is gone)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+    await expect(eraseTranscript("t_1")).resolves.toBeUndefined();
+  });
+
+  // Absence is the end state being asked for, and it is the ordinary outcome of a retry
+  // whose earlier pass erased the transcript but lost its bookkeeping write. Treating it
+  // as an error would keep an already-erased artifact outstanding forever.
+  it("treats a 404 as confirmation, not as an error", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+    await expect(eraseTranscript("t_gone")).resolves.toBeUndefined();
+  });
+
+  it("throws on any other non-2xx so the caller cannot record an unconfirmed erasure", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    await expect(eraseTranscript("t_1")).rejects.toThrow(/503/);
+  });
+
+  it("issues a DELETE with the bare authorization header", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await eraseTranscript("t_1");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, { method: string; headers: Record<string, string> }];
+    expect(url).toContain("/v2/transcript/t_1");
+    expect(init.method).toBe("DELETE");
+    expect(init.headers.authorization).toBe(config.assemblyAiApiKey);
   });
 });

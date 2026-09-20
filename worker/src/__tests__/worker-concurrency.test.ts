@@ -21,6 +21,14 @@ vi.mock("../db.ts", () => ({
   readSeedJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   userExists: vi.fn(async () => true),
+  // worker.ts now also pulls in deletion-register.ts, which imports these four from
+  // db.ts. ESM named-import validation runs before any test, so a mock of a shared
+  // module must cover every binding the whole graph imports from it — the same reason
+  // this mock already lists bindings none of these tests exercise.
+  countBlockedDeletions: vi.fn(async () => 0),
+  markDeletionErased: vi.fn(async () => {}),
+  readOutstandingDeletions: vi.fn(async () => []),
+  recordDeletionFailure: vi.fn(async () => {}),
 }));
 vi.mock("../pipeline.ts", () => ({
   processEntry: vi.fn(async () => ({ status: "done" })),

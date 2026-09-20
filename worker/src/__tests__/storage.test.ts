@@ -79,3 +79,57 @@ describe("parseContentLength", () => {
     expect(parseContentLength("9007199254740993")).toBeNull();
   });
 });
+
+// The deletion register calls this BEFORE starting a pass, so an unconfigured worker
+// no-ops instead of failing every candidate row against getClient()'s throw and filling
+// attempts/last_error with local configuration noise.
+describe("isStorageConfigured", () => {
+  it("reports false under the unconfigured test env", async () => {
+    const { isStorageConfigured } = await import("../storage.ts");
+    expect(isStorageConfigured()).toBe(false);
+  });
+});
+
+describe("eraseStorageObject when unconfigured", () => {
+  // Opposite contract to deleteAudio: this one must THROW, because its caller writes
+  // erased_at only when nothing threw. A silent resolve here would record an erasure that
+  // never left the process.
+  it("throws rather than resolving, so nothing can be recorded as erased", async () => {
+    const { eraseStorageObject } = await import("../storage.ts");
+    await expect(eraseStorageObject("u/1.wav")).rejects.toThrow(/SUPABASE_URL/);
+  });
+});
+
+// An object that is already absent is the desired end state of an erasure, so the
+// register must confirm it rather than retry it to the attempts ceiling and then report
+// residue that does not exist. Supabase spells "absent" several ways depending on the
+// transport, hence matching on all of them.
+describe("isAlreadyGoneError", () => {
+  it("recognises a 404 whether statusCode arrives as a string or a number", async () => {
+    const { isAlreadyGoneError } = await import("../storage.ts");
+    expect(isAlreadyGoneError({ statusCode: "404", message: "" })).toBe(true);
+    expect(isAlreadyGoneError({ statusCode: 404 })).toBe(true);
+    expect(isAlreadyGoneError({ status: 404 })).toBe(true);
+  });
+
+  it("does NOT classify on the message, however much it sounds like an absent object", async () => {
+    // The message was matched on /not found/i, which is far too generous for a check whose
+    // true answer writes erased_at. A 500 or 403 whose body says "bucket not found", or a
+    // misconfiguration phrased that way, would be read as confirmation that the user's audio
+    // is gone — marking an artifact erased that no provider ever confirmed. The drain never
+    // deletes a register row, so the retry and the audit trail would both be lost for good.
+    const { isAlreadyGoneError } = await import("../storage.ts");
+    expect(isAlreadyGoneError({ message: "Object not found" })).toBe(false);
+    expect(isAlreadyGoneError({ message: "not_found" })).toBe(false);
+    expect(isAlreadyGoneError({ statusCode: "500", message: "Bucket not found" })).toBe(false);
+    expect(isAlreadyGoneError({ statusCode: "403", message: "not found" })).toBe(false);
+  });
+
+  it("does not absorb a real failure — a 500 is not confirmation of anything", async () => {
+    const { isAlreadyGoneError } = await import("../storage.ts");
+    expect(isAlreadyGoneError({ statusCode: "500", message: "Internal error" })).toBe(false);
+    expect(isAlreadyGoneError(new Error("network timeout"))).toBe(false);
+    expect(isAlreadyGoneError(null)).toBe(false);
+    expect(isAlreadyGoneError("not found")).toBe(false);
+  });
+});
