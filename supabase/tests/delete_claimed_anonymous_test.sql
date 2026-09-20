@@ -14,7 +14,7 @@
 -- presents it — the same way claim_anonymous_data is authorised.
 
 begin;
-select plan(21);
+select plan(22);
 
 -- Alice (permanent, about to delete) and two anonymous sources: one she holds a claim for,
 -- one she does not. Mallory is another permanent user with her own claim.
@@ -63,16 +63,22 @@ select is((select count(*)::int from auth.users where id = 'c3333333-3333-3333-3
 select is((select count(*)::int from public.entries where user_id = 'c3333333-3333-3333-3333-333333333333'),
           0, 'the journal written before signing in is gone with it');
 
--- Its downstream artifacts are registered under the anonymous uid, so the same drain that
--- handles the destination account's residue handles this too.
+-- Its downstream artifacts are registered under the DESTINATION uid so delete_account's
+-- residue count is complete on a retry after erase commits and delete_account fails.
 select is((select count(*)::int from public.deletion_register
-           where user_id = 'c3333333-3333-3333-3333-333333333333'
+           where user_id = 'a1111111-1111-1111-1111-111111111111'
              and artifact_kind = 'assemblyai_transcript'),
-          1, 'the anonymous account''s remote transcript is registered');
+          1, 'the anonymous account''s remote transcript is registered under the destination');
 select is((select count(*)::int from public.deletion_register
-           where user_id = 'c3333333-3333-3333-3333-333333333333'
+           where user_id = 'a1111111-1111-1111-1111-111111111111'
              and artifact_kind = 'storage_object'),
-          1, 'the anonymous account''s unpurged audio is registered');
+          1, 'the anonymous account''s unpurged audio is registered under the destination');
+select ok(
+  not exists (
+    select 1 from public.deletion_register
+     where user_id = 'c3333333-3333-3333-3333-333333333333'
+  ),
+  'anonymous-source residue is not keyed under the deleted anonymous uid, so delete_account sees it on retry');
 
 -- The claim row goes with the user (FK is ON DELETE CASCADE on anon_user_id), so the device's
 -- copy can never be redeemed against a resurrected account.
