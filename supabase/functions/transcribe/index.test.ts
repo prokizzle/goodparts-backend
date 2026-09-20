@@ -12,6 +12,8 @@ import {
   exceedsMaxAudio,
   isDeclaredEmpty,
   handler,
+  isUnexpectedCaller,
+  EXPECTED_CALLER_HEADER,
 } from './handler.ts';
 
 Deno.test('ASSEMBLYAI_BASE is the EU endpoint', () => {
@@ -442,4 +444,183 @@ Deno.test('an upstream that answers before draining the body returns 502 without
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+// --- The expected-caller check (GOO-678) -----------------------------------------------
+//
+// `invoke` reads the session token again just before it fetches, so the client's own
+// pre-send ownership check is stale by the time the request goes out: a sign-in landing in
+// that window sends one account's audio under another account's JWT. GOO-557 closed the
+// same window on the RPC path (assert_expected_caller); these cover it here.
+//
+// Unlike the guard paths above, these DO reach Deno.env and Supabase's getUser() — stubbing
+// fetch covers that too (getUser() is a single GET /auth/v1/user), which is what makes the
+// "and no provider fetch happened" half assertable at all.
+
+Deno.test('isUnexpectedCaller treats an absent, empty or whitespace header as no expectation', () => {
+  assertEquals(isUnexpectedCaller(null, 'uid-A'), false);
+  assertEquals(isUnexpectedCaller('', 'uid-A'), false);
+  assertEquals(isUnexpectedCaller('   ', 'uid-A'), false);
+});
+
+Deno.test('isUnexpectedCaller accepts a matching header, ignoring surrounding whitespace', () => {
+  assertEquals(isUnexpectedCaller('uid-A', 'uid-A'), false);
+  assertEquals(isUnexpectedCaller(' uid-A\t', 'uid-A'), false);
+});
+
+Deno.test('isUnexpectedCaller rejects a different or malformed account', () => {
+  assertEquals(isUnexpectedCaller('uid-B', 'uid-A'), true);
+  // Compared as text, mirroring assert_expected_caller(): a header that is not even a uuid is
+  // a mismatch rather than a cast error surfacing as some unrelated failure.
+  assertEquals(isUnexpectedCaller('not-a-uuid', 'uid-A'), true);
+  assertEquals(isUnexpectedCaller('uid-A', null), true);
+});
+
+const EXPECTED_ENV: Record<string, string> = {
+  SUPABASE_URL: 'https://project.supabase.co',
+  SUPABASE_ANON_KEY: 'anon-key',
+  ASSEMBLYAI_API_KEY: 'k',
+};
+
+/** Set the three env vars the handler fails fast on, and restore whatever was there. */
+function withHandlerEnv(): () => void {
+  const previous = new Map<string, string | undefined>();
+  for (const [name, value] of Object.entries(EXPECTED_ENV)) {
+    previous.set(name, Deno.env.get(name));
+    Deno.env.set(name, value);
+  }
+  return () => {
+    for (const [name, value] of previous) {
+      if (value === undefined) Deno.env.delete(name);
+      else Deno.env.set(name, value);
+    }
+  };
+}
+
+/** Answers Supabase's getUser() with `uid`, plus the full AssemblyAI happy path. */
+function stubAuthedFetch(uid: string) {
+  const calls: StubbedCall[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
+    calls.push({ method, url });
+    if (init?.body instanceof ReadableStream) {
+      const reader = init.body.getReader();
+      for (;;) {
+        const { done } = await reader.read();
+        if (done) break;
+      }
+    }
+    if (url.startsWith(`${EXPECTED_ENV.SUPABASE_URL}/auth/v1/user`)) {
+      return new Response(JSON.stringify({ id: uid, aud: 'authenticated' }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    const routes: Record<string, unknown> = {
+      'POST /v2/upload': { upload_url: 'https://upload/1' },
+      'POST /v2/transcript': { id: 't1' },
+      'GET /v2/transcript/t1': { status: 'completed', text: 'the words' },
+      'DELETE /v2/transcript/t1': {},
+    };
+    const key = `${method} ${url.replace(ASSEMBLYAI_BASE, '')}`;
+    if (!(key in routes)) return new Response('{}', { status: 404 });
+    return new Response(JSON.stringify(routes[key]), { status: 200 });
+  }) as typeof fetch;
+  return { calls, restore: () => { globalThis.fetch = original; } };
+}
+
+const providerCalls = (calls: StubbedCall[]) =>
+  calls.filter((c) => c.url.startsWith(ASSEMBLYAI_BASE));
+
+function postAudio(headers: Record<string, string>): Request {
+  return new Request('http://localhost/transcribe', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer tok', ...headers },
+    body: new Uint8Array([1, 2, 3]),
+  });
+}
+
+Deno.test('a header naming the authenticated caller passes through to the provider', async () => {
+  const restoreEnv = withHandlerEnv();
+  const { calls, restore } = stubAuthedFetch('uid-A');
+  try {
+    const res = await handler(postAudio({ 'x-goodparts-expected-uid': 'uid-A' }));
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).text, 'the words');
+    assertEquals(providerCalls(calls).length > 0, true);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('a header naming a different account is refused with 403 session_mismatch and no provider call', async () => {
+  const restoreEnv = withHandlerEnv();
+  // The account that signed in DURING the client's send — the JWT resolves to uid-B while the
+  // take was recorded under uid-A.
+  const { calls, restore } = stubAuthedFetch('uid-B');
+  try {
+    const res = await handler(postAudio({ 'x-goodparts-expected-uid': 'uid-A' }));
+    assertEquals(res.status, 403);
+    assertEquals((await res.json()).error, 'session_mismatch');
+    // The whole point of checking here rather than after the upload: no audio left the
+    // function, and no AssemblyAI credit was spent.
+    assertEquals(providerCalls(calls).length, 0);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('a whitespace-only header is no expectation, so the request proceeds as before', async () => {
+  const restoreEnv = withHandlerEnv();
+  const { calls, restore } = stubAuthedFetch('uid-B');
+  try {
+    const res = await handler(postAudio({ 'x-goodparts-expected-uid': '   ' }));
+    assertEquals(res.status, 200);
+    assertEquals(providerCalls(calls).length > 0, true);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('a malformed header is a mismatch rather than a cast error', async () => {
+  const restoreEnv = withHandlerEnv();
+  const { calls, restore } = stubAuthedFetch('uid-A');
+  try {
+    const res = await handler(postAudio({ 'x-goodparts-expected-uid': 'not-a-uuid' }));
+    assertEquals(res.status, 403);
+    assertEquals((await res.json()).error, 'session_mismatch');
+    assertEquals(providerCalls(calls).length, 0);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('no header at all behaves exactly as today: older bundles are unaffected', async () => {
+  const restoreEnv = withHandlerEnv();
+  // A mismatch would be undetectable without a header, and that is the point — an install on
+  // an older OTA bundle states nothing and keeps the previous behaviour.
+  const { calls, restore } = stubAuthedFetch('uid-B');
+  try {
+    const res = await handler(postAudio({}));
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).text, 'the words');
+    assertEquals(providerCalls(calls).length > 0, true);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('the preflight allows the expected-caller header, so a browser does not strip it', async () => {
+  const res = await handler(new Request('http://localhost/transcribe', { method: 'OPTIONS' }));
+  const allowed = (res.headers.get('Access-Control-Allow-Headers') ?? '')
+    .split(',')
+    .map((h) => h.trim());
+  assertEquals(allowed.includes(EXPECTED_CALLER_HEADER), true);
 });

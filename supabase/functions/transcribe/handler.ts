@@ -76,9 +76,47 @@ export function parseTranscriptText(
   return { status: 'error', text: null, error };
 }
 
+/**
+ * The request header a client uses to state the account it means to act for (GOO-678).
+ *
+ * Defined here rather than imported: an edge function must never import from `apps/`. The other
+ * two halves of the same contract are `EXPECTED_CALLER_HEADER` in
+ * `apps/goodparts/src/supabase/expectedCaller.ts` (the client that sets it) and
+ * `assert_expected_caller()` in migration `20260913000001_rpcs_reject_unexpected_caller.sql`
+ * (the RPC path that reads the same name). Change one, change all three.
+ */
+export const EXPECTED_CALLER_HEADER = 'x-goodparts-expected-uid';
+
+/** The rejection code returned when the header names a different account than the caller's JWT. */
+export const SESSION_MISMATCH = 'session_mismatch';
+
+/**
+ * Whether the request states an expected account that is NOT the authenticated caller.
+ *
+ * GOO-557 closed this window on the RPC path (the signed upload URL and `submit_audio_entry`);
+ * the short `transcribe` request was still open. `supabase.functions.invoke` reads the session
+ * token again just before it fetches, so a sign-in landing after the client's own ownership
+ * check sends one account's audio under another account's JWT.
+ *
+ * Absent or blank is "no expectation" — exactly how installs on older OTA bundles behave, and
+ * why they are unaffected. Compared as TRIMMED STRINGS, mirroring the SQL's reasoning: a
+ * malformed header must be a mismatch, never a cast error surfacing as something unrelated.
+ */
+export function isUnexpectedCaller(
+  expectedHeader: string | null,
+  callerUid: string | null | undefined,
+): boolean {
+  const expected = (expectedHeader ?? '').trim();
+  if (expected === '') return false;
+  return expected !== (callerUid ?? '').trim();
+}
+
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  // The expected-caller header is listed here too, or a browser preflight strips it and the
+  // server would silently fall back to "no expectation" for web callers.
+  'Access-Control-Allow-Headers':
+    `authorization, x-client-info, apikey, content-type, ${EXPECTED_CALLER_HEADER}`,
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
@@ -350,6 +388,13 @@ export const handler = async (req: Request): Promise<Response> => {
   // failure both mean we can't establish the caller, so answer 401 either way.
   const { data: userData, error: userErr } = await supabase.auth.getUser();
   if (userErr || !userData?.user) return jsonError(401, 'unauthorized');
+
+  // GOO-678: the caller is established, so an expectation stated on the request can now be
+  // checked. BEFORE any provider call, deliberately — a rejection here means no audio was
+  // uploaded to AssemblyAI and no credit was spent, and nothing to discard afterwards.
+  if (isUnexpectedCaller(req.headers.get(EXPECTED_CALLER_HEADER), userData.user.id)) {
+    return jsonError(403, SESSION_MISMATCH);
+  }
 
   // Streamed, not buffered — see byteCappedStream. The Content-Length pre-check above
   // stays as the cheap first line; the stream cap is the enforcement. The old
