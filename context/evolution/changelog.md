@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-20 — Worker Vitest 5 (GOO-566)
+
+- Upgraded the worker test runner from 4.1.11 to 5.0.1 with the default mock-history
+  clearing enabled. All 687 unit tests have identical passing outcomes with clearing
+  disabled and enabled; no test or configuration compatibility changes were needed.
+- The worker lockfile also advances shared `es-module-lexer` and
+  `@jridgewell/sourcemap-codec` patch/minor versions required by the test toolchain.
+- Node 24 typecheck and build pass. Mobile dependency trees are unchanged.
+
 ## 2026-09-19 — Maintained recipient disclosures (GOO-654)
 
 - GOO-654: extended `scripts/provider-disclosure.test.mjs` to compare the complete gateway
