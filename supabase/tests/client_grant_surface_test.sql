@@ -211,6 +211,14 @@ select set_eq(
        ('merge_parts(uuid,uuid,text,text)',                  'authenticated'),
        ('merge_persons(uuid,uuid,text)',                     'authenticated'),
        ('reanalyze_entry(uuid)',                             'authenticated'),
+       -- GOO-683. The account holder's own withdrawal controls. All three take the account
+       -- from auth.uid(); the operator and drain siblings
+       -- (operator_withdraw_account_processing, record_withdrawal_effective) and the shared
+       -- predicate has_withdrawn_processing take a uid argument instead and so are
+       -- deliberately absent here -- they hold no client grant at all.
+       ('current_processing_withdrawals()',                  'authenticated'),
+       ('reinstate_account_processing(text)',                'authenticated'),
+       ('withdraw_account_processing(text)',                 'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
