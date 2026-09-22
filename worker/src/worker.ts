@@ -3,6 +3,7 @@ import {
   archiveMessage,
   entryOwners,
   failEntryAndJob,
+  getEntry,
   getEntryAudio,
   getJobStatus,
   handOffMessage,
@@ -19,6 +20,12 @@ import { processEntry, processPostEnrichment, processTranscription } from "./pip
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
+import {
+  collectionGate,
+  confirmEnforcedCollectionWithdrawals,
+  releaseParkedTranscriptionJob,
+} from "./withdrawalGate.ts";
+import { queueWithdrawalAction, transcriptionWithdrawalAction } from "./withdrawalQueue.ts";
 
 let stopped = false;
 export function stop(): void {
@@ -125,6 +132,78 @@ export async function drainTranscription(): Promise<number> {
         console.warn("worker: archiving malformed message (no valid entry_id)", m.msgId);
         await archiveMessage(config.queues.transcription, m.msgId);
         continue;
+      }
+      // Before the delivery ceiling. That path fails the entry, and for a take
+      // whose audio is already at AssemblyAI failing it discards the only copy.
+      // The audio row is read only once we know the account has withdrawn: the
+      // ceiling's re-own branch must still be able to hand off without it.
+      const transcriptionOwners = await entryOwners([m.entryId]).then(
+        (map) => map,
+        () => null,
+      );
+      if (transcriptionOwners === null) {
+        console.warn("worker: transcription withdrawal lookup failed, left for redelivery", m.entryId);
+        continue;
+      }
+      const transcriptionGate = await collectionGate(transcriptionOwners.get(m.entryId) ?? m.userId);
+      if (transcriptionGate === "unknown") continue;
+      if (transcriptionGate === "stop") {
+        const audio = await getEntryAudio(m.entryId).then(
+          (row) => row,
+          () => undefined,
+        );
+        if (audio === undefined) {
+          console.warn("worker: transcription audio lookup failed, left for redelivery", m.entryId);
+          continue;
+        }
+        // The owner can move between the gate above and this read. Parking the
+        // leased message would discard the destination's only copy; the claim
+        // cannot rewrite a message this worker already holds.
+        let stillWithdrawn = true;
+        if (audio?.userId && audio.userId !== (transcriptionOwners.get(m.entryId) ?? m.userId)) {
+          const moved = await collectionGate(audio.userId);
+          if (moved === "unknown") continue;
+          stillWithdrawn = moved === "stop";
+        }
+        if (stillWithdrawn) {
+          const action = transcriptionWithdrawalAction({
+            audioStillStored: !!audio?.audioPath,
+            submittedToVendor: !!audio?.transcriptProviderId,
+          });
+          if (action === "unrecoverable") {
+            // No audio and no provider id. Parking would leave the entry
+            // transcribing forever: the sweep and reinstatement both require an
+            // audio path, and no webhook can arrive. Fail it, as a missing upload.
+            const failed = await failEntryAndJob(
+              m.entryId,
+              "audio missing",
+              "audio_path missing",
+              { owner: audio?.userId || m.userId, entryStatus: "transcribing" },
+            );
+            if (!failed) {
+              const row = await getEntry(m.entryId).catch(() => undefined);
+              if (!row) {
+                console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
+                continue;
+              }
+              // Already received or failed by an earlier delivery whose archive
+              // did not land. Retiring the message is what stops the loop.
+              if (row.status !== "failed" && row.status !== "received") {
+                console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
+                continue;
+              }
+            }
+          } else if (action === "park") {
+            await releaseParkedTranscriptionJob(m.entryId);
+          }
+          // park and withhold both retire the message and neither fails the entry.
+          // Withhold does NOT register the provider id: the deletion drain would
+          // erase it before the webhook has fetched the words. The webhook does
+          // that registration after the text is saved.
+          await archiveMessage(config.queues.transcription, m.msgId);
+          console.warn("worker: transcription stopped for withdrawn account", m.entryId, action);
+          continue;
+        }
       }
       if (m.readCt > config.maxAttempts) {
         // Repeated redelivery does NOT imply a poison message. A take that was
@@ -238,6 +317,13 @@ export async function drainTranscription(): Promise<number> {
         continue;
       }
       const result = await processTranscription(m.entryId, m.userId, m.generation, m.msgId);
+      if (result.status === "withdrawn") {
+        // The account withdrew after the snapshot above and before the upload.
+        // processTranscription rechecked under the account lock and did not submit.
+        await archiveMessage(config.queues.transcription, m.msgId);
+        console.warn("worker: transcription parked at the upload gate", m.entryId);
+        continue;
+      }
       if (result.status === "handed-off") {
         // handOffMessage archived this message in the transaction that enqueued its
         // replacement. Archiving again would be a no-op today, but saying so keeps the
@@ -273,6 +359,37 @@ export async function drainEntryPipeline(): Promise<number> {
       if (!isUuid(m.entryId)) {
         console.warn("worker: archiving malformed message (no valid entry_id)", m.msgId);
         await archiveMessage(config.queues.entryPipeline, m.msgId);
+        return;
+      }
+      // Before the delivery ceiling, which fails the entry. A withdrawn account
+      // is parked instead: entry_pipeline failure is terminal, and Retry is then
+      // refused by the admit RPCs. reinstate_account_processing requeues the job.
+      const pipelineOwners = await entryOwners([m.entryId]).then(
+        (map) => map,
+        () => null,
+      );
+      if (pipelineOwners === null) {
+        console.warn("worker: entry pipeline owner lookup failed, left for redelivery", m.entryId);
+        return;
+      }
+      const pipelineGate = await collectionGate(pipelineOwners.get(m.entryId) ?? m.userId);
+      if (pipelineGate === "unknown") return;
+      if (pipelineGate === "stop") {
+        const ownerNow = pipelineOwners.get(m.entryId);
+        const fresh = await entryOwners([m.entryId]).then(
+          (map) => map,
+          () => null,
+        );
+        if (fresh === null) return;
+        const current = fresh.get(m.entryId) ?? ownerNow ?? m.userId;
+        if (current !== (ownerNow ?? m.userId)) {
+          const moved = await collectionGate(current);
+          if (moved === "unknown" || moved !== "stop") return;
+        }
+        if (queueWithdrawalAction("entry_pipeline") === "park") {
+          await archiveMessage(config.queues.entryPipeline, m.msgId);
+          console.warn("worker: entry pipeline parked for withdrawn account", m.entryId);
+        }
         return;
       }
       if (m.readCt > config.maxAttempts) {
@@ -416,6 +533,11 @@ export async function drainEntryPipeline(): Promise<number> {
         return;
       }
       const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation);
+      if (result.status === "withdrawn") {
+        await archiveMessage(config.queues.entryPipeline, m.msgId);
+        console.warn("worker: entry pipeline parked at the claim gate", m.entryId);
+        return;
+      }
       if (result.status === "retry") {
         // No replacement message exists — either the owner lookup itself failed, or the
         // requeue did. This leased message is the only remaining copy, so it is left for
@@ -456,8 +578,31 @@ export async function drainPostEnrichment(): Promise<number> {
   const messages = await readJobs(config.queues.postEnrichment, config.entryConcurrency);
   async function processOne(m: PipelineMessage): Promise<void> {
     try {
+      // Drop, don't run. This queue archives either way and never fails the
+      // entry; the LLM calls are further collection, not the recording itself.
+      // An unknown lookup leaves the message: archiving here would discard a
+      // live user's enrichment over a blip.
+      // The payload uid is the enqueue-time snapshot. claim_anonymous_data can
+      // re-own the entry after this message was leased; the destination is the
+      // account whose withdrawal matters. ownersForBatch swallows a lookup
+      // failure into an empty map, which is fine for grouping and wrong here.
+      const enrichmentOwners = await entryOwners([m.entryId]).then(
+        (map) => map,
+        () => null,
+      );
+      if (enrichmentOwners === null) {
+        console.warn("worker: post-enrichment owner lookup failed, left for redelivery", m.entryId);
+        return;
+      }
+      const enrichmentGate = await collectionGate(enrichmentOwners.get(m.entryId) ?? m.userId);
+      if (enrichmentGate === "unknown") return;
+      if (enrichmentGate === "stop" && queueWithdrawalAction("post_enrichment") === "drop") {
+        console.warn("worker: post-enrichment dropped for withdrawn account", m.entryId);
+      } else {
       const result = await processPostEnrichment(m.entryId, m.userId, undefined, m.msgId, m.generation);
-      if (result.status === "retry") {
+      if (result.status === "withdrawn") {
+        console.warn("worker: post-enrichment dropped at the owner gate", m.entryId);
+      } else if (result.status === "retry") {
         // The ONE case that is not best-effort: the run found the entry re-owned and could
         // not enqueue a replacement, so this leased message is the only remaining copy of
         // the work. Archiving it here would discard a live user's prompts, summaries and
@@ -468,6 +613,7 @@ export async function drainPostEnrichment(): Promise<number> {
       if (result.status === "handed-off") {
         console.log("worker: post-enrichment handed to its new owner", m.entryId);
         return;
+      }
       }
     } catch (err) {
       console.error("worker: post-enrichment error", m.entryId, err);
@@ -526,6 +672,27 @@ export async function drainSeedPrompts(): Promise<number> {
         // looping costs one per redelivery.
         console.warn("worker: seed target no longer exists, skipping", m.userId);
       } else {
+        const seedGate = await collectionGate(m.userId);
+        if (seedGate === "unknown") {
+          console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
+          continue;
+        }
+        if (seedGate === "stop" && queueWithdrawalAction("seed_prompts") === "drop") {
+          // New prompt text is collection. The queue is best-effort, so dropping
+          // the message is the same as its error path; reinstatement does not
+          // replay it.
+          console.warn("worker: seed dropped for withdrawn account", m.userId);
+        } else {
+        // Again, immediately before the model call. The gate above can be older
+        // than a withdrawal that committed while we were checking the account exists.
+        const seedAgain = await collectionGate(m.userId);
+        if (seedAgain === "unknown") {
+          console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
+          continue;
+        }
+        if (seedAgain === "stop") {
+          console.warn("worker: seed dropped at the model gate", m.userId);
+        } else {
         // entryId is intentionally absent — seeding is user-level, so llm_calls
         // rows carry a null entry_id (buildLlmCallRow handles the missing field).
         // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
@@ -533,6 +700,8 @@ export async function drainSeedPrompts(): Promise<number> {
         await llmContext.run({ stage: "seeding_prompts", userId: m.userId }, () =>
           processSeed(m.userId, m.firstPart, m.focus),
         );
+        }
+        }
       }
     } catch (err) {
       console.error("worker: seed-prompts error", m.userId, err);
@@ -570,6 +739,11 @@ export async function runLoop(): Promise<void> {
       //   - it never throws (best-effort by contract), so a failure here cannot reach the
       //     catch below and cannot disturb the queue drains above.
       await drainDeletionRegister();
+      // Confirming enforcement is not queue progress. A failure here must not
+      // skip the idle sleep or retry a live message.
+      await confirmEnforcedCollectionWithdrawals().catch((err) => {
+        console.error("worker: withdrawal confirmation failed", err);
+      });
     } catch (err) {
       console.error("worker: poll loop error", err);
     }

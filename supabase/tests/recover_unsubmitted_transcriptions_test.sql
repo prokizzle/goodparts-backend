@@ -85,6 +85,25 @@ update public.pipeline_jobs set status = 'running'
   where entry_id = '67000000-0000-0000-0000-000000000002';
 select is(public.recover_unsubmitted_transcriptions(), 0, 'a fresh heartbeat is left alone');
 
+-- GOO-685: a parked withdrawn take must not be resubmitted by this sweep.
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
+values ('67000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', 'withdrawn-take@test.dev', now(), now());
+insert into public.entries (id, user_id, status, audio_path, transcript_provider_id)
+values ('67000000-0000-0000-0000-000000000012', '67000000-0000-0000-0000-000000000011',
+        'transcribing', '67000000-0000-0000-0000-000000000011/take.wav', null);
+insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt)
+values ('67000000-0000-0000-0000-000000000012', '67000000-0000-0000-0000-000000000011',
+        'transcribing', 'running', 1);
+insert into public.processing_withdrawals (user_id, scope, requested_by)
+values ('67000000-0000-0000-0000-000000000011', 'collection', 'operator');
+alter table public.pipeline_jobs disable trigger pipeline_jobs_updated_at;
+update public.pipeline_jobs set updated_at = now() - interval '60 minutes'
+  where entry_id = '67000000-0000-0000-0000-000000000012';
+alter table public.pipeline_jobs enable trigger pipeline_jobs_updated_at;
+select is(public.recover_unsubmitted_transcriptions(), 0,
+  'a withdrawn account''s parked take is not resubmitted');
+
 select throws_ok(
   $$select public.recover_unsubmitted_transcriptions()$$,
   '42501', null, 'the sweep is not callable by a client role')

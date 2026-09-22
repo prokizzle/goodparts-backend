@@ -9,6 +9,7 @@ import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
 import { reclassifyParts } from "./reclassify-parts.ts";
 import { initSentry, captureError, flushSentry } from "./sentry.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
+import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -298,7 +299,64 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
       await deleteTranscript(payload.transcriptId);
       return safeRespond(res, 200, "ignored");
     }
+    // Collection was withdrawn while AssemblyAI still held the audio. Save the
+    // words — the recording is already gone from Storage — but do not enqueue
+    // enrichment, and register the provider id so the vendor copy is erased.
+    // unknown retries (500): acking would drop a transcript we have not stored.
+    const withdrawal = await collectionGate(entry.user_id);
+    if (withdrawal === "unknown") return safeRespond(res, 500);
     const text = await fetchTranscriptText(payload.transcriptId);
+    if (withdrawal === "stop") {
+      // Re-checks the withdrawal under the account lock. `lifted` means the
+      // user reinstated after the snapshot above; enqueue, or the take is
+      // stranded with the words saved and no message to enrich them.
+      const withheld = await withholdCompletedTranscription(
+        entryId,
+        entry.user_id,
+        payload.transcriptId,
+        text,
+      );
+      if (withheld === "withheld") {
+        await deleteTranscript(payload.transcriptId);
+        return safeRespond(res, 200, "withheld");
+      }
+      if (withheld === "stale") {
+        await deleteTranscript(payload.transcriptId);
+        return safeRespond(res, 200, "ignored");
+      }
+      if (withheld === "moved") {
+        const current = await getEntry(entryId);
+        if (!current) return safeRespond(res, 200, "ignored");
+        const movedGate = await collectionGate(current.user_id);
+        if (movedGate === "unknown") return safeRespond(res, 500);
+        if (movedGate === "stop") {
+          const again = await withholdCompletedTranscription(
+            entryId,
+            current.user_id,
+            payload.transcriptId,
+            text,
+          );
+          if (again === "withheld") {
+            await deleteTranscript(payload.transcriptId);
+            return safeRespond(res, 200, "withheld");
+          }
+          if (again !== "lifted") {
+            await deleteTranscript(payload.transcriptId);
+            return safeRespond(res, 200, "ignored");
+          }
+        }
+        const applied = await completeTranscription(
+          entryId,
+          payload.transcriptId,
+          text,
+          config.queues.entryPipeline,
+          { entry_id: entryId, user_id: current.user_id },
+        );
+        await deleteTranscript(payload.transcriptId);
+        if (!applied) return safeRespond(res, 200, "ignored");
+        return safeRespond(res, 200, JSON.stringify({ ok: true }));
+      }
+    }
     // Clear transcript_provider_id on completion so the reconciliation sweep never
     // re-processes an entry the webhook already finished.
     //

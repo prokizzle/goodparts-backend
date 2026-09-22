@@ -28,6 +28,7 @@ import { forecastStage } from "./stages/forecast.ts";
 import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
 import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
+import { collectionGate } from "./withdrawalGate.ts";
 import { summarizePartsStage } from "./stages/summarize-parts.ts";
 import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
 import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.ts";
@@ -90,7 +91,7 @@ export interface ProcessResult {
    * same transaction that enqueued its replacement (`handOffMessage`). The drain must not
    * archive it a second time.
    */
-  status: "done" | "skipped" | "failed" | "retry" | "handed-off";
+  status: "done" | "skipped" | "failed" | "retry" | "handed-off" | "withdrawn";
   error?: string;
 }
 
@@ -280,6 +281,14 @@ export async function processTranscription(
   // failed. This is the last point at which nothing irreversible has happened yet.
   assertTranscriptionCallbackConfigured(config.publicWebhookBase, config.transcriptionWebhookSecret);
 
+  // Last check before the upload, which deletes the audio once AssemblyAI accepts
+  // it. The drain's gate is a snapshot from before this function; a withdrawal
+  // that commits in between must still stop the submit. `unknown` leaves the
+  // message leased rather than uploading while the read failed.
+  const submitGate = await collectionGate(info.userId);
+  if (submitGate === "unknown") return { status: "retry" };
+  if (submitGate === "stop") return { status: "withdrawn" };
+
   // Opened, not downloaded: the bytes flow from Storage straight into the upload and are
   // never all resident at once. The object is still untouched at this point, so a failure
   // anywhere in the transfer redelivers and re-reads it.
@@ -377,6 +386,13 @@ export async function processEntry(
   // check, for messages queued before the generation was carried.
   const claim = await claimJob(entryId, generation);
   if (!claim) return { status: "skipped" }; // already done, or a superseded generation
+
+  // The owner claimJob just read, not the getEntry snapshot. A claim_anonymous_data
+  // that lands between those two would otherwise run the paid stages for a
+  // destination that has already withdrawn.
+  const entryGate = await collectionGate(claim.ownerId);
+  if (entryGate === "unknown") return { status: "retry" };
+  if (entryGate === "stop") return { status: "withdrawn" };
 
   // The OWNER comes from the entry row, not from the queued payload.
   //
@@ -803,6 +819,12 @@ export async function processPostEnrichment(
     console.warn("worker: post-enrichment skipped, entry has no transcript", entryId);
     return { status: "skipped" };
   }
+
+  // The entry row's owner, not the leased payload. A claim can have moved the
+  // entry onto an account that has withdrawn since the message was enqueued.
+  const enrichmentGate = await collectionGate(entry.user_id);
+  if (enrichmentGate === "unknown") return { status: "retry" };
+  if (enrichmentGate === "stop") return { status: "withdrawn" };
 
   // The owner comes from the entry ROW, for the same reason processEntry takes it there:
   // claim_anonymous_data rewrites the queued messages naming an anonymous account, but

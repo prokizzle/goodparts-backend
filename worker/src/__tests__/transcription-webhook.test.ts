@@ -7,7 +7,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 // files import from it, or ESM named-import validation throws before any test
 // runs (see the same comment in transcription.test.ts).
 vi.mock("../db.ts", () => ({
-  sql: vi.fn(),
+  sql: Object.assign(vi.fn(), { begin: vi.fn() }),
   closeDb: vi.fn(async () => {}),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
@@ -73,6 +73,7 @@ import { failEntryAndJob,
   enqueue,
   completeTranscription,
   failTranscription,
+  sql,
 } from "../db.ts";
 import { fetchTranscriptText, deleteTranscript, WEBHOOK_AUTH_HEADER } from "../assemblyai.ts";
 import { config } from "../config.ts";
@@ -277,6 +278,62 @@ describe("handleTranscriptionWebhook", () => {
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(status()).toBe(200);
     expect(body()).toBe(JSON.stringify({ ok: true }));
+  });
+
+  const withdrawnOwner = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const awaiting = {
+    id: "11111111-1111-1111-1111-111111111111",
+    user_id: withdrawnOwner,
+    transcript: null as string | null,
+    cleaned_transcript: null,
+    status: "transcribing",
+    transcript_provider_id: "t_1",
+    analysis_error: null,
+    analysis_error_code: null,
+  };
+
+  it("withholds a completed transcript and does not enqueue enrichment", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce(awaiting);
+    vi.mocked(sql).mockResolvedValueOnce([{ user_id: withdrawnOwner }] as never);
+    (sql as unknown as { begin: ReturnType<typeof vi.fn> }).begin.mockResolvedValueOnce("withheld");
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
+    const { res, status, body } = makeRes();
+
+    await handleTranscriptionWebhook(req, res);
+
+    expect(completeTranscription).not.toHaveBeenCalled();
+    expect(deleteTranscript).toHaveBeenCalledWith("t_1");
+    expect(status()).toBe(200);
+    expect(body()).toBe("withheld");
+  });
+
+  it("enqueues enrichment when the withdrawal is lifted under the account lock", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce(awaiting);
+    vi.mocked(sql).mockResolvedValueOnce([{ user_id: withdrawnOwner }] as never);
+    (sql as unknown as { begin: ReturnType<typeof vi.fn> }).begin.mockResolvedValueOnce("lifted");
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
+    const { res, status, body } = makeRes();
+
+    await handleTranscriptionWebhook(req, res);
+
+    expect(completeTranscription).toHaveBeenCalled();
+    expect(status()).toBe(200);
+    expect(body()).toBe(JSON.stringify({ ok: true }));
+  });
+
+  it("acks a stale withhold without enqueueing", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce(awaiting);
+    vi.mocked(sql).mockResolvedValueOnce([{ user_id: withdrawnOwner }] as never);
+    (sql as unknown as { begin: ReturnType<typeof vi.fn> }).begin.mockResolvedValueOnce("stale");
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
+    const { res, status, body } = makeRes();
+
+    await handleTranscriptionWebhook(req, res);
+
+    expect(completeTranscription).not.toHaveBeenCalled();
+    expect(deleteTranscript).toHaveBeenCalledWith("t_1");
+    expect(status()).toBe(200);
+    expect(body()).toBe("ignored");
   });
 
   it("on a non-completed status: marks the entry failed, fails the pipeline_jobs row, discards the remote transcript, and does not enqueue", async () => {
