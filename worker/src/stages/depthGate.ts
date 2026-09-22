@@ -26,6 +26,7 @@ const DEPTH_REFLECTION_INSTRUCTIONS: Record<DepthVerdict, string> = {
 export interface DepthGatePart {
   readonly roleCategory?: string | null;
   readonly stance?: string | null;
+  readonly consent?: DepthConsent | null;
 }
 
 export interface DepthGateInput {
@@ -62,6 +63,10 @@ function hasBlendedPart(parts: readonly DepthGatePart[]): boolean {
   });
 }
 
+function hasGrantedConsent(parts: readonly DepthGatePart[]): boolean {
+  return parts.some((part) => part && typeof part === 'object' && part.consent === 'granted');
+}
+
 /** Prompt-only mode selection; unknown runtime values fail closed to self-led. */
 export function depthReflectionInstruction(verdict: unknown): string {
   if (typeof verdict === 'string' && Object.hasOwn(DEPTH_REFLECTION_INSTRUCTIONS, verdict)) {
@@ -81,7 +86,7 @@ export function classifyDepth(input: DepthGateInput): DepthVerdict {
 
   // Consent is fail-closed: a missing, pending, or revoked answer cannot authorize
   // the only verdict whose later template may invite contact with painful material.
-  if (input.priorConsent === 'granted' && hasExileForwardSignal(text)) {
+  if ((input.priorConsent === 'granted' || hasGrantedConsent(parts)) && hasExileForwardSignal(text)) {
     return 'exile_forward';
   }
 

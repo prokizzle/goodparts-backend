@@ -336,11 +336,23 @@ export const synthesizeMemoryStage: Stage = {
       limit 50
     `;
 
-    const entryParts = await sql<DepthGatePart[]>`
-      select role_category as "roleCategory", stance
-      from public.entry_parts
-      where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
-    `;
+    let entryParts: DepthGatePart[] = [];
+    try {
+      entryParts = await sql<DepthGatePart[]>`
+        select ep.role_category as "roleCategory", ep.stance, c.status as consent
+        from public.entry_parts ep
+        left join public.part_depth_consents c
+          on c.user_id = ep.user_id and c.part_id = ep.part_id
+        where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
+      `;
+    } catch (error) {
+      console.warn("depth consent unavailable; using self-led reflection", error);
+      entryParts = await sql<DepthGatePart[]>`
+        select role_category as "roleCategory", stance
+        from public.entry_parts
+        where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
+      `;
+    }
     const depthVerdict = classifyDepth({
       text: ctx.cleanedTranscript ?? ctx.transcript,
       parts: entryParts,

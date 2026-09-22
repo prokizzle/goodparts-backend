@@ -35,6 +35,14 @@ describe('classifyDepth', () => {
     expect(classifyDepth(input({ text }))).toBe('self_led');
   });
 
+  it('uses granted consent on the matching part and fails closed for other states', () => {
+    const text = 'I am ready to go deeper into the hurt now.';
+    expect(classifyDepth(input({ text, parts: [{ consent: 'granted' }] }))).toBe('exile_forward');
+    expect(classifyDepth(input({ text, parts: [{ consent: 'not_yet' }] }))).toBe('self_led');
+    expect(classifyDepth(input({ text, parts: [{ consent: 'revoked' }] }))).toBe('self_led');
+    expect(classifyDepth(input({ text, parts: [{ consent: 'unexpected' as never }] }))).toBe('self_led');
+  });
+
   it('does not treat negated exile-forward wording as consent to go deeper', () => {
     expect(classifyDepth(input({ text: 'I am not going deeper.', priorConsent: 'granted' }))).toBe('self_led');
     expect(classifyDepth(input({ text: "I can't go deeper.", priorConsent: 'granted' }))).toBe('self_led');

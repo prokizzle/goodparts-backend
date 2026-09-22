@@ -223,6 +223,7 @@ select set_eq(
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
        ('set_part_overrides(uuid,role_category,text)',            'authenticated'),
+       ('set_part_depth_consent(uuid,text)',                      'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),
        ('rename_person(uuid,text)',                          'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),
