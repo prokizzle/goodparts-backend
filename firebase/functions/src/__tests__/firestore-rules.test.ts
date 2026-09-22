@@ -48,6 +48,47 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await assertFails(anonDb.doc("users/alice/profile/data").get());
   });
 
+  it("keeps ritual and completion documents scoped to the owning user", async () => {
+    await seedFirestore("users/alice/rituals/morning-1", {
+      id: "morning-1",
+      timeOfDay: "morning",
+      position: 0,
+    });
+    await seedFirestore("users/alice/completions/2026-09-21_morning", {
+      dateId: "2026-09-21",
+      timeOfDay: "morning",
+      completedIds: ["morning-1"],
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // The owning user can read, write and delete their own rituals and completions.
+    await assertSucceeds(aliceDb.doc("users/alice/rituals/morning-1").get());
+    await assertSucceeds(
+      aliceDb
+        .doc("users/alice/rituals/morning-1")
+        .set({ id: "morning-1", timeOfDay: "morning", position: 0 }),
+    );
+    await assertSucceeds(aliceDb.doc("users/alice/rituals/morning-1").delete());
+    await assertSucceeds(aliceDb.doc("users/alice/completions/2026-09-21_morning").get());
+    await assertSucceeds(
+      aliceDb.doc("users/alice/completions/2026-09-21_morning").set({
+        dateId: "2026-09-21",
+        timeOfDay: "morning",
+        completedIds: ["morning-1"],
+      }),
+    );
+
+    // Another signed-in user and an unauthenticated client cannot touch them.
+    await assertFails(bobDb.doc("users/alice/rituals/morning-1").get());
+    await assertFails(bobDb.doc("users/alice/rituals/morning-1").set({ id: "x" }));
+    await assertFails(bobDb.doc("users/alice/completions/2026-09-21_morning").get());
+    await assertFails(anonDb.doc("users/alice/rituals/morning-1").get());
+    await assertFails(anonDb.doc("users/alice/completions/2026-09-21_morning").get());
+  });
+
   it("blocks clients from setting server-managed profile billing fields", async () => {
     const aliceDb = testEnv.authenticatedContext("alice").firestore();
 
