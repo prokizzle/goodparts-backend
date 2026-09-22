@@ -123,6 +123,26 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await assertFails(aliceDb.doc("users/alice/rateLimits/entries").delete());
     await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_1").get());
     await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_2").set({ type: "x" }));
+
+    // Nested documents under those collections are the same namespace. The
+    // deep matcher must not open a side door around the server-only rules.
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries/nested/child").get());
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries/nested/child").set({ count: 0 }));
+    await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_1/nested/child").set({ type: "x" }));
+  });
+
+  it("lets the owner delete their profile during account deletion", async () => {
+    await seedFirestore("users/alice/profile/data", {
+      notificationsEnabled: true,
+      subscriptionStatus: "expired",
+      trialEntriesUsed: 5,
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+
+    await assertFails(bobDb.doc("users/alice/profile/data").delete());
+    await assertSucceeds(aliceDb.doc("users/alice/profile/data").delete());
   });
 
   it("lets users read insights and only toggle isRead", async () => {

@@ -21,9 +21,13 @@ service cloud.firestore {
                          && !(subcollection in ['insights', 'profile', 'rateLimits', 'rcWebhookEvents']);
     }
 
-    // Also allow reads/writes on deeper nested paths (e.g., entries/{id}/parts/{id})
+    // Also allow reads/writes on deeper nested paths (e.g., entries/{id}/parts/{id}).
+    // The same subcollections the flat matcher refuses stay refused here: a
+    // nested doc under rateLimits or rcWebhookEvents would otherwise bypass
+    // the server-only rules below.
     match /users/{userId}/{sub1}/{doc1}/{sub2}/{doc2} {
-      allow read, write: if isOwner(userId);
+      allow read, write: if isOwner(userId)
+                         && !(sub1 in ['insights', 'profile', 'rateLimits', 'rcWebhookEvents']);
     }
 
     // Profile: the client may read and edit its own profile, but cannot touch the
@@ -35,6 +39,10 @@ service cloud.firestore {
                     && !request.resource.data.keys().hasAny(serverOnlyProfileFields());
       allow update: if isOwner(userId)
                     && !request.resource.data.diff(resource.data).affectedKeys().hasAny(serverOnlyProfileFields());
+      // Account deletion enumerates profile docs and deleteDoc's each one.
+      // Without this, deletion stops after rituals and completions and never
+      // reaches deleteUser.
+      allow delete: if isOwner(userId);
     }
 
     // Rate limits + webhook dedupe: server-managed only (Admin SDK bypasses rules).
