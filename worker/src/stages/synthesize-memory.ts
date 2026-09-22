@@ -7,6 +7,7 @@ import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
+import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
 
 const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -14,8 +15,10 @@ context over time. Be compassionate and insightful. Keep the summary under 200 w
 
 ${SECOND_PERSON}
 
-Also surface 2-4 gentle, specific insights about the user's patterns, written in that same
-second-person voice, for display in the app.
+When REFLECTION MODE is not crisis, also surface 2-4 gentle, specific insights about the
+user's patterns, written in that same second-person voice, for display in the app.
+
+${CRISIS_REFLECTION_GUIDANCE}
 Return ONLY valid JSON of this shape:
 {
   "summary": "Compassionate narrative of the journey so far, addressed to the user as you",
@@ -353,9 +356,11 @@ export const synthesizeMemoryStage: Stage = {
         where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
       `;
     }
+    const crisisDetected = detectCrisisSignal([ctx.cleanedTranscript, ctx.transcript]).detected;
     const depthVerdict = classifyDepth({
       text: ctx.cleanedTranscript ?? ctx.transcript,
       parts: entryParts,
+      crisisDetected,
     });
 
     const recent = await sql<InsightSourceEntry[]>`
@@ -407,6 +412,9 @@ export const synthesizeMemoryStage: Stage = {
     });
 
     const memory = parseMemory(raw);
+    // Crisis entries must not rewrite the user's long-term reflection memory. The prompt
+    // still receives the safe mode so the model output remains safe if this path is traced.
+    if (crisisDetected) return;
     // Nothing usable came back (malformed / empty LLM output) — keep the prior
     // memory + insights rather than overwriting them with blanks.
     if (!memory.summary && memory.insights.length === 0) return;

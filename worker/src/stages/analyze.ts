@@ -6,6 +6,7 @@ import { sql, updateEntry, updateEntryForGeneration } from "../db.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
+import { CRISIS_ANALYSIS_GUIDANCE, CRISIS_SAFE_SUMMARY, detectCrisisSignal } from "../crisisSignal.ts";
 
 // The four categories, stated by FUNCTION rather than left to the model's own reading of
 // IFS. Exported so a test can pin them.
@@ -71,6 +72,8 @@ ${SECOND_PERSON}
 ${ROLE_CATEGORY_GUIDE}
 
 ${STANCE_GUIDE}
+
+${CRISIS_ANALYSIS_GUIDANCE}
 
 Return ONLY JSON of this shape:
 {
@@ -327,6 +330,11 @@ export const analyzeStage: Stage = {
     });
 
     const analysis = parseAnalysis(raw);
+    const crisisDetected = detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected;
+    if (crisisDetected) {
+      analysis.summary = CRISIS_SAFE_SUMMARY;
+      analysis.parts = [];
+    }
     ctx.analysis = analysis;
 
     // Conditioned on the generation when this run has one. This is the entry's visible
@@ -347,6 +355,13 @@ export const analyzeStage: Stage = {
       await updateEntryForGeneration(ctx.entryId, analysisPatch, ctx.attempt);
     }
 
-    await upsertParts(ctx.userId, ctx.entryId, analysis.parts);
+    if (crisisDetected) {
+      await sql`
+        delete from public.entry_parts
+        where entry_id = ${ctx.entryId}::uuid and user_id = ${ctx.userId}::uuid
+      `;
+    } else {
+      await upsertParts(ctx.userId, ctx.entryId, analysis.parts);
+    }
   },
 };

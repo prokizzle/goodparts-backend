@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ROLE_CATEGORY_GUIDE, STANCE_GUIDE, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
+import { ROLE_CATEGORY_GUIDE, STANCE_GUIDE, SYSTEM, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole, coerceStance } from "../stages/types.ts";
 
@@ -30,6 +30,14 @@ describe("buildAnalyzeUser", () => {
   it("combines prompt context and existing parts", () => {
     const u = buildAnalyzeUser("hard", [{ name: "The Critic", role_category: "MANAGER" }], "ctx");
     expect(u.indexOf("PROMPT CONTEXT")).toBeLessThan(u.indexOf("EXISTING PARTS"));
+  });
+});
+
+describe("crisis safety guidance", () => {
+  it("keeps crisis entries out of ordinary IFS exploration", () => {
+    expect(SYSTEM).toContain("CRISIS-SAFETY GUIDANCE:");
+    expect(SYSTEM).toContain("do not interpret, intensify, or invite deeper exploration");
+    expect(SYSTEM).toContain("988 in the US or Canada");
   });
 });
 

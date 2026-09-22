@@ -36,6 +36,9 @@ OMIT "stance" entirely when the entry does not show how the user was relating to
 A guessed stance is worse than a missing one. Never infer it from the part's role, from the
 mood, or from how the entry sounds overall — only from what the user says about this part.
 
+CRISIS-SAFETY GUIDANCE:
+If the journal entry contains language about suicide, self-harm, or not wanting to exist, do not treat it as ordinary IFS exploration. Put a brief, supportive, grounding message in the JSON "summary" field; do not interpret, intensify, or invite deeper exploration. Set the JSON "parts" field to an empty array. Encourage immediate human support and mention 988 in the US or Canada, or findahelpline.com elsewhere. Keep the tone warm and non-clinical while still returning the required JSON shape.
+
 Return ONLY JSON of this shape:
 {
   "title": "string (a 3-6 word, Title Case headline capturing this entry; no quotes or trailing punctuation; 45 characters or fewer)",

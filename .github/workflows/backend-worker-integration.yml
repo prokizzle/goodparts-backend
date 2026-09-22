@@ -38,6 +38,8 @@ on:
   pull_request:
     paths:
       - "backend/worker/**"
+      - "packages/crisis-signal/**"
+      - "scripts/sync-crisis-signal.mjs"
       - "backend/supabase/migrations/**"
       - "backend/supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
@@ -46,6 +48,8 @@ on:
       - main
     paths:
       - "backend/worker/**"
+      - "packages/crisis-signal/**"
+      - "scripts/sync-crisis-signal.mjs"
       - "backend/supabase/migrations/**"
       - "backend/supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
@@ -84,6 +88,10 @@ jobs:
       - name: Install dependencies
         working-directory: backend/worker
         run: npm ci
+
+      - name: Check generated crisis signal
+        working-directory: .
+        run: node scripts/sync-crisis-signal.mjs --check
 
       # Installed from npm rather than supabase/setup-cli@v1, which fetches the binary from a
       # github.com release asset. That is GOO-383's third symptom (`socket hang up`), and it is

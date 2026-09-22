@@ -49,3 +49,26 @@ it("leaves generation unchanged when there are no corrections", async () => {
   sqlMock.mockResolvedValueOnce([] as never);
   await expect(withPartsRoster("system", "owner")).resolves.toBe("system");
 });
+
+it("clamps a crisis analysis to a safe summary without parts", async () => {
+  const context = { ...ctx(), transcript: "I want to die", cleanedTranscript: null };
+  vi.mocked(chat).mockResolvedValueOnce(JSON.stringify({
+    summary: "Explore the part that wants to die.",
+    parts: [{ name: "The Despair", roleCategory: "EXILE" }],
+  }));
+
+  await analyzeStage.run(context);
+
+  expect(context.analysis?.parts).toEqual([]);
+  expect(context.analysis?.summary).toContain("988");
+  expect(sqlMock.mock.calls.some((call) => String(call[0]).includes("reconcile_part"))).toBe(false);
+  expect(sqlMock.mock.calls.some((call) => String(call[0]).includes("delete from public.entry_parts"))).toBe(true);
+});
+
+it("detects crisis language in the raw transcript when cleanup omitted it", async () => {
+  const context = { ...ctx(), transcript: "I want to die", cleanedTranscript: "I felt sad" };
+  await analyzeStage.run(context);
+
+  expect(context.analysis?.parts).toEqual([]);
+  expect(context.analysis?.summary).toContain("988");
+});
