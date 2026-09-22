@@ -167,6 +167,11 @@ describe("buildPrompt — hybrid retrieval section", () => {
     expect(prompt).toContain("LATEST ENTRY:");
   });
 
+  it("includes the selected reflection mode", () => {
+    const prompt = buildPrompt(null, parts, recent, latest, [], null, "Use the blended mode.");
+    expect(prompt).toContain("REFLECTION MODE:\nUse the blended mode.");
+  });
+
   it("includes the persons roster so insights use current names (GOO-454)", () => {
     const roster = "KNOWN PEOPLE — the user has corrected these names:\n- Kit (may be transcribed as: Kit)";
     const prompt = buildPrompt(null, parts, recent, latest, [], roster);

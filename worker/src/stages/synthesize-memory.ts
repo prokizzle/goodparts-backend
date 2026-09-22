@@ -6,6 +6,7 @@ import { sql } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
+import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 
 const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -231,6 +232,7 @@ export function buildPrompt(
   latest: InsightSourceEntry,
   echoes: SimilarEntryRow[] = [],
   personsRoster: string | null = null,
+  depthInstruction: string = depthReflectionInstruction("self_led"),
 ): string {
   const currentMemory = current
     ? JSON.stringify({
@@ -301,6 +303,9 @@ LATEST ENTRY:
 - [entry ${sourceNumber.get(latest.id)}] Summary: ${latest.summary ?? "(no summary)"}
 - Themes: ${latestThemes}${rosterSection}
 
+REFLECTION MODE:
+${depthInstruction}
+
 Update the reflection memory.`;
 }
 
@@ -330,6 +335,16 @@ export const synthesizeMemoryStage: Stage = {
       order by frequency desc, last_seen desc nulls last
       limit 50
     `;
+
+    const entryParts = await sql<DepthGatePart[]>`
+      select role_category as "roleCategory", stance
+      from public.entry_parts
+      where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
+    `;
+    const depthVerdict = classifyDepth({
+      text: ctx.cleanedTranscript ?? ctx.transcript,
+      parts: entryParts,
+    });
 
     const recent = await sql<InsightSourceEntry[]>`
       select id, summary, themes, created_at
@@ -365,7 +380,15 @@ export const synthesizeMemoryStage: Stage = {
     const raw = await chat({
       model: config.models.analyze,
       system: await withPartsRoster(SYSTEM, ctx.userId),
-      user: buildPrompt(current, parts, recent, latest, echoes, await loadRosterSafe(ctx.userId)),
+      user: buildPrompt(
+        current,
+        parts,
+        recent,
+        latest,
+        echoes,
+        await loadRosterSafe(ctx.userId),
+        depthReflectionInstruction(depthVerdict),
+      ),
       temperature: 0.3,
       maxTokens: 2500,
       json: true,

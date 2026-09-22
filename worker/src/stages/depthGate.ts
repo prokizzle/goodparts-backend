@@ -12,6 +12,17 @@ export type DepthVerdict = (typeof DEPTH_VERDICTS)[number];
 
 export type DepthConsent = 'granted' | 'not_yet' | 'revoked';
 
+const DEPTH_REFLECTION_INSTRUCTIONS: Record<DepthVerdict, string> = {
+  self_led:
+    'Use a self-led reflection: support curiosity, clarity, and the user’s own pacing without inviting contact with painful material.',
+  blended:
+    'Use an unblending reflection: gently name the part and create space around it before exploring what it may need. Do not intensify the material.',
+  exile_forward:
+    'Use an exile-forward reflection: appreciate the protectors present and offer, never force, a possible next step. Do not push the user into exile contact in this same entry.',
+  crisis:
+    'Use the existing crisis-safe posture: stay supportive and grounding, follow the crisis detector’s safety guidance, and do not invite deeper exploration.',
+};
+
 export interface DepthGatePart {
   readonly roleCategory?: string | null;
   readonly stance?: string | null;
@@ -49,6 +60,14 @@ function hasBlendedPart(parts: readonly DepthGatePart[]): boolean {
     const stance = normalized(part.stance ?? '');
     return stance === 'blended' || stance === 'critical';
   });
+}
+
+/** Prompt-only mode selection; unknown runtime values fail closed to self-led. */
+export function depthReflectionInstruction(verdict: unknown): string {
+  if (typeof verdict === 'string' && Object.hasOwn(DEPTH_REFLECTION_INSTRUCTIONS, verdict)) {
+    return DEPTH_REFLECTION_INSTRUCTIONS[verdict as DepthVerdict];
+  }
+  return DEPTH_REFLECTION_INSTRUCTIONS.self_led;
 }
 
 /** Classify one completed entry for the later reflection-depth gate. */

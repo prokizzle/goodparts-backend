@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { classifyDepth, DEPTH_VERDICTS, type DepthGateInput } from '../stages/depthGate.ts';
+import { classifyDepth, DEPTH_VERDICTS, depthReflectionInstruction, type DepthGateInput } from '../stages/depthGate.ts';
 
 const input = (overrides: Partial<DepthGateInput> = {}): DepthGateInput => ({
   text: 'I can notice what is here and stay curious.',
@@ -10,6 +10,12 @@ const input = (overrides: Partial<DepthGateInput> = {}): DepthGateInput => ({
 describe('classifyDepth', () => {
   it('keeps the verdict vocabulary closed', () => {
     expect(DEPTH_VERDICTS).toEqual(['self_led', 'blended', 'exile_forward', 'crisis']);
+  });
+
+  it('selects a distinct reflection instruction for every verdict', () => {
+    const instructions = DEPTH_VERDICTS.map(depthReflectionInstruction);
+    expect(new Set(instructions).size).toBe(DEPTH_VERDICTS.length);
+    expect(depthReflectionInstruction('unknown')).toBe(instructions[0]);
   });
 
   it('returns self-led for calm completed text with no risky signal', () => {
