@@ -56,8 +56,29 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Detect worker changes
+        id: changes
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/changed-paths.txt"
+          if ! git diff --no-renames --name-only HEAD^1 HEAD > "$list"; then
+            echo "::warning::Could not diff this change; running the worker."
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|backend/supabase/functions/|\.github/workflows/backend-worker\.yml$)'
+          if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No worker inputs changed; skipping."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Setup Node.js
+        if: steps.changes.outputs.run != 'false'
         uses: actions/setup-node@v6
         with:
           # Matches the `engines.node: >=24.13.0` floor in worker/package.json
@@ -74,22 +95,28 @@ jobs:
       # lockfile that has drifted from package.json fails here rather than
       # silently resolving to different versions than a developer ran locally.
       - name: Install dependencies
+        if: steps.changes.outputs.run != 'false'
         run: npm ci
 
       - name: Check generated crisis signal
+        if: steps.changes.outputs.run != 'false'
         working-directory: .
         run: node scripts/sync-crisis-signal.mjs --check
 
       - name: Type check
+        if: steps.changes.outputs.run != 'false'
         run: npm run typecheck
 
       # vitest.config.ts injects the env this needs; no secrets are required, and
       # the DB client is constructed lazily and never connects.
       - name: Unit tests
+        if: steps.changes.outputs.run != 'false'
         run: npm test
 
       # Catches what --noEmit cannot: emit-time failures, and the
       # rewriteRelativeImportExtensions rewriting that makes the .ts-extension
       # imports resolve in dist/.
       - name: Build
+        if: steps.changes.outputs.run != 'false'
         run: npm run build
+
