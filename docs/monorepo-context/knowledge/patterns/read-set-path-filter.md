@@ -38,6 +38,8 @@ on:
   pull_request:
     paths:
       - "apps/goodparts-web/**"
+      # The Context Mesh is documentation; nothing this workflow runs reads it.
+      - "!apps/goodparts-web/context/**"
       # src/lib/mcp-disclosure.test.ts reads the migration that declares the connector's daily
       # transcript-read limit, so /chatgpt cannot state a number the database does not enforce.
       # A filter has to cover every file its workflow reads, not just its own directory.

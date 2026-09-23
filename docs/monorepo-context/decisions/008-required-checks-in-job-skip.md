@@ -21,8 +21,9 @@ minutes on a pod), and every PR ran a base-lockfile `npm ci` for the dependency 
   runs in full.
 - **The detectors fail toward running.** `ci` uses an ignore list, so any unlisted path runs
   the suite. It ignores the sibling apps, `backend/` except migrations, the other workflows by
-  name, `dependabot.yml`, top-level Markdown, `LICENSE`, and the Vale and agent-tooling
-  folders, and it re-admits the generated-contract authorities. `deps` uses a short include
+  name, `dependabot.yml`, top-level Markdown, `LICENSE`, the Context Mesh folders (root
+  `context/` and `apps/goodparts/context/`), and the Vale and agent-tooling folders, and it
+  re-admits the generated-contract authorities. `deps` uses a short include
   list of its known inputs. Both run in full for a PR whose base is not `main` and when the
   diff cannot be computed. `ci` also runs in full on a push to `main`; `deps` runs only on pull
   requests.
@@ -40,8 +41,10 @@ minutes on a pod), and every PR ran a base-lockfile `npm ci` for the dependency 
   called `ci`; its checks report with the matrix value appended (`ci (becomingone)`,
   `ci (shanks-awareness)`).
 
-A root `context/` directory is not on `ci`'s ignore list, so a PR that touches only this mesh
-runs the full app suite.
+A PR that touches only this mesh, or only `apps/goodparts/context/`, skips the suite: the
+Context Mesh folders are documentation no step reads (GOO-734). The other meshes already sit in
+folders `ci` ignores, and the path-filtered Meditation apps and GoodParts Web workflows exclude
+`apps/*/context/**`.
 
 ## Rationale
 
@@ -69,6 +72,10 @@ the suite" (`ci.yml`).
 
 The backend mesh's testing decision records the switch in detail under "Required and optional
 checks after the monorepo fold (2026-09-14, GOO-583)".
+
+On 2026-09-23 (GOO-734, #557) the Context Mesh folders joined `ci`'s ignore list, and
+`becomingone.yml` and `goodparts-web.yml` began excluding `apps/*/context/**`, so a
+documentation-only mesh change no longer runs any app suite.
 
 ## Related
 
