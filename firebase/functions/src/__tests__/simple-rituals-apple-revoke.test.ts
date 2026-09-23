@@ -1,9 +1,19 @@
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  AppleSubjectMismatchError,
+  appleIdTokenSubject,
   buildAppleClientSecret,
   revokeAppleAuthorizationCode,
 } from "../simple-rituals-apple-revoke";
+
+const APPLE_SUB = "001234.abcdef.0001";
+
+/** Minimal unsigned JWT — only the payload is read, exactly as production does. */
+function idTokenFor(sub: string): string {
+  const payload = Buffer.from(JSON.stringify({ sub, aud: "com.feelingmindful.simplerituals" })).toString("base64url");
+  return `header.${payload}.signature`;
+}
 
 describe("Simple Rituals Apple client secret", () => {
   it("creates an ES256 JWT with the app-specific claims", () => {
@@ -56,11 +66,11 @@ describe("revokeAppleAuthorizationCode", () => {
     // Apple's /auth/revoke accepts only refresh_token or access_token. The
     // single-use authorization code must first be redeemed at /auth/token.
     const fetchMock = stubFetch(
-      { ok: true, body: { refresh_token: "rt_abc", access_token: "at_abc" } },
+      { ok: true, body: { refresh_token: "rt_abc", access_token: "at_abc", id_token: idTokenFor(APPLE_SUB) } },
       { ok: true },
     );
 
-    await revokeAppleAuthorizationCode("code_123", "client_secret_jwt");
+    await revokeAppleAuthorizationCode("code_123", "client_secret_jwt", APPLE_SUB);
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
 
@@ -85,11 +95,11 @@ describe("revokeAppleAuthorizationCode", () => {
 
   it("falls back to the access token when Apple returns no refresh token", async () => {
     const fetchMock = stubFetch(
-      { ok: true, body: { access_token: "at_only" } },
+      { ok: true, body: { access_token: "at_only", id_token: idTokenFor(APPLE_SUB) } },
       { ok: true },
     );
 
-    await revokeAppleAuthorizationCode("code_123", "secret");
+    await revokeAppleAuthorizationCode("code_123", "secret", APPLE_SUB);
 
     expect(formBody(fetchMock.mock.calls[1])).toMatchObject({
       token: "at_only",
@@ -100,26 +110,66 @@ describe("revokeAppleAuthorizationCode", () => {
   it("throws and never calls revoke when the code exchange fails", async () => {
     const fetchMock = stubFetch({ ok: false, body: { error: "invalid_grant" } });
 
-    await expect(revokeAppleAuthorizationCode("bad_code", "secret")).rejects.toThrow(
+    await expect(revokeAppleAuthorizationCode("bad_code", "secret", APPLE_SUB)).rejects.toThrow(
       /authorization code/i,
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("throws when Apple returns neither a refresh nor an access token", async () => {
-    const fetchMock = stubFetch({ ok: true, body: {} });
+    const fetchMock = stubFetch({ ok: true, body: { id_token: idTokenFor(APPLE_SUB) } });
 
-    await expect(revokeAppleAuthorizationCode("code_123", "secret")).rejects.toThrow(
+    await expect(revokeAppleAuthorizationCode("code_123", "secret", APPLE_SUB)).rejects.toThrow(
       /no revocable token/i,
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("throws when the revoke call itself fails", async () => {
-    stubFetch({ ok: true, body: { refresh_token: "rt_abc" } }, { ok: false });
+    stubFetch({ ok: true, body: { refresh_token: "rt_abc", id_token: idTokenFor(APPLE_SUB) } }, { ok: false });
 
-    await expect(revokeAppleAuthorizationCode("code_123", "secret")).rejects.toThrow(
+    await expect(revokeAppleAuthorizationCode("code_123", "secret", APPLE_SUB)).rejects.toThrow(
       /revocation failed/i,
     );
+  });
+
+  it("refuses to revoke when the code belongs to a different Apple account", async () => {
+    // The bearer token only proves the caller has *some* Apple identity. A code
+    // minted for another Apple account must not be redeemable against it.
+    const fetchMock = stubFetch({
+      ok: true,
+      body: { refresh_token: "rt_victim", id_token: idTokenFor("001999.victim.0002") },
+    });
+
+    await expect(
+      revokeAppleAuthorizationCode("code_123", "secret", APPLE_SUB),
+    ).rejects.toBeInstanceOf(AppleSubjectMismatchError);
+
+    // Exchange happened (unavoidable — the sub only arrives with the token), but
+    // nothing was revoked.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses to revoke when Apple returns no id_token to bind against", async () => {
+    const fetchMock = stubFetch({ ok: true, body: { refresh_token: "rt_abc" } });
+
+    await expect(
+      revokeAppleAuthorizationCode("code_123", "secret", APPLE_SUB),
+    ).rejects.toBeInstanceOf(AppleSubjectMismatchError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("appleIdTokenSubject", () => {
+  it("reads the sub claim from a well-formed id_token", () => {
+    expect(appleIdTokenSubject(idTokenFor(APPLE_SUB))).toBe(APPLE_SUB);
+  });
+
+  it("returns null for undefined, malformed, and sub-less tokens", () => {
+    const noSub = Buffer.from(JSON.stringify({ aud: "x" })).toString("base64url");
+    expect(appleIdTokenSubject(undefined)).toBeNull();
+    expect(appleIdTokenSubject("not-a-jwt")).toBeNull();
+    expect(appleIdTokenSubject("header.!!!notbase64json!!!.sig")).toBeNull();
+    expect(appleIdTokenSubject(`header.${noSub}.sig`)).toBeNull();
   });
 });

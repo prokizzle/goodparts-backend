@@ -39,6 +39,37 @@ export function buildAppleClientSecret(now: number, teamId: string, keyId: strin
 interface AppleTokenResponse {
   access_token?: string;
   refresh_token?: string;
+  id_token?: string;
+}
+
+/**
+ * The redeemed authorization code belongs to a different Apple account than the
+ * caller's bearer token. Distinct from a transport failure so the endpoint can
+ * answer 403 instead of 502 — and so nothing is revoked.
+ */
+export class AppleSubjectMismatchError extends Error {
+  constructor() {
+    super("Authorization code does not belong to the authenticated Apple account");
+    this.name = "AppleSubjectMismatchError";
+  }
+}
+
+/**
+ * Read the `sub` claim out of Apple's id_token.
+ *
+ * The token arrives over TLS directly from /auth/token, in answer to our own
+ * signed client secret, so the payload is read without re-verifying the
+ * signature: there is no untrusted hop on which it could be forged.
+ */
+export function appleIdTokenSubject(idToken: string | undefined): string | null {
+  const payload = idToken?.split(".")[1];
+  if (!payload) return null;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { sub?: unknown };
+    return typeof claims.sub === "string" && claims.sub.length > 0 ? claims.sub : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -48,10 +79,15 @@ interface AppleTokenResponse {
  * raw authorization code. The single-use code must first be redeemed at
  * /auth/token (`grant_type=authorization_code`). `redirect_uri` is omitted
  * because the native iOS flow never performs a redirect.
+ *
+ * `expectedAppleSubject` binds the code to the caller: a bearer token only
+ * proves the caller has *some* Apple identity, so without this check a code
+ * minted for someone else's Apple account would be revoked on their behalf.
  */
 export async function revokeAppleAuthorizationCode(
   authorizationCode: string,
   clientSecret: string,
+  expectedAppleSubject: string,
 ): Promise<void> {
   const exchange = await fetch(APPLE_TOKEN_URL, {
     method: "POST",
@@ -69,6 +105,14 @@ export async function revokeAppleAuthorizationCode(
   }
 
   const tokens = (await exchange.json()) as AppleTokenResponse;
+
+  // Identity gate, before anything is revoked: the id_token's `sub` is the Apple
+  // user the code was issued for, and it must be the caller's own Apple uid.
+  const subject = appleIdTokenSubject(tokens.id_token);
+  if (subject === null || subject !== expectedAppleSubject) {
+    throw new AppleSubjectMismatchError();
+  }
+
   // Prefer the refresh token: revoking it invalidates the whole user session,
   // whereas an access token only covers its own hour-long window.
   const token = tokens.refresh_token ?? tokens.access_token;
@@ -126,7 +170,8 @@ export const simpleRitualsAppleRevoke = onRequest(
     try {
       const decoded = await admin.auth().verifyIdToken(token, true);
       const user = await admin.auth().getUser(decoded.uid);
-      if (!user.providerData.some(({ providerId }) => providerId === "apple.com")) {
+      const appleProvider = user.providerData.find(({ providerId }) => providerId === "apple.com");
+      if (!appleProvider) {
         response.status(403).json({ error: "Apple account required" });
         return;
       }
@@ -139,8 +184,13 @@ export const simpleRitualsAppleRevoke = onRequest(
       );
 
       try {
-        await revokeAppleAuthorizationCode(authorizationCode, clientSecret);
+        await revokeAppleAuthorizationCode(authorizationCode, clientSecret, appleProvider.uid);
       } catch (revocationError) {
+        if (revocationError instanceof AppleSubjectMismatchError) {
+          console.error("Simple Rituals Apple revocation rejected: authorization code identity mismatch");
+          response.status(403).json({ error: "Apple account mismatch" });
+          return;
+        }
         console.error("Simple Rituals Apple token revocation failed", revocationError);
         response.status(502).json({ error: "Apple revocation failed" });
         return;

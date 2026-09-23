@@ -247,6 +247,56 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await expectPermissionDenied(aliceDb.collectionGroup("persons").where("personId", "==", "person-1").get());
   });
 
+  it("keeps server-generated digests owner-readable and client-unwritable", async () => {
+    // digests/{weekId} (weekly-digest) and digest/meta/{alerts,summaries}
+    // (digest-paths) are Admin SDK output. A client write there would forge a
+    // generated insight, so the generic user matchers must not reach them.
+    await seedFirestore("users/alice/digests/2026-09-14", {
+      entriesCount: 4,
+      moodTrend: "declining",
+      summary: "A steady week.",
+    });
+    await seedFirestore("users/alice/digest/meta", { lastRunAt: new Date("2026-09-14T09:00:00Z") });
+    await seedFirestore("users/alice/digest/meta/alerts/alert-1", { kind: "moodDrop" });
+    await seedFirestore("users/alice/digest/meta/summaries/2026-09-14", { text: "Summary." });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // The owner reads their own digests.
+    await assertSucceeds(aliceDb.doc("users/alice/digests/2026-09-14").get());
+    await assertSucceeds(aliceDb.doc("users/alice/digest/meta").get());
+    await assertSucceeds(aliceDb.doc("users/alice/digest/meta/alerts/alert-1").get());
+    await assertSucceeds(aliceDb.doc("users/alice/digest/meta/summaries/2026-09-14").get());
+
+    // The owner cannot write, update or delete any of them.
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/digests/2026-09-14").set({ moodTrend: "improving" }),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/digests/2026-09-21").set({ summary: "Forged." }),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/digests/2026-09-14").update({ moodTrend: "improving" }),
+    );
+    await expectPermissionDenied(aliceDb.doc("users/alice/digests/2026-09-14").delete());
+    await expectPermissionDenied(aliceDb.doc("users/alice/digest/meta").set({ lastRunAt: null }));
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/digest/meta/alerts/alert-2").set({ kind: "forged" }),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/digest/meta/summaries/2026-09-14").update({ text: "Forged." }),
+    );
+    await expectPermissionDenied(aliceDb.doc("users/alice/digest/meta/alerts/alert-1").delete());
+
+    // Other users and anonymous clients see nothing at all.
+    await assertFails(bobDb.doc("users/alice/digests/2026-09-14").get());
+    await assertFails(bobDb.doc("users/alice/digest/meta/alerts/alert-1").get());
+    await assertFails(anonDb.doc("users/alice/digests/2026-09-14").get());
+    await assertFails(anonDb.doc("users/alice/digest/meta/summaries/2026-09-14").get());
+  });
+
   async function seedFirestore(documentPath: string, data: Record<string, unknown>) {
     await testEnv.withSecurityRulesDisabled(async context => {
       await context.firestore().doc(documentPath).set(data);
