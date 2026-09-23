@@ -17,13 +17,17 @@ service cloud.firestore {
     // Server-generated namespaces the generic user matchers must not cover.
     // digest (digest/meta/alerts, digest/meta/summaries) and digests/{weekId} are
     // written only by the Admin SDK — a client write there forges generated insight.
+    // refinements holds model-generated parts proposals that the
+    // confirmRefinementProposal callable trusts, and kbRejections is its
+    // server-only suppression ledger; both are Admin SDK output as well.
     function serverGeneratedSubcollections() {
-      return ['insights', 'profile', 'rateLimits', 'rcWebhookEvents', 'digest', 'digests'];
+      return ['insights', 'profile', 'rateLimits', 'rcWebhookEvents', 'digest', 'digests',
+              'refinements', 'kbRejections'];
     }
 
     // User-scoped data: only the authenticated user can read/write their own data.
-    // insights, profile, rateLimits, rcWebhookEvents, digest and digests have
-    // restricted rules below.
+    // insights, profile, rateLimits, rcWebhookEvents, digest, digests, refinements
+    // and kbRejections have restricted rules below.
     match /users/{userId}/{subcollection}/{docId} {
       allow read, write: if isOwner(userId)
                          && !(subcollection in serverGeneratedSubcollections());
@@ -31,8 +35,8 @@ service cloud.firestore {
 
     // Also allow reads/writes on deeper nested paths (e.g., entries/{id}/parts/{id}).
     // The same subcollections the flat matcher refuses stay refused here: a
-    // nested doc under rateLimits, rcWebhookEvents or digest would otherwise
-    // bypass the server-only rules below.
+    // nested doc under rateLimits, rcWebhookEvents, digest or refinements would
+    // otherwise bypass the server-only rules below.
     match /users/{userId}/{sub1}/{doc1}/{sub2}/{doc2} {
       allow read, write: if isOwner(userId)
                          && !(sub1 in serverGeneratedSubcollections());
@@ -76,6 +80,28 @@ service cloud.firestore {
     match /users/{userId}/digest/{digestDoc}/{digestSub}/{docId} {
       allow read: if isOwner(userId);
       allow write: if false;
+    }
+
+    // Refinement proposals: produced by refine-entry-parts via the Admin SDK and
+    // advanced only by the confirmRefinementProposal callable, which treats a
+    // pending document here as a trusted model-generated proposal and performs
+    // part merges/reclassifications plus writes to the server-only
+    // partsKnowledgeBase. A client write would forge that proposal and cross the
+    // generated-proposal boundary, so the owner reads and the callable writes.
+    match /users/{userId}/refinements/{proposalId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+    match /users/{userId}/refinements/{proposalId}/{refinementSub}/{docId} {
+      allow read: if isOwner(userId);
+      allow write: if false;
+    }
+
+    // Knowledge-base rejection ledger: server-only bookkeeping that stops a
+    // dismissed merge/reclassification from being re-proposed. No client reads
+    // or writes it — the app never touches this path.
+    match /users/{userId}/kbRejections/{docId} {
+      allow read, write: if false;
     }
 
     match /users/{userId} {

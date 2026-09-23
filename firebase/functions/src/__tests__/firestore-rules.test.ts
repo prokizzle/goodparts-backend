@@ -297,6 +297,73 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await assertFails(anonDb.doc("users/alice/digest/meta/summaries/2026-09-14").get());
   });
 
+  it("keeps refinement proposals owner-readable and client-unwritable", async () => {
+    // refine-entry-parts writes users/{uid}/refinements/{proposalId} with the
+    // Admin SDK, and confirmRefinementProposal treats a pending doc there as a
+    // trusted model-generated proposal: it merges/reclassifies parts and writes
+    // the server-only partsKnowledgeBase from it. A client write would forge
+    // that proposal, so the generic user matchers must not reach the path.
+    await seedFirestore("users/alice/refinements/proposal-1", {
+      type: "merge",
+      status: "pending",
+      sourcePartId: "part-a",
+      targetPartId: "part-b",
+    });
+    await seedFirestore("users/alice/refinements/proposal-1/audit/step-1", { at: "created" });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    // The owner may read their own proposals (the app surfaces them).
+    await assertSucceeds(aliceDb.doc("users/alice/refinements/proposal-1").get());
+    await assertSucceeds(aliceDb.doc("users/alice/refinements/proposal-1/audit/step-1").get());
+
+    // The owner cannot forge, advance or delete one — that is the callable's job.
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/refinements/forged").set({
+        type: "merge",
+        status: "pending",
+        sourcePartId: "part-a",
+        targetPartId: "part-b",
+      }),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/refinements/proposal-1").update({ status: "accepted" }),
+    );
+    await expectPermissionDenied(aliceDb.doc("users/alice/refinements/proposal-1").delete());
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/refinements/proposal-1/audit/step-2").set({ at: "forged" }),
+    );
+
+    // Other users and anonymous clients see nothing at all.
+    await assertFails(bobDb.doc("users/alice/refinements/proposal-1").get());
+    await assertFails(anonDb.doc("users/alice/refinements/proposal-1").get());
+  });
+
+  it("keeps the knowledge-base rejection ledger server-only", async () => {
+    // kbRejections suppresses re-proposing a dismissed merge/reclassification.
+    // No client reads or writes it; a client write would silence or re-enable
+    // proposals behind the callable's back.
+    await seedFirestore("users/alice/kbRejections/merge_part-a_part-b", {
+      rejectedAt: new Date("2026-09-14T09:00:00Z"),
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/kbRejections/merge_part-a_part-b").get(),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/kbRejections/merge_part-a_part-b").delete(),
+    );
+    await expectPermissionDenied(
+      aliceDb.doc("users/alice/kbRejections/forged").set({ rejectedAt: null }),
+    );
+    await assertFails(anonDb.doc("users/alice/kbRejections/merge_part-a_part-b").get());
+  });
+
   async function seedFirestore(documentPath: string, data: Record<string, unknown>) {
     await testEnv.withSecurityRulesDisabled(async context => {
       await context.firestore().doc(documentPath).set(data);
