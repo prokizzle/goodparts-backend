@@ -4,7 +4,7 @@
 -- GOO-479's relationship_set_by ownership fold + survival of a confident
 -- re-detection), mirroring part_mutations_test's merge coverage for persons (pgTAP).
 begin;
-select plan(19);
+select plan(20);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -43,6 +43,12 @@ values
 -- ---- Cross-user isolation: Bob cannot merge Alice's persons ----
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
+set local request.headers = '{"x-goodparts-expected-uid":"a1111111-1111-1111-1111-111111111111"}';
+select throws_ok(
+  $$ select public.merge_persons('c0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-000000000002') $$,
+  '28000', 'session_mismatch', 'a stale Alice request is rejected under Bob''s replacement session'
+);
+set local request.headers = '{}';
 select throws_ok(
   $$ select public.merge_persons('c0000000-0000-0000-0000-000000000001','c0000000-0000-0000-0000-000000000002') $$,
   'P0002', 'person_not_found', 'Bob cannot merge Alice''s persons'

@@ -1,7 +1,7 @@
 -- resolve_prompt RPC: auth gating, owner scope, open-only + valid-status
 -- transitions, and idempotence (pgTAP).
 begin;
-select plan(9);
+select plan(10);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -60,6 +60,13 @@ select throws_ok(
 -- ---- Cross-user isolation: Bob cannot resolve Alice's prompt ----
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
+set local request.headers = '{"x-goodparts-expected-uid":"a1111111-1111-1111-1111-111111111111"}';
+select throws_ok(
+  $$ select public.resolve_prompt('d0000000-0000-0000-0000-000000000001', 'dismissed') $$,
+  '28000', 'session_mismatch',
+  'a stale Alice request cannot resolve a prompt under Bob''s replacement session'
+);
+set local request.headers = '{"x-goodparts-expected-uid":"b2222222-2222-2222-2222-222222222222"}';
 -- Reset Alice's first prompt to open so we prove Bob's no-op isn't just "not open".
 set local role postgres;
 update public.prompts set status = 'open' where id = 'd0000000-0000-0000-0000-000000000001';
