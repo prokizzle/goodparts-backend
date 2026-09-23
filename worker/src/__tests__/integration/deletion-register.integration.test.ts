@@ -7,6 +7,7 @@ import {
   readOutstandingDeletions,
   recordDeletionFailure,
 } from "../../db.ts";
+import { confirmEnforcedCollectionWithdrawals } from "../../withdrawalGate.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -125,5 +126,39 @@ describeDb("deletion_register SQL helpers", () => {
     // erasure, however many times it happens.
     expect(row!.erased_at).toBeNull();
     expect((await readOutstandingDeletions(10, 10)).some((r) => String(r.id) === id)).toBe(true);
+  });
+
+  it("registers failed provider transcripts only for actively withdrawn accounts", async () => {
+    const other = await seedUser();
+    const timeoutProvider = `timeout_${randomUUID()}`;
+    const legacyFailureProvider = `legacy_${randomUUID()}`;
+    const noWithdrawalProvider = `active_${randomUUID()}`;
+    try {
+      await sql`
+        insert into public.processing_withdrawals (user_id, scope, requested_by)
+        values (${fx.userId}, 'collection', 'account_holder')
+      `;
+      await sql`
+        insert into public.entries (user_id, transcript, status, transcript_provider_id, analysis_error_code)
+        values
+          (${fx.userId}, '', 'failed', ${timeoutProvider}, 'transcription_timeout'),
+          (${fx.userId}, '', 'failed', ${legacyFailureProvider}, 'provider_error'),
+          (${other.userId}, '', 'failed', ${noWithdrawalProvider}, 'transcription_timeout')
+      `;
+
+      expect(await confirmEnforcedCollectionWithdrawals()).toBe(0);
+      const registered = await sql<{ artifact_ref: string }[]>`
+        select artifact_ref from public.deletion_register
+         where artifact_kind = 'assemblyai_transcript'
+           and artifact_ref = any(${sql.array([timeoutProvider, legacyFailureProvider, noWithdrawalProvider])})
+         order by artifact_ref
+      `;
+      expect(registered.map((row) => row.artifact_ref)).toEqual(
+        [legacyFailureProvider, timeoutProvider].sort(),
+      );
+    } finally {
+      await sql`delete from public.deletion_register where user_id = ${other.userId}`;
+      await sql`delete from auth.users where id = ${other.userId}`;
+    }
   });
 });

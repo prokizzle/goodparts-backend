@@ -29,11 +29,22 @@ vi.mock("../sentry.ts", () => ({
   initSentry: vi.fn(),
   flushSentry: vi.fn(async () => {}),
 }));
+vi.mock("../withdrawalGate.ts", () => ({
+  collectionGate: vi.fn(async () => "proceed"),
+  reserveTranscriptionSubmission: vi.fn(async () => "reserved"),
+  registerVendorUpload: vi.fn(async () => {}),
+  settleVendorSubmission: vi.fn(async () => {}),
+  // The post-enrichment enqueue is no longer db.ts's unlocked `enqueue`: it takes the
+  // account lock and re-checks the withdrawal in the same transaction that sends, so the
+  // confirming pass cannot stamp effective_at with this message about to appear behind it.
+  enqueueUnlessWithdrawn: vi.fn(async () => "enqueued"),
+}));
 vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { processEntry } from "../pipeline.ts";
 import { failEntryAndJob, getEntry, claimJob, completeJob, updateEntry, updateEntryForGeneration, enqueue, chargeTrialOnce, userExists } from "../db.ts";
+import { enqueueUnlessWithdrawn } from "../withdrawalGate.ts";
 import { captureError } from "../sentry.ts";
 import { sendEntryPush } from "../push-sender.ts";
 import type { Stage } from "../stages/types.ts";
@@ -104,7 +115,7 @@ describe("processEntry post-completion bookkeeping", () => {
     // Each effect is guarded independently, so one failing does not skip the next. If they
     // shared a try block, losing the trial charge would silently cost the user their
     // prompts and part summaries too.
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueueUnlessWithdrawn).toHaveBeenCalledTimes(1);
     expect(sendEntryPush).toHaveBeenCalledWith("u1", "e1", "completed");
   });
 
@@ -126,7 +137,7 @@ describe("processEntry post-completion bookkeeping", () => {
     expect(res).toEqual({ status: "done" });
     // chargeTrialOnce resolves the account from the entry itself, so it takes only the id.
     // The two that DO carry a uid are the ones that mattered here.
-    expect(enqueue).toHaveBeenCalledWith(expect.anything(), {
+    expect(enqueueUnlessWithdrawn).toHaveBeenCalledWith(expect.anything(), "permanent", {
       entry_id: "e1",
       user_id: "permanent",
       generation: 1,
@@ -150,7 +161,7 @@ describe("processEntry post-completion bookkeeping", () => {
 
     await processEntry("e1", "anon", [noopStage]);
 
-    expect(enqueue).toHaveBeenCalledWith(expect.anything(), {
+    expect(enqueueUnlessWithdrawn).toHaveBeenCalledWith(expect.anything(), "permanent", {
       entry_id: "e1",
       user_id: "permanent",
       generation: 1,
@@ -250,6 +261,8 @@ describe("processEntry post-completion bookkeeping", () => {
     // The generation travels with the handoff. The claim already advanced it, so the
     // replacement has to name the number the row holds now, or it would arrive as its
     // own stale message and be archived instead of run (GOO-659).
+    // requeueEntryPipeline, which is db.ts's plain enqueue: this is entry_pipeline, not the
+    // post-enrichment queue the confirming pass reads as evidence.
     expect(enqueue).toHaveBeenCalledWith(expect.anything(), {
       entry_id: "e1",
       user_id: "permanent",
@@ -264,7 +277,7 @@ describe("processEntry post-completion bookkeeping", () => {
 
   it("still reports done when the post-enrichment enqueue rejects", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
-    vi.mocked(enqueue).mockRejectedValueOnce(new Error("pgmq unavailable"));
+    vi.mocked(enqueueUnlessWithdrawn).mockRejectedValueOnce(new Error("pgmq unavailable"));
 
     const res = await processEntry("e1", "u1", [noopStage]);
 
@@ -275,7 +288,7 @@ describe("processEntry post-completion bookkeeping", () => {
   it("reports the failure at warning rather than swallowing it", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
     const boom = new Error("pgmq unavailable");
-    vi.mocked(enqueue).mockRejectedValueOnce(boom);
+    vi.mocked(enqueueUnlessWithdrawn).mockRejectedValueOnce(boom);
 
     await processEntry("e1", "u1", [noopStage]);
 
@@ -295,7 +308,7 @@ describe("processEntry post-completion bookkeeping", () => {
 
     expect(res).toEqual({ status: "done" });
     expect(chargeTrialOnce).toHaveBeenCalledWith("e1");
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueueUnlessWithdrawn).toHaveBeenCalledTimes(1);
     expect(captureError).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
   });

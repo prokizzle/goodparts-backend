@@ -25,6 +25,7 @@ vi.mock("../db.ts", () => ({
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
+  parkWithdrawnMessage: vi.fn(async () => {}),
   // worker.ts now also pulls in deletion-register.ts, which imports these four from
   // db.ts. ESM named-import validation runs before any test, so a mock of a shared
   // module must cover every binding the whole graph imports from it — the same reason

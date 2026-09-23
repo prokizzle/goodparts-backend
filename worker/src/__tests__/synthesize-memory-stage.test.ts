@@ -34,7 +34,7 @@ describe("synthesizeMemoryStage crisis routing", () => {
     expect(sqlMock.mock.calls.some((call) => String(call[0]).includes("insert into public.memory"))).toBe(false);
   });
 
-  it("keeps the ordinary reflection path for non-crisis entries", async () => {
+  it("uses crisis-safe reflection when the current summary contains crisis language", async () => {
     const nonCrisis = context("I felt tense before work");
     nonCrisis.analysis = {
       title: null,
@@ -45,6 +45,6 @@ describe("synthesizeMemoryStage crisis routing", () => {
     };
     await synthesizeMemoryStage.run(nonCrisis);
 
-    expect(vi.mocked(chat).mock.calls[0]![0].user).toContain("self-led reflection");
+    expect(vi.mocked(chat).mock.calls[0]![0].user).toContain("crisis-safe posture");
   });
 });

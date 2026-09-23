@@ -18,7 +18,7 @@ import {
   userExists,
 } from "./db.ts";
 import { openAudioStream, deleteAudio } from "./storage.ts";
-import { submitTranscription } from "./assemblyai.ts";
+import { submitTranscription, VendorUploadUnrecordedError } from "./assemblyai.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
 import { analyzeStage } from "./stages/analyze.ts";
 import { detectPersonsStage } from "./stages/detect-persons.ts";
@@ -28,7 +28,13 @@ import { forecastStage } from "./stages/forecast.ts";
 import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
 import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
-import { collectionGate } from "./withdrawalGate.ts";
+import {
+  collectionGate,
+  enqueueUnlessWithdrawn,
+  registerVendorUpload,
+  reserveTranscriptionSubmission,
+  settleVendorSubmission,
+} from "./withdrawalGate.ts";
 import { summarizePartsStage } from "./stages/summarize-parts.ts";
 import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
 import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.ts";
@@ -93,6 +99,8 @@ export interface ProcessResult {
    */
   status: "done" | "skipped" | "failed" | "retry" | "handed-off" | "withdrawn";
   error?: string;
+  attempt?: number;
+  ownerId?: string;
 }
 
 /**
@@ -281,25 +289,129 @@ export async function processTranscription(
   // failed. This is the last point at which nothing irreversible has happened yet.
   assertTranscriptionCallbackConfigured(config.publicWebhookBase, config.transcriptionWebhookSecret);
 
-  // Last check before the upload, which deletes the audio once AssemblyAI accepts
-  // it. The drain's gate is a snapshot from before this function; a withdrawal
-  // that commits in between must still stop the submit. `unknown` leaves the
-  // message leased rather than uploading while the read failed.
-  const submitGate = await collectionGate(info.userId);
+  // Last check before the upload, which deletes the audio once AssemblyAI accepts it.
+  //
+  // A RESERVATION rather than a read, because a read cannot make this claim true. The
+  // drain's gate is a snapshot from before this function, and so was this one: a
+  // withdrawal committing between the select and submitTranscription would still have
+  // sent the audio to AssemblyAI. No lock can be held across the upload, so the
+  // reservation closes the race from the other end — it re-checks the withdrawal and
+  // re-stamps this run's claimed job in one transaction under lock_account_for_write, the
+  // lock withdraw_account_processing itself takes. Either the withdrawal is already
+  // committed and is seen here, or it commits after and finds an in-flight submission on
+  // the record, which confirmEnforcedCollectionWithdrawals refuses to stamp over.
+  // `unknown` leaves the message leased rather than uploading while the read failed.
+  const submitGate = await reserveTranscriptionSubmission(entryId, info.userId, claim.attempt);
   if (submitGate === "unknown") return { status: "retry" };
-  if (submitGate === "stop") return { status: "withdrawn" };
+  if (submitGate === "stop") return { status: "withdrawn", attempt: claim.attempt, ownerId: info.userId };
+  // The take was RE-OWNED while this run was getting here, at the generation it claimed.
+  //
+  // Archiving this message — which is what `skipped` does — would be the second time that
+  // mistake was made in this function: the entry-owner branch above already had to stop
+  // doing it and hand off instead. A claim re-owns `pipeline_jobs` and re-sends the queue
+  // rows naming the anonymous uid, but `pgmq.read` had already handed THIS row out, so no
+  // replacement exists for it (20260920000010 says as much in its own comment). Dropping it
+  // leaves an entry at 'transcribing' with its audio still in Storage, no provider id, and
+  // nothing driving it until recover_unsubmitted_transcriptions' 45 minutes elapse.
+  //
+  // The generation is this run's own: the reservation answers `moved` only while the job's
+  // attempt still matches, so `claim_anonymous_data` — which rewrites `user_id` and leaves
+  // `attempt` alone — has not moved the number the replacement must name.
+  if (submitGate === "moved") {
+    const current = await getEntry(entryId);
+    const newOwner = current?.user_id;
+    if (msgId !== null && newOwner !== undefined && newOwner !== info.userId) {
+      const handed = await handOffMessage(config.queues.transcription, msgId, {
+        entry_id: entryId,
+        user_id: newOwner,
+        generation: claim.attempt,
+      }).then(
+        (ok) => ok === true,
+        () => false,
+      );
+      console.warn("worker: take re-owned before the submit, handed to the new owner", entryId, newOwner);
+      // `retry` keeps the leased message when the handoff failed: it is then the only copy.
+      return { status: handed ? "handed-off" : "retry" };
+    }
+    // No message to hand over, or the owner could not be re-read. Keep the lease rather
+    // than archive it — leaving it is recoverable, and every other outcome here is not.
+    console.warn("worker: take re-owned before the submit, leaving the message leased", entryId);
+    return { status: "retry" };
+  }
+  // The job moved to a NEWER GENERATION while this run was getting here — a reanalysis
+  // reset it, a park released it, or recover_unsubmitted_transcriptions did. Its
+  // replacement owns the take now, and the guarded write after the upload would match
+  // nothing anyway.
+  if (submitGate === "stale") return { status: "skipped" };
 
   // Opened, not downloaded: the bytes flow from Storage straight into the upload and are
   // never all resident at once. The object is still untouched at this point, so a failure
   // anywhere in the transfer redelivers and re-reads it.
   const audio = await openAudioStream(info.audioPath);
   const webhookUrl = `${config.publicWebhookBase}/webhooks/transcription?entry_id=${entryId}`;
-  const transcriptId = await submitTranscription(
-    audio.body,
-    webhookUrl,
-    config.transcriptionWebhookSecret,
-    audio.contentLength,
-  );
+  // Captured from the recorder hook rather than returned, so the bookkeeping below can
+  // retire the row this run wrote without submitTranscription having to know about the
+  // register at all. A null url means the upload never completed (and there is nothing at
+  // the vendor to retire) or the hook never fired.
+  //
+  // An object rather than two `let`s so the catch below reads the values that the hook
+  // actually wrote: TypeScript's control-flow analysis does not follow assignments made
+  // inside a callback, and would narrow a plain `let` back to `null` at the very point the
+  // recovery has to look at it.
+  const vendorUpload: { url: string | null; recorded: boolean } = { url: null, recorded: false };
+  let transcriptId: string;
+  try {
+    transcriptId = await submitTranscription(
+      audio.body,
+      webhookUrl,
+      config.transcriptionWebhookSecret,
+      audio.contentLength,
+      // Awaited inside submitTranscription, between /v2/upload and /v2/transcript. This is
+      // the window where AssemblyAI holds the recording and the database has no handle for
+      // it; see the hook's call site for the whole argument. A throw here leaves the message
+      // leased and never reaches the create request, which is the intended fail-closed shape.
+      async (uploadUrl) => {
+        vendorUpload.url = uploadUrl;
+        // The entry anchor is what lets the row follow a claim: claim_anonymous_data
+        // re-owns entries but not deletion_register, so `user_id` alone names an account
+        // that may be deleted by the time anyone counts residue.
+        await registerVendorUpload(info.userId, uploadUrl, entryId);
+        vendorUpload.recorded = true;
+      },
+    );
+  } catch (err) {
+    // The fail-closed abort stands — this catch does not resume the submission, it only
+    // stops the run from taking the one handle to an existing vendor copy down with it.
+    //
+    // `/v2/upload` has already returned by the time the recorder runs, so AssemblyAI holds
+    // the complete recording; the create request never went out, so no transcript id exists
+    // and `entries.transcript_provider_id` stays null. AssemblyAI publishes no list-uploads
+    // endpoint, so nothing can ENUMERATE what this run uploaded: the redelivery simply
+    // uploads ANOTHER copy — audio_path is still set and recordTranscriptionSubmission never
+    // ran — and every aborted attempt adds one more orphan. What the row's `entry_id`
+    // (20260923000013) buys is not recovery but attribution: the copy is counted as residue
+    // against whoever owns the entry, including an account that inherited it from a claim.
+    //
+    // The timing is the whole point. `confirmOneCollectionWithdrawal`'s in-flight-submit
+    // clause shields this entry only while `j.updated_at > now() - interval '45 minutes'`;
+    // once the entry finally succeeds or fails past the ceiling, that clause stops matching
+    // and the next pass stamps effective_at with `unerased_vendor_copies = 0` over copies
+    // still at the vendor. Deferring this write to a later sweep is therefore the same as
+    // not doing it.
+    //
+    // The retry is the same insert that just failed, and it is
+    // `on conflict (artifact_kind, artifact_ref) do nothing`, so repeating it is safe. If it
+    // fails too, the url goes to the log and to Sentry — evidence for residue accounting
+    // only, never a handle for erasure: there is no delete for a bare upload.
+    const url = err instanceof VendorUploadUnrecordedError ? err.uploadUrl : vendorUpload.url;
+    if (url !== null && !vendorUpload.recorded) {
+      await registerVendorUpload(info.userId, url, entryId).catch((again: unknown) => {
+        console.error("worker: vendor upload left unrecorded at AssemblyAI", entryId, url, again);
+        captureError(again, { flow: "registerVendorUpload", entryId, userId: info.userId, uploadUrl: url });
+      });
+    }
+    throw err;
+  }
   // Persist the provider id (dedicated column) so the completion webhook and the
   // reconciliation sweep can correlate the callback back to this entry, and clear
   // audio_path BEFORE the irreversible delete below. If the delete ran first and
@@ -316,6 +428,49 @@ export async function processTranscription(
   // id over it, so the replacement reads as already-submitted and the new recording is
   // deleted with nothing holding its transcript.
   const recorded = await recordTranscriptionSubmission(entryId, info.audioPath, transcriptId, claim.attempt);
+  // Runs on BOTH outcomes, and the `false` one is the reason it exists.
+  //
+  // A refused write used to end the run with the transcript id only ever held in this local
+  // variable. AssemblyAI transcribes the recording regardless — the create already
+  // succeeded — so the take was billed, produced, and left with no row anywhere pointing at
+  // it: not on the entry, not in the deletion register, which meant the deletion drain
+  // could not erase it and every withdrawal-readiness clause read the account as having
+  // nothing at the vendor. The withdrawal drain parking a live mid-upload run is the way
+  // that happens on purpose (it advances the generation this predicate is guarded on), so
+  // the losing branch is exactly the branch an enforced withdrawal produces.
+  //
+  // RETRIED IN THIS RUN, because no later delivery and no sweep can do it instead.
+  //
+  // This used to be an afterCompletion call whose `false` nobody read, which made a failed
+  // settle indistinguishable from an optional effect. It is not one. Neither of the two
+  // routes back here exists:
+  //   * the redelivery of this very message hits the already-submitted early return above
+  //     (audio_path null + provider id set) and returns `done` without touching the books —
+  //     and on the `recorded === false` branch it does not even get that far, because the
+  //     guard that refused the write is the guard claimJob re-tests, so the delivery is
+  //     refused as a superseded generation;
+  //   * a sweep cannot find the work: `deletion_register` is keyed on
+  //     `(artifact_kind, artifact_ref)` with no entry_id, so nothing can look up what this
+  //     run uploaded, and AssemblyAI publishes no list-uploads endpoint.
+  // The same reason registerVendorUpload's own recovery retries inside this run one step
+  // earlier, and the same transient failures — a deadlock, a lock_timeout on
+  // lock_account_for_write, a pooled connection dropped, pool exhaustion at max: 5 — which a
+  // second attempt moments later wins. The settle is idempotent by construction (the
+  // transcript insert is on-conflict, the upload delete is keyed on a url), so repeating it
+  // is free.
+  //
+  // It still must not throw, which is why this is a report and not a rejection: the call
+  // sits between the entry write and deleteAudio below with audio_path already null, so an
+  // escaping rejection would strand the Storage object for good. See settleVendorSubmission
+  // for that trade.
+  //
+  // `entryId` as well as the owner, because `info.userId` is a read from BEFORE the network
+  // upload and a claim can invalidate it mid-flight: it re-owns the entry and its job, leaves
+  // `attempt` alone, deletes the anonymous source account, and does not move
+  // `deletion_register` rows. The settle re-reads the owner under that account's lock and
+  // files the transcript there; the pre-upload uid is still passed separately because the
+  // upload row this run wrote carries it and nothing else matches it.
+  await settleVendorSubmissionOrReport(entryId, info.userId, vendorUpload.url, transcriptId, recorded);
   if (!recorded) {
     // The entry moved on: this upload is the orphan. Do NOT delete the object -- it is no
     // longer the one this run read, and the run that owns it still needs it.
@@ -324,6 +479,91 @@ export async function processTranscription(
   }
   await deleteAudio(info.audioPath); // residency ends here — AssemblyAI now holds it
   return { status: "done" }; // "done" = submitted; the webhook completes it
+}
+
+/**
+ * How many times the vendor settle is attempted before the run gives up on it.
+ *
+ * Bounded, and bounded low. The retries sit between the entry write and `deleteAudio`, so
+ * looping holds the pgmq lease open and delays the only deletion of the user's recording
+ * this run will ever do; and every failure reachable here is transient
+ * (`reserveTranscriptionSubmission` answers `unknown` on a database error and never reaches
+ * the upload, so a wholly-down database does not get this far). Three rather than
+ * registerVendorUpload's two only because this one is not running inside the upload/create
+ * gap, where each extra round holds an unreferenced copy at the vendor for longer.
+ *
+ * No backoff, for the reason that constant gives: a deadlock victim is told after the
+ * conflicting transaction has already rolled back, and sleeping helps only the one failure —
+ * pool exhaustion — that a longer wait does not reliably fix either.
+ *
+ * Exported so the test can pin the bound rather than a literal.
+ */
+export const VENDOR_SETTLE_ROUNDS = 3;
+
+/**
+ * Close the vendor books for a submission AssemblyAI has already accepted, retrying in the
+ * run and reporting — never throwing — when the retries are spent.
+ *
+ * Returns whether it settled. The one call site deliberately does not branch on it — the
+ * run carries on either way, because both alternatives are worse than the residue: throwing
+ * strands the Storage object (audio_path is already null by then), and keeping the message
+ * leased only burns deliveries against a generation claimJob will refuse. The answer is
+ * returned rather than dropped so that a future caller in a position to act on it does not
+ * have to rediscover which of the two failures it is looking at.
+ *
+ * THE TWO EXHAUSTED OUTCOMES ARE NOT THE SAME SIZE, so they are not reported at the same
+ * level:
+ *   * `recordedOnEntry` — `entries.transcript_provider_id` holds the id, so the transcript
+ *     is still reachable by the entry-anchored readiness clause and the deletion drain can
+ *     still erase it. What is lost is the retirement of the `assemblyai_upload` row, which
+ *     confirmOneCollectionWithdrawal counts into `unerased_vendor_copies` unconditionally
+ *     and no drain ever clears: a healthy submission reported as permanent residue.
+ *     Over-reporting is the safe direction — `warning`, not silence, because it is
+ *     permanent.
+ *   * refused — the id is on no row anywhere. The entry does not hold it, the register row
+ *     was not written, and `confirmOneCollectionWithdrawal`'s backfill only reaches ids that
+ *     ARE on an entry. AssemblyAI keeps transcribing and keeps the result; nothing this
+ *     worker can send will ever erase it, and the id exists only in this frame. That is an
+ *     `error`, and the log line plus the Sentry tag are the last places it is written down.
+ */
+async function settleVendorSubmissionOrReport(
+  entryId: string,
+  registeredUnder: string,
+  uploadUrl: string | null,
+  transcriptId: string,
+  recordedOnEntry: boolean,
+): Promise<boolean> {
+  let last: unknown;
+  for (let round = 0; round < VENDOR_SETTLE_ROUNDS; round += 1) {
+    try {
+      await settleVendorSubmission(entryId, registeredUnder, uploadUrl, transcriptId, recordedOnEntry);
+      return true;
+    } catch (err) {
+      last = err;
+      console.warn("worker: vendor settle failed, retrying before the run returns", entryId, round + 1, err);
+    }
+  }
+  console.error(
+    recordedOnEntry
+      ? "worker: vendor settle exhausted, the upload row stays outstanding against this account"
+      : "worker: vendor settle exhausted, AssemblyAI holds a transcript no row can name",
+    entryId,
+    transcriptId,
+    uploadUrl,
+  );
+  captureError(
+    last,
+    {
+      flow: "settleVendorSubmission",
+      entryId,
+      userId: registeredUnder,
+      transcriptId,
+      uploadUrl: uploadUrl ?? undefined,
+      recordedOnEntry: recordedOnEntry ? "true" : "false",
+    },
+    recordedOnEntry ? "warning" : "error",
+  );
+  return false;
 }
 
 /**
@@ -392,7 +632,7 @@ export async function processEntry(
   // destination that has already withdrawn.
   const entryGate = await collectionGate(claim.ownerId);
   if (entryGate === "unknown") return { status: "retry" };
-  if (entryGate === "stop") return { status: "withdrawn" };
+  if (entryGate === "stop") return { status: "withdrawn", attempt: claim.attempt, ownerId: claim.ownerId };
 
   // The OWNER comes from the entry row, not from the queued payload.
   //
@@ -572,16 +812,37 @@ export async function processEntry(
     await afterCompletion("chargeTrialOnce", entryId, current, async () => {
       await chargeTrialOnce(entryId);
     });
-    await afterCompletion("enqueuePostEnrichment", entryId, current, () =>
-      enqueue(config.queues.postEnrichment, {
+    // GATED AND LOCKED, not a bare enqueue.
+    //
+    // q_post_enrichment being empty for an account is one of the four things
+    // confirmOneCollectionWithdrawal reads as proof that "queued jobs stopped" before it
+    // stamps effective_at. The only gate this run ever passed for that queue is the
+    // collectionGate read at the top of processEntry, and the stage list runs between them
+    // — minutes, and a withdrawal can commit anywhere in that window. An unlocked send
+    // could therefore put a message on that queue for an account whose enforcement had just
+    // been certified, making the certificate false the moment after it was written.
+    //
+    // enqueueUnlessWithdrawn re-reads the withdrawal and sends in one transaction holding
+    // the same account lock the confirming pass holds across its snapshot, so the two
+    // serialise: the pass sees the message, or this send sees the withdrawal.
+    //
+    // A `stopped` is not a loss to report. Post-enrichment is additive and individually
+    // non-fatal, the entry is already enriched and complete, and the account has asked us
+    // to stop deriving from it — which is the same outcome drainPostEnrichment produces for
+    // a message that does reach the queue.
+    await afterCompletion("enqueuePostEnrichment", entryId, current, async () => {
+      const sent = await enqueueUnlessWithdrawn(config.queues.postEnrichment, current, {
         entry_id: entryId,
         user_id: current,
         // The generation this run completed under. A reanalysis started while this message
         // is queued advances it, which is what lets the consumer tell a stale delivery from
         // the one its own run enqueued (GOO-659).
         generation: claim.attempt,
-      }),
-    );
+      });
+      if (sent === "stopped") {
+        console.warn("pipeline: post-enrichment withheld for withdrawn account", entryId, current);
+      }
+    });
     // Here, not after post-enrichment: this is the moment the user's analysis exists and
     // the entry is worth opening. Post-enrichment is additive, individually non-fatal,
     // and may legitimately do nothing — waiting for it would make the notification late

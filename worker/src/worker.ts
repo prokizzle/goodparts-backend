@@ -1,6 +1,7 @@
 import { config } from "./config.ts";
 import {
   archiveMessage,
+  parkWithdrawnMessage,
   entryOwners,
   failEntryAndJob,
   getEntry,
@@ -14,8 +15,17 @@ import {
   userExists,
   userExistsForWrite,
 } from "./db.ts";
-import type { PipelineMessage } from "./db.ts";
+// The stranded-completion sweep's three bindings are reached through a NAMESPACE import
+// rather than added to the named list above, and that is deliberate. Two dozen test files
+// replace this module wholesale with `vi.mock("../db.ts", factory)`; a NAMED import of a
+// binding a factory does not list fails ESM validation when the module loads, so adding
+// three names here would break files that never call the sweep at all. A namespace access
+// resolves at the call instead, which only the sweep and its own tests reach.
+import * as db from "./db.ts";
+import type { PipelineMessage, StrandedCompletion } from "./db.ts";
 import { drainDeletionRegister } from "./deletion-register.ts";
+import { endLiveActivities } from "./apns-sender.ts";
+import { sendEntryPush } from "./push-sender.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
@@ -23,7 +33,6 @@ import { isUuid, mapWithConcurrency } from "./util.ts";
 import {
   collectionGate,
   confirmEnforcedCollectionWithdrawals,
-  releaseParkedTranscriptionJob,
 } from "./withdrawalGate.ts";
 import { queueWithdrawalAction, transcriptionWithdrawalAction } from "./withdrawalQueue.ts";
 
@@ -194,7 +203,8 @@ export async function drainTranscription(): Promise<number> {
               }
             }
           } else if (action === "park") {
-            await releaseParkedTranscriptionJob(m.entryId);
+            await parkWithdrawnMessage("transcription", m.msgId, m.entryId, audio?.userId || m.userId, m.generation);
+            continue;
           }
           // park and withhold both retire the message and neither fails the entry.
           // Withhold does NOT register the provider id: the deletion drain would
@@ -320,7 +330,7 @@ export async function drainTranscription(): Promise<number> {
       if (result.status === "withdrawn") {
         // The account withdrew after the snapshot above and before the upload.
         // processTranscription rechecked under the account lock and did not submit.
-        await archiveMessage(config.queues.transcription, m.msgId);
+        await parkWithdrawnMessage("transcription", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
         console.warn("worker: transcription parked at the upload gate", m.entryId);
         continue;
       }
@@ -387,7 +397,13 @@ export async function drainEntryPipeline(): Promise<number> {
           if (moved === "unknown" || moved !== "stop") return;
         }
         if (queueWithdrawalAction("entry_pipeline") === "park") {
-          await archiveMessage(config.queues.entryPipeline, m.msgId);
+          await parkWithdrawnMessage(
+            "entry_pipeline",
+            m.msgId,
+            m.entryId,
+            current,
+            m.generation,
+          );
           console.warn("worker: entry pipeline parked for withdrawn account", m.entryId);
         }
         return;
@@ -534,7 +550,7 @@ export async function drainEntryPipeline(): Promise<number> {
       }
       const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation);
       if (result.status === "withdrawn") {
-        await archiveMessage(config.queues.entryPipeline, m.msgId);
+        await parkWithdrawnMessage("entry_pipeline", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
         console.warn("worker: entry pipeline parked at the claim gate", m.entryId);
         return;
       }
@@ -712,6 +728,120 @@ export async function drainSeedPrompts(): Promise<number> {
   return messages.length;
 }
 
+/**
+ * How often the stranded-completion sweep actually scans, regardless of how fast the poll
+ * loop spins.
+ *
+ * The scan has no index to sit on -- `pipeline_jobs.status` is not indexed, and
+ * `entries_user_status_idx` is keyed on user_id first -- so it is a table scan, and the poll
+ * loop runs every two seconds when idle. reconcile_abandoned_pipeline_jobs solves the same
+ * problem by living in cron at five minutes; this one is in the worker because the effects
+ * it has to replay (the push, the Lock Screen card) are not things SQL can send, so it paces
+ * itself instead. A minute is well inside the grace it is detecting against, so the pacing
+ * adds at most one minute to the recovery bound and nothing to its certainty.
+ */
+const STRANDED_SWEEP_INTERVAL_MS = 60_000;
+
+/**
+ * How many stranded completions one pass will finish.
+ *
+ * A ceiling, not a target: the pair is produced by instance death, so a backlog means
+ * something larger was wrong and the effects below (a push and an APNs session per entry)
+ * should not all be attempted inside one poll. Whatever is left is still there next minute.
+ */
+const STRANDED_SWEEP_LIMIT = 20;
+
+/** Set by the sweep itself; `0` makes the first call of a process always scan. */
+let nextStrandedSweepAt = 0;
+
+/**
+ * Finish the completions an abandoned run left behind, and replay what it owed (GOO-685).
+ *
+ * THE PAIR THIS RECOVERS is (entries.status = 'enriched', pipeline_jobs.status = 'running').
+ * processEntry writes the first and then calls completeJob; anything that kills the instance
+ * between those two statements leaves the pair, and until now nothing looked at it again --
+ * see findStrandedCompletions for why each existing sweep passes it over. The entry is on
+ * the user's screen as finished, so re-running the pipeline would be wrong; what is missing
+ * is only the completion, and everything processEntry does after it.
+ *
+ * So this finishes rather than retries. db.finishStrandedCompletion makes completeJob's own
+ * once-only 'running' -> 'done' transition, which is what stops this from becoming a second
+ * driver: if the run turns out to be alive, or another instance's sweep got there first,
+ * the UPDATE matches nothing, this returns false, and only the winner replays the effects.
+ * That is the identical contract processEntry follows when completeJob returns false.
+ *
+ * The effects are replayed in the same order processEntry runs them, and with the same
+ * error contract: the entry is already analysed, so none of them may fail it. The
+ * post-enrichment enqueue is the exception that is NOT best-effort here -- losing it means
+ * the entry never gets an embedding, summaries or prompts, and nothing would notice -- so it
+ * rides inside the transition's transaction rather than after it.
+ *
+ * Residual window, stated rather than hidden: the transition commits before the push is
+ * sent, so an instance that dies in between loses the push and the trial charge for that
+ * entry. That is exactly the window processEntry has always had below completeJob, and it is
+ * the right way round -- the reverse order would re-send a push every time the sweep ran.
+ */
+export async function drainStrandedCompletions(now: number = Date.now()): Promise<number> {
+  if (now < nextStrandedSweepAt) return 0;
+  nextStrandedSweepAt = now + STRANDED_SWEEP_INTERVAL_MS;
+
+  // An empty list on error, not a throw: the caller is the poll loop, and a scan that fails
+  // must not skip the queue drains. The next pass tries again a minute later.
+  const stranded: StrandedCompletion[] = await db
+    .findStrandedCompletions(STRANDED_SWEEP_LIMIT)
+    .catch((err: unknown) => {
+      console.error("worker: stranded-completion scan failed", err);
+      return [] as StrandedCompletion[];
+    });
+
+  let finished = 0;
+  for (const s of stranded) {
+    try {
+      // A CHEAP SKIP, NOT THE GATE. The only thing the withdrawal decides here is
+      // post_enrichment, which queueWithdrawalAction drops for a withdrawn account -- the
+      // same answer drainPostEnrichment gives the message at consumption time. The completion
+      // itself, the trial charge and the push are all about work that was finished BEFORE the
+      // withdrawal, so stopping them would not un-collect anything; it would only leave the
+      // job row inconsistent with an entry the user can already read.
+      //
+      // THIS READ DOES NOT DECIDE THE SEND. finishStrandedCompletion re-reads the withdrawal
+      // under lock_account_for_write, inside the same transaction as the send, because that is
+      // the only place the two serialise with confirmEnforcedCollectionWithdrawals: an answer
+      // read out here is a snapshot, and the stamp can land between it and the commit, leaving
+      // a withdrawal record that certifies "queued jobs stopped" for an account with LLM work
+      // on q_post_enrichment. What survives out here is only the skip below.
+      const gate = await collectionGate(s.userId);
+      if (gate === "unknown") {
+        // Unknown is not "proceed", even now that the decision is re-taken under the lock:
+        // a database that cannot answer this read is one to come back to in a minute rather
+        // than to take an account lock against. Leaving the pair costs one more pass.
+        console.warn("worker: stranded completion withdrawal lookup failed, left", s.entryId);
+        continue;
+      }
+      if (!(await db.finishStrandedCompletion(s.entryId, s.userId, s.attempt))) {
+        // Someone else owns this completion -- a live run, or another instance's sweep. They
+        // own the effects with it, so nothing is replayed here.
+        continue;
+      }
+      finished += 1;
+      console.warn("worker: finished a stranded completion", s.entryId, s.userId);
+      // Idempotent on the entry (`where trial_counted_at is null`), so a later pass that
+      // reaches it again charges nothing twice. Reported rather than silent for the same
+      // reason afterCompletion reports it: a lost charge under-counts the user against the
+      // free-entry gate in submit_entry.
+      await db.chargeTrialOnce(s.entryId).catch((err: unknown) => {
+        console.error("worker: stranded completion trial charge failed", s.entryId, err);
+      });
+      // Both cannot throw by contract (GOO-355).
+      await sendEntryPush(s.userId, s.entryId, "completed");
+      await endLiveActivities(s.userId, s.entryId);
+    } catch (err) {
+      console.error("worker: stranded completion error", s.entryId, err);
+    }
+  }
+  return finished;
+}
+
 export async function runLoop(): Promise<void> {
   console.log(
     "worker: started, polling",
@@ -739,6 +869,15 @@ export async function runLoop(): Promise<void> {
       //   - it never throws (best-effort by contract), so a failure here cannot reach the
       //     catch below and cannot disturb the queue drains above.
       await drainDeletionRegister();
+      // The stranded-completion sweep (GOO-685) is likewise NOT counted into `processed`,
+      // and for the first of drainDeletionRegister's two reasons: it paces itself on a
+      // clock, so counting the entries it finished would suppress the idle sleep on the one
+      // pass per minute that does any work, spinning the loop against queues that are empty.
+      // It is also not queue progress in the first place -- nothing it touches came off a
+      // queue, which is the whole point of it.
+      await drainStrandedCompletions().catch((err) => {
+        console.error("worker: stranded-completion sweep failed", err);
+      });
       // Confirming enforcement is not queue progress. A failure here must not
       // skip the idle sleep or retry a live message.
       await confirmEnforcedCollectionWithdrawals().catch((err) => {

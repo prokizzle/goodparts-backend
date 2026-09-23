@@ -30,11 +30,22 @@ vi.mock("../sentry.ts", () => ({
   initSentry: vi.fn(),
   flushSentry: vi.fn(async () => {}),
 }));
+vi.mock("../withdrawalGate.ts", () => ({
+  collectionGate: vi.fn(async () => "proceed"),
+  reserveTranscriptionSubmission: vi.fn(async () => "reserved"),
+  registerVendorUpload: vi.fn(async () => {}),
+  settleVendorSubmission: vi.fn(async () => {}),
+  // The post-enrichment enqueue is no longer db.ts's unlocked `enqueue`: it takes the
+  // account lock and re-checks the withdrawal in the same transaction that sends, so the
+  // confirming pass cannot stamp effective_at with this message about to appear behind it.
+  enqueueUnlessWithdrawn: vi.fn(async () => "enqueued"),
+}));
 vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { processEntry } from "../pipeline.ts";
-import { failEntryAndJob, getEntry, completeJob, chargeTrialOnce, enqueue } from "../db.ts";
+import { failEntryAndJob, getEntry, completeJob, chargeTrialOnce } from "../db.ts";
+import { enqueueUnlessWithdrawn } from "../withdrawalGate.ts";
 import { captureError } from "../sentry.ts";
 import { sendEntryPush } from "../push-sender.ts";
 import { endLiveActivities } from "../apns-sender.ts";
@@ -129,7 +140,7 @@ describe("processEntry completion guard", () => {
 
     expect(res).toEqual({ status: "skipped" });
     expect(chargeTrialOnce).not.toHaveBeenCalled();
-    expect(enqueue).not.toHaveBeenCalled();
+    expect(enqueueUnlessWithdrawn).not.toHaveBeenCalled();
     expect(sendEntryPush).not.toHaveBeenCalled();
     expect(endLiveActivities).not.toHaveBeenCalled();
     // A lost race is not a failure: the work is done, just not by this run.
@@ -144,7 +155,7 @@ describe("processEntry completion guard", () => {
 
     expect(res).toEqual({ status: "done" });
     expect(chargeTrialOnce).toHaveBeenCalledTimes(1);
-    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(enqueueUnlessWithdrawn).toHaveBeenCalledTimes(1);
     expect(sendEntryPush).toHaveBeenCalledTimes(1);
     expect(endLiveActivities).toHaveBeenCalledTimes(1);
   });

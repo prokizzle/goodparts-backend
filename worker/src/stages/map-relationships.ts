@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize } from "../util.ts";
 import type { Stage } from "./types.ts";
 
@@ -85,6 +86,7 @@ async function candidatePartNames(
 }
 
 async function upsertRelationships(
+  tx: any,
   userId: string,
   relationships: MappedRelationship[],
 ): Promise<void> {
@@ -94,12 +96,12 @@ async function upsertRelationships(
     // canonicalize() returns "" for non-canonicalizable names — skip, matching the backend.
     if (!srcCanonical || !tgtCanonical) continue;
 
-    const srcRows = await sql<{ id: string }[]>`
+    const srcRows = await tx<{ id: string }[]>`
       select id from public.parts
       where user_id = ${userId} and canonical_name = ${srcCanonical}
       limit 1
     `;
-    const tgtRows = await sql<{ id: string }[]>`
+    const tgtRows = await tx<{ id: string }[]>`
       select id from public.parts
       where user_id = ${userId} and canonical_name = ${tgtCanonical}
       limit 1
@@ -108,7 +110,7 @@ async function upsertRelationships(
     const targetPartId = tgtRows[0]?.id ?? null;
     if (!sourcePartId || !targetPartId) continue;
 
-    await sql`
+    await tx`
       insert into public.part_relationships
         (user_id, source_part_id, target_part_id, type, strength, evidence)
       values
@@ -125,6 +127,7 @@ async function upsertRelationships(
 export const mapRelationshipsStage: Stage = {
   name: "mapping",
   async run(ctx) {
+    if (ctx.analysis?.crisisDetected) return;
     const names = await candidatePartNames(ctx.userId, ctx.analysis?.parts);
     if (names.length < 2) return; // nothing to relate
 
@@ -142,6 +145,25 @@ export const mapRelationshipsStage: Stage = {
     const { relationships } = parseRelationships(raw);
     if (relationships.length === 0) return;
 
-    await upsertRelationships(ctx.userId, relationships);
+    // The crisis check at the top of this stage is NOT a fence for these writes: it read
+    // this run's own in-memory analysis, taken before the LLM call above, and a newer crisis
+    // generation can claim the job and clear the entry's parts while that call is in flight.
+    // The stale run would then pass the guard and upsert relationships for the very parts
+    // that run had just removed — a crisis entry showing a parts graph again, which is the
+    // same hole analyze.ts closed for `entry_parts` (GOO-659).
+    //
+    // Same mechanism, so the two stages cannot disagree: ONE account-locked transaction that
+    // re-asks the claim INSIDE the lock. A fence taken before the lock is only a fence until
+    // the lock blocks — this run can sit behind the crisis run's transaction for as long as
+    // it holds the account, and everything it learned beforehand is stale by the time it is
+    // let through.
+    //
+    // The owner comes from the entry row read INSIDE that transaction, not from
+    // `ctx.userId`. Under the stale uid the part lookups in `upsertRelationships` match
+    // nothing and every relationship is skipped, so the stage writes nothing at all and
+    // reports no error while doing it — see ./entry-owner-lock.ts.
+    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+      await upsertRelationships(tx, owner, relationships);
+    });
   },
 };

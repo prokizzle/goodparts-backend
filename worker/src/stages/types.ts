@@ -55,6 +55,8 @@ export interface AnalysisResult {
   themes: string[];
   summary: string;
   parts: DetectedPart[];
+  /** Set by the deterministic crisis classifier, not supplied by the model. */
+  crisisDetected?: boolean;
 }
 
 const VALID_ROLES = new Set(["PROTECTOR", "EXILE", "FIREFIGHTER", "MANAGER", "UNKNOWN"]);

@@ -17,6 +17,7 @@ vi.mock("../db.ts", () => ({
   enqueue: vi.fn(async () => {}),
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),
+  parkWithdrawnMessage: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
   StaleGenerationError: class StaleGenerationError extends Error {},
@@ -30,7 +31,7 @@ vi.mock("../stages/seed-prompts.ts", () => ({ processSeed: vi.fn(async () => {})
 
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainPostEnrichment, drainTranscription } from "../worker.ts";
-import { archiveMessage, entryOwners, failEntryAndJob, getEntryAudio, readJobs, sql } from "../db.ts";
+import { archiveMessage, entryOwners, failEntryAndJob, getEntryAudio, parkWithdrawnMessage, readJobs, sql } from "../db.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "../pipeline.ts";
 
 const OWNER = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -60,9 +61,9 @@ describe("drains stop a withdrawn account", () => {
 
     expect(processTranscription).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
-    // Gate select, then release the job to pending. Not an erasure insert.
-    expect(sql).toHaveBeenCalledTimes(2);
+    expect(parkWithdrawnMessage).toHaveBeenCalledWith("transcription", 4, ENTRY, OWNER, null);
+    // The parking transaction owns archive + job release; the mock leaves only the gate read.
+    expect(sql).toHaveBeenCalledTimes(1);
     expect(failEntryAndJob).not.toHaveBeenCalled();
   });
 
@@ -118,7 +119,7 @@ describe("drains stop a withdrawn account", () => {
 
     expect(processEntry).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 4);
+    expect(parkWithdrawnMessage).toHaveBeenCalledWith("entry_pipeline", 4, ENTRY, OWNER, null);
   });
 
   it("drops post-enrichment without calling the model", async () => {

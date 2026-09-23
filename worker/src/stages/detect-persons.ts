@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize, clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
 
@@ -156,6 +157,7 @@ export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson
 }
 
 async function upsertPersons(
+  tx: any,
   userId: string,
   entryId: string,
   persons: DetectedPerson[],
@@ -167,7 +169,11 @@ async function upsertPersons(
 
     // The RPC owns the persons upsert (confidence-gated retyping, GOO-329) and the
     // entry_persons mention insert, atomically. service_role connection required.
-    const rows = await sql<{ person_id: string; old_kind: string; new_kind: string; retyped: boolean }[]>`
+    //
+    // On the caller's transaction, not the pool, so every person in one detection lands
+    // under one account lock and one answer from the generation fence. Issued loose they
+    // straddled both.
+    const rows = await tx<{ person_id: string; old_kind: string; new_kind: string; retyped: boolean }[]>`
       select * from public.reconcile_person(
         ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
         ${a.kindConfidence}, ${a.relationshipConfidence},
@@ -217,6 +223,19 @@ export const detectPersonsStage: Stage = {
     const { persons } = parsePersonDetection(raw);
     if (persons.length === 0) return;
 
-    await upsertPersons(ctx.userId, ctx.entryId, persons);
+    // LOCKED AND FENCED, like its two neighbours in ENTRY_STAGES, which it was not.
+    //
+    // `reconcile_person` is the same shape of write as analyze.ts's `reconcile_part` — an
+    // account-scoped RPC keyed on (user_id, entry_id), writing `persons` and
+    // `entry_persons` — and it was issued on the pool under `ctx.userId` with no account
+    // lock and no generation check at all. So it carried BOTH halves of the defect its
+    // neighbours only had one of: a superseded run still wrote, and a run whose entry had
+    // been re-owned mid-stage called the RPC under the old uid, where its own tenancy guard
+    // raises `entry_not_found` (P0002) and fails the whole entry. `reconcile_person` does
+    // not take `lock_account_for_write` itself either, unlike `reconcile_part`, so this was
+    // the only place that lock could come from. See ./entry-owner-lock.ts.
+    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+      await upsertPersons(tx, owner, ctx.entryId, persons);
+    });
   },
 };

@@ -217,6 +217,13 @@ select set_eq(
        -- predicate has_withdrawn_processing take a uid argument instead and so are
        -- deliberately absent here -- they hold no client grant at all.
        ('current_processing_withdrawals()',                  'authenticated'),
+       ('active_processing_withdrawals(uuid)',                'authenticated'),
+       -- The zero-argument form is COMPATIBILITY (20260923000007), not a second door. It
+       -- derives the caller from auth.uid() and delegates to the parameterized one, so it is
+       -- no weaker; it exists because web and app bundles deploy independently of the
+       -- migrations and 20260923000004's bare drop would have 42883'd every already-shipped
+       -- caller. Delete this line when the signature goes.
+       ('active_processing_withdrawals()',                    'authenticated'),
        ('reinstate_account_processing(text)',                'authenticated'),
        ('withdraw_account_processing(text)',                 'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),

@@ -15,7 +15,7 @@
 --     converting a withdrawal into deletion or a subscription cancellation.
 
 begin;
-select plan(38);
+select plan(41);
 
 -- Alice withdraws; Bob must be untouched by everything Alice does.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -166,12 +166,28 @@ select is(
   2,
   'the caller reads their own withdrawal history, both episodes'
 );
+select is(
+  (select count(*)::int from public.active_processing_withdrawals('a1111111-1111-1111-1111-111111111111')),
+  1,
+  'the active-only RPC returns the current episode without history rows'
+);
+set local "request.headers" = '{"x-goodparts-expected-uid":"a1111111-1111-1111-1111-111111111111"}';
+select throws_ok(
+  $$ select public.active_processing_withdrawals('b2222222-2222-2222-2222-222222222222') $$,
+  '28000', 'session_mismatch', 'the active-only RPC rejects an expected-UID session mismatch'
+);
+set local "request.headers" = '{}';
 
 set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
 select is(
   (select count(*)::int from public.current_processing_withdrawals()),
   0,
   'the history is scoped to the caller, who cannot see another account''s'
+);
+select is(
+  (select count(*)::int from public.active_processing_withdrawals('b2222222-2222-2222-2222-222222222222')),
+  0,
+  'the active-only RPC is scoped to the caller'
 );
 
 -- ---- The table itself is restricted ----

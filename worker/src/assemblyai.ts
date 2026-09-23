@@ -40,6 +40,85 @@ function requireApiKey(): string {
 }
 
 /**
+ * Told about the vendor copy that `/v2/upload` just created, BEFORE `/v2/transcript` runs.
+ *
+ * Awaited, and a rejection aborts the submission: see the call site below for why the
+ * record has to be durable before the create request is allowed to go out.
+ *
+ * Takes the ENTRY as well as the url, and the second argument is the one that makes the
+ * record survive. A `deletion_register` row's recorded uid is the owner this run read before
+ * the network upload; `claim_anonymous_data` can re-own the entry and delete that account
+ * mid-flight, and it does not reattribute the register — so a row anchored only on the uid is
+ * invisible to the account that inherited the work (20260923000013). The entry is the handle
+ * a claim MOVES rather than destroys, so it is the one that still resolves afterwards.
+ *
+ * `null` when the callback URL names no entry: an unanchored row is still far better than no
+ * row, because an unrecorded upload can never be named again at all.
+ */
+export type VendorUploadRecorder = (uploadUrl: string, entryId: string | null) => Promise<void>;
+
+/**
+ * The entry this submission's completion callback will name.
+ *
+ * Read from the webhook URL rather than taken as its own parameter, and that is deliberate
+ * rather than thrifty: this URL is the system's existing statement of which entry the
+ * transcript belongs to. AssemblyAI calls it back verbatim and the webhook handler resolves
+ * the entry from the same `entry_id` parameter, so an anchor derived from it cannot disagree
+ * with the entry the completion lands on — whereas a second, separately-passed id could.
+ *
+ * Total, never throwing. A malformed or entry-less URL simply yields null and the upload is
+ * recorded without an anchor; the request itself is the caller's to get right, and failing an
+ * upload record over URL parsing would trade the whole row for the anchor.
+ */
+function callbackEntryId(webhookUrl: string): string | null {
+  try {
+    return new URL(webhookUrl).searchParams.get("entry_id");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The recorder rejected: `/v2/upload` has already returned, AssemblyAI holds the whole
+ * recording, and the database does not.
+ *
+ * This exists so the upload URL survives the abort as DATA rather than as a local variable
+ * in whichever frame happened to assign it first. The caller's only other route to it is the
+ * hook's own `vendorUploadUrl = uploadUrl` landing before the `await` inside it — a silent
+ * dependency on statement ordering inside a callback, which is not something the abort path
+ * should rest on. With the url on the error the caller can retry the record before it
+ * returns, which is the only moment it still can: `deletion_register` is keyed on
+ * `(artifact_kind, artifact_ref)`, and AssemblyAI publishes no list-uploads endpoint, so
+ * nothing can enumerate what this run uploaded. (The row's `entry_id` anchor, 20260923000013,
+ * is what makes a RECORDED copy findable after a claim; it cannot make an unrecorded one
+ * findable at all.) Once this run ends nothing can name that copy again.
+ *
+ * The cause's message is carried into this one. It is the operational fact (a deadlock, a
+ * lock timeout, a dropped pooled connection) and burying it behind `cause` would mean the
+ * Cloud Run log line no longer says why the submission aborted.
+ */
+export class VendorUploadUnrecordedError extends Error {
+  readonly uploadUrl: string;
+  /**
+   * The entry the abandoned copy belongs to, for the caller's retry to anchor the row on.
+   *
+   * Carried for the same reason the url is: the retry is the last moment anything can write
+   * this row, and a row written under the pre-upload uid alone is unreachable from the
+   * account that inherits the entry (20260923000013). Recovering the url and then filing it
+   * in the unreachable shape would be recovering the row and losing the point of it.
+   */
+  readonly entryId: string | null;
+
+  constructor(uploadUrl: string, entryId: string | null, cause: unknown) {
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    super(`assemblyai: the vendor copy at ${uploadUrl} could not be recorded: ${detail}`, { cause });
+    this.name = "VendorUploadUnrecordedError";
+    this.uploadUrl = uploadUrl;
+    this.entryId = entryId;
+  }
+}
+
+/**
  * Upload the audio, then create a transcript with an AssemblyAI webhook callback.
  * Returns the transcript id; does NOT poll — completion arrives via the webhook.
  *
@@ -50,12 +129,16 @@ function requireApiKey(): string {
  *   set, and this endpoint has only ever been given a length-delimited body; passing it
  *   through keeps the request on the wire identical to what it was when `audio` was a
  *   Uint8Array, rather than betting that chunked is accepted.
+ * @param onVendorUpload Called with the upload URL the moment AssemblyAI has the audio, and
+ *   awaited before the create request. Optional only so the two calls stay separable in
+ *   tests; the pipeline always passes one.
  */
 export async function submitTranscription(
   audio: Uint8Array | ReadableStream<Uint8Array>,
   webhookUrl: string,
   webhookSecret: string,
   contentLength: number | null = null,
+  onVendorUpload: VendorUploadRecorder | null = null,
 ): Promise<string> {
   const key = requireApiKey();
   const headers: Record<string, string> = { authorization: key };
@@ -71,6 +154,44 @@ export async function submitTranscription(
   if (!up.ok) throw new Error(`assemblyai upload failed: ${up.status}`);
   const uploadUrl = (await up.json() as { upload_url?: string }).upload_url;
   if (!uploadUrl) throw new Error("assemblyai upload: missing upload_url");
+
+  // THE COPY EXISTS NOW. Not after the create call below — right here.
+  //
+  // Every withdrawal-enforcement predicate in this system infers "nothing reached the
+  // vendor" from `entries.transcript_provider_id IS NULL` (worker.ts's park decision,
+  // withdrawalGate.ts's readiness clauses). That column is written from the create
+  // response, so for the whole span between these two requests the database says the
+  // vendor holds nothing while AssemblyAI holds a complete copy of the user's voice
+  // recording. A 5xx, a socket reset or a SIGTERM during a revision swap ends the run in
+  // exactly that span, and the copy is then unreachable: the create never returned an id,
+  // so nothing — not the entry, not the deletion register — has a handle for it, and
+  // `record_withdrawal_effective(id, 0)` goes on to certify "no vendor copy outstanding".
+  //
+  // So the handle is written down before the request that could lose it. The recorder
+  // commits a row keyed on THIS url; the transcript id supersedes it once the create
+  // answers (see settleVendorSubmission).
+  //
+  // A rejection aborts the submission deliberately, rather than being swallowed and the
+  // create attempted anyway. It costs a redelivery, and a redelivery re-uploads — but the
+  // alternative is knowingly creating a transcript whose audio we have just failed to make
+  // erasable, which is the one thing this whole path exists to prevent. (Swallowing it and
+  // creating anyway is not the cheaper option it looks like: the id's own bookkeeping —
+  // recordTranscriptionSubmission, settleVendorSubmission — needs the same database, so the
+  // trade is an unnamed upload for an unnamed TRANSCRIPT, billed and retained, and the
+  // transcript id is the artifact every readiness predicate keys off.)
+  //
+  // The abort carries the url out with it. Each aborted attempt leaves one more orphan copy
+  // at the vendor — the redelivery re-uploads, because audio_path is still set — and nothing
+  // downstream can ever enumerate them, so the one chance to record this one is before this
+  // run returns. See VendorUploadUnrecordedError.
+  if (onVendorUpload) {
+    const entryId = callbackEntryId(webhookUrl);
+    try {
+      await onVendorUpload(uploadUrl, entryId);
+    } catch (err) {
+      throw new VendorUploadUnrecordedError(uploadUrl, entryId, err);
+    }
+  }
 
   const create = await fetch(`${ASSEMBLYAI_BASE}/v2/transcript`, {
     method: "POST",

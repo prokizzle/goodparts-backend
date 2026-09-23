@@ -41,6 +41,20 @@ vi.mock("../db.ts", () => ({
   handOffMessage: vi.fn(async () => true),
   StaleGenerationError: class StaleGenerationError extends Error {},
   entryOwners: vi.fn(async () => new Map<string, string>()),
+  // Everything below is reached through the index -> worker graph rather than by this
+  // suite directly: index.ts imports worker.ts, pipeline.ts and deletion-register.ts, and
+  // a wholesale factory mock has to cover every name any of them binds. A missing one
+  // throws on first access, not at import, so it surfaces as an unrelated-looking failure.
+  getJobStatus: vi.fn(async () => ({ status: "running", attempt: 1 })),
+  recordTranscriptionSubmission: vi.fn(async () => true),
+  userExistsForWrite: vi.fn(async () => true),
+  parkWithdrawnMessage: vi.fn(async () => {}),
+  rcEventSeen: vi.fn(async () => false),
+  recordRcEvent: vi.fn(async () => {}),
+  readOutstandingDeletions: vi.fn(async () => []),
+  countBlockedDeletions: vi.fn(async () => 0),
+  markDeletionErased: vi.fn(async () => {}),
+  recordDeletionFailure: vi.fn(async () => {}),
 }));
 
 vi.mock("../storage.ts", () => ({

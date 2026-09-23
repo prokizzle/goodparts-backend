@@ -21,6 +21,7 @@ vi.mock("../db.ts", () => ({
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   userExistsForWrite: vi.fn(async () => true),
+  parkWithdrawnMessage: vi.fn(async () => {}),
   StaleGenerationError: class StaleGenerationError extends Error {},
 }));
 vi.mock("../pipeline.ts", () => ({

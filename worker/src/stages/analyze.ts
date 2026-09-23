@@ -3,6 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql, updateEntry, updateEntryForGeneration } from "../db.ts";
+import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
@@ -165,6 +166,41 @@ async function loadRosterSafe(userId: string): Promise<string | null> {
   }
 }
 
+/**
+ * The user's existing part names, seeded into the prompt so the model reuses them instead
+ * of inventing near-duplicates.
+ *
+ * DEGRADED FOR A CRISIS ENTRY, fatal for an ordinary one — the same split `chat` below is
+ * written with, one statement earlier. This load is merely CONTEXT: it steers naming and
+ * nothing else, and on the crisis path the model's `parts` are discarded outright, so a
+ * crisis entry loses literally nothing by analysing without it. Unguarded it was able to
+ * cost that entry everything: a rejection threw out of `run` after the deterministic
+ * detector had already flagged the transcript but before `crisisSafeAnalysis`, the entry
+ * update and the `entry_parts` delete, handing the entry to the pipeline's failure path
+ * with the previous run's non-crisis title, summary and parts still standing (GOO-664).
+ *
+ * An ordinary entry keeps failing on it. Dupe prevention is real work for that entry, and
+ * silently analysing without it — inventing an "Inner Judge" beside the user's existing
+ * "The Critic" — is a worse outcome than a visible stage failure that retries.
+ */
+async function loadExistingParts(
+  userId: string,
+  crisisDetected: boolean,
+): Promise<{ name: string; role_category: string }[]> {
+  try {
+    return await sql<{ name: string; role_category: string }[]>`
+      select name, role_category from public.parts
+      where user_id = ${userId}
+      order by frequency desc, last_seen desc nulls last
+      limit 40
+    `;
+  } catch (e) {
+    if (!crisisDetected) throw e;
+    console.warn("existing parts unavailable for a crisis entry; analyzing without the seed", e);
+    return [];
+  }
+}
+
 async function loadPromptContext(entryId: string, userId: string): Promise<string | null> {
   const rows = await sql<{ text: string; target_kind: string | null; target_id: string | null }[]>`
     select p.text, p.target_kind, p.target_id
@@ -245,13 +281,43 @@ export function parseAnalysis(raw: string): AnalysisResult {
   };
 }
 
-async function upsertParts(userId: string, entryId: string, parts: DetectedPart[]): Promise<void> {
+/**
+ * The crisis-safe analysis for an entry the deterministic detector flagged.
+ *
+ * Built WITHOUT trusting the model to answer AT ALL. Crisis is decided from the
+ * transcript, so on this path `summary` and `parts` are discarded whatever the model
+ * returned, and the only thing the answer still contributes is the cosmetic title/mood/
+ * themes. `raw` is therefore nullable: null is the "no answer" case — the request itself
+ * failed or timed out — and it takes the same shell as an unparseable one.
+ *
+ * Letting a bad or absent answer throw here would hand a crisis entry to the pipeline's
+ * failure path — no crisis-safe summary written and the previous run's `entry_parts` left
+ * standing, so the stale NON-crisis title, summary and parts stay on screen — over JSON
+ * syntax or a 503, which is precisely the failure the deterministic detector exists to
+ * make impossible (GOO-664).
+ */
+function crisisSafeAnalysis(raw: string | null): AnalysisResult {
+  // The defaults parseAnalysis applies to a missing field are the right answer for every
+  // field a crisis entry keeps, so an empty object IS the shell.
+  const EMPTY = "{}";
+  let parsed: AnalysisResult;
+  try {
+    parsed = parseAnalysis(raw ?? EMPTY);
+  } catch (e) {
+    // Not a stage failure, for the same reason.
+    console.warn("analyze returned unparseable JSON for a crisis entry; keeping the safe shell", e);
+    parsed = parseAnalysis(EMPTY);
+  }
+  return { ...parsed, summary: CRISIS_SAFE_SUMMARY, parts: [], crisisDetected: true };
+}
+
+async function upsertParts(tx: any, userId: string, entryId: string, parts: DetectedPart[]): Promise<void> {
   for (const p of parts) {
     const name = stripRoleSuffix(p.name.trim());
     const cn = canonicalize(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
-    const rows = await sql<{ name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
+    const rows = await tx<{ name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
       select * from public.reconcile_part(
         ${userId}::uuid, ${entryId}::uuid, ${name}, ${p.roleCategory}::public.role_category,
         ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance}
@@ -305,13 +371,21 @@ export const analyzeStage: Stage = {
   name: "analyzing",
   async run(ctx) {
     const text = ctx.cleanedTranscript ?? ctx.transcript;
-    // Seed the model with existing parts so it reuses names (dupe prevention).
-    const existing = await sql<{ name: string; role_category: string }[]>`
-      select name, role_category from public.parts
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_seen desc nulls last
-      limit 40
-    `;
+    // Crisis is decided from the TRANSCRIPT, by a deterministic detector that needs no
+    // model, so it is decided BEFORE the model is called rather than after the answer comes
+    // back. The rule from here to the write is that nothing which is merely CONTEXT may
+    // prevent the safe outcome. Every await between this line and the write below is one of
+    // three kinds, and none of them can throw a crisis entry out to the pipeline's failure
+    // handler (GOO-664):
+    //   * best-effort for EVERY entry — the prompt context, the persons roster and the
+    //     archetype corpus, each of which already degrades in its own catch;
+    //   * tolerated for a CRISIS entry and fatal for an ordinary one — the existing-parts
+    //     seed here, and the corrections roster + the request itself inside the try below;
+    //   * the writes, which are the safe outcome rather than context and still throw.
+    const crisisDetected = detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected;
+    // Seed the model with existing parts so it reuses names (dupe prevention). Best-effort
+    // for a crisis entry and fatal for an ordinary one — see loadExistingParts.
+    const existing = await loadExistingParts(ctx.userId, crisisDetected);
     // If this entry answers a gap-fill prompt, steer analysis toward that record.
     // Optional + best-effort: a failure loading it must never fail the analysis.
     let promptContext: string | null = null;
@@ -320,21 +394,34 @@ export const analyzeStage: Stage = {
     } catch (e) {
       console.warn("loadPromptContext failed; analyzing without prompt context", e);
     }
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
-      user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes(), await loadRosterSafe(ctx.userId)),
-      temperature: 0.4,
-      maxTokens: 4096,
-      json: true,
-    });
-
-    const analysis = parseAnalysis(raw);
-    const crisisDetected = detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected;
-    if (crisisDetected) {
-      analysis.summary = CRISIS_SAFE_SUMMARY;
-      analysis.parts = [];
+    // Null when the model never answered. A crisis entry tolerates that; an ordinary one
+    // still fails the stage, because it has nothing to fall back on — there is no safe
+    // default title, mood or summary for an entry whose content we have not read.
+    let raw: string | null = null;
+    try {
+      raw = await chat({
+        model: config.models.analyze,
+        system: await withPartsRoster(SYSTEM, ctx.userId),
+        user: buildAnalyzeUser(text, existing, promptContext, await loadArchetypes(), await loadRosterSafe(ctx.userId)),
+        temperature: 0.4,
+        maxTokens: 4096,
+        json: true,
+      });
+    } catch (e) {
+      if (!crisisDetected) throw e;
+      // Swallowed ONLY here. The alternative is the pipeline's failure path, which leaves
+      // the previous run's non-crisis summary and entry_parts standing on an entry the
+      // detector has already flagged — worse than a bare safe shell.
+      console.warn("analyze model call failed for a crisis entry; keeping the safe shell", e);
     }
+
+    // `raw` is non-null on the non-crisis branch — the catch above rethrows for it — so the
+    // `?? ""` is unreachable rather than a default. It is written fail-closed anyway:
+    // parseAnalysis("") throws, so an ordinary entry keeps failing even if someone later
+    // loosens that rethrow.
+    const analysis: AnalysisResult = crisisDetected
+      ? crisisSafeAnalysis(raw)
+      : { ...parseAnalysis(raw ?? ""), crisisDetected: false };
     ctx.analysis = analysis;
 
     // Conditioned on the generation when this run has one. This is the entry's visible
@@ -349,19 +436,35 @@ export const analyzeStage: Stage = {
       themes: analysis.themes,
       summary: analysis.summary,
     };
+    let analysisApplied = true;
     if (ctx.attempt === undefined) {
       await updateEntry(ctx.entryId, analysisPatch);
     } else {
-      await updateEntryForGeneration(ctx.entryId, analysisPatch, ctx.attempt);
+      analysisApplied = await updateEntryForGeneration(ctx.entryId, analysisPatch, ctx.attempt);
     }
 
-    if (crisisDetected) {
-      await sql`
-        delete from public.entry_parts
-        where entry_id = ${ctx.entryId}::uuid and user_id = ${ctx.userId}::uuid
-      `;
-    } else {
-      await upsertParts(ctx.userId, ctx.entryId, analysis.parts);
-    }
+    if (!analysisApplied) return;
+
+    // Both part writes go inside ONE account-locked transaction that re-asks the fence
+    // first. `analysisApplied` above is not a fence for this branch: it answered before
+    // the lock, and the lock is exactly where a superseded run waits. A stale non-crisis
+    // run could pass it, block behind a newer crisis run's delete, and then reconcile the
+    // parts that run had just removed — leaving a crisis entry showing parts again
+    // (GOO-659).
+    //
+    // `owner`, never `ctx.userId`. That uid was resolved before the stage list started and
+    // a `claim_anonymous_data` committing during the model call above re-owns the entry
+    // without advancing the generation, so the fence alone cannot see it — see
+    // ./entry-owner-lock.ts for what each of the two writes below did under the stale one.
+    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+      if (crisisDetected) {
+        await tx`
+          delete from public.entry_parts
+          where entry_id = ${ctx.entryId}::uuid and user_id = ${owner}::uuid
+        `;
+      } else {
+        await upsertParts(tx, owner, ctx.entryId, analysis.parts);
+      }
+    });
   },
 };

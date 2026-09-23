@@ -1,7 +1,11 @@
 import postgres from "postgres";
 import { config } from "./config.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
-import { TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
+import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
+// Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
+// imports nothing at all, so this cannot cycle. withdrawalGate.ts is the module that must NOT
+// be imported here: it imports `sql` from this file.
+import { queueWithdrawalAction } from "./withdrawalQueue.ts";
 
 // `prepare: false` is required behind the Supabase transaction-mode pooler
 // (Supavisor). Use the pooler connection string in production.
@@ -117,6 +121,142 @@ export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
 
 export async function archiveMessage(queue: string, msgId: number): Promise<void> {
   await sql`select pgmq.archive(${queue}, ${msgId}::bigint)`;
+}
+
+/** Retire a withdrawal-gated lease and release/requeue its job atomically with reinstatement. */
+export async function parkWithdrawnMessage(
+  queue: "transcription" | "entry_pipeline",
+  msgId: number,
+  entryId: string,
+  userId: string,
+  generation: number | null,
+  claimed = false,
+): Promise<void> {
+  // A claim advances once from the queued generation; resetting running work advances it
+  // again via the pipeline_jobs trigger. Legacy deliveries cannot release running jobs.
+  await sql.begin(async (tx) => {
+    await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    const owner = await tx<{ user_id: string }[]>`select user_id from public.entries where id = ${entryId}`;
+    if (owner[0]?.user_id !== userId) return;
+    const archived = await tx<{ archived: boolean }[]>`select pgmq.archive(${queue}, ${msgId}::bigint) as archived`;
+    if (!archived[0]?.archived) return;
+    // THE ALREADY-ENRICHED WINDOW. processEntry writes entries.status = 'enriched' and only
+    // THEN calls completeJob, so a visibility-timeout redelivery can land between the two with
+    // the job still 'running'. Releasing it there breaks both halves of the finish: the live
+    // run's completeJob stops matching 'running', so the trial charge, the push and the
+    // post-enrichment enqueue never happen; and the job is left 'pending' behind an entry that
+    // reinstate_account_processing cannot see, because its entry_pipeline replay selects only
+    // entries at 'received' (20260922000002, carried over by 20260923000003). The job would
+    // sit pending with nothing driving it, before AND after reinstatement.
+    //
+    // There is also nothing left to park. Every stage that collects has already run; what
+    // remains is the completion. The entry reset below would not help either: dragging a
+    // finished entry back to 'received' re-runs the whole stage list at full LLM cost for work
+    // the user has already been shown.
+    //
+    // SO THE DELIVERY IS RETIRED AND THE PAIR IS LEFT EXACTLY AS IT IS -- nothing released,
+    // nothing requeued, no entry dragged backwards, and no transition made. Retiring the
+    // delivery is safe because it is no longer the only thing that can reach the pair:
+    // drainStrandedCompletions (worker.ts, GOO-685) finishes (entries 'enriched',
+    // pipeline_jobs 'running') on a clock of its own, with no message involved, whether or not
+    // the account ever withdrew.
+    //
+    // THIS BRANCH USED TO MAKE THAT TRANSITION ITSELF, and taking it here was a silent loss.
+    // The sweep does not merely flip 'running' -> 'done': on winning it replays everything
+    // processEntry owed after completeJob -- chargeTrialOnce, sendEntryPush, endLiveActivities
+    // -- because its caller is the poll loop and can reach them. This code is inside db.ts,
+    // which push-sender.ts and apns-sender.ts both import, so it cannot. Both halves of the
+    // sweep require j.status = 'running', so a job finished here was permanently out of their
+    // reach and those three effects went with it: the trial charge silently under-counting the
+    // user against submit_entry's free-entry gate, a completion push never sent, and a Live
+    // Activity left running on the device with nothing left to end it.
+    //
+    // NARROWING IT DID NOT CLOSE IT, which is why the whole statement is gone rather than
+    // guarded harder. The predicate it carried refused any pair the sweep could see RIGHT NOW
+    // (`e.updated_at >= now() - STRANDED_COMPLETION_GRACE_SECONDS`), but consumption is
+    // permanent and visibility is not. Nothing writes entries.updated_at while a pair sits
+    // stranded, so every pair inside that freshness window was one the sweep WOULD have
+    // reached at most one grace later. Anything that touches the entries row puts a stranded
+    // pair back into the window -- claim_anonymous_data's bulk re-own does it and re-sends the
+    // queue row in the same transaction, so the delivery arrives on the next poll.
+    //
+    // The fast path's original reason to exist -- "reconcile_abandoned_pipeline_jobs skips
+    // entries at 'enriched' (20260920000015), so nothing else looks at this pair" -- is
+    // obsolete inside this same change: GOO-685 added the finisher that does. Worst-case
+    // recovery is now STRANDED_COMPLETION_GRACE_SECONDS + STRANDED_SWEEP_INTERVAL_MS, about
+    // three minutes, and it carries those three effects with it.
+    //
+    // Standing aside does not hold the withdrawal certificate back. confirmOneCollectionWithdrawal's
+    // readiness (withdrawalGate.ts) reads the four pgmq queues -- the archive above already
+    // satisfies entry_pipeline -- plus one in-flight-submit clause scoped to entries at
+    // 'transcribing'. No clause counts a 'running' job behind an 'enriched' entry, so
+    // effective_at can still be stamped while this pair waits for the sweep.
+    if (queue === "entry_pipeline") {
+      const entry = await tx<{ status: string }[]>`
+        select status from public.entries where id = ${entryId} and user_id = ${userId}
+      `;
+      // The `return` is load-bearing; only the transition was removed. Falling through to the
+      // release below would set the job 'pending' at stage 'received' while the entries update
+      // under it excludes 'enriched' from its status whitelist and leaves the entry finished --
+      // the pending-with-nothing-driving-it state described above, invisible to
+      // reinstate_account_processing and to the sweep alike.
+      if (entry[0]?.status === "enriched") return;
+    }
+    const active = await tx<{ active: boolean }[]>`
+      select exists (select 1 from public.processing_withdrawals
+        where user_id = ${userId} and scope = 'collection' and reinstated_at is null) as active
+    `;
+    // Scoped by OWNER as well as by entry, matching the entries update below. The owner
+    // re-read above is what proves the entry has not moved, but this statement is the one
+    // that re-enqueues work under `userId`: keyed on entry_id alone it would release and
+    // re-send a destination-owned job under the source uid the moment those two reads ever
+    // disagreed. Making the predicate carry the owner means the release cannot outlive the
+    // check that authorised it.
+    const released = await tx<{ attempt: number }[]>`
+      update public.pipeline_jobs
+         set status = 'pending', error = null, updated_at = now(),
+             stage = case when ${queue} = 'entry_pipeline' then 'received' else stage end
+       where entry_id = ${entryId}
+         and user_id = ${userId}
+         and (
+           (status = 'pending' and not ${claimed} and (${generation}::integer is null or attempt = ${generation}))
+           or (status = 'running' and ${generation}::integer is not null
+             and attempt = ${generation} + case when ${claimed} then 0 else 1 end)
+         )
+      returning attempt
+    `;
+    if (queue === 'entry_pipeline' && released[0]) {
+      await tx`
+        update public.entries
+           set status = 'received', analysis_error = null, analysis_error_code = null, updated_at = now()
+         where id = ${entryId} and user_id = ${userId}
+           and status in ('received', 'cleaning', 'analyzing', 'detecting_persons', 'mapping')
+      `;
+    }
+    if (!active[0]?.active && released[0]) {
+      const queued = queue === 'transcription'
+        ? await tx<{ present: boolean }[]>`
+            select exists (
+              select 1 from pgmq.q_transcription q
+               where public.pgmq_payload(q.message)->>'entry_id' = ${entryId}
+                 and coalesce(public.pgmq_payload(q.message)->>'generation', ${released[0].attempt}::text) = ${released[0].attempt}::text
+            ) as present
+          `
+        : await tx<{ present: boolean }[]>`
+            select exists (
+              select 1 from pgmq.q_entry_pipeline q
+               where public.pgmq_payload(q.message)->>'entry_id' = ${entryId}
+                 and coalesce(public.pgmq_payload(q.message)->>'generation', ${released[0].attempt}::text) = ${released[0].attempt}::text
+            ) as present
+          `;
+      if (queued[0]?.present) return;
+      await tx`select pgmq.send(${queue}, ${JSON.stringify({
+        entry_id: entryId,
+        user_id: userId,
+        generation: released[0].attempt,
+      })}::text::jsonb)`;
+    }
+  });
 }
 
 /**
@@ -391,6 +531,34 @@ export async function updateEntryForGeneration(
 }
 
 /**
+ * Thrown when the entry was re-owned between the unlocked owner read and the account lock.
+ *
+ * {@link completeTranscription} refuses rather than re-targets, which is the opposite of
+ * {@link failTranscription}, and the difference is the write. Failing an entry and
+ * registering its vendor copy is the right write for either owner, so that one can re-lock
+ * and carry on. A COMPLETION carries a withdrawal decision taken outside the transaction,
+ * against the OLD owner -- the webhook gates on the entry's owner as it read it (index.ts) --
+ * so writing for the destination would enqueue entry_pipeline for an account nobody gated,
+ * turning a lock bug into a collection-enforcement one. The destination is precisely the
+ * account most likely to have withdrawn: an anonymous take is claimed INTO a signed-in one.
+ *
+ * Throwing rolls the transaction back (releasing the transaction-scoped lock), writes
+ * nothing, and reaches the webhook handler's catch, which answers 500 WITHOUT running the
+ * `deleteTranscript` that sits below the call -- so AssemblyAI still holds the only copy of
+ * the words and the redelivery can fetch them again. That redelivery re-reads the owner,
+ * gates the account that actually owns the entry, and routes to
+ * withholdCompletedTranscription or back here against a settled owner. `claim_anonymous_data`
+ * can move an entry at most once (its source must be `is_anonymous` and it deletes that
+ * account as its last step), so the retry cannot meet this again.
+ */
+export class EntryReownedError extends Error {
+  constructor(entryId: string) {
+    super(`entry ${entryId} was re-owned before the account lock`);
+    this.name = "EntryReownedError";
+  }
+}
+
+/**
  * Atomically hand a completed transcription off to the enrichment pipeline: write the
  * transcript, flip the entry to 'received', clear transcript_provider_id, AND enqueue
  * entry_pipeline — all in ONE transaction.
@@ -407,6 +575,10 @@ export async function updateEntryForGeneration(
  * Also accepts entries reconcile_stuck_transcriptions already marked failed with
  * {@link TRANSCRIPTION_TIMEOUT_CODE}: a late-but-valid completion webhook can still
  * recover the transcript instead of discarding it.
+ *
+ * Held under `lock_account_for_write` for the whole transaction, alongside
+ * {@link failTranscription} and the withdrawal confirming pass — see the comment on the
+ * lock itself for which interleaving that rules out.
  */
 export async function completeTranscription(
   entryId: string,
@@ -416,6 +588,44 @@ export async function completeTranscription(
   payload: Record<string, unknown>,
 ): Promise<boolean> {
   const applied = await sql.begin(async (tx) => {
+    // Under the account lock, for the same reason failTranscription is (GOO-685). This
+    // transaction ends with a q_entry_pipeline send, and an empty q_entry_pipeline is one of
+    // the things the withdrawal confirming pass reads to decide an episode is enforced. The
+    // send is invisible until commit, so unlocked the two can interleave the wrong way round:
+    // the confirming pass snapshots the queues while this transaction is still open, stamps
+    // effective_at, commits -- and then this one commits a message that enqueues fresh
+    // processing for an account already reported as no longer being processed. Taking the lock
+    // first leaves only the two orderings that are honest: this commits first and the readiness
+    // check sees the queued work, or the stamp lands first and this transaction is behind it.
+    //
+    // A GUESS AT WHICH ACCOUNT TO LOCK, and it is not trusted after the lock is taken. No
+    // entry row at all means there is nothing this delivery could ever have applied to, which
+    // is the same false the UPDATE would have returned.
+    //
+    // The guarded UPDATE below does not answer this, however much its predicate covers: it
+    // tests id, transcript, provider id and status, never user_id, so it applies just as
+    // happily to a destination-owned entry. What the re-read protects is not the write but the
+    // SERIALISATION the lock exists for -- a lock taken on the account that USED to own this
+    // entry serialises this transaction against nobody, and the destination's confirming pass
+    // can snapshot its queues, find q_entry_pipeline empty because this send has not committed,
+    // and stamp effective_at over work this transaction is about to queue for it.
+    const owner = await tx<{ user_id: string }[]>`
+      select user_id from public.entries where id = ${entryId}
+    `;
+    if (!owner[0]) return false;
+    await tx`select public.lock_account_for_write(${owner[0].user_id}::uuid)`;
+    // The read that decides, the same shape failTranscription uses. Read committed gives each
+    // statement its own snapshot, so this one sees a `claim_anonymous_data` that committed
+    // while the lock above was being waited on. The claim takes lock_account_for_write(v_anon)
+    // before it re-owns anything, so there is no third ordering: either it is already visible
+    // here, or it cannot commit until this transaction has.
+    const locked = await tx<{ user_id: string }[]>`
+      select user_id from public.entries where id = ${entryId}
+    `;
+    if (!locked[0]) return false;
+    // Locked the wrong account. Refuse -- see {@link EntryReownedError} for why this one may
+    // not re-target the way failTranscription does.
+    if (locked[0].user_id !== owner[0].user_id) throw new EntryReownedError(entryId);
     const rows = await tx`
       update public.entries
          set transcript = ${transcript},
@@ -461,8 +671,18 @@ export async function completeTranscription(
       select attempt from public.pipeline_jobs where entry_id = ${entryId}
     `;
     const generation = jobRow[0]?.attempt;
-    const stamped =
-      generation === undefined ? payload : { ...payload, generation: Number(generation) };
+    // The uid the message carries comes from the read UNDER THE LOCK, never from the caller's
+    // payload. index.ts builds that payload from a getEntry that ran before this transaction
+    // opened, so a claim committing in between -- early enough that both reads above agree, so
+    // that this function never sees a disagreement -- would otherwise ship a uid that no longer
+    // owns the entry. worker.ts's re-own handoff rewrites it for exactly this reason. The
+    // confirming pass's readiness joins q_entry_pipeline by entry_id as well as by uid, so a
+    // stale uid is survivable; it should still not be sent.
+    const stamped = {
+      ...payload,
+      user_id: locked[0].user_id,
+      ...(generation === undefined ? {} : { generation: Number(generation) }),
+    };
     await tx`select pgmq.send(${queue}, ${JSON.stringify(stamped)}::text::jsonb)`;
     return true;
   });
@@ -559,6 +779,19 @@ export async function failEntryAndJob(
 }
 
 /**
+ * How many times {@link failTranscription} will re-target after finding the account it
+ * locked is no longer the one it is writing for.
+ *
+ * Two would do. `claim_anonymous_data` requires its source to be `is_anonymous` and deletes
+ * that account as its last step, so an entry can be re-owned AT MOST ONCE and the second
+ * round always reads a destination that cannot move again. The third round exists only so
+ * that an assumption about the claim changing does not turn into a silent wrong-account
+ * write: exhausting it throws, which leaves the webhook unacked for redelivery rather than
+ * registering a deletion under an account that does not own the transcript.
+ */
+const OWNER_RETARGET_ROUNDS = 3;
+
+/**
  * Terminal-failure counterpart to {@link completeTranscription}: mark the entry failed
  * and fail its pipeline_jobs row in ONE transaction, under the same in-transaction
  * guard.
@@ -568,6 +801,29 @@ export async function failEntryAndJob(
  * reconcile sweep), and an unconditional update could flip an entry that has already
  * moved on. Returns false when the entry is no longer awaiting this transcription, so
  * the caller can ack without having written anything.
+ *
+ * The owner is read TWICE, and the second read is the one that matters. The first is
+ * unlocked and can only ever be a guess: `claim_anonymous_data` re-owns `entries` and
+ * `pipeline_jobs` in one transaction, so a claim committing between that SELECT and
+ * `lock_account_for_write` below leaves this transaction holding the ANONYMOUS account's
+ * lock while it fails a destination-owned entry and registers a deletion against the
+ * destination. The destination's confirming pass holds a different lock, so nothing
+ * serialises the two: it can take its readiness snapshot, see no outstanding vendor copy,
+ * and stamp `effective_at` in the gap before this transaction's `deletion_register` row
+ * lands — the exact outcome the lock was added to make impossible.
+ *
+ * Re-reading UNDER the lock is what closes it, and it closes it in both directions.
+ * The claim takes `lock_account_for_write(v_anon)` before it re-owns anything, so once
+ * this transaction holds the anonymous account's lock the claim either has already
+ * committed — and the re-read sees the destination — or it cannot commit until this one
+ * does, and the re-read agreeing means the guess was right and stays right. There is no
+ * third ordering, which is the same argument `reserveTranscriptionSubmission` makes.
+ *
+ * A disagreement is re-targeted rather than aborted. Aborting would be silent: the only
+ * caller (the AssemblyAI webhook, index.ts) discards the return value and acks, so a
+ * refusal here would leave the entry stuck at 'transcribing' behind a 'running' job with
+ * the vendor copy unregistered. The retry re-reads, locks the account it actually found,
+ * and writes there.
  */
 export async function failTranscription(
   entryId: string,
@@ -575,24 +831,83 @@ export async function failTranscription(
   entryError: string,
   jobError: string,
 ): Promise<boolean> {
-  const applied = await sql.begin(async (tx) => {
-    const rows = await tx`
-      update public.entries
-         set status = 'failed', analysis_error = ${entryError}
-       where id = ${entryId}
-         and status = 'transcribing'
-         and transcript_provider_id = ${expectedProviderId}
-      returning id
-    `;
-    if (rows.length === 0) return false;
-    await tx`
-      update public.pipeline_jobs
-         set status = 'failed', error = ${jobError}, updated_at = now()
-       where entry_id = ${entryId}
-    `;
-    return true;
-  });
-  return applied as boolean;
+  for (let round = 0; round < OWNER_RETARGET_ROUNDS; round += 1) {
+    const outcome = await sql.begin(async (tx) => {
+      // A guess at which account to lock. It is NOT trusted after the lock is taken.
+      const owner = await tx<{ user_id: string }[]>`
+        select user_id from public.entries where id = ${entryId}
+      `;
+      if (!owner[0]) return "absent" as const;
+      // Serialise against the withdrawal confirming pass (withdrawalGate.ts). It reads the
+      // account's outstanding vendor transcripts and then stamps effective_at; this
+      // transaction adds BOTH a provider id on a failed entry and a deletion_register row.
+      // Landing between that snapshot and the stamp would report a withdrawal as enforced
+      // with a vendor copy nobody has asked AssemblyAI to erase. The same lock is what
+      // makes the two orderings the only two possible ones.
+      await tx`select public.lock_account_for_write(${owner[0].user_id}::uuid)`;
+      // The read that decides. Read committed gives each statement its own snapshot, so
+      // this one sees a claim that committed while the lock above was being waited on.
+      const locked = await tx<{ user_id: string }[]>`
+        select user_id from public.entries where id = ${entryId}
+      `;
+      if (!locked[0]) return "absent" as const;
+      // Locked the wrong account. Roll back — which also releases the lock, since it is
+      // transaction-scoped — and come round again against the owner that is actually there.
+      if (locked[0].user_id !== owner[0].user_id) return "moved" as const;
+      const rows = await tx<{ id: string; user_id: string }[]>`
+        update public.entries
+           set status = 'failed', analysis_error = ${entryError}
+         where id = ${entryId}
+           and status = 'transcribing'
+           and transcript_provider_id = ${expectedProviderId}
+        returning id, user_id
+      `;
+      if (rows.length === 0) return "absent" as const;
+      await tx`
+        update public.pipeline_jobs
+           set status = 'failed', error = ${jobError}, updated_at = now()
+         where entry_id = ${entryId}
+      `;
+      // Anchored on the ENTRY as well as the uid (20260923000013). The uid alone is not
+      // enough even though this transaction just confirmed it: `claim_anonymous_data` can
+      // re-own the entry AFTER this commit and then delete the account, and it does not
+      // reattribute this table. What kept such a row reachable before the column existed was
+      // the confirming pass's third anchor — an entry whose `transcript_provider_id` equals
+      // the ref — and this row's provider id stays on the entry only until something clears
+      // it. Three paths do, by design: `withholdCompletedTranscription` nulls it in the same
+      // transaction that registers the erasure, `completeTranscription` clears it on success,
+      // and `submit_entry`'s re-admit clears it when the client replays a failed take
+      // (20260921000001). After any of those plus a claim, an unanchored row is reachable by
+      // nothing and the destination's pass stamps `record_withdrawal_effective(id, 0)` over a
+      // live vendor copy.
+      //
+      // The id comes from the guarded update's own `returning`, not from the argument: that
+      // is the row this transaction PROVED it owns, and a value out of the column needs no
+      // uuid validation the way a URL-sourced one does (see registerVendorUpload).
+      //
+      // `do update`, not `do nothing`. A row for this ref written before there was a column
+      // to anchor into — every worker between 20260920000002 and 20260923000013 wrote them
+      // — would otherwise keep its null anchor through a writer that knew the entry.
+      // Coalescing so an existing anchor is never overwritten, bounded to `erased_at is null`
+      // so a confirmed erasure is never reopened, and it touches the anchor only: `user_id`,
+      // `attempts` and `last_error` keep whatever the drain earned.
+      await tx`
+        insert into public.deletion_register (user_id, entry_id, artifact_kind, artifact_ref)
+        values (${rows[0]!.user_id}, ${rows[0]!.id}::uuid, 'assemblyai_transcript',
+                ${expectedProviderId})
+        on conflict (artifact_kind, artifact_ref) do update
+           set entry_id = coalesce(excluded.entry_id, deletion_register.entry_id)
+         where deletion_register.erased_at is null
+      `;
+      return "applied" as const;
+    });
+    if (outcome !== "moved") return outcome === "applied";
+    console.warn("worker: transcription failure re-targeted, the entry was re-owned", entryId);
+  }
+  // Unreachable while a claim can only move an entry once. Throwing rather than returning
+  // leaves the webhook unacked: a redelivery is recoverable, a deletion_register row filed
+  // under the wrong account is not.
+  throw new Error(`failTranscription: ${entryId} was re-owned ${OWNER_RETARGET_ROUNDS} times`);
 }
 
 /**
@@ -700,6 +1015,203 @@ export async function completeJob(entryId: string, attempt: number): Promise<boo
     returning entry_id
   `;
   return rows.length > 0;
+}
+
+/**
+ * How long (entries 'enriched', pipeline_jobs 'running') may persist before it counts as a
+ * completion nobody is driving.
+ *
+ * NOT a second opinion on reconcile_abandoned_pipeline_jobs' 15-minute heartbeat, and not
+ * comparable to it: the two measure different windows, which is exactly why this one can be
+ * short.
+ *
+ * That heartbeat asks "has any stage written recently", so it has to outlast the longest
+ * single stage -- minutes of LLM work -- and it came out equal to the pgmq lease. This one
+ * asks a question whose answer is bounded by a single statement. processEntry writes
+ * 'enriched' (pipeline.ts) and the very next thing it does is completeJob, so on a LIVE run
+ * this pair exists for one round trip. Nothing legitimate holds it: reanalyze_entry and the
+ * admit RPCs reset the entry to 'received' in the same transaction that resets the job, so a
+ * fresh run is never 'enriched' + 'running' for longer than that same statement. Two minutes
+ * is therefore four orders of magnitude of headroom over the window it has to clear.
+ *
+ * SHORTER THAN A pgmq LEASE ON PURPOSE, and that is what makes this sweep -- rather than any
+ * branch reached by a redelivery -- the finisher for the pair. A bound equal to or longer
+ * than the lease can never fire on the delivery that carries it: a dead run whose last stage
+ * write landed X seconds into its own 900-second lease is redelivered at lease-start + 900 +
+ * delta, so `updated_at < now() - 15 minutes` reduces to X < delta, delta being the drain's
+ * two-second poll gap, and a run that reached 'enriched' has X in the minutes. That
+ * arithmetic is why parkWithdrawnMessage no longer tries: this sweep needs no delivery at all.
+ *
+ * Expressed in seconds rather than as an interval string so the relationship to
+ * `config.visibilityTimeoutSec` can be asserted rather than described.
+ */
+export const STRANDED_COMPLETION_GRACE_SECONDS = 120;
+
+/** An enriched entry whose job never made the 'running' -> 'done' transition. */
+export interface StrandedCompletion {
+  entryId: string;
+  userId: string;
+  /** The generation the abandoned run held. The finisher refuses any other. */
+  attempt: number;
+}
+
+/**
+ * Entries presented to the user as finished whose pipeline job is still 'running' (GOO-685).
+ *
+ * THE STATE THIS EXISTS FOR. processEntry writes entries.status = 'enriched' and only then
+ * calls completeJob; an instance that dies between the two leaves that pair behind, and
+ * nothing in the system looks at it. reconcile_abandoned_pipeline_jobs (20260920000015)
+ * excludes 'enriched' on purpose -- its recovery is a reset and a requeue, which for a
+ * finished entry would re-run a pipeline whose result is already on screen. Both
+ * transcription sweeps require 'transcribing'. reinstate_account_processing replays only
+ * entries at 'received'. So the pair used to be terminal in the worst sense: everything
+ * after completeJob -- the trial charge, the post-enrichment enqueue (and with it the
+ * embedding, the summaries and the suggested prompts), the completion push -- was lost for
+ * that entry permanently.
+ *
+ * It is reachable with no withdrawal anywhere in the story: an ordinary crash in that
+ * window is enough. The withdrawal park reaches the same pair from the other side, by
+ * retiring the delivery that carried it.
+ *
+ * BOTH CLOCKS MUST BE STALE. entries.updated_at alone would misread one live case: a legacy
+ * message carrying no generation can re-claim an already-enriched entry, and between that
+ * claim and the first stage's own entry write the pair is genuine but alive. claimJob and
+ * setJobStage both bump pipeline_jobs.updated_at, so requiring the job row to be quiet too
+ * excludes every fresh claim. Neither clock is the lease.
+ *
+ * Read-only, and deliberately not the write: the decision is re-taken under the row lock by
+ * {@link finishStrandedCompletion}, so nothing here is acted on from a snapshot.
+ */
+export async function findStrandedCompletions(limit: number): Promise<StrandedCompletion[]> {
+  const rows = await sql<{ entry_id: string; user_id: string; attempt: number }[]>`
+    select j.entry_id, e.user_id, j.attempt
+      from public.pipeline_jobs j
+      join public.entries e on e.id = j.entry_id
+     where j.status = 'running'
+       and e.status = 'enriched'
+       and e.updated_at < now() - (${STRANDED_COMPLETION_GRACE_SECONDS}::int * interval '1 second')
+       and j.updated_at < now() - (${STRANDED_COMPLETION_GRACE_SECONDS}::int * interval '1 second')
+     order by e.updated_at
+     limit ${limit}
+  `;
+  return rows.map((r) => ({
+    entryId: r.entry_id,
+    userId: r.user_id,
+    attempt: Number(r.attempt),
+  }));
+}
+
+/**
+ * Finish one stranded completion exactly as completeJob would, and report whether THIS call
+ * did it.
+ *
+ * NOT A SECOND DRIVER. The predicate is completeJob's own once-only transition -- 'running'
+ * -> 'done' at a named generation -- with the stranded-pair conditions added, so a live run
+ * and this sweep cannot both own the same completion: whichever UPDATE lands first is the
+ * one that stands, and the other matches nothing and returns false. That is the same
+ * contract processEntry already acts on when completeJob returns false (it stops, because
+ * the post-completion effects belong to whoever won), and it is why the caller may own
+ * those effects when this returns true.
+ *
+ * The whole predicate is re-evaluated here rather than trusted from the scan: the
+ * generation, the entry status and both clocks. A reanalysis committing between the scan
+ * and this write advances the generation and puts the entry back to 'received', and either
+ * half is enough to refuse.
+ *
+ * The post_enrichment send is in the SAME transaction as the transition, for the same reason
+ * completeTranscription puts its update and its enqueue in one: this is the LAST chance to
+ * queue that work. Both halves of the sweep require j.status = 'running', so once the
+ * transition commits the pair is unreachable, and a crash before a separate send would leave
+ * the entry permanently without an embedding, summaries or prompts with nothing to notice.
+ * That is also why {@link enqueueUnlessWithdrawn} cannot be used here even though it is
+ * otherwise exactly the gated send this wants: it puts the send in a SECOND transaction.
+ *
+ * SO THE LOCK AND THE GATE COME INSIDE. The confirming pass proves "queued jobs stopped"
+ * partly by finding q_post_enrichment empty for the account, and its readiness has NO clause
+ * that an ('enriched', 'running') pair matches -- its only pipeline_jobs clause requires the
+ * entry to be 'transcribing'. So nothing holds the stamp back while this sweep runs, and a
+ * gate answer read outside this transaction is a snapshot the stamp can overtake: the pass
+ * takes the account lock, finds all four queues empty, stamps effective_at with
+ * unerased_vendor_copies = 0, and then this transaction commits LLM work onto q_post_enrichment
+ * for the account just certified as no longer being processed. The certificate is the thing
+ * this whole change exists to keep truthful, and record_withdrawal_effective refuses a second
+ * stamp, so that record is permanently false. (Nothing is actually COLLECTED: drainPostEnrichment
+ * re-gates at consumption and drops the message. But that holds only while every consuming
+ * revision carries that gate, and service.yaml runs two across a swap.)
+ *
+ * Taking `lock_account_for_write` as the FIRST statement -- before the pipeline_jobs UPDATE,
+ * which is the order 20260923000011 uses, so the advisory lock and the row locks cannot be
+ * acquired in opposite orders -- and re-reading processing_withdrawals under it leaves only
+ * the two honest orderings: this commits first and the pass sees the message, or the stamp
+ * lands first and the read here sees the withdrawal and sends nothing. The blocking lock, not
+ * `try_lock_account_for_write`: the try-lock in the pg_cron sweeps is there because pg_cron
+ * arms no lock_timeout, and a transition that must not be skipped has nothing to do with a
+ * refusal.
+ *
+ * The gate is re-taken here rather than passed in, which is why the caller's boolean is gone
+ * from the signature: a decision handed across a transaction boundary is the race, not a fix
+ * for it. What the caller keeps is the policy this applies -- queueWithdrawalAction drops
+ * post_enrichment for a withdrawn account, the same answer drainPostEnrichment gives the
+ * message at consumption time.
+ *
+ * The paragraph this replaces claimed no lock was needed, citing
+ * reconcile_abandoned_pipeline_jobs as precedent. 20260923000011 gave that sweep the lock and
+ * the gate, for this exact timeline.
+ */
+export async function finishStrandedCompletion(
+  entryId: string,
+  userId: string,
+  attempt: number,
+): Promise<boolean> {
+  return await sql.begin(async (tx) => {
+    // findStrandedCompletions reads user_id from entries, a uuid column, so production cannot
+    // reach the false branch. The guard is the shape collectionGate and enqueueUnlessWithdrawn
+    // both use, and it keeps a literal id in a unit suite from driving lock_account_for_write
+    // into a 22P02 that production never sees.
+    const lockable = isUuid(userId);
+    if (lockable) await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    const rows = await tx<{ entry_id: string }[]>`
+      update public.pipeline_jobs j
+         set status = 'done', stage = 'enriched', updated_at = now()
+        from public.entries e
+       where j.entry_id = ${entryId}
+         and e.id = j.entry_id
+         and j.user_id = ${userId}
+         and e.user_id = ${userId}
+         and j.status = 'running'
+         and j.attempt = ${attempt}
+         and e.status = 'enriched'
+         and e.updated_at < now() - (${STRANDED_COMPLETION_GRACE_SECONDS}::int * interval '1 second')
+         and j.updated_at < now() - (${STRANDED_COMPLETION_GRACE_SECONDS}::int * interval '1 second')
+      returning j.entry_id
+    `;
+    if (rows.length === 0) return false;
+    // Read the fact under the lock, then apply the policy to it. Splitting the two is what
+    // makes this a gate rather than a second copy of the caller's snapshot.
+    const withdrawn = lockable
+      ? await tx<{ active: boolean }[]>`
+          select exists (
+            select 1
+              from public.processing_withdrawals
+             where user_id = ${userId}
+               and scope = 'collection'
+               and reinstated_at is null
+          ) as active
+        `
+      : [{ active: false }];
+    const enqueuePostEnrichment =
+      !withdrawn[0]?.active || queueWithdrawalAction("post_enrichment") !== "drop";
+    if (enqueuePostEnrichment) {
+      await tx`select pgmq.send('post_enrichment', ${JSON.stringify({
+        entry_id: entryId,
+        user_id: userId,
+        // The generation the recovered run completed under, same as processEntry sends, so
+        // a reanalysis started while this message is queued can still reject it as stale.
+        generation: attempt,
+      })}::text::jsonb)`;
+    }
+    return true;
+  });
 }
 
 /**

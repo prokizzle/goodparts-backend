@@ -356,7 +356,14 @@ export const synthesizeMemoryStage: Stage = {
         where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
       `;
     }
-    const crisisDetected = detectCrisisSignal([ctx.cleanedTranscript, ctx.transcript]).detected;
+    const entrySummary = ctx.analysis?.summary ?? (await sql<{ summary: string | null }[]>`
+      select summary from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
+    `)[0]?.summary;
+    const crisisDetected = detectCrisisSignal([
+      ctx.cleanedTranscript,
+      ctx.transcript,
+      entrySummary,
+    ]).detected;
     const depthVerdict = classifyDepth({
       text: ctx.cleanedTranscript ?? ctx.transcript,
       parts: entryParts,
