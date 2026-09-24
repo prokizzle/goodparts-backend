@@ -70,3 +70,5 @@
   server-managed profile fields by deleting and re-creating the profile. The rules comments no
   longer call the profile block a paywall or cost-cap gate. A rules case pins the behavior,
   and decision 018 says what must change before any billing or quota enforcement comes back.
+- The root "Never" rule on `goodparts-prod` deploys now covers Firebase resources only. The
+  worker deploys to the same project with `backend/worker/deploy.sh`.
