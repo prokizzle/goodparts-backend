@@ -42,7 +42,8 @@ How it is held:
   commits on `main`. Three fixes from the fold branch (`08edcf76`, `a01edcb2`, `737eebd6`)
   were ported after them, one commit each with a `Ported-from:` trailer. After the last port,
   the four ported files were byte-identical to the fold branch's `e7b01a97`. The rules still
-  are; the function and its tests were hardened and extended afterwards. `main` requires
+  match it rule for rule; only two comments changed, to record the profile caveat below. The
+  function and its tests were hardened and extended afterwards. `main` requires
   linear history, so unlike decision 003 there is no merge commit, and the pull request merges
   by rebase to keep the seven commits.
 - **Manual, scoped deploys.** There is no deploy npm script and no CI deploy. The README's two
@@ -56,6 +57,17 @@ How it is held:
   `feeling-mindful-backend`'s file.
 - **Nothing else comes back.** The GoodParts functions, the RevenueCat webhook, the reminder
   pair and Hosting stay out and stay undeployed.
+- **The profile's server-managed fields can be reset by their owner.** Simple Rituals'
+  deletion needs `allow delete` on `users/{uid}/profile/*`, and create only refuses
+  server-only keys that are present. So the owner can delete a profile holding
+  `trialEntriesUsed: 5` and create it again without the field. `subscriptionStatus` can be
+  dropped this way but never granted. Nothing reads these fields today, so nothing is
+  bypassed. But the rules are not a paywall or cost-cap gate, and an emulator case pins
+  that. Before the RevenueCat webhook or any quota function comes back, move the state it
+  enforces somewhere a client cannot delete, such as a server-only subcollection like
+  `rateLimits`. A narrower delete rule is not the fix: profiles the webhook once wrote may
+  still carry those fields, and it would block exactly those people from deleting their
+  account.
 - **CI and gates.** `backend-firebase.yml` builds and tests the codebase and runs the rules
   suite under the emulator. It is path-filtered and not required. The license gate reads the
   new lockfile (decision 010). Dependencies are updated by hand, as the worker's are
@@ -93,9 +105,10 @@ accident, and a deploy from any other codebase cannot delete this function.
 ## Outcomes
 
 - 2026-09-23 (SIM-212): imported and tested. 34 unit tests pass, with 100% of statements,
-  lines and functions and 97.29% of branches covered. All 15 rules cases pass under the
-  emulator. Against the live ruleset `9170d047`, six of the 15 fail, among them profile delete
-  and the account-deletion sweep.
+  lines and functions and 97.29% of branches covered. All 16 rules cases pass under the
+  emulator. Against the live ruleset `9170d047`, seven of the 16 fail, among them profile
+  delete and the account-deletion sweep, which lists each collection before deleting from it
+  as the client does.
 - Pending: the deploy (rules, then the function), the end-to-end deletion on build 24, and
   archiving `feeling-mindful-backend`.
 

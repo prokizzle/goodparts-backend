@@ -104,12 +104,13 @@ describeWithFirestoreEmulator("firestore security rules", () => {
   it("blocks clients from setting server-managed profile billing fields", async () => {
     const aliceDb = testEnv.authenticatedContext("alice").firestore();
 
-    // Cannot self-grant a subscription or reset the trial counter on create.
+    // Cannot self-grant a subscription or write a trial counter on create.
     await assertFails(aliceDb.doc("users/alice/profile/data").set({ subscriptionStatus: "active" }));
     await assertFails(aliceDb.doc("users/alice/profile/data").set({ trialEntriesUsed: 0 }));
 
     // With a server-written profile in place, the client may edit its own fields
-    // but cannot change the billing fields.
+    // but cannot change the billing fields in place. Delete followed by create can
+    // still clear them: see the next case.
     await seedFirestore("users/alice/profile/data", {
       notificationsEnabled: true,
       subscriptionStatus: "expired",
@@ -122,6 +123,32 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await assertFails(
       aliceDb.doc("users/alice/profile/data").update({ notificationsEnabled: true, trialEntriesUsed: 0 }),
     );
+  });
+
+  it("lets the owner reset the server-managed profile fields by deleting and re-creating the profile", async () => {
+    // Account deletion needs profile owner-delete, and create only refuses server-only
+    // keys that are present. Together they let the owner drop a trial counter and a
+    // subscription status. They cannot grant a subscription this way. This case pins
+    // that behavior, so the rules are never again described as a paywall or cost-cap
+    // gate, and so nothing that enforces trialEntriesUsed comes back on that premise.
+    await seedFirestore("users/alice/profile/data", {
+      notificationsEnabled: true,
+      subscriptionStatus: "expired",
+      trialEntriesUsed: 5,
+    });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const aliceProfile = aliceDb.doc("users/alice/profile/data");
+
+    await assertSucceeds(aliceProfile.delete());
+    await assertSucceeds(aliceProfile.set({ notificationsEnabled: true }));
+
+    expect(await readWithRulesDisabled("users/alice/profile/data")).toEqual({ notificationsEnabled: true });
+
+    // Re-creating it with a granted status or a chosen counter is still refused.
+    await assertSucceeds(aliceProfile.delete());
+    await assertFails(aliceProfile.set({ subscriptionStatus: "active" }));
+    await assertFails(aliceProfile.set({ trialEntriesUsed: 0 }));
   });
 
   it("keeps rate limits and webhook dedupe server-only", async () => {
@@ -162,6 +189,7 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     // collections (SUBCOLLECTIONS in apps/simplerituals/src/firebase/dataReset.ts),
     // deletes every document, and only then deletes the auth user. One refused delete
     // stops the sweep with the account half-deleted.
+    const sweptSubcollections = ["rituals", "completions", "profile", "installations"];
     const swept = [
       "users/alice/rituals/morning-1",
       "users/alice/completions/2026-09-21_morning",
@@ -178,12 +206,31 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     const bobDb = testEnv.authenticatedContext("bob").firestore();
     const anonDb = testEnv.unauthenticatedContext().firestore();
 
+    // Nobody else can list or delete them.
+    for (const subcollection of sweptSubcollections) {
+      await assertFails(bobDb.collection(`users/alice/${subcollection}`).get());
+      await assertFails(anonDb.collection(`users/alice/${subcollection}`).get());
+    }
     for (const documentPath of swept) {
       await assertFails(bobDb.doc(documentPath).delete());
       await assertFails(anonDb.doc(documentPath).delete());
     }
-    for (const documentPath of swept) {
-      await assertSucceeds(aliceDb.doc(documentPath).delete());
+
+    // The owner sweeps the way the client does: list each collection (getDocs), then
+    // delete every document the list returned (deleteDoc). A rules edit that narrowed
+    // read to get would refuse the list, after the Apple grant was already revoked.
+    const deleted: string[] = [];
+    for (const subcollection of sweptSubcollections) {
+      const snapshot = await assertSucceeds(aliceDb.collection(`users/alice/${subcollection}`).get());
+      for (const listed of snapshot.docs) {
+        await assertSucceeds(aliceDb.doc(`users/alice/${subcollection}/${listed.id}`).delete());
+        deleted.push(`users/alice/${subcollection}/${listed.id}`);
+      }
+    }
+    expect(deleted).toEqual(swept);
+
+    for (const subcollection of sweptSubcollections) {
+      expect(await countWithRulesDisabled(`users/alice/${subcollection}`)).toBe(0);
     }
 
     // The server-only namespaces stay closed to every client, the owner included.
@@ -414,6 +461,23 @@ describeWithFirestoreEmulator("firestore security rules", () => {
     await testEnv.withSecurityRulesDisabled(async context => {
       await context.firestore().doc(documentPath).set(data);
     });
+  }
+
+  // withSecurityRulesDisabled resolves to void, so the value leaves through a local.
+  async function readWithRulesDisabled(documentPath: string) {
+    let data: Record<string, unknown> | undefined;
+    await testEnv.withSecurityRulesDisabled(async context => {
+      data = (await context.firestore().doc(documentPath).get()).data();
+    });
+    return data;
+  }
+
+  async function countWithRulesDisabled(collectionPath: string) {
+    let size = -1;
+    await testEnv.withSecurityRulesDisabled(async context => {
+      size = (await context.firestore().collection(collectionPath).get()).size;
+    });
+    return size;
   }
 
   async function expectPermissionDenied(operation: Promise<unknown>) {

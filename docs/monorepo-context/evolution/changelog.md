@@ -66,3 +66,7 @@
   its deploy order, and the corrected premise.
 - New workflow `backend-firebase.yml`: path-filtered and not required. The license gate covers
   a seventh lockfile, and Dependabot leaves it to be updated by hand, like the worker.
+- The profile owner-delete that Simple Rituals' deletion needs also lets an owner reset the
+  server-managed profile fields by deleting and re-creating the profile. The rules comments no
+  longer call the profile block a paywall or cost-cap gate. A rules case pins the behavior,
+  and decision 018 says what must change before any billing or quota enforcement comes back.

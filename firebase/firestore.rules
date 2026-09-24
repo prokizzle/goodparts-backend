@@ -6,9 +6,13 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // Profile fields that are server-managed (Admin SDK only). Clients must never
-    // set or change these — they gate billing (subscriptionStatus / trialEntriesUsed)
-    // and notification scheduling.
+    // Profile fields that are server-managed (Admin SDK only). A client cannot set
+    // them on create or change them on update. They are not tamper-proof: the owner
+    // may delete the whole profile (account deletion needs that), and re-creating it
+    // without them resets them to absent. So trialEntriesUsed can be cleared and
+    // subscriptionStatus dropped, though never granted. Nothing reads them today;
+    // anything that enforces them again must keep its state where a client cannot
+    // delete it.
     function serverOnlyProfileFields() {
       return ['subscriptionStatus', 'trialEntriesUsed', 'subscriptionUpdatedAt',
               'subscriptionExpiresAt', 'lastForecastNotified'];
@@ -42,9 +46,10 @@ service cloud.firestore {
                          && !(sub1 in serverGeneratedSubcollections());
     }
 
-    // Profile: the client may read and edit its own profile, but cannot touch the
-    // server-managed billing/scheduling fields (those are written only via Admin SDK,
-    // e.g. the RevenueCat webhook). This is the paywall + cost-cap integrity gate.
+    // Profile: the client may read and edit its own profile, but cannot set or change
+    // the server-managed billing/scheduling fields (those are written only via Admin
+    // SDK, e.g. the former RevenueCat webhook). It is not a paywall or cost-cap gate:
+    // delete followed by create resets those fields (see serverOnlyProfileFields).
     match /users/{userId}/profile/{profileDoc} {
       allow read: if isOwner(userId);
       allow create: if isOwner(userId)
