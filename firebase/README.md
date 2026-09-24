@@ -77,6 +77,10 @@ only in the emulator, so the suite cannot reach `goodparts-prod`. `npm run test:
 when no emulator is running rather than skipping every case: a skipped suite used to pass CI
 while testing nothing (finding F3 in `apps/simplerituals/docs/security/firestore-rules-audit.md`).
 
+`.github/workflows/backend-firebase.yml` runs the same steps for every pull request and every
+push to `main` that touches this directory. It is not a required check. Dependencies are
+updated by hand, as `backend/worker`'s are: Dependabot has no entry for this directory.
+
 ## Deploy
 
 There is no deploy npm script and no CI deploy job, on purpose. A deploy is one of the two
