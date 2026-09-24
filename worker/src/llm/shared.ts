@@ -1,5 +1,29 @@
 export class TransientLlmError extends Error {}
 
+/**
+ * The model hit its token ceiling before finishing. Deliberately NOT a TransientLlmError:
+ * withRetry re-issues the identical request, and an answer that did not fit will not fit on
+ * a second identical try — the budget ladder in http-port.ts is the retry for this, and it
+ * has already run out by the time this is thrown.
+ *
+ * It carries a second message because its own is addressed to an operator: it names the
+ * model, the serving provider and the token budget, none of which mean anything to the
+ * person who recorded the entry. pipeline.ts writes `message` to pipeline_jobs.error and
+ * `userMessage` to entries.analysis_error, which the app renders verbatim (entry/[id].tsx).
+ * Before this split the user was shown "AI Gateway response truncated (finish_reason=length)
+ * for deepseek/deepseek-v4-pro — increase max_tokens (or disable reasoning)" — an instruction
+ * addressed to someone with commit access, on a screen whose only control is "Try again".
+ */
+export class LlmTruncationError extends Error {
+  readonly userMessage: string;
+
+  constructor(message: string, userMessage: string) {
+    super(message);
+    this.name = "LlmTruncationError";
+    this.userMessage = userMessage;
+  }
+}
+
 /** Retry transient gateway failures (429 / 5xx / network) with backoff. */
 export async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let lastErr: unknown;
@@ -18,7 +42,7 @@ export async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<
 
 /** Default completion budget when a stage does not pass maxTokens. */
 export const DEFAULT_MAX_TOKENS = 4096;
-/** Cap for the one-shot truncation retry so a bad stage cannot unbounded-retry. */
+/** Cap for the escalating truncation retry (GOO-680) so a bad stage cannot unbounded-retry. */
 export const TRUNCATION_RETRY_CAP = 16_384;
 
 /**

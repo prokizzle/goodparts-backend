@@ -3,6 +3,7 @@ import type { AdapterConfig, ChatOptions, LlmPort } from "./port.ts";
 import {
   DEFAULT_MAX_TOKENS,
   TRUNCATION_RETRY_CAP,
+  LlmTruncationError,
   TransientLlmError,
   gatewayErrorDetail,
   servingProviderFromResponse,
@@ -58,7 +59,12 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
   async function chatCompletion(
     opts: ChatOptions,
     maxTokens: number,
-  ): Promise<{ text: string | undefined; finishReason: string | undefined }> {
+  ): Promise<{
+    text: string | undefined;
+    finishReason: string | undefined;
+    reasoningTokens: number | null;
+    provider: string | undefined;
+  }> {
     const startedAt = Date.now();
     const res = await portFetch(`${cfg.baseUrl()}/chat/completions`, {
       method: "POST",
@@ -115,7 +121,12 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
     void recordLlmCall(
       buildLlmCallRow(opts.model, Date.now() - startedAt, data.usage, provider, llmContext.getStore()),
     );
-    return { text: choice?.message?.content, finishReason: choice?.finish_reason };
+    return {
+      text: choice?.message?.content,
+      finishReason: choice?.finish_reason,
+      reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? null,
+      provider,
+    };
   }
 
   /** One chat completion against the adapter's provider; returns the message content string. */
@@ -147,8 +158,24 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       }
 
       if (result.finishReason === "length") {
-        throw new Error(
-          `${cfg.label} response truncated (finish_reason=length) for ${opts.model} — increase max_tokens (or disable reasoning)`,
+        // Name the budget actually reached and what ate it. Without these three numbers the
+        // 2026-09-23 incident (entry 50b634f4) needed an llm_calls dig to tell "the answer is
+        // genuinely longer than the cap" from "the provider ignored effort:none and spent the
+        // cap thinking" — opposite fixes, identical message. reasoning_tokens ≈ budget on a
+        // call that asked for suppression is the incident signal (observability.ts).
+        // Counts and a provider slug only: this string lands in pipeline_jobs.error, so
+        // nothing derived from the journal may enter it. The user sees the second argument
+        // instead — see LlmTruncationError.
+        const spentReasoning =
+          result.reasoningTokens === null ? "unknown" : String(result.reasoningTokens);
+        throw new LlmTruncationError(
+          `${cfg.label} response truncated (finish_reason=length) for ${opts.model} ` +
+            `at max_tokens=${budget} via ${result.provider ?? "unknown provider"} ` +
+            `(reasoning_tokens=${spentReasoning}) — increase max_tokens (or disable reasoning)`,
+          // Shown to the person who recorded the entry, whose only control is "Try again".
+          // Says what happened to their entry and that retrying is worth a go, and nothing
+          // about models or token budgets, which they cannot act on.
+          "This one was too much for the analysis to finish in one pass. Your recording is safe — try again.",
         );
       }
       if (typeof result.text !== "string" || result.text.length === 0) {

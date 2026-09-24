@@ -202,7 +202,7 @@ Deno.test('gateway request carries per-request ZDR and the non-CN provider allow
       zeroDataRetention: true,
       disallowPromptTraining: true,
       only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-      order: ['azure', 'deepinfra', 'digitalocean'],
+      order: ['deepinfra', 'digitalocean', 'azure'],
     },
   });
 });

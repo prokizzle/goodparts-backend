@@ -17,6 +17,7 @@ import {
   updateEntryForGeneration,
   userExists,
 } from "./db.ts";
+import { LlmTruncationError } from "./llm/shared.ts";
 import { openAudioStream, deleteAudio } from "./storage.ts";
 import { submitTranscription, VendorUploadUnrecordedError } from "./assemblyai.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
@@ -867,6 +868,14 @@ export async function processEntry(
     // no parser excerpt of any of them (see extractJsonObject and gatewayErrorDetail
     // in llm.ts, which is where this last leaked from).
     const message = err instanceof Error ? err.message : String(err);
+    // entries.analysis_error is rendered verbatim to the person who recorded the entry
+    // (apps/goodparts/app/entry/[id].tsx), and pipeline_jobs.error is read by whoever is
+    // debugging. Those are different audiences and, for LLM-port failures, different
+    // strings: the operator one names the model, provider and token budget. Only errors
+    // that carry their own userMessage diverge — everything else keeps the single message
+    // it has always had, because the existing copy ("audio missing", "transcript missing")
+    // reads fine and inventing new wording for it is not this change's job.
+    const userMessage = err instanceof LlmTruncationError ? err.userMessage : message;
     // Report before we only leave a trace in entries.analysis_error — this is the
     // path that produced the invisible "empty content" / truncated-JSON failures.
     // A claim can delete the old owner while a stage is mid-flight, and the stages write
@@ -946,7 +955,7 @@ export async function processEntry(
     // read as "another run owns this" -- that returns skipped, the drain archives the only
     // message, and the entry is left unfinished with nothing to retry into. Let it throw:
     // the drain's catch leaves the message for visibility-timeout redelivery.
-    const applied = await failEntryAndJob(entryId, message, message, {
+    const applied = await failEntryAndJob(entryId, userMessage, message, {
       owner,
       attempt: claim.attempt,
     }).catch((err: unknown) => {

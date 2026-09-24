@@ -323,8 +323,16 @@ async function chatCompletion(
             // Reasoning-honoring providers first (2026-08-14 incident: fireworks/
             // baseten/togetherai ignore reasoning effort:none and burn the token
             // budget — this function's 500-token cap is exactly where that bites).
-            // Mirrors the worker's gatewayZdrOptions.
-            order: ['azure', 'deepinfra', 'digitalocean'],
+            // Mirrors the worker's gatewayZdrOptions; azure demoted 2026-09-23 after
+            // it was measured ignoring effort:none intermittently on pro. Read the
+            // full measurement in worker/src/llm/gateway.ts before reordering.
+            //
+            // UNFIXED here: the order is a preference, not a guarantee, so the
+            // 500-token cap this comment names is still a live exposure — the worker
+            // hit exactly that on a 1024-token cap (entry 50b634f4) and had to raise
+            // the budget instead. No measurement exists for THIS prompt, so the cap is
+            // left alone rather than guessed at.
+            order: ['deepinfra', 'digitalocean', 'azure'],
           },
         },
       }),

@@ -215,6 +215,47 @@ describe("chat", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  // 2026-09-23, entry 50b634f4: the old message said only "increase max_tokens (or disable
+  // reasoning)" — the two fixes are opposite, and telling them apart needed an llm_calls dig.
+  // reasoning_tokens ≈ the budget means the provider ignored effort:"none" and climbing is the
+  // wrong move; a low reasoning count on a hit cap means the answer really is longer. Both the
+  // budget actually reached and the serving provider have to be in the string, because the row
+  // in pipeline_jobs is sometimes all a reader gets.
+  it("names the final budget, provider and reasoning spend in the truncation error", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({
+        choices: [
+          {
+            message: {
+              content: '{"partial"',
+              provider_metadata: { gateway: { routing: { resolvedProvider: "azure" } } },
+            },
+            finish_reason: "length",
+          },
+        ],
+        usage: { completion_tokens_details: { reasoning_tokens: 16_390 } },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      chat({ model: "deepseek/deepseek-v4-pro", system: "s", user: "u", maxTokens: 8192 }),
+    ).rejects.toThrow(
+      /truncated .* for deepseek\/deepseek-v4-pro at max_tokens=16384 via azure \(reasoning_tokens=16390\)/,
+    );
+  });
+
+  // The counts are diagnostic, not load-bearing: a provider that omits the usage breakdown must
+  // still produce a readable error rather than "reasoning_tokens=null" or a thrown TypeError.
+  it("still reports a truncation error when the provider omits usage details", async () => {
+    const fetchMock = vi.fn(async () =>
+      okResponse({ choices: [{ message: { content: '{"partial"' }, finish_reason: "length" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(
+      chat({ model: "m", system: "s", user: "u", maxTokens: 16_384 }),
+    ).rejects.toThrow(/at max_tokens=16384 via unknown provider \(reasoning_tokens=unknown\)/);
+  });
+
   it("retries empty content as a transient error, then fails", async () => {
     vi.useFakeTimers();
     const fetchMock = vi.fn(async () =>
@@ -523,7 +564,7 @@ describe("zero data retention guarantee", () => {
         disallowPromptTraining: true,
         only: [...gatewayAllowedProviders],
         // Reasoning-honoring providers first — see llm-provider-attribution.test.ts.
-        order: ["azure", "deepinfra", "digitalocean"],
+        order: ["deepinfra", "digitalocean", "azure"],
       },
     },
   };

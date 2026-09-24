@@ -211,7 +211,7 @@ export async function handler(req: Request): Promise<Response> {
                   // Uniform with the worker + suggest-part-names; inert for
                   // embeddings (azure is the only ZDR route, and embeddings
                   // never reason) but keeps the three copies byte-comparable.
-                  order: ['azure', 'deepinfra', 'digitalocean'],
+                  order: ['deepinfra', 'digitalocean', 'azure'],
                 },
               },
             }),

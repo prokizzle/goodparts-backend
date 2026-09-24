@@ -99,14 +99,20 @@ describe("serving-provider extraction", () => {
 });
 
 describe("reasoning-honoring provider order", () => {
-  it("gatewayZdrOptions prefers the providers measured to honor effort:none", () => {
-    // azure/deepinfra honor it on pro; digitalocean additionally on flash. The
-    // ignorers stay reachable as fallback — the truncation bump is the safety
-    // net there, not the primary path.
+  it("gatewayZdrOptions demotes the provider measured to ignore effort:none", () => {
+    // 2026-08-14 put azure at the head as a measured honorer. 2026-09-23 falsified that:
+    // on entry 50b634f4 every one of nine azure-served calls sent effort:"none" and eight
+    // came back with reasoning tokens (1115 on a 1024 budget, 2117 on 2048, 4103 on 4096),
+    // truncating detect-persons terminally. One of the nine reasoned 0 — intermittent, so
+    // it cannot be measured green once and trusted. Demoted to last, still reachable.
+    //
+    // deepinfra/digitalocean lead by DEFAULT, not by measurement: their only reading is
+    // from the same 2026-08-14 pass whose azure half is now known wrong. This assertion
+    // pins the shipped order, it does not certify the two providers ahead of azure.
     expect(gatewayZdrOptions.providerOptions.gateway.order).toEqual([
-      "azure",
       "deepinfra",
       "digitalocean",
+      "azure",
     ]);
   });
 });

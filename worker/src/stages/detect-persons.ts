@@ -6,6 +6,23 @@ import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize, clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
 
+/**
+ * Completion budget for the detection call. Was 1024, sized for the JSON roster alone.
+ *
+ * `config.models.analyze` is a REASONING model, and suppression is a request the gateway may
+ * not deliver (see gateway.ts's 2026-09-23 note), so this has to cover reasoning + content or
+ * the stage dies before it writes a byte. Measured on entry 50b634f4: a 1024 budget came back
+ * having spent 1115 tokens reasoning, 2048 spent 2117 — both cut off mid-thought, both
+ * terminal for the entry. The analyze stage, on this same model and a comparable prompt,
+ * settled at 4031 reasoning tokens once given room, so 4096 is the first value with evidence
+ * behind it, and it matches analyze.ts deliberately.
+ *
+ * max_tokens is a CEILING, not a spend: when suppression does land, reasoning is 0 and the
+ * JSON stops where it always did, billed the same. The old 1024 bought nothing and cost the
+ * entry. Exported so detect-persons-budget.test.ts can hold the floor.
+ */
+export const DETECT_PERSONS_MAX_TOKENS = 4096;
+
 /** The kinds a detected subject can be classified as (GOO-328; 'situation'
  *  since GOO-461). Unknown/missing values fall back to 'person' in
  *  parsePersonDetection. */
@@ -216,7 +233,7 @@ export const detectPersonsStage: Stage = {
         known.flatMap((p) => p.name_aliases.map((a) => `${a} => ${p.name}`)),
       ),
       temperature: 0.2,
-      maxTokens: 1024,
+      maxTokens: DETECT_PERSONS_MAX_TOKENS,
       json: true,
     });
 

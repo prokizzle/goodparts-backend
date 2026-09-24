@@ -54,15 +54,37 @@ export const gatewayZdrOptions = {
       // setting, so nothing in this repo can prove it is off.
       disallowPromptTraining: true,
       only: gatewayAllowedProviders,
-      // Within the allowlist, prefer the providers measured to HONOR
-      // reasoning effort:"none" (2026-08-14 incident: fireworks/baseten/
-      // togetherai ignore it — 41-50 reasoning tokens on a trivial prompt —
-      // so the first organic entry after the cutover truncated every stage
-      // and failed terminally in detect-persons). azure/deepinfra honor it
-      // on pro; digitalocean additionally on flash; unknown-to-a-model slugs
-      // are ignored. The ignorers remain reachable as availability fallback,
-      // where the one-shot truncation budget bump is the safety net.
-      order: ["azure", "deepinfra", "digitalocean"],
+      // Within the allowlist, prefer the providers measured to HONOR reasoning
+      // effort:"none". Unknown-to-a-model slugs are ignored, and the ignorers stay
+      // reachable as availability fallback.
+      //
+      // 2026-08-14: fireworks/baseten/togetherai ignore it — 41-50 reasoning tokens on
+      // a trivial prompt — so the first organic entry after the cutover truncated every
+      // stage and failed terminally in detect-persons. azure/deepinfra measured to honor
+      // it on pro, digitalocean additionally on flash; azure went to the head on that.
+      //
+      // 2026-09-23: that azure result NO LONGER HOLDS, and the same incident recurred
+      // (entry 50b634f4, terminal in detect-persons again). Nine gateway calls, every one
+      // served by azure, effort:"none" sent on all of them:
+      //     analyzing          budget 4096 -> 4103 reasoning tokens, truncated
+      //     detecting_persons  budget 1024 -> 1115 reasoning tokens, truncated
+      //     detecting_persons  budget 2048 -> 2117 reasoning tokens, truncated
+      // One call in the nine came back with 0 reasoning tokens, so azure is not a flat
+      // ignorer like the 2026-08-14 three — it honors effort:"none" INTERMITTENTLY, which
+      // is worse: it cannot be measured green once and trusted. Demoted to last on that.
+      //
+      // deepinfra and digitalocean are UNVERIFIED — they carry only the 2026-08-14 reading,
+      // taken in the same pass whose azure half has now been falsified. Promoting them is a
+      // bet, not a measurement; re-measure before treating their position as meaningful.
+      // Verifying needs AI_GATEWAY_API_KEY, which lives only in the Cloud Run env.
+      //
+      // So nothing here is load-bearing any more. What actually keeps a stage alive when
+      // reasoning arrives unrequested is the ESCALATING truncation budget (GOO-680,
+      // http-port.ts) climbing to TRUNCATION_RETRY_CAP, plus per-stage budgets that leave
+      // room for reasoning + content rather than content alone. Order is a cost/latency
+      // preference now, not a correctness mechanism — do not re-introduce a stage budget
+      // that only works if a provider honors suppression.
+      order: ["deepinfra", "digitalocean", "azure"],
     },
   },
 } as const;
