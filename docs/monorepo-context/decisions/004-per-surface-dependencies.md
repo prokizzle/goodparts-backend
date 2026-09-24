@@ -2,7 +2,7 @@
 
 ## Context
 
-Four of the six surfaces are Expo apps whose `app.json` sets `runtimeVersion.policy` to
+Four of the seven surfaces are Expo apps whose `app.json` sets `runtimeVersion.policy` to
 `fingerprint`. When an app's fingerprint moves, every shipped build of it stops receiving
 over-the-air updates until a new store build ships. What feeds that fingerprint is therefore
 a release constraint, not a build detail. A monorepo invites a workspace root with one
@@ -13,9 +13,9 @@ installs.
 
 Every surface keeps its own `package.json` and `package-lock.json`, installs inside its own
 directory, and shares nothing through `node_modules`. There is no root `package.json`, no npm
-workspace and no shared lockfile. Six lockfiles are tracked: `apps/goodparts`,
-`apps/goodparts-web`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals` and
-`backend/worker`.
+workspace and no shared lockfile. Seven lockfiles are tracked: `apps/goodparts`,
+`apps/goodparts-web`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`,
+`backend/worker` and `backend/firebase/functions` (decision 018).
 
 Where two surfaces must agree, the agreement is checked or generated, not installed:
 
@@ -91,6 +91,7 @@ A workspace root with one hoisted lockfile is the alternative the records name a
 - [Decision: Tooling Invoked Outside the npm Scripts Field](007-tooling-outside-npm-scripts.md)
 - [Decision: Repository-Wide License Allowlist Gate](010-license-allowlist-gate.md)
 - [Decision: Per-Surface Dependabot with SDK-Owned Packages Excluded](011-dependabot-per-surface.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: runtimeVersion policy `fingerprint`, not `appVersion`](../../apps/goodparts/context/decisions/008-ota-runtime-version.md)
   — the GoodParts app mesh's record of the fingerprint policy
 - [Decision: EAS Update, gated by a fingerprint runtime version](../../apps/simplerituals/context/decisions/025-eas-update-fingerprint-runtime.md)

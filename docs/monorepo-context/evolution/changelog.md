@@ -51,3 +51,18 @@
 *Context Mesh added: 2026-09-23*
 *This changelog documents the state when Context Mesh was added.*
 *Future changes will be tracked below.*
+
+## 2026-09-23 — Simple Rituals' server side restored to backend/firebase (SIM-212)
+
+- Deleting every Cloud Function in `goodparts-prod` broke account deletion for Apple-linked
+  Simple Rituals users: the shipped app's revoke endpoint returned 404. `f243686f` had dropped
+  the code on the false premise that "Simple Rituals shipped to the App Store with no login and
+  no backend sync".
+- `backend/firebase/` now holds `simpleRitualsAppleRevoke` and the project's Firestore rules as
+  the `simplerituals` functions codebase. Seven commits of history came with them: four from
+  `feeling-mindful-backend` and three fixes ported from the #534 fold branch.
+- New decision 018. Decisions 001, 002, 003, 004, 010, 011 and 012, the project intent and the
+  Simple Rituals and BecomingOne features record the new surface, its lockfile, its workflow,
+  its deploy order, and the corrected premise.
+- New workflow `backend-firebase.yml`: path-filtered and not required. The license gate covers
+  a seventh lockfile, and Dependabot leaves it to be updated by hand, like the worker.

@@ -6,8 +6,9 @@ BecomingOne is a meditation app built on Internal Family Systems, iOS first, wit
 support. A person follows guided meditations and courses, keeps playback going while moving
 around the app, writes reflections after a session, and can open a preview of a parts
 explorer that shows the same example parts to everyone. By default the app keeps its data in
-an online service it shares with Simple Rituals, which is not this repository's backend, and
-it can use this repository's shared backend instead.
+an online service it shares with Simple Rituals, which is not this repository's shared
+backend, and it can use this repository's shared backend instead. The rules that guard its
+data in that service are kept here, with Simple Rituals', because the service has one set.
 
 ## Why
 
@@ -34,6 +35,7 @@ catalog services are the engine Shanks Awareness Training is built on.
 - [Decision: Per-Surface Dependencies with No Hoisting](../decisions/004-per-surface-dependencies.md)
 - [Decision: Root-Owned Mobile Notice Tooling](../decisions/006-root-mobile-notice-tooling.md)
 - [Decision: Per-App EAS Projects Rooted at the App Directory](../decisions/013-per-app-eas-projects.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](../decisions/018-backend-firebase-custody.md)
 
 ## Status
 

@@ -14,6 +14,8 @@ each of those reaches production through its own channel and at its own time:
   only builds whose fingerprint runtime version matches.
 - **Native app binaries** ship through EAS builds and store review.
 - **GoodParts Web** documents Vercel as its deployment target.
+- **The `goodparts-prod` Firestore rules and `simpleRitualsAppleRevoke`** are deployed by hand
+  from `backend/firebase/` with firebase-tools, one scoped command each (decision 018).
 
 Installed apps also stay on older bundles and older binaries for as long as their users keep
 them.
@@ -27,6 +29,10 @@ rollout across both server shapes (`CLAUDE.md`: "One atomic commit is not one at
 - **Schema goes first.** `deploy.sh` applies pending migrations, then verifies with
   `backend/scripts/check-migrations-applied.mjs` that the linked database has every migration
   in the checkout, and only then deploys worker code. A pending migration stops the deploy.
+- **Firestore rules go before the function they unblock.** Simple Rituals deletes an account
+  from the client, so the rules that let it delete a profile document must be live before the
+  revoke function is. In the other order an Apple-linked account can be left half-deleted
+  (decision 018).
 - **Production is checked for drift daily.** `backend-migration-drift.yml` asks production
   once a day whether it still matches the repository, read-only, because a SQL-only change
   never runs a deploy and so never meets the `deploy.sh` gate. Both gates read only
@@ -77,6 +83,7 @@ deploy ever ran and no gate ever fired".
 - [Decision: One Monorepo per Shared Backend](002-one-monorepo-per-shared-backend.md)
 - [Decision: Per-App EAS Projects Rooted at the App Directory](013-per-app-eas-projects.md)
 - [Decision: One Withdrawal Record Consulted by Every Surface](017-withdrawal-single-authority.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: Additive, Never-Edited Ordered Migrations](../../backend/context/decisions/006-additive-migrations.md)
   — the backend mesh's migration rules
 - [Decision: runtimeVersion policy `fingerprint`, not `appVersion`](../../apps/goodparts/context/decisions/008-ota-runtime-version.md)

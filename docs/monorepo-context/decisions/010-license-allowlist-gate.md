@@ -20,8 +20,10 @@ which governs Simple Rituals.
 One root script, `scripts/check-licenses.mjs`, judges every npm dependency in every surface.
 
 - **Input.** It lists every tracked `package-lock.json` with `git ls-files` and reads the
-  `license` field npm recorded for each installed package. It needs no install. Six lockfiles
-  are read today: the five apps and `backend/worker`.
+  `license` field npm recorded for each installed package. It needs no install. Seven
+  lockfiles are read today: the five apps, `backend/worker` and `backend/firebase/functions`.
+  The last came back with SIM-212 (decision 018) together with the exceptions its tree needs:
+  `limiter`, whose lockfile entry has no license field, and the build-time `lightningcss`.
 - **Allowlist.** `ALLOWED` holds permissive SPDX identifiers whose only obligation is
   attribution: `0BSD`, `Apache-2.0`, `BlueOak-1.0.0`, `BSD-2-Clause`, `BSD-3-Clause`,
   `CC-BY-4.0`, `CC0-1.0`, `ISC`, `MIT`, `MIT-0`, `Python-2.0` and `Unlicense`.
@@ -59,7 +61,7 @@ no install and runs before `npm ci`".
 
 A post-install check is the alternative the script's header names and rejects: it "would not
 raise that bar, and the `ci` job installs only apps/goodparts, so it would cover one lockfile
-of five" (written when five lockfiles existed; there are six now). No other alternative is
+of five" (written when five lockfiles existed; there are seven now). No other alternative is
 recorded.
 
 ## Outcomes
@@ -77,6 +79,7 @@ of the store-shipped Expo apps", lists GoodParts, BecomingOne and Shanks; the fo
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
 - [Decision: Root-Owned Mobile Notice Tooling](006-root-mobile-notice-tooling.md)
 - [Decision: Unfiltered Required Checks with In-Job Skip Detection](008-required-checks-in-job-skip.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: Bundle license notices in the native apps](../../apps/goodparts/context/decisions/027-bundled-license-notices.md)
   — the GoodParts app mesh's record of the notice screens
 - [CLAUDE.md](../../CLAUDE.md) — "CI"

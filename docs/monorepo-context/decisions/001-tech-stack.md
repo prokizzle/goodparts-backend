@@ -2,7 +2,7 @@
 
 ## Context
 
-The repository holds six installable surfaces and the backend's database, edge functions and
+The repository holds seven installable surfaces and the backend's database, edge functions and
 scripts. Each surface picked its framework before the fold and keeps it. What the root adds
 is the shared toolchain: how dependencies are installed, which Node version runs where, where
 CI runs, and how each surface is built and deployed. This decision records the whole stack
@@ -21,6 +21,7 @@ Per surface, as pinned at HEAD:
 | `apps/simplerituals` | Expo SDK `~57.0.11`, React Native `0.86.2`, TypeScript `~6.0.3`; `engines.node` `>=22.13.0` | Vitest `^4.1.8` | `22` |
 | `backend/worker` | Node `engines` `>=24.13.0`, TypeScript `^7.0.2`, Docker `node:24-slim` image on Cloud Run | Vitest `^5.0.1` | `24.13` |
 | `backend/supabase` | PostgreSQL 17 (`major_version = 17` in `config.toml`), Deno `v2.9.5` in the edge-function workflow, Supabase CLI `2.113.0` in the drift check | pgTAP, `deno test` | `24` for the backend scripts |
+| `backend/firebase/functions` | `firebase-functions` `^7.2.5`, `firebase-admin` `^13.10.0`, TypeScript `^6.0.3`; `engines.node` `22`; firebase-tools `15.30.2` through `npx` | Vitest `^4.1.2`; `@firebase/rules-unit-testing` against the Firestore emulator | `22` |
 
 Shared toolchain:
 
@@ -28,7 +29,7 @@ Shared toolchain:
   There is no root `package.json` and no workspace (see decision 004).
 - **Node locally through mise.** `mise.toml` at the root pins `node = "22"`. The worker needs
   Node `>=24.13.0`, so work in `backend/worker` switches versions (`README.md`).
-- **GitHub Actions on a self-hosted Linux pool.** Twelve workflows under `.github/workflows/`,
+- **GitHub Actions on a self-hosted Linux pool.** Thirteen workflows under `.github/workflows/`,
   every job on `runs-on: [self-hosted, linux]` (see decision 009). Workflow files are linted by
   actionlint `1.7.12`, downloaded and checksum-verified in `lint-workflows.yml`.
 - **EAS for the Expo apps.** Each Expo app has its own `eas.json`, and all four `app.json` files
@@ -41,6 +42,8 @@ Shared toolchain:
   "Node 22.18+".
 - **Deploy targets.** The worker deploys to Cloud Run with `backend/worker/deploy.sh`,
   GoodParts Web documents Vercel, and the Expo apps ship through EAS builds and updates.
+  Simple Rituals' Apple-revoke function and the `goodparts-prod` Firestore rules deploy by
+  hand from `backend/firebase/`, with the scoped commands in its `README.md` (decision 018).
 - **Prose and content tooling.** Vale lints the GoodParts app's user-facing copy (decision
   014). `tools/meditation-pipeline/` is Python with its own `requirements.txt` and virtual
   environment; the Shanks Awareness Training mesh records it.
@@ -58,7 +61,8 @@ renames. Two version choices are recorded. `ci.yml` pins Node to `22.23.2` rathe
 because "the bundled npm decides how peer conflicts resolve", so a floating version could turn
 a correctly red dependency PR green without a commit. `backend-worker.yml` pins `24.13` to
 match the worker's `engines` floor "so CI fails on syntax the minimum supported runtime can't
-execute". The meditation apps and Simple Rituals still float on `"22"`.
+execute". The meditation apps, Simple Rituals and the Firebase functions still float on
+`"22"`.
 
 ## Alternatives Considered
 
@@ -82,6 +86,7 @@ Outcomes to be documented as project evolves.
 - [Decision: Per-App EAS Projects Rooted at the App Directory](013-per-app-eas-projects.md)
 - [Decision: Vale Lint for User-Facing Copy](014-user-facing-copy-lint.md)
 - [Decision: Shared Agent Tooling Layout](015-agent-tooling-layout.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: Tech Stack: Expo SDK 57 / React Native 0.86 / TypeScript](../../apps/goodparts/context/decisions/001-tech-stack.md)
   — the GoodParts app mesh
 - [Decision: Technology Stack](../../apps/goodparts-web/context/decisions/001-tech-stack.md)

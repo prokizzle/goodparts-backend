@@ -30,6 +30,14 @@ per `CLAUDE.md`) landed at `apps/simplerituals/` as one squash commit, `2a9fb632
 
 Shanks Awareness Training was added new (`891b999f`, #378) rather than folded.
 
+Simple Rituals' server side came later, and in a third way (SIM-212, decision 018). The four
+`feeling-mindful/feeling-mindful-backend` commits that touch its Apple-revoke function, the
+Firestore rules and their tests were filtered to `backend/firebase/` with `git filter-repo`
+and replayed as linear commits, keeping their authors and dates. Three fixes from the #534
+fold branch followed, ported one commit each. By then `main` required linear history, so a
+merge commit was not available, and the pull request merges by rebase so the seven commits
+survive.
+
 Around each import:
 
 - **CI re-rooted.** The backend's workflows became `.github/workflows/backend-*.yml`, with
@@ -75,6 +83,7 @@ fold differed is not recorded.
 - [Decision: One Monorepo per Shared Backend](002-one-monorepo-per-shared-backend.md)
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
 - [Decision: Per-App EAS Projects Rooted at the App Directory](013-per-app-eas-projects.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [CLAUDE.md](../../CLAUDE.md) — "What the fold did NOT change"
 
 ## Status

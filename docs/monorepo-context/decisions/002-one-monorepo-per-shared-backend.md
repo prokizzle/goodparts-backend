@@ -16,13 +16,14 @@ backend stay out: `CLAUDE.md` names Hermes (`hermes-server`) and PlayaOS. `apps/
 so that more apps on the same backend get a slot here rather than a second monorepo.
 
 Today that means the GoodParts app, GoodParts Web, BecomingOne and Shanks Awareness Training,
-beside the backend. Simple Rituals is folded in as well (`2a9fb632`, #534), with a narrower
-tie: its release runs on the Firebase project `goodparts-prod` (anonymous auth and Firestore,
-with optional Apple or Google linking), whose server side stays in
-`feeling-mindful/feeling-mindful-backend`; nothing under `backend/` serves it. `CLAUDE.md`
-still says its shipped release has "no login or backend sync", which the app's
-`eas.json` production profile (`EXPO_PUBLIC_USE_SUPABASE=false`) and `src/firebase/config.ts`
-contradict. Its in-app path to the shared Supabase project exists but cannot be enabled in a
+beside the backend. Simple Rituals is folded in as well (`2a9fb632`, #534). Its release runs
+on the Firebase project `goodparts-prod` (anonymous auth and Firestore, with optional Apple or
+Google linking), and since SIM-212 the server side it depends on is served from `backend/` too:
+`backend/firebase/` holds `simpleRitualsAppleRevoke`, the one Cloud Function the app calls, and
+the project's Firestore rules (decision 018). So `backend/` holds two backends, the Supabase
+project and that part of `goodparts-prod`. The rest of `goodparts-prod`'s old server code, the
+GoodParts functions, stays in `feeling-mindful/feeling-mindful-backend` and is not deployed.
+Simple Rituals' in-app path to the shared Supabase project exists but cannot be enabled in a
 release bundle, and no migration under `backend/supabase/migrations/` defines ritual tables.
 The Simple Rituals mesh records that gate.
 
@@ -36,7 +37,8 @@ never read it.
 BecomingOne's tie is also narrower than its slot suggests. Every `eas.json` profile leaves it
 on the Firebase project `goodparts-prod`, and its Supabase path runs only behind a flag that no
 build turns on. In their release configuration, only GoodParts, GoodParts Web and Shanks
-Awareness Training run on `backend/`.
+Awareness Training run on the Supabase backend. BecomingOne and Simple Rituals run on
+`goodparts-prod`, whose Firestore rules are kept in `backend/firebase/`.
 
 ## Rationale
 
@@ -62,6 +64,13 @@ job (decision 005, GOO-553), and `backend/scripts/check-supabase-js-pins.mjs` no
 
 One atomic commit is still not one atomic rollout (decision 012).
 
+The fold's first handling of Simple Rituals' server side went wrong. `f243686f` dropped the
+imported `backend/firebase/` on the premise that "Simple Rituals shipped to the App Store with
+no login and no backend sync", and `CLAUDE.md` repeated it. On 2026-09-23 every function in `goodparts-prod`
+was deleted, and Apple-linked Simple Rituals users could no longer delete their accounts.
+SIM-212 brought the function and the rules back into `backend/firebase/` and corrected
+`CLAUDE.md` (decision 018).
+
 ## Related
 
 - [Project Intent](../intent/project-intent.md)
@@ -75,6 +84,7 @@ One atomic commit is still not one atomic rollout (decision 012).
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
 - [Decision: Generated Copies for Code Shared Across Surfaces](005-generated-cross-surface-copies.md)
 - [Decision: Independent Deploys per Surface](012-independent-deploys.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: Firestore remains the production backend; the alternate backend ships hard-disabled](../../apps/simplerituals/context/decisions/007-firebase-ships-supabase-gated-off.md)
   — the Simple Rituals mesh
 - [CLAUDE.md](../../CLAUDE.md) — the layout and the boundary rule

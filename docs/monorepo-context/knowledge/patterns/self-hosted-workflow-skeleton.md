@@ -78,9 +78,9 @@ From `.github/workflows/goodparts-web.yml`:
 - `.github/workflows/lint-workflows.yml` — `actionlint`.
 - `.github/workflows/goodparts-web.yml` — GoodParts Web.
 - `.github/workflows/becomingone.yml` — the meditation apps and Simple Rituals.
-- `.github/workflows/backend-edge-functions.yml`, `backend-migration-lint.yml`,
-  `backend-pgtap.yml`, `backend-scripts.yml`, `backend-worker.yml`,
-  `backend-worker-integration.yml` — the backend workflows.
+- `.github/workflows/backend-edge-functions.yml`, `backend-firebase.yml`,
+  `backend-migration-lint.yml`, `backend-pgtap.yml`, `backend-scripts.yml`,
+  `backend-worker.yml`, `backend-worker-integration.yml` — the backend workflows.
 - `.github/workflows/backend-migration-drift.yml` — the scheduled drift check, with a fixed
   concurrency group.
 - `.github/workflows/copilot-code-review.yml` — dispatch-only; GitHub reads only its

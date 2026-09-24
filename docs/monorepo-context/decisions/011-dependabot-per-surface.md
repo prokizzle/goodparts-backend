@@ -31,10 +31,11 @@ surface's directory, on a weekly schedule with at most three open PRs:
   `deps` job in `ci.yml` "rather than before it: enabling first means the first wave of PRs
   arrives ungated". BecomingOne has no such gate, so its ignore list "is the only thing
   keeping a bot PR off the SDK baseline".
-- **No entry for `apps/shanks-awareness` or `backend/worker`.** `README.md` records that both
-  are updated by hand. Shanks' lockfile mirrors BecomingOne's ranges through a `file:`
+- **No entry for `apps/shanks-awareness`, `backend/worker` or `backend/firebase/functions`.**
+  `README.md` records that all three are updated by hand, and so does a comment at the end of
+  `.github/dependabot.yml`. Shanks' lockfile mirrors BecomingOne's ranges through a `file:`
   dependency, and its `README.md` makes refreshing that mirror part of dependency-update
-  review.
+  review. The Firebase functions follow the worker's policy (decision 018).
 
 ## Rationale
 
@@ -68,6 +69,7 @@ PR it opens for one is red on arrival and unfixable except by reverting it".
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
 - [Decision: Tooling Invoked Outside the npm Scripts Field](007-tooling-outside-npm-scripts.md)
 - [Decision: Unfiltered Required Checks with In-Job Skip Detection](008-required-checks-in-job-skip.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](018-backend-firebase-custody.md)
 - [Decision: runtimeVersion policy `fingerprint`, not `appVersion`](../../apps/goodparts/context/decisions/008-ota-runtime-version.md)
   — the GoodParts app mesh
 - [Decision: Isolated App Lockfile](../../apps/shanks-awareness/context/decisions/005-isolated-app-lockfile.md)

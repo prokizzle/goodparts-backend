@@ -9,9 +9,10 @@ purchase.
 
 It was the last product folded into this repository. Its release keeps each person's rituals
 in an online account that starts anonymously and can be linked to an Apple or Google sign-in.
-That service is not part of this repository, and nothing in this repository serves it. An
-alternate path to the shared backend exists in the app but cannot be switched on in a
-release.
+That account service is not this repository's shared backend, but two parts of it the app
+depends on are kept here: the rules that keep each person's rituals their own, and the step
+that disconnects a person's Apple sign-in when they delete their account. An alternate path to
+the shared backend exists in the app but cannot be switched on in a release.
 
 ## Why
 
@@ -21,7 +22,9 @@ mesh records the product in full.
 ## Acceptance Criteria
 
 - [x] A person can use the shipped app without signing in.
-- [x] The shipped app runs without any service from this repository.
+- [ ] A person who linked Apple can delete their account in the shipped app, and their Apple
+      sign-in is disconnected with it. Broken since the account service lost that step on
+      2026-09-23; restored here and waiting on its release.
 - [x] People on a current store build receive app updates without reinstalling.
 - [ ] A person can link their rituals to an Apple or Google account. Built; the Simple
       Rituals mesh records device checks still pending.
@@ -35,6 +38,7 @@ mesh records the product in full.
 - [Decision: One Monorepo per Shared Backend](../decisions/002-one-monorepo-per-shared-backend.md)
 - [Decision: Per-Surface Dependencies with No Hoisting](../decisions/004-per-surface-dependencies.md)
 - [Decision: Per-App EAS Projects Rooted at the App Directory](../decisions/013-per-app-eas-projects.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](../decisions/018-backend-firebase-custody.md)
 
 ## Status
 

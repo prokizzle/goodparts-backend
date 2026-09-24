@@ -12,8 +12,10 @@ one platform live here:
 - **BecomingOne**, an IFS-based meditation app.
 - **Shanks Awareness Training**, a separate meditation app that reuses BecomingOne's engine
   with its own identity and catalog.
-- **Simple Rituals**, a daily habit app. It was folded in last, and its shipped release uses
-  no backend in this repository.
+- **Simple Rituals**, a daily habit app. It was folded in last. Its shipped release keeps its
+  data in a separate online service, and this repository holds the two parts of that service
+  the app depends on: the rules that keep each person's data their own, and the step that
+  disconnects Apple sign-in when a person deletes their account.
 - **The shared backend**: the database, its server-side procedures and queues, the edge
   functions, and the pipeline worker that analyzes journal entries.
 
@@ -41,11 +43,11 @@ backend stay out of the repository.
 
 ## Current State
 
-- Six installable surfaces, each with its own package manifest and lockfile and no workspace
+- Seven installable surfaces, each with its own package manifest and lockfile and no workspace
   root: the GoodParts app, GoodParts Web, BecomingOne, Shanks Awareness Training, Simple
-  Rituals and the backend worker. The backend's database, edge functions and scripts sit
-  beside the worker under the backend directory.
-- Twelve GitHub Actions workflows cover every surface, all on a self-hosted Linux runner
+  Rituals, the backend worker, and Simple Rituals' server functions. The backend's database,
+  edge functions and scripts sit beside the worker under the backend directory.
+- Thirteen GitHub Actions workflows cover every surface, all on a self-hosted Linux runner
   pool. Three checks are required on the main branch (ci, deps and actionlint); every other
   workflow is path-filtered, scheduled or dispatch-only.
 - Generated copies carry two backend-owned contracts and the crisis-language detector into
@@ -83,6 +85,7 @@ backend stay out of the repository.
 - [Decision: Self-Hosted Linux Runner Pool](../decisions/009-self-hosted-runner-pool.md)
 - [Decision: Independent Deploys per Surface](../decisions/012-independent-deploys.md)
 - [Decision: Shared Agent Tooling Layout](../decisions/015-agent-tooling-layout.md)
+- [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](../decisions/018-backend-firebase-custody.md)
 - [Changelog](../evolution/changelog.md)
 - [Context Mesh framework](../.context-mesh-framework.md)
 - [CLAUDE.md](../../CLAUDE.md) — the operational guide for the monorepo root
