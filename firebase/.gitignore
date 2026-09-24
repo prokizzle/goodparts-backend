@@ -1,0 +1,12 @@
+node_modules/
+functions/node_modules/
+functions/lib/
+functions/coverage/
+# Firebase Functions local runtime config. `.env` is loaded by the emulator
+# and can hold secrets, so ignore the bare file as well as the project-specific
+# variants (.env.goodparts-prod, .env.local, ...). This codebase reads no env
+# vars: its only configuration is the three Secret Manager secrets.
+functions/.env
+functions/.env.*
+# firebase-debug.log, firestore-debug.log and the other emulator logs.
+*.log

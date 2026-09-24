@@ -1,5 +1,6 @@
 import { createSign } from "node:crypto";
 import * as admin from "firebase-admin";
+import * as logger from "firebase-functions/logger";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 
@@ -143,63 +144,112 @@ function bearerToken(request: { get(name: string): string | undefined }): string
   return match?.[1] ?? null;
 }
 
-export const simpleRitualsAppleRevoke = onRequest(
-  {
-    region: "us-central1",
-    secrets: [APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY],
-  },
-  async (request, response) => {
-    response.set("Cache-Control", "no-store");
-    if (request.method !== "POST") {
-      response.status(405).json({ error: "Method not allowed" });
+/** The parts of the incoming request the handler reads. */
+export interface AppleRevokeRequest {
+  method: string;
+  body?: { authorizationCode?: unknown };
+  get(name: string): string | undefined;
+}
+
+/** The response calls the handler makes. */
+export interface AppleRevokeResponse {
+  set(field: string, value: string): unknown;
+  status(code: number): { json(body: unknown): unknown; send(): unknown };
+}
+
+/**
+ * What the handler needs from Firebase Auth and Apple. They are passed in so every
+ * branch can be tested without the Admin SDK or the network.
+ */
+export interface AppleRevokeDependencies {
+  /** Verifies the caller's Firebase ID token, rejecting one that has been revoked. */
+  verifyIdToken(idToken: string): Promise<{ uid: string }>;
+  getUser(uid: string): Promise<{ providerData: ReadonlyArray<{ providerId: string; uid: string }> }>;
+  /** Mints the ES256 client secret from the Sign in with Apple key. */
+  clientSecret(): string;
+  revoke(authorizationCode: string, clientSecret: string, expectedAppleSubject: string): Promise<void>;
+}
+
+/**
+ * Handles one revocation request. Every failure answers non-2xx, and the app then
+ * aborts account deletion before it deletes anything.
+ */
+export async function handleAppleRevokeRequest(
+  request: AppleRevokeRequest,
+  response: AppleRevokeResponse,
+  dependencies: AppleRevokeDependencies,
+): Promise<void> {
+  response.set("Cache-Control", "no-store");
+  if (request.method !== "POST") {
+    response.status(405).json({ error: "Method not allowed" });
+    return;
+  }
+
+  const token = bearerToken(request);
+  if (!token) {
+    response.status(401).json({ error: "Unauthorized" });
+    return;
+  }
+
+  const authorizationCode = request.body?.authorizationCode;
+  if (typeof authorizationCode !== "string" || authorizationCode.length === 0 || authorizationCode.length > 4096) {
+    response.status(400).json({ error: "authorizationCode is required" });
+    return;
+  }
+
+  try {
+    const decoded = await dependencies.verifyIdToken(token);
+    const user = await dependencies.getUser(decoded.uid);
+    const appleProvider = user.providerData.find(({ providerId }) => providerId === "apple.com");
+    if (!appleProvider) {
+      response.status(403).json({ error: "Apple account required" });
       return;
     }
 
-    const token = bearerToken(request);
-    if (!token) {
-      response.status(401).json({ error: "Unauthorized" });
-      return;
-    }
-
-    const authorizationCode = request.body?.authorizationCode;
-    if (typeof authorizationCode !== "string" || authorizationCode.length === 0 || authorizationCode.length > 4096) {
-      response.status(400).json({ error: "authorizationCode is required" });
-      return;
-    }
+    const clientSecret = dependencies.clientSecret();
 
     try {
-      const decoded = await admin.auth().verifyIdToken(token, true);
-      const user = await admin.auth().getUser(decoded.uid);
-      const appleProvider = user.providerData.find(({ providerId }) => providerId === "apple.com");
-      if (!appleProvider) {
-        response.status(403).json({ error: "Apple account required" });
+      await dependencies.revoke(authorizationCode, clientSecret, appleProvider.uid);
+    } catch (revocationError) {
+      if (revocationError instanceof AppleSubjectMismatchError) {
+        logger.error("Simple Rituals Apple revocation rejected: authorization code identity mismatch");
+        response.status(403).json({ error: "Apple account mismatch" });
         return;
       }
-
-      const clientSecret = buildAppleClientSecret(
-        Math.floor(Date.now() / 1000),
-        APPLE_TEAM_ID.value(),
-        APPLE_KEY_ID.value(),
-        APPLE_PRIVATE_KEY.value(),
-      );
-
-      try {
-        await revokeAppleAuthorizationCode(authorizationCode, clientSecret, appleProvider.uid);
-      } catch (revocationError) {
-        if (revocationError instanceof AppleSubjectMismatchError) {
-          console.error("Simple Rituals Apple revocation rejected: authorization code identity mismatch");
-          response.status(403).json({ error: "Apple account mismatch" });
-          return;
-        }
-        console.error("Simple Rituals Apple token revocation failed", revocationError);
-        response.status(502).json({ error: "Apple revocation failed" });
-        return;
-      }
-
-      response.status(204).send();
-    } catch (error) {
-      console.error("Simple Rituals Apple revocation request failed", error);
-      response.status(503).json({ error: "Apple revocation unavailable" });
+      logger.error("Simple Rituals Apple token revocation failed", revocationError);
+      response.status(502).json({ error: "Apple revocation failed" });
+      return;
     }
+
+    response.status(204).send();
+  } catch (error) {
+    logger.error("Simple Rituals Apple revocation request failed", error);
+    response.status(503).json({ error: "Apple revocation unavailable" });
+  }
+}
+
+const firebaseDependencies: AppleRevokeDependencies = {
+  verifyIdToken: (idToken) => admin.auth().verifyIdToken(idToken, true),
+  getUser: (uid) => admin.auth().getUser(uid),
+  clientSecret: () =>
+    buildAppleClientSecret(
+      Math.floor(Date.now() / 1000),
+      APPLE_TEAM_ID.value(),
+      APPLE_KEY_ID.value(),
+      APPLE_PRIVATE_KEY.value(),
+    ),
+  revoke: revokeAppleAuthorizationCode,
+};
+
+export const simpleRitualsAppleRevoke = onRequest(
+  {
+    // The name, region and project are compiled into shipped Simple Rituals builds.
+    // See README.md before changing any of them.
+    region: "us-central1",
+    secrets: [APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY],
+    // The endpoint is public (the bearer token is the authentication), so this caps
+    // what a flood of requests can cost.
+    maxInstances: 5,
   },
+  (request, response) => handleAppleRevokeRequest(request, response, firebaseDependencies),
 );
