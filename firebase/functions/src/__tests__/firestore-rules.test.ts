@@ -13,8 +13,20 @@ import {
   buildPartialInsightFixture,
 } from "./fixtures/insights";
 
+// `npm test` runs without an emulator and skips this suite. `npm run test:rules` sets
+// RULES_EMULATOR_REQUIRED, so there a missing emulator fails the run instead. A skipped
+// suite used to pass feeling-mindful-backend's CI while testing nothing (finding F3 in
+// apps/simplerituals/docs/security/firestore-rules-audit.md).
+if (process.env.RULES_EMULATOR_REQUIRED === "1" && !process.env.FIRESTORE_EMULATOR_HOST) {
+  throw new Error(
+    "test:rules needs the Firestore emulator. Run it through `firebase emulators:exec --only firestore` " +
+      "with a demo- project (see backend/firebase/README.md).",
+  );
+}
+
 const describeWithFirestoreEmulator = process.env.FIRESTORE_EMULATOR_HOST ? describe : describe.skip;
-const firestoreProjectId = process.env.GCLOUD_PROJECT || "goodparts-prod";
+// A demo- project exists only inside the emulator. emulators:exec sets GCLOUD_PROJECT.
+const firestoreProjectId = process.env.GCLOUD_PROJECT || "demo-goodparts";
 
 describeWithFirestoreEmulator("firestore security rules", () => {
   let testEnv: RulesTestEnvironment;
@@ -143,6 +155,40 @@ describeWithFirestoreEmulator("firestore security rules", () => {
 
     await assertFails(bobDb.doc("users/alice/profile/data").delete());
     await assertSucceeds(aliceDb.doc("users/alice/profile/data").delete());
+  });
+
+  it("lets the owner, and only the owner, sweep what Simple Rituals account deletion deletes", async () => {
+    // Simple Rituals deletes an account from the client: it enumerates these four
+    // collections (SUBCOLLECTIONS in apps/simplerituals/src/firebase/dataReset.ts),
+    // deletes every document, and only then deletes the auth user. One refused delete
+    // stops the sweep with the account half-deleted.
+    const swept = [
+      "users/alice/rituals/morning-1",
+      "users/alice/completions/2026-09-21_morning",
+      "users/alice/profile/data",
+      "users/alice/installations/device-1",
+    ];
+    for (const documentPath of swept) {
+      await seedFirestore(documentPath, { seeded: true });
+    }
+    await seedFirestore("users/alice/rcWebhookEvents/evt_1", { type: "RENEWAL" });
+    await seedFirestore("users/alice/rateLimits/entries", { count: 3 });
+
+    const aliceDb = testEnv.authenticatedContext("alice").firestore();
+    const bobDb = testEnv.authenticatedContext("bob").firestore();
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+
+    for (const documentPath of swept) {
+      await assertFails(bobDb.doc(documentPath).delete());
+      await assertFails(anonDb.doc(documentPath).delete());
+    }
+    for (const documentPath of swept) {
+      await assertSucceeds(aliceDb.doc(documentPath).delete());
+    }
+
+    // The server-only namespaces stay closed to every client, the owner included.
+    await assertFails(aliceDb.doc("users/alice/rcWebhookEvents/evt_1").delete());
+    await assertFails(aliceDb.doc("users/alice/rateLimits/entries").delete());
   });
 
   it("lets users read insights and only toggle isRead", async () => {

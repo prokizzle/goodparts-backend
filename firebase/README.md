@@ -22,6 +22,8 @@ compiled into Simple Rituals 1.0.0 (build 24) and every later Firebase build. No
 update can change it. If the function is renamed, moved to another region or project, or
 deleted, Apple-account deletion fails in every installed build. It fails closed: nothing is
 deleted and the app reports "Deletion incomplete".
+`src/__tests__/deploy-contract.test.ts` reads the endpoint the real SDK builds, and pins the
+export name, the region, the HTTPS trigger, the secrets and the instance cap.
 
 - **Request:** `POST` with `Authorization: Bearer <Firebase ID token>` and the JSON body
   `{ "authorizationCode": "<Apple authorization code>" }`, where the code is 1 to 4096
@@ -71,7 +73,9 @@ npx --yes firebase-tools@15.30.2 emulators:exec --only firestore --project demo-
 ```
 
 The rules suite needs the Firestore emulator, which needs a JDK. A `demo-` project id exists
-only in the emulator, so the suite cannot reach `goodparts-prod`.
+only in the emulator, so the suite cannot reach `goodparts-prod`. `npm run test:rules` fails
+when no emulator is running rather than skipping every case: a skipped suite used to pass CI
+while testing nothing (finding F3 in `apps/simplerituals/docs/security/firestore-rules-audit.md`).
 
 ## Deploy
 

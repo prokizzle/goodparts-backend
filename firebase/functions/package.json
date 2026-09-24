@@ -8,7 +8,7 @@
     "build": "tsc",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:rules": "vitest run src/__tests__/firestore-rules.test.ts"
+    "test:rules": "RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/firestore-rules.test.ts"
   },
   "engines": {
     "node": "22"
