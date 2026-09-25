@@ -1,0 +1,50 @@
+{
+  "purpose": "The static unblending prompts a part Visit offers (GOO-601). Each prompt is keyed to a role_category value, and a Visit records the prompt_id it used. This file is the single source: the Visit RPCs (GOO-607) validate prompt_id against it, and scripts/generate-app-contracts.mjs copies it byte-for-byte into the app (apps/goodparts/src/data/unblending-prompts.json).",
+  "source": "Adapted from the reviewed HER-136 spec (feeling-mindful-wiki: wiki/concepts/her-solo-parts-model.md, 'Unblending prompt library'). Prompt ids, titles and text are that spec's, unchanged. Two deliberate differences: the 'self' prompt is dropped, because Self is not a part (apps/goodparts/context/decisions/017-self-is-not-a-part.md), and roles use GoodParts' role_category values in upper case.",
+  "fields": {
+    "id": "Stable. A recorded Visit keeps citing it, so an id is never reused for different text. Retire a prompt by removing it and bumping version; do not repurpose its id.",
+    "role": "A role_category value: PROTECTOR, EXILE, FIREFIGHTER, MANAGER or UNKNOWN.",
+    "title": "Short label for the prompt.",
+    "text": "The question shown to the user. Journaling copy, not a practitioner session and not a clinical claim.",
+    "exileForward": "True when the prompt turns toward an exile. The Visit must ask the protecting part's permission first (the depth gate, GOO-694), as the worker's depthGate does for exile_forward reflection."
+  },
+  "fallbackRole": "UNKNOWN",
+  "version": 1,
+  "prompts": [
+    {
+      "id": "unblend-protector-space",
+      "role": "PROTECTOR",
+      "title": "Thank and ask for space",
+      "text": "Can you thank this protector for what it is trying to keep safe, then ask it to give you a little space so you can see it rather than be it?",
+      "exileForward": false
+    },
+    {
+      "id": "unblend-exile-hear",
+      "role": "EXILE",
+      "title": "Hear without fixing",
+      "text": "What does this younger part need you to hear, without trying to fix it or make it go away?",
+      "exileForward": true
+    },
+    {
+      "id": "unblend-manager-feel",
+      "role": "MANAGER",
+      "title": "If it did not have to manage",
+      "text": "If this part did not have to manage everything right now, what would it let you feel?",
+      "exileForward": false
+    },
+    {
+      "id": "unblend-firefighter-douse",
+      "role": "FIREFIGHTER",
+      "title": "Name what it is dousing",
+      "text": "What is this firefighter trying to douse? Can you stay with that feeling for one breath instead of putting it out?",
+      "exileForward": false
+    },
+    {
+      "id": "unblend-unknown-name",
+      "role": "UNKNOWN",
+      "title": "Name the part",
+      "text": "If this feeling were a part with a name, what would you call it? What is it afraid would happen if it stepped back?",
+      "exileForward": false
+    }
+  ]
+}

@@ -231,6 +231,10 @@ select set_eq(
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
        ('set_part_overrides(uuid,role_category,text)',            'authenticated'),
        ('set_part_depth_consent(uuid,text)',                      'authenticated'),
+       -- GOO-607: part_visits has no client table privileges; these are its only doors. The
+       -- create is gated on collection withdrawal, the list is a read and stays open.
+       ('create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text)', 'authenticated'),
+       ('list_visits(uuid,integer)',                              'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),
        ('rename_person(uuid,text)',                          'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),

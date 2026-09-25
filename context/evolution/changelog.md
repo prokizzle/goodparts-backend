@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-09-25 — Visits: part check-ins and self-finding practices (GOO-607)
+
+- `part_visits` holds a Visit with one named part (`kind = 'part'`: part, unblending prompt,
+  optional stance label and note) or a self-finding practice (`kind = 'self_finding'`: no part,
+  a self-finding prompt, optional short label). A constraint holds each shape, so Self can never
+  be recorded as a part (decision 017). Stance uses `entry_parts.stance`'s vocabulary. There are
+  no scores.
+- The only client doors are `create_visit` and `list_visits`, both SECURITY DEFINER; the table
+  has no client grants. `create_visit` takes the account lock, refuses a withdrawn account
+  (`processing_withdrawn`), validates `prompt_id` against `visit_prompt_ids(kind)`, and dedupes
+  retries on an optional client key. `backend/scripts/visit-prompt-ids.test.mjs` fails if those
+  ids drift from the unblending manifest or the app's self-finding prompts.
+- `merge_parts` repoints the absorbed part's Visits to the survivor and records their ids;
+  `undo_merge` points them back. `claim_anonymous_data` folds Visits with their parts and
+  re-owns them. `delete_part` and account deletion cascade. All three functions are rebuilt
+  verbatim from their newest definitions, plus only these lines.
+- Migration 20260925000003. It applies to production on merge. No worker change.
+
+## 2026-09-25 — Unblending prompt manifest (GOO-608)
+
+- `supabase/manifests/unblending-prompts.json` is the single source for the part Visit prompts:
+  ids, roles, copy, and an `exileForward` flag for the depth gate. `scripts/generate-app-contracts.mjs`
+  copies it into the app, and `--check` in the required `ci` job fails on drift. The Visit RPCs
+  (GOO-607) are to validate `prompt_id` against it. No migration.
+
 ## 2026-09-25 — The worker keeps a leased batch leased while it runs (GOO-751)
 
 - The entry-pipeline, post-enrichment and transcription drains renew their batch's

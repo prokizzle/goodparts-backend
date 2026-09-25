@@ -14,12 +14,14 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const root = mkdtempSync(join(tmpdir(), 'app-contracts-'));
   const manifest = 'apps/goodparts/src/services/admit-rejection-codes.json';
   const stages = 'apps/goodparts/src/data/entry-stage-keys.ts';
+  const prompts = 'apps/goodparts/src/data/unblending-prompts.json';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
       'backend/worker/src/entry-stage-keys.ts',
       'backend/supabase/manifests/admit-rejection-codes.json',
-      manifest, stages,
+      'backend/supabase/manifests/unblending-prompts.json',
+      manifest, stages, prompts,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -40,6 +42,14 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.notEqual(run('--check').status, 0);
     assert.equal(readFileSync(join(root, stages), 'utf8'), '// stale\n');
     assert.equal(run().status, 0);
+    assert.equal(run('--check').status, 0);
+
+    // The unblending prompt library is copied byte-for-byte like the admit manifest (GOO-608).
+    const library = join(root, 'backend/supabase/manifests/unblending-prompts.json');
+    writeFileSync(library, '{"version":2,"prompts":[]}\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, prompts), 'utf8'), readFileSync(library, 'utf8'));
     assert.equal(run('--check').status, 0);
     assert.notEqual(run('--chek').status, 0);
   } finally {

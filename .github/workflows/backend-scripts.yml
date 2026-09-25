@@ -19,6 +19,7 @@ name: Scripts
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock} and
 #     worker/package{,-lock}.json
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
+#   - visit-prompt-ids.test: the app's self-finding prompts
 #   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
 #     policy, so both are filtered paths even though neither lives under backend/scripts
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
@@ -35,6 +36,8 @@ on:
       - "apps/goodparts/src/services/admit-rejection-codes.json"
       # expected-caller-contract.test.mjs reads the app's half of the header contract.
       - "apps/goodparts/src/supabase/expectedCaller.ts"
+      # visit-prompt-ids.test.mjs reads the app's self-finding prompts (GOO-607).
+      - "apps/goodparts/src/services/selfFindingPrompts.ts"
       - "backend/worker/src/llm/gateway.ts"
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
@@ -53,6 +56,8 @@ on:
       - "apps/goodparts/src/services/admit-rejection-codes.json"
       # expected-caller-contract.test.mjs reads the app's half of the header contract.
       - "apps/goodparts/src/supabase/expectedCaller.ts"
+      # visit-prompt-ids.test.mjs reads the app's self-finding prompts (GOO-607).
+      - "apps/goodparts/src/services/selfFindingPrompts.ts"
       - "backend/worker/src/llm/gateway.ts"
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
