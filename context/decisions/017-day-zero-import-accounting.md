@@ -8,8 +8,8 @@ is below so the build can hold to it.
 Day-Zero import lets a new user bring past writing (pasted text, a file, a ChatGPT export) so the
 parts map exists before the first take. The GOO-584 spike measured cost and found no way to
 record where an entry came from or when it was written. GOO-619 then measured analyzer quality
-on imported text: 18–20/30 as it was, 30/30 once `OWN_EXPERIENCE_GUIDE` shipped in the analyze
-prompt (#606, #607).
+on imported text: 18–20/30 as it was, 27–30/30 across four runs once `OWN_EXPERIENCE_GUIDE`
+shipped in the analyze prompt (#606, #607). The remaining misses are mostly over-interpretation.
 
 Three things in the schema shape the design:
 - `entries.created_at` is load-bearing. The feed orders by it, and eight worker stages read it
@@ -60,12 +60,15 @@ Admission goes through a new SECURITY DEFINER import RPC; clients never insert e
 (GOO-656/657). The RPC:
 - **Trial:** stamps `trial_counted_at` at insert, so the import lane never charges the trial.
 - **Quota:** uses its own cap, never the `entries` rate-limit bucket.
-- **Chat exports:** keeps only the user's own turns before anything reaches the analyzer, as
-  defence in depth behind `OWN_EXPERIENCE_GUIDE`.
+- **Chat exports: REQUIRED.** Keeps only the user's own turns before anything reaches the
+  analyzer. The prompt rule alone is not enough: on the eval's ChatGPT export, where the assistant
+  supplies IFS vocabulary, the adopted prompt still took the assistant's parts in 1 of 9 runs.
+  Stripping the assistant's turns removes that input entirely.
 
 ### 4. Parts from an import are real parts, marked by source
 
-With `OWN_EXPERIENCE_GUIDE` shipped, imported parts are created like any other. They are shown as
+With `OWN_EXPERIENCE_GUIDE` shipped and chat exports stripped to the user's turns, imported
+parts are created like any other. They are shown as
 coming from the import, and removed with it.
 
 ## Consequences
