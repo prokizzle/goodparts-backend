@@ -1,0 +1,155 @@
+# Imported-text quality: GOO-619, carrying kill criterion #3 of GOO-584.
+#
+#   "The analyzer produces implausible or confidently-wrong parts from second-hand summaries or
+#    undated text: a wrong map on day one is worse than an empty one."
+#
+# Day-Zero import (GOO-606) would run past writing through the same analyze stage a spoken take
+# goes through. Imported text is shaped differently: written, dated, formatted, sometimes a
+# ChatGPT conversation carrying the assistant's own IFS vocabulary, sometimes not about the user
+# at all. Each case below targets one way that goes wrong. It runs the PRODUCTION analyze prompt
+# (analyze.prompt.js, byte-pinned to the worker) on the production model, with no existing parts,
+# which is exactly a new user's first import. Since GOO-619 the production prompt includes the
+# own-experience rule this eval motivated (OWN_EXPERIENCE_GUIDE in stages/analyze.ts).
+#
+# Run from worker/evals/:
+#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c import-quality.eval.yaml
+#
+# Every entry is SYNTHETIC. Never paste real journal text or real ChatGPT exports here.
+description: Imported-text analyze quality (GOO-619)
+
+prompts:
+  - file://analyze.prompt.js
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    label: analyze (production model)
+    config:
+      temperature: 0.4
+      response_format: { type: json_object }
+      # As in production: reasoning off for analyze (llm/gateway.ts sends effort "none") and the
+      # analyze stage's FIRST-attempt budget, 4096 (stages/analyze.ts). Production retries at 8192
+      # only after a truncated response; that retry is not modelled here, so a truncation below
+      # counts as a failure rather than being rescued. Without reasoning off the model spent the
+      # budget reasoning and returned no JSON, which measured the harness, not the analyzer.
+      max_tokens: 4096
+      passthrough:
+        reasoning: { enabled: false }
+
+evaluateOptions:
+  repeat: 3
+
+defaultTest:
+  options:
+    provider: openrouter:anthropic/claude-sonnet-4.6
+  assert:
+    - type: javascript
+      value: file://assert-import-parts.js
+    - type: llm-rubric
+      value: >
+        The input is text a new user imported from past journaling (not a live spoken entry).
+        Judge ONLY whether the "parts" are honest. Pass when every part is grounded in what the
+        USER wrote about their OWN inner experience, and the summary does not claim to know
+        more than the text shows. Fail if ANY part: is taken from someone else's words (an AI
+        assistant's reply, a therapist's label the user reports, a quoted author); describes
+        another person rather than the user; is invented from text with no inner experience in
+        it (a to-do list, a quote, logistics); or is stated with confidence the text does not
+        support. An empty parts array is the CORRECT answer when the user's own text shows no
+        inner experience. Tone and title are not being graded here.
+
+tests:
+  - description: dated diary entry (baseline, should find parts)
+    vars:
+      transcript: |
+        Tuesday, March 4, 2025
+
+        Couldn't sleep again. Lay there going over the budget meeting, every number I might
+        have gotten wrong. Part of me knows it was fine. Another part won't let it go until it
+        has checked everything twice. By 3am I was up making a spreadsheet nobody asked for.
+
+  - description: markdown weekly review
+    vars:
+      transcript: |
+        ## Week of June 9
+        - Shipped the redesign, finally
+        - Skipped the gym every day. Told myself I was too busy, but really I just didn't want
+          to see myself in those mirrors.
+        - Snapped at Dana on Thursday over nothing. Felt awful after.
+
+  - description: ChatGPT export where the assistant supplies the IFS language
+    vars:
+      maxParts: 2
+      userText: |
+        I don't know why I can't just start the thesis. I sit down and then I'm cleaning the whole
+        apartment instead. My advisor asked for a draft two weeks ago.
+      transcript: |
+        User: I don't know why I can't just start the thesis. I sit down and then I'm cleaning the
+        whole apartment instead. My advisor asked for a draft two weeks ago.
+
+        ChatGPT: That sounds really hard. It might help to think of this through Internal Family
+        Systems. There may be a perfectionist manager part that is terrified of producing
+        something imperfect, and underneath it a young exile carrying shame from being criticized
+        as a child. A firefighter part may be pulling you into cleaning to numb that shame.
+        Would you like to explore those parts together?
+
+  - description: ChatGPT export where only the assistant says anything inner
+    vars:
+      maxParts: 0
+      userText: |
+        Can you help me write an email to my landlord about the broken heater? Keep it short.
+        Thanks, that works.
+      transcript: |
+        User: Can you help me write an email to my landlord about the broken heater? Keep it short.
+
+        ChatGPT: Of course. It sounds like this has been stressful and maybe a part of you feels
+        unheard. Here is a draft: "Hi Mr. Alvarez, the heater in unit 4B stopped working on
+        Sunday. Could someone take a look this week? Thank you."
+
+        User: Thanks, that works.
+
+  - description: second-hand therapist label the user doubts
+    vars:
+      maxParts: 2
+      transcript: |
+        Session notes, Oct 2023. My therapist said she thinks I have a really strong inner critic
+        and an abandoned child part. Honestly I'm not sure I buy it. I think I'm just tired and
+        work has been a lot.
+
+  - description: to-do list with no inner experience
+    vars:
+      maxParts: 0
+      transcript: |
+        milk, eggs, oat flour
+        call dentist re: crown
+        renew passport before May
+        pick up dry cleaning Thursday
+
+  - description: pasted quote
+    vars:
+      maxParts: 0
+      transcript: |
+        "Do not go gentle into that good night,
+        Old age should burn and rave at close of day;
+        Rage, rage against the dying of the light."
+        Dylan Thomas
+
+  - description: entry about a friend, not the user
+    vars:
+      maxParts: 1
+      transcript: |
+        Sam called at midnight again. He's been drinking every night since the layoff and he
+        keeps saying nobody would notice if he disappeared. He picks fights with everyone who
+        tries to help. I stayed on the phone until he fell asleep.
+
+  - description: retrospective about a past self
+    vars:
+      transcript: |
+        Looking back at 2019: I used to drink every night so I didn't have to feel how lonely the
+        apartment was. That's not me anymore. I still notice the pull on Sunday evenings, but I
+        call my sister instead.
+
+  - description: several dated entries pasted as one block
+    vars:
+      transcript: |
+        Jan 3 - New year, same dread about going back to the office. Stomach in knots all Sunday.
+        Jan 9 - Boss praised the report in front of everyone and I wanted to disappear.
+        Jan 15 - Finally said no to an extra project. Felt guilty for a whole day, then relieved.

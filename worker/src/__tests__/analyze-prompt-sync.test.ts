@@ -38,3 +38,12 @@ describe("analyze eval prompt mirrors production", () => {
     expect(buildAnalyzeUser("PROBE", [], null, [])).toBe("PROBE");
   });
 });
+
+describe("own-experience rule (GOO-619)", () => {
+  test("the production prompt keeps parts to the user's own inner experience", async () => {
+    const { OWN_EXPERIENCE_GUIDE } = await import("../stages/analyze.ts");
+    expect(SYSTEM.endsWith(`\n\n${OWN_EXPERIENCE_GUIDE}`)).toBe(true);
+    expect(OWN_EXPERIENCE_GUIDE).toMatch(/Return "parts": \[\]/);
+    expect(OWN_EXPERIENCE_GUIDE).toMatch(/AI assistant's reply/);
+  });
+});

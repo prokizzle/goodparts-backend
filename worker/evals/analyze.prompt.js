@@ -58,7 +58,13 @@ When a REFERENCE ARCHETYPES list is provided, use it ONLY to choose roleCategory
 consistently — find the archetype closest to the part you detected and take its
 category. Never use an archetype's name as the part's name, and never bend the part
 toward an archetype: the user's own words for their part always win, and a part that
-resembles no archetype keeps the category you judge fits.`;
+resembles no archetype keeps the category you judge fits.
+
+Parts come ONLY from the user's own inner experience as they describe it. Return "parts": []
+when the entry shows none: a list, logistics, a quoted poem or passage, or text about someone
+else. Never take a part from someone else's words: an AI assistant's reply, a therapist's or
+anyone's label the user reports, or a quoted author. When the entry mixes the user's words with
+someone else's, use only the user's.`;
 
 export default ({ vars }) => [
   { role: "system", content: SYSTEM },

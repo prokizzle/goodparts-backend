@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-09-25 — Analyze keeps parts to the user's own inner experience (GOO-619)
+
+- `stages/analyze.ts` SYSTEM ends with `OWN_EXPERIENCE_GUIDE`: parts come only from the user's own
+  inner experience, `[]` for a list, logistics, a quoted passage or text about someone else, and
+  never from an AI assistant's reply, a reported label or a quoted author.
+- Measured on the imported-text eval (`worker/evals/import-quality.eval.yaml`): the prompt before
+  scored 18–20/30 (it invented "The Organizer" from a to-do list and "The Defiant One" from a
+  pasted poem), and 27–30/30 after, across four runs, two of them at production's 4096-token first
+  attempt. Most misses are over-interpretation. One run in nine on a ChatGPT export still took the
+  assistant's parts, so the Day-Zero import must also strip chat exports to the user's own turns. On the five spoken-take cases, four kept the same part counts. The calm "walk" entry went from
+  parts in 1 of 3 runs to none, which is the rule working, since Self is not a part (decision 017). It clears GOO-584's kill
+  criterion #3 for the Day-Zero import, and it covers live takes as well, for example a
+  recording of someone reading a poem aloud.
+- Worker-only. Takes effect on the next `worker/deploy.sh`. No migration.
+
 ## 2026-09-25 — The account claim carries go-deeper consent across (GOO-745)
 
 - `claim_anonymous_data` re-owned parts but not `part_depth_consents`, then deleted the anonymous

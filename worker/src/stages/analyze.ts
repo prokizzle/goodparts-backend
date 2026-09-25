@@ -61,6 +61,17 @@ OMIT "stance" entirely when the entry does not show how the user was relating to
 A guessed stance is worse than a missing one. Never infer it from the part's role, from the
 mood, or from how the entry sounds overall — only from what the user says about this part.`;
 
+// Whose inner experience a part may come from (GOO-619). Without it the analyzer invented parts
+// from text holding none (a pasted poem, a to-do list) and sometimes adopted an AI assistant's or a
+// therapist's labels as the user's own: 18-20/30 on the imported-text eval, 29/30 with this rule,
+// and no systematic loss on ordinary spoken takes: four of five eval cases kept their part counts,
+// and a calm "walk" entry went from parts in 1 of 3 runs to none (worker/evals/import-quality.eval.yaml).
+export const OWN_EXPERIENCE_GUIDE = `Parts come ONLY from the user's own inner experience as they describe it. Return "parts": []
+when the entry shows none: a list, logistics, a quoted poem or passage, or text about someone
+else. Never take a part from someone else's words: an AI assistant's reply, a therapist's or
+anyone's label the user reports, or a quoted author. When the entry mixes the user's words with
+someone else's, use only the user's.`;
+
 // Exported so worker/src/__tests__/analyze-prompt-sync.test.ts can hold the eval
 // mirror (worker/evals/analyze.prompt.js) to exact equality with this string.
 export const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
@@ -95,7 +106,9 @@ When a REFERENCE ARCHETYPES list is provided, use it ONLY to choose roleCategory
 consistently — find the archetype closest to the part you detected and take its
 category. Never use an archetype's name as the part's name, and never bend the part
 toward an archetype: the user's own words for their part always win, and a part that
-resembles no archetype keeps the category you judge fits.`;
+resembles no archetype keeps the category you judge fits.
+
+${OWN_EXPERIENCE_GUIDE}`;
 
 /** Soft analysis context for an entry recorded in answer to a gap-fill prompt:
  * the prompt text plus, when known, the part/person it was about. Steers the

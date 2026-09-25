@@ -112,3 +112,69 @@ would it sound like today?"* is 13 words, *"What would you want to say to the pa
 that's hardest on yourself?"* is 15. A hard assert would fail exactly the output this
 eval exists to protect, so brevity is left to the rubric. Worth revisiting the 12-word
 figure in the prompt itself, since nothing currently meets it.
+
+---
+
+# Imported-text quality eval (GOO-619)
+
+`import-quality.eval.yaml` answers kill criterion #3 of the Day-Zero import spike (GOO-584): *does
+the analyzer produce implausible or confidently-wrong parts from imported text?* Ten synthetic
+imported pastes, each aimed at one failure: a dated diary, a markdown review, ChatGPT exports
+(the assistant supplying IFS vocabulary, or the only inner content), a therapist's label the
+user doubts, a to-do list, a quoted poem, an entry about a friend, a retrospective, and several
+dated entries pasted as one block. It runs the production prompt on the production model with
+reasoning off and no existing parts, which is a new user's first import, three times each.
+
+`assert-import-parts.js` checks what is mechanical: a part ceiling where the text holds no inner
+experience, and that every part's quote comes from text the user wrote (not an assistant's reply
+or a quoted author). The rubric judges whether each part is honest.
+
+```bash
+cd worker/evals
+export OPENROUTER_API_KEY=...
+npx promptfoo@latest eval -c import-quality.eval.yaml
+```
+
+## Results, 2026-09-25 (deepseek/deepseek-v4-pro, 3 runs per case)
+
+| Case | Production prompt | + own-experience rule |
+|---|---|---|
+| dated diary entry | 3/3 | 3/3 |
+| markdown weekly review | 1–3/3 | 3/3 |
+| ChatGPT export, assistant supplies IFS language | 0–2/3 | 3/3 |
+| ChatGPT export, only the assistant says anything inner | 2/3 | 3/3 |
+| therapist's label the user doubts | 2–3/3 | 3/3 |
+| to-do list | **0/3** (invents "The Organizer") | 3/3 |
+| pasted quote (a poem) | **0/3** (invents "The Defiant One") | 3/3 |
+| entry about a friend | 2–3/3 | 3/3 |
+| retrospective about a past self | 3/3 | 3/3 |
+| several dated entries in one paste | 3/3 | 2/3 (summary over-reads "relieved"; parts fine) |
+| **Total** | **18–20/30** | **29/30** |
+
+Ranges are across the two full runs. The rule was measured as a candidate (the production prompt
+plus one paragraph) and then adopted: it is now `OWN_EXPERIENCE_GUIDE` at the end of
+`stages/analyze.ts` SYSTEM, so `analyze.prompt.js` and this eval run it.
+
+Every run of the rule, so the numbers can be told apart:
+
+| Run | Output budget | Result |
+|---|---|---|
+| candidate, side by side with the old prompt | 8192 | 29/30 |
+| adopted production prompt, confirmation | 8192 | 30/30 |
+| adopted production prompt, at production's first-attempt budget (current config) | 4096 | 28/30 |
+| adopted, 4096, after the assert began rejecting a missing `parts` array | 4096 | 27/30 |
+
+The analyze stage starts at 4096 and retries at 8192 only after a truncated response
+(`stages/analyze.ts`). The eval now uses 4096 and does not model the retry. No run at 4096
+truncated. Its two misses were rubric judgements of over-interpretation (a part built on "my
+advisor asked for a draft", and "people-pleasing" read into "felt guilty"). They were not the
+failures the rule targets.
+
+The fourth run did show one: on the ChatGPT export where the assistant supplies the IFS
+vocabulary, one of three runs took the assistant's own parts ("Perfectionist Manager", "Young
+Shame Exile"). Since adoption that case has borrowed in 1 of 9 runs, against most runs before.
+The rule reduces borrowing from an assistant; it does not eliminate it. So Day-Zero import must
+strip a chat export down to the user's own turns before analysis (backend decision 017), rather
+than rely on the prompt. On the five spoken-take cases in
+`promptfooconfig.yaml` it found the same number of parts on four and none on the calm
+"walk" entry, where the production prompt was itself 1 in 3.
