@@ -230,6 +230,8 @@ select set_eq(
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
        ('set_part_overrides(uuid,role_category,text)',            'authenticated'),
+       -- GOO-745: the read half of go-deeper consent, so the part screen can show the state.
+       ('get_part_depth_consent(uuid)',                           'authenticated'),
        ('set_part_depth_consent(uuid,text)',                      'authenticated'),
        -- GOO-607: part_visits has no client table privileges; these are its only doors. The
        -- create is gated on collection withdrawal, the list is a read and stays open.

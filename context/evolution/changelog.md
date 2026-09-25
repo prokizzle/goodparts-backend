@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-09-25 — The account claim carries go-deeper consent across (GOO-745)
+
+- `claim_anonymous_data` re-owned parts but not `part_depth_consents`, then deleted the anonymous
+  user, whose cascade removed the consent: a grant made before signing in read `not_yet` after.
+  Now a consent follows its part. A part that folds into the destination's namesake copies its
+  consent there, unless the account already decided on that part, in which case the account's
+  decision wins. A part that moves whole keeps its consent. `merge_parts` still lets the absorbed
+  part's consent cascade away, which is the conservative answer for a permission.
+- Migration 20260925000005, rebuilt from 20260925000003's claim plus only these lines. It applies
+  to production on merge.
+
+## 2026-09-25 — Read a part's go-deeper consent (GOO-745)
+
+- `get_part_depth_consent(part_id)` returns the caller's consent for their own part ('not_yet'
+  where none was recorded), so the part screen can show it. `set_part_depth_consent` (GOO-710)
+  could write consent, but nothing could read it back. A read, so not gated on withdrawal.
+  Migration 20260925000004, applied to production on merge.
+
 ## 2026-09-25 — Visits: part check-ins and self-finding practices (GOO-607)
 
 - `part_visits` holds a Visit with one named part (`kind = 'part'`: part, unblending prompt,
