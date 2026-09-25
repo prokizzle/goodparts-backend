@@ -78,6 +78,15 @@ Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `u
 
 **Use `./worker/deploy.sh`, not a bare `gcloud run deploy`.** Migrations are applied by hand and the worker is deployed by hand, and nothing used to connect the two — so code could (and did) go live against a schema that had not been migrated yet. `deploy.sh` applies pending migrations, verifies with `scripts/check-migrations-applied.mjs` that the linked database really has every migration in the checkout, and only then deploys. A pending migration stops the deploy.
 
+**Merging a migration now applies it to production.** Observed 2026-09-25 on #586: its
+migration was in the production project within minutes of the merge, before anyone ran
+`deploy.sh`, whose `db push` then found nothing pending. This looks like the Supabase GitHub
+integration (the "Supabase Preview" check), but no config for it lives in this repo. The worker
+is still deployed only by `deploy.sh`. So arming auto-merge on a migration PR is a production
+schema change once CI is green: do it only when the migration is ready to go live, deploy the
+worker promptly if the new code depends on the schema, and confirm what production actually has
+(`list_migrations`) instead of assuming a merged migration is still pending.
+
 For a canary, `./worker/deploy.sh --canary` preserves those gates and deploys the `canary`
 tag with no traffic. Validate its tagged URL, then promote with `gcloud run services
 update-traffic goodparts-worker --to-tags canary=100`; roll back with

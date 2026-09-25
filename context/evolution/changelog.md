@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-09-25 — Merge claims leave a record and last a day; tokens move with the account (GOO-545, GOO-546)
+
+- `account_merge_claims.anon_user_id` is nullable `ON DELETE SET NULL`. A redeemed claim now
+  survives with `consumed_at` set, where before it erased itself with the anonymous user and
+  "never minted" read the same as "always succeeded". A claim whose source was erased survives
+  with neither. `claim_anonymous_data` refuses a sourceless claim as `claim_not_found`, the
+  answer it gave when the row cascaded away. Rows are kept indefinitely; they hold a token,
+  timestamps and no personal data once the anonymous account is gone.
+- `merge_claim_ttl()` is 24 hours, not one. The same TTL scopes
+  `delete_claimed_anonymous_accounts`, so deleting an account erases anonymous journals claimed
+  toward it up to a day earlier. The app's own 65-minute `CLAIM_CLIENT_TTL_MS` is raised
+  separately (GOO-750).
+- `claim_anonymous_data` re-owns `push_tokens` and `live_activity_tokens`, and repoints
+  `entries.subject_id` through the part and person folds. It was rebuilt from 20260920000019,
+  the newest definition. Registrations that land during a merge can still be lost (GOO-749),
+  and the queue sweep's handling of already-leased messages is under review (GOO-748).
+- Migration 20260924000001, applied to production on merge (2026-09-25). Worker redeployed the
+  same day as revision `goodparts-worker-00060-76s`.
+
 ## 2026-09-20 — Part corrections carry forward (GOO-661)
 
 - Added rename/merge aliases, user-owned role/description overrides with clear-to-model
