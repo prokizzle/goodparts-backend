@@ -80,11 +80,12 @@ select ok(
   ),
   'anonymous-source residue is not keyed under the deleted anonymous uid, so delete_account sees it on retry');
 
--- The claim row goes with the user (FK is ON DELETE CASCADE on anon_user_id), so the device's
--- copy can never be redeemed against a resurrected account.
-select is((select count(*)::int from public.account_merge_claims
+-- The claim row outlives the user since GOO-545 (anon_user_id is ON DELETE SET NULL), but
+-- with no source left it can never be redeemed against a resurrected account:
+-- claim_anonymous_data refuses a claim without one (claim_keeps_consumed_rows_test).
+select is((select anon_user_id from public.account_merge_claims
            where token = '11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
-          0, 'the claim row is gone');
+          null::uuid, 'the claim row no longer names the erased account');
 
 -- ---- Someone else's claim is not a key to their data ----
 set local role authenticated;
