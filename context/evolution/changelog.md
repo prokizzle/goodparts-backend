@@ -1,5 +1,66 @@
 # Changelog
 
+## 2026-09-25 — The worker reports a run of dropped connections, not each one (GOO-756)
+
+- A database connection that drops under the poll loop or the deletion drain (`ECONNRESET`,
+  `EPIPE`, postgres.js's `CONNECTION_*` codes, a terminated or starting-up session, or
+  Supavisor's own `FATAL XX000` for a checkout it could not serve) is logged and sends no Sentry
+  event.
+  The next pass, about 2 s later, is the retry, and postgres.js reconnects for it
+  (`worker/src/db-transient.ts`).
+- Both sites add to one dropped-connection streak for the process, `dbConnectionStreak`. It sends
+  an `error` event once it has lasted 30 s across at least 3 failed passes, under the fingerprint
+  `[worker-db-connection-failing]`, with `flow` naming the site that reported (`pollLoop` or
+  `drainDeletionRegister`). It is one streak, not one per site. A pooler that resets a query
+  every 20 s, alternately under the loop and the drain, leaves each site 40 s between failures,
+  so a streak per site ended every time and never reported it.
+- A streak ends only on a clean poll-loop pass 30 s after its last failure. The loop calls
+  `succeed()` at the end of every pass it finishes; the drain never does, and a drain failure
+  earlier in a pass is stamped with the same moment, so that pass cannot end the streak. Before,
+  the first clean pass ended a streak, and a flapping outage never escalated. A blip that heals
+  is still quiet, since its failures all fall within about 10 s.
+- While a streak stays open it reports again every 10 minutes (`REPORT_INTERVAL_MS`), into the
+  same issue, instead of going silent after its first event. An open streak is an outage still
+  going on; the repeats show it, and one re-opens the issue if it was resolved meanwhile.
+- Anything else that fails the poll loop (a refused grant `42501`, a failed login `28P01`, a
+  missing relation `42P01`) goes into the loop's own streak. That streak reports on the same
+  30 s and 3-failure rule, under `[worker-poll-loop-failing]` with `db_transient: false`, so a
+  switch from dropped connections to one of these is reported on its own even after the
+  connection streak has reported. Any other drain failure is still reported on its first pass.
+  Before this change a database outage sent nothing: the queue read throws into a catch that only
+  logged, and `/health` never queries the database.
+- The loop logs `worker: database connection recovered after a streak of N failed passes`, or
+  `worker: poll loop recovered after a streak of N failed passes`, once, on the pass that ends
+  that streak.
+- It takes 30 s as well as 3 failures. postgres.js spreads queries over its pool of 5 and keeps
+  every socket open, so one network event can kill several pooled sockets at once. Each pass's
+  first query then fails on the next dead one and only that one is replaced, so a single blip
+  fails up to 5 passes in a row over about 10 s and then heals. A count of 3 alone would have
+  reported it.
+- An unhandled rejection that is only a dropped connection is dropped in `beforeSend`, with a
+  `console.warn` naming its code. postgres.js 3.4.9 does not await the array-type fetch it
+  starts on each new connection, so a reset in that window left a rejection nobody handled.
+  Sentry's `OnUnhandledRejection` integration then sent it at `error`, unhandled and grouped
+  by stack, which was a new issue and an Urgent ticket for the very blip the streaks keep
+  quiet. The caller's own query fails with the same error and goes through the streaks. Any
+  other unhandled rejection, and every event the worker captures itself, is sent as before.
+- The real worker (`runLoop`, the drain, and `sentry.ts` with the real SDK) was run on the real
+  pool through a resetting proxy, into a local ingest:
+  - A 10% and a 5% query-reset flap for 20 minutes each sent 2 events into 1 issue: one about
+    30 s in and one 10 minutes later. The loop's and the drain's failures (401 and 73, 252 and
+    51) made one streak.
+  - A pooler cycling down 20 s and up 3 s for 4 minutes sent 1 event.
+  - A blip, and two blips 12 s apart, sent none.
+  - An outage that turned into `42501` sent 2 events into 2 issues.
+  - The 38 and 20 unhandled rejections left by the two flaps were all dropped in `beforeSend`.
+- A `markDeletionErased` failure after the provider confirmed no longer charges an attempt or
+  files a per-row event. It ends the pass, and the next pass erases again (a 404 counts as
+  confirmed) and writes `erased_at`. `attempts` now counts provider failures only.
+- No retry and no pool setting changed. `pgmq.read` and `attempts = attempts + 1` are not
+  idempotent, so a reset after the commit plus a retry would apply them twice. The reset came
+  from the network path, not Postgres or Supavisor, and no client setting would have prevented
+  it. Worker-only: it needs `worker/deploy.sh`. No migration.
+
 ## 2026-09-25 — Worker crisis lexicon updated (GOO-665)
 
 - `worker/src/crisisSignal.ts` is regenerated from `packages/crisis-signal`: 14 new phrases, and

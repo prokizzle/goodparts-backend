@@ -24,6 +24,13 @@ import {
 // resolves at the call instead, which only the sweep and its own tests reach.
 import * as db from "./db.ts";
 import type { PipelineMessage, StrandedCompletion } from "./db.ts";
+import {
+  DB_CONNECTION_FINGERPRINT,
+  createFailureStreak,
+  dbConnectionStreak,
+  isTransientConnectionError,
+  type FailureStreak,
+} from "./db-transient.ts";
 import { drainDeletionRegister } from "./deletion-register.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { sendEntryPush } from "./push-sender.ts";
@@ -32,6 +39,7 @@ import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 import { withLeases } from "./lease-keeper.ts";
+import { captureError } from "./sentry.ts";
 import {
   collectionGate,
   confirmEnforcedCollectionWithdrawals,
@@ -868,6 +876,34 @@ export async function drainStrandedCompletions(now: number = Date.now()): Promis
   return finished;
 }
 
+/** The Sentry fingerprint for a poll loop stuck on anything but a dropped connection. */
+const POLL_LOOP_FINGERPRINT: readonly string[] = ["worker-poll-loop-failing"];
+
+/**
+ * Count a pass that threw into runLoop's catch, and report its streak when that calls for it
+ * (GOO-756). One failed pass stays a log line, as it always was: the next pass is the retry.
+ *
+ * A dropped connection goes into the process's one dropped-connection streak, which the
+ * deletion drain adds to as well (db-transient.ts). Anything else goes into the loop's own:
+ * a refused grant (42501), a failed login (28P01) or a missing relation (42P01) is a
+ * different problem from a flapping pooler, so when a dropped connection turns into one of
+ * those, it starts a streak of its own and is reported on its own count and age, even though
+ * the connection streak has already sent its event. `pollLoop`, not `runLoop`: index.ts
+ * already reports a fatal loop exit as runLoop.
+ */
+function reportLoopFailure(err: unknown, otherErrors: FailureStreak): void {
+  const transient = isTransientConnectionError(err);
+  const streak = transient ? dbConnectionStreak : otherErrors;
+  const n = streak.fail();
+  if (!streak.shouldEscalate()) return;
+  captureError(
+    err,
+    { flow: "pollLoop", db_transient: String(transient), streak: String(n) },
+    "error",
+    transient ? DB_CONNECTION_FINGERPRINT : POLL_LOOP_FINGERPRINT,
+  );
+}
+
 export async function runLoop(): Promise<void> {
   console.log(
     "worker: started, polling",
@@ -879,6 +915,13 @@ export async function runLoop(): Promise<void> {
     "+",
     config.queues.seedPrompts,
   );
+  // Passes that threw into the catch below for anything but a dropped connection (GOO-756);
+  // dropped connections go into db-transient.ts's dbConnectionStreak. Either streak, once it
+  // has lasted 30 s across at least three failed passes, means the queues are not being read,
+  // and until these existed a database outage sent nothing at all, since /health never
+  // queries the database. A clean pass in between does not end one; 30 s without a failure
+  // does, so a pooler that is up for one pass in ten is still reported.
+  const otherErrors = createFailureStreak();
   while (!stopped) {
     let processed = 0;
     try {
@@ -909,8 +952,25 @@ export async function runLoop(): Promise<void> {
       await confirmEnforcedCollectionWithdrawals().catch((err) => {
         console.error("worker: withdrawal confirmation failed", err);
       });
+      // The clean end of a pass, and the only place either streak ends: each returns its
+      // count on the one pass that comes 30 s after its last failure, and 0 on every other.
+      // The drain above may have dropped its connection in this same pass, but that failure
+      // is stamped now, so this pass cannot end the streak it just added to.
+      const dropped = dbConnectionStreak.succeed();
+      if (dropped > 0) {
+        console.log(
+          "worker: database connection recovered after a streak of",
+          dropped,
+          "failed passes",
+        );
+      }
+      const failed = otherErrors.succeed();
+      if (failed > 0) {
+        console.log("worker: poll loop recovered after a streak of", failed, "failed passes");
+      }
     } catch (err) {
       console.error("worker: poll loop error", err);
+      reportLoopFailure(err, otherErrors);
     }
     // A completed pass, even one whose work threw, is what /health and the Sentry check-in
     // measure. A pass that never completes (a hung await) is the failure they exist to catch.

@@ -6,6 +6,13 @@ import {
   recordDeletionFailure,
   type DeletionRegisterRow,
 } from "./db.ts";
+import {
+  DB_CONNECTION_FINGERPRINT,
+  FAILURES_TO_ESCALATE,
+  dbConnectionStreak,
+  isTransientConnectionError,
+  type FailureStreak,
+} from "./db-transient.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
 
@@ -19,6 +26,17 @@ import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
 //
 // The one rule the whole feature rests on: erased_at is written ONLY when the provider
 // confirmed the artifact is gone. Everything else here follows from refusing to guess.
+//
+// A dropped database connection is not reported the first time (GOO-756). The drain runs on
+// every poll pass, so the next pass, about two seconds later, is the retry, and postgres.js
+// reconnects for it. Sending an event for a one-off drop is what cost GOO-756: the Linear
+// alert rules have no level filter, so even a warning would have filed Urgent tickets. The
+// drop goes into the process's one dropped-connection streak (db-transient.ts), which the
+// poll loop adds its own dropped queue reads to and ends on a clean pass. A database that is
+// down altogether never reaches this drain, because the queue read before it throws first,
+// but that read's failure lands on the same streak. It sends an event once it has lasted
+// 30 s across at least three failed passes, then one every ten minutes while it stays open,
+// all under one fingerprint, so an outage is one Sentry issue whichever site saw it.
 
 /**
  * Rows attempted per pass.
@@ -68,6 +86,38 @@ const LAST_ERROR_MAX_CHARS = 500;
 function describeError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
   return message.slice(0, LAST_ERROR_MAX_CHARS);
+}
+
+/**
+ * Report a failed pass. Anything but a dropped connection is reported as it always was, and
+ * does not touch the streak: counting it would start the connection streak part-way up, with
+ * its clock already running, so the escalation would fire on the wrong pass.
+ */
+function reportPassFailure(err: unknown, streak: FailureStreak): void {
+  if (!isTransientConnectionError(err)) {
+    console.error("deletion-register: drain pass failed", err);
+    captureError(err, { flow: "drainDeletionRegister" });
+    return;
+  }
+  const n = streak.fail();
+  if (n < FAILURES_TO_ESCALATE) {
+    console.warn("deletion-register: transient connection error, next pass retries", n, err);
+    return;
+  }
+  console.error("deletion-register: drain pass failed", n, err);
+  // Only once the streak is 30 s old as well (ESCALATE_AFTER_MS): a burst that fails several
+  // pooled sockets in a row and heals inside that is a blip, not an outage. After that, one
+  // event every REPORT_INTERVAL_MS while the streak stays open; the passes in between add log
+  // lines. n counts the poll loop's dropped reads as well as this drain's, since the streak
+  // is shared, and the fingerprint is the one the loop reports it under.
+  if (streak.shouldEscalate()) {
+    captureError(
+      err,
+      { flow: "drainDeletionRegister", db_transient: "true", streak: String(n) },
+      "error",
+      DB_CONNECTION_FINGERPRINT,
+    );
+  }
 }
 
 /**
@@ -124,9 +174,14 @@ async function eraseArtifact(row: DeletionRegisterRow): Promise<boolean> {
  * must not cost a present user their entry — hence the outer catch as well as the
  * per-row one.
  *
+ * @param streak the dropped-connection streak a failed pass adds to. worker.ts passes nothing
+ *   and gets the process's one, dbConnectionStreak; tests pass a fresh one so no count
+ *   carries between them. The drain never ends it: runLoop does, on the clean end of a pass.
  * @returns the number of artifacts confirmed erased in this pass.
  */
-export async function drainDeletionRegister(): Promise<number> {
+export async function drainDeletionRegister(
+  streak: FailureStreak = dbConnectionStreak,
+): Promise<number> {
   let erased = 0;
   try {
     const blocked = await countBlockedDeletions(DELETION_MAX_ATTEMPTS);
@@ -159,13 +214,9 @@ export async function drainDeletionRegister(): Promise<number> {
         );
         break;
       }
+      let handled: boolean;
       try {
-        const handled = await eraseArtifact(row);
-        if (!handled) continue;
-        // Only reached when the provider confirmed. A throw above skips this line, which
-        // is the whole mechanism: erased_at cannot be written on an unconfirmed response.
-        await markDeletionErased(row.id);
-        erased += 1;
+        handled = await eraseArtifact(row);
       } catch (err) {
         console.error(
           "deletion-register: erase failed, will retry",
@@ -182,11 +233,21 @@ export async function drainDeletionRegister(): Promise<number> {
         // batch on purpose: the database is the thing that just failed, so the remaining
         // rows would fail their bookkeeping too. The next pass re-reads them unchanged.
         await recordDeletionFailure(row.id, describeError(err));
+        continue;
       }
+      if (!handled) continue;
+      // Only reached when the provider confirmed. A throw above skips this line, which
+      // is the whole mechanism: erased_at cannot be written on an unconfirmed response.
+      //
+      // Outside the per-row catch (GOO-756): the provider has already confirmed, so a
+      // failure here is the database's. Charging an attempt would count an erased artifact
+      // against the ceiling. It escapes to the outer catch instead, and the next pass
+      // erases again (a 404 counts as confirmed) and writes erased_at.
+      await markDeletionErased(row.id);
+      erased += 1;
     }
   } catch (err) {
-    console.error("deletion-register: drain pass failed", err);
-    captureError(err, { flow: "drainDeletionRegister" });
+    reportPassFailure(err, streak);
   }
   return erased;
 }

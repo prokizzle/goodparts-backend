@@ -48,7 +48,7 @@ export const SCHEMA_ERROR_CODES = new Set([
 ]);
 
 /** Read a SQLSTATE off whatever was thrown, without assuming it is an Error. */
-function codeOf(err: unknown): string | null {
+export function codeOf(err: unknown): string | null {
   if (!err || typeof err !== "object") return null;
   const code = (err as { code?: unknown }).code;
   return typeof code === "string" ? code : null;

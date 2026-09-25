@@ -1,5 +1,7 @@
 import * as Sentry from "@sentry/node";
 import { config } from "./config.ts";
+import { isTransientConnectionError } from "./db-transient.ts";
+import { codeOf } from "./stage-health.ts";
 
 // Worker error reporting. The Cloud Run worker previously had NO Sentry, so every
 // pipeline/LLM failure was invisible except as `entries.analysis_error` — this
@@ -7,6 +9,36 @@ import { config } from "./config.ts";
 // dev / not configured), so nothing here can crash the worker.
 
 let enabled = false;
+
+/** The mechanism @sentry/node-core's OnUnhandledRejection integration stamps on its events. */
+const UNHANDLED_REJECTION_MECHANISM = "auto.node.onunhandledrejection";
+
+/**
+ * Drop an unhandled rejection that is only a dropped database connection (GOO-756).
+ *
+ * postgres.js 3.4.9 starts an array-type fetch on every new connection without awaiting it
+ * (connection.js), so a reset that lands in that window rejects a promise nobody holds. The
+ * SDK then captures it at level error, marked unhandled, under a stack none of the streak
+ * escalations share: a new issue, and so an Urgent ticket, for exactly the blip the streaks
+ * in db-transient.ts keep quiet. The caller's own query fails as well, or its next one does,
+ * and that failure goes through the streaks like any other, so dropping this one hides
+ * nothing they would report. Anything else unhandled is sent as before, and so is every
+ * event the worker captures itself.
+ */
+function dropTransientUnhandledRejection(
+  event: Sentry.ErrorEvent,
+  hint: Sentry.EventHint,
+): Sentry.ErrorEvent | null {
+  const unhandled = event.exception?.values?.some(
+    (value) => value.mechanism?.type === UNHANDLED_REJECTION_MECHANISM,
+  );
+  if (!unhandled || !isTransientConnectionError(hint.originalException)) return event;
+  console.warn(
+    "sentry: dropped an unhandled rejection from a dropped database connection",
+    codeOf(hint.originalException),
+  );
+  return null;
+}
 
 export function initSentry(): void {
   if (!config.sentryDsn) return;
@@ -16,6 +48,7 @@ export function initSentry(): void {
       environment: config.environment,
       // Errors only — no perf tracing/profiling on a background worker.
       tracesSampleRate: 0,
+      beforeSend: dropTransientUnhandledRejection,
     });
     enabled = true;
   } catch (e) {
@@ -56,11 +89,18 @@ export async function flushSentry(timeoutMs = 2000): Promise<void> {
  * failure that is fatal to a whole stage can outrank one that is fatal to a single
  * entry — see stage-health.ts. Passing it changes only how the event sorts and alerts;
  * nothing here can throw into the worker either way.
+ *
+ * `fingerprint` is optional too, and replaces Sentry's stack-based grouping. It exists for
+ * the escalations in db-transient.ts (GOO-756): an outage of dropped connections should be
+ * one issue whichever query happened to be in flight and whichever site reported it, since
+ * an issue's first event is what fires the alert rules. It is copied, so the shared
+ * constants stay as they are.
  */
 export function captureError(
   err: unknown,
   tags?: Record<string, string | undefined>,
   level?: Sentry.SeverityLevel,
+  fingerprint?: readonly string[],
 ): void {
   if (!enabled) return;
   try {
@@ -72,6 +112,7 @@ export function captureError(
     const scope: Parameters<typeof Sentry.captureException>[1] = {};
     if (clean && Object.keys(clean).length > 0) scope.tags = clean;
     if (level) scope.level = level;
+    if (fingerprint) scope.fingerprint = [...fingerprint];
     Sentry.captureException(err, Object.keys(scope).length > 0 ? scope : undefined);
   } catch {
     /* reporting must never throw into the worker */
