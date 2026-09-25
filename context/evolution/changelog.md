@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-25 — Token registration takes the account lock (GOO-749)
+
+- `register_push_token` and `register_live_activity_token` take `lock_account_for_write`, the
+  key `claim_anonymous_data` holds, and raise `account_claimed` if the account is gone once they
+  hold it, as the submit RPCs do (GOO-594). A registration now either commits before a claim and
+  is re-owned with everything else, or waits and is refused. Before, one committing between the
+  claim's re-own and its user delete was cascaded away. The client already retries both
+  registrations under its new session. Migration 20260925000001.
+
 ## 2026-09-25 — Merge claims leave a record and last a day; tokens move with the account (GOO-545, GOO-546)
 
 - `account_merge_claims.anon_user_id` is nullable `ON DELETE SET NULL`. A redeemed claim now
