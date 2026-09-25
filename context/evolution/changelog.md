@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-09-25 — Worker crisis lexicon updated (GOO-665)
+
+- `worker/src/crisisSignal.ts` is regenerated from `packages/crisis-signal`: 14 new phrases, and
+  benign idioms removed before matching, so "I take my life for granted" no longer puts an entry
+  into crisis mode. Decision 019 in the app's context mesh records the review. Takes effect on the
+  next `worker/deploy.sh`.
+
 ## 2026-09-25 — The worker reports a dead or hung poll loop (Sentry monitoring)
 
 - `/health` now answers from the poll loop, not just the HTTP listener. Progress is recorded at every
