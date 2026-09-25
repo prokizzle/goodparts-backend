@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-09-25 — The account claim leaves leased queue messages to the worker (GOO-748)
+
+- `claim_anonymous_data` moves the anonymous account's queued entry work only when no worker has
+  leased it (`vt <= clock_timestamp()`). A leased message is left to the worker, which already
+  hands it over atomically when it finds its entry re-owned (`handOffMessage`). Before, the claim
+  also deleted leased messages and re-sent them at the old generation, which collided with that
+  handoff and left the entry stranded until a recovery sweep. `seed_prompts` still takes leased
+  messages, because the seed drain has no handoff. Migration 20260925000002.
+
 ## 2026-09-25 — Token registration takes the account lock (GOO-749)
 
 - `register_push_token` and `register_live_activity_token` take `lock_account_for_write`, the
