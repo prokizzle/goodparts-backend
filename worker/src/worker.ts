@@ -30,6 +30,7 @@ import { processEntry, processPostEnrichment, processTranscription } from "./pip
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
+import { withLeases } from "./lease-keeper.ts";
 import {
   collectionGate,
   confirmEnforcedCollectionWithdrawals,
@@ -118,6 +119,11 @@ async function ownersForBatch(messages: PipelineMessage[]): Promise<Map<string, 
   return entryOwners(ids).catch(() => new Map<string, string>());
 }
 
+/** The leases a batch was read under, for withLeases. */
+function leasesOf(messages: PipelineMessage[]): { msgId: number; readCt: number }[] {
+  return messages.map((m) => ({ msgId: m.msgId, readCt: m.readCt }));
+}
+
 /** Run one group's messages through `processOne` serially, in arrival order. */
 async function processGroupSerially(
   group: PipelineMessage[],
@@ -131,6 +137,15 @@ async function processGroupSerially(
 /** Drain the transcription queue (async AssemblyAI submission for long audio). */
 export async function drainTranscription(): Promise<number> {
   const messages = await readJobs(config.queues.transcription);
+  // Kept leased while the batch runs, so a long run is not redelivered or claimed out from
+  // under this worker (GOO-751, lease-keeper.ts).
+  await withLeases(config.queues.transcription, leasesOf(messages), () =>
+    transcribeBatch(messages),
+  );
+  return messages.length;
+}
+
+async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
   for (const m of messages) {
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
@@ -354,7 +369,6 @@ export async function drainTranscription(): Promise<number> {
       console.error("worker: transcription error (will retry)", m.entryId, err);
     }
   }
-  return messages.length;
 }
 
 /** Drain the entry_pipeline queue (the synchronous LLM stages). */
@@ -582,10 +596,14 @@ export async function drainEntryPipeline(): Promise<number> {
   // first (groupByUserId) so the concurrency is across DIFFERENT users only — see
   // that function's comment for the two hazards that make same-user messages stay
   // serial.
-  const groups = groupByUserId(messages, await ownersForBatch(messages));
-  await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-    processGroupSerially(group, processOne),
-  );
+  // Kept leased for the whole batch, including a user's messages still waiting their turn
+  // in processGroupSerially (GOO-751, lease-keeper.ts).
+  await withLeases(config.queues.entryPipeline, leasesOf(messages), async () => {
+    const groups = groupByUserId(messages, await ownersForBatch(messages));
+    await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
+      processGroupSerially(group, processOne),
+    );
+  });
   return messages.length;
 }
 
@@ -644,10 +662,14 @@ export async function drainPostEnrichment(): Promise<number> {
   // by user first (groupByUserId), same reason as drainEntryPipeline: this queue's own
   // summary stages recompute shared per-user rows, so same-user messages must stay
   // serial even though this loop's error handling was already safe either way.
-  const groups = groupByUserId(messages, await ownersForBatch(messages));
-  await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-    processGroupSerially(group, processOne),
-  );
+  // Kept leased for the whole batch, including a user's messages still waiting their turn
+  // in processGroupSerially (GOO-751, lease-keeper.ts).
+  await withLeases(config.queues.postEnrichment, leasesOf(messages), async () => {
+    const groups = groupByUserId(messages, await ownersForBatch(messages));
+    await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
+      processGroupSerially(group, processOne),
+    );
+  });
   return messages.length;
 }
 

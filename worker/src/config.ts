@@ -76,6 +76,10 @@ export const config = {
   // in-process consumer. The idempotency guards make the double-run harmless; 900
   // makes it rare instead of routine.
   visibilityTimeoutSec: optionalInt("PGMQ_VT_SECONDS", 900),
+  // The drain renews a leased batch every third of PGMQ_VT_SECONDS while it works (GOO-751,
+  // lease-keeper.ts), and stops renewing after this long. A run that hangs inside a live
+  // process is then still redelivered, as it was before renewal existed.
+  leaseMaxSec: optionalInt("PGMQ_LEASE_MAX_SECONDS", 3600),
   /** Messages claimed per poll. */
   batchSize: optionalInt("PGMQ_BATCH", 1),
   // How many DIFFERENT USERS' entry_pipeline / post_enrichment messages are processed

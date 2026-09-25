@@ -123,6 +123,33 @@ export async function archiveMessage(queue: string, msgId: number): Promise<void
   await sql`select pgmq.archive(${queue}, ${msgId}::bigint)`;
 }
 
+/** One lease as pgmq.read handed it out: the message, and the read_ct that read left on it. */
+export interface Lease {
+  msgId: number;
+  readCt: number;
+}
+
+const QUEUE_NAMES: ReadonlySet<string> = new Set(Object.values(config.queues));
+
+/**
+ * Push each message's visibility timeout `vtSec` seconds past now (GOO-751, lease-keeper.ts).
+ *
+ * Fenced on read_ct, not addressed by msg_id alone as pgmq.set_vt is. Every pgmq.read bumps
+ * read_ct, so a message whose lease this worker lost and another worker then read no longer
+ * matches, and its new lease is left alone. An id that was archived or deleted matches no row.
+ *
+ * The table name is built from the queue, so only the configured queues are accepted.
+ */
+export async function renewLeases(queue: string, leases: Lease[], vtSec: number): Promise<void> {
+  if (!QUEUE_NAMES.has(queue)) throw new Error(`renewLeases: unknown queue ${queue}`);
+  await sql`
+    update ${sql(`pgmq.q_${queue}`)} as q
+       set vt = clock_timestamp() + make_interval(secs => ${vtSec})
+      from unnest(${leases.map((l) => l.msgId)}::bigint[], ${leases.map((l) => l.readCt)}::int[]) as m(id, ct)
+     where q.msg_id = m.id and q.read_ct = m.ct
+  `;
+}
+
 /** Retire a withdrawal-gated lease and release/requeue its job atomically with reinstatement. */
 export async function parkWithdrawnMessage(
   queue: "transcription" | "entry_pipeline",

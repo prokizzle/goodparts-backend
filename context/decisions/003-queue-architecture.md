@@ -219,6 +219,36 @@ group's total serial duration scales with `WORKER_ENTRY_CONCURRENCY`, not with a
 per-entry bound. `PGMQ_VT_SECONDS` has to move with it, not after it (see the sizing
 comment on `entryConcurrency` in `worker/src/config.ts`).
 
+### Leases renewed while a batch runs, fenced on read_ct (2026-09-25, GOO-751)
+
+The 900-second timeout above made an expiry mid-run rare, but a run or a same-user group
+could still outlive it. Once `claim_anonymous_data` started leaving leased messages to the
+worker's own handoff (GOO-748), an expired lease stopped being merely wasteful. The claim
+treats an expired lease as unleased and re-sends the message at the old generation, and
+`claimJob` refuses that copy just as it refuses a redelivery. A run that then detected the
+re-own and handed off left the entry with no driver until a recovery sweep.
+
+The drains for `entry_pipeline`, `post_enrichment` and `transcription` now hold their batch
+under `withLeases` (`worker/src/lease-keeper.ts`):
+
+- **Cadence:** each lease is renewed every third of `PGMQ_VT_SECONDS`, so one missed renewal
+  still leaves a third of the lease in hand.
+- **Cap:** renewal stops after `PGMQ_LEASE_MAX_SECONDS` (default 3600). A run that hangs inside
+  a live process is still redelivered, as it was before renewal existed. Raise the cap only
+  alongside the longest legitimate batch, the same coupling as the timeout itself.
+- **Failure:** a failed renewal is logged and retried on the next tick. It never fails the run:
+  the cost of a missed renewal is only the protection it adds.
+- **Fencing:** a renewal matches `msg_id` and the `read_ct` its own read left
+  (`db.renewLeases`), never `msg_id` alone as `pgmq.set_vt` would. Every `pgmq.read` bumps
+  `read_ct`, so a keeper whose lease lapsed during an outage cannot extend the lease of a
+  worker that has read the message since.
+
+`seed_prompts` is not held: its drain is short, and the claim already replaces seeds.
+
+**Invariant for future queue changes:** a new consumer of an entry-scoped queue that the
+claim touches should hold its batch under `withLeases`, or the claim's leased-message rule
+does not protect it.
+
 ## Related
 
 - [Project Intent](../intent/project-intent.md)

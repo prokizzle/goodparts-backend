@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-09-25 — The worker keeps a leased batch leased while it runs (GOO-751)
+
+- The entry-pipeline, post-enrichment and transcription drains renew their batch's
+  visibility timeout (`pgmq.set_vt`) every third of `PGMQ_VT_SECONDS` until the batch settles
+  (`worker/src/lease-keeper.ts`). Before, a run that outlived the 900-second lease, or a
+  message waiting behind its user's earlier ones, became visible again while the worker still
+  held it. The redelivered copy and a claim's re-send both carry the old generation, and
+  `claimJob` refuses both, so a run that then handed off left the entry with no driver until
+  a recovery sweep. That residual window was the one GOO-748 left open.
+- Renewal stops after `PGMQ_LEASE_MAX_SECONDS` (default 3600), so a run that hangs inside a
+  live process is still redelivered. A failed renewal is logged and retried on the next tick.
+- Each renewal is fenced on the `read_ct` of the read that took the lease, so a keeper whose
+  lease lapsed cannot extend another worker's. The policy is recorded in decision 003.
+- Worker-only. It needs `worker/deploy.sh` and a traffic shift to the new revision. No
+  migration.
+
 ## 2026-09-25 — The account claim leaves leased queue messages to the worker (GOO-748)
 
 - `claim_anonymous_data` moves the anonymous account's queued entry work only when no worker has
