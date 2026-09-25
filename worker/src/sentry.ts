@@ -25,6 +25,18 @@ export function initSentry(): void {
   }
 }
 
+/**
+ * Send the poll loop's Cron check-in (loop-health.ts). No-op when Sentry is disabled; the caller,
+ * reportLoopCheckIn, already keeps any throw out of the worker.
+ */
+export function captureLoopCheckIn(
+  checkIn: Parameters<typeof Sentry.captureCheckIn>[0],
+  monitorConfig: Parameters<typeof Sentry.captureCheckIn>[1],
+): void {
+  if (!enabled) return;
+  Sentry.captureCheckIn(checkIn, monitorConfig);
+}
+
 /** Flush buffered events before the process exits (bounded). No-op when disabled.
  * Sentry batches events, so shutting down without this can drop a captured fatal
  * error. Never throws — a flush failure must not block a clean shutdown. */

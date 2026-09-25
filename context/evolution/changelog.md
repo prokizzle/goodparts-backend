@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-09-25 — The worker reports a dead or hung poll loop (Sentry monitoring)
+
+- `/health` now answers from the poll loop, not just the HTTP listener. Progress is recorded at every
+  message boundary and at the end of each pass, and the endpoint returns 503 once there has been
+  none for `PGMQ_LEASE_MAX_SECONDS` plus 5 minutes (65 minutes by default: longer than any batch
+  may hold its leases). `/health?deep=1` also checks the database with `pingDb`, which cancels
+  its query after 3 s. Before, a worker whose loop had died or hung kept answering 200 while
+  draining nothing.
+- A Sentry Cron monitor, `goodparts-worker-poll-loop`, gets a check-in every 5 minutes from a timer
+  beside the loop: `ok` while the loop is fresh, `error` when it is stale, and nothing at all if the
+  process is gone. The check-in carries its monitor config (5-minute interval, 2 failures to open
+  an issue, 1 to recover), so Sentry creates the monitor itself (`loop-health.ts`).
+- A fatal loop error now flushes Sentry and exits, so Cloud Run replaces the container. It used to
+  only set `exitCode`, and the HTTP server held the process open.
+- Worker-only. It needs `worker/deploy.sh`. No migration.
+
 ## 2026-09-25 — Analyze keeps parts to the user's own inner experience (GOO-619)
 
 - `stages/analyze.ts` SYSTEM ends with `OWN_EXPERIENCE_GUIDE`: parts come only from the user's own

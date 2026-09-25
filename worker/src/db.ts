@@ -20,6 +20,27 @@ export async function closeDb(): Promise<void> {
   await sql.end({ timeout: 5 });
 }
 
+/** /health?deep=1: can the worker reach its database? Bounded, so a hung pool fails the check. */
+export async function pingDb(timeoutMs = 3000): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const query = sql`select 1`;
+  try {
+    await Promise.race([
+      query,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          // Cancel the query itself, not just the wait. Otherwise every probe against a sick
+          // database leaves one query holding a connection in the small pool.
+          query.cancel();
+          reject(new Error("database ping timed out"));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // pgmq
 // ---------------------------------------------------------------------------

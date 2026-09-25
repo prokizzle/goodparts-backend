@@ -1,13 +1,14 @@
 import http from "node:http";
 import { config } from "./config.ts";
-import { closeDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription } from "./db.ts";
+import { closeDb, pingDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates, resolveUid } from "./revenuecat.ts";
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
 import { reclassifyParts } from "./reclassify-parts.ts";
-import { initSentry, captureError, flushSentry } from "./sentry.ts";
+import { initSentry, captureError, flushSentry, captureLoopCheckIn } from "./sentry.ts";
+import { healthResponse, LOOP_CHECK_IN_INTERVAL_MS, loopHealth, reportLoopCheckIn } from "./loop-health.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
 
@@ -527,9 +528,18 @@ if (shouldStartServer(process.env.VITEST)) {
       });
       return;
     }
-    if (req.url === "/health" || req.url === "/") {
-      res.writeHead(200, { "content-type": "text/plain" });
-      res.end("ok");
+    // Reports the poll loop, not just the listener: 503 once no pass has completed within the
+    // stale window (loop-health.ts). /health?deep=1 also checks the database. The startup probe is
+    // a TCP check (service.yaml), so a 503 here alerts a monitor and never restarts the container.
+    if (req.method === "GET" && (req.url === "/" || req.url === "/health" || req.url === "/health?deep=1")) {
+      res.on("error", () => {}); // a write to a dead socket must not crash the process
+      const deep = req.url === "/health?deep=1";
+      void (deep ? pingDb().then(() => "ok" as const, () => "failed" as const) : Promise.resolve(undefined)).then(
+        (db) => {
+          const { status, body } = healthResponse(loopHealth(), db);
+          safeRespond(res, status, body);
+        },
+      );
       return;
     }
     // Use startsWith — the URL carries the `?entry_id=` query string.
@@ -545,10 +555,18 @@ if (shouldStartServer(process.env.VITEST)) {
   });
   server.listen(config.port, () => console.log(`worker: server on :${config.port}`));
 
-  const loop = runLoop().catch((err) => {
+  // Tells the Sentry Cron monitor every five minutes whether the loop is alive. A dead process
+  // sends nothing, which the monitor reports as missed. unref: never keeps the process alive.
+  setInterval(() => reportLoopCheckIn(captureLoopCheckIn), LOOP_CHECK_IN_INTERVAL_MS).unref();
+  reportLoopCheckIn(captureLoopCheckIn);
+
+  const loop = runLoop().catch(async (err) => {
     console.error("worker: fatal loop error", err);
     captureError(err, { flow: "runLoop" });
-    process.exitCode = 1;
+    // Exit, so Cloud Run replaces the container. Only setting exitCode left the HTTP server holding
+    // the process open: a worker answering webhooks and /health while draining nothing.
+    await flushSentry();
+    process.exit(1);
   });
 
   async function shutdown(signal: string): Promise<void> {

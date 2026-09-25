@@ -1,3 +1,4 @@
+import { recordPass } from "./loop-health.ts";
 import { config } from "./config.ts";
 import {
   archiveMessage,
@@ -130,6 +131,8 @@ async function processGroupSerially(
   processOne: (m: PipelineMessage) => Promise<void>,
 ): Promise<void> {
   for (const m of group) {
+    // Progress at every message boundary, so a long same-user group keeps /health fresh.
+    recordPass();
     await processOne(m);
   }
 }
@@ -147,6 +150,7 @@ export async function drainTranscription(): Promise<number> {
 
 async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
   for (const m of messages) {
+    recordPass();
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
       // and every query below would raise 22P02 and leave the message for redelivery.
@@ -908,6 +912,9 @@ export async function runLoop(): Promise<void> {
     } catch (err) {
       console.error("worker: poll loop error", err);
     }
+    // A completed pass, even one whose work threw, is what /health and the Sentry check-in
+    // measure. A pass that never completes (a hung await) is the failure they exist to catch.
+    recordPass();
     if (processed === 0) await sleep(config.idlePollMs);
   }
   console.log("worker: stopped");
