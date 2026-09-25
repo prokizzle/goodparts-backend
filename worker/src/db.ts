@@ -1,5 +1,6 @@
 import postgres from "postgres";
 import { config } from "./config.ts";
+import { dbSocketOption } from "./db-socket.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
 import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 // Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
@@ -14,6 +15,9 @@ export const sql = postgres(config.databaseUrl, {
   ssl: process.env.DB_SSL === "disable" ? false : "require",
   max: Number(process.env.DB_POOL_MAX ?? 5),
   idle_timeout: 20,
+  // A socket that goes silent for a minute is destroyed, so a black-holed connection fails
+  // its query in seconds rather than when TCP gives up (GOO-759, db-socket.ts).
+  ...dbSocketOption,
 });
 
 export async function closeDb(): Promise<void> {

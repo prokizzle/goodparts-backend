@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-09-25 — A silent database socket fails in a minute, not fifteen (GOO-759)
+
+- The worker opens its database sockets itself (`worker/src/db-socket.ts`, postgres.js's
+  `socket` option) and destroys one once no byte has crossed it for 60 s, with `ETIMEDOUT`.
+  postgres.js fails the queries on it and reconnects for the next, and the GOO-756 streak counts
+  it as a dropped connection. Before, a black-holed socket (packets dropped, no RST) held its
+  query until TCP gave up, about 15 minutes, with nothing thrown.
+- Why not the obvious bounds: postgres.js 3.4.9 has no per-query timeout; `statement_timeout`
+  is enforced by the server, whose error comes back on the dead socket, and a session `SET` does
+  not stick behind the transaction pooler; `query.cancel()` resolves the query only when the
+  server answers on the old socket; TCP keepalive only probes idle sockets.
+- Silence is watched through the socket's byte counters, not `socket.setTimeout`: postgres.js's
+  TLS upgrade calls `removeAllListeners()` on the socket it wraps, which silently disarmed a
+  'timeout' listener (checked against a local TLS server; a test pins the stripped case).
+- Margin: the worker's slowest statements in `pg_stat_statements` run about 100 ms, and no
+  transaction awaits anything but queries (all LLM, embedding and HTTP calls finish before
+  `sql.begin`). The one legitimate silence is a wait on the blocking account advisory lock; one
+  that passes 60 s is now cut, rolled back by the server, retried by pgmq's redelivery, and
+  reported as a dropped connection rather than hanging the loop.
+- Needs a worker deploy (`backend/worker/deploy.sh`) to take effect.
+
 ## 2026-09-25 — The worker reports a run of dropped connections, not each one (GOO-756)
 
 - A database connection that drops under the poll loop or the deletion drain (`ECONNRESET`,
