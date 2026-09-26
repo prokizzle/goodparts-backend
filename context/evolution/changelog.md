@@ -1,5 +1,124 @@
 # Changelog
 
+## 2026-09-26 — The account claim carries a live subscription (GOO-765)
+
+- Someone who bought while anonymous and then signed in to an existing account lost the
+  subscription on the server. The app logs every uid in to RevenueCat, the anonymous one included,
+  so the purchase belongs to RevenueCat customer A and the webhook writes it to A's profiles row.
+  Signing in to account P switches the RevenueCat customer without aliasing, and the purchase stays
+  on A. `claim_anonymous_data` then carried `trial_entries_used` to P and deleted A's row with the
+  subscription still on it, because the target's row won for the subscription. P kept a NULL
+  status. Since GOO-764 (20260926000005) the gate refuses NULL at the cap, and since GOO-767
+  (20260926000013) it counts takes in flight, so a paying user was refused with `trial_exhausted`.
+  Nothing wrote P until a Restore on P made RevenueCat TRANSFER the purchase. This is the App
+  Review path: the reviewer uses the free takes anonymously, buys, then signs in to the demo
+  account.
+- Migration 20260926000015 copies A's `subscription_status` and `subscription_expires_at` to P
+  when A is `'active'` or `'inGracePeriod'` with an expiry in the future, and P is not live by the
+  gate's own test (the same statuses, expiry null or in the future). Nothing is copied otherwise:
+  not an expired A (a refund included, which keeps a future period end), not an A still saying
+  `'active'` after its expiry, not an A with no expiry, and never into a live P. The ordering key,
+  `subscription_updated_at`, becomes `greatest(P's, A's)`. Besides the A with no expiry (below),
+  two cells differ on purpose from the issue's "carry when newer". An expired P takes a live A
+  even when P's event is the later one, because the two event streams belong to different
+  RevenueCat customers and their times do not rank the entitlements; P's later time stays the key.
+  A live P is not touched even by a newer live A: the gate's answer is the same either way, P's own
+  stream keeps writing the row, and A's time as the key would make the webhook refuse P's events
+  dated between the two. So the claim can only add an entitlement.
+- Carrying `'expired'` into a NULL P was rejected. The gate refuses NULL and `'expired'` alike,
+  and `admin_operations_snapshot` counts only positive matches, so it would change nothing a
+  reader sees. Its event time would still become P's key, and the webhook would then refuse P's
+  own events dated before it, for example P's own grant dated before A's expiry.
+- An A that is `'active'` with no expiry is not carried (review catch). A TRANSFER without
+  `expiration_at_ms` writes that state (`mapEventToUpdates`), so it usually means the expiry is
+  unknown, not that there is none. On A, A's own EXPIRATION or refund ends it. Carried to P,
+  nothing could: A's events fail on the deleted uid, and P's stream writes nothing until RevenueCat
+  moves the purchase to P. Measured before the fix: a user who reinstalls, taps Restore while
+  anonymous (TRANSFER from P to A), then signs in to P got `'active'` with no expiry on P, A's
+  later refund and EXPIRATION both failed with 23503, and P stayed admitted. Restoring on another
+  fresh anonymous install and signing in to a second account gave that account the same. Not
+  carrying it leaves the case as main had it: P is refused at the cap until a Restore on P, whose
+  TRANSFER applies. Every active product in the RevenueCat catalog is a monthly or annual
+  subscription (both lifetime products are inactive), so no first purchase lacks an expiry.
+- The key never moves backwards. `upsertSubscription` (`worker/src/db.ts`) applies an event only
+  when the stored key is null or older, and the key is RevenueCat's `event_timestamp_ms`, not
+  `now()`. With `greatest()`, an event P had already superseded cannot re-apply, and any event newer
+  than both still applies, a TRANSFER to P included. When P's time is the later one, P's ordering
+  is exactly what it was before the claim. After a TRANSFER from A to P, the revocation for A fails
+  with 23503 and the worker skips it (GOO-764); P's grant applies if it is newer.
+- Before anything reads A's profiles row, the claim now locks A's `auth.users` row and then A's
+  profiles row, both `FOR UPDATE`. The webhook writes profiles without the account lock, so an
+  event for A could otherwise commit after the carry read the row and before the delete, and be
+  deleted with it. The profiles lock holds an event that updates A's existing row. It does nothing
+  for an event that inserts A's first row, when A bought before `seed_prompts` or a submit created
+  one; the `auth.users` lock holds that one (review catch), because the insert's foreign-key check
+  takes `FOR KEY SHARE` on A's `auth.users` row and only `FOR UPDATE` blocks that. It is taken
+  first, so a first row already mid-insert commits before the profiles lock looks for it. The
+  function's owner, `postgres`, holds UPDATE on `auth.users`, which `FOR UPDATE` needs; the claim
+  already deletes that row at its end. Measured on a throwaway database with two sessions and the
+  claim held for three seconds by a temporary trigger. With the locks, a renewal of A's existing
+  row and a first purchase for A with no row each waited for the claim, then failed with 23503
+  when it committed; the worker answers a grant that fails that way with 500, and RevenueCat
+  retries. Without them, each returned one row at once and the claim then deleted that row, while
+  the worker would have answered 200. Lock order: A's entries (step 3), A's `auth.users` row, A's
+  profiles row, then P's profiles row (the trial upsert). `chargeTrialOnce` locks one entry and
+  then one profiles row, the webhook writes one row per statement, and both submit RPCs take the
+  account advisory lock first, so there is no cycle.
+- Who reads the carried values: both submit RPCs' gate; the app, which reloads the profile after a
+  claim and treats `'active'` or `'inGracePeriod'` as subscribed (`RecordingProvider.tsx`);
+  `hasSubscriptionAccess` in `apps/goodparts-web` (OAuth consent and the upgrade page); and
+  `admin_operations_snapshot`, whose `active_subscriptions` no longer drops by one when a claim
+  deletes a paying anonymous account.
+- The function is restated from `pg_get_functiondef` of its newest definition,
+  20260926000003_claim_carries_entry_imports.sql. The diff against main has three hunks: the lock
+  block, one comment line in step 4 (the profiles comment no longer lists the subscription among
+  what the target's row keeps), and the carry, which runs after the `trial_entries_used` upsert so
+  that P has a row. Owner, SECURITY DEFINER, both SET clauses and the grants (`postgres`,
+  `authenticated`, `service_role`) are unchanged. It applies to production on merge. There is no
+  backfill: claims already redeemed have deleted their anonymous rows, and nothing records where
+  they went.
+- `tests/claim_carries_subscription_test.sql` (52 assertions) runs fifteen claims as the
+  destination's own session: a live A into no row, into a NULL row (grace period), into an expired
+  P that is older and one that is newer, and into a P saying `'active'` past its expiry; a live P
+  against a newer expired A, against a newer live A (P in grace, P active with no expiry, and P
+  active for a year against A's week); a refunded A (expired, period end in the future) and a
+  lapsed `'active'` A into a NULL P; an `'active'` A with no expiry into the expired TRANSFER donor
+  and into no row; an A with no row; and the App Review pair. It then replays
+  `upsertSubscription`'s statement against the results. An event older than the carried key is
+  refused, a TRANSFER to P applies, and a redelivered event from before it is refused. Where P's
+  later time was kept, an event between the two times is refused and a newer one applies. Where
+  nothing was carried, P's own grant dated before A's refund still applies, and a Restore's
+  TRANSFER to P applies. The App Review account is admitted past the cap by `submit_entry` and
+  `submit_audio_entry`; the account with nothing carried is refused by both. Two source pins check
+  the `auth.users` lock comes before the profiles lock, and the profiles lock before the trial
+  upsert, the carry and the delete. On main, 13 fail: the six carries, the stale-event pair, the
+  two admits and the entry count after them, and both pins. Each of 24 single-change variants of
+  the function (the carry dropped or unconditional, each half of each liveness test removed or
+  narrowed, the key taken from one side or `now()`, either lock removed, moved or weakened) fails
+  at least one assertion.
+- Not covered, and the follow-up. After the claim nothing maps A to P: `account_merge_claims` has
+  no destination column, and `anon_user_id` is set null when A is deleted. A's later events fail on
+  the deleted uid: a renewal or billing issue answers 500 until RevenueCat gives up, and a
+  revocation is skipped. So P's carried state stays at A's last event until a Restore on P produces
+  a TRANSFER. Each gap below needs the claim's destination recorded, with A's uid kept out of the
+  foreign key, and the worker redirecting events for a claimed-away uid.
+  - The carried access lasts only until A's current period ends. A renewal is invisible, so P is
+    refused again at A's expiry although the store renewed; the server refuses, the app finds no
+    entitlement on P's RevenueCat customer, and the paywall offers Restore. For App Review this
+    comes fast: Apple's sandbox runs a monthly period in 5 minutes and an annual one in an hour,
+    and the RevenueCat webhook integration sends sandbox events to the production worker. This
+    migration makes the reviewer's first takes after signing in work; it does not keep them
+    working. That needs the follow-up, or the app moving the purchase to P after a claim, before
+    the App Review path can be called fixed.
+  - A refund is invisible too, and P keeps access until A's carried expiry.
+  - P's own late events are ranked against the carried key. P's own EXPIRATION arriving after the
+    claim and dated after A's event ends the carried access (no worse than main, where P had none).
+    P's own grant dated between P's key and A's key is refused and answered 200. A second anonymous
+    account's live subscription is not carried into a P whose carried one is still live.
+  - A purchase whose webhook has not landed when the claim runs has nothing to carry, and its late
+    grant fails on the deleted A; Restore is the manual recovery. That is unlikely, since delivery
+    takes seconds, but it is the reviewer's fast path.
+
 ## 2026-09-26 — The recovery sweeps fail a take after three requeues (GOO-769)
 
 - `recover_unsubmitted_transcriptions` requeues a transcription whose job has sat `running` for
@@ -383,8 +502,9 @@
   RevenueCat webhook writes it. An account that has never bought anything keeps NULL, but NULL
   only means the webhook has not written this account: a first-time buyer until the webhook lands,
   the recipient of a RevenueCat TRANSFER the worker failed to apply (below), and an account that
-  claimed an anonymous one that had bought, since `claim_anonymous_data` carries
-  `trial_entries_used` across but not the status (GOO-765 is that follow-up).
+  claimed an anonymous one that had bought, since `claim_anonymous_data` carried
+  `trial_entries_used` across but not the status, until GOO-765 (20260926000015) made it carry a
+  live one.
   `v_sub in ('active', 'inGracePeriod')` is NULL for it, so
   `if not v_subscribed and v_trial >= 5` is NULL too, and plpgsql reads that as false. Only an
   account the webhook had marked `'expired'` was ever refused.
