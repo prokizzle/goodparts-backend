@@ -230,9 +230,10 @@ select set_eq(
        ('rename_person(uuid,text)',                          'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),
        ('seed_prompts(text,text)',                           'authenticated'),
-       -- GOO-620: import_entries(text,jsonb,text) is deliberately absent. Its grant is PR 3,
-       -- merged only once the worker revision with the import lane is serving; before that a
-       -- client import would run the full pipeline. PR 3 adds its row here.
+       -- GOO-620 PR 3: the Day-Zero import, one per account. Granted only once the worker
+       -- revision with the import lane was serving; an older worker runs an import through the
+       -- whole take pipeline. An anonymous session imports as authenticated (017's main flow).
+       ('import_entries(text,jsonb,text)',                   'authenticated'),
        ('submit_audio_entry(text,numeric,uuid,text,uuid)',   'authenticated'),
        ('submit_entry(text,numeric,uuid,text,text,uuid)',    'authenticated'),
        ('submit_entry(text,numeric,uuid)',                   'authenticated'),

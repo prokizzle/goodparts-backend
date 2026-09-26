@@ -1,5 +1,64 @@
 # Changelog
 
+## 2026-09-26 — Day-Zero import opens to clients (GOO-620 PR 3)
+
+- Migration 20260926000012 grants EXECUTE on `import_entries(text, jsonb, text)` to
+  `authenticated`. An anonymous session runs as `authenticated`, so an anonymous account can
+  import during onboarding and the claim carries the batch at sign-in, which is decision 017's
+  main flow. There is no `is_anonymous` refusal: the owner accepted that every anonymous sign-in
+  can make one import that neither the trial nor the `entries` rate limit counts, and 017 records
+  the cost and what bounds it across accounts. The `anon` role gets nothing, and
+  `parse_import_entry` and `entry_imports` stay closed to every client role. The grant is the
+  file's last statement.
+- `import_entries` sends each entry's `entry_pipeline` message 30 seconds after the previous one,
+  in `created_at` order: the oldest writing first, undated entries last, and the first message at
+  once. The last of 50 surfaces 24.5 minutes after the first. `pgmq.read` serves visible messages
+  by `msg_id`, and the worker runs one user's messages one at a time, so 50 messages visible at
+  once would hold the importer's own first take behind the whole batch. While each import
+  finishes within its 30-second slot, a take sent during an import waits for about one import.
+  Imports that run longer pile up: a surfaced import reads ahead of every take sent after the
+  import, so a take can then wait behind most of the batch. Decision 017's PR 3 notes give the
+  measured latencies, a model of the wait and the options. The delay is cast to integer:
+  `row_number()` is bigint, pgmq 1.5.1 has no `send(text, jsonb, bigint)`, and plpgsql reports
+  that only when the function first runs (42883), so without the cast the migration would apply
+  cleanly and every import would fail.
+- `seed_prompts` counts takes only (`source = 'take'`), matching the worker's seed-prompts stage
+  from PR 2. An account whose only writing is imported is still seeded.
+- Both functions are restated from their live definitions: `seed_prompts` from 20260921000001 and
+  `import_entries` from 20260926000004. On a throwaway database with every migration applied,
+  `pg_get_functiondef` before and after the file differs only in the entries check and its
+  comment, and in the send and its comment. `import_entries`' function comment and every other
+  privilege are unchanged. The file re-runs cleanly.
+- Every cap is unchanged: 50 entries, one import per account, 5 words to 20,000 characters per
+  entry, and 200,000 characters and 4,000,000 bytes per import. The cost bound is not changed; the
+  owner decides it after the maximum-size smoke test.
+- A claim during an import: `claim_anonymous_data` re-sends only visible messages (GOO-748), so a
+  message still waiting for its slot keeps the anonymous uid. When it surfaces, `processEntry`
+  sees the entry's new owner and hands the message over (`requeueEntryPipeline`), as it does for
+  a leased message. The claim is unchanged.
+- A collection withdrawal made during an import is confirmed only after the last message has
+  surfaced and been parked, up to about 25 minutes for 50 entries, because the worker confirms a
+  withdrawal only when the account's queues are empty (`withdrawalGate.ts`).
+  `reinstate_account_processing` re-sends parked import messages all at once, without the
+  stagger.
+- Not in this change: `admin_operations_snapshot` still counts imports as entries (weekly
+  entries and active users, activation, cost per entry, the SLO and latency cohorts, in-flight
+  and stalled counts). That needs a decision per metric and a follow-up that lands before GOO-621
+  ships, though anyone with an anonymous session can call `import_entries` directly, and so skew
+  those counts, as soon as the grant lands. Decision 017's PR 3 build notes list the app sites
+  GOO-621 must change so that an import-only account still calls `seed_prompts`.
+- Tests: `import_entries_open_to_clients_test.sql` is new (17 assertions): the grant for an
+  anonymous and a signed-in session, the `anon` refusal, the 0, 30 and 60 second spacing and the
+  50-entry spread, a take read ahead of hidden imports, a surfaced import read ahead of a take
+  sent while it was hidden, and `seed_prompts` for an import-only account and for one with a
+  take. `import_entries_test.sql` now expects the grant and makes its refused call as `anon`.
+  `claim_carries_entry_imports_test.sql` expects the hidden message to stay for the worker's
+  handoff. `client_grant_surface_test.sql` gains the `authenticated` row, which
+  `scripts/check-grant-drift.mjs` also compares with production. A comment in
+  `admit_withdrawn_collection_test.sql` is updated.
+- Merge only after 017's deploy gate: PR 2's worker revision is the only one serving and
+  draining. Merging applies the migration to production within minutes.
+
 ## 2026-09-26 — an over-long import embeds its opening on the gateway's real refusal (GOO-620)
 
 - The max-size smoke import on worker `00068-fq4` showed the live gateway refusing a 58,215-byte

@@ -248,3 +248,103 @@ behave exactly as before.
      post-enrichment message, so an import waiting on `post_enrichment` has no pending or running
      job, and the older worker would run every take post-enrichment stage on it.
   3. Deploy the older revision, and accept the three effects above until PR 2 is back.
+
+## Build notes (GOO-620 PR 3, 2026-09-26)
+
+PR 3 is migration 20260926000012. It opens the import to clients and changes neither the worker
+nor the app. It merges only after PR 2's deploy gate above: merging applies it to production
+within minutes.
+
+- **What opened.** EXECUTE on `import_entries(text, jsonb, text)` for `authenticated`. An
+  anonymous session runs as `authenticated`, so an anonymous account may import. That is the main
+  flow: import during onboarding, then sign in, and the claim carries the batch. There is no
+  `is_anonymous` refusal. The `anon` role, a request with no user session, gets nothing.
+  `parse_import_entry` and `entry_imports` stay closed to every client role. The grant is the
+  file's last statement, so everything it opens is in place before it lands.
+- **Seeding.** `seed_prompts` counts takes only (`source = 'take'`), the same check as the
+  worker's seed-prompts stage. An account whose only writing is imported is still seeded.
+- **Stagger.** `import_entries` sends each entry's `entry_pipeline` message with a delay of
+  30 seconds times its rank minus one, in `created_at` order. The oldest writing goes first,
+  undated entries last, and the first message is visible at once; the last of 50 surfaces after
+  24.5 minutes. The delay is cast to integer: `row_number()` is bigint, pgmq has no `send` with a
+  bigint delay, and plpgsql would report that only on the first call.
+  - **What it does for a take.** `pgmq.read` serves visible messages by `msg_id`, two per worker
+    pass by default (`WORKER_ENTRY_CONCURRENCY`), and the worker runs one user's messages one at
+    a time. Without the delay, a take recorded during an import would wait behind every imported
+    entry. With it, a hidden message is not read, so while each import finishes within its
+    30-second slot, a take waits for about one import.
+  - **What it does not do.** Once an import surfaces, it reads ahead of every take sent after the
+    import, even one sent while that import was still hidden, because its `msg_id` is lower.
+    Imports that run past their slots therefore pile up, and once they fill a pass's read, every
+    later message waits until the backlog clears, other users' takes included. Production
+    measured analyze at about 22 seconds and detect-persons at about 10 on average, with p95s of
+    73 and 46 seconds (a small sample, of takes): about 32 seconds an import, just over the slot.
+    A model of the drain with those latencies put a take recorded 5 to 15 minutes into a
+    50-entry import at a median wait of 8 to 88 seconds, but the slowest tenth waited 20 to 23
+    minutes. At 45-second spacing the slowest tenth waited about 4 to 7.5 minutes, and at
+    60 seconds under 2, for a drain of about 37 or 49 minutes. The spacing is the owner's
+    decision (30 seconds, 2026-09-26); see "Left for follow-ups".
+  - **A claim during an import.** `claim_anonymous_data` re-sends only visible messages
+    (GOO-748). A message still waiting for its slot keeps the anonymous uid. When it surfaces,
+    `processEntry` sees that the entry has a new owner and hands the message over
+    (`requeueEntryPipeline`), as it does for a leased message. The claim needs no change.
+  - **A withdrawal during an import.** The worker confirms a collection withdrawal only when the
+    account's queues are empty, hidden messages included. A withdrawal made during an import is
+    therefore confirmed only after the last message has surfaced and been parked: up to about
+    25 minutes for 50 entries. `reinstate_account_processing` re-sends parked import messages all
+    at once, without the stagger. That is a low-priority follow-up.
+- **Caps.** Unchanged: 50 entries, one import per account, 5 words to 20,000 characters per
+  entry, and 200,000 characters and 4,000,000 bytes per import. The cost bound is unchanged too.
+  The owner decides it after the maximum-size smoke test.
+- **Accepted exposure.** With no `is_anonymous` refusal, every anonymous sign-in can make one
+  50-entry import that neither the trial nor the `entries` rate limit counts. That is about $0.58
+  by §1's estimate; a rough estimate made for PR 2 puts it at $0.65 to $0.75 at the caps in
+  English, and $1 or more in a dense script such as CJK. The smoke test measures it. The owner
+  accepted this on 2026-09-26. Across accounts, the only bound is the auth service's limit on
+  anonymous sign-ins and its captcha. `supabase/config.toml` does not describe production (it
+  leaves anonymous sign-ins off), and production's values are not recorded in the repo. The
+  cost-bound decision after the smoke test should record them here.
+- **GOO-621 client contract**, in addition to PR 1's:
+  - Call `import_entries` through `withExpectedCaller`, so `x-goodparts-expected-uid` is the uid
+    that minted `client_key`. Mint a fresh UUID when the user confirms the import. Retry only
+    with that key, under that uid.
+  - After a sign-in changes the session, a retry gets `session_mismatch`. Do not import again.
+    To learn whether the batch landed and moved with the claim, read the signed-in account's
+    entries with `source = 'import'`.
+  - Map the RPC's refusal codes in the app. They are listed in the header of 20260926000004 and
+    are not in the admit-rejection manifest.
+  - The review step mirrors every cap, the 4,000,000-byte JSON cap included.
+  - Count takes only (`source = 'take'`) where the app decides whether an account is new. Today
+    any entry blocks the `seed_prompts` call (`store/onboardingSeedGate.ts`, and the entry check
+    in `store/journalStore.ts`'s seed step), so an import-only account would never be seeded. The
+    first-session prompt (`components/journal/firstSessionPrompt.ts`,
+    `hooks/useHomePromptOptions.ts`) and the streak and last-entry label
+    (`store/journalStoreSelectors.ts`) count every entry too. All of this needs `source` in the
+    feed's select. `currentSessionEntryCount` in `supabase/auth.ts` is right to count imports:
+    they are data a sign-in could strand.
+- **What the user sees.**
+  - Every imported entry appears at once, as received, each with a pending job. About one
+    completes every 30 seconds, oldest writing first, so 50 entries take about 25 minutes, longer
+    when a stage is slow.
+  - A take recorded meanwhile waits for about one import while imports keep to their 30-second
+    slots. When stages run slower, it can wait behind most of the batch (see "Stagger").
+  - Imports send no pushes. A failed import shows as Failed, with Retry.
+  - The Lock Screen card counts the imports still in progress.
+  - The app should show the import's progress, so that a 25-minute drain does not look stuck.
+- **Left for follow-ups.**
+  - `admin_operations_snapshot` (live in 20260814000002) still counts imports as entries: in
+    `entries_7d` and `active_users_7d`, activation, cost per entry, the SLO and latency cohorts,
+    and the in-flight and stalled counts. A 50-entry import alone would make about 30 SLO
+    misses. It needs a decision per metric, and must land before GOO-621 ships. The skew does
+    not wait for GOO-621: once the grant lands, anyone with an anonymous session can call
+    `import_entries` directly. Only the ops dashboard reads the snapshot.
+  - The web MCP route (`apps/goodparts-web/src/app/mcp/route.ts`) windows and orders entries by
+    `created_at`, so an import shows on the day it was admitted.
+  - Head-of-line blocking beyond what the stagger covers (see "Stagger"). If the smoke test or
+    production shows takes waiting behind imports, the options are a wider spacing, in a
+    migration that restates `import_entries`, or a fair read in the worker (round-robin by user
+    over the visible messages), which needs no migration. The owner decides whether either has
+    to land before GOO-621 ships.
+- **Rollback.** A new migration that revokes EXECUTE on `import_entries` from `authenticated`
+  stops new imports. Imports already admitted keep draining. PR 2's rollback rule still holds:
+  once any imported entry exists, do not roll the worker back past PR 2.

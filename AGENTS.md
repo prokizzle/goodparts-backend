@@ -18,6 +18,8 @@ Architecture summary:
 
 ```text
 client -> public.submit_entry(...) -> entries + pipeline_jobs -> pgmq.entry_pipeline
+client -> public.import_entries(...) -> entry_imports + entries (source 'import') + pipeline_jobs
+       -> pgmq.entry_pipeline, one message per entry, 30 s apart
 worker -> ENTRY_STAGES -> enriched entry -> pgmq.post_enrichment -> POST_ENRICHMENT_STAGES
 ```
 

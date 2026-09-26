@@ -3,10 +3,11 @@
 -- trial exemption, its own cap, replay, all-or-nothing validation, chat-export stripping and the
 -- house gates.
 --
--- import_entries has NO client grant in PR 1 (the grant is PR 3's switch, after PR 2's worker lane
--- is serving), so it is called here as postgres, its owner, with request.jwt.claims set:
--- auth.uid() and auth.jwt() read that setting whatever the role. The one call made as
--- `authenticated` proves the grant is withheld.
+-- It is called here as postgres, its owner, with request.jwt.claims set: auth.uid() and
+-- auth.jwt() read that setting whatever the role, so these checks do not depend on the grant.
+-- PR 3 (20260926000012) granted it to authenticated; the client-role path, the staggered enqueue
+-- and seed_prompts' take-only check are in import_entries_open_to_clients_test.sql. The one call
+-- made as `anon` proves that role still holds no grant.
 --
 -- Users: 01 alice (anonymous, the happy path), 02 bob (trial exhausted), 03 carol (withdraws),
 -- 04 dave (validation target, never admits), 05 erin (daily quota spent, 50-entry import),
@@ -97,23 +98,24 @@ select is_empty(
       where schemaname = 'public' and tablename = 'entry_imports' $$,
   'and it carries no policy a client could match');
 
--- PR 3 flips these two: its migration grants import_entries to authenticated once PR 2's worker
--- revision (the import lane) is serving. Until then a client call would run the full pipeline.
+-- PR 3 (20260926000012) granted import_entries to authenticated once PR 2's worker revision (the
+-- import lane) was serving. An anonymous session runs as authenticated; the anon role is a
+-- request with no user session.
 select ok(
-  not has_function_privilege('authenticated', 'public.import_entries(text,jsonb,text)', 'execute')
+  has_function_privilege('authenticated', 'public.import_entries(text,jsonb,text)', 'execute')
   and not has_function_privilege('anon', 'public.import_entries(text,jsonb,text)', 'execute'),
-  'PR 1: no client role can execute import_entries yet (PR 3 flips this)');
+  'authenticated can execute import_entries and anon cannot');
 select ok(
   not has_function_privilege('authenticated', 'public.parse_import_entry(text,jsonb,integer)', 'execute')
   and not has_function_privilege('anon', 'public.parse_import_entry(text,jsonb,integer)', 'execute'),
   'no client role can execute the parse_import_entry helper');
 
-set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"a6200000-0000-0000-0000-000000000007","role":"authenticated"}';
+set local role anon;
+set local "request.jwt.claims" = '{"role":"anon"}';
 select throws_ok(
   $$ select public.import_entries('text', '[{"text":"one two three four five six"}]'::jsonb, 'k-denied') $$,
   '42501', null,
-  'a signed-in client calling import_entries is refused by the missing grant');
+  'a request with no session (the anon role) is refused by the missing grant');
 reset role;
 
 -- ---------------------------------------------------------------------------------------------

@@ -129,10 +129,11 @@ seed_prompts     -> user-level onboarding seed                (best-effort)
 
 `entry_pipeline` and `post_enrichment` each process up to `WORKER_ENTRY_CONCURRENCY` different users' messages concurrently (default 2); `transcription` and `seed_prompts` stay fully serial. Within that, one user's own messages always run strictly serially — never two of the same user's entries in flight at once (`worker.ts`'s `groupByUserId` + `processGroupSerially`).
 
-Two entry paths converge on `entry_pipeline`:
+Three entry paths converge on `entry_pipeline`:
 
 - **Text**: `submit_entry` writes the transcript inline and enqueues `entry_pipeline`.
 - **Audio**: client uploads `{uid}/{jobId}.wav` to the `entry-audio` bucket → `submit_audio_entry` enqueues `transcription` → the worker submits to AssemblyAI and **deletes the audio** → AssemblyAI calls `POST /webhooks/transcription?entry_id=…` → `handleTranscriptionWebhook` writes the transcript and enqueues `entry_pipeline` in one transaction.
+- **Import**: `import_entries` (GOO-620, decision 017) admits up to 50 entries with `source = 'import'`, one import per account, and sends one `entry_pipeline` message per entry, 30 seconds apart in `created_at` order, the first at once. The stagger keeps a take recorded during an import from waiting behind the whole batch only while each import finishes within its 30-second slot: a surfaced import still reads ahead of every take sent after the import, so slower imports pile up ahead of later takes (decision 017, PR 3 build notes). The worker runs them on the import lane below.
 
 Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `stages/types.ts`. `ENTRY_STAGES` (cleanup → analyze → detect-persons → map-relationships) is user-visible and **terminal on failure**: a throw marks the entry `failed` and the job `failed`, and the message is archived. `POST_ENRICHMENT_STAGES` runs as a serial head [embed, summarize-persons] → concurrent batch of 6 at concurrency 3 [forecast, summarize-parts, synthesize-memory, detect-duplicates, detect-person-duplicates, detect-rename-candidates] → serial tail [suggest-prompts]; per-stage try/catch and **always archived** — a failure there must never disturb an already-enriched entry.
 

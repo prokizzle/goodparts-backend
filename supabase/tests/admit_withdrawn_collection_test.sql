@@ -170,8 +170,8 @@ select is(
 -- The gate sits after the account lock, which is what stops it racing an in-flight submit.
 -- Asserted structurally: both the lock and the gate are present in every one of the four
 -- bodies, and the gate comes after the lock. import_entries (GOO-620, the Day-Zero import) is a
--- fifth admit RPC held to the same rule. It has no client grant yet, so its behavioural refusal
--- is asserted in import_entries_test.sql, where it is called as its owner.
+-- fifth admit RPC held to the same rule. Its behavioural refusal is asserted in
+-- import_entries_test.sql.
 -- ---------------------------------------------------------------------------
 set local role postgres;
 select is(

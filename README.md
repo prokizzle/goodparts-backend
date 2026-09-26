@@ -50,6 +50,13 @@ Client ──────────┤  upload {uid}/{jobId}.wav -> storage: e
                  │    -> transcript written + pgmq.entry_pipeline (one txn)
                  └───────────────────────────────────────────────┘
 
+                 ┌── import path (GOO-620) ──────────────────────┐
+Client ──────────┤  public.import_entries(...)                   │
+                 │    -> entry_imports + up to 50 entries        │
+                 │       (source 'import') + pipeline_jobs       │
+                 │    -> pgmq.entry_pipeline, 30 s apart         │
+                 └───────────────────────────────────────────────┘
+
 worker ENTRY_STAGES        -> entries / parts / persons / relationships  (terminal on failure)
      -> pgmq.post_enrichment
 worker POST_ENRICHMENT_STAGES -> forecasts / summaries / memory / embeddings / prompts  (best-effort)

@@ -7,8 +7,8 @@
 -- client_key) is unique. The part and person folds carry the older first/last dates onto the
 -- destination's namesake, so an imported 2023 date survives sign-in (decision 017 §2).
 --
--- import_entries has no client grant in PR 1, so the imports are made as its owner with
--- request.jwt.claims set; the claim itself runs as `authenticated`.
+-- The imports are made as import_entries' owner with request.jwt.claims set, so this file does not
+-- depend on PR 3's grant; the claim itself runs as `authenticated`.
 begin;
 select plan(17);
 
@@ -119,11 +119,22 @@ select is(
 select is(
   (select trial_entries_used from public.profiles where user_id = 'a6200000-0000-0000-0000-0000000000d1'),
   2, 'the claim carried no trial spend for the imports');
-select is(
-  (select count(*)::int from pgmq.q_entry_pipeline
-    where message->>'user_id' = 'a6200000-0000-0000-0000-0000000000d1'
-      and (message->>'entry_id')::uuid in (select e.id from public.entries e where e.import_id in (select id from _ia))),
-  2, 'the anonymous import entries'' queued work moved with them');
+-- PR 3 (20260926000012) sends an import's messages 30 s apart, so the anonymous import's second
+-- message is still hidden. The claim re-sends only visible messages (GOO-748) and leaves a hidden
+-- one naming the anonymous uid; when it surfaces, processEntry sees the entry's new owner and
+-- hands it over (requeueEntryPipeline), as it does for a leased message.
+select results_eq(
+  $$ select (select count(*)::int from pgmq.q_entry_pipeline
+              where message->>'user_id' = 'a6200000-0000-0000-0000-0000000000d1'
+                and (message->>'entry_id')::uuid in
+                    (select e.id from public.entries e where e.import_id in (select id from _ia))),
+            (select count(*)::int from pgmq.q_entry_pipeline
+              where message->>'user_id' = 'a6200000-0000-0000-0000-0000000000a1'
+                and vt > clock_timestamp()
+                and (message->>'entry_id')::uuid in
+                    (select e.id from public.entries e where e.import_id in (select id from _ia))) $$,
+  $$ values (1, 1) $$,
+  'the visible import message moved to the destination; the hidden one waits for the worker''s handoff');
 
 -- Account deletion goes through the auth.users cascade, which removes both tables in one statement.
 set local role authenticated;

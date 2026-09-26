@@ -100,14 +100,15 @@ export interface ImportedBatch {
 /**
  * Admit `entries` for the fixture's user through the real `import_entries` RPC (GOO-620).
  *
- * The RPC has no client grant until GOO-620 PR 3, so it is called as the connection's own role
- * with `request.jwt.claims` set for the transaction, which is what `auth.uid()` reads: the pattern
- * the pgTAP suite uses (backend/supabase/tests/import_entries_test.sql).
+ * It is called as the connection's own role with `request.jwt.claims` set for the transaction,
+ * which is what `auth.uid()` reads: the pattern the pgTAP suite uses
+ * (backend/supabase/tests/import_entries_test.sql). So these tests do not depend on the client
+ * grant, which GOO-620 PR 3 (20260926000012) added for `authenticated`.
  *
- * The RPC also queues one entry_pipeline message per entry. They are deleted here, by payload,
- * so tests drive processEntry themselves and nothing else (a later suite, a running worker)
- * consumes them. Entries come back in admission order, which is `occurred_at` ascending with
- * undated entries last.
+ * The RPC also queues one entry_pipeline message per entry, 30 seconds apart since PR 3. They
+ * are all deleted here, by payload, the ones still hidden included, so tests drive processEntry
+ * themselves and nothing else (a later suite, a running worker) consumes them. Entries come back
+ * in admission order, which is `occurred_at` ascending with undated entries last.
  *
  * The payload binds as `::text::jsonb`, never a bare `::jsonb`: postgres.js serializes a string
  * bound to a jsonb parameter as a JSON string, so the RPC would see a jsonb string rather than an
