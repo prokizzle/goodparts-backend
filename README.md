@@ -60,8 +60,9 @@ pg_cron (*/5 min)          -> public.reconcile_stuck_transcriptions()    (lost-w
 
 Stage sets (`worker/src/pipeline.ts`):
 
-- **`ENTRY_STAGES`** — cleanup, analyze, detect-persons, summarize-persons, map-relationships. User-visible and **terminal on failure**: a throw marks the entry and job `failed` and archives the message.
-- **`POST_ENRICHMENT_STAGES`** — forecast, summarize-parts, synthesize-memory, embed, suggest-prompts, detect-duplicates, detect-person-duplicates, detect-rename-candidates. Each wrapped individually; a failure is logged and never disturbs the already-enriched entry.
+- **`ENTRY_STAGES`** — cleanup, analyze, detect-persons, map-relationships. User-visible and **terminal on failure**: a throw marks the entry and job `failed` and archives the message.
+- **`POST_ENRICHMENT_STAGES`** — embed and summarize-persons first, in order; then forecast, summarize-parts, synthesize-memory, detect-duplicates, detect-person-duplicates and detect-rename-candidates, three at a time; then suggest-prompts last. Each wrapped individually; a failure is logged and never disturbs the already-enriched entry.
+- **`IMPORT_ENTRY_STAGES`** and **`IMPORT_POST_ENRICHMENT_STAGES`** — the import lane (GOO-620, decision 017): analyze and detect-persons, then embed alone. `processEntry` and `processPostEnrichment` pick the lane from `entries.source`, and an imported entry never sends a push.
 
 The worker also runs an HTTP server for Cloud Run:
 

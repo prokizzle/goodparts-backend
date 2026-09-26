@@ -3,7 +3,15 @@ import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import { toVectorLiteral } from "../../llm.ts";
 import { retrieveSimilarEntries } from "../../retrieval.ts";
-import { axisVector, blendVector, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import {
+  axisVector,
+  blendVector,
+  describeDb,
+  importEntriesAs,
+  seedUser,
+  teardown,
+  type Fixture,
+} from "./harness.ts";
 
 /**
  * retrieveSimilarEntries against a real database.
@@ -120,5 +128,70 @@ describeDb("retrieveSimilarEntries (real database)", () => {
     expect(await retrieveSimilarEntries(fx.userId, [], [], 10)).toEqual([]);
     expect(await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 0)).toEqual([]);
     expect(warn).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * GOO-620: an echo carries the date the writing belongs to, not the day GoodParts admitted it.
+ *
+ * Its own user, because the suite above counts every row its user owns. The key stays
+ * `created_at` (see SimilarEntryRow) so every echo formatter picks the date up unchanged, and
+ * each one already renders null as undated.
+ */
+describeDb("retrieveSimilarEntries echo dates (real database)", () => {
+  const OCCURRED_AT = "2023-03-04T09:00:00+00:00";
+  const TAKE_CREATED_AT = "2026-01-02T03:04:05+00:00";
+  let owner: Fixture;
+  const echo = { dated: "", undated: "", take: randomUUID() };
+
+  beforeAll(async () => {
+    owner = await seedUser();
+    await importEntriesAs(owner, "text", [
+      { text: "a dated notebook page about the long winter", occurred_at: OCCURRED_AT },
+      { text: "an undated notebook page about the long winter" },
+    ]);
+    const imported = await sql<{ id: string; dated: boolean }[]>`
+      select id, occurred_at is not null as dated from public.entries where user_id = ${owner.userId}
+    `;
+    echo.dated = imported.find((r) => r.dated)!.id;
+    echo.undated = imported.find((r) => !r.dated)!.id;
+    for (const [id, axis] of [[echo.dated, 10], [echo.undated, 11]] as const) {
+      await sql`
+        update public.entries
+           set status = 'enriched', summary = 'imported', embedding = ${toVectorLiteral(axisVector(axis))}::extensions.halfvec(1536)
+         where id = ${id}
+      `;
+    }
+    await sql`
+      insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+      values (${echo.take}, ${owner.userId}, 'enriched', 'transcript', 'take', ${sql.array<string[]>([])},
+              ${toVectorLiteral(axisVector(12))}::extensions.halfvec(1536), ${TAKE_CREATED_AT}, now())
+    `;
+  });
+
+  afterAll(async () => {
+    await teardown(owner);
+  });
+
+  async function echoDate(id: string): Promise<Date | string | null | undefined> {
+    const rows = await retrieveSimilarEntries(owner.userId, axisVector(10), [], 10);
+    expect(rows).toHaveLength(3);
+    return rows.find((r) => r.id === id)?.created_at;
+  }
+
+  it("an echo from a dated import carries the date it was written", async () => {
+    const date = await echoDate(echo.dated);
+    expect(date).toBeInstanceOf(Date);
+    expect((date as Date).getTime()).toBe(new Date(OCCURRED_AT).getTime());
+  });
+
+  it("an echo from an undated import carries no date", async () => {
+    expect(await echoDate(echo.undated)).toBeNull();
+  });
+
+  it("a take's echo keeps its admission date", async () => {
+    const date = await echoDate(echo.take);
+    expect(date).toBeInstanceOf(Date);
+    expect((date as Date).getTime()).toBe(new Date(TAKE_CREATED_AT).getTime());
   });
 });

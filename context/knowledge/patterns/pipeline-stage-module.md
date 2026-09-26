@@ -33,7 +33,13 @@ instead of the defaults.
    `ctx.cleanedTranscript`; `analyzeStage` sets `ctx.analysis`).
 4. Register the stage in `ENTRY_STAGES` (core, failure is terminal for the entry) or in
    `POST_ENRICHMENT_STAGES` (best-effort, failure is logged and swallowed).
-5. Never call `setJobStage` from inside a stage — the orchestrator owns progress reporting.
+5. Stage lists are per lane. `processEntry` and `processPostEnrichment` read `entries.source`
+   and run the take lists above for a take, and `IMPORT_ENTRY_STAGES` (analyze, detect-persons)
+   and `IMPORT_POST_ENRICHMENT_STAGES` (embed) for an import (GOO-620, decision 017). The import
+   lists are allowlists, never "the take list minus X": a new stage joins the import lane only
+   by being added to its allowlist on purpose. A core import stage must also be an
+   `ENTRY_STAGE_KEYS` member, because its name is written to the `entry_status` enum.
+6. Never call `setJobStage` from inside a stage — the orchestrator owns progress reporting.
 
 ## Example
 
@@ -127,8 +133,9 @@ attribution to it:
 ## Files Using This Pattern
 - `worker/src/stages/types.ts` — declares the `Stage` and `StageContext` interfaces every stage
   module implements.
-- `worker/src/pipeline.ts` — holds `ENTRY_STAGES` / `POST_ENRICHMENT_STAGES`, sets
-  `pipeline_jobs.stage` per stage, and runs each stage inside `llmContext`.
+- `worker/src/pipeline.ts` — holds `ENTRY_STAGES` / `POST_ENRICHMENT_STAGES` and the import
+  lane's `IMPORT_ENTRY_STAGES` / `IMPORT_POST_ENRICHMENT_STAGES`, picks the lane from
+  `entries.source`, sets `pipeline_jobs.stage` per stage, and runs each stage inside `llmContext`.
 - `worker/src/stages/cleanup.ts` — stage `"cleaning"`; writes `cleaned_transcript` and populates
   `ctx.cleanedTranscript` for downstream stages.
 - `worker/src/stages/analyze.ts` — stage `"analyzing"`; produces the `AnalysisResult` placed on

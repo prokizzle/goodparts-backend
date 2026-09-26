@@ -391,6 +391,10 @@ export interface EntryRow {
   transcript_provider_id: string | null;
   analysis_error: string | null;
   analysis_error_code: string | null;
+  /** GOO-620: 'take' | 'import' (entries_source_known). Absent reads as a take: every row written
+   *  before PR 1 is one, and the unit fixtures that predate the column stay valid. getEntry always
+   *  selects it; the import-lane integration test pins that. */
+  source?: "take" | "import";
 }
 
 /**
@@ -456,7 +460,7 @@ export async function userExistsForWrite(userId: string): Promise<boolean> {
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
   const rows = await sql<EntryRow[]>`
     select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id,
-           analysis_error, analysis_error_code
+           analysis_error, analysis_error_code, source
     from public.entries where id = ${entryId}
   `;
   return rows[0] ?? null;
@@ -1109,6 +1113,8 @@ export interface StrandedCompletion {
   userId: string;
   /** The generation the abandoned run held. The finisher refuses any other. */
   attempt: number;
+  /** GOO-620: the entry's lane. The sweep sends no completion push for an import. */
+  source?: "take" | "import";
 }
 
 /**
@@ -1139,8 +1145,8 @@ export interface StrandedCompletion {
  * {@link finishStrandedCompletion}, so nothing here is acted on from a snapshot.
  */
 export async function findStrandedCompletions(limit: number): Promise<StrandedCompletion[]> {
-  const rows = await sql<{ entry_id: string; user_id: string; attempt: number }[]>`
-    select j.entry_id, e.user_id, j.attempt
+  const rows = await sql<{ entry_id: string; user_id: string; attempt: number; source: "take" | "import" }[]>`
+    select j.entry_id, e.user_id, j.attempt, e.source
       from public.pipeline_jobs j
       join public.entries e on e.id = j.entry_id
      where j.status = 'running'
@@ -1154,6 +1160,7 @@ export async function findStrandedCompletions(limit: number): Promise<StrandedCo
     entryId: r.entry_id,
     userId: r.user_id,
     attempt: Number(r.attempt),
+    source: r.source,
   }));
 }
 

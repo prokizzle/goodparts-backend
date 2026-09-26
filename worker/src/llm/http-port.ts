@@ -5,6 +5,7 @@ import {
   TRUNCATION_RETRY_CAP,
   LlmTruncationError,
   TransientLlmError,
+  gatewayErrorCode,
   gatewayErrorDetail,
   servingProviderFromResponse,
   withRetry,
@@ -215,7 +216,14 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
         // on carried `cleanedTranscript ?? transcript` as its input, so an echoing
         // 400 is an echo of the entire entry.
         const msg = `${cfg.label} embed ${res.status}: ${gatewayErrorDetail(body)}`;
-        throw permanent ? new Error(msg) : new TransientLlmError(msg);
+        // The status and the gateway's error code ride on a permanent error so embedStage can
+        // tell an over-long input (400, context_length_exceeded) from every other rejection
+        // (GOO-620). A number and a whitelisted identifier, never body text: the reduction above
+        // is what keeps the entry out of pipeline_jobs.error.
+        const code = gatewayErrorCode(body);
+        throw permanent
+          ? Object.assign(new Error(msg), { status: res.status, ...(code === undefined ? {} : { code }) })
+          : new TransientLlmError(msg);
       }
       // Same guard as chat(): a malformed 200 would otherwise throw a SyntaxError quoting the body.
       let data: { data?: { embedding?: number[] }[] };

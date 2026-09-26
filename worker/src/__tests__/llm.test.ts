@@ -396,6 +396,47 @@ describe("errors carry no user content", () => {
     await expect(embed("the user's entire journal entry")).rejects.not.toThrow(new RegExp(MARKER));
   });
 
+  it.each([
+    [400, "context_length_exceeded"],
+    [401, "invalid_api_key"],
+    [403, "forbidden"],
+    [404, "model_not_found"],
+  ])("a permanent embed rejection carries its HTTP status (%i)", async (status, code) => {
+    // GOO-620: embedStage retries only a 400 on an over-long input, with a clamped opening, so
+    // each permanent status has to reach the stage as itself: a 401 read as a 400 would buy a
+    // second request that is bound to fail. It is a number on the error, not text in the
+    // message, so the no-echo reduction above still holds.
+    const body = JSON.stringify({
+      error: {
+        message: `rejected: "today I kept thinking about ${MARKER}..."`,
+        type: "invalid_request_error",
+        code,
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn(async () => errorResponse(status, body)));
+
+    const err = await embed("the user's entire journal entry").catch((e: unknown) => e);
+
+    expect(err).toBeInstanceOf(Error);
+    expect(err).not.toBeInstanceOf(TransientLlmError);
+    expect((err as { status?: unknown }).status).toBe(status);
+    expect((err as { code?: unknown }).code).toBe(code);
+    expect((err as Error).message).toBe(`AI Gateway embed ${status}: type=invalid_request_error code=${code}`);
+    expect((err as Error).message).not.toContain(MARKER);
+  });
+
+  it("a permanent embed rejection carries no code that is not a machine identifier", async () => {
+    // The code rides on the error for embedStage to read, so it passes the same whitelist as
+    // the message: prose in the code field is dropped, never attached.
+    const body = JSON.stringify({ error: { type: "invalid_request_error", code: `too long: ${MARKER}` } });
+    vi.stubGlobal("fetch", vi.fn(async () => errorResponse(400, body)));
+
+    const err = await embed("the user's entire journal entry").catch((e: unknown) => e);
+
+    expect((err as { status?: unknown }).status).toBe(400);
+    expect(err).not.toHaveProperty("code");
+  });
+
   it("a malformed 200 does not echo the body either — Response.json() is a JSON.parse", async () => {
     // The 4xx paths above were the obvious sink. This is the one that hid: undici implements
     // Response.json() as JSON.parse(await this.text()), so a truncated or non-JSON 200 throws a

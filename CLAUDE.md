@@ -92,6 +92,14 @@ tag with no traffic. Validate its tagged URL, then promote with `gcloud run serv
 update-traffic goodparts-worker --to-tags canary=100`; roll back with
 `--to-revisions PREVIOUS_REVISION=100`.
 
+**Once any imported entry exists, do not roll the worker back past GOO-620 PR 2; fix forward.**
+An older worker ignores `entries.source` and runs each imported entry through the whole take
+pipeline, with a push per entry. Revoking `import_entries` and draining the queues is not
+enough: Retry (`reanalyze_entry`, which never checks `source`) still sends an existing import to
+that worker, and its forecast, memory and seed checks read imports as takes. Decision 017's PR 2
+build notes have the full rule and, for an unavoidable rollback, the three-way zero check (import
+jobs, and import messages on `entry_pipeline` and on `post_enrichment`).
+
 **A canary isolates HTTP, not queue work.** This is a pull worker: `runLoop` starts at
 container boot regardless of traffic, and the tagged revision inherits
 `autoscaling.knative.dev/minScale: '1'` from the template, so it drains the same production
@@ -112,8 +120,10 @@ Four PGMQ queues, drained in order by one poll loop (`worker/src/worker.ts:runLo
 
 ```
 transcription    -> submit WAV to AssemblyAI, await webhook   (retryable)
-entry_pipeline   -> ENTRY_STAGES                              (terminal on failure)
-post_enrichment  -> POST_ENRICHMENT_STAGES                    (best-effort)
+entry_pipeline   -> ENTRY_STAGES (take) | IMPORT_ENTRY_STAGES (import: analyze, detect-persons)
+                                                              (terminal on failure)
+post_enrichment  -> POST_ENRICHMENT_STAGES (take) | [embed] (import)
+                                                              (best-effort)
 seed_prompts     -> user-level onboarding seed                (best-effort)
 ```
 
@@ -125,6 +135,8 @@ Two entry paths converge on `entry_pipeline`:
 - **Audio**: client uploads `{uid}/{jobId}.wav` to the `entry-audio` bucket → `submit_audio_entry` enqueues `transcription` → the worker submits to AssemblyAI and **deletes the audio** → AssemblyAI calls `POST /webhooks/transcription?entry_id=…` → `handleTranscriptionWebhook` writes the transcript and enqueues `entry_pipeline` in one transaction.
 
 Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `stages/types.ts`. `ENTRY_STAGES` (cleanup → analyze → detect-persons → map-relationships) is user-visible and **terminal on failure**: a throw marks the entry `failed` and the job `failed`, and the message is archived. `POST_ENRICHMENT_STAGES` runs as a serial head [embed, summarize-persons] → concurrent batch of 6 at concurrency 3 [forecast, summarize-parts, synthesize-memory, detect-duplicates, detect-person-duplicates, detect-rename-candidates] → serial tail [suggest-prompts]; per-stage try/catch and **always archived** — a failure there must never disturb an already-enriched entry.
+
+The lane is read from `entries.source`, never from the queue payload: an imported entry (`source = 'import'`, GOO-620, decision 017) runs `IMPORT_ENTRY_STAGES` and then embed alone, and never sends a completion or failure push. Both import lists are allowlists, so a stage added to a take list does not reach imported writing unless it is added to the import list on purpose.
 
 The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` (Cloud Run). The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
 

@@ -151,6 +151,20 @@ describe("drainStrandedCompletions", () => {
     await expect(drainStrandedCompletions(nextTick())).resolves.toBe(0);
   });
 
+  it("an imported stranded completion is finished, charged and its card ended, without a push", async () => {
+    // GOO-620 (017:28-29): an import never pushes, on this path either. The charge is still
+    // attempted (a no-op for an import, stamped at admission) and the Lock Screen card still
+    // ends, because it counts imports in flight.
+    vi.mocked(db.findStrandedCompletions).mockResolvedValue([{ ...STRANDED, source: "import" }]);
+
+    expect(await drainStrandedCompletions(nextTick())).toBe(1);
+
+    expect(db.finishStrandedCompletion).toHaveBeenCalledWith(ENTRY, OWNER, 3);
+    expect(db.chargeTrialOnce).toHaveBeenCalledWith(ENTRY);
+    expect(endLiveActivities).toHaveBeenCalledWith(OWNER, ENTRY);
+    expect(sendEntryPush).not.toHaveBeenCalled();
+  });
+
   it("does not let one entry's failure abandon the rest of the batch", async () => {
     const other = { entryId: "22222222-2222-2222-2222-222222222222", userId: OWNER, attempt: 1 };
     vi.mocked(db.findStrandedCompletions).mockResolvedValue([STRANDED, other]);

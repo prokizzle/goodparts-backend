@@ -81,6 +81,21 @@ function errorToken(label: string, value: unknown): string | undefined {
   return `${label}=${value}`;
 }
 
+/**
+ * The gateway's `error.code`, when it is a machine identifier (the same whitelist as
+ * {@link gatewayErrorDetail}), for a caller that branches on it. Undefined otherwise.
+ */
+export function gatewayErrorCode(body: string): string | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  const code = (parsed as { error?: { code?: unknown } } | null)?.error?.code;
+  return typeof code === "string" && ERROR_TOKEN.test(code) ? code : undefined;
+}
+
 export function gatewayErrorDetail(body: string): string {
   let parsed: unknown;
   try {

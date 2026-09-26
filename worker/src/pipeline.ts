@@ -87,6 +87,21 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
   detectRenameCandidatesStage,
 ];
 
+// GOO-620 (decision 017 §1): the import lane, chosen per entry from entries.source.
+// ALLOWLISTS, never "the take list minus X": a stage added to a take list (GOO-763's reflection
+// is the first) must not reach imported past writing by default.
+// - Core keys are ENTRY_STAGE_KEYS members, so every status the loop writes is an entry_status
+//   value that every shipped app bundle already knows, and one parkWithdrawnMessage can reset
+//   (its status whitelist in db.ts). 'embedding' is not an entry_status value, which is why
+//   embed stays in post-enrichment.
+// - "Reconcile" is not a stage: part reconcile runs inside analyze, person reconcile inside
+//   detect-persons. Order matters: detect-persons reads ctx.analysis.parts from this same run.
+// - No cleanup (017 leaves it out; its prompt repairs speech-to-text errors and would echo up to
+//   20,000 characters back) and no mapping (not in 017's list).
+const IMPORT_ENTRY_STAGE_KEYS: readonly (typeof ENTRY_STAGE_KEYS)[number][] = ["analyzing", "detecting_persons"];
+export const IMPORT_ENTRY_STAGES: Stage[] = IMPORT_ENTRY_STAGE_KEYS.map((key) => entryStages[key]);
+export const IMPORT_POST_ENRICHMENT_STAGES: Stage[] = [embedStage];
+
 export interface ProcessResult {
   /**
    * `retry` means: do NOT archive this message, leave it for visibility-timeout
@@ -602,7 +617,7 @@ async function afterCompletion(
 export async function processEntry(
   entryId: string,
   userId: string,
-  stages: Stage[] = ENTRY_STAGES,
+  stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
 ): Promise<ProcessResult> {
@@ -613,6 +628,11 @@ export async function processEntry(
   // is going to be handed back never touches the generation at all.
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" }; // entry deleted
+  // GOO-620: the lane comes from the row, never the payload. Every producer and recovery path
+  // sends only {entry_id, user_id, generation}, and entries.source never changes after insert
+  // (the claim re-owns user_id only), so this pre-claim read holds for the whole run.
+  const imported = entry.source === "import";
+  const stages = stagesOverride ?? (imported ? IMPORT_ENTRY_STAGES : ENTRY_STAGES);
   if (entry.user_id !== userId && msgId !== null) {
     // This message's own generation: nothing has claimed, so the job has not moved.
     const handed = await requeueEntryPipeline(entryId, entry.user_id, msgId, generation);
@@ -709,7 +729,7 @@ export async function processEntry(
       console.warn("worker: terminal write was stale, another run owns this entry", entryId);
       return { status: "skipped" };
     }
-    await sendEntryPush(owner, entryId, "failed");
+    if (!imported) await sendEntryPush(owner, entryId, "failed");
     await endLiveActivities(owner, entryId);
     return { status: "failed", error: message };
   }
@@ -848,7 +868,13 @@ export async function processEntry(
     // the entry is worth opening. Post-enrichment is additive, individually non-fatal,
     // and may legitimately do nothing — waiting for it would make the notification late
     // and, when every stage no-ops, never send it at all. Cannot throw (GOO-355).
-    await sendEntryPush(current, entryId, "completed");
+    //
+    // GOO-620: an import never pushes. 017:28-29: fifty imported entries must not become fifty
+    // notifications, for success or failure; a failed import still shows as failed in the app and
+    // Retry (reanalyze_entry) still works. The card below still ends: the app's card counts every
+    // in-flight entry, imports included, and batchStateFor counts the same jobs, so an import's
+    // completion can be the one that drains it.
+    if (!imported) await sendEntryPush(current, entryId, "completed");
     // The Lock Screen card is the same news on a different surface, so it ends here for
     // the same reason — except that it ends only once the user's whole queue has drained,
     // because one card covers all of it. Cannot throw (GOO-355).
@@ -966,7 +992,7 @@ export async function processEntry(
       console.warn("worker: terminal write was stale, another run owns this entry", entryId);
       return { status: "skipped" };
     }
-    await sendEntryPush(owner, entryId, "failed");
+    if (!imported) await sendEntryPush(owner, entryId, "failed");
     await endLiveActivities(owner, entryId);
     return { status: "failed", error: message };
   }
@@ -1055,12 +1081,14 @@ async function requeuePostEnrichment(
 export async function processPostEnrichment(
   entryId: string,
   userId: string,
-  stages: Stage[] = POST_ENRICHMENT_STAGES,
+  stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };
+  // GOO-620: embed only for an import (IMPORT_POST_ENRICHMENT_STAGES), from the row, as in processEntry.
+  const stages = stagesOverride ?? (entry.source === "import" ? IMPORT_POST_ENRICHMENT_STAGES : POST_ENRICHMENT_STAGES);
 
   // These stages are best-effort, but they are not free and they are not isolated: they
   // recompute shared per-user rows (part and person summaries, memory) and each one is an

@@ -867,7 +867,10 @@ export async function drainStrandedCompletions(now: number = Date.now()): Promis
         console.error("worker: stranded completion trial charge failed", s.entryId, err);
       });
       // Both cannot throw by contract (GOO-355).
-      await sendEntryPush(s.userId, s.entryId, "completed");
+      // GOO-620: an import never pushes (017:28-29). The charge above is a no-op for it (stamped
+      // at admission) and the card below still ends. The post_enrichment message the finisher
+      // sent is routed to embed-only by processPostEnrichment.
+      if (s.source !== "import") await sendEntryPush(s.userId, s.entryId, "completed");
       await endLiveActivities(s.userId, s.entryId);
     } catch (err) {
       console.error("worker: stranded completion error", s.entryId, err);

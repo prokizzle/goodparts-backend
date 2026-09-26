@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-09-26 — the worker's import lane (GOO-620 PR 2)
+
+- `processEntry` and `processPostEnrichment` pick the lane from `entries.source`, never from the
+  queue payload. An imported entry runs analyze and detect-persons, then embed alone: two chat
+  calls and one embedding. Both import lists are allowlists, so a stage added to a take list,
+  GOO-763's reflection included, does not reach imported writing.
+- An import sends no completion or failure push. All four `sendEntryPush` calls are gated, the
+  stranded-completion sweep's included. `endLiveActivities` is not gated, so an import ends the
+  Lock Screen card on every path where a take does.
+- Forecast's mood history and memory synthesis's recent window read takes only. Similarity echoes
+  carry the date the writing belongs to: `occurred_at` for a dated import, `created_at` for a take,
+  and no date for an undated import.
+- The onboarding seed counts takes only and no longer checks parts, matching PR 3's
+  `seed_prompts`.
+- When the gateway rejects an entry over 8,000 bytes with a 400 and the error code
+  `context_length_exceeded`, embed retries once with the longest opening within 8,000 bytes, so a
+  20,000-character import in a dense script still gets a vector. A 400 for any other reason is not
+  retried.
+- Worker-only: no migration, no change to `entry-stage-keys.ts` or the generated app contract.
+  Takes behave as before. Decision 017's PR 2 build notes carry the deploy gate and the rollback
+  rule: once any imported entry exists, fix forward rather than roll the worker back past this
+  change, because Retry and the older recency and seed checks would still reach existing imports.
+
 ## 2026-09-26 — The free-trial gate refuses an account that never subscribed (GOO-764)
 
 - `submit_entry` and `submit_audio_entry` never raised `trial_exhausted` for an account whose

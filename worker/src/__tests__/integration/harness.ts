@@ -86,6 +86,62 @@ export async function teardown(fx: Fixture): Promise<void> {
   await sql`delete from auth.users where id = ${fx.userId}`;
 }
 
+/** One entry of an `import_entries` payload, in the RPC's own shape (20260926000004). */
+export type ImportPayloadEntry =
+  | { text: string; occurred_at?: string | null }
+  | { turns: { role: string; text: string }[]; occurred_at?: string | null };
+
+/** What {@link importEntriesAs} admitted: the batch, and each entry with the generation its message carried. */
+export interface ImportedBatch {
+  importId: string;
+  entries: { id: string; generation: number }[];
+}
+
+/**
+ * Admit `entries` for the fixture's user through the real `import_entries` RPC (GOO-620).
+ *
+ * The RPC has no client grant until GOO-620 PR 3, so it is called as the connection's own role
+ * with `request.jwt.claims` set for the transaction, which is what `auth.uid()` reads: the pattern
+ * the pgTAP suite uses (backend/supabase/tests/import_entries_test.sql).
+ *
+ * The RPC also queues one entry_pipeline message per entry. They are deleted here, by payload,
+ * so tests drive processEntry themselves and nothing else (a later suite, a running worker)
+ * consumes them. Entries come back in admission order, which is `occurred_at` ascending with
+ * undated entries last.
+ *
+ * The payload binds as `::text::jsonb`, never a bare `::jsonb`: postgres.js serializes a string
+ * bound to a jsonb parameter as a JSON string, so the RPC would see a jsonb string rather than an
+ * array and raise invalid_import_entries (see db.ts's enqueue).
+ */
+export async function importEntriesAs(
+  fx: Fixture,
+  sourceKind: "chatgpt" | "text" | "file",
+  entries: readonly ImportPayloadEntry[],
+): Promise<ImportedBatch> {
+  const claims = JSON.stringify({ sub: fx.userId, role: "authenticated" });
+  const importId = (await sql.begin(async (tx) => {
+    await tx`select set_config('request.jwt.claims', ${claims}, true)`;
+    const rows = await tx<{ import_id: string }[]>`
+      select public.import_entries(${sourceKind}, ${JSON.stringify(entries)}::text::jsonb, ${randomUUID()}) as import_id
+    `;
+    return rows[0]!.import_id;
+  })) as string;
+  const rows = await sql<{ id: string; attempt: number }[]>`
+    select e.id, j.attempt
+      from public.entries e
+      join public.pipeline_jobs j on j.entry_id = e.id
+     where e.import_id = ${importId}
+     order by e.created_at
+  `;
+  const ids = rows.map((r) => r.id);
+  await sql`
+    delete from pgmq.q_entry_pipeline
+     where public.pgmq_payload(message)->>'entry_id' = any(${ids}::text[])
+  `;
+  fx.entryIds.push(...ids);
+  return { importId, entries: rows.map((r) => ({ id: r.id, generation: Number(r.attempt) })) };
+}
+
 /**
  * A unit vector of the schema's width with its 1 at `axis`.
  *

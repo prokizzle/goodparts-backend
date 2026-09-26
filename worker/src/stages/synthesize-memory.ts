@@ -370,10 +370,12 @@ export const synthesizeMemoryStage: Stage = {
       crisisDetected,
     });
 
+    // GOO-620: takes only. These lines carry no dates, so an import here would be presented as
+    // recent writing (017:28-30); imports reach memory through the dated echoes below instead.
     const recent = await sql<InsightSourceEntry[]>`
       select id, summary, themes, created_at
       from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched' and id <> ${ctx.entryId}
+      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId}
       order by created_at desc
       limit 10
     `;

@@ -82,14 +82,14 @@ export function buildSeedUser(firstPart: string | null, focus: string | null): s
  * Idempotent against pgmq redelivery. The RPC's prompts_seeded_at marker only
  * guards the ENQUEUE boundary; once a message is enqueued a redelivery (archive
  * failure after insert, or visibility-timeout expiry mid-run) can re-invoke this,
- * and the blank-slate part/entry checks don't see seed prompts (which write only
+ * and the has-journaled check doesn't see seed prompts (which write only
  * to public.prompts). So the guard-and-insert runs INSIDE one transaction: it
- * re-checks for existing seed prompts (and that the user is still a blank slate —
- * no parts/entries appeared in the gap) and inserts only if none exist. A
- * redelivered message finds its own prior seed prompts and no-ops.
+ * re-checks for existing seed prompts (and that the user has still recorded no
+ * take — GOO-620: imported entries and parts do not count) and inserts only if
+ * none exist. A redelivered message finds its own prior seed prompts and no-ops.
  *
  * A cheap pre-check bails before the (expensive) LLM call when the user is
- * already seeded or has since journaled, so a redelivery doesn't re-spend on the
+ * already seeded or has since recorded a take, so a redelivery doesn't re-spend on the
  * model; the in-transaction re-check is the actual correctness guarantee against
  * the check-then-insert race. Prompts are user-level `reflect` rows with no
  * target (target_kind/target_id NULL) at priority 2. The caller (worker.ts) sets
@@ -100,15 +100,20 @@ export async function processSeed(
   firstPart: string | null,
   focus: string | null,
 ): Promise<void> {
-  // Fast bail BEFORE the LLM spend: already seeded, or real data appeared since
+  // Fast bail BEFORE the LLM spend: already seeded, or a take appeared since
   // enqueue. Racy across concurrent redeliveries — the in-tx guard below is the
   // authoritative check; this only avoids a wasted model call in the common case.
-  const [seeded, parts, entries] = await Promise.all([
+  //
+  // GOO-620: "has journaled" means a TAKE, matching PR 3's seed_prompts. Imported past writing
+  // must not suppress onboarding. Parts are not checked: clients cannot create parts, so every
+  // part comes from analysing an entry (reconcile_part, or undo_merge restoring one), and a take's
+  // parts are already covered by the take check. Counting parts would let an import's parts
+  // suppress seeding almost every time, because runLoop drains entry_pipeline before seed_prompts.
+  const [seeded, entries] = await Promise.all([
     sql`select 1 from public.prompts where user_id = ${userId} and type = 'reflect' and target_kind is null limit 1`,
-    sql`select 1 from public.parts where user_id = ${userId} limit 1`,
-    sql`select 1 from public.entries where user_id = ${userId} limit 1`,
+    sql`select 1 from public.entries where user_id = ${userId} and source = 'take' limit 1`,
   ]);
-  if (seeded.length > 0 || parts.length > 0 || entries.length > 0) return;
+  if (seeded.length > 0 || entries.length > 0) return;
 
   const raw = await chat({
     model: config.models.analyze,
@@ -123,7 +128,7 @@ export async function processSeed(
   if (prompts.length === 0) return; // non-fatal: keep whatever the client templated
 
   // Guard-and-insert atomically: re-check inside the tx so a redelivered or
-  // concurrent run that raced past the pre-check can't double-insert. All three
+  // concurrent run that raced past the pre-check can't double-insert. Both
   // existence checks share the insert's transaction, closing the check→insert
   // TOCTOU window as well.
   await sql.begin(async (tx) => {
@@ -135,12 +140,12 @@ export async function processSeed(
     // which point it sees the seed prompts and bails. The RPC guarantees the
     // profile row exists (insert-on-conflict) before enqueueing.
     await tx`select 1 from public.profiles where user_id = ${userId} for update`;
-    const [seededNow, partsNow, entriesNow] = await Promise.all([
+    // Takes only, and no parts check, for the reason at the pre-check above (GOO-620).
+    const [seededNow, entriesNow] = await Promise.all([
       tx`select 1 from public.prompts where user_id = ${userId} and type = 'reflect' and target_kind is null limit 1`,
-      tx`select 1 from public.parts where user_id = ${userId} limit 1`,
-      tx`select 1 from public.entries where user_id = ${userId} limit 1`,
+      tx`select 1 from public.entries where user_id = ${userId} and source = 'take' limit 1`,
     ]);
-    if (seededNow.length > 0 || partsNow.length > 0 || entriesNow.length > 0) return;
+    if (seededNow.length > 0 || entriesNow.length > 0) return;
     for (const text of prompts) {
       await tx`
         insert into public.prompts (user_id, type, text, target_kind, target_id, priority)

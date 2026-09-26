@@ -228,6 +228,21 @@ describe("drainEntryPipeline concurrency", () => {
 });
 
 describe("drainPostEnrichment concurrency", () => {
+  it("passes no stage list, so processPostEnrichment picks the lane from the entries row", async () => {
+    // GOO-620: an undefined stage list is what lets processPostEnrichment choose embed alone
+    // for an imported entry. A list passed here would override that lane and run every take
+    // stage (memory, forecast, prompts) on imported writing. The entry pipeline's counterpart
+    // is pinned in entry-pipeline-poison-guard.test.ts. msgId and generation ride along as in
+    // the entry pipeline.
+    const m1 = message({ msgId: 7, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A, generation: 3 });
+    vi.mocked(readJobs).mockResolvedValueOnce([m1]);
+
+    await drainPostEnrichment();
+
+    expect(processPostEnrichment).toHaveBeenCalledTimes(1);
+    expect(processPostEnrichment).toHaveBeenCalledWith(m1.entryId, USER_A, undefined, 7, 3);
+  });
+
   it("processes messages from DIFFERENT users with overlap, not serially", async () => {
     const log: string[] = [];
     const m1 = message({ msgId: 1, entryId: "11111111-1111-1111-1111-111111111111", userId: USER_A });

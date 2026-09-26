@@ -19,6 +19,10 @@ export interface SimilarEntryRow {
   id: string;
   summary: string | null;
   themes: string[] | null;
+  /** GOO-620: the date the writing belongs to, not when GoodParts admitted it: occurred_at for a
+   *  dated import, created_at for a take, NULL for an undated import (017:45: never given a
+   *  date). Every echo formatter already renders null as undated. Named created_at so GOO-763's
+   *  reflect-entry.ts (#626) needs no change; rename once both have merged. */
   created_at: Date | string | null;
 }
 
@@ -55,7 +59,9 @@ export async function retrieveSimilarEntries(
     return await sql.begin(async (tx) => {
       await tx`set local hnsw.iterative_scan = strict_order`;
       return tx<SimilarEntryRow[]>`
-        select id, summary, themes, created_at
+        select id, summary, themes,
+               case when source = 'import' and occurred_at is null then null
+                    else coalesce(occurred_at, created_at) end as created_at
           from public.entries
          where user_id = ${userId}
            and status = 'enriched'

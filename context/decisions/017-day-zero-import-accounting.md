@@ -129,3 +129,106 @@ client-callable.
   `import_entries` to `authenticated` and makes `seed_prompts` count takes only. PR 3 merges
   only once PR 2's worker revision is serving, because merging applies a migration to production
   within minutes, before any manual worker deploy.
+
+## Build notes (GOO-620 PR 2, 2026-09-26)
+
+PR 2 is the worker's import lane. It has no migration, changes no generated app contract and
+leaves the app alone. With PR 2 deployed and PR 3 not yet merged, no import can exist, and takes
+behave exactly as before.
+
+- **The lane.** `processEntry` and `processPostEnrichment` read `entries.source` from the row
+  they already fetch. An import runs `IMPORT_ENTRY_STAGES`, which is analyze then
+  detect-persons, and then `IMPORT_POST_ENRICHMENT_STAGES`, which is embed alone. Part reconcile
+  runs inside analyze and person reconcile inside detect-persons, so this is §1's lane: two chat
+  calls and one embedding per entry.
+  - The lane is never taken from the queue payload. Every producer and recovery path sends only
+    `{entry_id, user_id, generation}`, and `source` never changes after insert. So the first
+    admission, `reanalyze_entry`, the abandoned-job sweep, the claim's re-sends, the withdrawal
+    park and the stranded-completion sweep all pick the lane again from the row.
+  - Embed stays in post-enrichment. The core loop writes each stage's name into
+    `entries.status`, and `embedding` is not an `entry_status` value. Both core import stages
+    are `ENTRY_STAGE_KEYS` members, so every status an import shows is one that shipped app
+    bundles already know.
+  - Cleanup is left out, as §1 says; its prompt repairs speech-to-text errors and would echo up to
+    20,000 characters back. Mapping is left out too.
+  - The trial charge still runs after completion and matches nothing, because `import_entries`
+    stamps `trial_counted_at` at admission.
+- **Allowlists.** Both import lists name their stages. A stage added to a take list, GOO-763's
+  reflection being the first, reaches imported writing only if it is added to an import list on
+  purpose.
+- **No pushes.** An import sends no completion push and no failure push. All four
+  `sendEntryPush` calls are gated: three in `processEntry` and one in the stranded-completion
+  sweep. A failed import still shows as failed in the app, and Retry (`reanalyze_entry`) still
+  works. `endLiveActivities` is not gated: it still runs for an import on every path that ends
+  the card for a take (completion, a stage failure, a missing transcript and the
+  stranded-completion sweep), because the app's Lock Screen card counts every entry in flight,
+  imports included, and the server's count has to agree with it. The delivery-ceiling failure in
+  `drainEntryPipeline` ends no card, for a take or an import; PR 2 leaves that as it was.
+- **Recency.** Forecast's mood history and memory synthesis's recent window read takes only
+  (`source = 'take'`), since an import's `created_at` is the day it was admitted (the harm in
+  §1). Imports reach memory only as similarity echoes. Retrieval returns the date the writing
+  belongs to under the existing `created_at` key: `occurred_at` for a dated import, `created_at`
+  for a take, and null for an undated import (§2), which every echo formatter shows as undated.
+- **Seeding.** The onboarding seed counts takes only, matching PR 3's `seed_prompts`. It no
+  longer checks parts. Clients cannot create parts, so every part comes from analysing an entry,
+  and a take's parts are already covered by the take check. Parts from an import, including
+  parts a crisis re-analysis has orphaned, would otherwise suppress the seed almost every time,
+  because the worker drains `entry_pipeline` before `seed_prompts`.
+- **Embed fallback.** A 20,000-character import can be past the embedding model's input limit in
+  a dense script such as CJK. When the gateway rejects the whole text with a 400 whose error code
+  is `context_length_exceeded` and the text is over 8,000 bytes of UTF-8, the stage embeds the
+  longest prefix within 8,000 bytes instead, never splitting a character. Any other failure,
+  including a 400 with another code or none, fails the stage as before. The code is modelled on
+  the gateway body in `llm.test.ts`, not captured live; the smoke test below checks it. If the
+  gateway answers without that code, the entry is left without a vector, as it would be today.
+- **Deploy gate.** Merging PR 2 deploys nothing.
+  1. Confirm production has PR 1's columns: `select count(*) from information_schema.columns
+     where table_schema = 'public' and table_name = 'entries' and column_name in ('source',
+     'occurred_at')` returns 2.
+  2. Deploy with a plain `worker/deploy.sh`, owner-approved. Do not use `--canary`: a canary is a
+     second drainer on the production queues.
+  3. Confirm that only the new revision serves and drains: 100% of traffic on it, no tag on an
+     older revision (a tagged revision inherits `minScale 1`), and instances only on the new
+     revision.
+  4. Recommended before PR 3: an owner-approved smoke import on a throwaway account at maximum
+     size (50 entries, 200,000 characters, one 20,000-character CJK entry). Check that
+     `llm_calls.stage` is only `analyzing` or `detecting_persons` for those entries, that every
+     embedding is set, and that no prompts, memory, forecasts or pushes appear. Record the cost,
+     then delete the account.
+  5. Only then merge PR 3. Merging applies its migration to production within minutes.
+- **Rollback rule.** Once any imported entry exists (`select count(*) from public.entries where
+  source = 'import'` is not 0), do not roll the worker back past PR 2. Fix forward, or redeploy a
+  revision that includes PR 2. An older worker ignores `source`, so it runs an import through
+  all four core stages, every post-enrichment stage and a push per entry. Revoking
+  `import_entries` and draining the queues stops new imports reaching it, but three effects
+  remain for imports that already exist, for as long as the older revision runs:
+  - **Retry.** `reanalyze_entry` never checks `source` and stays granted to `authenticated`, so
+    the revoke does not close it. Retry on an existing import sends it through the whole take
+    lane, with a completion or failure push. Retrying a failed entry is free, and a rollback that
+    follows import failures leaves failed imports on screen, each with a Retry button. Only a
+    migration that makes `reanalyze_entry` refuse imports closes this path.
+  - **Recency.** Each later take's forecast and memory read imported entries as recent writing,
+    and echoes of undated imports carry the date they were admitted (the harm in §1).
+  - **Seeding.** An import-only account whose onboarding seed has not run yet stays unseeded:
+    PR 3's `seed_prompts` enqueues the seed, and the older worker's check counts the imported
+    entries and skips it.
+
+  If a rollback past PR 2 cannot be avoided anyway:
+  1. Revoke `import_entries` from `authenticated`.
+  2. Confirm that every column of this query is 0:
+     ```sql
+     select
+       (select count(*) from public.entries e
+          join public.pipeline_jobs j on j.entry_id = e.id
+         where e.source = 'import' and j.status in ('pending', 'running')) as import_jobs,
+       (select count(*) from pgmq.q_entry_pipeline q
+          join public.entries e on e.id = (public.pgmq_payload(q.message)->>'entry_id')::uuid
+         where e.source = 'import') as queued_entry_pipeline,
+       (select count(*) from pgmq.q_post_enrichment q
+          join public.entries e on e.id = (public.pgmq_payload(q.message)->>'entry_id')::uuid
+         where e.source = 'import') as queued_post_enrichment;
+     ```
+     The job check alone is not enough. `processEntry` marks the job `done` before it sends the
+     post-enrichment message, so an import waiting on `post_enrichment` has no pending or running
+     job, and the older worker would run every take post-enrichment stage on it.
+  3. Deploy the older revision, and accept the three effects above until PR 2 is back.

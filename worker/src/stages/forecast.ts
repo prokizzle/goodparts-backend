@@ -68,10 +68,12 @@ export function parseForecast(raw: string): ForecastResult {
 export const forecastStage: Stage = {
   name: "forecasting",
   async run(ctx) {
+    // GOO-620: the mood history is the user's recent TAKES. An import's created_at is the day it
+    // was admitted, so fifty imported entries would read as this week's mood (017:28-30).
     const rows = await sql<MoodHistoryRow[]>`
       select mood_primary, mood_score, themes, created_at
       from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched'
+      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take'
       order by created_at desc
       limit 20
     `;

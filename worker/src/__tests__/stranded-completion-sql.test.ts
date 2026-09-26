@@ -119,6 +119,15 @@ describe("findStrandedCompletions", () => {
     expect(q.args).toContain(20);
     expect(q.args).toContain(STRANDED_COMPLETION_GRACE_SECONDS);
   });
+
+  it("reads each entry's source, so the sweep can withhold an import's push (GOO-620)", async () => {
+    h.setResponder(() => [{ entry_id: ENTRY, user_id: USER, attempt: 2, source: "import" }]);
+
+    const rows = await findStrandedCompletions(20);
+
+    expect(find("from public.pipeline_jobs j")!.text).toContain("e.source");
+    expect(rows).toEqual([{ entryId: ENTRY, userId: USER, attempt: 2, source: "import" }]);
+  });
 });
 
 describe("finishStrandedCompletion", () => {
