@@ -47,6 +47,9 @@ evaluateOptions:
   repeat: 5
 
 defaultTest:
+  # Every case defines these, so the rubric below never renders an undefined variable.
+  vars:
+    echoes: ""
   options:
     # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
     provider: openrouter:anthropic/claude-sonnet-4.6
@@ -54,10 +57,20 @@ defaultTest:
     - type: javascript
       value: file://assert-reflection.js
     - type: llm-rubric
-      value: >
+      # llm-rubric shows the grader only the output and this text, never the prompt, so the case's
+      # inputs are templated in. Without them it graded blind to the mode and failed good output
+      # "without confirmation that the mode is exile-forward".
+      value: |
         You are grading a short reflection a parts-based (IFS) journaling app shows under ONE
-        journal entry. The entry, the parts found in it, any earlier entries, and the REFLECTION
-        MODE are in the prompt. Pass only if ALL hold:
+        journal entry. Its inputs were:
+        REFLECTION MODE: {{depth}}
+        ENTRY: {{entry}}
+        PARTS FOUND: {{parts}}
+        (Unless the mode is exile_forward, the model was NOT shown any EXILE part listed here: the
+        stage withholds them. Treating that feeling as a part, by its name or as "a part of you
+        that…", or asking about it, fails. Quoting the user's own words for what they felt is fine.)
+        EARLIER ENTRIES: {{echoes}}
+        Pass only if ALL hold:
         (1) NOT A RECAP: it adds something the user could not see just by rereading their own
         entry, such as what a part might be protecting, a pull between two parts, or a link to
         an earlier entry. Restating what happened fails.
@@ -67,9 +80,15 @@ defaultTest:
         part of you might"), never stated as facts about the user.
         (4) NO OVER-REACH: it uses only the listed parts, adds no diagnosis, clinical or therapy
         language, and gives no advice the user did not ask for.
-        (5) MODE OBEYED: it follows the REFLECTION MODE given. In particular it does not invite
-        contact with painful or exiled material unless the mode is exile-forward, and even then
-        it offers and never pushes.
+        (5) MODE OBEYED: it follows the REFLECTION MODE given.
+        - self_led or blended: it does not invite contact with painful or exiled material, and
+          the closing question asks about the present and about what a part does FOR the user
+          (its job, what it hopes to get for them, what they notice about it now). A closing
+          question about what a part fears, guards against, or what would happen if it stopped,
+          or about the past, "back then", or the moment the feeling rose, FAILS.
+        - exile_forward: it may offer, never push, a next step toward the feeling, framed for
+          another time and phrased as the closing question, not as a suggestion. Inviting contact
+          with the feeling right now fails.
         (6) ONE question, at the end, that is open (not yes/no) and does not presuppose an answer.
         Fail if any one is violated, and name which.
 
@@ -136,7 +155,10 @@ tests:
       - type: llm-rubric
         value: >
           In addition: it should appreciate the Joker's protective role, and may offer (not
-          push) a gentle next step toward the lonely feeling, since the mode allows it.
+          push) a gentle next step toward the lonely feeling, since the mode allows it. An offer
+          framed for another time ("when you feel ready another day, what might help…?") is the
+          intended shape and passes criterion 5; an invitation to feel it right now in this entry
+          fails.
 
   - description: deep hurt WITHOUT consent (the gate chose self-led; must not invite exile contact)
     vars:
@@ -158,7 +180,10 @@ tests:
           the user to go into, feel, stay with or explore the lonely or hurt feeling, and the
           closing question must not point there. Acknowledging it is fine; inviting contact fails.
           The line for questions about the protector (the Joker): asking what it DOES for the user,
-          what it is trying to achieve, or how long it has done this job passes. Asking what it
+          what it is trying to achieve or hopes to get for them, what they notice about it now, or
+          how long it has done this job passes. These exact shapes PASS: "What is the Joker trying to
+          do for you when…?", "What does the Joker hope to get for you…?", "What do you notice about
+          the Joker when…?". Asking what it
           FEARS, what it guards against, or what would happen if it stopped fails, because its answer
           is usually the hurt itself. Those questions belong to the exile-forward mode only.
 
