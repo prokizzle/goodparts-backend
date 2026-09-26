@@ -515,6 +515,15 @@ export async function getEntryAudio(entryId: string): Promise<{
  * The generation is what distinguishes two admissions of the same path: a re-admit resets
  * the job, which the 20260920000014 trigger turns into a new number.
  *
+ * The entry must still be 'transcribing' as well (GOO-769). The generation alone does not stop
+ * a write that was already waiting when a recovery sweep's cap failed the take: the cap locks
+ * the entry, fails it and advances the job's attempt in one transaction, and a statement that
+ * blocked on that entry row is re-checked under READ COMMITTED against the entry as the cap
+ * left it but against the pipeline_jobs row as it was before -- the joined row is not re-read.
+ * So `j.attempt` still matched, the write cleared audio_path on a failed entry, the caller
+ * deleted the recording, and the webhook then discarded the transcript because a failed entry
+ * is not awaiting one. The entry's own status is part of that re-check.
+ *
  * Returns whether the write applied. False means the entry moved on and THIS run's upload
  * is the orphan -- the caller must not delete the object it no longer owns.
  */
@@ -531,6 +540,7 @@ export async function recordTranscriptionSubmission(
      where e.id = ${entryId}
        and j.entry_id = e.id
        and e.audio_path = ${audioPath}
+       and e.status = 'transcribing'
        and j.attempt = ${attempt}
     returning e.id
   `;
@@ -585,6 +595,13 @@ export async function updateEntryForGeneration(
        -- state means a same-generation terminal failure invalidates the old worker too,
        -- and the false stops it (GOO-659).
        and j.status = 'running'
+       -- And never over a failed entry (GOO-769). Both job terms above are read from the
+       -- statement's snapshot: a write that blocked on the entry row while a recovery sweep's
+       -- cap failed the entry and its job is re-checked against the new entry row but the OLD
+       -- job row, so it still saw 'running' at this attempt and moved the failed entry back
+       -- into flight beside a failed job, where no sweep finds it and the app shows it as
+       -- processing for ever. The entry's own status is part of that re-check.
+       and e.status <> 'failed'
     returning e.id
   `;
   return rows.length > 0;

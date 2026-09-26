@@ -1,5 +1,154 @@
 # Changelog
 
+## 2026-09-26 — The recovery sweeps fail a take after three requeues (GOO-769)
+
+- `recover_unsubmitted_transcriptions` requeues a transcription whose job has sat `running` for
+  45 minutes before AssemblyAI accepted the audio. `reconcile_abandoned_pipeline_jobs` requeues an
+  `entry_pipeline` run whose job has gone 15 minutes without a write. Neither counted. A take whose
+  step failed the same way every time, for example an upload that throws because the Storage
+  object is gone, went round for ever. The sweep resets the job to `pending`, which the
+  20260920000014 trigger turns into a new generation, and sends a message for it. `claimJob`
+  advances `attempt` again and the step throws. The redelivery names the older generation, so
+  `claimJob` refuses it and the drain archives it, and the job sits `running` until the next
+  sweep. The drain's `readCt > maxAttempts` ceiling never fires, because every cycle starts a new
+  message, and `reconcile_stuck_transcriptions` fails only a take already submitted to AssemblyAI.
+  The entry never became `'failed'`, so the app never offered Retry, and since GOO-767 the take
+  held one of the five free-trial places.
+- Migration 20260926000014 adds `pipeline_jobs.recoveries integer not null default 0`, a
+  catalog-only change on PostgreSQL 17 because the default is a constant. Each requeue adds 1. A
+  new BEFORE UPDATE trigger, `pipeline_jobs_restart_recoveries`, sets it back to 0 whenever the
+  job leaves `'done'` or `'failed'`: a Retry or re-analysis (`reanalyze_entry`), a re-admit through
+  `submit_entry` or `submit_audio_entry`, and a late webhook recovering a timed-out transcription.
+  The sweep's own move from `running` to `pending` keeps the count. The trigger function has
+  `search_path = ''` and no EXECUTE for `public`, `anon` or `authenticated`, the same ACL as
+  `pipeline_jobs_advance_generation`.
+- Why not `attempt`: it is a generation, and nothing lowers it. Every claim and every reset
+  advances it, the trigger turns the re-admits' `attempt = 0` into the old value plus 1, and
+  `reanalyze_entry` adds 1. A cap on it would fail a retried take at its first stall.
+- One budget per admission. The job does not pass through `pending` between transcription and the
+  pipeline, so requeues spent before AssemblyAI accepted the audio still count once the pipeline
+  starts. Separate counters per phase were the alternative, and more code.
+- Three requeues, then the fourth stall fails the take. Each function declares
+  `c_max_recoveries constant integer := 3` rather than taking a parameter: pg_cron calls both with
+  no arguments, and a new parameter would add an overload instead of replacing the function. A
+  live pipeline run writes the job at every stage boundary, so the 15-minute sweep finds only a run
+  that died or a stage that hung for more than 15 minutes, and the reset run could not finish in
+  either case because its generation is superseded. `reserveTranscriptionSubmission` stamps the
+  job just before the upload, so an upload still running after 45 minutes was already reset and
+  discarded. Three leaves room for three such stalls, such as a deploy, an instance recycle and
+  one oversized upload. A transcription that never reaches AssemblyAI is failed 180 to 200
+  minutes after its first claim (4 × (45 + up to 5) minutes); a pipeline run, 60 to 80 minutes.
+- One finding is not a stall, and the pipeline sweep no longer counts it against the cap. After
+  the webhook, `completeTranscription` leaves the job `running` at the `transcribing` stage, with
+  the time the reservation stamped before the upload, until the `entry_pipeline` claim. When the
+  upload and transcription took more than 15 minutes, the sweep finds a take that is only waiting
+  for its claim and requeues it, as before this change. The pipeline sweep's cap now skips a job at
+  the `transcribing` stage, and its requeue takes such a job whatever its count, so a take that
+  used its three recoveries during transcription is requeued rather than failed without a single
+  analysis attempt. The requeue moves the stage to `received`, so the exemption applies once per
+  admission, and it still adds to the count. A pipeline run that dies after its claim and before
+  its first stage write also leaves the stage at `transcribing`, and gets the same single
+  exemption.
+- The failure. Each sweep gains one statement between its lock loop and its requeue, with the
+  requeue's own predicate plus `recoveries >= 3` (and, in the pipeline sweep, a stage other than
+  `transcribing`). It fails the entry with a sentence and a code, and the job in the same
+  statement, keyed on the entry so the pair cannot split. Entries are locked before jobs, the order
+  `failEntryAndJob` and `reconcile_stuck_transcriptions` use. The job's `attempt` advances too, so
+  a live run's generation-guarded writes that start after the sweep commits match nothing: without
+  it an upload finishing after the cap would clear `audio_path`, set a provider id on the failed
+  entry and delete the recording, and the webhook would then discard the transcript. The requeue
+  gains `recoveries = j.recoveries + 1` and `j.recoveries < 3` (in the pipeline sweep, or a job at
+  the `transcribing` stage). That term is defence in depth: `now()` is fixed for the transaction,
+  `updated_at` only moves forward, and every writer that could make a row match between the two
+  statements takes the account lock the pass holds or refreshes `updated_at`. Both functions still
+  return the number of takes requeued.
+- A worker write that was already waiting when the cap landed. A worker statement that blocked on
+  the entry row the cap had locked is re-checked under READ COMMITTED against the entry as the cap
+  left it, but against the `pipeline_jobs` row it joined as that row was before the cap, so
+  `attempt` alone did not stop it. On a throwaway database with two sessions,
+  `recordTranscriptionSubmission` then cleared `audio_path` on the failed entry, which the worker
+  follows by deleting the recording, and `updateEntryForGeneration` moved a failed entry back to
+  `mapping` beside a failed job, where no sweep matches it and the app shows it as processing. Both
+  statements now also test the entry's own status, which the re-check does read:
+  `recordTranscriptionSubmission` requires `'transcribing'`, and `updateEntryForGeneration`
+  refuses `'failed'`. No caller of either writes to an entry in any other state on purpose.
+- Retry. The app's Try again is `reanalyze_entry`, which sent every take to `entry_pipeline`, and
+  `processEntry` fails a take with no transcript at once ("transcript missing"). So Retry could
+  not recover a take the transcription sweep failed, though its recording is still in Storage.
+  `reanalyze_entry` now sends a take with no transcript, no provider id and a stored recording back
+  to transcription, the way the `submit_audio_entry` re-admit does: the entry to `'transcribing'`,
+  the job to `'pending'` at the `transcribing` stage, and one `q_transcription` message with the
+  new generation. Every other take goes to `entry_pipeline` as before. The account lock, the
+  withdrawal refusal, the ownership read, the free retry of a failed take and the daily allowance
+  for any other are unchanged. Before this change the same Retry failed every take that had no
+  transcript and a stored recording, including one failed by the worker's own delivery ceiling.
+- Codes and copy. The transcription sweep writes
+  `'Transcription failed repeatedly. Please try again.'`, the worker's own delivery-ceiling
+  sentence, with `transcription_retries_exhausted`, and the job error
+  `'transcription never submitted after 3 recoveries'`. The pipeline sweep writes
+  `'Analysis failed repeatedly. Please try again.'` with `pipeline_retries_exhausted`, and the job
+  error `'pipeline run abandoned after 3 recoveries'`. `transcription_timeout` did not fit: it
+  means a late AssemblyAI webhook may still complete the entry, and `canCompleteTranscription` and
+  `withholdCompletedTranscription` match on it. Nothing reads the new codes. No CHECK, enum or
+  manifest lists analysis codes, and the `entries.analysis_error_code` column comment now names
+  all three. The app selects `analysis_error` only and shows it on the failed card with Try again.
+  `canCompleteTranscription` already returns false for both codes: the capped transcription has no
+  provider id and the capped pipeline take has a transcript.
+- Locks and withdrawal are unchanged. The cap writes only for accounts in `v_uids`, which the pass
+  holds through `try_lock_account_for_write`, and reads `has_withdrawn_processing` under that lock
+  in the same statement, as the requeue does (20260923000009, 20260923000011). A withdrawn account
+  and an account whose lock another writer holds are left alone.
+- The three functions are restated from their live definitions: the sweeps from 20260923000009
+  and 20260923000011, `reanalyze_entry` from 20260921000001. On a throwaway database with every
+  migration applied, `pg_get_functiondef` before and after differs in the sweeps only in the
+  constant, the cap statement, the requeue's `recoveries` terms and the pipeline sweep's two stage
+  terms, and in `reanalyze_entry` only in the new variable, the entry select and the three writes
+  that now choose between transcription and `entry_pipeline`, with their comments. ACLs, SECURITY
+  DEFINER, `search_path` and the cron rows are unchanged, and each name still has one function.
+  The file applied three times in a row without error. squawk 2.62.0 reports no issues and
+  migration hygiene passes.
+- `tests/recovery_sweeps_cap_attempts_test.sql` (62 assertions). In each sweep, a take that stalls
+  every time is requeued three times and failed on the fourth stall, with the sentence and code
+  the app shows, the job failed with `attempt` advanced, and no fourth message. The trial gate
+  refuses a new take while the take loops and admits one once it has failed. Retry on a take the
+  pipeline sweep failed, the audio re-admit, and a re-analysis of a `'done'` take reset the count.
+  Retry on a take the transcription sweep failed returns it to transcription with its recording,
+  one `q_transcription` message and nothing on `entry_pipeline`, and its next stall is requeued;
+  a timed-out take and an "audio missing" take still go to `entry_pipeline`. A transcribed take
+  at the cap that is waiting for its first pipeline claim is requeued, and its next stall fails it.
+  A take at the cap with a fresh heartbeat, inside its 45 minutes or already submitted to
+  AssemblyAI is not failed, even when the pass holds its account's lock. A withdrawn account, a
+  locked account and a withdrawal that lands while the pass takes its locks are left alone. The
+  file fails on main because the column is missing. The suite is 87 files, 1512 passing.
+- `worker/src/__tests__/integration/recovery-cap-race.integration.test.ts` holds each sweep's
+  transaction open while `recordTranscriptionSubmission` or `updateEntryForGeneration` waits on
+  the entry row, then commits it. Without the new status terms both writes apply; with them both
+  return false and the entry stays failed. It also checks that both writes still apply for a
+  take in flight. The worker's integration suite is 20 files, 113 passing, and its unit suite is
+  99 files, 1188 passing.
+- Mutants. Of 41 distinct mutants of the migration, 39 fail the pgTAP file. The two that pass
+  relax the requeue's `recoveries < 3` to `<=` in either sweep, the defence-in-depth term above.
+- What is left. Retry on a take whose Storage object really is gone sends it back to
+  transcription, where it loops again for about 3 h 20 min before it is failed a second time, and
+  it holds its trial place meanwhile. `openAudioStream` throws the same way for a missing object
+  as for any other Storage failure, so the worker cannot fail it at once. A take that timed out
+  after AssemblyAI accepted it, or whose upload was missing when the worker first looked, has no
+  recording to retry, and Retry still fails it with "transcript missing", as before.
+- A transcription outage longer than the cap's three hours or so now fails the takes caught in
+  it instead of leaving them looping. Retry recovers each of them once the outage ends.
+- Not reproduced, from reading the worker: a take that crashes the whole instance also stops the
+  other accounts' runs executing beside it. If they are requeued together and read in the same
+  batch again, they can stall in step and be capped with it. They keep their transcripts, so Retry
+  recovers them.
+- The sweeps send no push: a capped take gets no failure push and no Live Activity end push, the
+  same as `reconcile_stuck_transcriptions`. A card it leaves open ends when the app next loads and
+  finds nothing in flight, or at iOS's eight-hour limit. The failed job no longer counts as pending
+  in the worker's `batchStateFor`; a looping take, claimed again every cycle, used to count for
+  ever and so held back the end push for the account's other takes.
+- The migration applies on merge. The two worker guards need `backend/worker/deploy.sh`. They read
+  only columns that exist on main, so the worker can deploy before or after the migration; until
+  it does, the race above can still land a write on a capped take. No app change.
+
 ## 2026-09-26 — The free-trial gate counts takes still in the pipeline (GOO-767)
 
 - `submit_entry` and `submit_audio_entry` refused a new take from an account that is not
@@ -52,19 +201,20 @@
   still pass 5 by one for each failed take retried after a new take took its place, as before. A
   timed-out transcription is `'failed'` and does not count, but a late AssemblyAI webhook can still
   complete and charge it.
-- A take that never reaches `'enriched'` or `'failed'` counts for as long as it loops, and no
-  sweep fails it. Two such loops predate this change. A transcription whose upload keeps throwing
+- A take that never reached `'enriched'` or `'failed'` counted for as long as it looped, and no
+  sweep failed it. Two such loops predate this change. A transcription whose upload keeps throwing
   before AssemblyAI accepts it, for example because the Storage object is gone, is requeued by
   `recover_unsubmitted_transcriptions` once its job has sat `running` for 45 minutes. An
   `entry_pipeline` run whose worker dies without throwing is requeued by
-  `reconcile_abandoned_pipeline_jobs` after 15 minutes. Neither sweep caps the attempts, and
+  `reconcile_abandoned_pipeline_jobs` after 15 minutes. Neither sweep capped the attempts, and
   `reconcile_stuck_transcriptions` fails only a take already submitted to AssemblyAI. The app offers
-  Retry only on a failed take. Such a take used to cost the trial nothing; now it holds one of the
-  five places until it completes, which may be never. On a throwaway database, a take requeued
-  twice by `recover_unsubmitted_transcriptions` stayed `'transcribing'` and the account's fifth
-  take was refused. The fix is a cap on attempts in those two sweeps that fails the entry and its
-  job together, which takes the take out of the count and gives the user the Retry card. That is a
-  separate change (GOO-769). Production had no uncharged, unfailed take when this was written.
+  Retry only on a failed take. Such a take used to cost the trial nothing; this change made it hold
+  one of the five places until it completed, which could be never. On a throwaway database, a take
+  requeued twice by `recover_unsubmitted_transcriptions` stayed `'transcribing'` and the account's
+  fifth take was refused. GOO-769 (20260926000014) fixed this: each sweep now fails the entry and
+  its job together once the take has been requeued three times, which takes it out of the count
+  and gives the user the Retry card. Production had no uncharged, unfailed take when this was
+  written.
 - Test fixtures: `entry_subject_reference_test.sql` and `submit_entry_test.sql` admitted more than
   five uncharged takes for an unsubscribed account, and now subscribe it. `submit_entry_test.sql`
   subscribes Alice only after her first admit, and first asserts that the admit created her
