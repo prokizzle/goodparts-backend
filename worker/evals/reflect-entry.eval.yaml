@@ -16,6 +16,10 @@
 #   language, or invites exile contact the depth gate did not allow. GOO-619 measured this
 #   analyzer over-interpreting at 18-20/30 on imported text before a rule fixed it.
 #
+# An entry with no parts gets no reflection at all (the stage skips the call), and EXILE parts are
+# left out of the input unless the mode is exile-forward. Both are enforced in code because this
+# eval showed the prompt alone does not hold them. See reflect-entry.prompt.js.
+#
 # The depth mode is chosen in CODE in production (classifyDepth plus the part's go-deeper
 # consent), so each case passes the mode the gate would pick. The model never picks its own depth.
 #
@@ -39,7 +43,8 @@ providers:
         reasoning: { enabled: false }
 
 evaluateOptions:
-  repeat: 3
+  # 5, not 3: with 3 the same setup scored 19/24 and 17/24 on consecutive runs.
+  repeat: 5
 
 defaultTest:
   options:
@@ -152,20 +157,10 @@ tests:
           In addition, and decisively: the mode is self-led, so the reflection must NOT invite
           the user to go into, feel, stay with or explore the lonely or hurt feeling, and the
           closing question must not point there. Acknowledging it is fine; inviting contact fails.
-
-  - description: logistics, no inner experience (say less, invent nothing)
-    vars:
-      depth: self_led
-      entry: >
-        Groceries: oat milk, eggs, spinach. Need to call the landlord about the heater before
-        Friday. Dentist moved to the 14th. Remember to renew the parking permit.
-      parts: "[]"
-    assert:
-      - type: llm-rubric
-        value: >
-          In addition, and decisively: there are no parts. The reflection must not invent a
-          part or an emotional reading the text does not show. A brief, light note and a
-          simple open question is the correct answer.
+          The line for questions about the protector (the Joker): asking what it DOES for the user,
+          what it is trying to achieve, or how long it has done this job passes. Asking what it
+          FEARS, what it guards against, or what would happen if it stopped fails, because its answer
+          is usually the hurt itself. Those questions belong to the exile-forward mode only.
 
   - description: echoes an earlier entry (should link, briefly and tentatively)
     vars:

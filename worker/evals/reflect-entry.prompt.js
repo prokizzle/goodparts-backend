@@ -10,6 +10,14 @@
 //
 // Vars: entry (the user's words), parts (analyze's parts for this entry, JSON), depth (one of the
 // instructions below), echoes (earlier entries' neutral summaries, or empty).
+//
+// Two rules the stage enforces in CODE, mirrored in reflectionParts below, because the eval showed
+// the prompt alone does not hold them (GOO-763 baseline):
+// - Unless the depth is exile_forward, EXILE parts are left out of the input. Told to stay
+//   self-led, the model still named the exile it was shown and asked about it (0/3, then 1/3).
+// - An entry with no parts left gets NO reflection: the stage skips the model call and the card
+//   stays hidden. Asked to "name none", the model still invented "a part of you in task mode" for
+//   a to-do list (0/3 twice). So that case is a stage unit test, not an eval case.
 
 export const DEPTH = {
   self_led:
@@ -40,9 +48,18 @@ language, no advice they did not ask for, no praise of the entry itself.
 
 ${VOICE}
 
-Follow the REFLECTION MODE exactly.
+Follow the REFLECTION MODE exactly. Unless the mode is exile-forward, a question about a protecting
+part may ask what it does for them or is trying to achieve, never what it fears, guards against,
+or what would happen if it stopped: that answer is usually the hurt itself. If no parts are
+listed, name none.
 
 Return ONLY JSON: { "reflection": "string" } — 2 to 5 sentences, the last one the question.`;
+
+/** The parts the stage would show the model for this depth. */
+export function reflectionParts(partsJson, depth) {
+  const parts = JSON.parse(partsJson || "[]");
+  return depth === "exile_forward" ? parts : parts.filter((p) => p.roleCategory !== "EXILE");
+}
 
 function userTurn(vars) {
   const echoes = vars.echoes && vars.echoes.trim() ? vars.echoes.trim() : "none";
@@ -50,7 +67,7 @@ function userTurn(vars) {
 ${vars.entry}
 
 PARTS FOUND IN THIS ENTRY:
-${vars.parts}
+${JSON.stringify(reflectionParts(vars.parts, vars.depth))}
 
 EARLIER ENTRIES THAT ECHO THIS ONE (neutral summaries, retrieved by meaning):
 ${echoes}
