@@ -1357,7 +1357,9 @@ export async function chargeTrialOnce(entryId: string): Promise<boolean> {
  * still gets a row; the ON CONFLICT WHERE guards event ordering so an
  * out-of-order webhook can't overwrite newer state. Returns rows written (0 when
  * a newer event already applied). FK violation (user_id not in auth.users) is
- * surfaced to the caller, which acks it so RevenueCat stops retrying.
+ * surfaced to the caller: handleRevenueCatWebhook skips a revocation for an
+ * account userExists() confirms no longer exists and 5xx's anything else so
+ * RevenueCat retries.
  */
 export async function upsertSubscription(u: SubscriptionUpdate): Promise<number> {
   const expiresAt = u.expiresAtMs != null ? new Date(u.expiresAtMs).toISOString() : null;

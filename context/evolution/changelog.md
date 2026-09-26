@@ -1,5 +1,65 @@
 # Changelog
 
+## 2026-09-26 — The free-trial gate refuses an account that never subscribed (GOO-764)
+
+- `submit_entry` and `submit_audio_entry` never raised `trial_exhausted` for an account whose
+  `profiles.subscription_status` is NULL. The column is nullable with no default, and only the
+  RevenueCat webhook writes it. An account that has never bought anything keeps NULL, but NULL
+  only means the webhook has not written this account: a first-time buyer until the webhook lands,
+  the recipient of a RevenueCat TRANSFER the worker failed to apply (below), and an account that
+  claimed an anonymous one that had bought, since `claim_anonymous_data` carries
+  `trial_entries_used` across but not the status (GOO-765 is that follow-up).
+  `v_sub in ('active', 'inGracePeriod')` is NULL for it, so
+  `if not v_subscribed and v_trial >= 5` is NULL too, and plpgsql reads that as false. Only an
+  account the webhook had marked `'expired'` was ever refused.
+- Who got through: a never-subscribed user past their five free takes whenever the app's own gate
+  failed open. It fails open on purpose when RevenueCat errors, the catalog cannot load, or the
+  count is unread (`apps/goodparts/src/data/trial.ts`), and relies on this refusal as the
+  backstop. Anyone calling the RPC with their own session, or submitting through an MCP key or an
+  OAuth-client token from a never-subscribed account, also got through. All of them got
+  unlimited analysed takes, capped only by the 50-a-day quota.
+- The gate now reads `coalesce(v_sub in (...), false)`. Migration 20260926000005 restates both
+  functions from their live definitions, changing only that expression and the comment above it.
+  Grants are unchanged. It applies to production on merge. From then on, such a user's next new
+  take past five is refused with `trial_exhausted`. Replays and re-admits of a failed entry run
+  before the gate, as before, so no take that was already saved is newly refused.
+- The fix opens a window for a first-time buyer. Their status stays NULL until the RevenueCat
+  webhook reaches the worker: seconds normally, minutes when RevenueCat retries a delivery. The
+  app unlocks at once from the SDK's entitlement (decision 007: either source unblocks), so a
+  take recorded in between, which this bug used to admit, is now refused. The app half of this
+  change (`apps/goodparts/src/services/purchaseSyncAdmission.ts`) keeps such a take in the drain
+  when RevenueCat, asked afresh at the first refusal, confirms the entitlement: no paywall, and
+  the same admit tried again after 2, 5, 10 and 20 seconds. A take the server still refuses fails
+  with "Your purchase is still being confirmed" and a Retry, with the recording kept on the device.
+  Without the entitlement, the app opens the paywall and keeps the recording on a failed card.
+- Bundles without that OTA never recognised this refusal. `fromPostgrestError` renders it as
+  `trial_exhausted [code=P0001]`, and they compared the bare code, so they show that token on the
+  failed card, report it to Sentry and never open the paywall, for a buyer in the window and for a
+  user who is out of takes alike. Retry saves the take once the server has the purchase. The OTA
+  publishes after this merge, so for a while that is every installed bundle.
+- A TRANSFER could leave its recipient NULL for good, which the gate now reads as never
+  subscribed. `mapEventToUpdates` lists each donor's revocation before the recipient's grant, and
+  a donor whose account is gone (Delete My Data, or an anonymous account a claim removed) fails
+  the profiles upsert with a 23503. The worker answered 500 before writing the recipient, and
+  every RevenueCat retry failed the same way. `handleRevenueCatWebhook` now skips a revocation
+  whose account no longer exists, with a warning line and no Sentry event, and applies the rest in
+  order. The 23503's shape is not proof on its own (`isUserGoneFkError` reads only the error), so
+  the skip waits for `userExists()` to say the account is gone, and a live account or a probe that
+  throws answers 500 with nothing after it applied. A grant whose account is missing (the
+  create/purchase race) and every other failure still answer 500, so RevenueCat retries them.
+  `worker/src/__tests__/revenuecat-webhook.test.ts` covers a deleted donor, one among several, a
+  live donor after a deleted one, an EXPIRATION for a deleted account, the failures that must
+  still 500, and redelivery. The migration applies on merge, but the worker ships only through
+  `worker/deploy.sh`, so until that runs a TRANSFER with a deleted donor still strands its recipient.
+- No other path decides subscribed-ness from this column. The only other live functions that
+  read it are `admin_operations_snapshot`, which counts positive matches only, and
+  `claim_anonymous_data`, which only carries `trial_entries_used` across. No view, policy or
+  trigger reads it. The three-argument `submit_entry` wraps the six-argument one. The worker only
+  writes the column. `hasSubscriptionAccess` in `apps/goodparts-web` treats NULL as not
+  subscribed, and so does the app's `RecordingProvider` unless RevenueCat reports the entitlement.
+- `tests/trial_gate_null_status_test.sql` (21 assertions) fails its 7 NULL-status assertions on
+  main and passes on this change.
+
 ## 2026-09-26 — anon loses SELECT on the GoodParts app tables (GOO-660)
 
 - `20260926000001` revokes anon's SELECT on the eleven app tables, which `20260917000004` had

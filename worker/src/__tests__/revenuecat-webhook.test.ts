@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
@@ -59,7 +59,7 @@ vi.mock("../storage.ts", () => ({
 }));
 
 import { handleRevenueCatWebhook } from "../index.ts";
-import { failEntryAndJob, upsertSubscription, rcEventSeen, recordRcEvent } from "../db.ts";
+import { failEntryAndJob, upsertSubscription, rcEventSeen, recordRcEvent, userExists } from "../db.ts";
 
 const UID = "11111111-1111-1111-1111-111111111111";
 
@@ -105,6 +105,7 @@ beforeEach(() => {
   vi.mocked(rcEventSeen).mockResolvedValue(false);
   vi.mocked(recordRcEvent).mockResolvedValue(undefined);
   vi.mocked(upsertSubscription).mockResolvedValue(1);
+  vi.mocked(userExists).mockResolvedValue(true);
 });
 
 describe("revenuecat webhook audit + idempotency (rc_webhook_events)", () => {
@@ -196,5 +197,260 @@ describe("revenuecat webhook audit + idempotency (rc_webhook_events)", () => {
     await handleRevenueCatWebhook(fakeReq(purchaseEvent()), res);
     expect(status()).toBe(200);
     expect(upsertSubscription).toHaveBeenCalledTimes(1);
+  });
+});
+
+// GOO-764. A TRANSFER's updates revoke each donor first and activate the recipient last. A donor
+// whose account was deleted (Delete My Data, or an anonymous account a sign-in claimed and
+// removed) cannot take the profiles upsert: its user_id is no longer in auth.users, and Postgres
+// refuses with 23503. That refusal used to 500 the whole event before the recipient was written,
+// every RevenueCat retry failed the same way, and the recipient kept a NULL status, which the
+// NULL-safe trial gate now reads as never subscribed.
+//
+// The refusal's shape alone does not say the account is gone. isUserGoneFkError is shape only, and
+// stage-health.ts asks every caller to confirm it with userExists() first: a revocation is skipped
+// only when that probe answers that no such account exists.
+describe("revenuecat webhook: a revocation for an account that no longer exists", () => {
+  const DONOR = "22222222-2222-2222-2222-222222222222";
+  const SECOND_DONOR = "33333333-3333-3333-3333-333333333333";
+
+  // The console spies below, not the db mocks, which beforeEach re-arms.
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** The account probe, answering that these accounts are gone and every other one exists. */
+  function accountsGone(...uids: string[]): void {
+    vi.mocked(userExists).mockImplementation(async (uid) => !uids.includes(uid));
+  }
+
+  /** The refusal as postgres.js raises it for a profiles row whose user is gone. */
+  function userGone(uid: string): Error {
+    return Object.assign(
+      new Error('insert or update on table "profiles" violates foreign key constraint "profiles_user_id_fkey"'),
+      {
+        code: "23503",
+        constraint_name: "profiles_user_id_fkey",
+        detail: `Key (user_id)=(${uid}) is not present in table "users".`,
+      },
+    );
+  }
+
+  function transfer(from: string[]): string {
+    return purchaseEvent({ type: "TRANSFER", app_user_id: undefined, transferred_from: from, transferred_to: [UID] });
+  }
+
+  /** Each upsert's uid and status, in the order the handler made them. */
+  function appliedInOrder(): [string, string][] {
+    return vi.mocked(upsertSubscription).mock.calls.map(([u]) => [u.appUserId, u.status]);
+  }
+
+  it("skips the deleted donor, still activates the recipient, and acks 200", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    accountsGone(DONOR);
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      return 1;
+    });
+    const { res, status, body } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), res);
+
+    expect(status()).toBe(200);
+    expect(JSON.parse(body())).toEqual({ applied: 1 });
+    expect(appliedInOrder()).toEqual([
+      [DONOR, "expired"],
+      [UID, "active"],
+    ]);
+    // Asked once, of the donor whose revocation the FK refused.
+    expect(vi.mocked(userExists).mock.calls).toEqual([[DONOR]]);
+    // Fully handled, so the event is recorded and a redelivery dedups.
+    expect(recordRcEvent).toHaveBeenCalledWith("evt_1", UID, "TRANSFER");
+    // A line to find it by, not an error: nothing is wrong with the webhook or the database.
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(DONOR));
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("keeps the order and applies every donor that still exists, around the one that does not", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    accountsGone(DONOR);
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      return 1;
+    });
+    const { res, status, body } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR, SECOND_DONOR])), res);
+
+    expect(status()).toBe(200);
+    expect(JSON.parse(body())).toEqual({ applied: 2 });
+    expect(appliedInOrder()).toEqual([
+      [DONOR, "expired"],
+      [SECOND_DONOR, "expired"],
+      [UID, "active"],
+    ]);
+  });
+
+  it("acks an EXPIRATION for a deleted account instead of retrying it forever", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    accountsGone(UID);
+    vi.mocked(upsertSubscription).mockRejectedValue(userGone(UID));
+    const { res, status, body } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(purchaseEvent({ type: "EXPIRATION" })), res);
+
+    expect(status()).toBe(200);
+    expect(JSON.parse(body())).toEqual({ applied: 0 });
+    expect(recordRcEvent).toHaveBeenCalledWith("evt_1", UID, "EXPIRATION");
+  });
+
+  it("still 500s a donor failure that is not the account being gone, before touching the recipient", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(upsertSubscription).mockRejectedValueOnce(Object.assign(new Error("down"), { code: "08006" }));
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), res);
+
+    expect(status()).toBe(500);
+    expect(appliedInOrder()).toEqual([[DONOR, "expired"]]);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    // Only the user FK's refusal is worth a round trip.
+    expect(userExists).not.toHaveBeenCalled();
+  });
+
+  // The refusal has the deleted-account shape, but the account is there: the FK failed for some
+  // other reason, and skipping would drop a revocation that a retry may yet write.
+  it("still 500s a revocation the probe finds a live account for, before touching the recipient", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      return 1;
+    });
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), res);
+
+    expect(status()).toBe(500);
+    expect(vi.mocked(userExists).mock.calls).toEqual([[DONOR]]);
+    // Nothing after the failure is applied, and nothing is recorded, so the retry re-runs it all.
+    expect(appliedInOrder()).toEqual([[DONOR, "expired"]]);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(DONOR));
+    expect(error).toHaveBeenCalledWith(expect.stringContaining("still exists"));
+  });
+
+  // An unknown answer is not "the account is gone" (the same reading as pipeline.ts's owner
+  // probe). A retry asks again.
+  it("still 500s a revocation when the probe itself fails, before touching the recipient", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(userExists).mockRejectedValue(Object.assign(new Error("connection reset"), { code: "08006" }));
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      return 1;
+    });
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), res);
+
+    expect(status()).toBe(500);
+    expect(vi.mocked(userExists).mock.calls).toEqual([[DONOR]]);
+    expect(appliedInOrder()).toEqual([[DONOR, "expired"]]);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(DONOR), "connection reset");
+  });
+
+  // Each refused donor is asked about on its own. One deleted donor says nothing about the next:
+  // an answer carried over, or a probe of the wrong uid, would skip a live donor's revocation and
+  // ack the event.
+  it("asks about every refused donor in turn, and still 500s a live one after a deleted one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    accountsGone(DONOR);
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      if (u.appUserId === SECOND_DONOR) throw userGone(SECOND_DONOR);
+      return 1;
+    });
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR, SECOND_DONOR])), res);
+
+    expect(status()).toBe(500);
+    expect(vi.mocked(userExists).mock.calls).toEqual([[DONOR], [SECOND_DONOR]]);
+    expect(appliedInOrder()).toEqual([
+      [DONOR, "expired"],
+      [SECOND_DONOR, "expired"],
+    ]);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith(expect.stringContaining(SECOND_DONOR));
+  });
+
+  it("still 500s a foreign-key failure on some other key, which is a bug rather than a deleted account", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(upsertSubscription).mockRejectedValueOnce(
+      Object.assign(new Error('insert or update on table "profiles" violates foreign key constraint "profiles_plan_fkey"'), {
+        code: "23503",
+        constraint_name: "profiles_plan_fkey",
+        detail: 'Key (plan)=(pro) is not present in table "plans".',
+      }),
+    );
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), res);
+
+    expect(status()).toBe(500);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    expect(userExists).not.toHaveBeenCalled();
+  });
+
+  // Granting is not revoking. A purchase can reach the worker before the account it names has
+  // been created, and a retry is what lands it once the account exists.
+  it("still 500s an activation whose account is missing, so RevenueCat retries it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    accountsGone(UID);
+    vi.mocked(upsertSubscription).mockRejectedValue(userGone(UID));
+    const { res, status } = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(purchaseEvent()), res);
+
+    expect(status()).toBe(500);
+    expect(recordRcEvent).not.toHaveBeenCalled();
+    // Not asked: whatever the answer, a grant is retried.
+    expect(userExists).not.toHaveBeenCalled();
+  });
+
+  it("takes a redelivery of the same TRANSFER the same way, whether or not the first was recorded", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    accountsGone(DONOR);
+    const recorded = new Set<string>();
+    vi.mocked(rcEventSeen).mockImplementation(async (id) => recorded.has(id));
+    vi.mocked(recordRcEvent).mockImplementationOnce(async () => {
+      throw new Error("audit down");
+    });
+    vi.mocked(recordRcEvent).mockImplementation(async (id) => {
+      recorded.add(id);
+    });
+    // The recipient's row takes the first delivery; the ordering guard refuses the same event
+    // time again, so a re-apply writes nothing.
+    let recipientWrites = 0;
+    vi.mocked(upsertSubscription).mockImplementation(async (u) => {
+      if (u.appUserId === DONOR) throw userGone(DONOR);
+      recipientWrites += 1;
+      return recipientWrites === 1 ? 1 : 0;
+    });
+
+    const first = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), first.res);
+    expect(first.status()).toBe(200);
+    expect(JSON.parse(first.body())).toEqual({ applied: 1 });
+
+    // The first audit write failed, so nothing dedups this one: it re-applies, skips the donor
+    // again, and acks.
+    const second = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), second.res);
+    expect(second.status()).toBe(200);
+    expect(JSON.parse(second.body())).toEqual({ applied: 0 });
+
+    const third = fakeRes();
+    await handleRevenueCatWebhook(fakeReq(transfer([DONOR])), third.res);
+    expect(third.status()).toBe(200);
+    expect(third.body()).toBe("duplicate");
+    expect(upsertSubscription).toHaveBeenCalledTimes(4);
   });
 });

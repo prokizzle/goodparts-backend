@@ -1,6 +1,6 @@
 import http from "node:http";
 import { config } from "./config.ts";
-import { closeDb, pingDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription } from "./db.ts";
+import { closeDb, pingDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription, userExists } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates, resolveUid } from "./revenuecat.ts";
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
@@ -10,6 +10,7 @@ import { reclassifyParts } from "./reclassify-parts.ts";
 import { initSentry, captureError, flushSentry, captureLoopCheckIn } from "./sentry.ts";
 import { healthResponse, LOOP_CHECK_IN_INTERVAL_MS, loopHealth, reportLoopCheckIn } from "./loop-health.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
+import { isUserGoneFkError } from "./stage-health.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
@@ -69,8 +70,9 @@ function safeRespond(res: http.ServerResponse, status: number, body?: string): v
 /**
  * RevenueCat subscription webhook: verify the shared secret, map the event to a
  * subscription_status, and persist it (so submit_entry's gate lets payers past
- * the trial). Acks (2xx) anything not worth retrying; 5xx only on transient DB
- * errors so RevenueCat retries those.
+ * the trial). Acks (2xx) anything not worth retrying; 5xx on anything a retry
+ * might yet land (a DB error, a grant whose account does not exist yet, a
+ * revocation refused for an account that still exists) so RevenueCat retries it.
  *
  * Every authorized, parseable event with an id also lands in rc_webhook_events —
  * the audit table the init schema created and nothing wrote for two months,
@@ -127,9 +129,24 @@ export async function handleRevenueCatWebhook(req: http.IncomingMessage, res: ht
         console.warn(`revenuecat webhook: skip ${u.appUserId} (${code})`);
         continue;
       }
-      // Everything else — incl. FK (23503: the auth user may not exist YET, a
-      // create/purchase race) — 5xx so RevenueCat retries rather than dropping a
-      // paid subscription update.
+      // A revocation for an account that no longer exists (GOO-764): Delete My Data, or an
+      // anonymous account a sign-in claimed and removed. It has nothing left to revoke, and
+      // with the account gone no retry can ever write it. A TRANSFER lists its donors first,
+      // so failing here used to 500 the event before the recipient was activated, every
+      // retry failed the same way, and the recipient stayed NULL: locked out by the trial
+      // gate, which reads NULL as never subscribed. Skipped, and the rest applied. But the
+      // refusal's shape is not proof: isUserGoneFkError reads the error only, and stage-health.ts
+      // asks every caller to confirm it with userExists() first. So the skip waits for the probe
+      // to say no such account exists, and asks only inside this branch, so no other failure
+      // pays for the round trip.
+      if (u.status === "expired" && isUserGoneFkError(err) && (await revokedAccountIsGone(u.appUserId, code))) {
+        console.warn(`revenuecat webhook: skip revoking ${u.appUserId}, the account no longer exists (${code})`);
+        continue;
+      }
+      // Everything else — incl. FK on a grant (23503: the auth user may not exist
+      // YET, a create/purchase race), and a revocation whose account the probe found
+      // alive or could not ask about — 5xx so RevenueCat retries rather than
+      // dropping a paid subscription update.
       console.error("revenuecat webhook: db error", code, (err as { message?: string }).message);
       return safeRespond(res, 500);
     }
@@ -141,6 +158,28 @@ export async function handleRevenueCatWebhook(req: http.IncomingMessage, res: ht
   const auditUid = updates.find((u) => u.status !== "expired")?.appUserId ?? updates[0]?.appUserId ?? null;
   if (eventId) await auditRcEvent(eventId, auditUid, event.type);
   return safeRespond(res, 200, JSON.stringify({ applied }));
+}
+
+/**
+ * The userExists() confirmation isUserGoneFkError asks for, for a revocation the profiles FK
+ * refused (GOO-764). True only when the probe answers that the account does not exist.
+ *
+ * A live account means the FK failed for some other reason, a bug a retry may outlive. A probe
+ * that throws is an unknown, and an unknown is not "gone": pipeline.ts's owner probe reads it the
+ * same way. Both log what happened and answer false, and the caller 500s so RevenueCat retries.
+ */
+async function revokedAccountIsGone(uid: string, code: string | undefined): Promise<boolean> {
+  const account = await userExists(uid).then(
+    (exists) => (exists ? { state: "alive" as const } : { state: "gone" as const }),
+    (probeErr: unknown) => ({ state: "unknown" as const, message: (probeErr as { message?: string })?.message }),
+  );
+  if (account.state === "gone") return true;
+  if (account.state === "alive") {
+    console.error(`revenuecat webhook: FK refusal (${code}) revoking ${uid}, but the account still exists`);
+  } else {
+    console.error(`revenuecat webhook: could not ask whether ${uid} exists after an FK refusal (${code})`, account.message);
+  }
+  return false;
 }
 
 /** Best-effort rc_webhook_events write: an audit failure must never turn an
