@@ -35,6 +35,25 @@
   rule: once any imported entry exists, fix forward rather than roll the worker back past this
   change, because Retry and the older recency and seed checks would still reach existing imports.
 
+## 2026-09-26 — list_visits takes an optional kind (GOO-706)
+
+- `20260926000011` replaces `list_visits(uuid, integer)` with `list_visits(uuid, integer, text)`.
+  The new `p_kind` defaults to null, which lists every kind as before. `'part'` or
+  `'self_finding'` lists only that kind, and any other value raises `invalid_visit_kind` (22023)
+  as `create_visit` does. The self-finding screen's "last five" needed it: filtering in the app
+  after a limit let newer part Visits crowd every practice out, and the 200-row cap means no
+  window fixes that.
+- DROP then CREATE, not an overload: a second `list_visits` would make a call naming only
+  `p_part_id` and `p_limit` ambiguous. The grants are restated (EXECUTE for authenticated only)
+  and `client_grant_surface_test.sql` asserts the new signature. Calls without `p_kind`, from
+  every shipped bundle, resolve unchanged.
+- `list_visits_kind_filter_test.sql`: five practices list under sixty newer part Visits, null
+  lists both kinds, and an unknown or empty kind is refused.
+- Applies to production on merge, before the app's OTA publishes. If it has not applied, the app
+  gets `PGRST202`/`42883` for `p_kind` and hides the recent practices rather than showing a
+  wrong list; it has no unfiltered fallback. Recorded as a cross-surface contract in the root
+  `context/evolution/changelog.md`.
+
 ## 2026-09-26 — Each entry gets its own IFS reflection, beside the neutral summary (GOO-763)
 
 - The entry screen's "Reflection" card showed analyze's `summary`, a warm recap of what the user

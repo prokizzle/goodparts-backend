@@ -72,3 +72,19 @@
   and decision 018 says what must change before any billing or quota enforcement comes back.
 - The root "Never" rule on `goodparts-prod` deploys now covers Firebase resources only. The
   worker deploys to the same project with `backend/worker/deploy.sh`.
+
+## 2026-09-26 — list_visits filters by kind, and the Self-Finding screen depends on it (GOO-706)
+
+- Contract: `list_visits(p_part_id uuid, p_limit integer, p_kind text default null)` replaces
+  the two-argument function, in backend migration
+  `20260926000011_list_visits_kind_filter.sql`. A null kind lists every kind as before;
+  `'part'` or `'self_finding'` lists only that kind; anything else raises
+  `invalid_visit_kind` (22023). EXECUTE stays with `authenticated` only. Calls without
+  `p_kind`, from every shipped bundle, resolve unchanged.
+- Reader: `listSelfFindingVisits` in `apps/goodparts/src/supabase/journalVisits.ts` sends
+  `p_kind: 'self_finding'` for the Self-Finding screen's last five practices.
+- Rollout: the migration applies to production on merge, and the OTA carrying the screen
+  publishes after it. If the migration has not applied, the call fails as a missing function
+  and the app hides the recent list rather than showing a wrong one, with a Sentry warning.
+  There is no unfiltered fallback. Removing `p_kind` or either of its values needs that reader
+  changed first.
