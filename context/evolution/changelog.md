@@ -17,6 +17,42 @@
   sign-in, which is the safe direction.
 - Applies to production on merge.
 
+## 2026-09-25 — Day-Zero import schema lands closed (GOO-620)
+
+- `entries` gains `occurred_at`, `source` (default `'take'`) and `import_id`. Every existing row
+  reads as a take, and `submit_entry` and `submit_audio_entry` are unchanged. The three checks and
+  the foreign key to `entry_imports` are NOT VALID, so nothing scans `entries`.
+- `entry_imports` holds one row per import. It has RLS on, no policy and no privilege for
+  `anon` or `authenticated`, so only `import_entries` writes it.
+- `import_entries(source_kind, entries, client_key)` admits an import:
+  - It allows 50 entries and one import per account. Each entry needs 5 words and at most 20,000
+    characters, and the whole import at most 200,000.
+  - The entries JSON may be at most 4,000,000 bytes. The size is checked before chat turns are
+    stripped, so assistant turns count toward it. GOO-621's client drops non-user turns before
+    sending, and its review step mirrors this cap with the others.
+  - `occurred_at` is a full timestamp with an explicit offset, from 2000 onwards.
+  - Every entry is validated before any is written. A refusal names the entry in DETAIL.
+  - A replay of the same `client_key` returns the same batch.
+  - It refuses a withdrawn account, a claimed one, a session mismatch and connector tokens.
+- It has no client grant yet. The deployed worker would run an import through the full pipeline,
+  with pushes, prompts, forecast and synthesis. GOO-620 PR 3 grants it, once PR 2's worker revision
+  with the import lane is serving.
+- Chat exports are stripped on the server. A `chatgpt` entry is turns with roles, only role
+  `'user'` is kept, and a turn with no role refuses the import.
+- `trial_counted_at` now has two writers. The worker's `chargeTrialOnce` still stamps a take at
+  completion. `import_entries` stamps every import entry at admission, which makes
+  `chargeTrialOnce` a no-op for it, so imports never use the trial or the daily `entries` bucket.
+- `reconcile_part` and `reconcile_person` date by the entry's effective date,
+  `coalesce(occurred_at, created_at)`: the first date is the earliest seen and the last date the
+  latest. Signatures are unchanged. This changes takes too: `last_seen` and `last_mentioned` become
+  the take's admit time rather than the time it was analyzed, and a re-analysis no longer moves
+  them to today. The worker only sorts by these columns.
+- `claim_anonymous_data` re-owns `entry_imports`. It first drops a replay key the destination
+  already used, and keeps both batches. The part and person folds keep the older first date and
+  the newer last date, so an imported 2023 date survives sign-in.
+- Migrations 20260926000002 to 20260926000004. Merging applies them to production. No worker
+  deploy is needed, and nothing is client-callable until PR 3.
+
 ## 2026-09-25 — A silent database socket fails in a minute, not fifteen (GOO-759)
 
 - The worker opens its database sockets itself (`worker/src/db-socket.ts`, postgres.js's

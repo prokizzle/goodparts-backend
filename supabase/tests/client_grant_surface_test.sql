@@ -97,8 +97,9 @@ select set_eq(
        ('shanks_meditation_sessions', 'authenticated', 'DELETE')
        -- Deliberately absent, and the reason this file exists: every verb on rate_limits,
        -- parts_knowledge_base, pipeline_jobs, rc_webhook_events, llm_calls,
-       -- account_merge_claims and part_merge_history, which are server-only; and INSERT,
-       -- TRUNCATE and MAINTAIN on everything.
+       -- account_merge_claims, part_merge_history and entry_imports, which are server-only
+       -- (entry_imports is reachable only through import_entries, GOO-620, and holds nothing
+       -- for anon either); and INSERT, TRUNCATE and MAINTAIN on everything.
   $$,
   'the client roles hold exactly the table privileges the product needs, and no others'
 );
@@ -228,6 +229,9 @@ select set_eq(
        ('rename_person(uuid,text)',                          'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),
        ('seed_prompts(text,text)',                           'authenticated'),
+       -- GOO-620: import_entries(text,jsonb,text) is deliberately absent. Its grant is PR 3,
+       -- merged only once the worker revision with the import lane is serving; before that a
+       -- client import would run the full pipeline. PR 3 adds its row here.
        ('submit_audio_entry(text,numeric,uuid,text,uuid)',   'authenticated'),
        ('submit_entry(text,numeric,uuid,text,text,uuid)',    'authenticated'),
        ('submit_entry(text,numeric,uuid)',                   'authenticated'),
@@ -267,7 +271,8 @@ select is_empty(
   $$ select policyname::text from pg_policies
       where schemaname = 'public'
         and tablename in ('rate_limits', 'parts_knowledge_base', 'pipeline_jobs',
-                          'rc_webhook_events', 'llm_calls', 'account_merge_claims') $$,
+                          'rc_webhook_events', 'llm_calls', 'account_merge_claims',
+                          'entry_imports') $$,
   'the server-only tables carry no policy a client could match'
 );
 

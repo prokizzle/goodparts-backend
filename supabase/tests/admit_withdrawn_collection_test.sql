@@ -169,26 +169,30 @@ select is(
 -- ---------------------------------------------------------------------------
 -- The gate sits after the account lock, which is what stops it racing an in-flight submit.
 -- Asserted structurally: both the lock and the gate are present in every one of the four
--- bodies, and the gate comes after the lock.
+-- bodies, and the gate comes after the lock. import_entries (GOO-620, the Day-Zero import) is a
+-- fifth admit RPC held to the same rule. It has no client grant yet, so its behavioural refusal
+-- is asserted in import_entries_test.sql, where it is called as its owner.
 -- ---------------------------------------------------------------------------
 set local role postgres;
 select is(
   (select count(*)::int from pg_proc
     where pronamespace = 'public'::regnamespace
-      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts')
+      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
+                      'import_entries')
       and position('lock_account_for_write' in prosrc) > 0
       and position('has_withdrawn_processing' in prosrc)
           > position('lock_account_for_write' in prosrc)),
-  4, 'all four RPCs check the withdrawal AFTER taking the account lock');
+  5, 'all five admit RPCs check the withdrawal AFTER taking the account lock');
 
--- The gate names the collection scope explicitly in all four, so none of them can be reading
+-- The gate names the collection scope explicitly in all five, so none of them can be reading
 -- the wrong scope and refusing (or allowing) for the wrong reason.
 select is(
   (select count(*)::int from pg_proc
     where pronamespace = 'public'::regnamespace
-      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts')
+      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
+                      'import_entries')
       and prosrc like '%has_withdrawn_processing(v_uid, ''collection'')%'),
-  4, 'all four RPCs gate on the collection scope by name');
+  5, 'all five admit RPCs gate on the collection scope by name');
 
 select * from finish();
 rollback;

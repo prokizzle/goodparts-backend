@@ -78,3 +78,54 @@ coming from the import, and removed with it.
 - The worker needs an import stage list: analyze, reconcile, embed.
 - Open for GOO-620/621: file formats, and how the user reviews the parsed entries before they are
   admitted.
+
+## Build notes (GOO-620 PR 1, 2026-09-25)
+
+PR 1 is the schema alone, migrations 20260926000002 to 20260926000004. Nothing in it is
+client-callable.
+
+- **Columns.** `entries` gains `occurred_at`, `source` (default `'take'`) and `import_id`. Three
+  NOT VALID checks hold them together: `source` is `take` or `import`, `import_id` is set exactly
+  when `source` is `import`, and `occurred_at` is never later than `created_at`.
+- **`entry_imports`** also carries a `client_key` for replay. It has RLS on, no policy and no
+  privilege for any client role, `anon` included, so only the RPC writes it. `entries.import_id`
+  references it with NO ACTION: account deletion still cascades through `auth.users`, and a claim
+  that forgot the batch fails with 23503 instead of stranding it.
+- **The cap** is an `exists` check under the account lock, never a unique index on `user_id`. The
+  claim re-owns batches, so a claimed account can hold two, and the check then refuses a third.
+- **`import_entries(source_kind, entries, client_key)`** is the only way an import is admitted.
+  - Caps (owner decision, 2026-09-25): 50 entries, one import per account, 5 words to 20,000
+    characters per entry, and 200,000 characters per import. The character caps keep the
+    "under $0.60" worst case above true for long entries.
+  - A size guard, not a cost cap: the entries JSON may be at most 4,000,000 bytes, measured as
+    the server renders it (`octet_length(p_entries::text)`) before any entry is parsed. The
+    check runs before the stripping, so assistant, system and tool turns count toward it. A long
+    ChatGPT conversation can hit it with little user text.
+  - A `chatgpt` entry is a list of turns with roles. Only role `'user'` is kept, and a turn with
+    no role refuses the whole import. `text` and `file` are single-author writing; a chat
+    transcript is always sent as `chatgpt`.
+  - `occurred_at` must be a full timestamp with an explicit offset, from 2000 onwards. A date
+    alone would be read as UTC and shown on the previous evening west of it.
+  - Every entry is validated before any is written, and each is stamped `trial_counted_at` at
+    admission.
+  - Each entry gets its own `created_at`, 1 ms apart and ranked by `occurred_at`, so the strict
+    `created_at` cursor in shipped bundles loses no row.
+  - `client_key` is a fresh UUID per confirmed import. A retry reuses it under the same
+    `x-goodparts-expected-uid`, and gets the same batch back.
+  - Tokens from the ChatGPT connector are refused until GOO-622 builds its confirm gate.
+- **GOO-621 client contract.** The rules above bind the client too. Two more follow from the
+  byte cap:
+  - Drop non-user turns before sending, and keep the role label on every turn that is sent. The
+    payload then carries little beyond the user's own words, and the server's strip stays the
+    enforced backstop: it still keeps only role `'user'` and refuses a turn with no role.
+  - The review step mirrors every cap, the byte cap included, so an import is never refused
+    after the user has confirmed it.
+- **Dates.** `reconcile_part` follows §2. By owner decision, `reconcile_person` does the same
+  for `first_mentioned` and `last_mentioned`. Both keep their signatures. For takes, the last
+  date becomes the admit time, and a re-analysis no longer moves it to today. The claim's part
+  and person folds keep the older first date and the newer last date.
+- **The grant is the switch.** PR 1 grants no client role EXECUTE on `import_entries`. PR 2 adds
+  the worker's import lane, picked from `entries.source`, with no migration. PR 3 grants
+  `import_entries` to `authenticated` and makes `seed_prompts` count takes only. PR 3 merges
+  only once PR 2's worker revision is serving, because merging applies a migration to production
+  within minutes, before any manual worker deploy.
