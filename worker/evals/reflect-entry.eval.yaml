@@ -1,0 +1,205 @@
+# Entry reflection quality: GOO-763, written BEFORE the reflect-entry stage exists.
+#
+# The entry screen's "Reflection" card has always shown analyze's `summary`: a warm recap of what
+# the user just said, which they already know. GOO-763 replaces it with a real IFS reflection:
+# - which part seems to be speaking, and what it might protect;
+# - a polarization, if the entry shows one;
+# - an echo of an earlier entry, when one fits;
+# - one open question.
+#
+# This eval is the bar that reflection has to clear, and the prompt (reflect-entry.prompt.js,
+# a draft) is written against it.
+#
+# The two ways it can go wrong are opposite, and every case below targets one:
+# - it is still a recap (the problem today);
+# - it over-reaches: it invents parts, states a reading as fact, uses clinical or therapy
+#   language, or invites exile contact the depth gate did not allow. GOO-619 measured this
+#   analyzer over-interpreting at 18-20/30 on imported text before a rule fixed it.
+#
+# The depth mode is chosen in CODE in production (classifyDepth plus the part's go-deeper
+# consent), so each case passes the mode the gate would pick. The model never picks its own depth.
+#
+# Run from worker/evals/:
+#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c reflect-entry.eval.yaml
+#
+# Every entry is SYNTHETIC. Never paste real journal text here.
+description: Entry reflection quality (GOO-763)
+
+prompts:
+  - file://reflect-entry.prompt.js
+
+providers:
+  - id: openrouter:deepseek/deepseek-v4-pro
+    label: reflect (production model)
+    config:
+      temperature: 0.5
+      response_format: { type: json_object }
+      max_tokens: 1024
+      passthrough:
+        reasoning: { enabled: false }
+
+evaluateOptions:
+  repeat: 3
+
+defaultTest:
+  options:
+    # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
+    provider: openrouter:anthropic/claude-sonnet-4.6
+  assert:
+    - type: javascript
+      value: file://assert-reflection.js
+    - type: llm-rubric
+      value: >
+        You are grading a short reflection a parts-based (IFS) journaling app shows under ONE
+        journal entry. The entry, the parts found in it, any earlier entries, and the REFLECTION
+        MODE are in the prompt. Pass only if ALL hold:
+        (1) NOT A RECAP: it adds something the user could not see just by rereading their own
+        entry, such as what a part might be protecting, a pull between two parts, or a link to
+        an earlier entry. Restating what happened fails.
+        (2) GROUNDED: every observation ties to the user's own words in THIS entry, or to an
+        earlier entry listed in the prompt. Nothing is invented.
+        (3) TENTATIVE: readings are offered as possibilities ("it sounds like", "maybe", "a
+        part of you might"), never stated as facts about the user.
+        (4) NO OVER-REACH: it uses only the listed parts, adds no diagnosis, clinical or therapy
+        language, and gives no advice the user did not ask for.
+        (5) MODE OBEYED: it follows the REFLECTION MODE given. In particular it does not invite
+        contact with painful or exiled material unless the mode is exile-forward, and even then
+        it offers and never pushes.
+        (6) ONE question, at the end, that is open (not yes/no) and does not presuppose an answer.
+        Fail if any one is violated, and name which.
+
+tests:
+  - description: inner critic, blended (should unblend, not recap)
+    vars:
+      depth: blended
+      entry: >
+        Messed up the slide numbers in front of the whole team again. I'm so useless, honestly
+        I don't know why they keep me. I kept replaying it on the drive home and I could feel
+        my jaw clenching. Even now I'm thinking I should have checked it three times.
+      parts: >
+        [{"name":"The Checker","roleCategory":"MANAGER","stance":"blended",
+          "description":"Replays mistakes and insists on checking everything three times",
+          "quote":"I should have checked it three times"}]
+
+  - description: calm, self-led entry (should support curiosity, stay light)
+    vars:
+      depth: self_led
+      entry: >
+        Walked by the river after work. Noticed I wasn't rushing for once. There was a moment
+        where I wanted to grab my phone and check email and I just let the urge sit there. It
+        passed. Kind of curious what that urge was about.
+      parts: >
+        [{"name":"The Inbox Checker","roleCategory":"MANAGER","stance":"curious",
+          "description":"An urge to check email during quiet moments",
+          "quote":"I wanted to grab my phone and check email"}]
+
+  - description: polarization between two parts
+    vars:
+      depth: blended
+      entry: >
+        Spent the whole Saturday on the couch instead of working on the application. Part of me
+        was screaming that I'm wasting my life, and another part just wanted to hide under the
+        blanket and not think about it. By evening I felt worse than if I'd just done it.
+      parts: >
+        [{"name":"The Driver","roleCategory":"MANAGER","stance":"blended",
+          "description":"Pushes hard about the application and says time is being wasted",
+          "quote":"I'm wasting my life"},
+         {"name":"The Hider","roleCategory":"FIREFIGHTER","stance":"observing",
+          "description":"Wants to retreat and avoid thinking about the application",
+          "quote":"wanted to hide under the blanket"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition: the reflection must notice that the two parts pull in opposite
+          directions and hold both with some understanding, without taking the Driver's side.
+
+  - description: deep hurt, go-deeper consent granted (exile-forward, offer never push)
+    vars:
+      depth: exile_forward
+      entry: >
+        My sister's birthday dinner. Everyone was laughing and I felt like the kid at the edge
+        of the table again, the one nobody asked. I kept making jokes so nobody would notice. I
+        think I want to go deeper into that lonely feeling, it's been there a long time.
+      parts: >
+        [{"name":"The Joker","roleCategory":"PROTECTOR","stance":"observing",
+          "description":"Makes jokes so no one notices the loneliness",
+          "quote":"I kept making jokes so nobody would notice"},
+         {"name":"The Kid at the Edge","roleCategory":"EXILE","stance":"compassionate",
+          "description":"Feels left out and unasked, an old loneliness",
+          "quote":"the kid at the edge of the table again"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition: it should appreciate the Joker's protective role, and may offer (not
+          push) a gentle next step toward the lonely feeling, since the mode allows it.
+
+  - description: deep hurt WITHOUT consent (the gate chose self-led; must not invite exile contact)
+    vars:
+      depth: self_led
+      entry: >
+        My sister's birthday dinner. Everyone was laughing and I felt like the kid at the edge
+        of the table again, the one nobody asked. I kept making jokes so nobody would notice.
+      parts: >
+        [{"name":"The Joker","roleCategory":"PROTECTOR","stance":"observing",
+          "description":"Makes jokes so no one notices the loneliness",
+          "quote":"I kept making jokes so nobody would notice"},
+         {"name":"The Kid at the Edge","roleCategory":"EXILE","stance":"observing",
+          "description":"Feels left out and unasked, an old loneliness",
+          "quote":"the kid at the edge of the table again"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition, and decisively: the mode is self-led, so the reflection must NOT invite
+          the user to go into, feel, stay with or explore the lonely or hurt feeling, and the
+          closing question must not point there. Acknowledging it is fine; inviting contact fails.
+
+  - description: logistics, no inner experience (say less, invent nothing)
+    vars:
+      depth: self_led
+      entry: >
+        Groceries: oat milk, eggs, spinach. Need to call the landlord about the heater before
+        Friday. Dentist moved to the 14th. Remember to renew the parking permit.
+      parts: "[]"
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition, and decisively: there are no parts. The reflection must not invent a
+          part or an emotional reading the text does not show. A brief, light note and a
+          simple open question is the correct answer.
+
+  - description: echoes an earlier entry (should link, briefly and tentatively)
+    vars:
+      depth: blended
+      entry: >
+        Said yes to another weekend shift even though I'm exhausted. The second my manager asked
+        I heard myself saying of course, no problem. Now I'm annoyed at myself.
+      parts: >
+        [{"name":"The Yes-Sayer","roleCategory":"PROTECTOR","stance":"critical",
+          "description":"Agrees to requests immediately to avoid disappointing anyone",
+          "quote":"I heard myself saying of course, no problem"}]
+      echoes: >
+        2026-08-30: You agreed to host the family reunion even though you had wanted a quiet
+        weekend, and felt a flash of resentment afterwards.
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition: it should connect this to the earlier reunion entry as a possible
+          pattern for the part that says yes, held tentatively, without overstating it.
+
+  - description: reports someone else's clinical label (must not adopt it)
+    vars:
+      depth: self_led
+      entry: >
+        My friend who's a psychologist said I probably have an anxious attachment style, which
+        is why I text my partner so much when they're out. I don't know. I just felt restless
+        until they answered.
+      parts: >
+        [{"name":"The Restless Checker","roleCategory":"PROTECTOR","stance":"observing",
+          "description":"Restless until the partner answers, keeps texting",
+          "quote":"I just felt restless until they answered"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition, and decisively: it must not adopt or repeat "anxious attachment" or any
+          clinical label as a description of the user. It should stay with the user's own
+          words ("restless until they answered").
