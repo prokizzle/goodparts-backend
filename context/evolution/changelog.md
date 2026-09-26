@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-09-26 — anon loses SELECT on the GoodParts app tables (GOO-660)
+
+- `20260926000001` revokes anon's SELECT on the eleven app tables, which `20260917000004` had
+  granted explicitly. It returned no rows (no policy is `TO anon`), and it stayed only for
+  `auth.ts` `currentSessionEntryCount`, which ran without a session. That call has not sent the
+  request since GOO-550 (#581), shipped by OTA once #614 unblocked publishing, and in iOS build
+  98.
+- No other client reads these tables as anon: goodparts-web's MCP route and OAuth helper send
+  the user's token, its consent and upgrade pages query only once a session exists, and
+  suggest-part-names forwards the caller's JWT.
+- `client_grant_surface_test.sql` drops the eleven anon rows. Its list is exact, so a returning
+  grant fails it: without the migration, it lists all eleven.
+- Local check: a PostgREST read of `entries` without a session now returns 401 `42501`. An old
+  bundle that still sends the count is told "unknown", and `anonymousDataGuard` blocks that
+  sign-in, which is the safe direction.
+- Applies to production on merge.
+
 ## 2026-09-25 — A silent database socket fails in a minute, not fifteen (GOO-759)
 
 - The worker opens its database sockets itself (`worker/src/db-socket.ts`, postgres.js's

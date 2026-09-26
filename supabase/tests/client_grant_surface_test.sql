@@ -74,23 +74,10 @@ select set_eq(
        ('insight_entries',    'authenticated', 'SELECT'),
        ('prompts',            'authenticated', 'SELECT'),
        ('profiles',           'authenticated', 'SELECT'),
-       -- anon SELECT on the app tables. Returns nothing -- no policy is TO anon -- but
-       -- auth.ts currentSessionEntryCount runs as anon in a no-session state, and revoking
-       -- this turns its 200 into a 42501 in every shipped bundle. GRANTED explicitly by
-       -- 20260917000004, because the Supabase default that used to supply it differs by
-       -- platform version: CLI 2.113 gives anon nothing, production and 2.117 give it all.
-       -- Held until a client fix.
-       ('entries',            'anon', 'SELECT'),
-       ('parts',              'anon', 'SELECT'),
-       ('persons',            'anon', 'SELECT'),
-       ('entry_parts',        'anon', 'SELECT'),
-       ('entry_persons',      'anon', 'SELECT'),
-       ('forecasts',          'anon', 'SELECT'),
-       ('memory',             'anon', 'SELECT'),
-       ('part_relationships', 'anon', 'SELECT'),
-       ('insights',           'anon', 'SELECT'),
-       ('insight_parts',      'anon', 'SELECT'),
-       ('profiles',           'anon', 'SELECT'),
+       -- anon holds nothing on the app tables. Its SELECT stayed only for auth.ts
+       -- currentSessionEntryCount, which ran without a session; once that stopped sending the
+       -- request, 20260926000001 revoked it (GOO-660). Because this list is exact, a returning
+       -- anon grant fails here.
        -- BecomingOne and Shanks: shared catalogs are read-only; per-user tables take
        -- direct client DML by design (20260622000001, 20260913000002). DELETE is
        -- table-level; their INSERT and UPDATE are column-scoped (asserted below).
