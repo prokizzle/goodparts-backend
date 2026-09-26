@@ -15,6 +15,13 @@ export interface StageContext {
    * one; those stages fall back to the unguarded write.
    */
   attempt?: number;
+  /**
+   * POST_ENRICHMENT_STAGES only: the job generation the post-enrichment message was queued for,
+   * when it carries one. processPostEnrichment already skips a superseded delivery before any
+   * stage starts; a stage whose write must not outlive a reanalysis that starts DURING its model
+   * call (reflect-entry, GOO-763) fences the write on this as well. Absent for legacy messages.
+   */
+  deliveryGeneration?: number;
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;

@@ -27,6 +27,7 @@ import { summarizePersonsStage } from "./stages/summarize-persons.ts";
 import { mapRelationshipsStage } from "./stages/map-relationships.ts";
 import { forecastStage } from "./stages/forecast.ts";
 import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
+import { reflectEntryStage } from "./stages/reflect-entry.ts";
 import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
 import {
@@ -81,6 +82,9 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
   forecastStage,
   summarizePartsStage,
   synthesizeMemoryStage,
+  // GOO-763: the entry's own IFS reflection. Needs ctx.embedding for its echoes, which the serial
+  // head's embedStage sets; reads only this entry's parts, so it runs in the concurrent batch.
+  reflectEntryStage,
   suggestPromptsStage,
   detectDuplicatesStage,
   detectPersonDuplicatesStage,
@@ -1159,6 +1163,7 @@ export async function processPostEnrichment(
     userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
+    ...(generation !== null ? { deliveryGeneration: generation } : {}),
   };
 
   // Set when a stage's failure proves the user was deleted mid-run (GOO-510):

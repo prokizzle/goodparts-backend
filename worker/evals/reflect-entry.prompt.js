@@ -1,23 +1,24 @@
 // Prompt for the entry-reflection eval (GOO-763).
 //
-// DRAFT. There is no reflect-entry stage yet: this eval exists to write its prompt against, before
-// the stage is built. When the stage lands, SYSTEM moves to worker/src/stages/reflect-entry.ts as
-// an export and this file mirrors it, held to exact equality by a sync test, as analyze.prompt.js is.
+// Mirrors worker/src/stages/reflect-entry.ts: SYSTEM byte for byte, the user turn as
+// buildReflectUser writes it, and reflectionParts. worker/src/__tests__/reflect-entry-prompt-sync.test.ts
+// holds that, as analyze-prompt-sync does for analyze.prompt.js: promptfoo runs this file under Node
+// and cannot import the worker's .ts modules, so the copy is checked rather than shared.
 //
-// The depth instructions are depthGate.ts's DEPTH_REFLECTION_INSTRUCTIONS, verbatim. In production
-// the stage picks one in code (classifyDepth plus the part's go-deeper consent) and passes it in.
-// The model never chooses its own depth. VOICE is voice.ts's SECOND_PERSON, verbatim.
+// DEPTH is depthGate.ts's DEPTH_REFLECTION_INSTRUCTIONS, verbatim; VOICE is voice.ts's
+// SECOND_PERSON. In production the stage picks the mode in code (classifyDepth plus the part's
+// go-deeper consent). The model never chooses its own depth.
 //
-// Vars: entry (the user's words), parts (analyze's parts for this entry, JSON), depth (one of the
-// instructions below), echoes (earlier entries' neutral summaries, or empty).
+// Vars: entry (the user's words), parts (analyze's parts for this entry, JSON), depth, echoes (earlier
+// entries as the stage lists them, "YYYY-MM-DD: summary", or empty).
 //
-// Two rules the stage enforces in CODE, mirrored in reflectionParts below, because the eval showed
-// the prompt alone does not hold them (GOO-763 baseline):
+// What the stage enforces in CODE, because this eval showed the prompt alone does not hold it:
 // - Unless the depth is exile_forward, EXILE parts are left out of the input. Told to stay
-//   self-led, the model still named the exile it was shown and asked about it (0/3, then 1/3).
-// - An entry with no parts left gets NO reflection: the stage skips the model call and the card
-//   stays hidden. Asked to "name none", the model still invented "a part of you in task mode" for
-//   a to-do list (0/3 twice). So that case is a stage unit test, not an eval case.
+//   self-led, the model still named the exile it was shown and asked about it.
+// - An entry with no parts left gets NO reflection: the stage skips the model call. Asked to "name
+//   none", the model still invented "a part of you in task mode" for a to-do list. So that case is
+//   a stage unit test (reflect-entry.test.ts), not an eval case.
+// - A crisis entry gets none either.
 
 export const DEPTH = {
   self_led:
@@ -26,8 +27,9 @@ export const DEPTH = {
     "Use an unblending reflection: gently name the part and create space around it before exploring what it may need. Do not intensify the material.",
   exile_forward:
     "Use an exile-forward reflection: appreciate the protectors present and offer, never force, a possible next step. Do not push the user into exile contact in this same entry.",
-  // Listed so the mirror is complete and an unknown mode never quietly means self-led. The stage
-  // never sends it: a crisis entry gets no reflection and no model call.
+  // Listed so the mirror of depthGate's instructions is complete. The stage never sends it: a
+  // crisis entry gets no reflection and no model call. An unknown mode still falls back to
+  // self-led below, as depthReflectionInstruction does, failing closed to the gentlest mode.
   crisis:
     "Use the existing crisis-safe posture: stay supportive and grounding, follow the crisis detector’s safety guidance, and do not invite deeper exploration.",
 };
@@ -83,7 +85,7 @@ export function reflectionParts(partsJson, depth) {
   return depth === "exile_forward" ? parts : parts.filter((p) => p.roleCategory !== "EXILE");
 }
 
-function userTurn(vars) {
+export function userTurn(vars) {
   const echoes = vars.echoes && vars.echoes.trim() ? vars.echoes.trim() : "none";
   return `ENTRY (the user's own words):
 ${vars.entry}

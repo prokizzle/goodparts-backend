@@ -124,6 +124,25 @@ describeDb("retrieveSimilarEntries (real database)", () => {
     }
   });
 
+  // reflect-entry asks only for EARLIER entries, by effective date: coalesce(occurred_at, created_at),
+  // so an imported page dates by its own day, not the import's (GOO-763, Copilot on #626).
+  it("keeps only entries dated before the bound when one is given, by effective date", async () => {
+    const bound = new Date("2026-06-01T00:00:00Z");
+    await sql`update public.entries set occurred_at = '2026-01-15T00:00:00Z' where id = ${ids.far}`;
+    try {
+      const rows = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, bound);
+      // near and mid were created now (after the bound); far is dated January by occurred_at.
+      expect(rows.map((r) => r.id)).toEqual([ids.far]);
+      // created_at carries the written date: coalesce(occurred_at, created_at), null only for an
+      // undated import (GOO-620's expression, which the bound uses too).
+      expect(new Date(rows[0].created_at as string | Date).toISOString()).toBe("2026-01-15T00:00:00.000Z");
+      const unbounded = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10);
+      expect(unbounded.map((r) => r.id)).toEqual(expect.arrayContaining([ids.near, ids.mid, ids.far]));
+    } finally {
+      await sql`update public.entries set occurred_at = null where id = ${ids.far}`;
+    }
+  });
+
   it("returns [] without touching the database for a degenerate request", async () => {
     expect(await retrieveSimilarEntries(fx.userId, [], [], 10)).toEqual([]);
     expect(await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 0)).toEqual([]);

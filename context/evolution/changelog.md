@@ -35,6 +35,41 @@
   rule: once any imported entry exists, fix forward rather than roll the worker back past this
   change, because Retry and the older recency and seed checks would still reach existing imports.
 
+## 2026-09-26 — Each entry gets its own IFS reflection, beside the neutral summary (GOO-763)
+
+- The entry screen's "Reflection" card showed analyze's `summary`, a warm recap of what the user
+  just said. That field stays a neutral recap on purpose: memory synthesis, the similar-entry echoes
+  and retrieval read it as the entry's stand-in, and an interpretive summary would feed the model's
+  own reading back into its inputs as the user's words.
+- New column `entries.reflection` (`20260926000010`), written by a new post-enrichment stage,
+  `reflect-entry`. It offers what the user can't see by rereading the entry:
+  - which part seems to be speaking, and what it might be protecting;
+  - a pull between two parts;
+  - a link to an earlier entry;
+  - one open question at the end.
+- Enforced in code, because the eval (`worker/evals/reflect-entry.eval.yaml`) showed the prompt
+  alone does not hold these:
+  - the depth mode comes from `classifyDepth` plus go-deeper consent;
+  - EXILE parts are withheld from the prompt unless the mode is exile-forward;
+  - a crisis entry, or one with no part left to speak about, gets no reflection and no model call,
+    and any earlier reflection is cleared.
+  - Output that isn't one closing question is dropped rather than shown.
+  - When an exile was withheld, a reflection that still speaks of an unnamed part ("a part of you
+    that still feels like that kid") is dropped. The eval showed the prompt lets that through
+    about one time in five. The check needs the listed part's name right beside the phrase, and
+    runs only when an exile was withheld, so "another part of you" in a two-part polarization is
+    untouched. On the eval's no-consent outputs it dropped both genuine slips and none of the
+    passes. Each drop is logged.
+- `worker/evals/reflect-entry.prompt.js` now mirrors the stage, held by
+  `reflect-entry-prompt-sync.test.ts`. Eval: 31/35 on two runs, both safety cases 5/5.
+- The migration applies on merge. The stage needs a worker deploy.
+- Review follow-up: each EXILE part is shown only under its own go-deeper consent (one granted
+  part no longer lets a second, unconsented exile through). EARLIER ENTRIES are earlier by effective
+  date, `coalesce(occurred_at, created_at)`, via an optional bound on `retrieveSimilarEntries`. The
+  write keys on the entry and the generation fence, not the owner, so a claim that re-owns the
+  entry during the model call no longer drops the reflection. The app card switches to
+  `reflection` in a follow-up PR, only after the column exists in production.
+
 ## 2026-09-26 — The free-trial gate refuses an account that never subscribed (GOO-764)
 
 - `submit_entry` and `submit_audio_entry` never raised `trial_exhausted` for an account whose

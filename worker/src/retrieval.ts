@@ -45,6 +45,8 @@ export async function retrieveSimilarEntries(
   embedding: number[],
   excludeIds: string[],
   limit: number,
+  /** Only entries whose effective date is before this, when given (reflect-entry's EARLIER ENTRIES). */
+  before: Date | null = null,
 ): Promise<SimilarEntryRow[]> {
   if (embedding.length === 0 || limit <= 0) return [];
   const literal = toVectorLiteral(embedding);
@@ -68,6 +70,11 @@ export async function retrieveSimilarEntries(
            and embedding is not null
            and summary is not null
            and not (id = any(${excludeIds}::uuid[]))
+           -- The same written date as the SELECT: an undated import has none, so it is never
+           -- counted as earlier than anything (null < x is null, and the row is left out).
+           and (${before}::timestamptz is null
+                or (case when source = 'import' and occurred_at is null then null
+                         else coalesce(occurred_at, created_at) end) < ${before}::timestamptz)
          order by embedding <=> ${literal}::extensions.halfvec(1536)
          limit ${limit}
       `;
