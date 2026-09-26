@@ -1,5 +1,83 @@
 # Changelog
 
+## 2026-09-26 — The free-trial gate counts takes still in the pipeline (GOO-767)
+
+- `submit_entry` and `submit_audio_entry` refused a new take from an account that is not
+  subscribed once `profiles.trial_entries_used` reached 5. A take reaches that counter only
+  through the worker's `chargeTrialOnce`, at completion, so that a failed take never uses up the
+  trial (GOO-551). A take therefore counted nowhere while it was in the pipeline: a
+  never-subscribed account with 4 completed takes could send several more back to back and every
+  one passed, bounded only by the 50-a-day quota. MCP-key and OAuth-client submits reach the same
+  gate and had the same gap.
+- Migration 20260926000013 adds this account's uncharged takes to the count: entries with
+  `source = 'take'`, `trial_counted_at` null and a status other than `'failed'`. A new take is
+  refused when `trial_entries_used` plus that number reaches 5. With 4 charged and 1 in flight the
+  new take is the sixth and is refused; with 3 charged and 1 in flight it is the fifth and is
+  admitted.
+- Why each term. A stamped take is already in `trial_entries_used`, including a charged take that
+  a re-analysis sends through the pipeline again. A failed take is not charged and does not count;
+  a Retry or a re-analysis puts it back in the pipeline, and from then on it counts. `'enriched'`
+  is not excluded: the worker marks a take enriched before it charges it, and a stranded
+  completion can stay in that state for about three minutes until `drainStrandedCompletions`
+  charges it. Imports are stamped at admission (decision 017), and the source term keeps an
+  unstamped one out as well.
+- The count is read in the same statement as `trial_entries_used`. `chargeTrialOnce` stamps the
+  entry and increments the counter in one transaction, and one snapshot sees both or neither, so a
+  charge that lands during the gate does not change the sum. Both RPCs take
+  `lock_account_for_write` before the gate, so a concurrent admit from the same account has
+  committed before the count runs.
+- Unchanged: the replay of a client key or storage path and the re-admit of a failed entry run
+  before the gate and are never refused by it. Subscribed accounts are not affected. Imports have no
+  trial gate. `claim_anonymous_data` re-owns the anonymous account's entries with their stamps and
+  adds its `trial_entries_used` to the destination's, so the destination's gate counts the claimed
+  takes that are still in flight.
+- Rows that start counting at once: an `'enriched'` take with no stamp, whose charge was lost
+  (`afterCompletion` reports it and never retries) or which predates the GOO-551 backfill without
+  being stamped by it, is now held against the trial although `trial_entries_used` never counted
+  it. It was analysed, so that is the honest count.
+- Both functions are restated from their live definitions in 20260926000005. On a throwaway
+  database with every migration applied, `pg_get_functiondef` before and after differs only in the
+  `v_in_flight` declaration, the profiles select and the comment above it, and the comparison.
+  Grants, SECURITY DEFINER and `search_path` are unchanged, and the file re-runs cleanly. The count
+  is an index scan of `entries_user_status_idx` on the account's `user_id`, filtered on the row;
+  it runs on every new admit and never on a replay or a re-admit.
+- The app's own check (`apps/goodparts/src/data/trial.ts`) still reads `trial_entries_used`
+  alone, and the app has no count of uncharged takes to add to it without a new endpoint. It stays
+  a fail-open pre-check that decides whether to show the paywall before recording, and the server
+  is the authority. A user with takes in flight can start a take that the server then refuses with
+  `trial_exhausted`, which opens the paywall and keeps the recording on a failed card, as for any
+  other refusal (GOO-764). Bundles without the GOO-764 OTA show the raw token instead, as they
+  already do for every trial refusal.
+- What is left. A Retry or re-analysis of a failed take is not gated, so `trial_entries_used` can
+  still pass 5 by one for each failed take retried after a new take took its place, as before. A
+  timed-out transcription is `'failed'` and does not count, but a late AssemblyAI webhook can still
+  complete and charge it.
+- A take that never reaches `'enriched'` or `'failed'` counts for as long as it loops, and no
+  sweep fails it. Two such loops predate this change. A transcription whose upload keeps throwing
+  before AssemblyAI accepts it, for example because the Storage object is gone, is requeued by
+  `recover_unsubmitted_transcriptions` once its job has sat `running` for 45 minutes. An
+  `entry_pipeline` run whose worker dies without throwing is requeued by
+  `reconcile_abandoned_pipeline_jobs` after 15 minutes. Neither sweep caps the attempts, and
+  `reconcile_stuck_transcriptions` fails only a take already submitted to AssemblyAI. The app offers
+  Retry only on a failed take. Such a take used to cost the trial nothing; now it holds one of the
+  five places until it completes, which may be never. On a throwaway database, a take requeued
+  twice by `recover_unsubmitted_transcriptions` stayed `'transcribing'` and the account's fifth
+  take was refused. The fix is a cap on attempts in those two sweeps that fails the entry and its
+  job together, which takes the take out of the count and gives the user the Retry card. That is a
+  separate change (GOO-769). Production had no uncharged, unfailed take when this was written.
+- Test fixtures: `entry_subject_reference_test.sql` and `submit_entry_test.sql` admitted more than
+  five uncharged takes for an unsubscribed account, and now subscribe it. `submit_entry_test.sql`
+  subscribes Alice only after her first admit, and first asserts that the admit created her
+  profile row, so the test still fails if `submit_entry` stops creating it. It also settles her
+  takes before its failed-entry section. `trial_gate_null_status_test.sql` moves its under-cap
+  audio control to an account of its own.
+  `tests/trial_gate_counts_in_flight_test.sql` (39 assertions) checks each exclusion on both
+  `submit_entry` and `submit_audio_entry`, since each carries its own copy of the count. It fails
+  18 on main and passes on this change. Dropping or loosening any term of the count, or the
+  comparison, in either function alone fails at least one assertion in the suite. The suite is
+  86 files, 1450 passing.
+- The migration applies on merge. No worker deploy and no app change.
+
 ## 2026-09-26 — Day-Zero import opens to clients (GOO-620 PR 3)
 
 - Migration 20260926000012 grants EXECUTE on `import_entries(text, jsonb, text)` to

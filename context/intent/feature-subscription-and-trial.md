@@ -4,7 +4,9 @@
 
 Every new user gets a free trial of the product's AI analysis, measured as a fixed
 number of journal entries that were actually analysed successfully. Entries that fail
-to be analysed do not consume trial allowance. Once the trial allowance is used up, a
+to be analysed do not consume trial allowance. An entry that is still being analysed is
+held against the allowance when another is submitted, so sending several before any
+finishes cannot get past it. Once the trial allowance is used up, a
 user must hold an active paid subscription for further entries to be accepted for
 analysis; without one they are turned away with a distinct, recognisable outcome so
 the app can present its paywall rather than a generic error.
@@ -49,6 +51,9 @@ product — so an event that cannot be applied yet is retried rather than discar
       allowance.
 - [x] Only an entry that completes analysis successfully counts against the trial
       allowance; an entry that fails does not consume it.
+- [x] Entries still being analysed are held against the allowance when a new entry is
+      submitted, so several entries sent back to back cannot all pass it; an entry that
+      fails stops being held.
 - [x] Once the trial allowance is exhausted, a user without paid access is refused with a
       distinct outcome the app can tell apart from other failures, so it can show the
       paywall.

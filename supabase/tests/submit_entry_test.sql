@@ -3,13 +3,13 @@
 -- 20260812000003_subject_assert_distinguishes_fresh_admit.sql (Gina and Hank, at the
 -- bottom).
 begin;
-select plan(44);
+select plan(45);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000',
         'authenticated', 'authenticated', 'alice@test.dev', now(), now());
 
--- Become Alice (fresh user, under trial) and submit an entry.
+-- Become Alice (fresh user, under trial, no profile row yet) and submit an entry.
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
@@ -24,6 +24,18 @@ select is(
   (select count(*)::int from public.entries where user_id = '11111111-1111-1111-1111-111111111111'),
   1, 'entry row was created'
 );
+-- The first admit creates the profile row the gate reads. Without it the gate's select finds
+-- no row, every term is NULL, the comparison is NULL, and trial_exhausted is never raised.
+select is(
+  (select trial_entries_used from public.profiles where user_id = '11111111-1111-1111-1111-111111111111'),
+  0, 'the first submit created the profile row, with nothing charged'
+);
+-- Now subscribe her. The sections below admit six more takes and nothing charges them, and
+-- since GOO-767 the gate counts uncharged takes, so unsubscribed she would be refused at the
+-- sixth take overall. The gate section further down takes the subscription away.
+update public.profiles
+   set subscription_status = 'active'
+ where user_id = '11111111-1111-1111-1111-111111111111';
 select is(
   (select count(*)::int from public.pipeline_jobs where user_id = '11111111-1111-1111-1111-111111111111'),
   1, 'idempotent pipeline job was created'
@@ -194,6 +206,11 @@ select is(
 set local role postgres;
 update public.profiles
    set trial_entries_used = 0
+ where user_id = '11111111-1111-1111-1111-111111111111';
+-- Her seven takes from the sections above are still 'received' and uncharged, and the gate
+-- counts those too (GOO-767). Settle them as the worker would, so the headroom is real.
+update public.entries
+   set status = 'enriched', trial_counted_at = now()
  where user_id = '11111111-1111-1111-1111-111111111111';
 
 set local role authenticated;

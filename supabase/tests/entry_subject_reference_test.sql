@@ -20,8 +20,11 @@ values ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000
         'authenticated', 'authenticated', 'alice@test.dev', now(), now()),
        ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000000',
         'authenticated', 'authenticated', 'mallory@test.dev', now(), now());
-insert into public.profiles (user_id)
-values ('11111111-1111-1111-1111-111111111111'), ('22222222-2222-2222-2222-222222222222');
+-- Alice is subscribed. Her seeded entry below is uncharged and this file admits six takes for
+-- her, none of which the worker ever charges here. Since GOO-767 the trial gate counts
+-- uncharged takes, so without a subscription she would be refused from the fifth admit on.
+insert into public.profiles (user_id, subscription_status)
+values ('11111111-1111-1111-1111-111111111111', 'active'), ('22222222-2222-2222-2222-222222222222', null);
 
 -- Alice's subjects, one of each kind.
 insert into public.parts (id, user_id, name, canonical_name, role_category)

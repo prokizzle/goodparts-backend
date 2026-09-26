@@ -59,6 +59,8 @@ The batch table carries three things:
 Admission goes through a new SECURITY DEFINER import RPC; clients never insert entries
 (GOO-656/657). The RPC:
 - **Trial:** stamps `trial_counted_at` at insert, so the import lane never charges the trial.
+  The admit gate's count of takes in flight (GOO-767) names `source = 'take'` as well, so an
+  import is never held against a later take either.
 - **Quota:** uses its own cap, never the `entries` rate-limit bucket.
 - **Chat exports: REQUIRED.** Keeps only the user's own turns before anything reaches the
   analyzer. The prompt rule alone is not enough: on the eval's ChatGPT export, where the assistant

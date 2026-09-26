@@ -30,6 +30,10 @@ select plan(21);
 -- 76400000-...-04  'inGracePeriod', grace ends in three days, five used -> admitted
 -- 76400000-...-05  'expired', five used                                 -> refused
 -- 76400000-...-06  'active' but expired yesterday, five used            -> refused
+-- 76400000-...-07  never subscribed (NULL), four used                    -> admitted (audio)
+--
+-- -02 and -07 are the same state. The audio path gets its own account because since GOO-767
+-- the gate counts takes still in flight: after -02's text take is admitted, -02 is at the cap.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
   ('76400000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000000',
@@ -43,7 +47,9 @@ values
   ('76400000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'expired@test.dev', now(), now()),
   ('76400000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000000',
-   'authenticated', 'authenticated', 'lapsed-active@test.dev', now(), now());
+   'authenticated', 'authenticated', 'lapsed-active@test.dev', now(), now()),
+  ('76400000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'never-subscribed-under-audio@test.dev', now(), now());
 
 insert into public.profiles (user_id, subscription_status, subscription_expires_at, trial_entries_used)
 values
@@ -52,7 +58,8 @@ values
   ('76400000-0000-0000-0000-000000000003', 'active',        null,                      5),
   ('76400000-0000-0000-0000-000000000004', 'inGracePeriod', now() + interval '3 days', 5),
   ('76400000-0000-0000-0000-000000000005', 'expired',       null,                      5),
-  ('76400000-0000-0000-0000-000000000006', 'active',        now() - interval '1 day',  5)
+  ('76400000-0000-0000-0000-000000000006', 'active',        now() - interval '1 day',  5),
+  ('76400000-0000-0000-0000-000000000007', null,            null,                      4)
 on conflict (user_id) do update
   set subscription_status     = excluded.subscription_status,
       subscription_expires_at = excluded.subscription_expires_at,
@@ -145,9 +152,9 @@ select is(
   0, 'and the audio refusal left no entry pointing at the upload either');
 
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"76400000-0000-0000-0000-000000000002","role":"authenticated"}';
+set local "request.jwt.claims" = '{"sub":"76400000-0000-0000-0000-000000000007","role":"authenticated"}';
 select lives_ok(
-  $$ select public.submit_audio_entry('76400000-0000-0000-0000-000000000002/fifth.wav', 60) $$,
+  $$ select public.submit_audio_entry('76400000-0000-0000-0000-000000000007/fifth.wav', 60) $$,
   'a never-subscribed account under the cap is still admitted on the audio path');
 
 set local "request.jwt.claims" = '{"sub":"76400000-0000-0000-0000-000000000003","role":"authenticated"}';
@@ -173,14 +180,16 @@ select throws_ok(
   'an active row whose expiry has passed is refused at the cap on the audio path');
 
 -- The lives_ok controls prove only that nothing raised. This proves each one actually admitted:
--- one text entry and one audio entry apiece, and nothing for the two refused controls.
+-- one text entry and one audio entry apiece (-02 and -07 one each), and nothing for the two
+-- refused controls.
 set local role postgres;
 select is(
   (select count(*)::int from public.entries
     where user_id in ('76400000-0000-0000-0000-000000000002',
                       '76400000-0000-0000-0000-000000000003',
-                      '76400000-0000-0000-0000-000000000004')),
-  6, 'every admitted control holds exactly its two entries');
+                      '76400000-0000-0000-0000-000000000004',
+                      '76400000-0000-0000-0000-000000000007')),
+  6, 'every admitted control holds exactly its entries');
 select is(
   (select count(*)::int from public.entries
     where user_id in ('76400000-0000-0000-0000-000000000005',
