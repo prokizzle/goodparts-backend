@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-09-26 — an over-long import embeds its opening on the gateway's real refusal (GOO-620)
+
+- The max-size smoke import on worker `00068-fq4` showed the live gateway refusing a 58,215-byte
+  CJK entry with `400 type=AI_APICallError` and no error code. PR 2's fallback required
+  `context_length_exceeded`, so it never fired and that entry got no vector.
+- `embedStage` now treats a 400 with that code or with no code as an over-long input: for text
+  over 8,000 bytes it embeds the longest opening within 8,000 bytes. A 400 that names another
+  reason is still not retried.
+- The rest of the smoke import is recorded in decision 017's PR 2 build notes: all 50 entries
+  enriched, $0.473 in chat calls against the $0.60 bound, and no backlog at 30-second spacing.
+- Worker-only. It needs a worker deploy before GOO-620 PR 3 opens imports.
+
 ## 2026-09-26 — the worker's import lane (GOO-620 PR 2)
 
 - `processEntry` and `processPostEnrichment` pick the lane from `entries.source`, never from the

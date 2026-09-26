@@ -4,10 +4,11 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
  * embedStage's fallback for an input the model rejects as too long (GOO-620).
  *
  * An import may be 20,000 characters, which in a dense script is past text-embedding-3-small's
- * 8,191-token input limit, and the gateway answers that with a 400. Embed is an import's only
- * post-enrichment stage, and an entry without a vector is invisible to search and to echoes, so
- * the stage embeds the opening instead of nothing. Only that case changes: a 400 on an input
- * already within the budget, and every other failure, still fails the stage as before.
+ * 8,191-token input limit, and the gateway answers that with a 400 and no error code. Embed is an
+ * import's only post-enrichment stage, and an entry without a vector is invisible to search and
+ * to echoes, so the stage embeds the opening instead of nothing. Only that case changes: a 400 on
+ * an input already within the budget, a 400 that names another reason, and every other failure
+ * still fail the stage as before.
  */
 vi.mock("../db.ts", () => ({ sql: vi.fn(async () => []) }));
 vi.mock("../llm.ts", async (importOriginal) => ({
@@ -127,6 +128,23 @@ describe("embedStage", () => {
     expect(vectorWrites()).toHaveLength(0);
   });
 
+  it("retries a 400 with no error code, which is how the live gateway answers an over-long input", async () => {
+    // Captured by the GOO-620 smoke import (2026-09-26): a 58,215-byte CJK entry was refused with
+    // `AI Gateway embed 400: type=AI_APICallError` and no code, so a code-only gate never fired.
+    const text = "心".repeat(20_000);
+    vi.mocked(embed).mockRejectedValueOnce(rejected(400, null)).mockResolvedValueOnce(VECTOR);
+    const run = ctx(text);
+
+    await embedStage.run(run);
+
+    expect(embed).toHaveBeenCalledTimes(2);
+    const opening = vi.mocked(embed).mock.calls[1]![0];
+    expect(bytes(opening)).toBeLessThanOrEqual(EMBED_FALLBACK_BYTES);
+    expect(text.startsWith(opening)).toBe(true);
+    expect(run.embedding).toEqual(VECTOR);
+    expect(vectorWrites()).toHaveLength(1);
+  });
+
   it("does not retry a 400 on input already within the budget", async () => {
     const err = rejected(400);
     vi.mocked(embed).mockRejectedValue(err);
@@ -143,7 +161,6 @@ describe("embedStage", () => {
     // A long entry can be refused for reasons other than its length; sending its opening would
     // be refused the same way.
     ["a 400 for another reason", () => rejected(400, "content_policy_violation")],
-    ["a 400 with no error code", () => rejected(400, null)],
     ["a transient error", () => new TransientLlmError("AI Gateway embed 503")],
   ])("does not retry %s", async (_label, makeError) => {
     const err = makeError();

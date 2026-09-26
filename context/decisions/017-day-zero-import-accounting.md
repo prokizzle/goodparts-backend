@@ -175,12 +175,13 @@ behave exactly as before.
   parts a crisis re-analysis has orphaned, would otherwise suppress the seed almost every time,
   because the worker drains `entry_pipeline` before `seed_prompts`.
 - **Embed fallback.** A 20,000-character import can be past the embedding model's input limit in
-  a dense script such as CJK. When the gateway rejects the whole text with a 400 whose error code
-  is `context_length_exceeded` and the text is over 8,000 bytes of UTF-8, the stage embeds the
-  longest prefix within 8,000 bytes instead, never splitting a character. Any other failure,
-  including a 400 with another code or none, fails the stage as before. The code is modelled on
-  the gateway body in `llm.test.ts`, not captured live; the smoke test below checks it. If the
-  gateway answers without that code, the entry is left without a vector, as it would be today.
+  a dense script such as CJK. When the gateway rejects the whole text with a 400 and the text is
+  over 8,000 bytes of UTF-8, the stage embeds the longest prefix within 8,000 bytes instead,
+  never splitting a character. The 400 counts when its error code is `context_length_exceeded`
+  or absent: the live gateway answered the smoke import's 58,215-byte CJK entry with
+  `400 type=AI_APICallError` and no code, and a first version that required the code left that
+  entry without a vector. A 400 that names another reason, and every other failure, fails the
+  stage as before.
 - **Deploy gate.** Merging PR 2 deploys nothing.
   1. Confirm production has PR 1's columns: `select count(*) from information_schema.columns
      where table_schema = 'public' and table_name = 'entries' and column_name in ('source',
@@ -196,6 +197,21 @@ behave exactly as before.
      embedding is set, and that no prompts, memory, forecasts or pushes appear. Record the cost,
      then delete the account.
   5. Only then merge PR 3. Merging applies its migration to production within minutes.
+- **Smoke import (2026-09-26, worker `goodparts-worker-00068-fq4`).** 50 entries, 199,113
+  characters, 5 undated, one 19,911-character CJK entry, sent 30 seconds apart as PR 3 will.
+  - All 50 were enriched with 0 failures. `llm_calls` held only `analyzing` and
+    `detecting_persons`, on `deepseek/deepseek-v4-pro`. No prompts, memory, forecasts, part
+    relationships or cleaned transcripts were written, and `trial_entries_used` stayed 0.
+  - Cost: $0.473 in chat calls ($0.289 analysis, $0.184 person detection), about $0.0095 an
+    entry, plus embeddings, which `llm_calls` does not record and which cost about a tenth of a
+    cent here. That is under §1's $0.60.
+  - Time: analysis averaged 16.5 s (p95 25.9 s) and person detection 6.9 s (p95 10.9 s). Each
+    entry started a mean 15.8 s after its slot opened (p95 39.6 s, max 45.7 s), so no backlog
+    built at 30-second spacing and a take would have waited behind at most about one import
+    entry.
+  - 49 of 50 entries got a vector. The CJK entry did not, because the gateway's 400 carried no
+    error code; the embed fallback above now accepts that shape.
+  - The account and its 100 `llm_calls` rows were deleted afterwards, as `delete_account` would.
 - **Rollback rule.** Once any imported entry exists (`select count(*) from public.entries where
   source = 'import'` is not 0), do not roll the worker back past PR 2. Fix forward, or redeploy a
   revision that includes PR 2. An older worker ignores `source`, so it runs an import through
