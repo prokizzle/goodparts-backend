@@ -37,6 +37,14 @@
   that passes 60 s is now cut, rolled back by the server, retried by pgmq's redelivery, and
   reported as a dropped connection rather than hanging the loop.
 - Needs a worker deploy (`backend/worker/deploy.sh`) to take effect.
+- Follow-up from review: decision 018 records the choice, and tests run postgres.js over real
+  TLS to a server that goes silent after the handshake.
+- Second review follow-up (#620): the socket now negotiates TLS itself and hands postgres.js the
+  TLS socket (`ssl: false`). Destroying the raw socket under postgres.js's own TLS socket left
+  that socket reading as open for one I/O phase, and shutdown's `sql.end()` could write into it:
+  an `EBADF` with no listener, an uncaught exception. Now the socket postgres.js holds is the one
+  destroyed, it reads as closed at once, and postgres.js skips the write. The TLS negotiation
+  was checked against the production pooler (TLS 1.3, SNI). Needs a worker deploy.
 
 ## 2026-09-25 — The worker reports a run of dropped connections, not each one (GOO-756)
 

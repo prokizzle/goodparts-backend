@@ -12,12 +12,16 @@ import { queueWithdrawalAction } from "./withdrawalQueue.ts";
 // (Supavisor). Use the pooler connection string in production.
 export const sql = postgres(config.databaseUrl, {
   prepare: false,
-  ssl: process.env.DB_SSL === "disable" ? false : "require",
   max: Number(process.env.DB_POOL_MAX ?? 5),
   idle_timeout: 20,
   // A socket that goes silent for a minute is destroyed, so a black-holed connection fails
-  // its query in seconds rather than when TCP gives up (GOO-759, db-socket.ts).
-  ...dbSocketOption,
+  // its query in seconds rather than when TCP gives up (GOO-759, db-socket.ts). The socket
+  // negotiates TLS itself (sslmode=require, as `ssl: "require"` did), so postgres.js's own
+  // `ssl` stays off: see db-socket.ts on why the socket it holds must be the TLS one. The two
+  // lines go together: dropping the spread below without restoring `ssl: "require"` here would
+  // connect over plain TCP (decision 018).
+  ssl: false,
+  ...dbSocketOption({ tls: process.env.DB_SSL === "disable" ? false : {} }),
 });
 
 export async function closeDb(): Promise<void> {
