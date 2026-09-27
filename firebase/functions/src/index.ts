@@ -1,4 +1,5 @@
-// The simplerituals codebase deploys exactly one function. Its export name is the
-// deployed function name, and shipped Simple Rituals builds call it by that name:
-// see README.md before adding, renaming or removing an export here.
+// The simplerituals codebase deploys two account-deletion functions: the shipped app's
+// revoke endpoint and the auth-delete Firestore cleanup trigger. Export names are the
+// deployed function ids: see README.md before adding, renaming or removing one here.
 export { simpleRitualsAppleRevoke } from "./simple-rituals-apple-revoke";
+export { simpleRitualsCleanupDeletedUser } from "./simple-rituals-user-delete-cleanup";

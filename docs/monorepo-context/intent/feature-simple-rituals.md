@@ -39,6 +39,7 @@ mesh records the product in full.
 - [Decision: Per-Surface Dependencies with No Hoisting](../decisions/004-per-surface-dependencies.md)
 - [Decision: Per-App EAS Projects Rooted at the App Directory](../decisions/013-per-app-eas-projects.md)
 - [Decision: backend/firebase Holds Simple Rituals' Function and the goodparts-prod Rules](../decisions/018-backend-firebase-custody.md)
+- [Decision: Simple Rituals account deletion finishes with an Auth onDelete Firestore cleanup](../decisions/019-simple-rituals-auth-delete-firestore-cleanup.md)
 
 ## Status
 

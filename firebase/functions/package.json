@@ -2,13 +2,13 @@
   "name": "simplerituals-functions",
   "version": "1.0.0",
   "private": true,
-  "description": "The simplerituals Firebase functions codebase: simpleRitualsAppleRevoke for Simple Rituals account deletion.",
+  "description": "The simplerituals Firebase functions codebase: Apple revocation and auth-delete Firestore cleanup for Simple Rituals account deletion.",
   "main": "lib/index.js",
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
-    "test:rules": "RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/firestore-rules.test.ts"
+    "test:rules": "RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/firestore-rules.test.ts && RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/simple-rituals-user-delete-cleanup.emulator.test.ts"
   },
   "engines": {
     "node": "22"

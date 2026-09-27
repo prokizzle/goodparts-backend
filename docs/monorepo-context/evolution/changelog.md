@@ -81,6 +81,19 @@
 - The root "Never" rule on `goodparts-prod` deploys now covers Firebase resources only. The
   worker deploys to the same project with `backend/worker/deploy.sh`.
 
+## 2026-09-26 — Simple Rituals auth deletion now cleans the whole Firestore user subtree (SIM-214)
+
+- The shipped app's account deletion sweep intentionally stops at the server-only Firebase
+  namespaces under `users/{uid}` (`rateLimits`, `rcWebhookEvents`, `digest`, `digests`,
+  `refinements`, `kbRejections`). For a uid that also has GoodParts legacy Firebase data,
+  those documents survived after `deleteUser()`.
+- The `simplerituals` codebase now exports a second function,
+  `simpleRitualsCleanupDeletedUser`, an Auth onDelete trigger in `us-central1` that runs
+  `recursiveDelete` over the whole `users/{uid}` subtree after Auth deletion succeeds.
+- New decision 019 records the trigger choice over a callable endpoint, and decision 018's
+  Outcomes section records the codebase's expansion from one function to two. The deploy
+  contract, README, and emulator test suite now cover both functions.
+
 ## 2026-09-26 — list_visits filters by kind, and the Self-Finding screen depends on it (GOO-706)
 
 - Contract: `list_visits(p_part_id uuid, p_limit integer, p_kind text default null)` replaces

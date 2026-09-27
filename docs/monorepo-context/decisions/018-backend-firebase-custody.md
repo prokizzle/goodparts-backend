@@ -27,10 +27,13 @@ client. The fix existed only on the #534 fold branch.
 
 `backend/firebase/` is where two things in `goodparts-prod` are kept, with their tests:
 
-- **`simpleRitualsAppleRevoke`**, the only export of a Firebase functions codebase named
-  `simplerituals`. Its name, its region `us-central1` and its project are a contract with
-  shipped binaries. A contract test reads the endpoint the real SDK builds, and pins the
-  name, region, HTTPS trigger and secrets.
+- **The `simplerituals` Firebase functions codebase**, which now exports two functions:
+  `simpleRitualsAppleRevoke`, the revoke endpoint compiled into shipped binaries, and
+  `simpleRitualsCleanupDeletedUser`, the Auth onDelete trigger that removes the whole
+  `users/{uid}` subtree after `deleteUser()` succeeds. The revoke function's name, region
+  `us-central1` and project are a contract with shipped binaries. A contract test reads the
+  real SDK manifest and pins both export names, the revoke endpoint's HTTPS trigger, the
+  cleanup trigger, the secrets and the operational limits.
 - **`firestore.rules`**, the project-wide Firestore ruleset, with its emulator suite. One
   ruleset covers Simple Rituals, BecomingOne and GoodParts' legacy Firebase data, so a rules
   change is tested against all three in one place.
@@ -47,9 +50,9 @@ How it is held:
   linear history, so unlike decision 003 there is no merge commit, and the pull request merges
   by rebase to keep the seven commits.
 - **Manual, scoped deploys.** There is no deploy npm script and no CI deploy. The README's two
-  commands deploy `firestore:rules`, then `functions:simplerituals:simpleRitualsAppleRevoke`,
+  commands deploy `firestore:rules`, then both function ids in the `simplerituals` codebase,
   always with `--project goodparts-prod` (there is no `.firebaserc`) and never with `--force`.
-  The rules go first: with the function live and the old rules in place, an Apple-linked
+  The rules go first: with the revoke endpoint live and the old rules in place, an Apple-linked
   person with a profile document would be only partly deleted.
 - **Custody copies.** `firestore.indexes.json` and `storage.rules` are here so `firebase.json`
   describes the whole project and `feeling-mindful-backend` can be archived. They are never
@@ -84,8 +87,8 @@ decision 028, records the move from the app's side.
 
 Trimming is a safety choice. A bare `--only functions` deploy of the full old tree recreates
 23 functions and 8 Cloud Scheduler jobs, unpaused, several of which call LLMs daily or weekly.
-With one export, a named codebase and no deploy script, there is nothing else to deploy by
-accident, and a deploy from any other codebase cannot delete this function.
+With two exports, a named codebase and no deploy script, there is nothing else to deploy by
+accident, and a deploy from any other codebase cannot delete either function.
 
 ## Alternatives Considered
 
@@ -109,6 +112,10 @@ accident, and a deploy from any other codebase cannot delete this function.
   emulator. Against the live ruleset `9170d047`, seven of the 16 fail, among them profile
   delete and the account-deletion sweep, which lists each collection before deleting from it
   as the client does.
+- 2026-09-26 (SIM-214): the codebase gained a second function,
+  `simpleRitualsCleanupDeletedUser`, an Auth onDelete trigger that removes the whole
+  `users/{uid}` Firestore subtree after `deleteUser()` succeeds. Decision 019 records the
+  trigger choice and its deploy/test contract.
 - Pending: the deploy (rules, then the function), the end-to-end deletion on build 24, and
   archiving `feeling-mindful-backend`.
 
@@ -123,6 +130,7 @@ accident, and a deploy from any other codebase cannot delete this function.
 - [Decision: Repository-Wide License Allowlist Gate](010-license-allowlist-gate.md)
 - [Decision: Per-Surface Dependabot with SDK-Owned Packages Excluded](011-dependabot-per-surface.md)
 - [Decision: Independent Deploys per Surface](012-independent-deploys.md)
+- [Decision: Simple Rituals account deletion finishes with an Auth onDelete Firestore cleanup](019-simple-rituals-auth-delete-firestore-cleanup.md)
 - [Decision: The Firestore rules and the Apple revoke function live in the monorepo's backend/firebase](../../apps/simplerituals/context/decisions/028-rules-and-revoke-function-in-backend-firebase.md)
   — the Simple Rituals mesh
 - [Decision: Apple token revocation runs on a server endpoint, never in the client](../../apps/simplerituals/context/decisions/010-server-side-apple-token-revocation.md)
