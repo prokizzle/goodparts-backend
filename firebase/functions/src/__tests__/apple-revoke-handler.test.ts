@@ -11,6 +11,10 @@ const APPLE_UID = "001234.abcdef.0001";
 const AUTHORIZATION_CODE = "c_apple_authorization_code";
 const ID_TOKEN = "caller-firebase-id-token";
 
+function authError(code: string, message = code): Error & { code: string } {
+  return Object.assign(new Error(message), { code });
+}
+
 interface RequestParts {
   method?: string;
   headers?: Record<string, string>;
@@ -172,10 +176,55 @@ describe("handleAppleRevokeRequest", () => {
     expect(logger.error).toHaveBeenCalledWith("Simple Rituals Apple token revocation failed", appleFailure);
   });
 
-  it("answers 503, not 401, when the ID token does not verify", async () => {
-    // The app treats any non-2xx as a failed deletion, so the distinction is only for
-    // the logs: an unverifiable token is not told apart from an outage.
-    const tokenFailure = new Error("auth/id-token-revoked");
+  it.each([
+    ["a malformed bearer token", authError("auth/argument-error"), "malformed bearer token"],
+    ["a revoked Firebase ID token", authError("auth/id-token-revoked"), "revoked Firebase ID token"],
+    ["an invalid Firebase ID token", authError("auth/invalid-id-token"), "invalid Firebase ID token"],
+    [
+      "an expired Firebase ID token reported in the message only",
+      new Error("token expired upstream (auth/id-token-expired)"),
+      "expired Firebase ID token",
+    ],
+    [
+      "a disabled Firebase user reported via errorInfo.code",
+      { errorInfo: { code: "auth/user-disabled" } },
+      "disabled Firebase user",
+    ],
+  ])("answers 401 and warns for %s", async (_label, tokenFailure, reason) => {
+    const deps = dependencies({
+      verifyIdToken: vi.fn(async () => {
+        throw tokenFailure;
+      }),
+    });
+
+    const { status, json } = await handle(revokeRequest(), deps);
+
+    expect(status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith({ error: "Unauthorized" });
+    expect(logger.warn).toHaveBeenCalledWith(`Simple Rituals Apple revocation rejected: ${reason}`);
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(deps.getUser).not.toHaveBeenCalled();
+    expect(deps.revoke).not.toHaveBeenCalled();
+  });
+
+  it("answers 401 and warns when the verified Firebase user no longer exists", async () => {
+    const deps = dependencies({
+      getUser: vi.fn(async () => {
+        throw authError("auth/user-not-found");
+      }),
+    });
+
+    const { status, json } = await handle(revokeRequest(), deps);
+
+    expect(status).toHaveBeenCalledWith(401);
+    expect(json).toHaveBeenCalledWith({ error: "Unauthorized" });
+    expect(logger.warn).toHaveBeenCalledWith("Simple Rituals Apple revocation rejected: missing Firebase user");
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(deps.revoke).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 when Firebase Auth itself fails", async () => {
+    const tokenFailure = authError("auth/internal-error", "internal auth outage");
     const deps = dependencies({
       verifyIdToken: vi.fn(async () => {
         throw tokenFailure;
@@ -187,21 +236,22 @@ describe("handleAppleRevokeRequest", () => {
     expect(status).toHaveBeenCalledWith(503);
     expect(json).toHaveBeenCalledWith({ error: "Apple revocation unavailable" });
     expect(logger.error).toHaveBeenCalledWith("Simple Rituals Apple revocation request failed", tokenFailure);
-    expect(deps.getUser).not.toHaveBeenCalled();
     expect(deps.revoke).not.toHaveBeenCalled();
   });
 
-  it("answers 503 when the user lookup fails", async () => {
+  it("answers 503 when verifyIdToken throws a non-Error value", async () => {
+    const tokenFailure = { unexpected: true };
     const deps = dependencies({
-      getUser: vi.fn(async () => {
-        throw new Error("auth/user-not-found");
+      verifyIdToken: vi.fn(async () => {
+        throw tokenFailure;
       }),
     });
 
-    const { status } = await handle(revokeRequest(), deps);
+    const { status, json } = await handle(revokeRequest(), deps);
 
     expect(status).toHaveBeenCalledWith(503);
-    expect(deps.revoke).not.toHaveBeenCalled();
+    expect(json).toHaveBeenCalledWith({ error: "Apple revocation unavailable" });
+    expect(logger.error).toHaveBeenCalledWith("Simple Rituals Apple revocation request failed", tokenFailure);
   });
 
   it("answers 503 when the client secret cannot be minted", async () => {

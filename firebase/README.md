@@ -34,13 +34,15 @@ export name, the region, the HTTPS trigger, the secrets and the instance cap.
   |---|---|
   | 204 | Revoked |
   | 405 | The method is not `POST` |
-  | 401 | No bearer token |
+  | 401 | No bearer token, or the Firebase ID token is invalid/revoked/for a deleted user |
   | 400 | The authorization code is missing, not a string, or too long |
   | 403 | The caller has no `apple.com` provider, or the code belongs to a different Apple account |
   | 502 | Apple refused the code exchange or the revocation |
-  | 503 | Anything else, including an invalid or revoked ID token |
+  | 503 | Anything else: Firebase/Auth outages, secret/config failures, or other unexpected server errors |
 
   The app aborts deletion on any non-2xx response, before it deletes any data.
+  Invalid or junk bearer tokens are not outages: the function answers 401 and logs a WARNING with
+  the rejection reason, so a production 5xx alert can page only on the real 502/503 paths.
 - **Invoker:** public, by design, because the bearer token is the authentication.
   `maxInstances: 5` caps what abuse of the endpoint can cost.
 - **Codebase:** `simplerituals`. A functions deploy deletes only functions of its own codebase
@@ -127,6 +129,62 @@ After a rules deploy, record the new ruleset id and sha256 in
 `apps/simplerituals/docs/security/firestore-rules-audit.md`. Then delete an Apple-linked account
 in the shipped app, and read the result in
 `npx --yes firebase-tools@15.30.2 functions:log --only simpleRitualsAppleRevoke --project goodparts-prod`.
+
+## Alerting on 5xx
+
+The repo carries the alert policy source at
+`render-simple-rituals-apple-revoke-alert.mjs`. It renders a Cloud Monitoring log-match alert
+that pages on Cloud Run request logs for POSTs served by the deployed
+`resource.labels.service_name="simpleritualsapplerevoke"` service when they return 5xx. That
+catches the normal 502/503 handler paths and also a platform-generated 500 before the handler can
+emit its own log line.
+
+For triage, the matching request log should have one of these function logs beside it:
+
+- `Simple Rituals Apple token revocation failed` — the 502 Apple path, including
+  `invalid_client` after a bad Apple key rotation.
+- `Simple Rituals Apple revocation request failed` — the 503 catch-all for real server-side
+  failures.
+
+The bearer-token rejection paths are intentionally below that threshold: invalid, revoked and
+deleted-user Firebase tokens answer 401 and log WARNING with a reason (`malformed bearer token`,
+`revoked Firebase ID token`, and so on), so probes do not page.
+
+Render the policy with Nick's notification channel resource name:
+
+```bash
+cd backend/firebase
+CHANNEL=projects/goodparts-prod/notificationChannels/REPLACE_WITH_NICKS_CHANNEL_ID
+node render-simple-rituals-apple-revoke-alert.mjs \
+  --notification-channel "$CHANNEL" \
+  --output /tmp/simpleRitualsAppleRevoke-5xx-alert.json
+```
+
+The renderer validates the full resource-name shape: `projects/goodparts-prod/notificationChannels/<one-channel-id>`.
+
+Then create or update the policy in Cloud Monitoring with that rendered JSON. Keep the display
+name `simpleRitualsAppleRevoke 5xx` so the policy is easy to find again.
+
+To verify the behavior after the code deploy and policy apply:
+
+```bash
+U=https://us-central1-goodparts-prod.cloudfunctions.net/simpleRitualsAppleRevoke
+curl -s -o /tmp/resp.json -w '%{http_code}\n' \
+  -X POST \
+  -H 'Authorization: Bearer not-a-jwt' \
+  -H 'Content-Type: application/json' \
+  -d '{"authorizationCode":"not-used"}' \
+  "$U"
+```
+
+- Expect `401`, not `503`.
+- In Logs Explorer / `functions:log`, expect a WARNING line
+  `Simple Rituals Apple revocation rejected: malformed bearer token`.
+- Confirm that this probe does **not** match the alert filter, because the request log is 401.
+- Nick's delivery path can be verified with Cloud Monitoring's notification-channel test send.
+- The alert filter itself can be verified against a historical request-log 502/503 entry (for
+  example an earlier `invalid_client` 502) whose resource label is
+  `service_name="simpleritualsapplerevoke"` before relying on it in production.
 
 ## Rollback
 

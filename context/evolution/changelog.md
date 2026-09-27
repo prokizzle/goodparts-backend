@@ -118,6 +118,22 @@
   - A purchase whose webhook has not landed when the claim runs has nothing to carry, and its late
     grant fails on the deleted A; Restore is the manual recovery. That is unlikely, since delivery
     takes seconds, but it is the reviewer's fast path.
+## 2026-09-26 — simpleRitualsAppleRevoke 5xx alert source and junk-token demotion (SIM-215)
+
+- `simpleRitualsAppleRevoke` no longer treats invalid, revoked or already-deleted Firebase ID
+  tokens as a generic outage. Those caller-auth failures now answer `401 Unauthorized` and log a
+  WARNING with a reason (`malformed bearer token`, `revoked Firebase ID token`, `missing Firebase user`)
+  instead of falling into the catch-all `503` + ERROR path.
+- The real outage paths stay loud: Apple's code exchange/revoke failures still log
+  `Simple Rituals Apple token revocation failed` and answer `502`; unexpected server-side failures
+  still log `Simple Rituals Apple revocation request failed` and answer `503`.
+- `backend/firebase/render-simple-rituals-apple-revoke-alert.mjs` is the repo-owned source for a
+  Cloud Monitoring log-match alert named `simpleRitualsAppleRevoke 5xx`, wired to Nick's
+  notification channel at apply time. It now validates the full
+  `projects/goodparts-prod/notificationChannels/<id>` resource-name shape and scopes the log
+  filter to `resource.labels.service_name="simpleritualsapplerevoke"` rather than a URL
+  substring. `backend/firebase/README.md` now documents rendering, applying and verifying that
+  alert, and the function contract table reflects the new `401` path.
 
 ## 2026-09-26 — The recovery sweeps fail a take after three requeues (GOO-769)
 

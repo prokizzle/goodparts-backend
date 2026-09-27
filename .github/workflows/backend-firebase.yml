@@ -63,6 +63,45 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The 5xx alert is rendered from checked-in source, with Nick's real channel bound only at
+      # apply time. Render it here with a dummy goodparts-prod channel name so syntax/policy-shape
+      # regressions fail in CI rather than after merge.
+      - name: Render Apple revoke 5xx alert policy
+        run: |
+          node ../render-simple-rituals-apple-revoke-alert.mjs \
+            --notification-channel projects/goodparts-prod/notificationChannels/12345 \
+            --output /tmp/simpleRitualsAppleRevoke-5xx-alert.json
+          node <<'NODE'
+          const fs = require('node:fs');
+          const policy = JSON.parse(fs.readFileSync('/tmp/simpleRitualsAppleRevoke-5xx-alert.json', 'utf8'));
+          const filter = policy.conditions?.[0]?.conditionMatchedLog?.filter;
+
+          if (policy.displayName !== 'simpleRitualsAppleRevoke 5xx') {
+            throw new Error('alert policy displayName drifted');
+          }
+          if (!Array.isArray(policy.notificationChannels) || policy.notificationChannels.length !== 1) {
+            throw new Error('alert policy must keep exactly one notification channel');
+          }
+          if (!Array.isArray(policy.conditions) || policy.conditions.length !== 1) {
+            throw new Error('alert policy must keep exactly one condition');
+          }
+          if (typeof filter !== 'string' || filter.length === 0) {
+            throw new Error('alert policy is missing its log filter');
+          }
+          for (const requiredTerm of [
+            'resource.type="cloud_run_revision"',
+            'resource.labels.service_name="simpleritualsapplerevoke"',
+            'logName="projects/goodparts-prod/logs/run.googleapis.com%2Frequests"',
+            'httpRequest.requestMethod="POST"',
+            'httpRequest.status>=500',
+            'httpRequest.status<600',
+          ]) {
+            if (!filter.includes(requiredTerm)) {
+              throw new Error(`alert policy filter drifted: missing ${requiredTerm}`);
+            }
+          }
+          NODE
+
       # Fails below 90% lines, branches, functions or statements (vitest.config.mts). Includes
       # the deploy contract test that pins the function name and region shipped builds call.
       - name: Unit tests with coverage

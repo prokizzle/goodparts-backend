@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-09-26 — backend-firebase CI now validates the Simple Rituals alert renderer
+
+- `.github/workflows/backend-firebase.yml` now renders `backend/firebase/render-simple-rituals-apple-revoke-alert.mjs`
+  with a dummy goodparts-prod notification-channel name and asserts the rendered policy's key
+  fields before the coverage suite: one notification channel, one condition, and the expected
+  Cloud Run request-log filter terms. That keeps the repo-owned alert-policy source for
+  `simpleRitualsAppleRevoke` from silently drifting into invalid syntax or shape.
+
 ## [Current State] - Context Mesh Added
 
 ### Existing Features (documented)

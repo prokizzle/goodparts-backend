@@ -73,6 +73,37 @@ export function appleIdTokenSubject(idToken: string | undefined): string | null 
   }
 }
 
+function errorCode(error: unknown): string | null {
+  if (typeof error === "object" && error !== null) {
+    const topLevelCode = (error as { code?: unknown }).code;
+    if (typeof topLevelCode === "string" && topLevelCode.length > 0) return topLevelCode;
+    const nestedCode = (error as { errorInfo?: { code?: unknown } }).errorInfo?.code;
+    if (typeof nestedCode === "string" && nestedCode.length > 0) return nestedCode;
+  }
+  if (!(error instanceof Error)) return null;
+  const match = error.message.match(/auth\/[a-z0-9-]+/i);
+  return match?.[0] ?? null;
+}
+
+function callerAuthFailureReason(error: unknown): string | null {
+  switch (errorCode(error)) {
+    case "auth/argument-error":
+      return "malformed bearer token";
+    case "auth/invalid-id-token":
+      return "invalid Firebase ID token";
+    case "auth/id-token-expired":
+      return "expired Firebase ID token";
+    case "auth/id-token-revoked":
+      return "revoked Firebase ID token";
+    case "auth/user-disabled":
+      return "disabled Firebase user";
+    case "auth/user-not-found":
+      return "missing Firebase user";
+    default:
+      return null;
+  }
+}
+
 /**
  * Revoke a user's Sign in with Apple session from a native authorization code.
  *
@@ -198,18 +229,31 @@ export async function handleAppleRevokeRequest(
   }
 
   try {
-    const decoded = await dependencies.verifyIdToken(token);
-    const user = await dependencies.getUser(decoded.uid);
-    const appleProvider = user.providerData.find(({ providerId }) => providerId === "apple.com");
-    if (!appleProvider) {
-      response.status(403).json({ error: "Apple account required" });
-      return;
+    let appleSubject: string;
+    try {
+      const decoded = await dependencies.verifyIdToken(token);
+      const user = await dependencies.getUser(decoded.uid);
+      const appleProvider = user.providerData.find(({ providerId }) => providerId === "apple.com");
+      if (!appleProvider) {
+        response.status(403).json({ error: "Apple account required" });
+        return;
+      }
+      appleSubject = appleProvider.uid;
+    } catch (authError) {
+      const reason = callerAuthFailureReason(authError);
+      if (reason !== null) {
+        // Probe traffic and dead sessions are client noise, not outages: keep them off the
+        // 5xx/error-log alert path by answering 401 and logging only a warning.
+        logger.warn(`Simple Rituals Apple revocation rejected: ${reason}`);
+        response.status(401).json({ error: "Unauthorized" });
+        return;
+      }
+      throw authError;
     }
 
     const clientSecret = dependencies.clientSecret();
-
     try {
-      await dependencies.revoke(authorizationCode, clientSecret, appleProvider.uid);
+      await dependencies.revoke(authorizationCode, clientSecret, appleSubject);
     } catch (revocationError) {
       if (revocationError instanceof AppleSubjectMismatchError) {
         logger.error("Simple Rituals Apple revocation rejected: authorization code identity mismatch");
