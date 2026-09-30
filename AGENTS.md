@@ -190,7 +190,7 @@ Scripts:
 
 ## Security Considerations
 
-- Never commit `.env`, service-role keys, OpenRouter keys, Firebase service-account JSON, or RevenueCat/admin secrets.
+- Never commit `.env`, service-role keys, AI Gateway keys, Firebase service-account JSON, or RevenueCat/admin secrets.
 - `DATABASE_URL` in production should use the Supabase pooler URL. The worker uses `prepare: false` to support transaction pooling.
 - Client access must go through RLS, grants, and RPCs. Do not grant broad table access to `anon` or `authenticated`.
 - Subscription and trial fields on `profiles` are server-managed. Clients must not be able to self-grant paid status or reset trial counters.

@@ -27,7 +27,8 @@ name: Scripts
 #   - visit-prompt-ids.test: the app's self-finding prompts
 #   - visit-stances.test: the app's stance vocabulary for Visits
 #   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
-#     policy, so both are filtered paths even though neither lives under backend/scripts
+#     policy, so both are filtered paths even though neither lives under backend/scripts;
+#     since GOO-864 also the worker's whole llm/ directory and service.yaml (gateway-only)
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
 #     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
 #   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
@@ -57,7 +58,9 @@ on:
       - "apps/goodparts/src/services/selfFindingPrompts.ts"
       # visit-stances.test.mjs reads the app's Visit stance vocabulary (GOO-609).
       - "apps/goodparts/src/data/partStances.ts"
-      - "backend/worker/src/llm/gateway.ts"
+      # provider-disclosure.test reads gateway.ts and factory.ts, and asserts no second
+      # adapter file exists beside them (GOO-864), so the whole directory is an input.
+      - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
@@ -95,7 +98,9 @@ on:
       - "apps/goodparts/src/services/selfFindingPrompts.ts"
       # visit-stances.test.mjs reads the app's Visit stance vocabulary (GOO-609).
       - "apps/goodparts/src/data/partStances.ts"
-      - "backend/worker/src/llm/gateway.ts"
+      # provider-disclosure.test reads gateway.ts and factory.ts, and asserts no second
+      # adapter file exists beside them (GOO-864), so the whole directory is an input.
+      - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"

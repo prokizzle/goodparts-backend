@@ -47,7 +47,6 @@ interface EmbeddingResponse {
   usage?: LlmUsage;
   provider?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
-  openrouter_metadata?: { provider_name?: string; provider?: string };
 }
 
 /**
@@ -58,7 +57,6 @@ interface EmbeddingResponse {
 export function servingProviderFromResponse(data: {
   provider?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
-  openrouter_metadata?: { provider_name?: string; provider?: string };
   // Current gateway chat shape (2026-08): provider nested in the first choice's
   // message; every top-level shape came back empty post-cutover (provider=null
   // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
@@ -84,8 +82,6 @@ export function servingProviderFromResponse(data: {
     data.gateway?.routing?.provider ??
     routing?.resolvedProvider ??
     routing?.finalProvider ??
-    data.openrouter_metadata?.provider_name ??
-    data.openrouter_metadata?.provider ??
     null
   );
 }

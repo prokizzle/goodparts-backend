@@ -582,7 +582,7 @@ describe("gatewayErrorDetail", () => {
 });
 
 // Zero Data Retention on Vercel AI Gateway (GOO-415) — the retention filter that
-// replaced OpenRouter's data_collection/zdr pair. Asserted because it is one field
+// replaced the retired OpenRouter adapter's data_collection/zdr pair. Asserted because it is one field
 // on a request body with no local effect: nothing fails, nothing looks different,
 // and deleting it would be silent.
 describe("zero data retention guarantee", () => {

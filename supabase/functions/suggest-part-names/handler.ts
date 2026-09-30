@@ -8,8 +8,8 @@
 //
 // Auth: the caller's JWT is forwarded to a per-request Supabase client, so every
 // read is RLS-scoped to the caller — a user can only get suggestions for their own
-// part. The OpenRouter key lives only in this edge function's env (never the DB or
-// the client).
+// part. The AI Gateway key (AI_GATEWAY_API_KEY) lives only in this edge function's
+// env (never the DB or the client).
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient } from '@supabase/supabase-js';
@@ -177,7 +177,6 @@ interface LlmUsage {
 export function servingProviderFromResponse(data: {
   provider?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
-  openrouter_metadata?: { provider_name?: string; provider?: string };
   // Current gateway chat shape (2026-08): provider nested in the first choice's
   // message; every top-level shape came back empty post-cutover (provider=null
   // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
@@ -202,9 +201,6 @@ export function servingProviderFromResponse(data: {
     data.gateway?.routing?.provider ??
     routing?.resolvedProvider ??
     routing?.finalProvider ??
-
-    data.openrouter_metadata?.provider_name ??
-    data.openrouter_metadata?.provider ??
     null
   );
 }
@@ -360,7 +356,6 @@ async function chatCompletion(
     usage?: LlmUsage;
     provider?: string;
     gateway?: { provider?: string; routing?: { provider?: string } };
-    openrouter_metadata?: { provider_name?: string; provider?: string };
   };
   const choice = data.choices?.[0];
 

@@ -28,8 +28,8 @@ export interface ChatOptions {
    * genuinely benefits from reasoning AND is given a large enough budget for both.
    *
    * The disable SHAPE is adapter-specific (see each AdapterConfig.reasoningPayload):
-   * the gateway needs `reasoning.effort: "none"` (GOO-421) while OpenRouter uses
-   * `reasoning.enabled: false`.
+   * the gateway needs `reasoning.effort: "none"` (GOO-421); `reasoning.enabled:
+   * false` only hides the text there.
    */
   reasoning?: boolean;
 }
@@ -49,7 +49,7 @@ export interface LlmPort {
  * drifts).
  */
 export interface AdapterConfig {
-  /** Human-readable provider name used in error messages ("AI Gateway", "OpenRouter"). */
+  /** Human-readable provider name used in error messages ("AI Gateway"). */
   label: string;
   /** OpenAI-compatible API root, no trailing slash (…/v1). Read lazily so tests can stub config. */
   baseUrl(): string;

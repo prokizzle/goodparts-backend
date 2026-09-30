@@ -121,7 +121,6 @@ export function servingProviderFromResponse(data: {
   model?: string;
   // Gateway routing metadata (shape varies; read defensively).
   gateway?: { provider?: string; routing?: { provider?: string } };
-  openrouter_metadata?: { provider_name?: string; provider?: string };
   // Current gateway chat shape (2026-08): the ONLY place the serving provider
   // appears is nested inside the first choice's message. Every top-level shape
   // above came back empty on real responses after the GOO-415 cutover deploy,
@@ -150,8 +149,6 @@ export function servingProviderFromResponse(data: {
     data.gateway?.routing?.provider ??
     routing?.resolvedProvider ??
     routing?.finalProvider ??
-    data.openrouter_metadata?.provider_name ??
-    data.openrouter_metadata?.provider ??
     undefined
   );
 }
@@ -201,9 +198,8 @@ function balancedObjectEnd(text: string, start: number): number {
  *
  * Nothing operational is lost. The parser position and the excerpt are only
  * meaningful against the payload they came from, and the payload is not stored
- * (the adapter's own privacy payload — gateway.ts's Zero Data Retention +
- * non-CN allowlist, or openrouter.ts's data_collection/zdr) — so at read time
- * the window can never be matched back to anything. "It did not parse" is the
+ * (gateway.ts's privacy payload: Zero Data Retention + the non-CN allowlist) —
+ * so at read time the window can never be matched back to anything. "It did not parse" is the
  * entire actionable fact.
  */
 export function extractJsonObject(raw: string): unknown {

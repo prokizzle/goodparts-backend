@@ -11,8 +11,8 @@ export interface LlmCallContext {
 
 export const llmContext = new AsyncLocalStorage<LlmCallContext>();
 
-/** Token/cost usage as returned by OpenRouter (cost present when the request
- * asks for `usage: { include: true }`). */
+/** Token/cost usage as returned by the AI Gateway's OpenAI-compatible surface
+ * (`cost` is present only when the response carries it). */
 export interface LlmUsage {
   prompt_tokens?: number;
   completion_tokens?: number;

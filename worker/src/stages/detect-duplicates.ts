@@ -190,7 +190,7 @@ export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): 
   return out.slice(0, MAX_PROMPTS_WRITTEN);
 }
 
-const EMBED_CONCURRENCY = 4; // don't burst OpenRouter with up to EMBED_CAP calls at once
+const EMBED_CONCURRENCY = 4; // don't burst the AI Gateway with up to EMBED_CAP calls at once
 
 /**
  * Resolve an embedding per part, reusing `parts.embedding` whenever the stored hash still

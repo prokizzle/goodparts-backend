@@ -19,23 +19,17 @@ export const config = {
   /** Postgres connection string for the Supabase database (use the pooler URL). */
   databaseUrl: required("DATABASE_URL"),
   /**
-   * Vercel AI Gateway API key for every chat + embedding call (GOO-415).
-   * OpenRouter credentials may remain in the environment for rollback only —
-   * production request paths must not reference them.
+   * Vercel AI Gateway API key for every chat + embedding call (GOO-415). The
+   * gateway is the only LLM route (GOO-864): there is no other provider's key
+   * or base URL in this config, so no environment value can send traffic
+   * anywhere else.
    */
   aiGatewayApiKey: required("AI_GATEWAY_API_KEY"),
   aiGatewayBaseUrl: process.env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1",
-  // OpenRouter is the rollback/shadow adapter (GOO-418) — NOT required to boot.
-  // `?? ""` is the fail-closed convention: an empty key makes the adapter reject
-  // its first call with a permanent error instead of opening an anonymous hole,
-  // and required() here would make the non-default provider a boot dependency.
-  openRouterApiKey: process.env.OPENROUTER_API_KEY ?? "",
-  openRouterBaseUrl: process.env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
-  // Which adapter serves LlmPort (GOO-418). "vercel" is the explicit production
-  // default; "openrouter" is the rollback lever. Validated in factory.ts at
-  // startup — an unrecognized value must fail the boot, not silently fall back
-  // to a provider nobody chose (fail-closed convention, decision 007).
-  llmProvider: process.env.LLM_PROVIDER ?? "vercel",
+  // Read only so llm/factory.ts can reject a stale value at startup (fail-closed,
+  // decision 007). It selects nothing: unset or "vercel" boots, anything else
+  // (e.g. the retired rollback value) throws.
+  llmProvider: process.env.LLM_PROVIDER,
   /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
   sentryDsn: process.env.SENTRY_DSN ?? null,
   /** Deploy environment tag for Sentry events. */

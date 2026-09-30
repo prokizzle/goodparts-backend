@@ -14,6 +14,25 @@
   exists under the lock. pgTAP `pgmq_retention_test.sql` covers the purge, the hand-off, both
   retention sweeps, grants, and account deletion when immediate purge times out.
 - Needs a worker redeploy after merge (`worker/deploy.sh`).
+## 2026-09-30 — The AI Gateway is the only LLM route; OpenRouter removed (GOO-864)
+
+- **Finding** (GOO-666 E2): the OpenRouter rollback path was still live. One `LLM_PROVIDER` edit in
+  `worker/service.yaml` would have sent journal text to OpenRouter, which has no non-CN allowlist
+  and is not in the published recipient list, and `OPENROUTER_API_KEY` was still mounted.
+- **Change**: `worker/src/llm/openrouter.ts` and its test are deleted; the gateway is the only
+  `AdapterConfig`. `LLM_PROVIDER` selects nothing and fails the boot on any value but unset or
+  `vercel`; `AI_GATEWAY_BASE_URL` fails the boot unless it is `https` on `ai-gateway.vercel.sh`.
+  `service.yaml` no longer sets `LLM_PROVIDER` or mounts `OPENROUTER_API_KEY`. The dead
+  `openrouter_metadata` parsing is gone from the worker, `embed-query` and `suggest-part-names`.
+- **Guards**: the privacy contract test requires exactly one adapter and no OpenRouter mention in
+  production sources; `provider-disclosure.test.mjs` checks `service.yaml` and the factory, and
+  `backend-scripts.yml` now filters on all of `worker/src/llm/**`.
+- **Evals**: the promptfoo configs call the gateway with `AI_GATEWAY_API_KEY`; reasoning-off uses
+  the gateway's `effort: "none"`. Their inputs were checked and are all synthetic, and the README
+  says they must never run on real data.
+- **Deploy**: code via `deploy.sh`, settings via `deploy-config.sh`, either order. Delete the
+  `OPENROUTER_API_KEY` secret only after `deploy-config.sh` has applied the new `service.yaml`.
+  Decision 005 has the amendment. The `llm_calls` migration is unchanged.
 
 ## 2026-09-30 — Accepted: app-scoped sessions (decision 022, GOO-853 spike)
 

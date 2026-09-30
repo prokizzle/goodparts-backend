@@ -132,8 +132,8 @@ const allSources = ROOTS.flatMap(sourceFiles).map((path) => ({
 const ZDR_INLINE = /zeroDataRetention:\s*true/;
 /**
  * GOO-653. Implied by ZDR on the gateway, but asserted wherever ZDR is, so that the three
- * hand-written copies cannot drift apart on it the way the asymmetry with openrouter.ts
- * once read as a missing guarantee.
+ * hand-written copies cannot drift apart on it the way the asymmetry with the retired
+ * OpenRouter adapter once read as a missing guarantee.
  */
 const TRAINING_INLINE = /disallowPromptTraining:\s*true/;
 /** Worker bodies spread the active adapter's privacy payload, not the helper by name (GOO-418). */
@@ -414,17 +414,18 @@ describe("AI Gateway privacy contract", () => {
     });
   }
 
-  it.each(callSites.map((c) => c.relative))(
-    "%s does not reference OpenRouter in the production request path",
-    (relative) => {
-      const site = callSites.find((c) => c.relative === relative)!;
-      // Comments/docs about the migration may mention OpenRouter; request URLs and env
-      // reads for OPENROUTER_* must be gone from call-site modules.
-      expect(site.source).not.toMatch(/openrouter\.ai/i);
-      expect(site.source).not.toMatch(/OPENROUTER_API_KEY/);
-      expect(site.source).not.toMatch(/OPENROUTER_BASE_URL/);
-    },
-  );
+  /**
+   * GOO-864: the gateway is the only route. Not just call sites — every production
+   * source file under worker/src and supabase/functions. The OpenRouter adapter, its
+   * key and base URL, the LLM_PROVIDER switch and its response-metadata parsing are
+   * all gone, so any mention at all is a regression (a comment included: a stale one
+   * is how the rollback lever read as live long after the cutover).
+   */
+  it.each(allSources.map((c) => c.relative))("%s does not reference OpenRouter", (relative) => {
+    const file = allSources.find((c) => c.relative === relative)!;
+    expect(file.source).not.toMatch(/openrouter/i);
+    expect(file.source).not.toMatch(/OPENROUTER_/);
+  });
 
   /**
    * Adapter totality (GOO-418): every AdapterConfig in worker/src/llm must carry
@@ -438,7 +439,6 @@ describe("AI Gateway privacy contract", () => {
       /disallowPromptTraining:\s*true/,
       /only:\s*gatewayAllowedProviders\b/,
     ],
-    "worker/src/llm/openrouter.ts": [/data_collection:\s*["']deny["']/, /zdr:\s*true/],
   };
 
   it("knows every adapter, and every adapter passes its privacy-shape checks", () => {
@@ -447,7 +447,12 @@ describe("AI Gateway privacy contract", () => {
       .map((path) => ({ relative: path.slice(REPO.length + 1), source: readFileSync(path, "utf8") }))
       .filter(({ source }) => /AdapterConfig\s*=\s*{/.test(source));
 
-    expect(adapters.length, "no AdapterConfig declarations found — scan broken?").toBeGreaterThanOrEqual(2);
+    // Exactly one adapter since GOO-864: a second AdapterConfig is a second route and
+    // needs a decision (005), not just a privacy shape added to the table above.
+    expect(
+      adapters.map((a) => a.relative),
+      "the worker must have exactly one LLM adapter: the gateway (GOO-864)",
+    ).toEqual(["worker/src/llm/gateway.ts"]);
     for (const { relative, source } of adapters) {
       const shapes = ADAPTER_PRIVACY[relative];
       expect(shapes, `${relative} declares an AdapterConfig this contract does not know — add its privacy shape`).toBeDefined();
@@ -455,10 +460,5 @@ describe("AI Gateway privacy contract", () => {
         expect(source, `${relative} privacy payload lost ${shape}`).toMatch(shape);
       }
     }
-  });
-
-  it("the OpenRouter payload object carries exactly the two privacy controls", async () => {
-    const { openRouterPrivacyOptions } = await import("../llm/openrouter.ts");
-    expect(openRouterPrivacyOptions).toEqual({ provider: { data_collection: "deny", zdr: true } });
   });
 });

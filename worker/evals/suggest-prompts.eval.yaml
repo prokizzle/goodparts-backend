@@ -5,7 +5,7 @@
 # cheapest/best" but "does the prompt reliably produce ANCHORED questions".
 #
 # Run from worker/evals/:
-#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c suggest-prompts.eval.yaml
+#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 #   npx promptfoo@latest view
 #
 # Records below are SYNTHETIC — never commit real user parts, descriptions or summaries
@@ -30,12 +30,16 @@ prompts:
   - file://suggest-prompts.prompt.js
 
 providers:
-  - id: openrouter:deepseek/deepseek-v4-pro
+  - id: openai:chat:deepseek/deepseek-v4-pro
     config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.5
       response_format: { type: json_object }
-  - id: openrouter:deepseek/deepseek-v4-flash
+  - id: openai:chat:deepseek/deepseek-v4-flash
     config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.5
       response_format: { type: json_object }
 
@@ -46,7 +50,11 @@ defaultTest:
     # stronger model than the ones under test is the point. (`promptfoo validate`
     # confirms a grader outside `providers:` is valid; in promptfooconfig.yaml Sonnet
     # appears in both lists only because there it IS a candidate under comparison.)
-    provider: openrouter:anthropic/claude-sonnet-4.6
+    provider:
+      id: openai:chat:anthropic/claude-sonnet-4.6
+      config:
+        apiBaseUrl: https://ai-gateway.vercel.sh/v1
+        apiKeyEnvar: AI_GATEWAY_API_KEY
   assert:
     - type: is-json
     - type: javascript

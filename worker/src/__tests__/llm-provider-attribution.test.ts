@@ -57,11 +57,16 @@ describe("serving-provider extraction", () => {
     ).toBe("azure");
   });
 
-  it("still reads the legacy top-level shapes", () => {
+  it("still reads the legacy top-level gateway shapes", () => {
     expect(servingProviderFromResponse({ provider: "Novita" })).toBe("Novita");
-    expect(servingProviderFromResponse({ openrouter_metadata: { provider_name: "Baseten" } })).toBe(
-      "Baseten",
+    expect(servingProviderFromResponse({ gateway: { routing: { provider: "baseten" } } })).toBe(
+      "baseten",
     );
+  });
+
+  it("no longer reads OpenRouter's metadata — the gateway is the only route (GOO-864)", () => {
+    const openRouterShaped = { openrouter_metadata: { provider_name: "Baseten" } };
+    expect(servingProviderFromResponse(openRouterShaped as never)).toBeUndefined();
   });
 
   it("reads the embeddings shape — top-level providerMetadata routing", () => {

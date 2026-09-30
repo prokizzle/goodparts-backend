@@ -12,7 +12,7 @@
 # own-experience rule this eval motivated (OWN_EXPERIENCE_GUIDE in stages/analyze.ts).
 #
 # Run from worker/evals/:
-#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c import-quality.eval.yaml
+#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c import-quality.eval.yaml
 #
 # Every entry is SYNTHETIC. Never paste real journal text or real ChatGPT exports here.
 description: Imported-text analyze quality (GOO-619)
@@ -21,9 +21,11 @@ prompts:
   - file://analyze.prompt.js
 
 providers:
-  - id: openrouter:deepseek/deepseek-v4-pro
+  - id: openai:chat:deepseek/deepseek-v4-pro
     label: analyze (production model)
     config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.4
       response_format: { type: json_object }
       # As in production: reasoning off for analyze (llm/gateway.ts sends effort "none") and the
@@ -33,14 +35,18 @@ providers:
       # budget reasoning and returned no JSON, which measured the harness, not the analyzer.
       max_tokens: 4096
       passthrough:
-        reasoning: { enabled: false }
+        reasoning: { effort: "none" }
 
 evaluateOptions:
   repeat: 3
 
 defaultTest:
   options:
-    provider: openrouter:anthropic/claude-sonnet-4.6
+    provider:
+      id: openai:chat:anthropic/claude-sonnet-4.6
+      config:
+        apiBaseUrl: https://ai-gateway.vercel.sh/v1
+        apiKeyEnvar: AI_GATEWAY_API_KEY
   assert:
     - type: javascript
       value: file://assert-import-parts.js

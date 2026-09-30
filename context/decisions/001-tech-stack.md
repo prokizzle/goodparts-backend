@@ -270,3 +270,4 @@ in [the changelog](../evolution/changelog.md).
 - **Created**: 2026-07-28 (Phase: Intent)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
+- **Historical**: its OpenRouter mentions describe the provider before GOO-415 (2026-08-10). Vercel AI Gateway is the only LLM route since GOO-864 (2026-09-30); see decision 005's amendment.

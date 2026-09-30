@@ -148,6 +148,44 @@ streaming or tool-use requirements, or a third adapter making dual fetch
 maintenance more expensive than the SDK's bundle/abstraction cost — and even
 then, behind this same port; stages never import `generateText`.
 
+## Amendment — 2026-09-30: the gateway is the only route (GOO-864)
+
+The OpenRouter rollback adapter is removed. GOO-666's processor-contracts review (finding E2)
+found the rollback path still live: one `LLM_PROVIDER=openrouter` edit in `service.yaml`, applied
+by `deploy-config.sh`, would have sent every transcript to OpenRouter, which carries no non-CN
+allowlist (the residency caveat above), and to recipients the public disclosure does not name.
+The key was still mounted from Secret Manager. A lever that is never pulled only has a cost, and
+the cost here was a route around the disclosure.
+
+What changed:
+
+- `worker/src/llm/openrouter.ts` is deleted. `gateway.ts` is the only `AdapterConfig`, and
+  `createLlmPort` builds nothing else. The GOO-418 port and single HTTP engine stay: they carry
+  the retry, truncation and telemetry reasons above, not the second adapter.
+- `LLM_PROVIDER` no longer selects anything. It is still read, fail-closed (decision 007): unset
+  or `vercel` boots, anything else stops the boot with an error naming GOO-864, so a stale
+  `openrouter` cannot be served the gateway silently.
+- `AI_GATEWAY_BASE_URL` may change the path but not the host: anything that is not `https` on
+  `ai-gateway.vercel.sh` stops the boot. It was the remaining env value that could redirect the
+  traffic, because the request body leaves before an auth failure comes back.
+- `service.yaml` drops `LLM_PROVIDER` and the `OPENROUTER_API_KEY` secret mount. `config.ts` has
+  no OpenRouter key or base URL, and the dead `openrouter_metadata` provider parsing is gone from
+  the worker and both edge functions.
+- `gateway-privacy-contract.test.ts` requires exactly one adapter and no mention of OpenRouter in
+  any production source under `worker/src` or `supabase/functions`.
+  `scripts/provider-disclosure.test.mjs` asserts the same gateway-only shape of `service.yaml` and
+  the factory, so adding a route back fails beside the disclosure it would change.
+- The promptfoo evals now call the gateway (`openai:chat:<model>` with `apiBaseUrl`
+  `https://ai-gateway.vercel.sh/v1`, `AI_GATEWAY_API_KEY`). They do not send the production
+  privacy payload, so they are restricted to synthetic inputs; every `vars` value was checked on
+  2026-09-30 and is invented (see `worker/evals/README.md`).
+
+**Rollback is now a code change.** If the gateway fails, the recovery is a new adapter reviewed
+against the disclosure (`apps/goodparts-web/src/lib/subprocessors.json`) and this decision, not an
+env flip. Revoking the OpenRouter key and deleting its Secret Manager secret are owner steps,
+tracked on GOO-864. The historical OpenRouter calls before 2026-08-14 stay in `llm_calls` as
+they are (GOO-666 E3). The mentions of OpenRouter above this amendment are history.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)
@@ -164,3 +202,4 @@ then, behind this same port; stages never import `generateText`.
 - **Created**: 2026-07-28 (Phase: Intent)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
+- **Amended**: 2026-09-30 (GOO-864): the gateway is the only route; OpenRouter removed

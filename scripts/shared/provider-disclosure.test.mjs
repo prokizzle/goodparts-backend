@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * The published privacy policy must name the processors that actually receive journal text.
@@ -92,9 +92,20 @@ test('the privacy page renders the maintained inventory and review date', () => 
   ]) assert.ok(page.includes(expression), `privacy page stopped rendering ${expression}`);
 });
 
-test('the configured worker route still matches the gateway disclosure', () => {
-  // The rollback adapter has different recipients; switching it requires a disclosure review.
+test('the gateway is the only route the worker can be configured to use', () => {
+  // GOO-864. The disclosure names the gateway's providers and no one else, so no deploy
+  // setting may reach a different recipient. The OpenRouter rollback adapter, its key
+  // mount and the LLM_PROVIDER switch are gone; a route added back needs a disclosure
+  // review first, and this is where that shows up.
   const deployment = read(new URL('../worker/service.yaml', import.meta.url));
-  assert.match(deployment, /name: LLM_PROVIDER\s+value: vercel\b/,
-    'review the public recipient inventory before changing the deployed LLM provider');
+  assert.doesNotMatch(deployment, /name: LLM_PROVIDER\b/,
+    'LLM_PROVIDER selects nothing now; review the recipient inventory before adding a route');
+  assert.doesNotMatch(deployment, /OPENROUTER/i,
+    'the worker must not hold an OpenRouter credential; review the recipient inventory');
+  assert.equal(existsSync(new URL('../worker/src/llm/openrouter.ts', import.meta.url)), false,
+    'a second LLM adapter needs a disclosure review (decision 005)');
+  const factory = read(new URL('../worker/src/llm/factory.ts', import.meta.url));
+  assert.match(factory, /return createHttpLlmPort\(gatewayAdapterConfig\);/);
+  assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
+    'the factory builds exactly one adapter: the gateway');
 });

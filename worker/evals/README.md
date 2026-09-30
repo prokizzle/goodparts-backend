@@ -10,10 +10,26 @@ worker.
 
 ```bash
 cd worker/evals
-export OPENROUTER_API_KEY=...        # same key the worker uses
+export AI_GATEWAY_API_KEY=...        # a Vercel AI Gateway key; use a dev key, not production's
 npx promptfoo@latest eval            # runs every entry × every provider
 npx promptfoo@latest view            # side-by-side results + per-provider cost & tokens
 ```
+
+## Route and data (GOO-864)
+
+Every eval calls models through Vercel AI Gateway, the same route as the worker: promptfoo's
+OpenAI-compatible provider (`openai:chat:<gateway model id>`) with `apiBaseUrl:
+https://ai-gateway.vercel.sh/v1` and `apiKeyEnvar: AI_GATEWAY_API_KEY`, graders included.
+OpenRouter is gone from the worker and from these configs; do not add it back.
+
+The evals do **not** send the worker's privacy payload (Zero Data Retention, no prompt
+training, the non-CN `only` allowlist), because the grader and comparison models are not all
+served by providers that meet it. That is acceptable only because every input is synthetic:
+each `vars` value in every `*.eval.yaml` and `promptfooconfig.yaml` was read on 2026-09-30
+and is invented text (made-up entries, parts, letters and chat exports, plus one public-domain
+poem). **Never run these evals on real journal text, parts, summaries or exports, and never
+commit any.** If an eval ever needs real data, it must first carry the same
+`providerOptions.gateway` payload as `worker/src/llm/gateway.ts` (via `passthrough`).
 
 ## What it checks
 
@@ -65,7 +81,7 @@ reliably produce anchored questions**.
 
 ```bash
 cd worker/evals
-export OPENROUTER_API_KEY=...
+export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 npx promptfoo@latest view
 ```
@@ -131,7 +147,7 @@ or a quoted author). The rubric judges whether each part is honest.
 
 ```bash
 cd worker/evals
-export OPENROUTER_API_KEY=...
+export AI_GATEWAY_API_KEY=...
 npx promptfoo@latest eval -c import-quality.eval.yaml
 ```
 

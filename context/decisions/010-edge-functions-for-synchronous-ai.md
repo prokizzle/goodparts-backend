@@ -81,6 +81,9 @@ On why the caller's JWT is forwarded, from `supabase/functions/suggest-part-name
 // the client).
 ```
 
+(Quoted as written before the gateway cutover. Since GOO-864 the comment names the AI Gateway
+key, `AI_GATEWAY_API_KEY`, which is what the function has used since GOO-415.)
+
 The two reads in that function carry the same note inline — `// RLS scopes both reads to
 the caller — a user can't request another's part.` — so authorization is not re-implemented
 in the function; it is inherited from the database policies that already govern the tables.
@@ -152,3 +155,4 @@ Outcomes to be documented as the project evolves.
 - **Created**: 2026-07-28 (Phase: Intent)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
+- **Historical**: its OpenRouter mentions describe the provider before GOO-415 (2026-08-10). Vercel AI Gateway is the only LLM route since GOO-864 (2026-09-30); see decision 005's amendment.

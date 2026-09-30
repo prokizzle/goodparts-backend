@@ -25,7 +25,6 @@ type ChatResponse = {
   provider?: string;
   model?: string;
   gateway?: { provider?: string; routing?: { provider?: string } };
-  openrouter_metadata?: { provider_name?: string; provider?: string };
 };
 
 /**

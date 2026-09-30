@@ -9,7 +9,7 @@
 # is unambiguous. Entries are SYNTHETIC — never commit real user journal text here.
 #
 # Run from worker/evals/:
-#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c role-category.eval.yaml
+#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c role-category.eval.yaml
 description: roleCategory accuracy — bare vs archetype names vs functional guide vs guide+descriptions
 
 prompts:
@@ -23,8 +23,10 @@ prompts:
     label: guide + archetype descriptions
 
 providers:
-  - id: openrouter:deepseek/deepseek-v4-pro
+  - id: openai:chat:deepseek/deepseek-v4-pro
     config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.4
       response_format: { type: json_object }
       # 4096 to match the worker's analyze call. Without it promptfoo defaults to 1024

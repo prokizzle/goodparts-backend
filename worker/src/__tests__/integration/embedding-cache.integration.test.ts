@@ -17,7 +17,7 @@ import { axisVector, describeDb, seedUser, teardown, VECTOR_DIM, type Fixture } 
  * The consequence of a mismatch is quiet. `parseVectorLiteral` returns null for anything
  * malformed, and null is a cache miss, so the cache would simply never hit — the entity
  * embeddings would be recomputed on every entry and the only symptom would be an
- * OpenRouter bill that grew with usage rather than with new entities.
+ * AI Gateway bill that grew with usage rather than with new entities.
  *
  * halfvec is also lossy: it stores 16-bit floats, so a value that survives the trip is not
  * necessarily the value that went in. These assert the round-trip to that precision

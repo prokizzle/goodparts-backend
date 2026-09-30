@@ -3,7 +3,7 @@
 ## Context
 
 The worker is a long-running external process that holds credentials nothing else in
-the system holds: the OpenRouter key, the AssemblyAI key, the Supabase service-role
+the system holds: the LLM provider key (OpenRouter's then; the AI Gateway's, the only route, since GOO-864), the AssemblyAI key, the Supabase service-role
 key, and the shared secrets that authenticate three separate inbound HTTP endpoints
 (the RevenueCat subscription webhook, the AssemblyAI transcription-completion webhook,
 and an admin backfill endpoint). It runs on a platform where a deploy can be shipped

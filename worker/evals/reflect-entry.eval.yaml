@@ -24,7 +24,7 @@
 # consent), so each case passes the mode the gate would pick. The model never picks its own depth.
 #
 # Run from worker/evals/:
-#   OPENROUTER_API_KEY=... npx promptfoo@latest eval -c reflect-entry.eval.yaml
+#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c reflect-entry.eval.yaml
 #
 # Every entry is SYNTHETIC. Never paste real journal text here.
 description: Entry reflection quality (GOO-763)
@@ -33,14 +33,16 @@ prompts:
   - file://reflect-entry.prompt.js
 
 providers:
-  - id: openrouter:deepseek/deepseek-v4-pro
+  - id: openai:chat:deepseek/deepseek-v4-pro
     label: reflect (production model)
     config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.5
       response_format: { type: json_object }
       max_tokens: 1024
       passthrough:
-        reasoning: { enabled: false }
+        reasoning: { effort: "none" }
 
 evaluateOptions:
   # 5, not 3: with 3 the same setup scored 19/24 and 17/24 on consecutive runs.
@@ -54,7 +56,11 @@ defaultTest:
     letter_name: ""
   options:
     # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
-    provider: openrouter:anthropic/claude-sonnet-4.6
+    provider:
+      id: openai:chat:anthropic/claude-sonnet-4.6
+      config:
+        apiBaseUrl: https://ai-gateway.vercel.sh/v1
+        apiKeyEnvar: AI_GATEWAY_API_KEY
   assert:
     - type: javascript
       value: file://assert-reflection.js

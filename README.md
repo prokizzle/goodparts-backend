@@ -18,7 +18,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Worker | Node.js 24 (LTS), TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
 | DB access | `postgres` 3.4 (`prepare: false` for Supavisor transaction pooling) |
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
-| LLM / embeddings | OpenRouter (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
+| LLM / embeddings | Vercel AI Gateway, the only route (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
 | Error reporting | Sentry (`@sentry/node` 10.75.3) — no-op without `SENTRY_DSN` |
 | Worker tests | Vitest 5.0.2 |
@@ -338,7 +338,7 @@ It has no counterpart to `backend-scripts.yml`'s unit tests, supabase-js pin gua
 6. Keep `README.md`, `AGENTS.md`, and `CLAUDE.md` in sync when commands, setup, or architecture change.
 7. Keep changes scoped to the requested behavior — no unrelated refactors, no reverting unrelated working-tree changes.
 
-Never commit `.env`, service-role keys, OpenRouter or AssemblyAI keys, Firebase service-account JSON, or RevenueCat/admin secrets. Never put real user journal text in tests or eval fixtures.
+Never commit `.env`, service-role keys, AI Gateway or AssemblyAI keys, Firebase service-account JSON, or RevenueCat/admin secrets. Never put real user journal text in tests or eval fixtures.
 
 Reference implementations worth reading before writing similar code:
 

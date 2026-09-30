@@ -115,3 +115,5 @@ is real and the products that receive content are known.
   gateway account's terms and belongs with the owner alongside GOO-652.
 - **Revisit if** the provider allowlist changes, ZDR is relaxed for any request, or the gateway
   is swapped — each changes who can receive journal text.
+- **Historical**: the `openrouter.ts` comparisons above refer to the rollback adapter that
+  GOO-864 (2026-09-30) deleted; the gateway is now the only route (decision 005 amendment).

@@ -38,8 +38,8 @@ export const gatewayZdrOptions = {
       // ZDR-compliant providers also disallow prompt training, but not all providers
       // that disallow prompt training offer full zero data retention."
       // (https://vercel.com/docs/ai-gateway/security-and-compliance/disallow-prompt-training)
-      // So openrouter.ts pairing `data_collection: "deny"` with `zdr: true` is not a
-      // gap this adapter was missing -- OpenRouter's flags are independent; these nest.
+      // (The retired rollback adapter, GOO-418, sent two independent flags, `data_collection:
+      // "deny"` and `zdr: true`; on the gateway the two nest, so this is not a gap.)
       //
       // Filters combine as AND, and every provider in gatewayAllowedProviders is on
       // Vercel's no-prompt-training list (checked 2026-09-18), so this removes no route.
@@ -101,7 +101,7 @@ export function gatewayReasoningOptions(allowReasoning: boolean | undefined): {
   return { reasoning: { effort: "none" } };
 }
 
-/** Production default adapter (GOO-415): Vercel AI Gateway, OpenAI-compatible surface. */
+/** The only adapter (GOO-415, GOO-864): Vercel AI Gateway, OpenAI-compatible surface. */
 export const gatewayAdapterConfig: AdapterConfig = {
   label: "AI Gateway",
   baseUrl: () => config.aiGatewayBaseUrl,

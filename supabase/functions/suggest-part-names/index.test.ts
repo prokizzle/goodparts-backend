@@ -125,7 +125,7 @@ Deno.test('buildUser handles missing description and quotes', () => {
   assertEquals(out.includes('quotes: (none)'), true);
 });
 
-// Handler branches that return before touching Supabase/OpenRouter (no network).
+// Handler branches that return before touching Supabase/the AI Gateway (no network).
 Deno.test('handler answers OPTIONS preflight', async () => {
   const res = await handler(new Request('http://localhost', { method: 'OPTIONS' }));
   assertEquals(res.status, 200);

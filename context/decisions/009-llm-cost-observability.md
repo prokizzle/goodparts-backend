@@ -214,9 +214,10 @@ Outcomes to be documented as the project evolves.
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Usage and Cost Observability](../intent/feature-usage-cost-observability.md)
-- [Decision: OpenRouter Routing with Per-Stage Models](005-llm-provider-routing.md)
+- [Decision: Vercel AI Gateway Routing with Per-Stage Models](005-llm-provider-routing.md)
 
 ## Status
 - **Created**: 2026-07-28 (Phase: Intent)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
+- **Historical**: its OpenRouter mentions describe the provider before GOO-415 (2026-08-10). Vercel AI Gateway is the only LLM route since GOO-864 (2026-09-30); see decision 005's amendment.
