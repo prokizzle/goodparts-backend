@@ -13,6 +13,12 @@ description: Analyze-stage model comparison — DeepSeek V4 Pro/Flash vs Sonnet 
 prompts:
   - file://analyze.prompt.js
 
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# analyze (stages/analyze.ts: temperature 0.4, maxTokens 4096). The judge sets its own.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.4"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
 providers:
   - id: openai:chat:deepseek/deepseek-v4-pro
     config:
@@ -32,15 +38,13 @@ providers:
       apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.4
       response_format: { type: json_object }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
 
 defaultTest:
-  # Grade the rubric with a strong judge over the AI Gateway (only needs AI_GATEWAY_API_KEY).
+  # Grade the rubric with the fixed judge, Sonnet 4.6 on Bedrock (providers/judge.yaml, GOO-871).
   options:
-    provider:
-      id: openai:chat:anthropic/claude-sonnet-4.6
-      config:
-        apiBaseUrl: https://ai-gateway.vercel.sh/v1
-        apiKeyEnvar: AI_GATEWAY_API_KEY
+    provider: file://providers/judge.yaml
   assert:
     - type: is-json
     - type: javascript

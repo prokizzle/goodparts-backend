@@ -22,6 +22,12 @@ prompts:
   - id: file://role-category.prompt.js:guideDescriptions
     label: guide + archetype descriptions
 
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# analyze (stages/analyze.ts: temperature 0.4, maxTokens 4096).
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.4"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
 providers:
   - id: openai:chat:deepseek/deepseek-v4-pro
     config:
@@ -35,6 +41,8 @@ providers:
       # unparseable rather than for misclassifying. That is GOO-351 again, and it makes
       # the eval measure truncation instead of the thing it was written to measure.
       max_tokens: 4096
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
 
 defaultTest:
   assert:

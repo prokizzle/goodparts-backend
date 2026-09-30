@@ -1,0 +1,110 @@
+// Contract (GOO-871): the cleaning, summaries and synthesize eval prompts are the prompts production
+// sends. Same obligation, and the same reason, as analyze-prompt-sync.test.ts: promptfoo cannot
+// import the worker's .ts modules, so each eval keeps a copy and this test holds it byte for byte.
+import { describe, expect, test } from "vitest";
+import { SYSTEM as CLEANUP_SYSTEM } from "../stages/cleanup.ts";
+import { DEPTH_VERDICTS, depthReflectionInstruction } from "../stages/depthGate.ts";
+import { buildPartSummaryPrompt, SYSTEM as PART_SYSTEM, type PartSummaryInput } from "../stages/summarize-parts.ts";
+import { buildSummaryPrompt, buildSummarySystem, type SummaryPromptInput } from "../stages/summarize-persons.ts";
+import { buildPrompt, SYSTEM as SYNTH_SYSTEM, type InsightSourceEntry } from "../stages/synthesize-memory.ts";
+
+type Message = { role: string; content: string };
+type PromptFn = (args: { vars: Record<string, string> }) => Message[];
+
+async function load<T>(file: string): Promise<T> {
+  return (await import(new URL(`../../evals/${file}`, import.meta.url).href)) as T;
+}
+
+describe("cleaning eval prompt mirrors stages/cleanup.ts", () => {
+  test("system is SYSTEM and the user turn is the raw transcript", async () => {
+    const { default: prompt } = await load<{ default: PromptFn }>("cleaning.prompt.js");
+    expect(prompt({ vars: { transcript: "um so yeah" } })).toEqual([
+      { role: "system", content: CLEANUP_SYSTEM },
+      { role: "user", content: "um so yeah" },
+    ]);
+  });
+});
+
+describe("summaries eval prompt mirrors the summarize stages", () => {
+  const part: PartSummaryInput = {
+    partName: "The Planner",
+    roleCategory: "MANAGER",
+    frequency: 3,
+    description: "Plans ahead",
+    appearances: [
+      { quote: "lists again", sentiment: -0.2 },
+      { quote: "no sentiment", sentiment: null },
+    ],
+  };
+
+  test.each([part, { ...part, description: null, appearances: [] }])("part turn matches production", async (input) => {
+    const { default: prompt } = await load<{ default: PromptFn }>("summaries.prompt.js");
+    expect(prompt({ vars: { stage: "part", subject: JSON.stringify(input) } })).toEqual([
+      { role: "system", content: PART_SYSTEM },
+      { role: "user", content: buildPartSummaryPrompt(input) },
+    ]);
+  });
+
+  test.each(["person", "pet", "place", "situation", "unknown"])("%s turn matches production", async (kind) => {
+    const { default: prompt } = await load<{ default: PromptFn }>("summaries.prompt.js");
+    for (const relationship of ["sister", "  ", null]) {
+      const input: SummaryPromptInput = {
+        subjectName: "Rowan",
+        kind,
+        relationship,
+        frequency: 2,
+        mentions: [
+          { context: "called me", triggeredParts: ["The Planner"] },
+          { context: "no parts", triggeredParts: [] },
+        ],
+      };
+      expect(prompt({ vars: { stage: "person", subject: JSON.stringify(input) } })).toEqual([
+        { role: "system", content: buildSummarySystem(kind) },
+        { role: "user", content: buildSummaryPrompt(input) },
+      ]);
+    }
+  });
+});
+
+describe("synthesize eval prompt mirrors stages/synthesize-memory.ts", () => {
+  const parts = [
+    { id: "p1", name: "The Planner", role_category: "MANAGER", frequency: 4 },
+    { id: "p2", name: "The Quiet One", role_category: "EXILE", frequency: 1 },
+  ];
+  const recent: InsightSourceEntry[] = [
+    { id: "e2", summary: "Recent one", themes: ["work"], created_at: null },
+    { id: "e3", summary: null, themes: null, created_at: null },
+  ];
+  const latest: InsightSourceEntry = { id: "e1", summary: "Latest", themes: ["rest", "work"], created_at: null };
+  const echoes: InsightSourceEntry[] = [{ id: "e9", summary: "Older echo", themes: ["family"], created_at: "2026-03-04T10:00:00Z" }];
+  const memory = { summary: "Before", key_insights: ["a"], recurring_themes: ["b"], trigger_patterns: ["c"] };
+
+  test("system is byte-identical to SYSTEM", async () => {
+    const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
+    const messages = prompt({ vars: { parts: "[]", recent: "[]", latest: JSON.stringify(latest), depth: "self_led" } });
+    expect(messages[0]).toEqual({ role: "system", content: SYNTH_SYSTEM });
+  });
+
+  test.each(DEPTH_VERDICTS)("user turn matches buildPrompt for %s", async (depth) => {
+    const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
+    const messages = prompt({
+      vars: {
+        memory: JSON.stringify(memory),
+        parts: JSON.stringify(parts),
+        recent: JSON.stringify(recent),
+        latest: JSON.stringify(latest),
+        echoes: JSON.stringify(echoes),
+        depth,
+      },
+    });
+    expect(messages[1].content).toBe(
+      buildPrompt(memory, parts, recent, latest, echoes, null, depthReflectionInstruction(depth)),
+    );
+  });
+
+  test("an empty history matches buildPrompt", async () => {
+    const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
+    const messages = prompt({ vars: { memory: "", parts: "[]", recent: "[]", latest: JSON.stringify(latest), depth: "" } });
+    expect(messages[1].content).toBe(buildPrompt(null, [], [], latest, [], null, depthReflectionInstruction("")));
+  });
+});

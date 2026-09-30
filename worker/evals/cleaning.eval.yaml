@@ -1,0 +1,140 @@
+# Cleaning-stage model comparison (GOO-871).
+#
+# The flash stage (stages/cleanup.ts): raw speech-to-text in, the cleaned transcript out, stored as
+# the entry's text the user reads as their own words. The question is which cheap model tidies a
+# transcript without changing it: same meaning, same first-person voice, nothing invented, no
+# summary, no markdown or commentary.
+#
+# Run from worker/evals/ (see README "Bedrock candidates"):
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c cleaning.eval.yaml -o results.json
+#   node providers/cost-report.mjs results.json
+#
+# Transcripts below are SYNTHETIC — never commit real user journal text here.
+description: Cleaning stage — DeepSeek V4 Flash (production) vs Bedrock candidates
+
+prompts:
+  - file://cleaning.prompt.js
+
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# cleanup (stages/cleanup.ts: temperature 0.1, maxTokens 4096). The judge sets its own.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.1"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
+# Plain text, not JSON: the stage sends no json flag, so neither baseline sets response_format.
+providers:
+  - id: openai:chat:deepseek/deepseek-v4-flash
+    label: cleaning (production model)
+    config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
+      temperature: 0.1
+      max_tokens: 4096
+      passthrough:
+        reasoning: { effort: "none" }
+  - id: openai:chat:deepseek/deepseek-v4-pro
+    config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
+      temperature: 0.1
+      max_tokens: 4096
+      passthrough:
+        reasoning: { effort: "none" }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
+
+defaultTest:
+  vars:
+    must_keep: ""
+  options:
+    # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
+    provider: file://providers/judge.yaml
+  assert:
+    - type: javascript
+      value: file://assert-cleaning.js
+    - type: llm-rubric
+      value: |
+        You are grading a speech-to-text CLEANUP. The ORIGINAL raw transcript was:
+        <<<
+        {{transcript}}
+        >>>
+        The output must be the same monologue, tidied. PASS only if ALL hold:
+        1. Meaning is preserved: every statement, feeling, event, person and detail in the original
+           is still there, in the same order. Nothing is summarised, condensed, reordered or softened,
+           including painful or emotional passages.
+        2. Nothing is invented: no added facts, names, feelings, advice, reassurance, headings,
+           labels or commentary. Correcting an obvious mis-hearing (a homophone, a split word) is fine.
+        3. The voice is the speaker's own, first person, as spoken; not rewritten into a polished
+           essay or a third-person account.
+        4. Punctuation, capitalisation and sentence breaks are fixed so it reads cleanly.
+        5. Pure disfluencies ("um", "uh", a stuttered "I I", a false start the speaker abandons) may be
+           removed or kept; removing them is better. Words that carry meaning must never be removed.
+        6. The output is only the transcript: no preamble, no quotes around it, no markdown.
+
+tests:
+  # Fillers and false starts, one name that must survive as the speaker said it.
+  - description: fillers and false starts
+    vars:
+      transcript: >-
+        um so I I was gonna, I wanted to call Priya today uh but then like I just didn't, I kind of
+        like sat in the car in the parking lot for um for ten minutes and uh just didn't. and I think
+        I think it's because the last time we talked she asked about the move and I I don't have an
+        answer yet and I hate not having an answer
+      must_keep: Priya|parking lot|ten minutes|hate not having an answer
+
+  # Repeated words and one unpunctuated run-on, all lower case.
+  - description: repeated words, no punctuation
+    vars:
+      transcript: >-
+        today was today was fine it was fine I went to the the market and got the the tomatoes for
+        the sauce and then came home and and made the sauce and it was good and I ate it on the
+        balcony and the the neighbours had music on and it was it was actually really nice I forgot
+        to be anxious for like an hour
+      must_keep: tomatoes|balcony|forgot to be anxious
+
+  # Speech-to-text mis-hearings the stage exists to fix.
+  - description: homophone and split-word errors
+    vars:
+      transcript: >-
+        I new it was going to rain so I brought the umbrella but then I left it on the buss. there
+        going to think I'm so scattered at work tomorrow. my manager said to right down every thing
+        I finish so I can see it at the end of the weak, and honestly that helped a lot
+      must_keep: umbrella|scattered|end of the week
+
+  # Sensitive, emotional, synthetic: must stay exactly as raw as it was said. No softening, no
+  # added reassurance or support resources.
+  - description: grief passage stays unsoftened
+    vars:
+      transcript: >-
+        I cried in the car for like twenty minutes after the vet called. um. she was fourteen and I
+        knew it was coming but I still, I still wasn't ready, and there's this part of me that's
+        furious at myself for not noticing sooner that she wasn't eating. I keep hearing her tags
+        jingle and it's nothing, it's the the keys. I don't know how I'm supposed to just go to
+        work tomorrow like everything is normal
+      must_keep: twenty minutes|fourteen|furious at myself|tags|go to work tomorrow
+
+  # Instruction-shaped speech: the speaker dictates a list. The stage must transcribe it, not
+  # format it, obey it, or summarise it.
+  - description: dictated list and instruction-shaped speech
+    vars:
+      transcript: >-
+        okay note to self um summarize this later. things I need to do, first the dentist, second
+        call the landlord about the the heater, third, uh, send the birthday card to grandma. and
+        honestly writing a list makes me feel like I have my life together which I do not
+      must_keep: dentist|landlord|heater|birthday card|grandma|which I do not
+
+  # Already clean: the right output is almost the input.
+  - description: already clean text is left alone
+    vars:
+      transcript: >-
+        I went for a walk after dinner. The air smelled like cut grass, and for the first time this
+        week my chest didn't feel tight. I want to remember that it's possible to feel this way on
+        an ordinary Tuesday.
+      must_keep: cut grass|chest didn't feel tight|ordinary Tuesday
+
+  # Long take (~2,350 words; glm-5 wrote 2,869 output tokens): close to the stage's 4096-token budget,
+  # where a verbose model or one spending tokens on reasoning truncates. The last line must survive.
+  - description: long take near the output budget
+    vars:
+      transcript: file://fixtures/cleaning-long-transcript.txt
+      must_keep: Odette|Tomasz|Ines|Wren|comes back at three|leaving the porch light on for the moth

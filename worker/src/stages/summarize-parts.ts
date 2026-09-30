@@ -9,7 +9,7 @@ import type { Stage } from "./types.ts";
 // latest entry's take; this stage synthesizes parts.summary from the part's
 // appearances ACROSS all entries, so the part view reflects the whole history.
 
-const SYSTEM = `You are an IFS-informed journaling assistant. Write a brief, warm profile of one of
+export const SYSTEM = `You are an IFS-informed journaling assistant. Write a brief, warm profile of one of
 the user's internal "parts", synthesizing how it has shown up ACROSS their journaling so far — not
 just the latest entry. Write 2-3 sentences capturing its role, what tends to activate it, the
 feelings around it, and a compassionate framing. Ground it in the data; don't be speculative or

@@ -32,6 +32,12 @@ description: Entry reflection quality (GOO-763)
 prompts:
   - file://reflect-entry.prompt.js
 
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# reflect-entry (stages/reflect-entry.ts: temperature 0.5, maxTokens 1024). The judge sets its own.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.5"
+  AWS_BEDROCK_MAX_TOKENS: "1024"
+
 providers:
   - id: openai:chat:deepseek/deepseek-v4-pro
     label: reflect (production model)
@@ -43,6 +49,8 @@ providers:
       max_tokens: 1024
       passthrough:
         reasoning: { effort: "none" }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
 
 evaluateOptions:
   # 5, not 3: with 3 the same setup scored 19/24 and 17/24 on consecutive runs.
@@ -56,11 +64,7 @@ defaultTest:
     letter_name: ""
   options:
     # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
-    provider:
-      id: openai:chat:anthropic/claude-sonnet-4.6
-      config:
-        apiBaseUrl: https://ai-gateway.vercel.sh/v1
-        apiKeyEnvar: AI_GATEWAY_API_KEY
+    provider: file://providers/judge.yaml
   assert:
     - type: javascript
       value: file://assert-reflection.js

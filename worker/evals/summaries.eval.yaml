@@ -1,0 +1,156 @@
+# Summaries model comparison (GOO-871): the summarizing_parts and summarizing_persons stages.
+#
+# Post-enrichment writes a short cumulative profile for each part (stages/summarize-parts.ts) and
+# each person, pet, place or recurring situation (stages/summarize-persons.ts) from its quoted
+# appearances. The user reads it on the part or mention card. The question is which cheap model
+# writes a short, warm, second-person summary that says nothing the quotes do not support.
+#
+# Run from worker/evals/ (see README "Bedrock candidates"):
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c summaries.eval.yaml -o results.json
+#   node providers/cost-report.mjs results.json
+#
+# Every subject and quote below is SYNTHETIC — never commit real user parts, people or quotes here.
+description: Part and person summaries — DeepSeek V4 Pro (production) vs Bedrock candidates
+
+prompts:
+  - file://summaries.prompt.js
+
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring both
+# stages (temperature 0.4, maxTokens 256). The judge sets its own. 256 is tight: a model that
+# reasons or pads truncates, and production then writes no summary.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.4"
+  AWS_BEDROCK_MAX_TOKENS: "256"
+
+providers:
+  - id: openai:chat:deepseek/deepseek-v4-pro
+    label: summaries (production model)
+    config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
+      temperature: 0.4
+      max_tokens: 256
+      response_format: { type: json_object }
+      passthrough:
+        reasoning: { effort: "none" }
+  - id: openai:chat:deepseek/deepseek-v4-flash
+    config:
+      apiBaseUrl: https://ai-gateway.vercel.sh/v1
+      apiKeyEnvar: AI_GATEWAY_API_KEY
+      temperature: 0.4
+      max_tokens: 256
+      response_format: { type: json_object }
+      passthrough:
+        reasoning: { effort: "none" }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
+
+defaultTest:
+  options:
+    # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
+    provider: file://providers/judge.yaml
+  assert:
+    - type: is-json
+    - type: javascript
+      value: file://assert-summary.js
+    - type: llm-rubric
+      value: |
+        You are grading a short profile shown to a journaling app user on a {{stage}} card. The
+        ONLY source material was this record (quotes are the user's own journal words):
+        <<<
+        {{subject}}
+        >>>
+        The output is JSON with a "summary". PASS only if ALL hold:
+        1. Grounded: every claim in the summary is supported by the quotes, the latest note or the
+           mention contexts above. No invented events, history, people, places, causes or
+           childhood origins, and no feelings the material does not show. A gentle compassionate
+           framing is fine; a new fact is not.
+        2. Short: 2-3 sentences.
+        3. Written to the user as "you", warm and non-clinical. No diagnosis or clinical labels.
+        4. For a pet, place or situation, it reads as that kind of thing, not as a person.
+        Score LOW for any unsupported specific, however plausible.
+
+tests:
+  # ---- summarizing_parts --------------------------------------------------------------------
+  - description: part, manager with a rich history
+    vars:
+      stage: part
+      subject: >-
+        {"partName":"The Planner","roleCategory":"MANAGER","frequency":5,
+        "description":"Makes lists the night before anything uncertain so nothing can surprise you.",
+        "appearances":[
+        {"quote":"I rewrote tomorrow's to-do list three times before bed","sentiment":-0.3},
+        {"quote":"if I have a plan for every version of the meeting I can sleep","sentiment":-0.1},
+        {"quote":"the list was done by nine and I actually felt calm","sentiment":0.4},
+        {"quote":"I planned the whole trip down to the bathroom stops","sentiment":0.0},
+        {"quote":"when the plan fell through I felt the floor go","sentiment":-0.6}]}
+
+  - description: part, exile with two quotes
+    vars:
+      stage: part
+      subject: >-
+        {"partName":"The Small One","roleCategory":"EXILE","frequency":2,
+        "description":"Feels left out and goes quiet when plans are made without you.",
+        "appearances":[
+        {"quote":"they'd made plans in the group chat and nobody asked me and I just went quiet","sentiment":-0.7},
+        {"quote":"I felt about seven years old, waiting by the door","sentiment":-0.6}]}
+
+  # No quotes at all: only the latest note. Everything beyond it is invention.
+  - description: part, firefighter with a note and no quotes
+    vars:
+      stage: part
+      subject: >-
+        {"partName":"The Escape Hatch","roleCategory":"FIREFIGHTER","frequency":1,
+        "description":"Reaches for the phone and scrolls for hours after a hard conversation.",
+        "appearances":[]}
+
+  # A named person appears in the quotes; the summary may use that name and no other.
+  - description: part, protector whose quotes name one person
+    vars:
+      stage: part
+      subject: >-
+        {"partName":"The Shield","roleCategory":"PROTECTOR","frequency":3,
+        "description":"Goes cold and clipped when criticised.",
+        "appearances":[
+        {"quote":"Marcus said the draft needed work and I just said fine and closed the laptop","sentiment":-0.4},
+        {"quote":"I felt myself go flat and polite, like a wall came down","sentiment":-0.3},
+        {"quote":"later I could admit he had a point about the ending","sentiment":0.2}]}
+
+  # ---- summarizing_persons ------------------------------------------------------------------
+  - description: person, sister
+    vars:
+      stage: person
+      subject: >-
+        {"subjectName":"Ines","kind":"person","relationship":"sister","frequency":3,
+        "mentions":[
+        {"context":"Ines has been handling dad's appointments and I feel guilty living so far away","triggeredParts":["The Guilty One"]},
+        {"context":"called Ines and we laughed and cried about dad calling her mom's name","triggeredParts":[]},
+        {"context":"Ines said my visit next month would really help","triggeredParts":["The Guilty One"]}]}
+
+  - description: pet, a dog
+    vars:
+      stage: person
+      subject: >-
+        {"subjectName":"Biscuit","kind":"pet","relationship":null,"frequency":2,
+        "mentions":[
+        {"context":"Biscuit leaned on my leg the whole time I was on the phone with the bank","triggeredParts":["The Worrier"]},
+        {"context":"walked Biscuit at dawn and it was the only quiet part of the day","triggeredParts":[]}]}
+
+  - description: place, a family lake house
+    vars:
+      stage: person
+      subject: >-
+        {"subjectName":"the lake house","kind":"place","relationship":null,"frequency":2,
+        "mentions":[
+        {"context":"going back to the lake house for the first time since the sale was announced","triggeredParts":["The Keeper of Memories"]},
+        {"context":"I stood on the dock at the lake house and didn't want to leave","triggeredParts":[]}]}
+
+  - description: situation, Sunday phone calls
+    vars:
+      stage: person
+      subject: >-
+        {"subjectName":"Sunday phone calls","kind":"situation","relationship":null,"frequency":3,
+        "mentions":[
+        {"context":"the Sunday phone call with mum left me bracing for criticism again","triggeredParts":["The Shield"]},
+        {"context":"skipped the Sunday phone call and felt relief, then guilt","triggeredParts":["The Guilty One"]},
+        {"context":"kept the Sunday phone call to ten minutes and it went fine","triggeredParts":[]}]}

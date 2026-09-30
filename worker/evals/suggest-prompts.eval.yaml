@@ -29,6 +29,12 @@ description: suggest-prompts — anchored-question check
 prompts:
   - file://suggest-prompts.prompt.js
 
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# suggest-prompts (stages/suggest-prompts.ts: temperature 0.5, maxTokens 800). The judge sets its own.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.5"
+  AWS_BEDROCK_MAX_TOKENS: "800"
+
 providers:
   - id: openai:chat:deepseek/deepseek-v4-pro
     config:
@@ -42,6 +48,8 @@ providers:
       apiKeyEnvar: AI_GATEWAY_API_KEY
       temperature: 0.5
       response_format: { type: json_object }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
 
 defaultTest:
   options:
@@ -50,11 +58,7 @@ defaultTest:
     # stronger model than the ones under test is the point. (`promptfoo validate`
     # confirms a grader outside `providers:` is valid; in promptfooconfig.yaml Sonnet
     # appears in both lists only because there it IS a candidate under comparison.)
-    provider:
-      id: openai:chat:anthropic/claude-sonnet-4.6
-      config:
-        apiBaseUrl: https://ai-gateway.vercel.sh/v1
-        apiKeyEnvar: AI_GATEWAY_API_KEY
+    provider: file://providers/judge.yaml
   assert:
     - type: is-json
     - type: javascript

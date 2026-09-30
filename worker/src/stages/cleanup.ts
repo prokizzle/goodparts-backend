@@ -5,7 +5,7 @@ import { updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 
-const SYSTEM = `You clean up raw voice-journal transcripts. Fix obvious speech-to-text
+export const SYSTEM = `You clean up raw voice-journal transcripts. Fix obvious speech-to-text
 errors, punctuation, and capitalization. Do NOT change meaning, add content, summarize,
 or remove anything the speaker said. Return only the cleaned transcript text.`;
 

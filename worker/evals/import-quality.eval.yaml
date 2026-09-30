@@ -20,6 +20,12 @@ description: Imported-text analyze quality (GOO-619)
 prompts:
   - file://analyze.prompt.js
 
+# Sampling for the shared Bedrock candidates (providers/bedrock-candidates.yaml), mirroring
+# analyze (stages/analyze.ts: temperature 0.4, maxTokens 4096). The judge sets its own.
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.4"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
 providers:
   - id: openai:chat:deepseek/deepseek-v4-pro
     label: analyze (production model)
@@ -36,17 +42,15 @@ providers:
       max_tokens: 4096
       passthrough:
         reasoning: { effort: "none" }
+  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  - file://providers/bedrock-candidates.yaml
 
 evaluateOptions:
   repeat: 3
 
 defaultTest:
   options:
-    provider:
-      id: openai:chat:anthropic/claude-sonnet-4.6
-      config:
-        apiBaseUrl: https://ai-gateway.vercel.sh/v1
-        apiKeyEnvar: AI_GATEWAY_API_KEY
+    provider: file://providers/judge.yaml
   assert:
     - type: javascript
       value: file://assert-import-parts.js

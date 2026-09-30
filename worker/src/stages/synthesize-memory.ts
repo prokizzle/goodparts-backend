@@ -9,7 +9,7 @@ import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
 
-const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
+export const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
 context over time. Be compassionate and insightful. Keep the summary under 200 words.
 

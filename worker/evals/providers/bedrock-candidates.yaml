@@ -1,0 +1,93 @@
+# Bedrock candidate models (GOO-871). Shared by every eval config through
+#   providers:
+#     - file://providers/bedrock-candidates.yaml
+# so each config runs every candidate beside its gateway baseline without repeating this list.
+#
+# Sampling is NOT set here. Each eval config sets it for its own stage through its top-level
+# `env:` block (AWS_BEDROCK_TEMPERATURE, AWS_BEDROCK_MAX_TOKENS), which promptfoo's Bedrock
+# Converse provider reads as its defaults. The values mirror the worker's stage call
+# (stages/*.ts), e.g. analyze 0.4 / 4096, reflect-entry 0.5 / 1024, suggest-prompts 0.5 / 800.
+#
+# Credentials: AWS_PROFILE=bedrock in the shell (account 063331380238, data retention mode
+# "none"). Do not add `profile:` here: promptfoo treats a configured profile as an SSO profile.
+#
+# Reasoning: every model below is non-reasoning on Converse by default, except gpt-oss, which
+# cannot turn reasoning off. It runs at reasoning_effort "low" with the reasoning blocks left
+# out of the output, as the worker reads only the answer (message.content).
+#
+# Output: bedrock-output.js reduces each reply to what the worker's extractJsonObject
+# (llm/shared.ts) would parse (a ```json fence body, or the first balanced object). The gateway
+# baseline sends response_format json_object; Bedrock Converse has no JSON mode for these
+# models and production sends none, so a fence production accepts must not fail `is-json`.
+# The `:bedrockOutput` suffix is required: without a function name, promptfoo inlines a
+# file:// reference found in a provider file as text, and the ES module fails to compile.
+#
+# Prices are USD per 1M tokens, input / output, us-east-1, from the AWS Price List API
+# (2026-09-30). promptfoo prices some of these itself; the README table is the reference.
+
+# --- pro tier: analyze, reflect-entry ------------------------------------------------------
+- id: bedrock:converse:deepseek.v3.2
+  label: bedrock/deepseek-v3.2 (pro, $0.62/$1.85)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+- id: bedrock:converse:zai.glm-4.7
+  label: bedrock/glm-4.7 (pro, $0.60/$2.20)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+- id: bedrock:converse:mistral.mistral-large-3-675b-instruct
+  label: bedrock/mistral-large-3 (pro, $0.50/$1.50)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+# Added after the first eight (GOO-871). Non-reasoning on Converse by default: a smoke call
+# returned only the answer, with no reasoning content.
+- id: bedrock:converse:zai.glm-5
+  label: bedrock/glm-5 (pro, $1.00/$3.20)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+# Quality reference for the pro tier. US cross-region profile ($1.10/$5.50; global is $1/$5).
+# Extended thinking stays off because `thinking` is omitted.
+- id: bedrock:converse:us.anthropic.claude-haiku-4-5-20251001-v1:0
+  label: bedrock/claude-haiku-4.5 (pro ref, $1.10/$5.50)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+# --- flash tier: cleanup and the cheap stages ----------------------------------------------
+# Instruct variant: does not reason. Price is the "mantle" standard SKU.
+- id: bedrock:converse:qwen.qwen3-next-80b-a3b
+  label: bedrock/qwen3-next-80b-a3b (flash, $0.14/$1.20)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+- id: bedrock:converse:zai.glm-4.7-flash
+  label: bedrock/glm-4.7-flash (flash, $0.07/$0.40)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+- id: bedrock:converse:mistral.ministral-3-14b-instruct
+  label: bedrock/ministral-3-14b (flash, $0.20/$0.20)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+
+# --- both tiers ---------------------------------------------------------------------------
+# Always reasons. "low" keeps it to a few dozen tokens on a short prompt, but those tokens
+# count against the stage's max tokens and are billed as output.
+- id: bedrock:converse:openai.gpt-oss-120b-1:0
+  label: bedrock/gpt-oss-120b (both, $0.15/$0.60, reasoning low)
+  transform: file://providers/bedrock-output.js:bedrockOutput
+  config:
+    region: us-east-1
+    showThinking: false
+    additionalModelRequestFields:
+      reasoning_effort: low

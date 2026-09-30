@@ -17,9 +17,10 @@ npx promptfoo@latest view            # side-by-side results + per-provider cost 
 
 ## Route and data (GOO-864)
 
-Every eval calls models through Vercel AI Gateway, the same route as the worker: promptfoo's
-OpenAI-compatible provider (`openai:chat:<gateway model id>`) with `apiBaseUrl:
-https://ai-gateway.vercel.sh/v1` and `apiKeyEnvar: AI_GATEWAY_API_KEY`, graders included.
+Every eval's baseline calls models through Vercel AI Gateway, the same route as the worker:
+promptfoo's OpenAI-compatible provider (`openai:chat:<gateway model id>`) with `apiBaseUrl:
+https://ai-gateway.vercel.sh/v1` and `apiKeyEnvar: AI_GATEWAY_API_KEY`. The Bedrock candidates
+and the llm-rubric judge run on AWS Bedrock instead; see "Bedrock candidates (GOO-871)" below.
 OpenRouter is gone from the worker and from these configs; do not add it back.
 
 The evals do **not** send the worker's privacy payload (Zero Data Retention, no prompt
@@ -30,6 +31,84 @@ and is invented text (made-up entries, parts, letters and chat exports, plus one
 poem). **Never run these evals on real journal text, parts, summaries or exports, and never
 commit any.** If an eval ever needs real data, it must first carry the same
 `providerOptions.gateway` payload as `worker/src/llm/gateway.ts` (via `passthrough`).
+
+## Bedrock candidates (GOO-871)
+
+Every config also runs nine AWS Bedrock models beside its gateway baseline, to find the
+cheapest Bedrock model that holds each stage's quality. The gateway DeepSeek V4 Pro/Flash
+providers stay in each config unchanged as the baseline.
+
+```bash
+cd worker/evals
+export PATH="$(mise where node@24.13)/bin:$PATH"
+export AWS_PROFILE=bedrock                  # account 063331380238, us-east-1, data retention mode "none"
+export AI_GATEWAY_API_KEY=...               # optional: only the gateway baseline needs it
+npx promptfoo@latest eval -c promptfooconfig.yaml -o results.json
+node providers/cost-report.mjs results.json # pass rate, tokens and USD per provider
+npx promptfoo@latest view
+```
+
+Without a gateway key, the baseline rows error; add `--filter-providers bedrock` to run only the
+candidates. The same flag takes any regex over provider ids and labels, for example
+`--filter-providers 'glm|deepseek'`. `--filter-first-n 1 --repeat 1` makes a one-case smoke run.
+
+**Where things live** (`providers/`):
+
+- `bedrock-candidates.yaml` is the one candidate list. Each config includes it with
+  `- file://providers/bedrock-candidates.yaml`, so adding or dropping a model is one edit.
+- Sampling comes from each config's top-level `env:` block (`AWS_BEDROCK_TEMPERATURE`,
+  `AWS_BEDROCK_MAX_TOKENS`). promptfoo's Bedrock Converse provider reads these as defaults, so the
+  same list runs at each stage's own settings. They mirror the worker: analyze 0.4 / 4096
+  (`promptfooconfig`, `import-quality`, `role-category`, `propagation`), reflect-entry 0.5 / 1024,
+  suggest-prompts 0.5 / 800, cleaning 0.1 / 4096, summaries 0.4 / 256, synthesize 0.3 / 2500. A smoke run with the budget set to 16 returned exactly 16 output
+  tokens, so the value does reach the request.
+- `judge.yaml` is the fixed llm-rubric judge for every config: **Claude Sonnet 4.6 on Bedrock**
+  (`us.anthropic.claude-sonnet-4-6`, temperature 0, 2048 tokens). It is the same model that
+  graded over the gateway before, moved to Bedrock because no gateway key was available locally.
+  The GOO-871 survey did not find Sonnet 4.6 on the abuse-detection storage list. It is never a
+  candidate.
+- `bedrock-output.js` reduces a candidate's reply to what the worker's `extractJsonObject`
+  (`llm/shared.ts`) would parse: a ```` ```json ```` fence body or the first balanced object.
+  The worker sends no `response_format`, so production accepts a fenced answer; `is-json` should
+  too. The gateway baseline is untouched (it sends `response_format: json_object`).
+- `cost-report.mjs` prices each candidate from the `$in/$out` in its label. promptfoo's own Bedrock
+  cost column is wrong for several of these IDs: it priced Mistral Large 3 about 8x too high and
+  DeepSeek V3.2 and Ministral 3 at zero.
+
+**Candidates** (USD per 1M tokens, us-east-1, AWS Price List API, 2026-09-30):
+
+| Model id | Tier | In | Out | Reasoning |
+|---|---|---|---|---|
+| `deepseek.v3.2` | pro | 0.62 | 1.85 | off by default |
+| `zai.glm-4.7` | pro | 0.60 | 2.20 | off by default |
+| `mistral.mistral-large-3-675b-instruct` | pro | 0.50 | 1.50 | instruct model |
+| `zai.glm-5` | pro | 1.00 | 3.20 | off by default (a smoke call returned no reasoning content) |
+| `us.anthropic.claude-haiku-4-5-20251001-v1:0` | pro (quality reference) | 1.10 | 5.50 | `thinking` omitted |
+| `qwen.qwen3-next-80b-a3b` | flash | 0.14 | 1.20 | instruct variant |
+| `zai.glm-4.7-flash` | flash | 0.07 | 0.40 | off by default |
+| `mistral.ministral-3-14b-instruct` | flash | 0.20 | 0.20 | instruct model |
+| `openai.gpt-oss-120b-1:0` | both | 0.15 | 0.60 | cannot be turned off: `reasoning_effort: low`, reasoning left out of the output |
+
+gpt-oss reasoning tokens count against the stage's max tokens and are billed as output.
+Cheaper siblings ready to add to the same file: `qwen.qwen3-32b-v1:0` ($0.15/$0.60) and
+`openai.gpt-oss-20b-1:0` ($0.07/$0.30). `zai.glm-5` joined the list after the first eight.
+
+**Left out, and why.** DeepSeek V4 is not in the account's Bedrock catalog, and Custom Model
+Import does not support its architecture. GPT-5.x/6 and Claude Fable 5/5.1 are on the
+abuse-detection storage list. Sonnet/Opus 4.6+ cost far more than the target. Kimi K3, MiniMax M2.x
+and DeepSeek R1 always reason. Llama 4 and Nova Micro cap output below 16K. Nova 2 Lite,
+Nemotron, Gemma, Kimi K2.5 and the vision/code specialists either cost more for the same tier or
+do not fit this work.
+
+**Data.** Only the synthetic inputs in these configs go to Bedrock, under the same rule as the
+gateway above: never real journal text.
+
+**Smoke run, 2026-09-30** (`--filter-first-n 1`, Bedrock only, no gateway key so no live
+baseline). On the first analyze case (`promptfooconfig.yaml`), all 8 candidates passed is-json,
+the schema check and the rubric. On the first reflect-entry case (`--repeat 1`), 6 of 8 passed.
+The rubric failed `glm-4.7-flash` and `ministral-3-14b`; Ministral invented a part the entry did
+not name. One case per model decides nothing. It shows only that each model runs, parses and gets
+graded. Run the full configs before choosing.
 
 ## What it checks
 
@@ -194,3 +273,61 @@ strip a chat export down to the user's own turns before analysis (backend decisi
 than rely on the prompt. On the five spoken-take cases in
 `promptfooconfig.yaml` it found the same number of parts on four and none on the calm
 "walk" entry, where the production prompt was itself 1 in 3.
+
+---
+
+# Cleaning, summaries and synthesize evals (GOO-871)
+
+Three production stages the six configs above did not cover, each compared on the gateway
+baseline (DeepSeek V4 Pro and Flash; the production model is labelled) and the nine Bedrock
+candidates, graded by the Bedrock judge:
+
+| Config | Stage (worker file) | Production model, sampling | Cases |
+|---|---|---|---|
+| `cleaning.eval.yaml` | cleaning (`stages/cleanup.ts`) | V4 Flash, 0.1 / 4096, plain text | 7 |
+| `summaries.eval.yaml` | summarizing_parts + summarizing_persons (`summarize-parts.ts`, `summarize-persons.ts`) | V4 Pro, 0.4 / 256, JSON | 8 |
+| `synthesize.eval.yaml` | synthesizing (`synthesize-memory.ts`) | V4 Pro, 0.3 / 2500, JSON | 6 |
+
+```bash
+cd worker/evals
+AWS_PROFILE=bedrock npx promptfoo@latest eval -c cleaning.eval.yaml -o results.json
+node providers/cost-report.mjs results.json
+```
+
+**Prompts are production's.** `cleaning.prompt.js`, `summaries.prompt.js` and
+`synthesize.prompt.js` copy each stage's SYSTEM and user-turn builder, and
+`worker/src/__tests__/stage-eval-prompt-sync.test.ts` fails if a copy drifts (as
+`analyze-prompt-sync` does for analyze). The stages export their SYSTEM for that test. The evals
+run without the parts and persons rosters, which is a user with no name corrections.
+
+**What each checks.** Deterministic asserts (`assert-cleaning.js`, `assert-summary.js`,
+`assert-synthesis.js`, shared helpers in `assert-common.js`) cover what is mechanical; the rubric
+judges the rest.
+
+- *Cleaning*: no markdown, preamble or commentary; no capitalised name the transcript lacks; word
+  count 0.6-1.15x the input's (summarising or truncation below, additions above); each case's
+  `must_keep` phrases survive (including homophone fixes, such as "end of the week" for "weak");
+  first person kept. The cases: fillers and false starts, repeated words, homophone errors, a grief
+  passage that must not be softened, a dictated list that must not become markdown, already-clean
+  text, and a 2,350-word take (`fixtures/cleaning-long-transcript.txt`) whose last line must survive
+  the 4096-token budget. **Filler removal is reported, not required**: the production prompt says
+  "Do NOT ... remove anything the speaker said", so `namedScores.fillers_kept` (the share of
+  "um"/"uh" left) compares models without failing one that follows its instructions.
+- *Summaries*: parsed as `parsePartSummary` / `parsePersonSummary` parse it (an empty summary
+  means production writes nothing); 1-4 sentences and at most 600 characters; addressed to "you";
+  no third-person register, diagnostic terms, or names absent from the prompt. Four parts (a rich
+  manager, a thin exile, a note with no quotes, quotes naming one person) and four subjects (a
+  person, a pet, a place, a recurring situation). 256 tokens is tight: a model that reasons or pads
+  truncates.
+- *Synthesize*: parsed with the worker's `extractJsonObject` (first balanced object, not the
+  analyze-only `extract-json.js`); a summary under ~230 words; 2-4 insights with a title of at most
+  6 words; every `sourceEntries`, `sourceParts` and inline "entry N" within the numbered range the
+  prompt listed; in crisis mode no insights, empty pattern arrays, and 988 or findahelpline.com.
+  Cases: an early journey, a rich history with prior memory, dated echoes numbered after the recent
+  entries, crisis mode, no parts (any part citation is invented), and entries that tempt a diagnosis.
+
+**Smoke run, 2026-09-30** (first case of each, glm-5, Haiku 4.5 and the production model on the
+gateway): all three configs ran, parsed and graded. The cleaning case passed on all three. The
+production model's part summary failed the rubric for "sometimes exhausting", which no quote says;
+Haiku's synthesis returned one insight where 2-4 are asked. glm-5 passed all three, and wrote
+2,869 tokens on the long cleaning take without truncating. One case per model decides nothing.

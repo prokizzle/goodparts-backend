@@ -1,0 +1,14 @@
+# The fixed llm-rubric judge for every eval config (GOO-871).
+#
+# Claude Sonnet 4.6, the same model the configs graded with over the AI Gateway, now called on
+# Bedrock (US cross-region profile) so grading needs only AWS_PROFILE=bedrock and no gateway key.
+# It is never a candidate: grading with a model stronger than the ones under test is the point.
+#
+# Temperature and max tokens are set here explicitly, so the stage defaults a config puts in
+# AWS_BEDROCK_TEMPERATURE / AWS_BEDROCK_MAX_TOKENS never reach the judge.
+id: bedrock:converse:us.anthropic.claude-sonnet-4-6
+label: judge/claude-sonnet-4.6 (bedrock)
+config:
+  region: us-east-1
+  temperature: 0
+  maxTokens: 2048
