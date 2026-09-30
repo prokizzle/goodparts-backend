@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-09-30 — Accepted: phone (SMS OTP) login and one identity across the apps (GOO-822)
+
+- Decision [021](../decisions/021-phone-otp-login-shared-identity.md) is **Accepted**: Nick
+  accepted D1–D17. One shared `auth.users` identity with app-scoped data, `twilio_verify` at
+  launch, and a server-verified lazy claim for Simple Rituals' Firebase users in a store build.
+- D1 is subject to GOO-853's outcome. Decision 022 chose app-scoped sessions (option (a)) and kept
+  D1; Stage 2 cannot start until that build (GOO-854–858, BOI-24, SAT-121, SIM-236) lands.
+- "Counsel sign-off" is replaced by the SMS launch gate (GOO-831): owner-led review with an AI
+  compliance reviewer (goodparts-4b) and no attorney. Nick adopted positions Q1–Q7 and accepted
+  the residual risk (GOO-831 comment 742c9d3b), which closes requirement #17 of 20. The rest is
+  build and contract work verified by goodparts-4b against seven auto-reject criteria, signed as a
+  compliance record. An optional attorney review is recommended, not a gate. Not legal advice.
+- Corrections: Twilio Verify's sender route needs no customer A2P 10DLC registration (GOO-830
+  rescoped, Medium); Apple's `sub` is team-scoped; in-project token scoping is possible (022).
+  Adds Connecticut's CTDPA and NIST SP 800-63B-4, the D14 answers (explicit 300 s OTP expiry),
+  per-decision compliance verdicts, a requirements→issues table and the filed follow-up ids.
+- Deletion: `delete_account` reaches only Supabase; BecomingOne's and Simple Rituals' production
+  builds keep data in Firebase `goodparts-prod`, so the GOO-849 copy is conditional and global
+  deletion is GOO-835.
+- Docs only. Nothing was built or enabled.
+
 ## 2026-09-30 — Queue messages no longer outlive the account or the day (GOO-859)
 
 - The worker retires messages with `pgmq.delete` instead of `pgmq.archive`. Nothing read the
