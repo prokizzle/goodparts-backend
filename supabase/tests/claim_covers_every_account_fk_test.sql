@@ -1,0 +1,133 @@
+-- Every column that references auth.users is accounted for by claim_anonymous_data (GOO-827).
+--
+-- A claim ends by deleting the anonymous user. Nearly every per-user table cascades from
+-- auth.users, so a table the claim does not re-own loses the anonymous account's rows silently:
+-- that is how shanks_reflections and shanks_meditation_sessions were erased from 2026-09-13 until
+-- GOO-827, and how part suggestions nearly were before GOO-785 added them. This file makes a new
+-- foreign key to auth.users a failing test until someone decides what a claim does with it.
+--
+-- Every schema.table.column with a foreign key to auth.users, in any schema but auth itself, must
+-- be in exactly one of the lists below. A second auth.users column on an already-listed table is
+-- a new entry, so it fails here too.
+--   * _moved: re-owned in step 3 by `update public.<t> set <c> = v_uid where <c> = v_anon;`.
+--   * _handled: carried in step 4 by a statement other than a plain re-own; the entry names the
+--     carry statement's opening and the pgTAP file that tests the carry's behaviour.
+--   * _excluded: deliberately left to the delete, with the reason.
+-- Adding a column: put it in _moved and add the update to claim_anonymous_data, or put it in one
+-- of the other two lists with the reason a claim should not carry it.
+--
+-- The _moved and _handled checks are TEXTUAL. They match the statement in the function's source
+-- with its -- and /* */ comments removed, so commenting a statement out fails here, but a
+-- statement kept in a branch that never runs would still pass. Behaviour is covered by the
+-- per-table claim tests (claim_carries_*_test.sql, claim_moves_every_moved_table_test.sql).
+--
+-- Not visible to this guard: per-user tables with no foreign key at all. Today that is
+-- public.llm_calls.user_id (moved by the function) and public.deletion_register.user_id (a
+-- record of deleted accounts, never carried).
+begin;
+select plan(6);
+
+create temporary table _moved (col text primary key) on commit drop;
+insert into _moved values
+  ('public.entries.user_id'), ('public.entry_imports.user_id'), ('public.entry_parts.user_id'),
+  ('public.entry_persons.user_id'), ('public.insight_entries.user_id'), ('public.insights.user_id'),
+  ('public.live_activity_tokens.user_id'), ('public.meditation_sessions.user_id'),
+  ('public.part_depth_consents.user_id'), ('public.part_merge_history.user_id'),
+  ('public.part_relationships.user_id'), ('public.part_suggestion_run_entries.user_id'),
+  ('public.part_suggestion_runs.user_id'), ('public.part_suggestions.user_id'),
+  ('public.part_visits.user_id'), ('public.parts.user_id'), ('public.parts_knowledge_base.user_id'),
+  ('public.persons.user_id'), ('public.pipeline_jobs.user_id'), ('public.prompts.user_id'),
+  ('public.push_tokens.user_id'), ('public.rc_webhook_events.user_id'),
+  ('public.reflections.user_id'), ('public.shanks_meditation_sessions.user_id'),
+  ('public.shanks_reflections.user_id');
+
+create temporary table _handled (
+  col text primary key, carry text not null, tested_in text not null, reason text not null
+) on commit drop;
+insert into _handled values
+  ('public.profiles.user_id', 'insert\s+into\s+public\.profiles\s*\(\s*user_id\M',
+   'claim_carries_subscription_test.sql, claim_carries_quota_test.sql',
+   'one row per user: the destination''s row wins, the counters and subscription are carried in step 4'),
+  ('public.rate_limits.user_id', 'insert\s+into\s+public\.rate_limits\s*\(\s*user_id\M',
+   'claim_carries_quota_test.sql',
+   'counters: same-day counts are summed onto the destination in step 4 (GOO-659)');
+
+create temporary table _excluded (col text primary key, reason text not null) on commit drop;
+insert into _excluded values
+  ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
+  ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
+  ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
+  ('public.processing_withdrawals.user_id', 'not carried today; whether a withdrawal of consent should follow the claim is GOO-829');
+
+-- Every FK column to auth.users outside the auth schema, as schema.table.column.
+create function pg_temp.account_fk_columns() returns setof text language sql stable as $$
+  select distinct n.nspname || '.' || r.relname || '.' || a.attname
+    from pg_constraint c
+    join pg_class r on r.oid = c.conrelid
+    join pg_namespace n on n.oid = r.relnamespace
+    cross join lateral unnest(c.conkey) as k(attnum)
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+   where c.contype = 'f'
+     and c.confrelid = 'auth.users'::regclass
+     and c.connamespace <> 'auth'::regnamespace
+$$;
+
+create function pg_temp.unlisted_account_fk_columns() returns setof text language sql stable as $$
+  select t from pg_temp.account_fk_columns() t
+  except select col from _moved
+  except select col from _handled
+  except select col from _excluded
+$$;
+
+-- The function's source with -- line comments and /* */ block comments removed, so a
+-- commented-out statement does not count as present.
+create function pg_temp.strip_sql_comments(src text) returns text language sql immutable as $$
+  select regexp_replace(regexp_replace(src, '/\*.*?\*/', ' ', 'g'), '--[^\n]*', ' ', 'g')
+$$;
+
+create function pg_temp.claim_source() returns text language sql stable as $$
+  select pg_temp.strip_sql_comments(
+    pg_get_functiondef('public.claim_anonymous_data(uuid)'::regprocedure))
+$$;
+
+-- The pattern a _moved column must match: update <schema.table> set <c> = v_uid where <c> = v_anon;
+create function pg_temp.reown_pattern(col text) returns text language sql immutable as $$
+  select 'update\s+' || replace(split_part(col, '.', 1) || '.' || split_part(col, '.', 2), '.', '\.')
+      || '\s+set\s+' || split_part(col, '.', 3) || '\s*=\s*v_uid\s+where\s+'
+      || split_part(col, '.', 3) || '\s*=\s*v_anon\s*;'
+$$;
+
+select is_empty(
+  $$ select * from pg_temp.unlisted_account_fk_columns() $$,
+  'every column with a foreign key to auth.users is moved, handled or excluded by name');
+
+select is_empty(
+  $$ (select col from _moved union all select col from _handled union all select col from _excluded)
+     except all select * from pg_temp.account_fk_columns() $$,
+  'no list names a column that has no foreign key to auth.users, and no column is listed twice');
+
+select is_empty(
+  $$ select m.col from _moved m where pg_temp.claim_source() !~ pg_temp.reown_pattern(m.col) $$,
+  'claim_anonymous_data re-owns every column in the moved list, outside comments');
+
+select is_empty(
+  $$ select h.col from _handled h where pg_temp.claim_source() !~ h.carry $$,
+  'claim_anonymous_data carries every column in the handled list with its own statement, outside comments');
+
+-- The comment stripping itself: a statement present only in a comment does not count.
+select ok(
+  pg_temp.strip_sql_comments(
+    E'begin\n  -- update public.parts set user_id = v_uid where user_id = v_anon;\n'
+    || E'  /* insert into public.rate_limits (user_id) */\nend')
+  !~ (pg_temp.reown_pattern('public.parts.user_id') || '|insert\s+into\s+public\.rate_limits'),
+  'a re-own or carry that appears only in a comment is not counted');
+
+-- The guard itself: a second auth.users column on a listed table, listed nowhere, is reported.
+alter table public.parts add column goo827_reviewed_by uuid references auth.users (id) on delete cascade;
+select set_eq(
+  $$ select * from pg_temp.unlisted_account_fk_columns() $$,
+  $$ values ('public.parts.goo827_reviewed_by') $$,
+  'a new column referencing auth.users that no list names fails the guard, even on a listed table');
+
+select * from finish();
+rollback;

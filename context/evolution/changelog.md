@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-09-30 — The account claim carries Shanks Awareness history (GOO-827)
+
+- **Bug**: `claim_anonymous_data` re-owned BecomingOne's `reflections` and `meditation_sessions`
+  but not their Shanks copies, `shanks_reflections` and `shanks_meditation_sessions`
+  (20260913000002). Both cascade from `auth.users`, so the claim's final delete of the anonymous
+  user erased that user's Shanks reflections and sessions. Latent since 2026-09-13: production
+  holds 0 rows in both tables and 0 consumed claims, and no shipped client mints a claim from a
+  Shanks session (only GoodParts' `journalAccount.ts` calls `create_merge_claim`).
+- **Fix**: migration `20260930000005_claim_carries_shanks_history.sql` restates the function from
+  production's `pg_get_functiondef` (md5 `762fe765…`, identical to `20260930000003`) with one
+  block added in step 3: drop an anonymous `shanks_meditation_sessions` row whose
+  `client_session_id` the destination already holds (the table's unique key and the client's
+  idempotency key, upserted with `ignoreDuplicates`, so the destination's row wins), then re-own
+  both tables. `CREATE OR REPLACE` only; owner, `SECURITY DEFINER`, `search_path` and grants
+  unchanged; no data rewritten.
+- **Guard**: `tests/claim_covers_every_account_fk_test.sql` lists every column with a foreign key
+  to `auth.users` (outside `auth`), as `schema.table.column`, as moved, handled or excluded with a
+  reason, and fails on one listed nowhere, including a second such column on a listed table (proved
+  in the test with a probe column). Its checks on the function body are textual: they match each
+  moved table's re-own and each handled table's carry `insert` on the source with comments
+  stripped, so a commented-out statement fails, but a statement in a dead branch would not. It
+  found one more gap, left excluded and filed as GOO-829: `processing_withdrawals` is not carried,
+  so a claim drops an anonymous withdrawal of consent. GOO-829 also records that
+  `meditation_sessions` keeps its plain update, whose unique key can fail a claim.
+- **Behaviour**: `tests/claim_moves_every_moved_table_test.sql` runs a real claim over one
+  anonymous row in each moved table no other claim test covered (`insights`, `insight_entries`,
+  `meditation_sessions`, `reflections`, `prompts`, `rc_webhook_events`, `parts_knowledge_base`).
+  Mutation-checked locally: commenting out the `part_visits` and `reflections` re-owns and dropping
+  the `rate_limits` carry each fail the guard, and the `reflections` one fails this file too.
+- **Verified**: local `supabase db reset` + `supabase test db`: 96 files, 1749 tests pass
+  (origin/main baseline 93 files, 1725 tests, all passing; the delta is the three new files).
+  Migration hygiene, Squawk 2.62.0 (0 issues), `generate-app-contracts --check`.
+
 ## 2026-09-30 — supabase-js held at 2.116.0; the pin guard covers goodparts-web (GOO-793)
 
 - **Decision: hold at 2.116.0, do not take 2.117.x.** 2.117.0–2.117.2 change auth (passkey
