@@ -44,6 +44,7 @@ export function personsRosterBlock(persons: RosterPerson[]): string | null {
   // Control characters would break the block's line framing — a newline in a
   // name becomes a fake roster line, i.e. prompt injection (review catch on
   // #138). Collapse them to spaces rather than rejecting the person.
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: matching control characters is the point (see above).
   const flatten = (value: string): string => value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
   const withAliases = persons
     .map((p) => ({

@@ -21,6 +21,49 @@
 - Configuration only. Dependabot alerts, security updates and the "Grouped security
   updates" setting are repository settings, and this change does not turn them on.
   dependabot-core #16319 reports alert-triggered PRs arriving ungrouped despite groups.
+## 2026-09-30 — Biome phase 1: lint-only Biome over the TypeScript surfaces, no app manifest touched
+
+- `tools/biome/` pins `@biomejs/biome` 2.5.15 (npm `latest`, MIT OR Apache-2.0) in its own
+  `package.json` and lockfile, isolated like `tools/meditation-pipeline`. No app `package.json`,
+  lockfile or `app.json` changed, so no Expo fingerprint moved. `check-licenses.mjs` finds the
+  new lockfile through `git ls-files`. Its compound-license test wanted a recorded election for
+  `MIT OR Apache-2.0` on `@biomejs/*`, so `LICENSE_CHOICES` now elects MIT for them.
+- Root `biome.json`: lint only (formatter and assist off, so no reformat in this change),
+  `preset: recommended`, over `apps/goodparts/{src,app}`, `apps/goodparts-web/src`,
+  `backend/worker/src`, `backend/firebase/functions/src`, `scripts/` and `backend/scripts/`.
+  React and React Native domains on for GoodParts, React and Next for goodparts-web. Excluded:
+  the Deno edge functions (they keep `deno lint`), BecomingOne, Shanks Awareness and Simple
+  Rituals (phases 2 and 3), test fixtures (one is truncated JSON on purpose), and the generated
+  copies (third-party notices, the app-contract copies). There is no build-output exclusion:
+  every include is a `src/` or scripts folder, so none holds any. A catch-all `!**/lib` would
+  also have dropped `apps/goodparts-web/src/lib/`, the 44 files at the core of the web app.
+- First run on this tree (1,204 files, before `src/lib` was included): 97 errors, 580 warnings,
+  97 infos. Now 1,248 files, 0 errors, 280 warnings, 6 infos. The ratchet in `biome.json`:
+  - error to warn: `useIterableCallbackReturn` (27), `useExhaustiveDependencies` (19),
+    `noArrayIndexKey` (18), `useJsxKeyInIterable` (13, all the indexed step array in
+    `app/onboarding.tsx`), `useSemanticElements` (4), `noSvgWithoutTitle` (4).
+  - off: `noNonNullAssertion` (315), `useImportType` (75), `useNodejsImportProtocol` (65),
+    `useTemplate` (25). Style only.
+  - `noThenProperty` off in tests and `test-support/`, where the four hits are hand-built
+    Supabase and PostgREST thenables.
+  - Seven intentional sites carry a `biome-ignore` with the reason: the control-character
+    regexes in `persons-roster.ts` and the web `config.ts` path guard, static SVG
+    `dangerouslySetInnerHTML` in the web `Icon`, the `100vh` fallback before `100dvh`, the focusable scroll region in the ops table, the recorded
+    assignment in the worker's seed loop, and a test helper that should throw.
+  - Biggest remaining warning: `noUnusedImports` (106).
+- Deleted the 7 `eslint-disable-next-line @typescript-eslint/no-require-imports` comments in
+  `apps/goodparts`. The app has no ESLint, so they did nothing, and Biome's recommended set does
+  not flag those `require` calls. `src/` is not a fingerprint input, so this is OTA-safe.
+- New optional workflow `biome.yml` (`[self-hosted, linux]`, path-filtered to `biome.json`,
+  `tools/biome/**`, every linted folder, `.gitignore` and itself). `ci`'s detect step ignores
+  the workflow, `biome.json` and `tools/biome/`.
+- Dependabot: weekly `/tools/biome` entry (limit 1). Simple Rituals ignores `eslint` `>= 10`
+  and `eslint-plugin-unicorn` `>= 66`, since phase 2 removes ESLint there (GOO-821). That
+  unblocks the rest of #699.
+- `.claude/settings.json`: the copy-lint hook ran `node scripts/lint-copy.mjs` from the repo
+  root, where no such script has existed since the fold, so it errored on every `.ts` edit. It
+  now runs from `apps/goodparts`, which the script needs because it keeps only paths under
+  `src/` and `app/`.
 
 ## 2026-09-30 — Cut self-hosted CI churn: Simple Rituals gets its own workflow, main stops requiring up-to-date branches
 

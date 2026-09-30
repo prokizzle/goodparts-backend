@@ -45,6 +45,7 @@ async function reflection(): Promise<string | null> {
 }
 
 function promptUser(): string {
+  // biome-ignore lint/correctness/noUnsafeOptionalChaining: a missing call should throw and fail the test.
   return (vi.mocked(chat).mock.calls.at(-1)?.[0] as { user: string }).user;
 }
 

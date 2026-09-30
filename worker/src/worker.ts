@@ -695,6 +695,7 @@ export async function drainSeedPrompts(): Promise<number> {
       if (m.readCt > config.maxAttempts) {
         // Poison message: don't burn another LLM call, just drop it below.
         console.warn("worker: seed poison message archived", m.userId);
+        // biome-ignore lint/suspicious/noAssignInExpressions: records the lookup result the catch below reads.
       } else if ((existence = await userExistsForWrite(m.userId).then((v) => v, () => null)) === null) {
         // UNKNOWN, not "gone". A transient database error used to propagate to the catch
         // below, which archives unconditionally -- and seed_prompts stamps
