@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-09-30 — Grounded recall reads its evidence as a tagged result (GOO-789)
+
+- New `worker/src/recallEvidence.ts`: `readRecallEvidence(userId, embedding, limit)` returns a
+  user's own `enriched` entries nearest a question vector, as `{ ok: true, rows }` or
+  `{ ok: false, reason: 'thin' | 'invalid_input' | 'withdrawn' | 'lookup_failed' }`. It never
+  returns an empty result for a failure, unlike `retrieveSimilarEntries`, which keeps returning `[]` for the
+  best-effort pipeline stages.
+- One transaction with `lock_timeout = 2s`, `statement_timeout = 5s` and
+  `hnsw.iterative_scan = strict_order`. It reads the collection withdrawal with
+  `collectionGate`'s predicate first, then `entries left join entry_imports`, filtered on
+  `coalesce(source_kind, source)` against `RECALL_PROVENANCE` (`take`, `import`, `chatgpt`,
+  `text`, `file`, `journal_export`) and capped at `RECALL_EVIDENCE_LIMIT` (20). An unknown
+  provenance is dropped in SQL and again in TypeScript. Undated imports carry
+  `written_at = null`.
+- Nearest is not related: a row counts only within `RECALL_MAX_DISTANCE` (0.8 cosine distance,
+  a similarity of 0.2; provisional until the answer path has real questions to tune on), and
+  fewer than `RECALL_MIN_EVIDENCE_ROWS` (2, the app's `RECALL_MIN_ENTRY_EVIDENCE`) such rows is
+  `thin`. Each row carries its distance.
+- A failure logs the user id and the error's code and message only, never the bound parameters.
+- It has no caller yet and changes no existing behaviour. It is the reference read contract for
+  the recall answer path (GOO-788 or a follow-up, an edge function under decision 010). No
+  migration.
+- Tests: `recallEvidence.test.ts` (every `invalid_input` branch, `lookup_failed` from a thrown
+  Error or non-Error, `withdrawn`, the limit cap, the provenance filter) and
+  `recall-evidence.integration.test.ts`. The integration cases cover own rows with provenance,
+  other users' rows, unfinished entries, withdrawn, a single related row as `thin`, and a user
+  with 25 unrelated entries who gets `thin` rather than the nearest 20. They also hold an ACCESS EXCLUSIVE lock on `entries` from a second connection and
+  assert `lookup_failed` with 55P03 inside the lock timeout.
+
 ## 2026-09-30 — An unsent letter records its addressee, and is reflected as a letter (GOO-786)
 
 - Migration 20260930000001 adds four nullable columns to `public.entries`: `letter_kind`,
