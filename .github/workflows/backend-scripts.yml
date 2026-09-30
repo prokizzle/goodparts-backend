@@ -19,7 +19,10 @@ name: Scripts
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
 #     worker/package{,-lock}.json, and the package{,-lock}.json of apps/goodparts and
 #     apps/goodparts-web (web since GOO-793), and .github/dependabot.yml, whose entries for
-#     those homes must ignore supabase-js
+#     those homes must ignore supabase-js. Its test also reads .github/workflows/ci.yml to
+#     confirm the required `ci` job runs the check with no skip condition. That step, not
+#     this workflow, is what blocks a merge. This workflow runs it again alongside the
+#     other script tests.
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
 #   - visit-prompt-ids.test: the app's self-finding prompts
 #   - visit-stances.test: the app's stance vocabulary for Visits
@@ -53,6 +56,8 @@ on:
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
+      # ...and asserts the required `ci` job runs it unguarded.
+      - ".github/workflows/ci.yml"
       - ".github/workflows/backend-scripts.yml"
   push:
     branches:
@@ -79,6 +84,8 @@ on:
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
+      # ...and asserts the required `ci` job runs it unguarded.
+      - ".github/workflows/ci.yml"
       - ".github/workflows/backend-scripts.yml"
 
 concurrency:

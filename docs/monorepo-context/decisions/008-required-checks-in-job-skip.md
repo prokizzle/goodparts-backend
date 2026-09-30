@@ -27,8 +27,9 @@ minutes on a pod), and every PR ran a base-lockfile `npm ci` for the dependency 
   list of its known inputs. Both run in full for a PR whose base is not `main` and when the
   diff cannot be computed. `ci` also runs in full on a push to `main`; `deps` runs only on pull
   requests.
-- **Some steps ignore the detector.** The license gate and the generated-contract test in `ci`
-  carry no skip condition, so they run on every PR whatever changed.
+- **Some steps ignore the detector.** The license gate, the generated-contract test and the
+  `supabase-js` pin check (since 2026-09-30) in `ci` carry no skip condition, so they run on
+  every PR whatever changed. Each reads files with plain Node and needs no install.
 - **Detection is a step, not a separate job.** The `ci.yml` header explains that a job skipped
   through `needs` and a job-level `if:` drags in cancellation semantics and needs every `if:` to
   fail closed; a skipped step inside a job that always runs has neither problem.

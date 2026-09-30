@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-09-30 — supabase-js pin check joins the required `ci` job; Dependabot security updates grouped
+
+- `ci` now runs `backend/scripts/check-supabase-js-pins.test.mjs` and the checker on every
+  PR, with no skip condition, next to the license gate and the contract test. Until now only
+  the optional, path-filtered `backend-scripts.yml` ran it, so a PR moving one of the 14
+  homes alone could merge red. It reads files with `node:fs`, needs no install, and takes
+  well under a second. A new test asserts the step stays unguarded.
+- `.github/dependabot.yml` gives every npm entry an `applies-to: security-updates` group
+  matching `*`, so a directory's security fixes arrive as one PR. `backend/worker`,
+  `backend/firebase/functions` and `apps/shanks-awareness` get security-only entries
+  (`open-pull-requests-limit: 0`, which leaves version updates off). Without an entry, a
+  security PR there would carry no ignore list.
+- Every `ignore` now names its versions. SDK-dictated packages use `versions: [">= 0"]`,
+  and the old major-only holds use floors (TypeScript `>= 7`, jest `>= 30`, and so on).
+  In a security job, dependabot-core applies only version ranges: it drops
+  `update-types`, and a bare name blocks nothing unless GitHub's service expands it.
+  Floors must move when an SDK upgrade moves a major. The pin check now requires the
+  supabase-js ignore to read `versions: [">= 0"]`.
+- Configuration only. Dependabot alerts, security updates and the "Grouped security
+  updates" setting are repository settings, and this change does not turn them on.
+  dependabot-core #16319 reports alert-triggered PRs arriving ungrouped despite groups.
+
 ## 2026-09-30 — Cut self-hosted CI churn: Simple Rituals gets its own workflow, main stops requiring up-to-date branches
 
 - Simple Rituals moved out of `becomingone.yml` into `.github/workflows/simplerituals.yml`, with

@@ -21,11 +21,11 @@ Where two surfaces must agree, the agreement is checked or generated, not instal
 
 - **Pinned versions are checked.** `backend/scripts/check-supabase-js-pins.mjs` asserts that
   `@supabase/supabase-js` names one version across the worker, each edge function's
-  `deno.json` and `deno.lock`, and `apps/goodparts/package.json` and its lockfile (GOO-568). The
-  backend mesh owns the per-function pins. The check covers only the worker, the edge
-  functions and `apps/goodparts`. BecomingOne (resolved 2.116.0), Shanks Awareness Training
-  (2.108.2), Simple Rituals (2.108.2) and GoodParts Web (`^2.112.1`, resolved 2.116.0) are
-  unchecked. Shanks runs BecomingOne's shared Supabase code on its own 2.108.2.
+  `deno.json` and `deno.lock`, and the package.json and lockfile of `apps/goodparts` and
+  `apps/goodparts-web` (GOO-568, GOO-793). The backend mesh owns the per-function pins. The
+  required `ci` job runs the check on every PR (2026-09-30). BecomingOne, Shanks Awareness
+  Training and Simple Rituals are unchecked. Shanks runs BecomingOne's shared Supabase code
+  on its own 2.108.2.
 - **Contracts duplicated by necessity are compared from source.**
   `backend/scripts/expected-caller-contract.test.mjs` keeps the app header, the SQL
   `assert_expected_caller()` and the transcribe edge function on one header name and error

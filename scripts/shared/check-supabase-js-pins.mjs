@@ -23,7 +23,8 @@
  * remain isolated; this guard enforces agreement without hoisting or sharing lockfiles.
  *
  * Dependabot must not move a home on its own either: each Dependabot entry for a directory
- * holding a package.json home ignores the package outright (`dependabotGaps`, GOO-793).
+ * holding a package.json home ignores the package at `versions: [">= 0"]`, which holds for
+ * security updates as well as version updates (`dependabotGaps`, GOO-793).
  *
  * Edge functions are enumerated from supabase/functions/, not listed, so a new function
  * (recall-answer was the fourth) is a home the moment it has an index.ts.
@@ -34,11 +35,12 @@
  * bundled-license-notices extraSource), so it would cost a store build. Revisit with the next
  * store build or an advisory; bump every home in one PR.
  *
- * Wired into CI via .github/workflows/backend-scripts.yml (`node --test scripts/*.test.mjs`):
- * the test file runs this against the real tree, so a bump that misses a home fails that job
- * rather than surfacing as a runtime mismatch between the worker and a function. The
- * workflow is path-filtered; its filters list every home above, so a change to any of them
- * runs it.
+ * Wired into the REQUIRED `ci` job in .github/workflows/ci.yml, which runs this test file and
+ * then this script on every PR with no skip condition. A bump that misses a home therefore
+ * blocks the merge instead of surfacing as a runtime mismatch between the worker and a
+ * function. The optional, path-filtered backend-scripts.yml also runs it with the other
+ * backend script tests (`node --test scripts/*.test.mjs`). The test file runs this
+ * against the real tree.
  *
  * USAGE
  *   node scripts/check-supabase-js-pins.mjs            # exit 0 = every pin agrees
@@ -151,9 +153,9 @@ export function collectRepoPins(root) {
 
 /**
  * Dependabot directories that hold a package.json home of the pin. Each must ignore the
- * package outright, or its weekly grouped PR moves that one home alone. The pin check is
- * not a required check, so that PR could still merge (GOO-793). A directory with no
- * Dependabot entry (the worker) is updated by hand and passes.
+ * package outright. Otherwise its weekly grouped PR, or a grouped security PR, moves that
+ * one home alone (GOO-793). A directory with no Dependabot entry passes. The worker has an
+ * entry for security updates only, so it needs the ignore as well.
  */
 export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/backend/worker'];
 
@@ -175,10 +177,19 @@ function dependabotEntries(text) {
   return entries;
 }
 
-/** True when an entry's lines ignore PACKAGE at every version (no `update-types` scope). */
+/**
+ * True when an entry's lines ignore PACKAGE at every version, spelled `versions: [">= 0"]`.
+ *
+ * Explicit, not a bare `dependency-name`, because the ignore must hold for security updates
+ * too. In a security job dependabot-core applies only an ignore's version ranges: it drops
+ * `update-types`, and a bare name blocks nothing unless GitHub's service expands it to
+ * `>= 0` first, which the open-source code does not show. An `update-types`-scoped ignore
+ * was already a gap for version updates.
+ */
+const ALL_VERSIONS = /^\s+versions:\s*\[\s*["']>=\s*0["']\s*\]\s*$/;
 function ignoresOutright(lines) {
   const target = `- dependency-name: "${PACKAGE}"`;
-  return lines.some((line, i) => line.trim() === target && !/^\s+update-types:/.test(lines[i + 1] ?? ''));
+  return lines.some((line, i) => line.trim() === target && ALL_VERSIONS.test(lines[i + 1] ?? ''));
 }
 
 /** Directories among `homes` whose Dependabot entry would bump PACKAGE. [] when none. */
@@ -211,7 +222,7 @@ function main(argv) {
   const dependabotPath = path.join(root, '..', '.github', 'dependabot.yml');
   const gaps = existsSync(dependabotPath) ? dependabotGaps(readFileSync(dependabotPath, 'utf8'), DEPENDABOT_HOMES) : [];
   if (gaps.length > 0) {
-    process.stderr.write(`.github/dependabot.yml would bump ${PACKAGE} alone in: ${gaps.join(', ')}. Add an ignore.\n`);
+    process.stderr.write(`.github/dependabot.yml would bump ${PACKAGE} alone in: ${gaps.join(', ')}. Ignore it there with versions: [">= 0"].\n`);
     process.exit(1);
   }
   if (!argv.includes('--json')) {

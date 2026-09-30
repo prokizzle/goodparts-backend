@@ -261,6 +261,7 @@ updates:
       - dependency-name: "expo"
       # held by hand (GOO-793)
       - dependency-name: "@supabase/supabase-js"
+        versions: [">= 0"]
   - package-ecosystem: npm
     directory: "/apps/goodparts-web"
     groups:
@@ -272,11 +273,16 @@ updates:
     ignore:
       - dependency-name: "@supabase/supabase-js"
         update-types: ["version-update:semver-major"]
+  - package-ecosystem: npm
+    directory: "/backend/worker"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "@supabase/supabase-js"
 `;
 
 test('dependabotGaps names a pinned home whose Dependabot entry would bump supabase-js', () => {
   // The web entry groups "*" with no ignore, so its weekly grouped PR would carry a
-  // supabase-js bump for web alone, and the pin check is not a required check (GOO-793).
+  // supabase-js bump for web alone (GOO-793).
   assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/apps/goodparts', '/apps/goodparts-web']), ['/apps/goodparts-web']);
 });
 
@@ -285,8 +291,37 @@ test('dependabotGaps treats an update-types-scoped ignore as a gap, not a hold',
   assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/apps/simplerituals']), ['/apps/simplerituals']);
 });
 
-test('dependabotGaps accepts a home with no Dependabot entry at all (updated by hand, like the worker)', () => {
-  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/backend/worker']), []);
+test('dependabotGaps treats a bare dependency-name ignore as a gap, because security jobs may not honour it', () => {
+  // dependabot-core applies only version ranges in a security-updates job. The fixture's
+  // worker entry is security-only (limit 0), so a bare name is exactly the case that matters.
+  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/backend/worker']), ['/backend/worker']);
+});
+
+test('dependabotGaps accepts a home with no Dependabot entry at all (updated by hand)', () => {
+  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/backend/firebase/functions']), []);
+});
+
+test('the required ci job runs this check on every PR, with no skip condition', () => {
+  // backend-scripts.yml is path-filtered and optional. Only a step inside the required `ci`
+  // job, outside the detect step's guard, makes a missed home block the merge.
+  const ci = readFileSync(path.join(ROOT, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  const jobStart = ci.search(/^  ci:$/m);
+  assert.ok(jobStart >= 0, 'ci.yml has no `ci` job');
+  const rest = ci.slice(jobStart + 1);
+  const nextJob = rest.search(/^ {2}[a-z][a-z0-9_-]*:$/m);
+  const ciJob = nextJob < 0 ? rest : rest.slice(0, nextJob);
+  const stepStart = ciJob.indexOf('- name: Check supabase-js pins agree');
+  assert.ok(stepStart >= 0, 'the ci job has no supabase-js pin step');
+  const stepRest = ciJob.slice(stepStart + 1);
+  const stepEnd = stepRest.search(/^ {6}- /m);
+  const step = stepEnd < 0 ? stepRest : stepRest.slice(0, stepEnd);
+  assert.equal(/^\s+if:/m.test(step), false, 'the pin step must not be guarded by the detect step');
+  assert.equal(
+    /^\s+continue-on-error:\s*true/m.test(step),
+    false,
+    'the pin step must fail the required check, not be allowed to fail',
+  );
+  assert.match(step, /node backend\/scripts\/check-supabase-js-pins\.mjs/);
 });
 
 test('the real dependabot.yml never bumps supabase-js in a pinned home', () => {
