@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   PACKAGE,
+  DEPENDABOT_HOMES,
   collectRepoPins,
   denoJsonPin,
+  dependabotGaps,
   denoLockPin,
   findDisagreements,
   formatReport,
@@ -20,6 +22,14 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 test('packageJsonPin reads the exact dependency spec', () => {
   const text = JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3', postgres: '^3.4.5' } });
   assert.equal(packageJsonPin(text), '2.112.3');
+});
+
+test('packageJsonPin reports a range spec as a range, never as its floor version', () => {
+  // `^2.112.1` lets npm (and Dependabot) resolve anything below 3.0.0, so it must not read
+  // as 2.112.1 — and must not agree with an exact pin that happens to share the floor.
+  assert.equal(packageJsonPin(JSON.stringify({ dependencies: { [PACKAGE]: '^2.116.0' } })), 'range ^2.116.0');
+  assert.equal(packageJsonPin(JSON.stringify({ dependencies: { [PACKAGE]: '~2.116.0' } })), 'range ~2.116.0');
+  assert.equal(packageJsonPin(JSON.stringify({ dependencies: { [PACKAGE]: 'latest' } })), 'range latest');
 });
 
 test('packageJsonPin returns null when the package is absent', () => {
@@ -109,6 +119,8 @@ function scratchRepo() {
   };
   write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
+  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
+  write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('worker/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('worker/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('supabase/functions/alpha/index.ts', '');
@@ -122,6 +134,8 @@ test('collectRepoPins records deno.json and deno.lock for every deployable funct
   assert.deepEqual(collectRepoPins(root).map((p) => p.label), [
     '../apps/goodparts/package.json',
     '../apps/goodparts/package-lock.json',
+    '../apps/goodparts-web/package.json',
+    '../apps/goodparts-web/package-lock.json',
     'worker/package.json',
     'worker/package-lock.json',
     'supabase/functions/alpha/deno.json',
@@ -161,6 +175,8 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
   assert.deepEqual(collectRepoPins(root), [
     { label: '../apps/goodparts/package.json', version: null },
     { label: '../apps/goodparts/package-lock.json', version: null },
+    { label: '../apps/goodparts-web/package.json', version: null },
+    { label: '../apps/goodparts-web/package-lock.json', version: null },
     { label: 'worker/package.json', version: null },
     { label: 'worker/package-lock.json', version: null },
   ]);
@@ -169,8 +185,17 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 // The one that matters in CI: the real tree. A bump that misses a home fails here.
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
-  // Worker package.json + lock, and deno.json + deno.lock for each of the three functions.
-  assert.ok(pins.length >= 10, `expected at least 10 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  // App, web and worker package.json + lock, and deno.json + deno.lock for each of the four
+  // functions (embed-query, recall-answer, suggest-part-names, transcribe).
+  assert.ok(pins.length >= 14, `expected at least 14 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  for (const label of [
+    '../apps/goodparts-web/package.json',
+    '../apps/goodparts-web/package-lock.json',
+    'supabase/functions/recall-answer/deno.json',
+    'supabase/functions/recall-answer/deno.lock',
+  ]) {
+    assert.ok(pins.some((p) => p.label === label), `${label} is not a checked home`);
+  }
   const disagreements = findDisagreements(pins);
   assert.deepEqual(disagreements, [], formatReport(disagreements));
 });
@@ -183,4 +208,88 @@ test('collectRepoPins catches app manifest and resolved-version drift', () => {
   assert.equal(pins.find(p => p.label === '../apps/goodparts/package.json')?.version, '2.115.0');
   assert.equal(pins.find(p => p.label === '../apps/goodparts/package-lock.json')?.version, '2.116.0');
   assert.equal(findDisagreements(pins).length, 3);
+});
+
+test('collectRepoPins fails when only goodparts-web drifts', () => {
+  const { root, write } = scratchRepo();
+  // The grouped Dependabot `all` PR for /apps/goodparts-web moves only web's copy.
+  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.117.2' } }));
+  write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.117.2' } } }));
+  const disagreements = findDisagreements(collectRepoPins(root));
+  assert.deepEqual(
+    disagreements.find((d) => d.version === '2.117.2')?.labels,
+    ['../apps/goodparts-web/package.json', '../apps/goodparts-web/package-lock.json'],
+    formatReport(disagreements),
+  );
+});
+
+test('collectRepoPins fails on a range spec in goodparts-web even when the lock agrees', () => {
+  const { root, write } = scratchRepo();
+  // The state GOO-793 found: `^2.112.1` in package.json, the lock happening to resolve the
+  // pinned version. The lock agreeing today does not stop the next install moving it.
+  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.112.3' } }));
+  const disagreements = findDisagreements(collectRepoPins(root));
+  assert.deepEqual(
+    disagreements.find((d) => d.version === 'range ^2.112.3')?.labels,
+    ['../apps/goodparts-web/package.json'],
+    formatReport(disagreements),
+  );
+});
+
+test('collectRepoPins checks every deployable function, including ones added later', () => {
+  const { root, write } = scratchRepo();
+  write('supabase/functions/recall-answer/index.ts', '');
+  write('supabase/functions/recall-answer/deno.json', JSON.stringify({ imports: { [PACKAGE]: `npm:${PACKAGE}@2.117.0` } }));
+  write('supabase/functions/recall-answer/deno.lock', JSON.stringify({ version: '5', specifiers: { [`npm:${PACKAGE}@2.117.0`]: '2.117.0' } }));
+  const disagreements = findDisagreements(collectRepoPins(root));
+  assert.deepEqual(
+    disagreements.find((d) => d.version === '2.117.0')?.labels,
+    ['supabase/functions/recall-answer/deno.json', 'supabase/functions/recall-answer/deno.lock'],
+    formatReport(disagreements),
+  );
+});
+
+const DEPENDABOT_FIXTURE = `version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/apps/goodparts"
+    groups:
+      other:
+        patterns:
+          - "*"
+    ignore:
+      - dependency-name: "expo"
+      # held by hand (GOO-793)
+      - dependency-name: "@supabase/supabase-js"
+  - package-ecosystem: npm
+    directory: "/apps/goodparts-web"
+    groups:
+      all:
+        patterns:
+          - "*"
+  - package-ecosystem: npm
+    directory: "/apps/simplerituals"
+    ignore:
+      - dependency-name: "@supabase/supabase-js"
+        update-types: ["version-update:semver-major"]
+`;
+
+test('dependabotGaps names a pinned home whose Dependabot entry would bump supabase-js', () => {
+  // The web entry groups "*" with no ignore, so its weekly grouped PR would carry a
+  // supabase-js bump for web alone, and the pin check is not a required check (GOO-793).
+  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/apps/goodparts', '/apps/goodparts-web']), ['/apps/goodparts-web']);
+});
+
+test('dependabotGaps treats an update-types-scoped ignore as a gap, not a hold', () => {
+  // A major-only ignore still lets 2.116.0 -> 2.117.x through.
+  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/apps/simplerituals']), ['/apps/simplerituals']);
+});
+
+test('dependabotGaps accepts a home with no Dependabot entry at all (updated by hand, like the worker)', () => {
+  assert.deepEqual(dependabotGaps(DEPENDABOT_FIXTURE, ['/backend/worker']), []);
+});
+
+test('the real dependabot.yml never bumps supabase-js in a pinned home', () => {
+  const text = readFileSync(path.join(ROOT, '..', '.github', 'dependabot.yml'), 'utf8');
+  assert.deepEqual(dependabotGaps(text, DEPENDABOT_HOMES), []);
 });

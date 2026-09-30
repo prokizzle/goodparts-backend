@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-09-30 — supabase-js held at 2.116.0; the pin guard covers goodparts-web (GOO-793)
+
+- **Decision: hold at 2.116.0, do not take 2.117.x.** 2.117.0–2.117.2 change auth (passkey
+  API on by default, the stored session returned when a refresh loses to another tab) and
+  postgrest typing for large relationship unions. None of it reaches the service-role
+  worker or the edge functions, and there is no advisory. The app bump is not free: every
+  lockfile `package@version` feeds the app's `bundled-license-notices` fingerprint
+  extraSource, so it moves the runtime version and needs a store build. Revisit with the next
+  store build or an advisory, and bump every home in one PR. Recorded in
+  [001-tech-stack](../decisions/001-tech-stack.md) and the script header.
+- **New homes**: `scripts/check-supabase-js-pins.mjs` now reads
+  `apps/goodparts-web/package.json` and its `package-lock.json`. Web declared `^2.112.1`, a
+  range, so a grouped Dependabot PR for `/apps/goodparts-web` could move web alone. Web now
+  pins `2.116.0` exactly. Its lock already resolved 2.116.0, so only the root spec line
+  changes (`npm ci` accepts it; a regeneration with current npm leaves the same one-line diff).
+- **Dependabot ignores it**: the `/apps/goodparts` and `/apps/goodparts-web` entries in
+  `.github/dependabot.yml` ignore `@supabase/supabase-js` outright. Both group `*`, so each
+  weekly PR would otherwise carry 2.116.0 → 2.117.x for that home alone, and the Scripts check
+  that catches it is not required (only `ci`, `deps`, `actionlint` are), so the PR could merge
+  (and web deploys on merge). The script now fails if a Dependabot entry for a pinned home lacks
+  an unscoped ignore (`dependabotGaps`); the worker has no entry and passes. `backend-scripts.yml`
+  filters on `dependabot.yml` so an edit to it runs the check.
+- **Ranges fail**: `packageJsonPin` reads a non-exact spec as `range <spec>`, which can never
+  agree with an exact pin. A range fails even when its lockfile happens to agree today.
+- **Functions**: already enumerated from `supabase/functions/` (any dir with an `index.ts`,
+  not `_`-prefixed), so `recall-answer` was already a home. The real-tree test now names it
+  and the web files, and expects at least 14 homes. `--json` lists 14: app, web and worker
+  package.json + lock, and deno.json + deno.lock for embed-query, recall-answer,
+  suggest-part-names and transcribe.
+- **CI**: `backend-scripts.yml` path filters (both triggers) add the web `package.json` and
+  `package-lock.json`, the files the check now reads. `goodparts-web.yml` already runs on
+  `apps/goodparts-web/**`. Dependabot is unchanged: no home ignores supabase-js there, so a
+  grouped web PR that carries it now fails the Scripts check instead of merging silently.
+- **Verified**: `node scripts/check-supabase-js-pins.mjs` (14 homes agree),
+  `node --test 'scripts/*.test.mjs'` 165/165, including scratch-tree cases for web-only drift,
+  a range in web's package.json and a later-added function drifting; goodparts-web
+  `npm test` 176/176, `typecheck` and `build`; root `scripts/check-licenses.mjs`. Deploys
+  nothing. Web picks up the identical resolved version on its next Vercel deploy.
+
 ## 2026-09-30 — Grounded recall reads its evidence as a tagged result (GOO-789)
 
 - New `worker/src/recallEvidence.ts`: `readRecallEvidence(userId, embedding, limit)` returns a

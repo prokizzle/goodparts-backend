@@ -66,11 +66,24 @@ so a server-side prepared statement created on one connection is not there on th
 
 **Edge functions.** Deno 2 — `supabase/config.toml` sets `[edge_runtime] deno_version = 2`.
 Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
-`embed-query/`), each split into `handler.ts`, a one-line `index.ts`, and
+`embed-query/`, `recall-answer/`), each split into `handler.ts`, a one-line `index.ts`, and
 `index.test.ts`, with an isolated `deno.json` pinning `@supabase/supabase-js` exact
-`2.112.3` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
+`2.116.0` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
 and added `scripts/check-supabase-js-pins.mjs`, run by `backend-scripts.yml`, so the worker
-and every function must name the same version or CI fails).
+and every function must name the same version or CI fails; GOO-568 moved every home to
+2.116.0 and added the GoodParts app).
+
+**supabase-js pin: hold at 2.116.0 (GOO-793, 2026-09-30).** The guard's homes are the
+worker, every deployable edge function (enumerated from the directory, so a new function
+is covered automatically), the GoodParts app and goodparts-web, each manifest plus its
+lockfile. A `package.json` home must be an exact version; a range fails the check.
+Dependabot's entries for the app and web ignore the package outright, and the check fails
+if either loses that ignore, because the check itself is not a required status.
+2.117.x was declined: its changes are auth-side (passkeys on by default, cross-tab refresh)
+and postgrest typing, with no benefit to the service-role worker or the functions and no
+advisory, while the app bump moves the Expo fingerprint through the lockfile-fed
+`bundled-license-notices` extraSource and so costs a store build. Revisit with the next
+store build or an advisory, and bump every home in one PR.
 
 **Error reporting and inbound header bound.** `@sentry/node` 10.75.3 (10.74.0 until GOO-802) is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.

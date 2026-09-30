@@ -4,22 +4,41 @@
  *
  * The client library is pinned exactly across the app, worker and edge functions, on purpose:
  *
+ *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.116.0"   (exact)
+ *   ../apps/goodparts-web/package.json       "@supabase/supabase-js": "2.116.0"   (exact)
  *   worker/package.json                      "@supabase/supabase-js": "2.116.0"   (exact)
  *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.116.0"
  *
- * plus the lockfiles that freeze each of those (`worker/package-lock.json`, each
+ * plus the lockfiles that freeze each of those (each `package-lock.json`, each
  * function's `deno.lock`). Decision 010 keeps the edge-function pins per function rather
  * than in a shared import map so a function deploys and rolls back independently — which
  * means the version has several homes by design, and until GOO-471 nothing checked that
  * they agreed. This script is that check. It reads every home, and exits non-zero the
  * moment two of them disagree or one is missing.
  *
- * The monorepo app's package.json and lockfile are checked too. Dependencies remain
- * isolated; this guard enforces agreement without hoisting or sharing lockfiles.
+ * The monorepo app's package.json and lockfile are checked too, and so are goodparts-web's
+ * (GOO-793: web declared `^2.112.1`, a range, so a grouped Dependabot PR for that directory
+ * could move web alone). Every package.json home must be an EXACT version; a range reads as
+ * `range <spec>` and fails the check even when its lockfile happens to agree. Dependencies
+ * remain isolated; this guard enforces agreement without hoisting or sharing lockfiles.
  *
- * Wired into CI via scripts.yml (`node --test scripts/*.test.mjs`): the test file runs this
- * against the real tree, so a bump that misses a home fails the unfiltered ~50 ms job
- * rather than surfacing as a runtime mismatch between the worker and a function.
+ * Dependabot must not move a home on its own either: each Dependabot entry for a directory
+ * holding a package.json home ignores the package outright (`dependabotGaps`, GOO-793).
+ *
+ * Edge functions are enumerated from supabase/functions/, not listed, so a new function
+ * (recall-answer was the fourth) is a home the moment it has an index.ts.
+ *
+ * HOLDING at 2.116.0 (GOO-793, 2026-09-30). 2.117.x changes auth (passkeys on by default,
+ * cross-tab refresh) and postgrest typing only: nothing for the service-role worker or the
+ * functions, and the app bump moves the Expo fingerprint (lockfile package@version feeds the
+ * bundled-license-notices extraSource), so it would cost a store build. Revisit with the next
+ * store build or an advisory; bump every home in one PR.
+ *
+ * Wired into CI via .github/workflows/backend-scripts.yml (`node --test scripts/*.test.mjs`):
+ * the test file runs this against the real tree, so a bump that misses a home fails that job
+ * rather than surfacing as a runtime mismatch between the worker and a function. The
+ * workflow is path-filtered; its filters list every home above, so a change to any of them
+ * runs it.
  *
  * USAGE
  *   node scripts/check-supabase-js-pins.mjs            # exit 0 = every pin agrees
@@ -32,11 +51,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 export const PACKAGE = '@supabase/supabase-js';
 const NPM_SPECIFIER_PREFIX = `npm:${PACKAGE}@`;
 
-/** Exact version from a worker-style package.json (`dependencies` first, then dev). */
+const EXACT_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Exact version from a package.json (`dependencies` first, then dev). A non-exact spec
+ * (`^2.112.1`, `~2.116.0`, `latest`) comes back as `range <spec>`, so it can never agree
+ * with an exact pin — a range lets the next install, or a grouped Dependabot PR, move that
+ * one home on its own (GOO-793).
+ */
 export function packageJsonPin(text) {
   const pkg = JSON.parse(text);
   const spec = pkg.dependencies?.[PACKAGE] ?? pkg.devDependencies?.[PACKAGE] ?? null;
-  return typeof spec === 'string' ? spec : null;
+  if (typeof spec !== 'string') return null;
+  return EXACT_VERSION.test(spec) ? spec : `range ${spec}`;
 }
 
 /** Version npm actually resolved, from a lockfile v2/v3 `packages` map. */
@@ -100,6 +127,8 @@ export function collectRepoPins(root) {
   const pins = [
     { label: '../apps/goodparts/package.json', version: readOrNull('../apps/goodparts/package.json', packageJsonPin) },
     { label: '../apps/goodparts/package-lock.json', version: readOrNull('../apps/goodparts/package-lock.json', packageLockPin) },
+    { label: '../apps/goodparts-web/package.json', version: readOrNull('../apps/goodparts-web/package.json', packageJsonPin) },
+    { label: '../apps/goodparts-web/package-lock.json', version: readOrNull('../apps/goodparts-web/package-lock.json', packageLockPin) },
     { label: 'worker/package.json', version: readOrNull('worker/package.json', packageJsonPin) },
     { label: 'worker/package-lock.json', version: readOrNull('worker/package-lock.json', packageLockPin) },
   ];
@@ -118,6 +147,44 @@ export function collectRepoPins(root) {
     pins.push({ label: lock, version: readOrNull(lock, denoLockPin) });
   }
   return pins;
+}
+
+/**
+ * Dependabot directories that hold a package.json home of the pin. Each must ignore the
+ * package outright, or its weekly grouped PR moves that one home alone. The pin check is
+ * not a required check, so that PR could still merge (GOO-793). A directory with no
+ * Dependabot entry (the worker) is updated by hand and passes.
+ */
+export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/backend/worker'];
+
+/** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
+function dependabotEntries(text) {
+  const entries = new Map();
+  let current = null;
+  for (const line of text.split('\n')) {
+    if (/^\s*#/.test(line) || line.trim() === '') continue;
+    if (/^ {2}- package-ecosystem:/.test(line)) {
+      current = [];
+      continue;
+    }
+    if (current === null) continue;
+    const dir = line.match(/^ {4}directory:\s*["']?([^"'\s]+)["']?\s*$/);
+    if (dir) entries.set(dir[1], current);
+    else current.push(line);
+  }
+  return entries;
+}
+
+/** True when an entry's lines ignore PACKAGE at every version (no `update-types` scope). */
+function ignoresOutright(lines) {
+  const target = `- dependency-name: "${PACKAGE}"`;
+  return lines.some((line, i) => line.trim() === target && !/^\s+update-types:/.test(lines[i + 1] ?? ''));
+}
+
+/** Directories among `homes` whose Dependabot entry would bump PACKAGE. [] when none. */
+export function dependabotGaps(text, homes) {
+  const entries = dependabotEntries(text);
+  return homes.filter((home) => entries.has(home) && !ignoresOutright(entries.get(home)));
 }
 
 export function formatReport(disagreements) {
@@ -139,6 +206,12 @@ function main(argv) {
   const disagreements = findDisagreements(pins);
   if (disagreements.length > 0) {
     process.stderr.write(`${formatReport(disagreements)}\n`);
+    process.exit(1);
+  }
+  const dependabotPath = path.join(root, '..', '.github', 'dependabot.yml');
+  const gaps = existsSync(dependabotPath) ? dependabotGaps(readFileSync(dependabotPath, 'utf8'), DEPENDABOT_HOMES) : [];
+  if (gaps.length > 0) {
+    process.stderr.write(`.github/dependabot.yml would bump ${PACKAGE} alone in: ${gaps.join(', ')}. Add an ignore.\n`);
     process.exit(1);
   }
   if (!argv.includes('--json')) {

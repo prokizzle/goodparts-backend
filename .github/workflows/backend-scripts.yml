@@ -16,8 +16,10 @@ name: Scripts
 # wider than the old push filter:
 #   - check-migration-hygiene: supabase/migrations, backfilled-versions.txt, manifests/
 #   - check-supabase-config.test: supabase/config.toml
-#   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock} and
-#     worker/package{,-lock}.json
+#   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
+#     worker/package{,-lock}.json, and the package{,-lock}.json of apps/goodparts and
+#     apps/goodparts-web (web since GOO-793), and .github/dependabot.yml, whose entries for
+#     those homes must ignore supabase-js
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
 #   - visit-prompt-ids.test: the app's self-finding prompts
 #   - visit-stances.test: the app's stance vocabulary for Visits
@@ -34,6 +36,8 @@ on:
       - "backend/supabase/**"
       - "apps/goodparts/package.json"
       - "apps/goodparts/package-lock.json"
+      - "apps/goodparts-web/package.json"
+      - "apps/goodparts-web/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
@@ -47,6 +51,8 @@ on:
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
+      # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
+      - ".github/dependabot.yml"
       - ".github/workflows/backend-scripts.yml"
   push:
     branches:
@@ -56,6 +62,8 @@ on:
       - "backend/supabase/**"
       - "apps/goodparts/package.json"
       - "apps/goodparts/package-lock.json"
+      - "apps/goodparts-web/package.json"
+      - "apps/goodparts-web/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
@@ -69,6 +77,8 @@ on:
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
+      # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
+      - ".github/dependabot.yml"
       - ".github/workflows/backend-scripts.yml"
 
 concurrency:
