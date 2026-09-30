@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-09-30 — Worker Sentry: content scrubbed, frame variables off (GOO-865)
+
+- The worker's `beforeSend` scrubs content after dropping transient unhandled rejections, and
+  `beforeBreadcrumb` scrubs console breadcrumbs, which render a postgres.js error's `detail`
+  (GOO-666 finding E6). `src/sentry-scrub.ts` copies the app's scrubber; a test holds the two
+  copies identical below the header, so `backend-worker.yml` now also runs on changes to the
+  app's copy. Both hooks fail closed rather than throw.
+- `stackFrameVariables: false` in `WORKER_DATA_COLLECTION`, the one deliberate change from the
+  GOO-802 baseline, and `includeLocalVariables: false` explicitly. Needs a worker redeploy.
+
 ## 2026-09-30 — Accepted: phone (SMS OTP) login and one identity across the apps (GOO-822)
 
 - Decision [021](../decisions/021-phone-otp-login-shared-identity.md) is **Accepted**: Nick

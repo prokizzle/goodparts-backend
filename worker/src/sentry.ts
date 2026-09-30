@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { config } from "./config.ts";
 import { isTransientConnectionError } from "./db-transient.ts";
 import { codeOf } from "./stage-health.ts";
+import { scrubBreadcrumbSafely, scrubEventSafely } from "./sentry-scrub.ts";
 
 // Worker error reporting. The Cloud Run worker previously had NO Sentry, so every
 // pipeline/LLM failure was invisible except as `entries.analysis_error` — this
@@ -40,6 +41,17 @@ function dropTransientUnhandledRejection(
   return null;
 }
 
+/**
+ * The worker's `beforeSend`: drop a transient unhandled rejection (GOO-756), then scrub content
+ * from whatever is still sent (GOO-865). Scrubbing returns the event itself when there is nothing
+ * to scrub, so an event without content goes out exactly as it came in. It never throws: an event
+ * that cannot be scrubbed is cut down to its exception types and stacks, not dropped by the SDK.
+ */
+function beforeSend(event: Sentry.ErrorEvent, hint: Sentry.EventHint): Sentry.ErrorEvent | null {
+  const kept = dropTransientUnhandledRejection(event, hint);
+  return kept && scrubEventSafely(kept);
+}
+
 /** Header, cookie and query-key fragments the SDK's `sendDefaultPii: false` bridge denies. */
 const PII_KEY_SNIPPETS = ["forwarded", "-ip", "remote-", "via", "-user"];
 
@@ -53,6 +65,11 @@ const PII_KEY_SNIPPETS = ["forwarded", "-ip", "remote-", "via", "-user"];
  * These are the bridge's values, field for field, so the upgrade changes nothing. Every
  * category is named: once `dataCollection` is present, an omitted field takes the new default.
  * sentry-data-collection.test.ts checks the block resolves to what an unset option resolves to.
+ *
+ * With one deliberate exception, `stackFrameVariables: false` (GOO-865, GOO-666 finding E6). The
+ * bridge's `true` was latent, since local-variable capture is off unless `includeLocalVariables`
+ * turns it on, but the moment anyone did, every frame's locals would ship: in this worker those
+ * are transcripts, summaries and model output. `false` keeps them out whatever that flag says.
  */
 export const WORKER_DATA_COLLECTION: NonNullable<Sentry.NodeOptions["dataCollection"]> = {
   userInfo: false,
@@ -63,7 +80,7 @@ export const WORKER_DATA_COLLECTION: NonNullable<Sentry.NodeOptions["dataCollect
   graphQL: { document: true, variables: true },
   genAI: { inputs: false, outputs: false },
   databaseQueryData: false,
-  stackFrameVariables: true,
+  stackFrameVariables: false,
   frameContextLines: 7,
 };
 
@@ -76,7 +93,14 @@ export function initSentry(): void {
       // Errors only — no perf tracing/profiling on a background worker.
       tracesSampleRate: 0,
       dataCollection: WORKER_DATA_COLLECTION,
-      beforeSend: dropTransientUnhandledRejection,
+      // Off explicitly as well as through stackFrameVariables (GOO-865): a frame's locals here
+      // are entry text, transcripts and model output.
+      includeLocalVariables: false,
+      beforeSend,
+      // The console integration's breadcrumbs render whatever was logged, including a postgres.js
+      // error's `detail`, which quotes the failing row (GOO-865). A breadcrumb that cannot be
+      // scrubbed is dropped: the SDK does not catch a throw here, so it would reach the logger.
+      beforeBreadcrumb: scrubBreadcrumbSafely,
     });
     enabled = true;
   } catch (e) {

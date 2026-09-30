@@ -1,0 +1,484 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Breadcrumb, Event } from "@sentry/node";
+import { describe, expect, it } from "vitest";
+import {
+  FILTERED,
+  MAX_DATA_STRING_CHARS,
+  MAX_MESSAGE_CHARS,
+  MAX_SCAN_CHARS,
+  isContentKey,
+  scrubBreadcrumb,
+  scrubBreadcrumbSafely,
+  scrubData,
+  scrubEvent,
+  scrubEventSafely,
+  scrubText,
+} from "../sentry-scrub.ts";
+
+const JOURNAL = "I told my sister I was scared of the part that keeps me quiet";
+
+describe("isContentKey", () => {
+  it.each([
+    "details",
+    "detail",
+    "hint",
+    "text",
+    "content",
+    "transcript",
+    "cleaned_transcript",
+    "cleanedTranscript",
+    "raw_transcript",
+    "summary",
+    "question",
+    "answer",
+    "letter",
+    "letter_text",
+    "addressee",
+    "addressee_name",
+    "part_name",
+    "personName",
+    "part_description",
+    "prompt",
+    "prompt_text",
+    "messages",
+    "body",
+    "requestBody",
+    "response_body",
+    "entry_text",
+    "short_summary",
+    "title",
+    "themes",
+    "emotions",
+    "feelings",
+    "label",
+    "display_name",
+    "partNames",
+    "person_names",
+    "names",
+    "where",
+    "internal_query",
+  ])("treats %s as content", (key) => {
+    expect(isContentKey(key)).toBe(true);
+  });
+
+  it.each(["code", "flow", "reason", "status", "context", "name", "message", "bodySnippet", "entryId"])(
+    "leaves %s alone",
+    (key) => {
+      expect(isContentKey(key)).toBe(false);
+    },
+  );
+});
+
+describe("scrubText", () => {
+  it("keeps the code of a PostgREST detail suffix and drops details and hint", () => {
+    const message = `null value in column "x" [code=23502 details=Failing row contains (${JOURNAL}). hint=check it]`;
+
+    expect(scrubText(message)).toBe(`null value in column "x" [code=23502] [details ${FILTERED}]`);
+  });
+
+  it("drops a suffix that carries details but no code, including a bracket inside details", () => {
+    expect(scrubText(`save failed [details=Failing row contains (a], ${JOURNAL})]`)).toBe(
+      `save failed [details ${FILTERED}]`,
+    );
+  });
+
+  it("leaves a code-only suffix as it is, so rejection codes still read", () => {
+    expect(scrubText("trial_exhausted [code=P0001]")).toBe("trial_exhausted [code=P0001]");
+  });
+
+  it("filters quoted detail and hint values in inspected or JSON errors", () => {
+    const inspected = `PostgresError: violates { detail: 'Failing row contains (${JOURNAL})', hint: "look", code: '23514' }`;
+    const json = `{"detail":"Failing row contains (${JOURNAL})","code":"23514"}`;
+
+    expect(scrubText(inspected)).toBe(
+      `PostgresError: violates { detail: '${FILTERED}', hint: '${FILTERED}', code: '23514' }`,
+    );
+    expect(scrubText(json)).toBe(`{"detail": '${FILTERED}',"code":"23514"}`);
+  });
+
+  it("filters every denylisted key in JSON or inspect form, leaving other keys", () => {
+    expect(scrubText(`{"text":"${JOURNAL}","code":"1"}`)).toBe(`{"text": '${FILTERED}',"code":"1"}`);
+    expect(scrubText(`{ where: 'JSON data, line 1: ${JOURNAL}', code: '22P02' }`)).toBe(
+      `{ where: '${FILTERED}', code: '22P02' }`,
+    );
+    expect(scrubText(`{"error":"x","title":\`${JOURNAL}\`}`)).toBe(`{"error":"x","title": '${FILTERED}'}`);
+    expect(scrubText(`{ DETAIL: "${JOURNAL}" }`)).toBe(`{ DETAIL: '${FILTERED}' }`);
+  });
+
+  it("honours escaped quotes inside a filtered value", () => {
+    expect(scrubText(`{ detail: 'it\\'s ${JOURNAL}', code: '1' }`)).toBe(`{ detail: '${FILTERED}', code: '1' }`);
+  });
+
+  it("filters an unterminated quoted value to the end", () => {
+    expect(scrubText(`boom { detail: 'Failing row contains (${JOURNAL}`)).toBe(`boom { detail: '${FILTERED}'`);
+  });
+
+  it("filters Postgres DETAIL/HINT lines and bare detail= fields to the end of the line", () => {
+    const server = `new row violates check constraint\nDETAIL:  Failing row contains (${JOURNAL}).\nHINT: x`;
+
+    expect(scrubText(server)).toBe(`new row violates check constraint\nDETAIL: ${FILTERED}\nHINT: ${FILTERED}`);
+    expect(scrubText(`failed detail=${JOURNAL}\nnext`)).toBe(`failed detail=${FILTERED}\nnext`);
+    expect(scrubText(`failed HINT=${JOURNAL}`)).toBe(`failed HINT=${FILTERED}`);
+  });
+
+  it("drops a PostgREST suffix that carries only a hint", () => {
+    expect(scrubText("x [code=P0001 hint=my words]")).toBe(`x [code=P0001] [details ${FILTERED}]`);
+  });
+
+  it("stays fast on an unterminated quote followed by a run of backslashes", () => {
+    const hostile = `detail: "${"\\".repeat(60)}`;
+    const started = Date.now();
+
+    expect(scrubText(hostile)).toBe(`detail: '${FILTERED}'`);
+    expect(Date.now() - started).toBeLessThan(250);
+  });
+
+  it("stays fast on a large quote-heavy string", () => {
+    const hostile = '"a",'.repeat(25_000);
+    const started = Date.now();
+
+    scrubText(hostile, Infinity);
+    scrubText(`${hostile} is not valid JSON`, Infinity);
+
+    expect(Date.now() - started).toBeLessThan(500);
+  });
+
+  it("scans no further than MAX_SCAN_CHARS, marking the cut", () => {
+    const long = "z".repeat(MAX_SCAN_CHARS + 5);
+
+    expect(scrubText(long, Infinity)).toBe(`${"z".repeat(MAX_SCAN_CHARS)}…[truncated]`);
+  });
+
+  it("leaves a quote that only closes a JSON.parse message alone", () => {
+    expect(scrubText('" is not valid JSON')).toBe('" is not valid JSON');
+  });
+
+  it("filters the source fragment a JSON.parse error quotes", () => {
+    expect(scrubText(`Unexpected token 'I', "${JOURNAL}"... is not valid JSON`)).toBe(
+      `Unexpected token 'I', "${FILTERED}" is not valid JSON`,
+    );
+  });
+
+  it("truncates past the limit and leaves shorter text untouched", () => {
+    const long = "x".repeat(MAX_MESSAGE_CHARS + 10);
+
+    expect(scrubText(long)).toBe(`${"x".repeat(MAX_MESSAGE_CHARS)}…[truncated]`);
+    expect(scrubText("short", 3)).toBe("sho…[truncated]");
+    expect(scrubText("plain message")).toBe("plain message");
+  });
+});
+
+describe("scrubData", () => {
+  it("filters content keys at any depth and truncates long strings", () => {
+    const input = {
+      code: "23502",
+      details: `Failing row contains (${JOURNAL})`,
+      hint: "x",
+      nested: { thrown: { message: "boom", transcript: JOURNAL }, list: [{ summary: JOURNAL }, 3] },
+      long: "y".repeat(MAX_DATA_STRING_CHARS + 1),
+      missing: null,
+      unset: undefined,
+    };
+
+    expect(scrubData(input)).toEqual({
+      code: "23502",
+      details: FILTERED,
+      hint: FILTERED,
+      nested: { thrown: { message: "boom", transcript: FILTERED }, list: [{ summary: FILTERED }, 3] },
+      long: `${"y".repeat(MAX_DATA_STRING_CHARS)}…[truncated]`,
+      missing: null,
+      unset: undefined,
+    });
+  });
+
+  it("returns the same reference when nothing needed scrubbing", () => {
+    const input = { code: "42501", count: 2, flags: [true, "ok"], when: new Date(0) };
+
+    expect(scrubData(input)).toBe(input);
+    expect(scrubData(input.flags)).toBe(input.flags);
+    expect(scrubData(7)).toBe(7);
+  });
+
+  it("never mutates its input", () => {
+    const input = { details: "secret", inner: { text: "secret" } };
+
+    scrubData(input);
+
+    expect(input).toEqual({ details: "secret", inner: { text: "secret" } });
+  });
+
+  it("flattens an Error into its name, a scrubbed message and scrubbed own properties", () => {
+    const pgError = Object.assign(new Error(`bad row [code=23502 details=${JOURNAL}]`), {
+      code: "23502",
+      details: JOURNAL,
+      hint: "h",
+    });
+
+    expect(scrubData({ thrown: pgError })).toEqual({
+      thrown: {
+        name: "Error",
+        message: `bad row [code=23502] [details ${FILTERED}]`,
+        code: "23502",
+        details: FILTERED,
+        hint: FILTERED,
+      },
+    });
+  });
+
+  it("cuts cycles and very deep nesting instead of recursing forever", () => {
+    const cyclic: Record<string, unknown> = { code: "a" };
+    cyclic.self = cyclic;
+    let deep: Record<string, unknown> = { leaf: "x" };
+    for (let i = 0; i < 12; i += 1) deep = { next: deep };
+
+    expect(scrubData(cyclic)).toEqual({ code: "a", self: "[Circular]" });
+    expect(JSON.stringify(scrubData(deep))).toContain(FILTERED);
+  });
+});
+
+describe("scrubData: names, limits and hostile values (GOO-865)", () => {
+  it("filters a bare name in extra-like data, but keeps an Error class name", () => {
+    const part = { id: "p1", name: "The Critic", title: "x", emotions: ["fear"] };
+    const pgError = Object.assign(new Error("boom"), { name: "PostgresError" });
+
+    expect(scrubData({ part, thrown: pgError })).toEqual({
+      part: { id: "p1", name: FILTERED, title: FILTERED, emotions: FILTERED },
+      thrown: { name: "PostgresError", message: "boom" },
+    });
+  });
+
+  it("keeps a bare name where names are not content", () => {
+    const contexts = { os: { name: "iOS" } };
+
+    expect(scrubData(contexts, Infinity, false)).toBe(contexts);
+  });
+
+  it("cuts a data string at exactly MAX_DATA_STRING_CHARS", () => {
+    const exact = "a".repeat(MAX_DATA_STRING_CHARS);
+
+    expect(scrubData({ s: exact })).toEqual({ s: exact });
+    expect(scrubData({ s: `${exact}b` })).toEqual({ s: `${exact}…[truncated]` });
+  });
+
+  it("leaves a null or undefined content key as it is", () => {
+    const input = { details: null, text: undefined };
+
+    expect(scrubData(input)).toBe(input);
+  });
+
+  it("filters a property whose getter throws instead of throwing", () => {
+    const input = {
+      code: "a",
+      get details(): string {
+        throw new Error("no");
+      },
+      get other(): string {
+        throw new Error("no");
+      },
+    };
+
+    expect(scrubData(input)).toEqual({ code: "a", details: FILTERED, other: FILTERED });
+  });
+});
+
+describe("scrubBreadcrumb", () => {
+  it("scrubs the message and the data", () => {
+    const crumb: Breadcrumb = {
+      category: "sentry.exception",
+      message: `save failed [code=23502 details=${JOURNAL}]`,
+      data: { flow: "submit", text: JOURNAL },
+    };
+
+    expect(scrubBreadcrumb(crumb)).toEqual({
+      category: "sentry.exception",
+      message: `save failed [code=23502] [details ${FILTERED}]`,
+      data: { flow: "submit", text: FILTERED },
+    });
+  });
+
+  it("returns the same breadcrumb when it carries no content", () => {
+    const crumb: Breadcrumb = { category: "navigation", data: { from: "/a", to: "/b" } };
+    const bare: Breadcrumb = { category: "ui" };
+
+    expect(scrubBreadcrumb(crumb)).toBe(crumb);
+    expect(scrubBreadcrumb(bare)).toBe(bare);
+  });
+});
+
+describe("scrubEvent", () => {
+  it("scrubs message, exception values, extra, contexts, request data and breadcrumbs", () => {
+    const event: Event = {
+      message: `merge failed [code=P0001 details=${JOURNAL}]`,
+      exception: {
+        values: [
+          { type: "Error", value: `insert failed [code=23502 details=Failing row contains (${JOURNAL})]` },
+          { type: "Error" },
+        ],
+      },
+      extra: { details: JOURNAL, hint: "h", code: "23502" },
+      contexts: {
+        react: { componentStack: "at Entry\n    at Journal" },
+        submit: { transcript: JOURNAL, stage: "admit" },
+      },
+      request: { url: "https://example.test/webhook", data: { transcript: JOURNAL } },
+      breadcrumbs: [{ category: "submit", message: "ok", data: { answer: JOURNAL } }],
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      message: `merge failed [code=P0001] [details ${FILTERED}]`,
+      exception: {
+        values: [
+          { type: "Error", value: `insert failed [code=23502] [details ${FILTERED}]` },
+          { type: "Error" },
+        ],
+      },
+      extra: { details: FILTERED, hint: FILTERED, code: "23502" },
+      contexts: {
+        react: { componentStack: "at Entry\n    at Journal" },
+        submit: { transcript: FILTERED, stage: "admit" },
+      },
+      request: { url: "https://example.test/webhook", data: FILTERED },
+      breadcrumbs: [{ category: "submit", message: "ok", data: { answer: FILTERED } }],
+    });
+  });
+
+  it("does not truncate context strings, so component stacks survive whole", () => {
+    const stack = "at X\n".repeat(200);
+    const event: Event = { contexts: { react: { componentStack: stack } } };
+
+    expect(scrubEvent(event)).toBe(event);
+  });
+
+  it("returns the same event when it carries no content", () => {
+    const event: Event = {
+      message: "Fonts did not load in time",
+      exception: { values: [{ type: "Error", value: "read ECONNRESET" }] },
+      extra: { timeout_ms: 4000 },
+      contexts: { os: { name: "iOS" } },
+      request: { url: "https://example.test/" },
+      breadcrumbs: [{ category: "navigation" }],
+    };
+
+    expect(scrubEvent(event)).toBe(event);
+    const bare: Event = {};
+    expect(scrubEvent(bare)).toBe(bare);
+  });
+
+  it("scrubs tags and logentry, keeping a tag called name", () => {
+    const event: Event = {
+      tags: { flow: "submit", note: JOURNAL, name: "upload" },
+      logentry: { message: `failed { detail: '${JOURNAL}' }`, params: [JOURNAL.repeat(10), { name: "Sam" }] },
+    };
+
+    expect(scrubEvent(event)).toEqual({
+      tags: { flow: "submit", note: FILTERED, name: "upload" },
+      logentry: {
+        message: `failed { detail: '${FILTERED}' }`,
+        params: [`${JOURNAL.repeat(10).slice(0, MAX_DATA_STRING_CHARS)}…[truncated]`, { name: FILTERED }],
+      },
+    });
+  });
+
+  it("returns the same event when tags and logentry carry no content", () => {
+    const event: Event = { tags: { flow: "x" }, logentry: { message: "ok" } };
+
+    expect(scrubEvent(event)).toBe(event);
+  });
+
+  it("never mutates the event it was given", () => {
+    const event: Event = { extra: { details: JOURNAL } };
+
+    scrubEvent(event);
+
+    expect(event.extra).toEqual({ details: JOURNAL });
+  });
+});
+
+describe("the never-throwing wrappers", () => {
+  const hostile = new Proxy(
+    {},
+    {
+      ownKeys() {
+        throw new Error("trap");
+      },
+    },
+  );
+
+  it("scrubs as usual when nothing throws", () => {
+    const event: Event = { extra: { text: JOURNAL } };
+    const crumb: Breadcrumb = { category: "x", data: { text: JOURNAL } };
+
+    expect(scrubEventSafely(event)).toEqual({ extra: { text: FILTERED } });
+    expect(scrubBreadcrumbSafely(crumb)).toEqual({ category: "x", data: { text: FILTERED } });
+  });
+
+  it("drops a breadcrumb it cannot scrub", () => {
+    expect(scrubBreadcrumbSafely({ category: "x", data: hostile })).toBeNull();
+  });
+
+  it("cuts an event it cannot scrub down to its identity and exception types", () => {
+    const event: Event = {
+      event_id: "e",
+      exception: { values: [{ type: "Error", value: JOURNAL }, { type: "X", value: JOURNAL, mechanism: { type: "m" } }] },
+      extra: hostile,
+    };
+
+    expect(scrubEventSafely(event)).toEqual({
+      event_id: "e",
+      exception: {
+        values: [
+          { type: "Error", value: FILTERED },
+          { type: "X", value: FILTERED, mechanism: { type: "m" } },
+        ],
+      },
+    });
+  });
+});
+
+describe("worker-specific error text", () => {
+  it("filters detail and hint from a postgres.js error as console.error renders it", () => {
+    const rendered =
+      "worker: transcription error (will retry) PostgresError: new row violates check constraint " +
+      `{ severity: 'ERROR', code: '23514', detail: 'Failing row contains (${JOURNAL}).', hint: undefined }`;
+
+    const scrubbed = scrubBreadcrumb({ category: "console", message: rendered });
+
+    expect(scrubbed.message).not.toContain(JOURNAL);
+    expect(scrubbed.message).toContain(`detail: '${FILTERED}'`);
+    expect(scrubbed.message).toContain("code: '23514'");
+  });
+});
+
+describe("parity with the app's scrubber (GOO-865)", () => {
+  // No shared package in this monorepo, so the app keeps its own copy of the scrubber. The
+  // denylists are the part that must not drift: a key the app filters, the worker must too.
+  const APP_SCRUBBER = join(import.meta.dirname, "../../../../apps/goodparts/src/services/sentryScrub.ts");
+  const WORKER_SCRUBBER = join(import.meta.dirname, "../sentry-scrub.ts");
+
+  function listAfter(source: string, marker: string): string[] {
+    const start = source.indexOf(marker);
+    const block = source.slice(start, source.indexOf("\n]", start));
+    return [...block.matchAll(/^\s*["']([a-z0-9]+)["'],$/gm)].map((match) => match[1] as string);
+  }
+
+  it.each(["const CONTENT_KEYS", "const CONTENT_KEY_SUFFIXES"])("keeps %s identical", (marker) => {
+    const app = listAfter(readFileSync(APP_SCRUBBER, "utf8"), marker);
+    const worker = listAfter(readFileSync(WORKER_SCRUBBER, "utf8"), marker);
+
+    expect(worker.length).toBeGreaterThan(0);
+    expect(worker).toEqual(app);
+  });
+
+  it("keeps the code below the header identical, but for quote style", () => {
+    // The denylists alone were not enough: a fix to one copy's patterns (the ReDoS in the quoted
+    // detail pattern, say) has to land in both, and this is what makes it.
+    const code = (path: string): string => {
+      const source = readFileSync(path, "utf8").replaceAll("'", '"');
+      return source.slice(source.indexOf("export const FILTERED"));
+    };
+
+    expect(code(WORKER_SCRUBBER).length).toBeGreaterThan(1000);
+    expect(code(WORKER_SCRUBBER)).toBe(code(APP_SCRUBBER));
+  });
+});

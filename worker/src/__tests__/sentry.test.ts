@@ -54,6 +54,77 @@ describe("initSentry — data collection (GOO-802)", () => {
   });
 });
 
+describe("initSentry — content scrubbing (GOO-865)", () => {
+  const JOURNAL = "the part of me that keeps quiet";
+
+  function options(): Sentry.NodeOptions {
+    const init = vi.mocked(Sentry.init).mock.calls[0]?.[0];
+    if (!init) throw new Error("initSentry did not call Sentry.init");
+    return init;
+  }
+
+  it("sends errors only, with no traces", () => {
+    expect(options().tracesSampleRate).toBe(0);
+  });
+
+  it("sends a fail-closed event when a value cannot be scrubbed, instead of losing it", () => {
+    const send = options().beforeSend;
+    const event: Sentry.ErrorEvent = {
+      type: undefined,
+      event_id: "e",
+      exception: { values: [{ type: "Error", value: JOURNAL }] },
+      extra: {
+        thrown: {
+          get detail(): string {
+            throw new Error("getter");
+          },
+        },
+        hostile: new Proxy({}, { ownKeys: () => { throw new Error("trap"); } }),
+      },
+    };
+
+    const sent = send?.(event, { originalException: new Error("boom") }) as Sentry.ErrorEvent;
+
+    expect(JSON.stringify(sent)).not.toContain(JOURNAL);
+    expect(sent.exception?.values?.[0]).toEqual({ type: "Error", value: "[Filtered]" });
+    expect(sent.event_id).toBe("e");
+  });
+
+  it("drops a breadcrumb it cannot scrub instead of throwing into the logger", () => {
+    const hostile = new Proxy({}, { ownKeys: () => { throw new Error("trap"); } });
+
+    expect(options().beforeBreadcrumb?.({ category: "console", data: hostile }, undefined)).toBeNull();
+  });
+
+  it("never captures stack-frame local variables", () => {
+    expect(options().includeLocalVariables).toBe(false);
+    expect(options().dataCollection?.stackFrameVariables).toBe(false);
+  });
+
+  it("scrubs content from an event it sends", () => {
+    const send = options().beforeSend;
+    const event: Sentry.ErrorEvent = {
+      type: undefined,
+      exception: { values: [{ type: "SyntaxError", value: `Unexpected token 't', "${JOURNAL}" is not valid JSON` }] },
+      extra: { transcript: JOURNAL },
+    };
+
+    const sent = send?.(event, { originalException: new Error("boom") }) as Sentry.ErrorEvent;
+
+    expect(JSON.stringify(sent)).not.toContain(JOURNAL);
+    expect(sent.extra).toEqual({ transcript: "[Filtered]" });
+  });
+
+  it("scrubs content from a console breadcrumb", () => {
+    const crumb = options().beforeBreadcrumb?.(
+      { category: "console", message: `failed { detail: 'Failing row contains (${JOURNAL})' }` },
+      undefined,
+    );
+
+    expect(crumb?.message).toBe("failed { detail: '[Filtered]' }");
+  });
+});
+
 describe("initSentry — unhandled rejections from a dropped connection (GOO-756)", () => {
   // postgres.js does not await the array-type fetch it starts on a new connection, so a reset
   // in that window rejects a promise nobody holds. The SDK's OnUnhandledRejection integration

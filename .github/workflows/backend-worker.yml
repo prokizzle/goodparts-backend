@@ -27,6 +27,8 @@ on:
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
+      # sentry-scrub.test.ts checks its denylist against the app's copy (GOO-865).
+      - "apps/goodparts/src/services/sentryScrub.ts"
       - ".github/workflows/backend-worker.yml"
   push:
     branches:
@@ -38,6 +40,8 @@ on:
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
+      # sentry-scrub.test.ts checks its denylist against the app's copy (GOO-865).
+      - "apps/goodparts/src/services/sentryScrub.ts"
       - ".github/workflows/backend-worker.yml"
 
 concurrency:

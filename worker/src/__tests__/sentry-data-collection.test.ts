@@ -29,10 +29,13 @@ function resolvedCollection(extra: Pick<Sentry.NodeOptions, "dataCollection"> = 
 }
 
 describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
-  it("resolves to exactly what the SDK collects when neither option is set", () => {
-    expect(resolvedCollection({ dataCollection: WORKER_DATA_COLLECTION })).toEqual(
-      resolvedCollection(),
-    );
+  it("resolves to exactly what the SDK collects when neither option is set, bar frame variables", () => {
+    // The one deliberate change from the baseline (GOO-865): stack-frame local variables are
+    // never collected, so turning on includeLocalVariables later cannot ship transcripts.
+    expect(resolvedCollection({ dataCollection: WORKER_DATA_COLLECTION })).toEqual({
+      ...resolvedCollection(),
+      stackFrameVariables: false,
+    });
   });
 
   it("names every category, so none falls through to the SDK's own defaults", () => {
@@ -49,6 +52,7 @@ describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
       httpBodies: [],
       genAI: { inputs: false, outputs: false },
       databaseQueryData: false,
+      stackFrameVariables: false,
     });
   });
 });
