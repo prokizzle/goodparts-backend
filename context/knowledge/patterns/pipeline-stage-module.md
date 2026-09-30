@@ -39,6 +39,9 @@ instead of the defaults.
    lists are allowlists, never "the take list minus X": a new stage joins the import lane only
    by being added to its allowlist on purpose. A core import stage must also be an
    `ENTRY_STAGE_KEYS` member, because its name is written to the `entry_status` enum.
+   A suggest-only import class (`journal_export`, GOO-785, decision 020) keeps the core import
+   lane and swaps only the post-enrichment list, to `SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES`
+   (embed, suggest-parts); the class is read from `entry_imports.source_kind` by `getEntry`.
 6. Never call `setJobStage` from inside a stage — the orchestrator owns progress reporting.
 
 ## Example

@@ -22,6 +22,12 @@ export interface StageContext {
    * call (reflect-entry, GOO-763) fences the write on this as well. Absent for legacy messages.
    */
   deliveryGeneration?: number;
+  /**
+   * The entry's import class, entry_imports.source_kind, read by getEntry's one join (GOO-785).
+   * Null or absent for a take. For a suggest-only class (part-suggestions/types.ts) analyze skips
+   * its part write and post-enrichment runs suggest-parts; every other class is unaffected.
+   */
+  importSourceKind?: string | null;
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;

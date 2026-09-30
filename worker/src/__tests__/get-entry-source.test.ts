@@ -32,4 +32,12 @@ describe("getEntry", () => {
     expect(select).toMatch(/\bsource\b/);
     expect(row?.source).toBe("import");
   });
+
+  it("reads the import's class through one left join, so a suggest-only import can be told apart (GOO-785)", async () => {
+    await getEntry("e1");
+
+    const select = h.recorded.find((t) => t.includes("from public.entries"));
+    expect(select).toMatch(/left join public\.entry_imports i on i\.id = e\.import_id/);
+    expect(select).toMatch(/i\.source_kind as import_source_kind/);
+  });
 });

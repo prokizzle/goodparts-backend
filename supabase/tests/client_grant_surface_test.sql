@@ -74,6 +74,13 @@ select set_eq(
        ('insight_entries',    'authenticated', 'SELECT'),
        ('prompts',            'authenticated', 'SELECT'),
        ('profiles',           'authenticated', 'SELECT'),
+       -- GOO-785: part suggestions from a journal export. Written by the worker only; the user
+       -- confirms and dismisses through the RPCs below. The status view is security_invoker, so
+       -- the three tables' owner policies govern what it returns.
+       ('part_suggestion_runs',        'authenticated', 'SELECT'),
+       ('part_suggestion_run_entries', 'authenticated', 'SELECT'),
+       ('part_suggestions',            'authenticated', 'SELECT'),
+       ('part_suggestion_run_status',  'authenticated', 'SELECT'),
        -- anon holds nothing on the app tables. Its SELECT stayed only for auth.ts
        -- currentSessionEntryCount, which ran without a session; once that stopped sending the
        -- request, 20260926000001 revoked it (GOO-660). Because this list is exact, a returning
@@ -227,6 +234,10 @@ select set_eq(
        -- GOO-706: p_kind (20260926000011) replaced the two-argument list_visits; no overload.
        ('list_visits(uuid,integer,text)',                         'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),
+       -- GOO-785: the only door from a part suggestion to a parts row, and the two ways to decline.
+       ('confirm_part_suggestion(uuid,text)',                'authenticated'),
+       ('dismiss_part_suggestion(uuid)',                     'authenticated'),
+       ('dismiss_part_suggestion_run(uuid)',                 'authenticated'),
        ('rename_person(uuid,text)',                          'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),
        ('seed_prompts(text,text)',                           'authenticated'),
@@ -310,6 +321,9 @@ select set_eq(
        ('meditations',                'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
        ('memory',                     'memory_owner_all',                     'ALL', 'authenticated', 'PERMISSIVE'),
        ('part_merge_history',         'part_merge_history_owner',             'ALL', 'public', 'PERMISSIVE'),
+       ('part_suggestion_run_entries', 'part_suggestion_run_entries_select_own', 'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('part_suggestion_runs',       'part_suggestion_runs_select_own',      'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('part_suggestions',           'part_suggestions_select_own',          'SELECT', 'authenticated', 'PERMISSIVE'),
        ('part_relationships',         'part_relationships_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
        ('parts',                      'parts_owner_all',                      'ALL', 'authenticated', 'PERMISSIVE'),
        ('persons',                    'persons_owner_all',                    'ALL', 'authenticated', 'PERMISSIVE'),

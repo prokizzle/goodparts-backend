@@ -395,6 +395,10 @@ export interface EntryRow {
    *  before PR 1 is one, and the unit fixtures that predate the column stay valid. getEntry always
    *  selects it; the import-lane integration test pins that. */
   source?: "take" | "import";
+  /** GOO-785: the import batch's class, entry_imports.source_kind (chatgpt, text, file,
+   *  journal_export). Null for a take. It never picks the core lane; it only turns a suggest-only
+   *  class's part write into suggestions (part-suggestions/types.ts). Absent reads as null. */
+  import_source_kind?: string | null;
 }
 
 /**
@@ -458,10 +462,12 @@ export async function userExistsForWrite(userId: string): Promise<boolean> {
 }
 
 export async function getEntry(entryId: string): Promise<EntryRow | null> {
+  // The one join 20260929000001's header documents for per-entry provenance (GOO-785).
   const rows = await sql<EntryRow[]>`
-    select id, user_id, transcript, cleaned_transcript, status, transcript_provider_id,
-           analysis_error, analysis_error_code, source
-    from public.entries where id = ${entryId}
+    select e.id, e.user_id, e.transcript, e.cleaned_transcript, e.status, e.transcript_provider_id,
+           e.analysis_error, e.analysis_error_code, e.source, i.source_kind as import_source_kind
+    from public.entries e left join public.entry_imports i on i.id = e.import_id
+    where e.id = ${entryId}
   `;
   return rows[0] ?? null;
 }

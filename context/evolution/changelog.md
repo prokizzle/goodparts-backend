@@ -24,6 +24,53 @@
   counts that part as present, so it is reflected even when enrichment tagged no part. With no
   letter, the prompt is byte-identical. This takes effect only when the worker is redeployed.
 - A letter is private and never sent: nothing adds a send or share column or API. Decision 019.
+## 2026-09-30 — A journal export suggests parts; the user confirms them (GOO-785)
+
+- Decision [020](../decisions/020-suggest-only-import-sources.md) amends 017 §4 for one class. An
+  imported journal (`entry_imports.source_kind = 'journal_export'`) no longer writes `parts` at
+  analysis: analyze still writes the title, mood, themes and summary, skips `upsertParts`, and
+  post-enrichment runs `[embed, suggest-parts]` (`SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES`).
+  suggest-parts makes its own model call (`SUGGEST_PARTS_SYSTEM`; analyze's SYSTEM and its eval
+  mirror are untouched) and writes candidates, merged by canonical name across the batch, at
+  confidence 0.6 or more and at most five per entry. `chatgpt`, `text` and `file` imports keep
+  auto-creating parts, and detect-persons keeps writing people for every class. The gate is one
+  constant, `SUGGEST_ONLY_SOURCE_KINDS`; the core lane, `ENTRY_STAGE_KEYS` and `entry_status` do
+  not move, so no generated app contract changes.
+- Migration 20260930000002 adds `parts.triggers` and `parts.beliefs` (`text[]`, default `'{}'`,
+  at most 16 each), three source-agnostic tables (`part_suggestion_runs`,
+  `part_suggestion_run_entries` as the idempotency ledger, `part_suggestions`; their `source_kind`
+  checks also admit `therapy_session` for GOO-713), the `security_invoker` view
+  `part_suggestion_run_status` (`pending`, `ready`, `unparseable`, `empty`), and three RPCs:
+  `confirm_part_suggestion(id, name default null)` links every evidence entry through
+  `reconcile_part` (first seen and frequency from the journal's dates, folding into an existing
+  part by canonical name or alias) and unions the triggers and beliefs onto the part;
+  `dismiss_part_suggestion` and `dismiss_part_suggestion_run` close open rows and stay open after a
+  withdrawal. Owner SELECT only; no client DML.
+- Migration 20260930000003 restates `claim_anonymous_data` from `pg_get_functiondef`: it re-owns
+  the three tables, repoints `existing_part_id`/`resolved_part_id` through `_part_fold`, unions
+  `triggers`/`beliefs` in the parts fold, and fills the "adds to X" hint on an open suggestion
+  whose name matches a destination part.
+- Migration 20260930000004 restates `merge_parts` and `undo_merge` from `pg_get_functiondef`. A
+  merge unions the absorbed part's `triggers`/`beliefs` onto the survivor and repoints suggestions
+  that named it. `undo_merge` restores both parts' lists, and its defaults gain the two keys, so an
+  undo of a merge recorded before the columns existed does not fail with `not_null_violation`.
+- Every path suggest-parts controls settles the entry in the ledger (`suggested`, `empty`,
+  `unparseable`, `crisis`, `skipped`, `failed`), so a batch leaves `pending`. An unparseable
+  answer writes no suggestion and no part. A failed model call, or a throw from the stage's own
+  write, is settled as `failed` (read as `unparseable`, counted in `failed_count`), which a later
+  delivery of the entry may replace. An entry that names a suggestion the user confirmed while the
+  batch was running is linked to the confirmed part through `reconcile_part`. Confirming an
+  UNKNOWN-role suggestion into an existing part keeps that part's role. `getEntry` reads the class with one left
+  join (`import_source_kind`). `ROLE_CATEGORY_GUIDE` and `OWN_EXPERIENCE_GUIDE` moved verbatim to
+  `stages/ifs-guides.ts` (re-exported by analyze) so the pure `part-suggestions/` module can share
+  them.
+- Tests: pgTAP `part_suggestions_test.sql` (now also the cross-account evidence guard, the kept
+  role and the `failed` state), `claim_carries_part_suggestions_test.sql`,
+  `merge_carries_part_lists_test.sql`, the grant surface; worker unit tests for the pure module, the stage, analyze's gate and the lane;
+  `import-lane.integration.test.ts` now asserts both branches (a text import writes its part at
+  analysis; a journal export writes none, writes a suggestion, and confirm creates the part with
+  `first_seen` from `occurred_at`; a confirm made mid-batch still links a later, earlier-dated
+  entry; an unparseable answer leaves nothing but the `unparseable` state). Deploy the worker (`./worker/deploy.sh`) before any client sends `journal_export`.
 
 ## 2026-09-29 — Journal-history imports get their own provenance class (GOO-780)
 

@@ -73,6 +73,14 @@ With `OWN_EXPERIENCE_GUIDE` shipped and chat exports stripped to the user's turn
 parts are created like any other. They are shown as
 coming from the import, and removed with it.
 
+> **Amended by [020](020-suggest-only-import-sources.md) (GOO-785, 2026-09-30): `journal_export` is
+> the exception.** A journal's history is years of private writing, and writing the model's
+> reading of all of it straight into `parts` makes that reading the user's map before they have
+> agreed to any of it. For that class analyze writes no part; post-enrichment writes part
+> *suggestions* instead, and `confirm_part_suggestion` creates the part, dated by the journal,
+> only when the user says yes. `chatgpt`, `text` and `file` keep this section unchanged. The
+> suggest-only classes are one TypeScript constant, `SUGGEST_ONLY_SOURCE_KINDS`.
+
 ## Consequences
 
 - Needs a migration (`occurred_at`, `source`, `import_id`, `entry_imports`, the import RPC, and a

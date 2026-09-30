@@ -21,6 +21,8 @@ client -> public.submit_entry(...) -> entries + pipeline_jobs -> pgmq.entry_pipe
 client -> public.import_entries(...) -> entry_imports + entries (source 'import') + pipeline_jobs
        -> pgmq.entry_pipeline, one message per entry, 30 s apart
 worker -> ENTRY_STAGES -> enriched entry -> pgmq.post_enrichment -> POST_ENRICHMENT_STAGES
+worker (journal_export import) -> part_suggestions, never parts
+client -> public.confirm_part_suggestion(...) -> parts + entry_parts (decision 020)
 ```
 
 The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription` (AssemblyAI completion callback), and `POST /admin/backfill-part-summaries`.

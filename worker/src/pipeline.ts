@@ -30,6 +30,8 @@ import { synthesizeMemoryStage } from "./stages/synthesize-memory.ts";
 import { reflectEntryStage } from "./stages/reflect-entry.ts";
 import { embedStage } from "./stages/embed.ts";
 import { suggestPromptsStage } from "./stages/suggest-prompts.ts";
+import { suggestPartsStage } from "./stages/suggest-parts.ts";
+import { isSuggestOnlySource } from "./part-suggestions/types.ts";
 import {
   collectionGate,
   enqueueUnlessWithdrawn,
@@ -105,6 +107,19 @@ export const POST_ENRICHMENT_STAGES: Stage[] = [
 const IMPORT_ENTRY_STAGE_KEYS: readonly (typeof ENTRY_STAGE_KEYS)[number][] = ["analyzing", "detecting_persons"];
 export const IMPORT_ENTRY_STAGES: Stage[] = IMPORT_ENTRY_STAGE_KEYS.map((key) => entryStages[key]);
 export const IMPORT_POST_ENRICHMENT_STAGES: Stage[] = [embedStage];
+// GOO-785 (decision 020, amending 017 §4 for these classes): a suggest-only import (a journal
+// export) runs the same core lane, but analyze writes no part, and post-enrichment adds
+// suggest-parts, which writes candidates the user confirms or declines. Chosen from the import's
+// class, entry_imports.source_kind, which getEntry reads with its one join: the class never picks
+// the CORE lane (every status written is still an entry_status value), only this list. Still an
+// allowlist; nothing from the take list reaches it.
+export const SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES: Stage[] = [embedStage, suggestPartsStage];
+
+/** The post-enrichment list an entry's row picks: the take's, the import's, or the suggest-only import's. */
+function postEnrichmentStagesFor(entry: { source?: "take" | "import"; import_source_kind?: string | null }): Stage[] {
+  if (entry.source !== "import") return POST_ENRICHMENT_STAGES;
+  return isSuggestOnlySource(entry.import_source_kind) ? SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES : IMPORT_POST_ENRICHMENT_STAGES;
+}
 
 export interface ProcessResult {
   /**
@@ -748,6 +763,9 @@ export async function processEntry(
     userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
+    // GOO-785: analyze skips its part write for a suggest-only import. Read pre-claim with the
+    // lane, and for the same reason: the batch's class never changes after admission.
+    importSourceKind: entry.import_source_kind ?? null,
   };
 
   try {
@@ -1091,8 +1109,9 @@ export async function processPostEnrichment(
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };
-  // GOO-620: embed only for an import (IMPORT_POST_ENRICHMENT_STAGES), from the row, as in processEntry.
-  const stages = stagesOverride ?? (entry.source === "import" ? IMPORT_POST_ENRICHMENT_STAGES : POST_ENRICHMENT_STAGES);
+  // GOO-620: embed only for an import (IMPORT_POST_ENRICHMENT_STAGES), from the row, as in processEntry;
+  // GOO-785: plus suggest-parts for a suggest-only import.
+  const stages = stagesOverride ?? postEnrichmentStagesFor(entry);
 
   // These stages are best-effort, but they are not free and they are not isolated: they
   // recompute shared per-user rows (part and person summaries, memory) and each one is an
@@ -1163,6 +1182,7 @@ export async function processPostEnrichment(
     userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
+    importSourceKind: entry.import_source_kind ?? null,
     ...(generation !== null ? { deliveryGeneration: generation } : {}),
   };
 

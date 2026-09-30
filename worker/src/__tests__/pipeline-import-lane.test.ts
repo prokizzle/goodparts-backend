@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
   ran: [] as string[],
   /** A stage name whose run rejects, to drive the failure path. */
   failOn: null as string | null,
+  /** Stage names whose real run() is invoked, for the tests that read the context it gets. */
+  passThrough: new Set<string>(),
 }));
 
 vi.mock("../observability.ts", async (importOriginal) => {
@@ -23,9 +25,10 @@ vi.mock("../observability.ts", async (importOriginal) => {
   return {
     ...actual,
     llmContext: {
-      run: vi.fn(async (ctx: { stage: string }) => {
+      run: vi.fn(async (ctx: { stage: string }, fn: () => Promise<void>) => {
         h.ran.push(ctx.stage);
         if (h.failOn === ctx.stage) throw new Error("stage failed");
+        if (h.passThrough.has(ctx.stage)) await fn();
       }),
       getStore: () => undefined,
     },
@@ -76,9 +79,11 @@ import {
   IMPORT_ENTRY_STAGES,
   IMPORT_POST_ENRICHMENT_STAGES,
   POST_ENRICHMENT_STAGES,
+  SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES,
   processEntry,
   processPostEnrichment,
 } from "../pipeline.ts";
+import { suggestPartsStage } from "../stages/suggest-parts.ts";
 import { ENTRY_STAGE_KEYS } from "../entry-stage-keys.ts";
 import { embedStage } from "../stages/embed.ts";
 import { config } from "../config.ts";
@@ -128,6 +133,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   h.ran.length = 0;
   h.failOn = null;
+  h.passThrough.clear();
   // clearAllMocks leaves implementations and queued once-values; restate the ones a branch
   // depends on so a leak from one test cannot steer the next.
   vi.mocked(updateEntryForGeneration).mockReset().mockResolvedValue(true);
@@ -296,5 +302,59 @@ describe("the import lists", () => {
     expect(IMPORT_ENTRY_STAGES.map((s) => s.name)).toEqual(["analyzing", "detecting_persons"]);
     expect(IMPORT_POST_ENRICHMENT_STAGES).toHaveLength(1);
     expect(IMPORT_POST_ENRICHMENT_STAGES[0]).toBe(embedStage);
+  });
+});
+
+describe("a suggest-only import (GOO-785, decision 020)", () => {
+  it("post-enrichment for a journal export runs the embedding, then part suggestions", async () => {
+    vi.mocked(getEntry).mockResolvedValue(row("import", { status: "enriched", import_source_kind: "journal_export" }));
+
+    const res = await processPostEnrichment("e1", "u1");
+
+    expect(res).toEqual({ status: "done" });
+    expect(h.ran).toEqual(["embedding", "suggesting_parts"]);
+  });
+
+  it("the generic seed classes keep the embedding alone", async () => {
+    for (const kind of ["chatgpt", "text", "file", null]) {
+      h.ran.length = 0;
+      vi.mocked(getEntry).mockResolvedValue(row("import", { status: "enriched", import_source_kind: kind }));
+
+      await processPostEnrichment("e1", "u1");
+
+      expect(h.ran, String(kind)).toEqual(["embedding"]);
+    }
+  });
+
+  it("a take never runs part suggestions, whatever the row says", async () => {
+    vi.mocked(getEntry).mockResolvedValue(row("take", { status: "enriched", import_source_kind: "journal_export" }));
+
+    await processPostEnrichment("e1", "u1");
+
+    expect(h.ran).not.toContain("suggesting_parts");
+    expect(POST_ENRICHMENT_STAGES).not.toContain(suggestPartsStage);
+  });
+
+  it("the suggest-only list is the import list plus suggest-parts, and the core lane is unchanged", async () => {
+    expect(SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES).toEqual([embedStage, suggestPartsStage]);
+    vi.mocked(getEntry).mockResolvedValue(row("import", { import_source_kind: "journal_export" }));
+
+    await processEntry("e1", "u1", undefined, null, 1);
+
+    expect(jobStages()).toEqual(["analyzing", "detecting_persons"]);
+  });
+
+  it("both loops hand the stages the entry's import class", async () => {
+    const seen: unknown[] = [];
+    const probe: Stage = { name: "probe", run: async (ctx) => void seen.push(ctx.importSourceKind) };
+    h.passThrough.add("probe");
+    vi.mocked(getEntry).mockResolvedValue(row("import", { import_source_kind: "journal_export" }));
+
+    await processEntry("e1", "u1", [probe], null, 1);
+    await processPostEnrichment("e1", "u1", [probe]);
+    vi.mocked(getEntry).mockResolvedValue(row("take"));
+    await processPostEnrichment("e1", "u1", [probe]);
+
+    expect(seen).toEqual(["journal_export", "journal_export", null]);
   });
 });
