@@ -121,6 +121,10 @@ function scratchRepo() {
   write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
+  for (const app of ['becomingone', 'shanks-awareness']) {
+    write(`../apps/${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
+    write(`../apps/${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
+  }
   write('worker/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('worker/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('supabase/functions/alpha/index.ts', '');
@@ -136,6 +140,10 @@ test('collectRepoPins records deno.json and deno.lock for every deployable funct
     '../apps/goodparts/package-lock.json',
     '../apps/goodparts-web/package.json',
     '../apps/goodparts-web/package-lock.json',
+    '../apps/becomingone/package.json',
+    '../apps/becomingone/package-lock.json',
+    '../apps/shanks-awareness/package.json',
+    '../apps/shanks-awareness/package-lock.json',
     'worker/package.json',
     'worker/package-lock.json',
     'supabase/functions/alpha/deno.json',
@@ -177,6 +185,10 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
     { label: '../apps/goodparts/package-lock.json', version: null },
     { label: '../apps/goodparts-web/package.json', version: null },
     { label: '../apps/goodparts-web/package-lock.json', version: null },
+    { label: '../apps/becomingone/package.json', version: null },
+    { label: '../apps/becomingone/package-lock.json', version: null },
+    { label: '../apps/shanks-awareness/package.json', version: null },
+    { label: '../apps/shanks-awareness/package-lock.json', version: null },
     { label: 'worker/package.json', version: null },
     { label: 'worker/package-lock.json', version: null },
   ]);
@@ -185,12 +197,14 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 // The one that matters in CI: the real tree. A bump that misses a home fails here.
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
-  // App, web and worker package.json + lock, and deno.json + deno.lock for each of the four
-  // functions (embed-query, recall-answer, suggest-part-names, transcribe).
-  assert.ok(pins.length >= 14, `expected at least 14 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  // App, web, BecomingOne, Shanks and worker package.json + lock, and deno.json + deno.lock
+  // for each of the four functions (embed-query, recall-answer, suggest-part-names, transcribe).
+  assert.ok(pins.length >= 18, `expected at least 18 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
   for (const label of [
     '../apps/goodparts-web/package.json',
     '../apps/goodparts-web/package-lock.json',
+    '../apps/becomingone/package.json',
+    '../apps/shanks-awareness/package-lock.json',
     'supabase/functions/recall-answer/deno.json',
     'supabase/functions/recall-answer/deno.lock',
   ]) {
@@ -219,6 +233,19 @@ test('collectRepoPins fails when only goodparts-web drifts', () => {
   assert.deepEqual(
     disagreements.find((d) => d.version === '2.117.2')?.labels,
     ['../apps/goodparts-web/package.json', '../apps/goodparts-web/package-lock.json'],
+    formatReport(disagreements),
+  );
+});
+
+test('collectRepoPins fails when only a meditation app drifts', () => {
+  const { root, write } = scratchRepo();
+  // BecomingOne's grouped Dependabot PR, or a hand bump in Shanks alone (GOO-795).
+  write('../apps/shanks-awareness/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
+  write('../apps/shanks-awareness/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
+  const disagreements = findDisagreements(collectRepoPins(root));
+  assert.deepEqual(
+    disagreements.filter((d) => d.version !== '2.112.3').flatMap((d) => d.labels),
+    ['../apps/shanks-awareness/package.json', '../apps/shanks-awareness/package-lock.json'],
     formatReport(disagreements),
   );
 });

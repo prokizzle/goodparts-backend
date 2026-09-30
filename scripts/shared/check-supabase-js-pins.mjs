@@ -6,6 +6,8 @@
  *
  *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.116.0"   (exact)
  *   ../apps/goodparts-web/package.json       "@supabase/supabase-js": "2.116.0"   (exact)
+ *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.116.0"   (exact)
+ *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.116.0"   (exact)
  *   worker/package.json                      "@supabase/supabase-js": "2.116.0"   (exact)
  *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.116.0"
  *
@@ -131,6 +133,12 @@ export function collectRepoPins(root) {
     { label: '../apps/goodparts/package-lock.json', version: readOrNull('../apps/goodparts/package-lock.json', packageLockPin) },
     { label: '../apps/goodparts-web/package.json', version: readOrNull('../apps/goodparts-web/package.json', packageJsonPin) },
     { label: '../apps/goodparts-web/package-lock.json', version: readOrNull('../apps/goodparts-web/package-lock.json', packageLockPin) },
+    // The meditation apps joined the exact pin in GOO-795; Shanks bundles BecomingOne's
+    // Supabase code, so the two must also agree with each other.
+    { label: '../apps/becomingone/package.json', version: readOrNull('../apps/becomingone/package.json', packageJsonPin) },
+    { label: '../apps/becomingone/package-lock.json', version: readOrNull('../apps/becomingone/package-lock.json', packageLockPin) },
+    { label: '../apps/shanks-awareness/package.json', version: readOrNull('../apps/shanks-awareness/package.json', packageJsonPin) },
+    { label: '../apps/shanks-awareness/package-lock.json', version: readOrNull('../apps/shanks-awareness/package-lock.json', packageLockPin) },
     { label: 'worker/package.json', version: readOrNull('worker/package.json', packageJsonPin) },
     { label: 'worker/package-lock.json', version: readOrNull('worker/package-lock.json', packageLockPin) },
   ];
@@ -157,7 +165,7 @@ export function collectRepoPins(root) {
  * one home alone (GOO-793). A directory with no Dependabot entry passes. The worker has an
  * entry for security updates only, so it needs the ignore as well.
  */
-export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/backend/worker'];
+export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/apps/becomingone', '/apps/shanks-awareness', '/backend/worker'];
 
 /** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
 function dependabotEntries(text) {
