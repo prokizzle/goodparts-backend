@@ -25,6 +25,10 @@ A minority of AI work does not have that shape. Two cases exist in the repo:
 // part in the background); here the user asks for options for a specific part now.
 ```
 
+A later example follows the same rule: `supabase/functions/recall-answer/` (GOO-788) composes a
+short, cited "ask your journal" answer while the user waits, from evidence the app selected
+and the function re-checks, under one 22-second deadline.
+
 Both need a server-side holder for a provider key, both finish in seconds, and neither
 produces state that a later retry could reconcile — if the call fails, the right answer is
 an error the user can act on, not a queued job.

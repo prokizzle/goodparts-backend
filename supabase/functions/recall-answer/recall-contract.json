@@ -1,0 +1,17 @@
+{
+  "purpose": "The grounded recall answer path's shared contract (GOO-788, app decision 031). The backend owns it; scripts/generate-app-contracts.mjs copies it byte-for-byte to apps/goodparts/src/services/recall-contract.json and backend/supabase/functions/recall-answer/recall-contract.json, and --check fails on drift.",
+  "fields": {
+    "provenance": "Where an entry's words may come from and still back an answer: coalesce(entry_imports.source_kind, entries.source). The worker's RECALL_PROVENANCE and the recall-answer function both admit exactly this list; an unknown class is dropped.",
+    "replyReasons": "Every refusal reason recall-answer replies with as HTTP 200 {reason}. The app's recallOutcome SERVER_REPLIES keys must equal this list.",
+    "minEntryEvidence": "Completed entries needed before an answer is composed: the app's RECALL_MIN_ENTRY_EVIDENCE and the worker's RECALL_MIN_EVIDENCE_ROWS.",
+    "maxEvidence": "Most evidence items one ask may send: the app's RECALL_MAX_EVIDENCE.",
+    "maxQuestionLength": "Longest trimmed question the function accepts: the app's RECALL_MAX_QUESTION_LENGTH, the question input's maxLength.",
+    "mentionKindMap": "How a persons.kind becomes a recall evidence kind. '*' is every other kind (person, pet, place)."
+  },
+  "provenance": ["take", "import", "chatgpt", "text", "file", "journal_export"],
+  "replyReasons": ["thin", "withdrawn", "lookup_failed", "invalid_input", "rate_limited", "ungrounded"],
+  "minEntryEvidence": 2,
+  "maxEvidence": 8,
+  "maxQuestionLength": 500,
+  "mentionKindMap": { "situation": "situation", "*": "person" }
+}

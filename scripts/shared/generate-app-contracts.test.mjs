@@ -15,13 +15,16 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const manifest = 'apps/goodparts/src/services/admit-rejection-codes.json';
   const stages = 'apps/goodparts/src/data/entry-stage-keys.ts';
   const prompts = 'apps/goodparts/src/data/unblending-prompts.json';
+  const recallApp = 'apps/goodparts/src/services/recall-contract.json';
+  const recallFunction = 'backend/supabase/functions/recall-answer/recall-contract.json';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
       'backend/worker/src/entry-stage-keys.ts',
       'backend/supabase/manifests/admit-rejection-codes.json',
       'backend/supabase/manifests/unblending-prompts.json',
-      manifest, stages, prompts,
+      'backend/supabase/manifests/recall-contract.json',
+      manifest, stages, prompts, recallApp, recallFunction,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -50,6 +53,21 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.notEqual(run('--check').status, 0);
     assert.equal(run().status, 0);
     assert.equal(readFileSync(join(root, prompts), 'utf8'), readFileSync(library, 'utf8'));
+    assert.equal(run('--check').status, 0);
+
+    // The recall contract (GOO-788) is copied byte-for-byte to the app AND the edge function,
+    // and --check covers both copies.
+    const recall = join(root, 'backend/supabase/manifests/recall-contract.json');
+    writeFileSync(recall, '{"replyReasons":["thin"]}\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, recallApp), 'utf8'), readFileSync(recall, 'utf8'));
+    assert.equal(readFileSync(join(root, recallFunction), 'utf8'), readFileSync(recall, 'utf8'));
+    assert.equal(run('--check').status, 0);
+    writeFileSync(join(root, recallFunction), '{}\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(readFileSync(join(root, recallFunction), 'utf8'), '{}\n');
+    assert.equal(run().status, 0);
     assert.equal(run('--check').status, 0);
     assert.notEqual(run('--chek').status, 0);
   } finally {

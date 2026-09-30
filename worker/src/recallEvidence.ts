@@ -18,10 +18,12 @@ import { isUuid } from "./util.ts";
  * app shows as thin (never as a failure, never as an answer). `ok: true` always holds at least
  * that many related rows, each with its distance.
  *
- * It has no caller yet. It is the reference read contract for the recall answer path (GOO-788 or
- * a follow-up, an edge function under backend decision 010), whose RLS client cannot read
- * entry_imports; that function calls or ports this rather than `search_entries`, which also
- * returns [] for a null vector.
+ * It has no caller. The recall answer path (the recall-answer edge function, GOO-788) does NOT
+ * call or port it: the app selects evidence by keyword and the function re-checks those ids
+ * (evidence.ts), applying this reader's status and provenance rules by id. RECALL_MAX_DISTANCE is
+ * not applied on that path; the keyword gate decides relatedness (app decision 031). This stays
+ * as the reference for a vector-selected path, should one be built; it must not reuse the app's
+ * `invalid_question` mapping for its own `invalid_input`.
  *
  * Only these rows count:
  *   - completed entries (`status = 'enriched'`, GOO-650's reading of decision 002: no live or

@@ -48,6 +48,7 @@ Edge functions are Deno, not Node — Vitest never sees them, so run them direct
 deno test -A --config=supabase/functions/transcribe/deno.json --lock=supabase/functions/transcribe/deno.lock --frozen supabase/functions/transcribe/index.test.ts
 deno test -A --config=supabase/functions/suggest-part-names/deno.json --lock=supabase/functions/suggest-part-names/deno.lock --frozen supabase/functions/suggest-part-names/index.test.ts
 deno test -A --config=supabase/functions/embed-query/deno.json --lock=supabase/functions/embed-query/deno.lock --frozen supabase/functions/embed-query/index.test.ts
+deno test -A --config=supabase/functions/recall-answer/deno.json --lock=supabase/functions/recall-answer/deno.lock --frozen supabase/functions/recall-answer/index.test.ts
 ```
 
 Seed script and evals:

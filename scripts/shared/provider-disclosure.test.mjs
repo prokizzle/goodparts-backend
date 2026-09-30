@@ -15,15 +15,17 @@ import { readFileSync } from 'node:fs';
  * So this reconciles the disclosure against the code, which is what GOO-633 asked for. It
  * compares the provider SET, not the prose around it.
  *
- * The allowlist is written out in three places — the worker's gateway adapter and the two edge
- * functions that call the gateway synchronously — so the drift risk is between those three as
- * much as between code and copy. All three are checked.
+ * The allowlist is written out in four places — the worker's gateway adapter and the three edge
+ * functions that call the gateway synchronously — so the drift risk is between those four as
+ * much as between code and copy. All four are checked.
  */
 
 const GATEWAY = new URL('../worker/src/llm/gateway.ts', import.meta.url);
 const EDGE_FUNCTIONS = [
   new URL('../supabase/functions/embed-query/handler.ts', import.meta.url),
   new URL('../supabase/functions/suggest-part-names/handler.ts', import.meta.url),
+  // recall-answer (GOO-788) keeps its gateway call in compose.ts, beside its handler.
+  new URL('../supabase/functions/recall-answer/compose.ts', import.meta.url),
 ];
 const PRIVACY_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/privacy/page.tsx', import.meta.url);
 
@@ -43,7 +45,7 @@ export function providerList(source, binding) {
     .filter((entry) => entry.length > 0 && !entry.startsWith('//'));
 }
 
-test('the worker and both edge functions agree on the provider allowlist', () => {
+test('the worker and every edge function agree on the provider allowlist', () => {
   const expected = providerList(read(GATEWAY), 'gatewayAllowedProviders');
   assert.ok(expected.length > 0, 'the allowlist should not be empty');
   for (const fn of EDGE_FUNCTIONS) {

@@ -19,12 +19,16 @@ on:
   pull_request:
     paths:
       - "backend/supabase/functions/**"
+      # recall-answer imports its generated copy of this manifest (GOO-788).
+      - "backend/supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-edge-functions.yml"
   push:
     branches:
       - main
     paths:
       - "backend/supabase/functions/**"
+      # recall-answer imports its generated copy of this manifest (GOO-788).
+      - "backend/supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-edge-functions.yml"
 
 concurrency:

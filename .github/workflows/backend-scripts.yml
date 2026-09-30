@@ -23,6 +23,8 @@ name: Scripts
 #   - visit-stances.test: the app's stance vocabulary for Visits
 #   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
 #     policy, so both are filtered paths even though neither lives under backend/scripts
+#   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
+#     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:

@@ -25,6 +25,8 @@ on:
       - "packages/crisis-signal/**"
       - "scripts/sync-crisis-signal.mjs"
       - "backend/supabase/functions/**"
+      # recallContract.test.ts reads the recall contract manifest (GOO-788).
+      - "backend/supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-worker.yml"
   push:
     branches:
@@ -34,6 +36,8 @@ on:
       - "packages/crisis-signal/**"
       - "scripts/sync-crisis-signal.mjs"
       - "backend/supabase/functions/**"
+      # recallContract.test.ts reads the recall contract manifest (GOO-788).
+      - "backend/supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-worker.yml"
 
 concurrency:
