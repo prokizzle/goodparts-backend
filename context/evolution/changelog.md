@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-09-30 — Accepted: app-scoped sessions (decision 022, GOO-853 spike)
+
+- Measured locally: for one uid, a BecomingOne session creates GoodParts journal entries through
+  `submit_entry`, reads the journal and reads, writes and deletes `entry-audio`, and a GoodParts
+  session reads and deletes BecomingOne reflections. A different person's session sees nothing.
+  Every per-user policy is owner-only, and the 38 SECURITY DEFINER RPCs bypass RLS.
+- Proposed option (a): bind each session to an app at sign-in from server-verified evidence (the
+  id_token `aud` for Apple and Google, App Attest or Play Integrity for phone login), stamp an `app`
+  claim with the custom access token hook, add RESTRICTIVE policies, and guard each RPC. A local
+  prototype confirms the hook, policy and storage parts; RPCs need explicit guards.
+- Options (b) separate projects and (c) token exchange are costed in the decision. Nick chose (a)
+  on 2026-09-30, keeping ADR 021 D1, and accepted N2–N4. The build is filed as Backlog
+  (GOO-854–858, BOI-24, SAT-121, SIM-236); nothing is built yet.
+
 ## 2026-09-30 — The account claim carries Shanks Awareness history (GOO-827)
 
 - **Bug**: `claim_anonymous_data` re-owned BecomingOne's `reflections` and `meditation_sessions`
