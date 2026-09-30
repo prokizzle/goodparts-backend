@@ -153,6 +153,47 @@ describeDb("the import lane (real database)", () => {
     expect(endLiveActivities).toHaveBeenCalledWith(fx.userId, id);
   });
 
+  it("a journal export (GOO-780) runs the same lane, never charges the trial, and reads journal_export", async () => {
+    // Four of five trial entries spent: a charge would reach the limit and show here as 5.
+    await sql`update public.profiles set trial_entries_used = 4 where user_id = ${fx.userId}`;
+    const { importId, entries } = await importEntriesAs(fx, "journal_export", [
+      { text: TEXT, occurred_at: OCCURRED_AT },
+    ]);
+    const { id, generation } = entries[0]!;
+
+    expect((await getEntry(id))?.source).toBe("import");
+    await expect(processEntry(id, fx.userId, undefined, null, generation)).resolves.toEqual({ status: "done" });
+    const queued = await sql<{ generation: number }[]>`
+      select (public.pgmq_payload(message)->>'generation')::int as generation
+        from pgmq.q_post_enrichment
+       where public.pgmq_payload(message)->>'entry_id' = ${id}
+    `;
+    await expect(processPostEnrichment(id, fx.userId, undefined, null, queued[0]!.generation)).resolves.toEqual({
+      status: "done",
+    });
+
+    // The map-only lane, exactly as a pasted import runs it.
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(embed).toHaveBeenCalledTimes(1);
+    expect(sendEntryPush).not.toHaveBeenCalled();
+    expect(await count("prompts")).toBe(0);
+
+    // Accounting: the trial counter did not move.
+    const [profile] = await sql<{ trial_entries_used: number }[]>`
+      select trial_entries_used from public.profiles where user_id = ${fx.userId}
+    `;
+    expect(profile!.trial_entries_used).toBe(4);
+
+    // Provenance: queryable per entry, and distinct from the generic seed classes.
+    const [provenance] = await sql<{ source: string; source_kind: string; import_id: string; status: string }[]>`
+      select e.source, i.source_kind, e.import_id, e.status
+        from public.entries e
+        join public.entry_imports i on i.id = e.import_id
+       where e.id = ${id}
+    `;
+    expect(provenance).toEqual({ source: "import", source_kind: "journal_export", import_id: importId, status: "enriched" });
+  });
+
   it("getEntry reads source", async () => {
     const { entries } = await importEntriesAs(fx, "text", [{ text: TEXT, occurred_at: OCCURRED_AT }]);
 

@@ -350,3 +350,27 @@ within minutes.
 - **Rollback.** A new migration that revokes EXECUTE on `import_entries` from `authenticated`
   stops new imports. Imports already admitted keep draining. PR 2's rollback rule still holds:
   once any imported entry exists, do not roll the worker back past PR 2.
+
+## Build notes (GOO-780, 2026-09-29)
+
+Migration 20260929000001 adds a fourth import class, `journal_export`, for a journal's history
+(parent GOO-740). It changes no lane, cap, grant or worker code.
+
+- **Where the class lives.** On the batch, `entry_imports.source_kind`, not on `entries.source`.
+  The worker picks its lane from `entries.source` (PR 2), so a new value there would have needed
+  a worker change and a deploy gate; on the batch it needs neither. Per entry, provenance is
+  `coalesce(i.source_kind, e.source)` over `entries e left join entry_imports i on i.id =
+  e.import_id`: `take`, `journal_export`, or the generic seed classes `text`, `file` and `chatgpt`.
+- **Accounting.** Unchanged from §3: stamped at admission, never charged, never counted by the
+  admit gate, no `entries` bucket. The one-import cap spans every class.
+- **Shape.** The text shape; the chat shape is refused. A journal is single-author writing.
+- **GOO-714.** Therapy transcripts are not a class yet. `import_entries` refuses
+  `therapy_transcript`, and the pgTAP suite asserts that, so GOO-714 has to add its class on
+  purpose, with its consent and withdrawal gates.
+- **Clients.** No shipped client calls `import_entries` yet. GOO-621's picker must send a
+  journal's history as `journal_export`; `file` stays valid, but now means a single-author file
+  that is not a journal. A journal sent as `file` is not refused, it is silently read as the
+  generic seed, so the class is the client's to get right.
+- **Constraint.** `entry_imports_source_kind_known` is added NOT VALID and deliberately never
+  validated, following the repo's NOT VALID-only pattern: every existing row already satisfies
+  it, and it is enforced on every insert and update.

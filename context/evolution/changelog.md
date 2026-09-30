@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-09-29 — Journal-history imports get their own provenance class (GOO-780)
+
+- A journal export (Day One, a notes-app journal, morning pages) had no class of its own: the only
+  fit was `'file'`, the same class as any single-author file, so nothing could tell a journal's
+  history apart from the generic paste/Day-Zero seed. No shipped client calls `import_entries`
+  yet; GOO-621's picker must send `'journal_export'` for a journal, and `'file'` now means a
+  non-journal single-author file. Migration 20260929000001 adds `'journal_export'` to
+  `entry_imports.source_kind` (a new NOT VALID check, `entry_imports_source_kind_known`, added
+  before the inline one from 20260926000002 is dropped) and restates `import_entries` and
+  `parse_import_entry` to accept it. Both bodies are otherwise verbatim from their live
+  definitions (20260926000012 and 20260926000004).
+- Class wiring, not a lane. `entries.source` stays `'take'` or `'import'`, so the worker picks the
+  import lane from the row as before (analyze, detect-persons, then embed; no pushes), with no
+  worker change and no deploy ordering. Every entry is stamped `trial_counted_at` at admission, so
+  `chargeTrialOnce` charges none and the admit gate, which counts `source = 'take'` only, never
+  holds one against `c_trial_limit`. Every cap is unchanged, and one import per account covers
+  every class: a journal export is not a second allowance.
+- Provenance is one join per entry: `coalesce(entry_imports.source_kind, entries.source)` reads
+  `take`, `journal_export`, or one of the generic seed classes `text`, `file` and `chatgpt`.
+  A therapy transcript (GOO-714) has no class yet, and `import_entries` refuses
+  `'therapy_transcript'` until GOO-714 adds one behind its consent gates.
+- A journal export uses the text shape (`{"text", "occurred_at"?}`). The chat shape is refused
+  for it, so no assistant turn can ride in under this class. `parse_import_entry` now fails closed
+  (`invalid_import_kind`) on a kind it does not know, instead of reading it as plain text.
+- Tests: `import_journal_export_test.sql` (pgTAP: the class, trial accounting against a 4-of-5
+  account and a trial-exhausted one, the shared one-import cap in both directions, replay, and
+  per-entry provenance against pasted text, a chat export and a take) and a journal-export case in the worker's
+  `import-lane.integration.test.ts` (the map-only lane end to end, the trial counter unmoved, and
+  `source_kind` read back per entry). No UI, and no generated app contract moves.
+
 ## 2026-09-29 — Worker Sentry 10.75.3 and Vitest 5.0.2 (GOO-802)
 
 - Step 1 of the Sentry v11 upgrade (GOO-771): the v10-to-v11 guide starts from the latest

@@ -86,6 +86,12 @@ export async function teardown(fx: Fixture): Promise<void> {
   await sql`delete from auth.users where id = ${fx.userId}`;
 }
 
+/**
+ * An `import_entries` class (`entry_imports.source_kind`). `journal_export` is a journal's history
+ * (GOO-780, 20260929000001); `text`, `file` and `chatgpt` are the generic Day-Zero seed (GOO-620).
+ */
+export type ImportSourceKind = "chatgpt" | "text" | "file" | "journal_export";
+
 /** One entry of an `import_entries` payload, in the RPC's own shape (20260926000004). */
 export type ImportPayloadEntry =
   | { text: string; occurred_at?: string | null }
@@ -116,7 +122,7 @@ export interface ImportedBatch {
  */
 export async function importEntriesAs(
   fx: Fixture,
-  sourceKind: "chatgpt" | "text" | "file",
+  sourceKind: ImportSourceKind,
   entries: readonly ImportPayloadEntry[],
 ): Promise<ImportedBatch> {
   const claims = JSON.stringify({ sub: fx.userId, role: "authenticated" });
