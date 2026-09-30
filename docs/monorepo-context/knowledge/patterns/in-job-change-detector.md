@@ -38,24 +38,24 @@ skipped optional workflow costs nothing.
 
 ## Example
 
-From `.github/workflows/becomingone.yml`, the Simple Rituals job:
+From `.github/workflows/becomingone.yml`, the meditation matrix job (BecomingOne and Shanks):
 
 ```yaml
-      - name: Detect Simple Rituals changes
+      - name: Detect meditation app changes
         id: changes
         run: |
           set -euo pipefail
           list="$RUNNER_TEMP/changed-paths.txt"
           if ! git diff --no-renames --name-only HEAD^1 HEAD > "$list"; then
-            echo "::warning::Could not diff this change; running Simple Rituals."
+            echo "::warning::Could not diff this change; running the meditation apps."
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(apps/simplerituals/|\.github/workflows/becomingone\.yml$)'
+          own='^(apps/(becomingone|shanks-awareness)/|scripts/(mobile-|withMobileNotices|generate-notices|check-licenses|check-ios-notices)|scripts/.*-sweep\.json|\.github/workflows/becomingone\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
-            echo "No Simple Rituals inputs changed; skipping."
+            echo "No meditation app inputs changed; skipping."
             echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -79,8 +79,10 @@ From `.github/workflows/ci.yml`, the reason detection is a step rather than a jo
 - `.github/workflows/ci.yml` — `ci` (ignore list, with migrations and contract authorities
   re-admitted) and `deps` (include list); both required.
 - `.github/workflows/becomingone.yml` — the `ci` matrix for BecomingOne and Shanks Awareness
-  Training, and the `simplerituals` job, each with its own include list inside the
-  workflow's union filter.
+  Training, with an include list inside the workflow's filter (which also admits the root
+  notice scripts). Simple Rituals used to be a second job here; it moved to its own
+  `simplerituals.yml` with a plain path filter, because a job that only skips itself still
+  takes a runner slot and its queue wait.
 - `.github/workflows/backend-worker.yml` — the worker job, inside its own path filter.
 
 ## Related

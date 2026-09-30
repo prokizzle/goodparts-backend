@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-09-30 — Cut self-hosted CI churn: Simple Rituals gets its own workflow, main stops requiring up-to-date branches
+
+- Simple Rituals moved out of `becomingone.yml` into `.github/workflows/simplerituals.yml`, with
+  its own path filter. Before, the two workflows shared one union filter. Every Simple Rituals
+  push started both meditation matrix jobs just so they could skip themselves, and every
+  meditation push started the Simple Rituals job for the same reason. Each skip still took a
+  self-hosted runner and 4 to 5 minutes of queue. `ci`'s detect step now ignores the new
+  workflow file along with the other non-app workflows.
+- Branch protection on `main` (a settings change, recorded here because nothing in the repo
+  shows it):
+  - "Require branches to be up to date" is off. With it on, every merge made every open PR
+    BEHIND, and the resulting rebases filled the runner pool: 108 `ci` runs for about 20 PRs
+    in two days. `ci` still runs on every push to `main`, so a bad combination of two green
+    PRs shows up there.
+  - Exception: a PR that adds a migration is rebased onto the latest `main`, with CI green,
+    immediately before it merges. Merging applies the migration to production, and
+    `findOutOfOrder` can only see the base it was given.
+  - `actionlint` is back among the required checks. Every doc already listed it, but branch
+    protection had drifted to requiring only `ci` and `deps`.
+  - GitHub merge queue was the alternative. It is unavailable for a private repo on the
+    Team plan: the rulesets API rejects a `merge_queue` rule with 422.
+
 ## 2026-09-26 — backend-firebase CI now validates the Simple Rituals alert renderer
 
 - `.github/workflows/backend-firebase.yml` now renders `backend/firebase/render-simple-rituals-apple-revoke-alert.mjs`
