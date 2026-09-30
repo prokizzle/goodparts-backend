@@ -28,7 +28,7 @@ const h = vi.hoisted(() => ({
 // the drains alone do not.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  archiveMessage: vi.fn(async () => {}),
+  retireMessage: vi.fn(async () => {}),
   entryOwners: vi.fn(async () => new Map<string, string>()),
   failEntryAndJob: vi.fn(async () => true),
   getEntryAudio: vi.fn(async () => null),

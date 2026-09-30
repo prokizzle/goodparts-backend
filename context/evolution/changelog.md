@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-09-30 — Queue messages no longer outlive the account or the day (GOO-859)
+
+- The worker retires messages with `pgmq.delete` instead of `pgmq.archive`. Nothing read the
+  archive tables, and they kept every payload indefinitely: 330 rows naming 28 users on
+  2026-09-30, including seed_prompts' onboarding `first_part` and `focus`.
+- Migration `20261001000001_pgmq_retention.sql` purges those rows once, adds an hourly
+  `purge-pgmq-retention` pg_cron job for archive rows and orphaned live rows, and adds a
+  `BEFORE DELETE` trigger on `auth.users` that removes every queue and archive row naming the
+  account. It covers `delete_account`, the claim's anonymous delete and dashboard deletes, and
+  keeps a claim's hand-off for a re-owned entry.
+- The post-enrichment enqueue gate now returns `gone` when the entry or account no longer
+  exists under the lock. pgTAP `pgmq_retention_test.sql` covers the purge, the hand-off, both
+  retention sweeps, grants, and account deletion when immediate purge times out.
+- Needs a worker redeploy after merge (`worker/deploy.sh`).
+
 ## 2026-09-30 — Accepted: app-scoped sessions (decision 022, GOO-853 spike)
 
 - Measured locally: for one uid, a BecomingOne session creates GoodParts journal entries through

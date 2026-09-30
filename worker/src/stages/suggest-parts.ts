@@ -32,7 +32,7 @@ import type { Stage, StageContext } from "./types.ts";
  *     unparseable, crisis, skipped or failed — so the batch's derived state leaves 'pending'. A
  *     model failure is settled as failed rather than thrown. A throw from the stage's own reads
  *     or write is settled as failed in a separate transaction, then rethrown. Post-enrichment
- *     archives its message either way, and an unsettled entry would leave the batch pending for
+ *     retires its message either way, and an unsettled entry would leave the batch pending for
  *     good.
  *   * The ledger row is the idempotency key. A redelivery that finds it makes no model call; one
  *     that loses the race to a concurrent delivery finds it under the lock and writes nothing.
@@ -321,7 +321,7 @@ async function settle(ctx: StageContext, batch: ImportBatch, settlement: Settlem
 
 /**
  * The stage threw after it knew its batch: a lock timeout, a dropped connection, a failed insert.
- * post-enrichment archives the message anyway, so an entry left unsettled here would hold its
+ * post-enrichment retires the message anyway, so an entry left unsettled here would hold its
  * batch at 'pending' for good. Settle it as 'failed' in a fresh transaction (the failed one rolled
  * back, so no draft of it survives), then let the original error go on to post-enrichment's log.
  * If this write fails too, the database is unreachable and the batch stays pending, which the view

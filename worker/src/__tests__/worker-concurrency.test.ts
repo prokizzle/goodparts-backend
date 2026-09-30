@@ -12,7 +12,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 // process* implementations.
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  archiveMessage: vi.fn(async () => {}),
+  retireMessage: vi.fn(async () => {}),
   // Required by the wholesale mock: the drains CALL this, so a missing binding is
   // `undefined is not a function` at drain time. (It is not a module-init failure — suites
   // that mock db.ts but never run a drain, like revenuecat-webhook, pass without it.)
@@ -48,7 +48,7 @@ vi.mock("../stages/seed-prompts.ts", () => ({
 
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainPostEnrichment } from "../worker.ts";
-import { failEntryAndJob, archiveMessage, entryOwners, readJobs } from "../db.ts";
+import { failEntryAndJob, retireMessage, entryOwners, readJobs } from "../db.ts";
 import type { PipelineMessage } from "../db.ts";
 import { processEntry, processPostEnrichment } from "../pipeline.ts";
 
@@ -179,7 +179,7 @@ describe("drainEntryPipeline concurrency", () => {
 
     await drainEntryPipeline();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -193,7 +193,7 @@ describe("drainEntryPipeline concurrency", () => {
 
     await drainEntryPipeline();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
   });
 
   it("falls back to the payload uid when the owner lookup fails", async () => {
@@ -222,8 +222,8 @@ describe("drainEntryPipeline concurrency", () => {
     // messages share the default USER_A here, so this also proves a throw inside one
     // same-user message doesn't block its serial successor): a throwing message is
     // left unarchived for VT redelivery; its neighbor is archived and proceeds.
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, m2.msgId);
-    expect(archiveMessage).not.toHaveBeenCalledWith(config.queues.entryPipeline, m1.msgId);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, m2.msgId);
+    expect(retireMessage).not.toHaveBeenCalledWith(config.queues.entryPipeline, m1.msgId);
   });
 });
 
@@ -302,8 +302,8 @@ describe("drainPostEnrichment concurrency", () => {
 
     // post_enrichment is best-effort and must never loop, unlike entry_pipeline: both
     // messages are archived regardless of outcome.
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m1.msgId);
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m2.msgId);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m1.msgId);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.postEnrichment, m2.msgId);
   });
 
   it("does NOT archive a post-enrichment message the run asked to retry", async () => {
@@ -319,7 +319,7 @@ describe("drainPostEnrichment concurrency", () => {
 
     await drainPostEnrichment();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -332,6 +332,6 @@ describe("drainPostEnrichment concurrency", () => {
 
     await drainPostEnrichment();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
   });
 });

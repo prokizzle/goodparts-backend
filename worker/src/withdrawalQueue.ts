@@ -2,7 +2,7 @@
 //
 // The four queues do not share a failure mode, so they cannot share an action.
 // entry_pipeline goes terminal when it fails: the user is shown a broken take and
-// Retry is the only way back. post_enrichment and seed_prompts always archive and
+// Retry is the only way back. post_enrichment and seed_prompts always retire and
 // never fail the entry. transcription is the sharp one — the audio is deleted the
 // moment AssemblyAI accepts it, so a wrong drop destroys the only recording.
 
@@ -11,11 +11,11 @@ export type QueueWithdrawalAction = "park" | "drop";
 /**
  * entry_pipeline is parked, not failed. Failing it would report a stop the user
  * asked for as a pipeline error, and the admit RPCs then refuse the Retry that
- * the error invites. Archiving the message leaves the job non-terminal;
+ * the error invites. Retiring the message leaves the job non-terminal;
  * reinstate_account_processing is what puts a message back under it.
  *
  * post_enrichment and seed_prompts are dropped. Both are best-effort and already
- * archive on any error, and neither is holding the only copy of a recording.
+ * retire on any error, and neither is holding the only copy of a recording.
  * Re-running them later is a new derivation, not a recovery.
  */
 export function queueWithdrawalAction(
@@ -38,7 +38,7 @@ export type TranscriptionWithdrawalAction = "park" | "withhold" | "unrecoverable
  * fetched the text. The webhook registers the erasure after it has the words.
  *
  * Neither copy exists: there is nothing to park and no webhook can arrive.
- * That is the audio-missing failure, not a withhold. Archiving it as a withhold
+ * That is the audio-missing failure, not a withhold. Retiring it as a withhold
  * would leave the entry `transcribing` with nothing left to drive it.
  */
 export function transcriptionWithdrawalAction(facts: {

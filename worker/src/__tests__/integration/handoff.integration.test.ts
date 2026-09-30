@@ -7,7 +7,7 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
  *
  * The handoff's whole job is to retire one leased message and enqueue its replacement
  * without ever producing zero or two. A mocked client can assert both statements were
- * issued; it cannot assert what `pgmq.archive` RETURNS, and that return is the only thing
+ * issued; it cannot assert what `pgmq.delete` RETURNS, and that return is the only thing
  * standing between a redelivery and a duplicate run.
  *
  * The duplicate is the sharp case. A visibility-timeout redelivery can put two workers on

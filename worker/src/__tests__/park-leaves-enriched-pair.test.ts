@@ -70,7 +70,7 @@ const ENTRY = "11111111-1111-1111-1111-111111111111";
 function enrichedEntry() {
   h.setResponder((text) => {
     if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-    if (text.includes("pgmq.archive")) return [{ archived: true }];
+    if (text.includes("pgmq.delete")) return [{ retired: true }];
     if (text.includes("select status from public.entries")) return [{ status: "enriched" }];
     if (text.includes("as active")) return [{ active: true }];
     if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
@@ -92,7 +92,7 @@ describe("parkWithdrawnMessage leaves an enriched pair entirely alone", () => {
 
     // The archive is the whole point of the park: the lease is retired so it stops
     // redelivering into the read ceiling.
-    expect(texts().some((t) => t.includes("pgmq.archive"))).toBe(true);
+    expect(texts().some((t) => t.includes("pgmq.delete"))).toBe(true);
     // And nothing else. Not the once-only completion (which would consume the transition the
     // sweep needs), not the release (which would strand the job 'pending' behind a finished
     // entry that reinstate_account_processing never selects), not a replacement message.
@@ -124,7 +124,7 @@ describe("parkWithdrawnMessage leaves an enriched pair entirely alone", () => {
     await parkWithdrawnMessage("entry_pipeline", 4, ENTRY, USER, 0);
 
     const order = texts();
-    const archive = order.findIndex((t) => t.includes("pgmq.archive"));
+    const archive = order.findIndex((t) => t.includes("pgmq.delete"));
     const status = order.findIndex((t) => t.includes("select status from public.entries"));
     // The status read is what decides, and the early return below it is load-bearing: falling
     // through would set the job 'pending' at stage 'received' while the entries update's own
@@ -139,7 +139,7 @@ describe("parkWithdrawnMessage leaves an enriched pair entirely alone", () => {
     // parked the ordinary way -- released, reset to 'received', and left for reinstatement.
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("select status from public.entries")) return [{ status: "analyzing" }];
       if (text.includes("as active")) return [{ active: true }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];

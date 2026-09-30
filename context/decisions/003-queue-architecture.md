@@ -65,8 +65,10 @@ the four the worker drains.)
 ```
 
 Claiming is `pgmq.read` with a visibility timeout (`PGMQ_VT_SECONDS`, default 300) and a
-batch size (`PGMQ_BATCH`, default 1); completion is `pgmq.archive` — both in
-`worker/src/db.ts`.
+batch size (`PGMQ_BATCH`, default 1); completion is `pgmq.delete` — both in
+`worker/src/db.ts`. Completion was `pgmq.archive` until GOO-859 (2026-09-30): nothing read
+the archive tables, and they kept every payload, `user_id` included, indefinitely. See the
+GOO-859 amendment in Outcomes.
 
 **Enqueue is transactional with the write it belongs to.** `submit_entry` calls
 `pgmq.send('entry_pipeline', …)` inside the same function that inserted the entry and its
@@ -112,10 +114,10 @@ reported to Sentry, and written to both rows:
     return { status: "failed", error: message };
 ```
 
-The caller then archives the message. On success the entry flips to `enriched`, the job is
+The caller then retires (deletes) the message. On success the entry flips to `enriched`, the job is
 completed, the trial counter is incremented, and `post_enrichment` is enqueued.
 
-*Tier 2 — `POST_ENRICHMENT_STAGES`, best-effort and always archived.*
+*Tier 2 — `POST_ENRICHMENT_STAGES`, best-effort and always retired.*
 `processPostEnrichment` wraps each stage individually and never touches the entry's status:
 
 ```ts
@@ -132,14 +134,14 @@ completed, the trial counter is incremented, and `post_enrichment` is enqueued.
   }
 ```
 
-and `drainPostEnrichment` archives unconditionally:
+and `drainPostEnrichment` retires unconditionally:
 
 ```ts
-    // Always archive — post-enrichment is best-effort and must not loop.
-    await archiveMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
+    // Always retire — post-enrichment is best-effort and must not loop.
+    await retireMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
 ```
 
-`drainSeedPrompts` follows the same best-effort contract ("Always archive — seeding is
+`drainSeedPrompts` follows the same best-effort contract ("Always retire — seeding is
 best-effort and must not loop").
 
 ## Rationale
@@ -170,9 +172,9 @@ enrichment is recomputed on the next entry anyway. Conversely the first five sta
 the visible result, so their failure has to be terminal and surfaced —
 `entries.analysis_error` is what the client reads to offer a retry.
 
-The same asymmetry drives the archive policy. Tier 2 archives unconditionally because a
+The same asymmetry drives the retire policy. Tier 2 retires unconditionally because a
 retry loop there would burn LLM spend on work nobody is waiting for; tier 1 leaves an
-unexpected error unarchived so the visibility timeout redelivers it, and only gives up at
+unexpected error in the queue so the visibility timeout redelivers it, and only gives up at
 `config.maxAttempts`.
 
 **Why draining is ordered.** `transcription` is drained first and labelled "first in the
@@ -248,6 +250,22 @@ under `withLeases` (`worker/src/lease-keeper.ts`):
 **Invariant for future queue changes:** a new consumer of an entry-scoped queue that the
 claim touches should hold its batch under `withLeases`, or the claim's leased-message rule
 does not protect it.
+
+
+### Amendment — GOO-859 (2026-09-30): retire by delete, purge on account removal
+
+- The worker retires every message with `pgmq.delete`, never `pgmq.archive`. A guard test
+  (`no-archive-retirement.test.ts`) fails on any `pgmq.archive(` call in worker source.
+- Migration `20261001000001_pgmq_retention.sql` purged the 330 archive rows that existed, and
+  runs `purge-pgmq-retention` hourly via pg_cron: archive rows older than a day, and unleased
+  live rows whose account and entry are both gone.
+- A `BEFORE DELETE` trigger on `auth.users` purges every queue and archive row naming the
+  account, by payload `user_id` or by an entry it owns. It keeps a claim's hand-off: a message
+  whose entry now belongs to another owner.
+- If immediate queue cleanup times out or fails, account deletion still proceeds; the hourly
+  retention job bounds any remaining live and archived rows.
+- The post-enrichment enqueue gate also checks that the entry (or account) still exists under
+  the lock, so a send cannot land after a deletion committed.
 
 ## Related
 

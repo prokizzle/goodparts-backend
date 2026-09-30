@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
-  archiveMessage: vi.fn(async () => {}),
+  retireMessage: vi.fn(async () => {}),
   entryOwners: vi.fn(async () => new Map<string, string>()),
   failEntryAndJob: vi.fn(async () => true),
   getEntryAudio: vi.fn(async () => null),
@@ -31,7 +31,7 @@ vi.mock("../stages/seed-prompts.ts", () => ({ processSeed: vi.fn(async () => {})
 
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainPostEnrichment, drainTranscription } from "../worker.ts";
-import { archiveMessage, entryOwners, failEntryAndJob, getEntryAudio, parkWithdrawnMessage, readJobs, sql } from "../db.ts";
+import { retireMessage, entryOwners, failEntryAndJob, getEntryAudio, parkWithdrawnMessage, readJobs, sql } from "../db.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "../pipeline.ts";
 
 const OWNER = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
@@ -80,7 +80,7 @@ describe("drains stop a withdrawn account", () => {
 
     expect(processTranscription).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
     // The gate select only. Erasure waits until the webhook has the words.
     expect(sql).toHaveBeenCalledTimes(1);
   });
@@ -98,7 +98,7 @@ describe("drains stop a withdrawn account", () => {
 
     expect(processTranscription).not.toHaveBeenCalled();
     expect(failEntryAndJob).toHaveBeenCalled();
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
   });
 
   it("leaves the message when the withdrawal lookup fails", async () => {
@@ -107,7 +107,7 @@ describe("drains stop a withdrawn account", () => {
 
     await drainTranscription();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     expect(processTranscription).not.toHaveBeenCalled();
   });
 
@@ -129,6 +129,6 @@ describe("drains stop a withdrawn account", () => {
     await drainPostEnrichment();
 
     expect(processPostEnrichment).not.toHaveBeenCalled();
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.postEnrichment, 4);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.postEnrichment, 4);
   });
 });

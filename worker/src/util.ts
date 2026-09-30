@@ -96,7 +96,7 @@ export function canCompleteTranscription(
  * (invalid_text_representation) on any non-UUID input. Both places that accept an
  * externally-supplied entry id treat a thrown query as retryable, which turns a
  * permanently malformed id into an infinite retry loop:
- *   - the drain loops (worker.ts) leave the pgmq message unarchived for redelivery;
+ *   - the drain loops (worker.ts) leave the pgmq message unretired for redelivery;
  *   - the AssemblyAI webhook (index.ts) answers 500, and AssemblyAI retries 5xx.
  * Neither input can ever become valid, so both must fail fast instead.
  */

@@ -19,10 +19,12 @@ const h = vi.hoisted(() => {
   const recorded: { text: string; args: unknown[] }[] = [];
   let depth = 0;
   let withdrawn = false;
+  let present = true;
   function tag(strings: TemplateStringsArray, ...args: unknown[]): Promise<unknown[]> {
     const text = strings.join(" ? ");
     recorded.push({ text: (depth > 0 ? "tx: " : "") + text, args });
     if (text.includes("processing_withdrawals")) return Promise.resolve([{ withdrawn }]);
+    if (text.includes("as present")) return Promise.resolve([{ present }]);
     return Promise.resolve([]);
   }
   (tag as unknown as { begin: unknown }).begin = async (cb: (tx: typeof tag) => Promise<unknown>) => {
@@ -41,10 +43,14 @@ const h = vi.hoisted(() => {
     setWithdrawn(v: boolean) {
       withdrawn = v;
     },
+    setPresent(v: boolean) {
+      present = v;
+    },
     reset() {
       recorded.length = 0;
       depth = 0;
       withdrawn = false;
+      present = true;
     },
   };
 });
@@ -108,6 +114,35 @@ describe("enqueueUnlessWithdrawn", () => {
     expect(await enqueueUnlessWithdrawn("post_enrichment", "u1", PAYLOAD)).toBe("enqueued");
 
     expect(texts()).not.toContain("BEGIN");
+    expect(texts().some((t) => t.includes("pgmq.send"))).toBe(true);
+  });
+
+  // GOO-859: an account deletion purges the queues under this same lock. A send that ran after
+  // that commit would name a deleted uid, so under the lock the entry (or the account) must
+  // still exist.
+  it("sends nothing and reports gone when the entry no longer exists under this owner", async () => {
+    const ENTRY = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    h.setPresent(false);
+    expect(await enqueueUnlessWithdrawn("post_enrichment", USER, { ...PAYLOAD, entry_id: ENTRY })).toBe("gone");
+
+    const seq = texts();
+    const lock = seq.findIndex((t) => t.includes("lock_account_for_write"));
+    const exists = seq.findIndex((t) => t.includes("public.entries") && t.includes("as present"));
+    expect(exists).toBeGreaterThan(lock);
+    expect(h.recorded.find((q) => q.text.includes("public.entries"))?.args).toEqual([ENTRY, USER]);
+    expect(seq.some((t) => t.includes("pgmq.send"))).toBe(false);
+  });
+
+  it("checks the account itself when the payload names no entry", async () => {
+    h.setPresent(false);
+    expect(await enqueueUnlessWithdrawn("seed_prompts", USER, { user_id: USER })).toBe("gone");
+    expect(texts().some((t) => t.includes("auth.users") && t.includes("as present"))).toBe(true);
+    expect(texts().some((t) => t.includes("pgmq.send"))).toBe(false);
+  });
+
+  it("still sends when the entry exists under this owner", async () => {
+    const ENTRY = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    expect(await enqueueUnlessWithdrawn("post_enrichment", USER, { ...PAYLOAD, entry_id: ENTRY })).toBe("enqueued");
     expect(texts().some((t) => t.includes("pgmq.send"))).toBe(true);
   });
 });

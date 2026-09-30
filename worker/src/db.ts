@@ -72,7 +72,7 @@ export interface PipelineMessage {
  *
  * Parse defensively: a JSON.parse
  * throw on a malformed string payload would abort the entire drain before any
- * message is archived, turning one poison message into an endless-redelivery loop
+ * message is retired, turning one poison message into an endless-redelivery loop
  * that blocks the queue. A bad payload becomes {} instead (its fields default,
  * and the empty user_id/entry_id makes the handler a no-op).
  */
@@ -110,7 +110,7 @@ export async function readJobs(
       // Absent on anything queued before 20260920000015, and on the queues that do not
       // carry one. Null means "do not check", NOT generation zero -- zero is a real
       // generation a freshly inserted job holds, so coercing a missing field to it would
-      // archive every legacy message whose job had since been claimed.
+      // retire every legacy message whose job had since been claimed.
       generation: typeof payload.generation === "number" ? payload.generation : null,
     };
   });
@@ -148,8 +148,15 @@ export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
   });
 }
 
-export async function archiveMessage(queue: string, msgId: number): Promise<void> {
-  await sql`select pgmq.archive(${queue}, ${msgId}::bigint)`;
+/**
+ * Retire a message for good: `pgmq.delete`, not `pgmq.archive` (GOO-859). Nothing reads the
+ * retire tables (idempotency lives in pipeline_jobs, recovery in the SQL sweeps), and an
+ * retired payload kept `user_id` and `entry_id`, and for seed_prompts the onboarding
+ * `first_part` and `focus`, indefinitely after the account that sent it was deleted. The
+ * boolean contract is the same as retire's: false when the message is already gone.
+ */
+export async function retireMessage(queue: string, msgId: number): Promise<void> {
+  await sql`select pgmq.delete(${queue}, ${msgId}::bigint)`;
 }
 
 /** One lease as pgmq.read handed it out: the message, and the read_ct that read left on it. */
@@ -165,7 +172,7 @@ const QUEUE_NAMES: ReadonlySet<string> = new Set(Object.values(config.queues));
  *
  * Fenced on read_ct, not addressed by msg_id alone as pgmq.set_vt is. Every pgmq.read bumps
  * read_ct, so a message whose lease this worker lost and another worker then read no longer
- * matches, and its new lease is left alone. An id that was archived or deleted matches no row.
+ * matches, and its new lease is left alone. An id that was retired or deleted matches no row.
  *
  * The table name is built from the queue, so only the configured queues are accepted.
  */
@@ -194,8 +201,8 @@ export async function parkWithdrawnMessage(
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
     const owner = await tx<{ user_id: string }[]>`select user_id from public.entries where id = ${entryId}`;
     if (owner[0]?.user_id !== userId) return;
-    const archived = await tx<{ archived: boolean }[]>`select pgmq.archive(${queue}, ${msgId}::bigint) as archived`;
-    if (!archived[0]?.archived) return;
+    const retired = await tx<{ retired: boolean }[]>`select pgmq.delete(${queue}, ${msgId}::bigint) as retired`;
+    if (!retired[0]?.retired) return;
     // THE ALREADY-ENRICHED WINDOW. processEntry writes entries.status = 'enriched' and only
     // THEN calls completeJob, so a visibility-timeout redelivery can land between the two with
     // the job still 'running'. Releasing it there breaks both halves of the finish: the live
@@ -243,7 +250,7 @@ export async function parkWithdrawnMessage(
     // three minutes, and it carries those three effects with it.
     //
     // Standing aside does not hold the withdrawal certificate back. confirmOneCollectionWithdrawal's
-    // readiness (withdrawalGate.ts) reads the four pgmq queues -- the archive above already
+    // readiness (withdrawalGate.ts) reads the four pgmq queues -- the retire above already
     // satisfies entry_pipeline -- plus one in-flight-submit clause scoped to entries at
     // 'transcribing'. No clause counts a 'running' job behind an 'enriched' entry, so
     // effective_at can still be stamped while this pair waits for the sweep.
@@ -334,8 +341,8 @@ export async function enqueue(queue: string, payload: Record<string, unknown>): 
  * Retire a leased message and enqueue its replacement, atomically (GOO-659).
  *
  * The re-own handoff needs BOTH halves or neither, and doing them as two statements has no
- * safe order. Archive first and a failed send loses the work outright. Send first and a
- * failed archive leaves the original alongside the replacement — and `claimJob` keeps
+ * safe order. Retire first and a failed send loses the work outright. Send first and a
+ * failed retire leaves the original alongside the replacement — and `claimJob` keeps
  * 'running' claimable on purpose, so both deliveries run the full stage list and bill the
  * LLM twice. (`completeJob` is once-only, so nothing the user can SEE duplicates — no
  * second trial charge, push or post-enrichment enqueue — but the spend and the stage
@@ -345,11 +352,11 @@ export async function enqueue(queue: string, payload: Record<string, unknown>): 
  * same reasoning as `completeTranscription`, which puts the entry update and its enqueue
  * in one transaction for exactly this reason.
  *
- * The send is CONDITIONAL on the archive. `pgmq.archive` returns false when the message is
+ * The send is CONDITIONAL on the retire. `pgmq.delete` returns false when the message is
  * already gone, and a visibility-timeout redelivery can put two workers on the same msgId:
  * the first retires it and sends the replacement, and the second — sending unconditionally
  * — would add a duplicate that runs every stage again. Atomicity alone does not prevent
- * that, because the two transactions are consistent with each other; the archive result is
+ * that, because the two transactions are consistent with each other; the retire result is
  * the only thing that distinguishes "I retired this message" from "someone already did".
  * A false therefore means the handoff is already someone else's, and this call does nothing
  * more. Returns whether THIS call performed the handoff.
@@ -360,10 +367,10 @@ export async function handOffMessage(
   payload: Record<string, unknown>,
 ): Promise<boolean> {
   return await sql.begin(async (tx) => {
-    const rows = await tx<{ archived: boolean | null }[]>`
-      select pgmq.archive(${queue}, ${msgId}::bigint) as archived
+    const rows = await tx<{ retired: boolean | null }[]>`
+      select pgmq.delete(${queue}, ${msgId}::bigint) as retired
     `;
-    if (!rows[0]?.archived) return false;
+    if (!rows[0]?.retired) return false;
     await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::text::jsonb)`;
     return true;
   });
@@ -843,7 +850,7 @@ export async function failEntryAndJob(
          -- Never turn a finished job back into a failure. The poison path reads the status
          -- and then writes, and a concurrent worker can complete the SAME generation in
          -- between; without this the write would flip 'done' to 'failed' and the user would
-         -- be shown a successful run as failed, with the redelivery archived behind it.
+         -- be shown a successful run as failed, with the redelivery retired behind it.
          and status <> 'done'
          ${attempt === undefined ? tx`` : tx`and attempt = ${attempt}`}
       returning entry_id
@@ -999,12 +1006,12 @@ export async function failTranscription(
  *
  * BOTH terminal states are excluded. Previously only 'done' was, which contradicted
  * this contract: a job that failJob had already marked 'failed' was re-claimed and
- * fully reprocessed whenever its message came back (archiveMessage threw, or the
- * Cloud Run instance recycled before the archive landed), burning LLM spend on an
+ * fully reprocessed whenever its message came back (retireMessage threw, or the
+ * Cloud Run instance recycled before the retire landed), burning LLM spend on an
  * entry the user was already shown as failed, once per redelivery until the
- * max-attempts guard in worker.ts finally archived it.
+ * max-attempts guard in worker.ts finally retired it.
  *
- * This does NOT disable retries. The normal failure path archives its message, so a
+ * This does NOT disable retries. The normal failure path retires its message, so a
  * redelivery of a 'failed' job only ever happens by accident, never by design; and a
  * user-initiated retry goes through reanalyze_entry (20260621000003), which resets
  * the row to status='pending' + attempt=0 and is therefore claimable again.
@@ -1015,9 +1022,9 @@ export async function failTranscription(
  * into a generation check that cannot race: the row is re-read under the write lock, so
  * "is this message still current" and "claim it" are one step rather than a read whose
  * answer can be stale by the time it is acted on (GOO-659). A mismatch returns null, which
- * the caller reports as `skipped` and the drain archives.
+ * the caller reports as `skipped` and the drain retires.
  *
- * Archiving on a mismatch is only correct because reconcile_abandoned_pipeline_jobs
+ * Retiring on a mismatch is only correct because reconcile_abandoned_pipeline_jobs
  * (20260920000015) exists. Before it, redelivery was the ONLY thing that recovered a run
  * whose worker crashed, so a message that looked stale might be the sole remaining copy of
  * live work — discarding it would strand the entry at 'running' with nothing to drive it.
@@ -1035,7 +1042,7 @@ export async function failTranscription(
  *
  * A null `generation` skips the check entirely. Messages enqueued before this shipped
  * carry no generation, and they must keep draining on the old permissive behaviour rather
- * than be archived wholesale on their first read.
+ * than be retired wholesale on their first read.
  */
 export async function claimJob(
   entryId: string,
@@ -1304,8 +1311,8 @@ export async function finishStrandedCompletion(
  * The job row's status, or null when there is no job row.
  *
  * Read by drainEntryPipeline's max-delivery-attempts guard to tell a genuinely stuck entry
- * apart from a finished one whose archive never landed. Null is not "finished": absence
- * proves nothing, and treating it as success would archive a stuck entry with no failure
+ * apart from a finished one whose retire never landed. Null is not "finished": absence
+ * proves nothing, and treating it as success would retire a stuck entry with no failure
  * recorded and nothing left to retry into.
  */
 /**

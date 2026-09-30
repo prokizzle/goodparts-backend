@@ -96,7 +96,7 @@ describe("parkWithdrawnMessage", () => {
   it("releases the job for the owner it verified, not for the entry alone", async () => {
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("as active")) return [{ active: true }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
       return [];
@@ -120,7 +120,7 @@ describe("parkWithdrawnMessage", () => {
     // for entries at 'received' -- so nothing drove it after reinstatement either.
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("select status from public.entries")) return [{ status: "enriched" }];
       if (text.includes("as active")) return [{ active: true }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
@@ -129,7 +129,7 @@ describe("parkWithdrawnMessage", () => {
 
     await parkWithdrawnMessage("entry_pipeline", 4, ENTRY, USER, 0);
 
-    expect(indexOfMatch("pgmq.archive")).toBeGreaterThanOrEqual(0);
+    expect(indexOfMatch("pgmq.delete")).toBeGreaterThanOrEqual(0);
     // Nothing is RELEASED: no reset to 'pending', no entry dragged back to 'received', no
     // replacement message. The completion belongs to the run that wrote 'enriched'.
     expect(indexOfMatch("set status = 'pending'")).toBe(-1);
@@ -146,7 +146,7 @@ describe("parkWithdrawnMessage", () => {
     // entry at full LLM cost, and still break the live run's completeJob.
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("select status from public.entries")) return [{ status: "enriched" }];
       if (text.includes("as active")) return [{ active: false }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
@@ -157,13 +157,13 @@ describe("parkWithdrawnMessage", () => {
 
     // The status read is what decides it, and it has to happen before anything writes.
     const status = indexOfMatch("select status from public.entries");
-    expect(status).toBeGreaterThan(indexOfMatch("pgmq.archive"));
+    expect(status).toBeGreaterThan(indexOfMatch("pgmq.delete"));
     expect(indexOfMatch("set status = 'pending'")).toBe(-1);
     expect(indexOfMatch("set status = 'received'")).toBe(-1);
     expect(indexOfMatch("pgmq.send")).toBe(-1);
     // And the delivery is still retired: leaving it leased only redelivers until the read
     // ceiling fails a finished entry.
-    expect(indexOfMatch("pgmq.archive")).toBeGreaterThanOrEqual(0);
+    expect(indexOfMatch("pgmq.delete")).toBeGreaterThanOrEqual(0);
   });
 
   it("makes no pipeline_jobs write at all for an enriched entry", async () => {
@@ -175,7 +175,7 @@ describe("parkWithdrawnMessage", () => {
     // park-leaves-enriched-pair.test.ts for the full argument.
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("select status from public.entries")) return [{ status: "enriched" }];
       if (text.includes("as active")) return [{ active: true }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
@@ -186,13 +186,13 @@ describe("parkWithdrawnMessage", () => {
 
     expect(indexOfMatch("update public.pipeline_jobs")).toBe(-1);
     expect(indexOfMatch("set status = 'done'")).toBe(-1);
-    expect(indexOfMatch("pgmq.archive")).toBeGreaterThanOrEqual(0);
+    expect(indexOfMatch("pgmq.delete")).toBeGreaterThanOrEqual(0);
   });
 
   it("still releases an entry-pipeline job that has not reached 'enriched'", async () => {
     h.setResponder((text) => {
       if (text.includes("select user_id from public.entries")) return [{ user_id: USER }];
-      if (text.includes("pgmq.archive")) return [{ archived: true }];
+      if (text.includes("pgmq.delete")) return [{ retired: true }];
       if (text.includes("select status from public.entries")) return [{ status: "analyzing" }];
       if (text.includes("as active")) return [{ active: true }];
       if (text.includes("update public.pipeline_jobs")) return [{ attempt: 3 }];
@@ -216,7 +216,7 @@ describe("parkWithdrawnMessage", () => {
 
     await parkWithdrawnMessage("transcription", 4, ENTRY, USER, 2);
 
-    expect(indexOfMatch("pgmq.archive")).toBe(-1);
+    expect(indexOfMatch("pgmq.delete")).toBe(-1);
     expect(indexOfMatch("update public.pipeline_jobs")).toBe(-1);
   });
 });

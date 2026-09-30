@@ -11,7 +11,7 @@ vi.mock("../db.ts", () => ({
   closeDb: vi.fn(async () => {}),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
-  archiveMessage: vi.fn(async () => {}),
+  retireMessage: vi.fn(async () => {}),
   enqueue: vi.fn(async () => {}),
   // Default = an entry genuinely awaiting THIS transcription. transcript is `null`
   // (not ""), which is the real shape of an audio-first entry in 'transcribing' —

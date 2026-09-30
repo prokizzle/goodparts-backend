@@ -69,7 +69,7 @@ describeDb("renewLeases", () => {
     const gone = await send();
     const liveCt = await lease(live, 5);
     const goneCt = await lease(gone, 5);
-    await sql`select pgmq.archive(${QUEUE}, ${gone}::bigint)`;
+    await sql`select pgmq.delete(${QUEUE}, ${gone}::bigint)`;
 
     await expect(
       renewLeases(QUEUE, [{ msgId: gone, readCt: goneCt }, { msgId: live, readCt: liveCt }], 900),

@@ -123,14 +123,14 @@ function postEnrichmentStagesFor(entry: { source?: "take" | "import"; import_sou
 
 export interface ProcessResult {
   /**
-   * `retry` means: do NOT archive this message, leave it for visibility-timeout
+   * `retry` means: do NOT retire this message, leave it for visibility-timeout
    * redelivery. It exists for one case — a re-owned entry whose replacement message could
-   * not be enqueued. Both entry-pipeline and post-enrichment archive unconditionally
+   * not be enqueued. Both entry-pipeline and post-enrichment retire unconditionally
    * otherwise, so without it a transient pgmq failure silently discards the work.
    *
-   * `handed-off` means the opposite: the leased message has ALREADY been archived, in the
+   * `handed-off` means the opposite: the leased message has ALREADY been retired, in the
    * same transaction that enqueued its replacement (`handOffMessage`). The drain must not
-   * archive it a second time.
+   * retire it a second time.
    */
   status: "done" | "skipped" | "failed" | "retry" | "handed-off" | "withdrawn";
   error?: string;
@@ -218,7 +218,7 @@ export async function processTranscription(
   //
   // Claiming at the message's generation makes the reservation atomic instead: the claim
   // advances the number in the same statement that tests it, so the first worker wins and
-  // the second is refused before it opens the stream. Archiving the refused one is safe
+  // the second is refused before it opens the stream. Retiring the refused one is safe
   // because recover_unsubmitted_transcriptions (20260920000018) now retries a take whose
   // worker died before submitting -- without that sweep this tightening would strand any
   // run that crashed between claiming and submitting, since redelivery could no longer
@@ -236,7 +236,7 @@ export async function processTranscription(
   // The empty-owner case is excluded from the comparison, not folded into it. readJobs
   // defaults a MISSING or malformed user_id to "", and this drain validates only the ENTRY
   // id -- so for a valid-entry message with a broken owner field this test was always true,
-  // and a perfectly good take was archived without ever being submitted. The entry row is
+  // and a perfectly good take was retired without ever being submitted. The entry row is
   // the authority on both sides of a claim, so no usable payload owner means "trust the
   // row", not "hand it away".
   //
@@ -244,7 +244,7 @@ export async function processTranscription(
   // IS a real mismatch and must still hand off. Only the absent case is exempt.
   if (info && userId !== "" && info.userId !== userId) {
     // Hand the message over rather than dropping it. Returning `skipped` made the drain
-    // archive the leased message, and the claim that re-owned the entry CANNOT have
+    // retire the leased message, and the claim that re-owned the entry CANNOT have
     // replaced it -- pgmq.read had already handed it out. With audio_path still set and no
     // provider id, the take was then left with no message driving it; it is recoverable
     // now that recover_unsubmitted_transcriptions exists, but only after the sweep's
@@ -276,15 +276,15 @@ export async function processTranscription(
     // (below, right before the object is deleted) — so a null audio_path does
     // NOT always mean "never submitted". If transcript_provider_id is set, an
     // earlier attempt already submitted this audio to AssemblyAI, and we are
-    // seeing a REDELIVERY: archiveMessage failed, or the Cloud Run instance
-    // recycled between that update landing and the archive call. claimJob
+    // seeing a REDELIVERY: retireMessage failed, or the Cloud Run instance
+    // recycled between that update landing and the retire call. claimJob
     // re-admits it (it excludes only the terminal 'done'/'failed', and this job
     // is 'running' — it was claimed, not failed), and without this check we would
     // wrongly fail a healthy in-flight entry — then the AssemblyAI webhook,
     // which only accepts entries still in 'transcribing'
     // (handleTranscriptionWebhook), would discard the real transcript it
     // already produced, with the audio already deleted: permanent loss.
-    // Treat this as already-done so pgmq archives the message, WITHOUT
+    // Treat this as already-done so pgmq retires the message, WITHOUT
     // re-submitting to AssemblyAI and WITHOUT touching the entry or job
     // status — the entry is left exactly as the earlier successful attempt
     // left it, still awaiting its webhook.
@@ -319,7 +319,7 @@ export async function processTranscription(
 
   // Checked HERE — after the redelivery guard above, before the download/submit/delete
   // sequence. Not at the top of the function: an already-submitted redelivery (which
-  // returns early above) must still be able to archive its message on a misconfigured
+  // returns early above) must still be able to retire its message on a misconfigured
   // worker, or a healthy in-flight entry would loop to maxAttempts and be wrongly
   // failed. This is the last point at which nothing irreversible has happened yet.
   assertTranscriptionCallbackConfigured(config.publicWebhookBase, config.transcriptionWebhookSecret);
@@ -341,7 +341,7 @@ export async function processTranscription(
   if (submitGate === "stop") return { status: "withdrawn", attempt: claim.attempt, ownerId: info.userId };
   // The take was RE-OWNED while this run was getting here, at the generation it claimed.
   //
-  // Archiving this message — which is what `skipped` does — would be the second time that
+  // Retiring this message — which is what `skipped` does — would be the second time that
   // mistake was made in this function: the entry-owner branch above already had to stop
   // doing it and hand off instead. A claim re-owns `pipeline_jobs` and re-sends the queue
   // rows naming the anonymous uid, but `pgmq.read` had already handed THIS row out, so no
@@ -369,7 +369,7 @@ export async function processTranscription(
       return { status: handed ? "handed-off" : "retry" };
     }
     // No message to hand over, or the owner could not be re-read. Keep the lease rather
-    // than archive it — leaving it is recoverable, and every other outcome here is not.
+    // than retire it — leaving it is recoverable, and every other outcome here is not.
     console.warn("worker: take re-owned before the submit, leaving the message leased", entryId);
     return { status: "retry" };
   }
@@ -631,7 +631,7 @@ async function afterCompletion(
 /**
  * Process one entry through the pipeline. Idempotent: a stale redelivery of an
  * already-finished job is skipped. Failures are recorded on the entry + job and
- * are terminal (the caller archives the message).
+ * are terminal (the caller retires the message).
  */
 export async function processEntry(
   entryId: string,
@@ -707,7 +707,7 @@ export async function processEntry(
     // happened yet, which is true.
     // The claim already advanced the generation, so the replacement must name the number
     // the row holds NOW -- passing this message's original would make the handoff its own
-    // stale message and the drain would archive the work instead of doing it.
+    // stale message and the drain would retire the work instead of doing it.
     const handed = await requeueEntryPipeline(entryId, owner, msgId, claim.attempt);
     console.warn("pipeline: entry re-owned since enqueue, handed back", entryId, owner);
     return { status: handed ? "handed-off" : "retry" };
@@ -734,7 +734,7 @@ export async function processEntry(
     // notify the user about a failure that no longer applies. The user-visible effects
     // below happen only when the guarded transition actually landed.
     // Only a STALE generation becomes false here. A transient database error must not be
-    // read as "another run owns this" -- that returns skipped, the drain archives the only
+    // read as "another run owns this" -- that returns skipped, the drain retires the only
     // message, and the entry is left unfinished with nothing to retry into. Let it throw:
     // the drain's catch leaves the message for visibility-timeout redelivery.
     const applied = await failEntryAndJob(entryId, message, message, {
@@ -803,12 +803,12 @@ export async function processEntry(
     // this job, so it has already charged the trial, enqueued post-enrichment, sent the
     // push and ended the Lock Screen card — repeating any of them is a duplicate the user
     // can see. Not a failure: the work is done, just not by this run, which is exactly
-    // what 'skipped' means to the caller (it archives the message and moves on).
+    // what 'skipped' means to the caller (it retires the message and moves on).
     if (!(await completeJob(entryId, claim.attempt))) return { status: "skipped" };
 
     // PAST THIS LINE THE ENTRY IS ANALYSED AND THE JOB IS ALREADY COMPLETE, so nothing
     // below may reach the catch. If it did, the terminal write would overwrite a finished job with an
-    // error, the caller would archive the message as terminal, and an entry whose analysis
+    // error, the caller would retire the message as terminal, and an entry whose analysis
     // succeeded would be shown to the user as failed — with no retry, because the work
     // genuinely is done and a redelivery is skipped as stale.
     //
@@ -845,7 +845,7 @@ export async function processEntry(
     // await here would break exactly that invariant — a transient database error on this
     // re-read would fall through to the terminal write, overwrite a completed job, and
     // show the user a successfully analysed entry as failed, with no retry because the
-    // caller archives the message as terminal. Falling back to the pre-stage owner is the
+    // caller retires the message as terminal. Falling back to the pre-stage owner is the
     // right failure mode: it is the value this code used before the re-read existed.
     const current = (await getEntry(entryId).catch(() => null))?.user_id ?? owner;
     if (current !== owner) {
@@ -884,6 +884,10 @@ export async function processEntry(
       });
       if (sent === "stopped") {
         console.warn("pipeline: post-enrichment withheld for withdrawn account", entryId, current);
+      } else if (sent === "gone") {
+        // The entry was deleted (account deletion, or a claim that moved it) after this run
+        // completed. Nothing is left to enrich, and a message would only outlive its owner.
+        console.warn("pipeline: post-enrichment skipped, the entry no longer exists under this owner", entryId);
       }
     });
     // Here, not after post-enrichment: this is the moment the user's analysis exists and
@@ -985,9 +989,9 @@ export async function processEntry(
         // Nothing is marked failed and no push is sent: from the user's side this run
         // simply has not finished yet, which is the truth.
         //
-        // `handed-off` says the leased message is already gone: handOffMessage archived it
+        // `handed-off` says the leased message is already gone: handOffMessage retired it
         // in the same transaction that enqueued the replacement, so the drain must not
-        // archive again. If the handoff failed, nothing moved — the leased message is all
+        // retire again. If the handoff failed, nothing moved — the leased message is all
         // that is left and must survive, which is what `retry` asks for.
         return { status: requeued ? (msgId === null ? "skipped" : "handed-off") : "retry" };
       }
@@ -1000,7 +1004,7 @@ export async function processEntry(
     // notify the user about a failure that no longer applies. The user-visible effects
     // below happen only when the guarded transition actually landed.
     // Only a STALE generation becomes false here. A transient database error must not be
-    // read as "another run owns this" -- that returns skipped, the drain archives the only
+    // read as "another run owns this" -- that returns skipped, the drain retires the only
     // message, and the entry is left unfinished with nothing to retry into. Let it throw:
     // the drain's catch leaves the message for visibility-timeout redelivery.
     const applied = await failEntryAndJob(entryId, userMessage, message, {
@@ -1025,7 +1029,7 @@ export async function processEntry(
  *
  * Deliberately not redelivery of the leased one: drainEntryPipeline checks readCt against
  * maxAttempts before it calls processEntry, so a re-owned entry redelivered near that
- * ceiling gets failed and archived without anyone ever resolving its new owner. A fresh
+ * ceiling gets failed and retired without anyone ever resolving its new owner. A fresh
  * message starts at readCt 0.
  *
  * The generation travels with the work. A handoff moves the same run to a new owner, not a
@@ -1062,11 +1066,11 @@ async function requeueEntryPipeline(
  *
  * Its own function because the two callers below reach it for opposite reasons — a
  * confirmed re-own, and a lookup that could not say — and both need the same thing: a
- * fresh message, since drainPostEnrichment archives the leased one unconditionally.
+ * fresh message, since drainPostEnrichment retires the leased one unconditionally.
  *
  * Returns whether the replacement is durably enqueued. A `false` has to reach the caller
  * rather than stopping here: this enqueue IS the remedy, so a transient pgmq failure would
- * otherwise let the drain archive the original and discard the work for good. The caller
+ * otherwise let the drain retire the original and discard the work for good. The caller
  * turns it into a `retry`, which keeps the leased message for redelivery.
  */
 async function requeuePostEnrichment(
@@ -1167,7 +1171,7 @@ export async function processPostEnrichment(
     // on write order.
     //
     // POST_ENRICHMENT, not entry_pipeline. Requeueing onto the wrong queue would re-run the
-    // whole entry pipeline AND try to archive this msgId from a queue it was never on, so
+    // whole entry pipeline AND try to retire this msgId from a queue it was never on, so
     // the handoff reports failure and the message loops until the poison guard eats it.
     const handed = await requeuePostEnrichment(entryId, owner, msgId, generation);
     console.warn("pipeline: post-enrichment entry re-owned since enqueue, handed back", entryId, owner);
@@ -1193,10 +1197,10 @@ export async function processPostEnrichment(
   // this queue is best-effort by contract either way.
   let userGone = false;
   // Set when the replacement message could not be enqueued. The run then asks the drain to
-  // leave the leased message alone so redelivery can retry, rather than letting it archive
+  // leave the leased message alone so redelivery can retry, rather than letting it retire
   // and lose the work.
   let requeueFailed = false;
-  // Set when handOffMessage archived this message together with its replacement.
+  // Set when handOffMessage retired this message together with its replacement.
   let handedOff = false;
   /**
    * The owner a replacement message is owed to, recorded by a stage and acted on only once
@@ -1243,7 +1247,7 @@ export async function processPostEnrichment(
         : "alive";
       if (ownerState === "unknown") {
         // An unknown probe during a claim must not read as a live owner: drainPostEnrichment
-        // always archives, so the work would be lost outright. Keep the message AND still
+        // always retires, so the work would be lost outright. Keep the message AND still
         // report -- GOO-510's contract is that a failing probe is never swallowed, and that
         // is independent of whether the work is retried.
         console.warn("worker: post-enrichment owner probe failed, keeping the message", entryId);
@@ -1261,7 +1265,7 @@ export async function processPostEnrichment(
 
         // Three outcomes, not two. `null` from a THROW is not the same as `null` from no
         // row: a transient lookup failure would otherwise read as "entry deleted", and
-        // since drainPostEnrichment always archives, that reading loses the work outright.
+        // since drainPostEnrichment always retires, that reading loses the work outright.
         let lookup: Awaited<ReturnType<typeof getEntry>> | "unknown";
         try {
           lookup = await getEntry(entryId);
@@ -1285,7 +1289,7 @@ export async function processPostEnrichment(
           //
           // Continuing this run is not an option: ctx was built once with the old uid, so
           // every remaining stage would fail the same FK. Nor can it simply stop, because
-          // drainPostEnrichment ALWAYS archives this message — there is no redelivery to
+          // drainPostEnrichment ALWAYS retires this message — there is no redelivery to
           // fall back on, so stopping silently would cost a live user their prompts, part
           // summaries and memory. A fresh message under the current owner is the only path
           // that actually does the work. It terminates: after the claim the entry belongs
@@ -1358,9 +1362,9 @@ export async function processPostEnrichment(
     handedOff = !requeueFailed && msgId !== null;
   }
   // `retry` outranks `skipped`: the replacement never landed, so the leased message is the
-  // only remaining copy of this work and must not be archived.
+  // only remaining copy of this work and must not be retired.
   if (requeueFailed) return { status: "retry" };
-  // A handoff archived this message inside its own transaction; archiving again is the
+  // A handoff retired this message inside its own transaction; retiring again is the
   // drain's default, so say so explicitly.
   if (handedOff) return { status: "handed-off" };
   return { status: userGone ? "skipped" : "done" };

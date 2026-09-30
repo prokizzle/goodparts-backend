@@ -80,7 +80,7 @@ export function buildSeedUser(firstPart: string | null, focus: string | null): s
  * Generate + persist the seed prompts for one user.
  *
  * Idempotent against pgmq redelivery. The RPC's prompts_seeded_at marker only
- * guards the ENQUEUE boundary; once a message is enqueued a redelivery (archive
+ * guards the ENQUEUE boundary; once a message is enqueued a redelivery (retire
  * failure after insert, or visibility-timeout expiry mid-run) can re-invoke this,
  * and the has-journaled check doesn't see seed prompts (which write only
  * to public.prompts). So the guard-and-insert runs INSIDE one transaction: it

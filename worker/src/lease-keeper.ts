@@ -9,8 +9,8 @@ import type { Lease } from "./db.ts";
  * that outlived the lease, or a message still waiting behind its user's earlier ones in
  * processGroupSerially, became visible again while this worker still held it:
  * - pgmq redelivered it at the same generation. claimJob refused that copy, because the
- *   running worker had already advanced the attempt, and the copy was archived. The running
- *   worker's own handOffMessage then found nothing to archive.
+ *   running worker had already advanced the attempt, and the copy was retired. The running
+ *   worker's own handOffMessage then found nothing to retire.
  * - claim_anonymous_data treats an expired lease as unleased (GOO-748), so it deleted the
  *   message and re-sent it at the old generation, which claimJob refused too.
  * Either way, a run that noticed a re-own mid-run and handed off left nothing driving the
@@ -21,7 +21,7 @@ import type { Lease } from "./db.ts";
  * redelivered eventually, as it was before. A renewal that fails is logged and retried on
  * the next tick: a missed renewal costs only the protection this adds, never the run.
  *
- * Renewing a message that was already archived or handed off is harmless: it matches no row.
+ * Renewing a message that was already retired or handed off is harmless: it matches no row.
  * Each renewal is fenced on the read_ct its read left (db.renewLeases), so a keeper whose lease
  * lapsed during an outage cannot extend the lease of a worker that read the message since.
  *

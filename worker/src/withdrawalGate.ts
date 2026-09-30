@@ -346,9 +346,10 @@ export async function settleVendorSubmission(
 
 /**
  * What a gated enqueue did. `stopped` means the account had withdrawn under the lock and
- * nothing was sent.
+ * nothing was sent. `gone` means the message's entry, or for a payload with no entry the
+ * account itself, no longer exists under that owner, so nothing was sent (GOO-859).
  */
-export type GatedEnqueue = "enqueued" | "stopped";
+export type GatedEnqueue = "enqueued" | "stopped" | "gone";
 
 /**
  * Send a queue message only while the account has not withdrawn, under the account lock.
@@ -394,6 +395,18 @@ export async function enqueueUnlessWithdrawn(
       ) as withdrawn
     `;
     if (active[0]?.withdrawn) return "stopped" as const;
+    // GOO-859: an account deletion purges every queue row naming the account, under this same
+    // lock, before its cascade. A run that finished just before the deletion would otherwise
+    // send a message naming the deleted uid AFTER that purge commits, and the message would
+    // outlive the account. Under the lock the send lands either before the purge, which then
+    // removes it, or after the cascade, when this check sees the entry gone.
+    const entryId = typeof payload.entry_id === "string" && isUuid(payload.entry_id) ? payload.entry_id : null;
+    const present = entryId
+      ? await tx<{ present: boolean }[]>`
+          select exists (select 1 from public.entries where id = ${entryId} and user_id = ${userId}) as present
+        `
+      : await tx<{ present: boolean }[]>`select exists (select 1 from auth.users where id = ${userId}) as present`;
+    if (!present[0]?.present) return "gone" as const;
     await tx`select pgmq.send(${queue}, ${body}::text::jsonb)`;
     return "enqueued" as const;
   });
@@ -410,12 +423,12 @@ export async function enqueueUnlessWithdrawn(
  * generation, on another account.
  *
  * The two were one answer, and collapsing them cost the take. `stale` makes the drain
- * archive the leased message, which is right for a supersession — a reanalysis or the
+ * retire the leased message, which is right for a supersession — a reanalysis or the
  * recovery sweep enqueues a replacement, and `reconcile_abandoned_pipeline_jobs` covers the
  * rest. It is wrong for a claim. `claim_anonymous_data` re-owns `pipeline_jobs` and then
  * deletes-and-re-sends the queue rows that name the anonymous uid (20260920000010), and a
  * row `pgmq.read` has already leased is the one thing that rewrite cannot reach — the
- * migration says so in its own comment. So for a claim the archived message is not
+ * migration says so in its own comment. So for a claim the retired message is not
  * redundant, it is the ONLY driver for work that legitimately moved, and the take is left
  * at 'transcribing' with its audio still in Storage and nothing pointing at it.
  */
@@ -493,7 +506,7 @@ export async function reserveTranscriptionSubmission(
       // every one of those enqueues its own replacement; a claim landing afterwards finds
       // that replacement PENDING and re-sends it under the destination uid, because only a
       // leased row is out of the rewrite's reach. So a superseded message is genuinely
-      // redundant whether or not the account also changed, and archiving it is right.
+      // redundant whether or not the account also changed, and retiring it is right.
       if (Number(job.attempt) !== attempt || job.status !== "running") return "stale" as const;
       // Same generation, different account: this run's message is still the take's only
       // driver and it now names the wrong owner. The caller hands it over.

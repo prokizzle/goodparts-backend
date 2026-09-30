@@ -11,7 +11,7 @@ vi.mock("../db.ts", () => ({
   enqueue: vi.fn(async () => {}),
   handOffMessage: vi.fn(async () => {}),
   sql: vi.fn(),
-  archiveMessage: vi.fn(async () => {}),
+  retireMessage: vi.fn(async () => {}),
   failEntryAndJob: vi.fn(async () => true),
   getEntryAudio: vi.fn(async () => null),
   getJobStatus: vi.fn(async () => ({ status: "running", attempt: 1 })),
@@ -34,7 +34,7 @@ vi.mock("../stages/seed-prompts.ts", () => ({ processSeed: vi.fn(async () => {})
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainSeedPrompts, drainTranscription } from "../worker.ts";
 import {
-  archiveMessage,
+  retireMessage,
   entryOwners,
   failEntryAndJob,
   getEntryAudio,
@@ -74,7 +74,7 @@ function poisonMessage(): PipelineMessage {
  *
  * `drainTranscription` has understood this since the audio-first path: it reads the entry
  * before failing, because a take already submitted to AssemblyAI keeps being redelivered
- * whenever `archiveMessage` did not land, and failing on the delivery count alone would
+ * whenever `retireMessage` did not land, and failing on the delivery count alone would
  * mark a HEALTHY entry failed.
  *
  * `drainEntryPipeline` had the same loop with no such check. An entry whose enrichment
@@ -116,7 +116,7 @@ describe("drainEntryPipeline poison guard", () => {
     });
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -144,7 +144,7 @@ describe("drainEntryPipeline poison guard", () => {
 
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(updateEntry).not.toHaveBeenCalled();
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -171,7 +171,7 @@ describe("drainEntryPipeline poison guard", () => {
 
     await drainEntryPipeline();
 
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(updateEntry).not.toHaveBeenCalled();
     warnSpy.mockRestore();
@@ -186,7 +186,7 @@ describe("drainEntryPipeline poison guard", () => {
     expect(updateEntry).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
     // Archiving is what stops the redelivery loop, so it happens either way.
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
     expect(processEntry).not.toHaveBeenCalled();
   });
 
@@ -208,7 +208,7 @@ describe("drainEntryPipeline poison guard", () => {
       // none, so the status read's number is the fallback.
       { owner: USER_ID, attempt: 1 },
     );
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
   });
 
   it("names the generation the MESSAGE carries, not the one the status read saw", async () => {
@@ -248,7 +248,7 @@ describe("drainEntryPipeline poison guard", () => {
       "max delivery attempts exceeded",
       { owner: USER_ID },
     );
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
   });
 
   it("leaves the message for redelivery when the job read throws", async () => {
@@ -261,7 +261,7 @@ describe("drainEntryPipeline poison guard", () => {
 
     expect(updateEntry).not.toHaveBeenCalled();
     expect(failEntryAndJob).not.toHaveBeenCalled();
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
   });
 
   it("does not read the job row on an ordinary delivery", async () => {
@@ -293,7 +293,7 @@ describe("drainEntryPipeline poison guard", () => {
 
     await drainEntryPipeline();
 
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
     warnSpy.mockRestore();
   });
 
@@ -318,7 +318,7 @@ describe("drainTranscription poison guard", () => {
     });
     expect(failEntryAndJob).not.toHaveBeenCalled();
     // The handoff retired the message inside its own transaction.
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     // And it short-circuits before the audio read the fail path needs.
     expect(getEntryAudio).not.toHaveBeenCalled();
     warnSpy.mockRestore();
@@ -335,7 +335,7 @@ describe("drainTranscription poison guard", () => {
     await drainTranscription();
 
     expect(failEntryAndJob).not.toHaveBeenCalled();
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -352,7 +352,7 @@ describe("drainTranscription poison guard", () => {
 
     await drainTranscription();
 
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.transcription, 7);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.transcription, 7);
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(handOffMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
@@ -378,7 +378,7 @@ describe("drainTranscription poison guard", () => {
       "max delivery attempts exceeded",
       { owner: USER_ID, entryStatus: "transcribing" },
     );
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.transcription, 7);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.transcription, 7);
     warnSpy.mockRestore();
   });
 
@@ -423,7 +423,7 @@ describe("drainSeedPrompts", () => {
     await drainSeedPrompts();
 
     expect(processSeed).not.toHaveBeenCalled();
-    expect(archiveMessage).not.toHaveBeenCalled();
+    expect(retireMessage).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });
 
@@ -443,7 +443,7 @@ describe("drainSeedPrompts", () => {
 
     expect(processSeed).not.toHaveBeenCalled();
     // Still archived: seeding is best-effort and must never loop.
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.seedPrompts, 4);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.seedPrompts, 4);
     warnSpy.mockRestore();
   });
 
@@ -469,7 +469,7 @@ describe("drainSeedPrompts", () => {
 
     await drainEntryPipeline();
 
-    expect(archiveMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
+    expect(retireMessage).toHaveBeenCalledWith(config.queues.entryPipeline, 1);
     expect(failEntryAndJob).not.toHaveBeenCalled();
     warnSpy.mockRestore();
   });

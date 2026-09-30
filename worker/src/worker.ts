@@ -1,7 +1,7 @@
 import { recordPass } from "./loop-health.ts";
 import { config } from "./config.ts";
 import {
-  archiveMessage,
+  retireMessage,
   parkWithdrawnMessage,
   entryOwners,
   failEntryAndJob,
@@ -57,7 +57,7 @@ function sleep(ms: number): Promise<void> {
 
 // isUuid guards the drain loops below: pgmq payloads are not schema-validated and
 // readJobs defaults a missing entry_id to "" (db.ts), so a malformed id would raise
-// 22P02, leave the message unarchived, and redeliver forever. Shared with the webhook
+// 22P02, leave the message unretired, and redeliver forever. Shared with the webhook
 // handler in index.ts, which has the same hazard against AssemblyAI's 5xx retries.
 
 /**
@@ -162,11 +162,11 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
       // and every query below would raise 22P02 and leave the message for redelivery.
-      // Archive it instead of retrying forever. Nothing to fail — with no valid id
+      // Retire it instead of retrying forever. Nothing to fail — with no valid id
       // there is no row to mark.
       if (!isUuid(m.entryId)) {
-        console.warn("worker: archiving malformed message (no valid entry_id)", m.msgId);
-        await archiveMessage(config.queues.transcription, m.msgId);
+        console.warn("worker: retiring malformed message (no valid entry_id)", m.msgId);
+        await retireMessage(config.queues.transcription, m.msgId);
         continue;
       }
       // Before the delivery ceiling. That path fails the entry, and for a take
@@ -222,7 +222,7 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
                 console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
                 continue;
               }
-              // Already received or failed by an earlier delivery whose archive
+              // Already received or failed by an earlier delivery whose retire
               // did not land. Retiring the message is what stops the loop.
               if (row.status !== "failed" && row.status !== "received") {
                 console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
@@ -237,7 +237,7 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
           // Withhold does NOT register the provider id: the deletion drain would
           // erase it before the webhook has fetched the words. The webhook does
           // that registration after the text is saved.
-          await archiveMessage(config.queues.transcription, m.msgId);
+          await retireMessage(config.queues.transcription, m.msgId);
           console.warn("worker: transcription stopped for withdrawn account", m.entryId, action);
           continue;
         }
@@ -245,8 +245,8 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
       if (m.readCt > config.maxAttempts) {
         // Repeated redelivery does NOT imply a poison message. A take that was
         // submitted to AssemblyAI successfully still gets redelivered whenever the
-        // archive didn't land (archiveMessage threw, or the instance recycled between
-        // the submit and the archive), and each redelivery bumps readCt. Failing on
+        // retire didn't land (retireMessage threw, or the instance recycled between
+        // the submit and the retire), and each redelivery bumps readCt. Failing on
         // count alone would mark a HEALTHY entry failed — one whose transcript
         // AssemblyAI may already hold, and whose audio is already deleted, so the
         // webhook (which only accepts entries still in 'transcribing') would then
@@ -254,7 +254,7 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
         //
         // Same signal processTranscription uses for this exact case
         // (pipeline.ts's transcriptProviderId branch): audio_path cleared AND a
-        // provider id set means an earlier attempt already submitted. Archive either
+        // provider id set means an earlier attempt already submitted. Retire either
         // way — that is what stops the redelivery loop — but only fail the entry when
         // it was genuinely never submitted.
         // A re-owned entry is not poison here either. claim_anonymous_data rewrites
@@ -263,7 +263,7 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
         // belongs to the destination. Without this check a claim landing on the last
         // allowed delivery marks a healthy re-owned take failed — and its audio is already
         // deleted, so there is nothing to retry into. Hand it over instead, as a fresh
-        // message (readCt 0) archived in the same transaction.
+        // message (readCt 0) retired in the same transaction.
         const owners = await entryOwners([m.entryId]).then(
           (map) => map,
           () => null,
@@ -277,10 +277,10 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
           // The lookup SUCCEEDED and the entry is not in it: the row is gone, deleted with
           // its account. There is nothing to fail and nothing to hand over, and the guarded
           // failEntryAndJob below would return false for that reason -- which this branch
-          // would read as an ownership race and leave the message unarchived, redelivering
-          // an orphan forever. Archive it.
-          console.warn("worker: transcription entry no longer exists, archiving", m.entryId);
-          await archiveMessage(config.queues.transcription, m.msgId);
+          // would read as an ownership race and leave the message unretired, redelivering
+          // an orphan forever. Retire it.
+          console.warn("worker: transcription entry no longer exists, retiring", m.entryId);
+          await retireMessage(config.queues.transcription, m.msgId);
           continue;
         }
         if (currentOwner !== m.userId) {
@@ -345,12 +345,12 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
             // fails when a same-owner reanalyze_entry has moved the entry to 'received',
             // and later when the replacement run has finished -- in both cases the ceiling
             // decision was about a run that is already over. Keeping the message then
-            // redelivers a stale decision forever. Fall through to the archive: the entry
+            // redelivers a stale decision forever. Fall through to the retire: the entry
             // is not marked failed either way, so nothing is lost by retiring the message.
-            console.warn("worker: ceiling decision no longer applies, archiving", m.entryId);
+            console.warn("worker: ceiling decision no longer applies, retiring", m.entryId);
           }
         }
-        await archiveMessage(config.queues.transcription, m.msgId);
+        await retireMessage(config.queues.transcription, m.msgId);
         continue;
       }
       const result = await processTranscription(m.entryId, m.userId, m.generation, m.msgId);
@@ -362,20 +362,20 @@ async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
         continue;
       }
       if (result.status === "handed-off") {
-        // handOffMessage archived this message in the transaction that enqueued its
-        // replacement. Archiving again would be a no-op today, but saying so keeps the
-        // one-owner-of-the-archive rule readable.
+        // handOffMessage retired this message in the transaction that enqueued its
+        // replacement. Retiring again would be a no-op today, but saying so keeps the
+        // one-owner-of-the-retire rule readable.
         console.log("worker: take handed to its new owner", m.entryId);
         continue;
       }
       if (result.status === "retry") {
         // The handoff failed, so no replacement exists and this leased message is the only
-        // copy of the work. Archiving here would strand a take whose audio is still in
+        // copy of the work. Retiring here would strand a take whose audio is still in
         // storage with nothing left to submit it.
         console.warn("worker: take left for redelivery", m.entryId);
         continue;
       }
-      await archiveMessage(config.queues.transcription, m.msgId);
+      await retireMessage(config.queues.transcription, m.msgId);
     } catch (err) {
       // Unexpected: leave the message so VT expiry redelivers it.
       console.error("worker: transcription error (will retry)", m.entryId, err);
@@ -390,11 +390,11 @@ export async function drainEntryPipeline(): Promise<number> {
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
       // and every query below would raise 22P02 and leave the message for redelivery.
-      // Archive it instead of retrying forever. Nothing to fail — with no valid id
+      // Retire it instead of retrying forever. Nothing to fail — with no valid id
       // there is no row to mark.
       if (!isUuid(m.entryId)) {
-        console.warn("worker: archiving malformed message (no valid entry_id)", m.msgId);
-        await archiveMessage(config.queues.entryPipeline, m.msgId);
+        console.warn("worker: retiring malformed message (no valid entry_id)", m.msgId);
+        await retireMessage(config.queues.entryPipeline, m.msgId);
         return;
       }
       // Before the delivery ceiling, which fails the entry. A withdrawn account
@@ -438,15 +438,15 @@ export async function drainEntryPipeline(): Promise<number> {
         // Repeated redelivery does NOT imply a broken entry — the same reasoning
         // drainTranscription applies twelve lines above, which this loop was missing
         // (GOO-551). An entry whose enrichment finished still gets redelivered whenever
-        // the archive didn't land (archiveMessage threw, or the instance recycled between
-        // the completion and the archive), and each redelivery bumps readCt. Failing on
+        // the retire didn't land (retireMessage threw, or the instance recycled between
+        // the completion and the retire), and each redelivery bumps readCt. Failing on
         // count alone showed a user their successfully analysed entry as failed, and the
         // obvious response — Retry, i.e. reanalyze_entry — re-ran the whole pipeline.
         //
         // completeJob sets 'done' only after every stage has written its output, so the
         // job row is the signal. Anything else, including no row at all, is not proof of
-        // success: archiving without recording a failure would strand a genuinely stuck
-        // entry with nothing left to retry into. Archive either way — that is what stops
+        // success: retiring without recording a failure would strand a genuinely stuck
+        // entry with nothing left to retry into. Retire either way — that is what stops
         // the redelivery loop — but only fail an entry that did not finish.
         // A re-owned entry is not poison. claim_anonymous_data can move an entry to the
         // destination account while its message is near the delivery ceiling; the run then
@@ -468,8 +468,8 @@ export async function drainEntryPipeline(): Promise<number> {
         }
         const currentOwner = owners.get(m.entryId);
         if (currentOwner && currentOwner !== m.userId) {
-          // Archive ONLY once the replacement message exists. Swallowing the enqueue error
-          // and archiving anyway drops the entry for good: the new owner never gets the
+          // Retire ONLY once the replacement message exists. Swallowing the enqueue error
+          // and retiring anyway drops the entry for good: the new owner never gets the
           // work, the old message is gone, and nothing is marked failed — the same silent
           // loss the "retry" status below exists to prevent. Leaving this leased message
           // costs one more redelivery, which this branch handles again.
@@ -499,10 +499,10 @@ export async function drainEntryPipeline(): Promise<number> {
           // The lookup SUCCEEDED and has no row for this entry: it is gone, deleted with its
           // account. There is nothing to fail and nothing to hand over, and the guarded
           // write below would return false for that reason -- which this path would read as
-          // "the entry moved" and keep the message, redelivering an orphan forever. Archive
+          // "the entry moved" and keep the message, redelivering an orphan forever. Retire
           // it, exactly as drainTranscription does for the same shape.
-          console.warn("worker: entry no longer exists, archiving", m.entryId);
-          await archiveMessage(config.queues.entryPipeline, m.msgId);
+          console.warn("worker: entry no longer exists, retiring", m.entryId);
+          await retireMessage(config.queues.entryPipeline, m.msgId);
           return;
         }
 
@@ -515,10 +515,10 @@ export async function drainEntryPipeline(): Promise<number> {
           // The generation half covers the other race: a reanalysis reset, or simply a
           // newer claim, between reading the status and acting on it -- a decision taken
           // about a run that is already over must not fail the run that replaced it, or
-          // the queued retry finds a failed job and is archived as stale.
+          // the queued retry finds a failed job and is retired as stale.
           //
           // A rejection here is NOT a non-match. Treating every error as "the entry moved"
-          // archived the only message after a transient database failure, leaving the entry
+          // retired the only message after a transient database failure, leaving the entry
           // unfinished with nothing to retry into. Let it throw to the loop's catch, which
           // leaves the message for redelivery; only a clean false means the entry moved.
           const failed = await failEntryAndJob(
@@ -552,7 +552,7 @@ export async function drainEntryPipeline(): Promise<number> {
             // a replacement may not exist, keep this message", which is the same endless
             // lease. Stale is the opposite -- the decision was about a run that is already
             // over, so there is nothing to do and nothing to lose. `staleDecision` routes
-            // it to the archive instead. Genuine database errors still propagate and still
+            // it to the retire instead. Genuine database errors still propagate and still
             // buy a redelivery.
             if (err instanceof StaleGenerationError) {
               staleDecision = true;
@@ -570,8 +570,8 @@ export async function drainEntryPipeline(): Promise<number> {
             return;
           }
         }
-        await archiveMessage(config.queues.entryPipeline, m.msgId);
-        console.warn("worker: poison message archived", m.entryId, job?.status ?? "no job row");
+        await retireMessage(config.queues.entryPipeline, m.msgId);
+        console.warn("worker: poison message retired", m.entryId, job?.status ?? "no job row");
         return;
       }
       const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation);
@@ -583,18 +583,18 @@ export async function drainEntryPipeline(): Promise<number> {
       if (result.status === "retry") {
         // No replacement message exists — either the owner lookup itself failed, or the
         // requeue did. This leased message is the only remaining copy, so it is left for
-        // visibility-timeout redelivery rather than archived.
+        // visibility-timeout redelivery rather than retired.
         console.warn("worker: entry left for redelivery", m.entryId);
         return;
       }
       if (result.status === "handed-off") {
-        // handOffMessage already archived this message in the transaction that enqueued
-        // its replacement. Archiving again would be a no-op today, but saying so keeps the
-        // one-owner-of-the-archive rule readable.
+        // handOffMessage already retired this message in the transaction that enqueued
+        // its replacement. Retiring again would be a no-op today, but saying so keeps the
+        // one-owner-of-the-retire rule readable.
         console.log("worker: entry handed to its new owner", m.entryId);
         return;
       }
-      await archiveMessage(config.queues.entryPipeline, m.msgId);
+      await retireMessage(config.queues.entryPipeline, m.msgId);
       console.log("worker: entry processed", m.entryId, result.status);
     } catch (err) {
       // Unexpected: leave the message so VT expiry redelivers it.
@@ -624,9 +624,9 @@ export async function drainPostEnrichment(): Promise<number> {
   const messages = await readJobs(config.queues.postEnrichment, config.entryConcurrency);
   async function processOne(m: PipelineMessage): Promise<void> {
     try {
-      // Drop, don't run. This queue archives either way and never fails the
+      // Drop, don't run. This queue retires either way and never fails the
       // entry; the LLM calls are further collection, not the recording itself.
-      // An unknown lookup leaves the message: archiving here would discard a
+      // An unknown lookup leaves the message: retiring here would discard a
       // live user's enrichment over a blip.
       // The payload uid is the enqueue-time snapshot. claim_anonymous_data can
       // re-own the entry after this message was leased; the destination is the
@@ -651,7 +651,7 @@ export async function drainPostEnrichment(): Promise<number> {
       } else if (result.status === "retry") {
         // The ONE case that is not best-effort: the run found the entry re-owned and could
         // not enqueue a replacement, so this leased message is the only remaining copy of
-        // the work. Archiving it here would discard a live user's prompts, summaries and
+        // the work. Retiring it here would discard a live user's prompts, summaries and
         // memory over a transient pgmq failure. Left for visibility-timeout redelivery.
         console.warn("worker: post-enrichment left for redelivery", m.entryId);
         return;
@@ -664,11 +664,11 @@ export async function drainPostEnrichment(): Promise<number> {
     } catch (err) {
       console.error("worker: post-enrichment error", m.entryId, err);
     }
-    // Always archive otherwise — post-enrichment is best-effort and must not loop.
-    await archiveMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
+    // Always retire otherwise — post-enrichment is best-effort and must not loop.
+    await retireMessage(config.queues.postEnrichment, m.msgId).catch(() => {});
   }
   // Bounded overlap (perf audit 2026-08-13): same motivation as drainEntryPipeline.
-  // Each message stays individually best-effort and is always archived regardless of
+  // Each message stays individually best-effort and is always retired regardless of
   // its neighbors' outcome, so overlapping them changes nothing about the error
   // contract — only how many entries' post-enrichment can be in flight at once. Grouped
   // by user first (groupByUserId), same reason as drainEntryPipeline: this queue's own
@@ -694,17 +694,17 @@ export async function drainSeedPrompts(): Promise<number> {
     try {
       if (m.readCt > config.maxAttempts) {
         // Poison message: don't burn another LLM call, just drop it below.
-        console.warn("worker: seed poison message archived", m.userId);
+        console.warn("worker: seed poison message retired", m.userId);
         // biome-ignore lint/suspicious/noAssignInExpressions: records the lookup result the catch below reads.
       } else if ((existence = await userExistsForWrite(m.userId).then((v) => v, () => null)) === null) {
         // UNKNOWN, not "gone". A transient database error used to propagate to the catch
-        // below, which archives unconditionally -- and seed_prompts stamps
+        // below, which retires unconditionally -- and seed_prompts stamps
         // profiles.prompts_seeded_at BEFORE enqueueing, so no later client call recreates
         // the work. A brief outage therefore discarded a user's onboarding prompts
         // permanently, which is not what "best-effort" was meant to license.
         //
-        // Leaving the message unarchived costs one redelivery, and the readCt ceiling
-        // above still bounds it: a persistently failing lookup is archived as poison
+        // Leaving the message unretired costs one redelivery, and the readCt ceiling
+        // above still bounds it: a persistently failing lookup is retired as poison
         // rather than looping forever.
         console.warn("worker: seed existence unknown, left for redelivery", m.userId);
         continue;
@@ -718,7 +718,7 @@ export async function drainSeedPrompts(): Promise<number> {
         // another for the destination. "Nobody is seeded twice" needs this check as well
         // as the re-send, because only the consumer can see a lease.
         //
-        // A throw from userExists propagates to the catch below and the message is archived
+        // A throw from userExists propagates to the catch below and the message is retired
         // -- best-effort, as the whole queue is: seeding again later costs one prompt set,
         // looping costs one per redelivery.
         console.warn("worker: seed target no longer exists, skipping", m.userId);
@@ -757,8 +757,8 @@ export async function drainSeedPrompts(): Promise<number> {
     } catch (err) {
       console.error("worker: seed-prompts error", m.userId, err);
     }
-    // Always archive — seeding is best-effort and must not loop.
-    await archiveMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
+    // Always retire — seeding is best-effort and must not loop.
+    await retireMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
   }
   return messages.length;
 }

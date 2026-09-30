@@ -128,7 +128,7 @@ export const config = {
   entryConcurrency: optionalInt("WORKER_ENTRY_CONCURRENCY", 2),
   /** Idle sleep (ms) when the queue is empty. */
   idlePollMs: optionalInt("IDLE_POLL_MS", 2000),
-  /** Max delivery attempts before a job is marked failed and archived. */
+  /** Max delivery attempts before a job is marked failed and retired. */
   maxAttempts: optionalInt("MAX_ATTEMPTS", 3),
   /** Health server port (Cloud Run sets PORT). */
   port: optionalInt("PORT", 8080),
