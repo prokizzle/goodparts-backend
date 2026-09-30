@@ -30,6 +30,9 @@ name: Scripts
 #     policy, so both are filtered paths even though neither lives under backend/scripts
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
 #     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
+#   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
+#     backend/supabase/**), the four public pages that describe account deletion, and every
+#     app-owned migration directory, apps/*/supabase/migrations (GOO-849)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -58,6 +61,12 @@ on:
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
+      # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
+      - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
+      - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"
+      - "apps/goodparts-web/src/app/(marketing)/help/account-and-devices/page.tsx"
+      # ...and every app-owned migration's foreign keys to auth.users (GOO-849).
+      - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
       # ...and asserts the required `ci` job runs it unguarded.
@@ -90,6 +99,12 @@ on:
       - "backend/worker/service.yaml"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
+      # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
+      - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
+      - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"
+      - "apps/goodparts-web/src/app/(marketing)/help/account-and-devices/page.tsx"
+      # ...and every app-owned migration's foreign keys to auth.users (GOO-849).
+      - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
       # ...and asserts the required `ci` job runs it unguarded.

@@ -17,6 +17,7 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const prompts = 'apps/goodparts/src/data/unblending-prompts.json';
   const recallApp = 'apps/goodparts/src/services/recall-contract.json';
   const recallFunction = 'backend/supabase/functions/recall-answer/recall-contract.json';
+  const deletionScope = 'apps/goodparts/src/data/account-deletion-scope.json';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
@@ -24,7 +25,8 @@ test('generation refreshes both contracts; check detects drift without rewriting
       'backend/supabase/manifests/admit-rejection-codes.json',
       'backend/supabase/manifests/unblending-prompts.json',
       'backend/supabase/manifests/recall-contract.json',
-      manifest, stages, prompts, recallApp, recallFunction,
+      'backend/supabase/manifests/account-deletion-scope.json',
+      manifest, stages, prompts, recallApp, recallFunction, deletionScope,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -68,6 +70,14 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.notEqual(run('--check').status, 0);
     assert.equal(readFileSync(join(root, recallFunction), 'utf8'), '{}\n');
     assert.equal(run().status, 0);
+    assert.equal(run('--check').status, 0);
+
+    // The account-deletion scope (GOO-849) is copied byte-for-byte; the delete dialog reads it.
+    const scope = join(root, 'backend/supabase/manifests/account-deletion-scope.json');
+    writeFileSync(scope, '{"apps":[]}\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, deletionScope), 'utf8'), readFileSync(scope, 'utf8'));
     assert.equal(run('--check').status, 0);
     assert.notEqual(run('--chek').status, 0);
   } finally {

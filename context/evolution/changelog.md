@@ -29,6 +29,29 @@
   on 2026-09-30, keeping ADR 021 D1, and accepted N2–N4. The build is filed as Backlog
   (GOO-854–858, BOI-24, SAT-121, SIM-236); nothing is built yet.
 
+## 2026-09-30 — Account-deletion scope manifest (GOO-849)
+
+- `supabase/manifests/account-deletion-scope.json` places every column with a foreign key to
+  `auth.users` under the app whose data it holds (GoodParts, BecomingOne, Shanks Awareness
+  Training, Simple Rituals), the account-level rows, or `retained`. `node
+  scripts/generate-app-contracts.mjs` copies it to the GoodParts app, whose delete dialog must
+  name every app in it.
+- `scripts/account-deletion-scope.test.mjs` holds the manifest equal to GOO-827's coverage lists
+  in `claim_covers_every_account_fk_test.sql`, which pgTAP holds equal to the schema, and checks
+  that the public deletion pages name every app. A new app's table fails there until it is placed.
+- `delete_account_cascades_every_account_fk_test.sql` (pgTAP): every foreign key to `auth.users`
+  is ON DELETE CASCADE except `account_merge_claims.anon_user_id` (SET NULL), which the
+  manifest lists as retained.
+- `app_simplerituals` is created by `apps/simplerituals/supabase/migrations`, not the backend's, so
+  local pgTAP cannot see it. The manifest marks its columns `schemaInAppMigrations`, and the test
+  parses every `apps/*/supabase/migrations` directory and holds its foreign keys to `auth.users`
+  equal to those columns, so a new app-owned table fails until it is placed. Prod matched on
+  2026-09-30: 33 cascading columns plus `account_merge_claims.anon_user_id` (SET NULL).
+- BecomingOne, Shanks Awareness Training and Simple Rituals are flagged
+  `onlyWhatWasSavedToThisAccount`: the shipped BecomingOne and Simple Rituals builds keep their data
+  in Firebase (`keepsDataElsewhere`), so the copy claims only rows saved to this account.
+  `backend-scripts.yml` filters on `apps/*/supabase/migrations/**` as well.
+
 ## 2026-09-30 — The account claim carries Shanks Awareness history (GOO-827)
 
 - **Bug**: `claim_anonymous_data` re-owned BecomingOne's `reflections` and `meditation_sessions`

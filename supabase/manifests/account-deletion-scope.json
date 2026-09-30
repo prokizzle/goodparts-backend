@@ -1,0 +1,73 @@
+{
+  "why": "What delete_account() erases, by app (GOO-849). delete_account deletes the auth.users row, and every column with a foreign key to auth.users cascades with it, so one delete erases every app's rows saved to that account, not only GoodParts'. An app flagged onlyWhatWasSavedToThisAccount can keep data elsewhere (keepsDataElsewhere says where), so the copy may claim only what was saved to this account. The GoodParts delete dialog is generated from this list and must name every app and what it holds. backend/scripts/account-deletion-scope.test.mjs requires the columns here to be exactly the foreign-key columns in GOO-827's coverage lists (backend/supabase/tests/claim_covers_every_account_fk_test.sql), which pgTAP holds equal to the live schema, so a new app's table fails there until it is placed here and the copy names it. Columns created by an app's own migrations (apps/<app>/supabase/migrations) are outside pgTAP; the same test parses those directories and holds them equal to the apps marked schemaInAppMigrations. delete_account_cascades_every_account_fk_test.sql holds the cascade half: every such column is ON DELETE CASCADE except those under retained. Not foreign-keyed and so outside this list: public.llm_calls, which delete_account purges explicitly, and public.deletion_register, the record of residue still to erase, which outlives the account until the drain clears it.",
+  "apps": [
+    {
+      "app": "GoodParts",
+      "holds": ["entries", "parts", "the people you have mentioned", "insights"],
+      "columns": [
+        "public.entries.user_id",
+        "public.entry_imports.user_id",
+        "public.entry_parts.user_id",
+        "public.entry_persons.user_id",
+        "public.forecasts.user_id",
+        "public.insight_entries.user_id",
+        "public.insights.user_id",
+        "public.live_activity_tokens.user_id",
+        "public.memory.user_id",
+        "public.part_depth_consents.user_id",
+        "public.part_merge_history.user_id",
+        "public.part_relationships.user_id",
+        "public.part_suggestion_run_entries.user_id",
+        "public.part_suggestion_runs.user_id",
+        "public.part_suggestions.user_id",
+        "public.part_visits.user_id",
+        "public.parts.user_id",
+        "public.parts_knowledge_base.user_id",
+        "public.persons.user_id",
+        "public.pipeline_jobs.user_id",
+        "public.prompts.user_id",
+        "public.push_tokens.user_id"
+      ]
+    },
+    {
+      "app": "BecomingOne",
+      "onlyWhatWasSavedToThisAccount": true,
+      "keepsDataElsewhere": "The shipped build keeps reflections and meditation history in Firebase goodparts-prod (eas.json sets EXPO_PUBLIC_USE_SUPABASE false), which delete_account never reaches. Only rows saved to this Supabase account cascade.",
+      "holds": ["reflections", "meditation history"],
+      "columns": ["public.meditation_sessions.user_id", "public.reflections.user_id"]
+    },
+    {
+      "app": "Shanks Awareness Training",
+      "onlyWhatWasSavedToThisAccount": true,
+      "holds": ["reflections", "meditation history"],
+      "columns": ["public.shanks_meditation_sessions.user_id", "public.shanks_reflections.user_id"]
+    },
+    {
+      "app": "Simple Rituals",
+      "holds": ["rituals", "completion history"],
+      "onlyWhatWasSavedToThisAccount": true,
+      "keepsDataElsewhere": "Release bundles run on Firebase goodparts-prod (src/backend/flags.ts requires NODE_ENV !== 'production' for Supabase), which delete_account never reaches. Only rows saved to this Supabase account cascade.",
+      "schemaInAppMigrations": "apps/simplerituals/supabase/migrations",
+      "columns": [
+        "app_simplerituals.completions.user_id",
+        "app_simplerituals.profile.user_id",
+        "app_simplerituals.rituals.user_id"
+      ]
+    }
+  ],
+  "account": {
+    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, and the record of a withdrawal of consent. Deleted with the account; the dialog covers them by saying the whole account goes.",
+    "columns": [
+      "public.processing_withdrawals.user_id",
+      "public.profiles.user_id",
+      "public.rate_limits.user_id",
+      "public.rc_webhook_events.user_id"
+    ]
+  },
+  "retained": [
+    {
+      "column": "public.account_merge_claims.anon_user_id",
+      "reason": "ON DELETE SET NULL: a consumed claim is the record that an anonymous journal was merged, and holds no journal content (GOO-545)."
+    }
+  ]
+}

@@ -20,6 +20,9 @@ export function generateAppContracts(check = false) {
     // contract. An edge function never imports from outside its own directory, so it gets a copy too.
     ['apps/goodparts/src/services/recall-contract.json', recallContract],
     ['backend/supabase/functions/recall-answer/recall-contract.json', recallContract],
+    // What delete_account erases, by app (GOO-849): the delete dialog must name every app in it.
+    ['apps/goodparts/src/data/account-deletion-scope.json',
+      readFileSync(new URL('../backend/supabase/manifests/account-deletion-scope.json', import.meta.url), 'utf8')],
   ];
   for (const [path, content] of outputs) {
     const file = new URL(`../${path}`, import.meta.url);
