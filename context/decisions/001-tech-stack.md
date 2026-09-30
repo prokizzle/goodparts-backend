@@ -37,9 +37,9 @@ create extension if not exists pgmq;                                  -- durable
 ```
 
 **Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
-TypeScript 5.7, ESM. `worker/package.json` declares `"type": "module"`,
-`"engines": { "node": ">=24.13.0" }`, and pins `typescript ^5.7.3`,
-`vitest 4.1.11` (exact), `@sentry/node 10.74.0` (exact), `@supabase/supabase-js 2.112.3` (exact),
+TypeScript 7, ESM. `worker/package.json` declares `"type": "module"`,
+`"engines": { "node": ">=24.13.0" }`, and pins `typescript ^7.0.2`,
+`vitest ^5.0.2`, `@sentry/node 10.75.3` (exact), `@supabase/supabase-js 2.116.0` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"types": ["node"]`, `"allowImportingTsExtensions": true`, and
@@ -72,7 +72,7 @@ Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
 and added `scripts/check-supabase-js-pins.mjs`, run by `backend-scripts.yml`, so the worker
 and every function must name the same version or CI fails).
 
-**Error reporting and inbound header bound.** `@sentry/node` 10.74.0 (10.70.0 until GOO-569) is wired in
+**Error reporting and inbound header bound.** `@sentry/node` 10.75.3 (10.74.0 until GOO-802) is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.
 The worker's Node HTTP server sets `maxHeaderSize` to 8 KiB, so oversized `baggage`
 headers are rejected by Node's parser before Sentry instrumentation or route dispatch.

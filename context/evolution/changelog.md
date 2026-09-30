@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-09-29 — Worker Sentry 10.75.3 and Vitest 5.0.2 (GOO-802)
+
+- Step 1 of the Sentry v11 upgrade (GOO-771): the v10-to-v11 guide starts from the latest
+  10.x. `@sentry/node` is pinned at exactly `10.75.3`, per the exact-pin policy in
+  [001-tech-stack](../decisions/001-tech-stack.md); Vitest moves to `^5.0.2` (dev only).
+  The lockfile was regenerated with `npm install`. Besides the Sentry and Vitest packages it
+  moves only their toolchain (rolldown 1.2.11, vite 8.3.1, `@oxc-project/types` 0.151.0,
+  magic-string 1.4.2, why-is-node-running 3.2.2). `@supabase/supabase-js` stays at 2.116.0.
+- `initSentry` now passes an explicit `dataCollection` block, `WORKER_DATA_COLLECTION`,
+  equal field for field to the SDK's `sendDefaultPii: false` bridge, which is what 10.x
+  applies when neither option is set. Behaviour is unchanged. v11 removes that bridge, and
+  its own defaults would turn on user info, HTTP bodies, gen-AI inputs and outputs, and
+  database query values. `sentry-data-collection.test.ts` checks the block resolves, through
+  a real `NodeClient`, to the same settings as a client given neither option.
+- The worker needs a Cloud Run redeploy (`worker/deploy.sh`) to run the new SDK; this change
+  has not deployed it. No app fingerprint input moves.
+
 ## 2026-09-26 — The account claim carries a live subscription (GOO-765)
 
 - Someone who bought while anonymous and then signed in to an existing account lost the

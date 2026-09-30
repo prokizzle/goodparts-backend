@@ -40,6 +40,33 @@ function dropTransientUnhandledRejection(
   return null;
 }
 
+/** Header, cookie and query-key fragments the SDK's `sendDefaultPii: false` bridge denies. */
+const PII_KEY_SNIPPETS = ["forwarded", "-ip", "remote-", "via", "-user"];
+
+/**
+ * What the SDK collects, written out as the v10 baseline (GOO-802).
+ *
+ * The worker has never set `sendDefaultPii`, so @sentry/node 10.x resolves collection through
+ * its legacy `sendDefaultPii: false` bridge (`defaultPiiToCollectionOptions` in @sentry/core).
+ * v11 removes that bridge, and an unset option then takes the SDK's own defaults instead,
+ * which turn on user info, HTTP bodies, gen-AI inputs and outputs, and database query values.
+ * These are the bridge's values, field for field, so the upgrade changes nothing. Every
+ * category is named: once `dataCollection` is present, an omitted field takes the new default.
+ * sentry-data-collection.test.ts checks the block resolves to what an unset option resolves to.
+ */
+export const WORKER_DATA_COLLECTION: NonNullable<Sentry.NodeOptions["dataCollection"]> = {
+  userInfo: false,
+  cookies: { deny: PII_KEY_SNIPPETS },
+  httpHeaders: { request: { deny: PII_KEY_SNIPPETS }, response: { deny: PII_KEY_SNIPPETS } },
+  httpBodies: [],
+  urlQueryParams: { deny: PII_KEY_SNIPPETS },
+  graphQL: { document: true, variables: true },
+  genAI: { inputs: false, outputs: false },
+  databaseQueryData: false,
+  stackFrameVariables: true,
+  frameContextLines: 7,
+};
+
 export function initSentry(): void {
   if (!config.sentryDsn) return;
   try {
@@ -48,6 +75,7 @@ export function initSentry(): void {
       environment: config.environment,
       // Errors only — no perf tracing/profiling on a background worker.
       tracesSampleRate: 0,
+      dataCollection: WORKER_DATA_COLLECTION,
       beforeSend: dropTransientUnhandledRejection,
     });
     enabled = true;

@@ -13,7 +13,7 @@ vi.mock("../config.ts", () => ({
 }));
 
 import * as Sentry from "@sentry/node";
-import { captureError, initSentry } from "../sentry.ts";
+import { WORKER_DATA_COLLECTION, captureError, initSentry } from "../sentry.ts";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -41,6 +41,16 @@ describe("captureError", () => {
     expect(Sentry.captureException).toHaveBeenCalledWith(err, {
       tags: { flow: "drainDeletionRegister" },
     });
+  });
+});
+
+describe("initSentry — data collection (GOO-802)", () => {
+  it("passes the explicit v10 baseline, not the SDK's own defaults", () => {
+    // sentry-data-collection.test.ts proves the block equals the v10 baseline against the
+    // real SDK; this proves initSentry hands it over.
+    expect(Sentry.init).toHaveBeenCalledWith(
+      expect.objectContaining({ dataCollection: WORKER_DATA_COLLECTION }),
+    );
   });
 });
 
