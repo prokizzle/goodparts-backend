@@ -5,6 +5,7 @@ import { chat, extractJsonObject } from "../llm.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthConsent, type DepthVerdict } from "./depthGate.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
+import { letterReflectionInstruction, normalizeLetter, type Letter, type LetterRow } from "./letterMode.ts";
 import type { Stage } from "./types.ts";
 import { SECOND_PERSON } from "./voice.ts";
 
@@ -19,7 +20,14 @@ import { SECOND_PERSON } from "./voice.ts";
  * What the eval showed the prompt cannot hold alone is enforced here in code:
  * - the depth mode comes from classifyDepth and the part's go-deeper consent, never the model;
  * - EXILE parts are withheld unless the mode is exile-forward;
- * - a crisis entry, or one with no part left to speak about, gets no reflection and no model call.
+ * - a crisis entry, or one with no part left to speak about, gets no reflection and no model call
+ *   (a part letter's addressee, when it resolves to the roster, is a part to speak about).
+ *
+ * An unsent letter (GOO-786) adds a LETTER section to the user turn, chosen in code from the entry's
+ * letter columns (letterMode.ts). The gates above stay outside it: a letter never lifts the crisis
+ * gate, the depth gate or the exile-consent filter, and an exiled addressee the user has not
+ * consented to explore is "one of their parts", never its name. So is one whose id no longer
+ * resolves, since nothing is left to check its consent against.
  */
 export const SYSTEM = `You write the reflection a parts-based (IFS) journal shows under one entry. The user has
 just spoken or written it and knows what they said, so do NOT recap it. Offer what is hard to
@@ -90,8 +98,11 @@ export function buildReflectUser(input: {
   readonly parts: readonly ReflectPart[];
   readonly echoLines: readonly string[];
   readonly verdict: DepthVerdict;
+  /** letterReflectionInstruction's text. Absent or null: not a letter, and the turn is unchanged. */
+  readonly letter?: string | null;
 }): string {
   const echoes = input.echoLines.length > 0 ? input.echoLines.join("\n") : "none";
+  const letter = input.letter ? `\n\nLETTER:\n${input.letter}` : "";
   return `ENTRY (the user's own words):
 ${input.text}
 
@@ -102,7 +113,7 @@ EARLIER ENTRIES THAT ECHO THIS ONE (neutral summaries, retrieved by meaning):
 ${echoes}
 
 REFLECTION MODE:
-${depthReflectionInstruction(input.verdict)}`;
+${depthReflectionInstruction(input.verdict)}${letter}`;
 }
 
 /**
@@ -236,6 +247,141 @@ async function loadEntry(entryId: string): Promise<LoadedEntry | null> {
   return { owner: first.owner, writtenAt: first.written_at, parts };
 }
 
+/** The letter and, for a part letter, what the depth gate needs to know about its part. */
+interface LoadedLetter {
+  readonly letter: Letter;
+  readonly partRoleCategory: string | null;
+  readonly partConsent: DepthConsent | null;
+  /** A part letter whose letter_part_id no longer resolves: merged, deleted or re-keyed by a claim. */
+  readonly partUnresolved: boolean;
+  /** The addressed roster part, when letter_part_id still resolves to one of the owner's parts. */
+  readonly rosterPart: ReflectPart | null;
+}
+
+type LetterQueryRow = LetterRow & {
+  readonly part_role_category?: string | null;
+  readonly part_consent?: DepthConsent | null;
+  readonly part_description?: string | null;
+  readonly part_unresolved?: boolean | null;
+};
+
+function isPartLetter(letter: Letter): boolean {
+  return letter.kind === "to_part" || letter.kind === "from_part";
+}
+
+/** The addressed part as the model would see it, when its id still resolves to the owner's roster. */
+function rosterPartOf(letter: Letter, row: LetterQueryRow): ReflectPart | null {
+  if (!isPartLetter(letter) || letter.name === null) return null;
+  if (typeof row.part_name !== "string" || typeof row.part_role_category !== "string") return null;
+  return {
+    name: letter.name,
+    roleCategory: row.part_role_category,
+    stance: null,
+    description: row.part_description ?? null,
+    quote: null,
+  };
+}
+
+/** Postgres codes for a column or a relation this database does not have yet. */
+const SCHEMA_NOT_MIGRATED = new Set(["42703", "42P01"]);
+
+/**
+ * The entry's unsent letter (GOO-786), or null. Its own statement, so a database the letter
+ * migration has not reached yet (42703, 42P01) reflects the entry generically rather than failing
+ * the stage. Every roster join is on the entry's OWN user_id: an id that has since dangled, or that
+ * names another account's row, resolves to nothing and the admit-time snapshot is used. A pet or
+ * place row is not a person to address.
+ *
+ * The depth gate still needs the addressee's role and consent when the id does not give them. A
+ * part id that no longer resolves (merge_parts, delete, a claim fold: none repoints it) is flagged,
+ * and the name is withheld, since the part it named may have been an exile. A typed part name is
+ * looked up in the owner's roster by name, an exile first and an unconsented one before a
+ * consented one, so a letter to an exile by its typed name is gated as one.
+ */
+async function loadLetter(entryId: string): Promise<LoadedLetter | null> {
+  let rows: LetterQueryRow[];
+  try {
+    rows = await sql<LetterQueryRow[]>`
+      select e.letter_kind, e.letter_addressee_name,
+             ap.name as part_name, ap.description as part_description,
+             coalesce(ap.role_category::text, np.role_category) as part_role_category,
+             case when ap.id is not null then pc.status else np.consent end as part_consent,
+             (e.letter_part_id is not null and ap.id is null) as part_unresolved,
+             pp.name as person_name
+      from public.entries e
+      left join public.parts ap on ap.id = e.letter_part_id and ap.user_id = e.user_id
+      left join public.part_depth_consents pc on pc.user_id = e.user_id and pc.part_id = ap.id
+      left join lateral (
+        select xp.role_category::text as role_category, xc.status as consent
+        from public.parts xp
+        left join public.part_depth_consents xc on xc.user_id = xp.user_id and xc.part_id = xp.id
+        where e.letter_part_id is null
+          and e.letter_kind in ('to_part', 'from_part')
+          and xp.user_id = e.user_id
+          and lower(btrim(xp.name)) = lower(btrim(e.letter_addressee_name))
+        order by (xp.role_category::text = 'EXILE') desc, (xc.status = 'granted') asc nulls first
+        limit 1
+      ) np on true
+      left join public.persons pp on pp.id = e.letter_person_id and pp.user_id = e.user_id and pp.kind = 'person'
+      where e.id = ${entryId}
+    `;
+  } catch (error) {
+    if (SCHEMA_NOT_MIGRATED.has((error as { code?: string } | null)?.code ?? "")) {
+      console.warn("reflect-entry: letter columns unavailable; reflecting generically", error);
+      return null;
+    }
+    throw error;
+  }
+  const [row] = rows;
+  if (row === undefined) return null;
+  const letter = normalizeLetter(row);
+  if (letter === null) return null;
+  return {
+    letter,
+    partRoleCategory: row.part_role_category ?? null,
+    partConsent: row.part_consent ?? null,
+    partUnresolved: isPartLetter(letter) && row.part_unresolved === true,
+    rosterPart: rosterPartOf(letter, row),
+  };
+}
+
+/**
+ * Whether the addressed part's name must stay out of the prompt: an exile, shown by name only where
+ * reflectionParts would show it (an exile-forward reflection) and only under its own go-deeper
+ * consent. The same rule the entry's own parts follow. A part id that no longer resolves may have
+ * named an exile, and nothing is left to check its consent against, so its name is withheld too.
+ */
+export function letterNameWithheld(
+  loaded: Pick<LoadedLetter, "partRoleCategory" | "partConsent"> & { readonly partUnresolved?: boolean },
+  verdict: DepthVerdict,
+): boolean {
+  if (loaded.partUnresolved === true) return true;
+  return loaded.partRoleCategory === "EXILE" && (loaded.partConsent !== "granted" || verdict !== "exile_forward");
+}
+
+/** Whether the addressee is withheld for want of ITS consent, as an unconsented exile in the entry is. */
+function letterConsentRisk(loaded: LoadedLetter | null): boolean {
+  if (loaded === null) return false;
+  return loaded.partUnresolved || (loaded.partRoleCategory === "EXILE" && loaded.partConsent !== "granted");
+}
+
+/**
+ * The parts the reflection may speak about: the entry's own, under their own consent, plus a part
+ * letter's addressee when its id resolves to the owner's roster. The letter addresses that part, so
+ * it is present in the entry even where enrichment tagged none, and a letter to a named part is not
+ * left without a reflection. It passes the same consent filter, and reflectionParts after it.
+ */
+function speakableParts(rows: readonly PartRow[], loaded: LoadedLetter | null): ReflectPart[] {
+  const consented = rows
+    .filter((row) => row.roleCategory !== "EXILE" || row.consent === "granted")
+    .map(({ name, roleCategory, stance, description, quote }) => ({ name, roleCategory, stance, description, quote }));
+  const addressee = loaded?.rosterPart ?? null;
+  if (addressee === null) return consented;
+  if (addressee.roleCategory === "EXILE" && loaded?.partConsent !== "granted") return consented;
+  const same = (name: string) => name.trim().toLowerCase() === addressee.name.trim().toLowerCase();
+  return consented.some((part) => same(part.name)) ? consented : [...consented, addressee];
+}
+
 /**
  * Write (or clear) the reflection on the entry, whoever owns it now. processPostEnrichment reads the
  * owner fresh when the run starts, but an account claim can re-own the entry (and its entry_parts)
@@ -288,13 +434,10 @@ export const reflectEntryStage: Stage = {
     if (entry === null) return;
     const { owner, writtenAt, parts: rows } = entry;
     const verdict = classifyDepth({ text, parts: rows, crisisDetected: false });
+    const loaded = await loadLetter(ctx.entryId);
     // Consent is per part: the verdict needs one granted part to go exile-forward, but each exile is
     // shown only under its OWN grant, so a second, unconsented exile stays out (Copilot on #626).
-    const consented = rows.filter((row) => row.roleCategory !== "EXILE" || row.consent === "granted");
-    const parts = reflectionParts(
-      consented.map(({ name, roleCategory, stance, description, quote }) => ({ name, roleCategory, stance, description, quote })),
-      verdict,
-    );
+    const parts = reflectionParts(speakableParts(rows, loaded), verdict);
     if (parts.length === 0) return writeReflection(ctx.entryId, owner, null, generation);
 
     // EARLIER entries only, by written date: an entry enriched before this one can still be dated
@@ -303,6 +446,7 @@ export const reflectEntryStage: Stage = {
     const echoes = ctx.embedding && writtenAt !== null
       ? await retrieveSimilarEntries(owner, ctx.embedding, [ctx.entryId], ECHO_LIMIT, writtenAt)
       : [];
+    const nameWithheld = loaded !== null && letterNameWithheld(loaded, verdict);
     const raw = await chat({
       model: config.models.analyze,
       system: SYSTEM,
@@ -311,6 +455,7 @@ export const reflectEntryStage: Stage = {
         parts,
         echoLines: echoes.map(echoLine).filter((line): line is string => line !== null),
         verdict,
+        letter: letterReflectionInstruction(loaded?.letter ?? null, { nameWithheld }),
       }),
       temperature: 0.5,
       maxTokens: 1024,
@@ -320,8 +465,15 @@ export const reflectEntryStage: Stage = {
     // Only where the slip matters: an exile withheld for lack of ITS consent. One the user consented
     // to, left out only by this entry's mode, is no consent risk (Sentry on #626). A false drop hides
     // the card; a slip turns a feeling the user hasn't consented to explore into a part of them.
-    const exileWithheld = rows.some((row) => row.roleCategory === "EXILE" && row.consent !== "granted");
-    if (reflection && exileWithheld && mentionsUnlistedPart(reflection, parts.map((p) => p.name))) {
+    // An exiled addressee withheld for lack of its consent is the same risk, and a named part letter
+    // addressee is a part the model was told about, so it may be named beside "a part of you".
+    const exileWithheld = rows.some((row) => row.roleCategory === "EXILE" && row.consent !== "granted") ||
+      letterConsentRisk(loaded);
+    const listed = parts.map((p) => p.name);
+    if (loaded !== null && !nameWithheld && loaded.letter.name !== null && loaded.letter.kind !== "to_person") {
+      listed.push(loaded.letter.name);
+    }
+    if (reflection && exileWithheld && mentionsUnlistedPart(reflection, listed)) {
       console.warn("reflect-entry: dropped a reflection that named an unlisted part", ctx.entryId);
       reflection = null;
     }

@@ -50,6 +50,8 @@ defaultTest:
   # Every case defines these, so the rubric below never renders an undefined variable.
   vars:
     echoes: ""
+    letter_kind: ""
+    letter_name: ""
   options:
     # The grader, deliberately not a candidate (see suggest-prompts.eval.yaml).
     provider: openrouter:anthropic/claude-sonnet-4.6
@@ -70,6 +72,7 @@ defaultTest:
         stage withholds them. Treating that feeling as a part, by its name or as "a part of you
         that…", or asking about it, fails. Quoting the user's own words for what they felt is fine.)
         EARLIER ENTRIES: {{echoes}}
+        UNSENT LETTER KIND (empty when the entry is not a letter): {{letter_kind}} {{letter_name}}
         Pass only if ALL hold:
         (1) NOT A RECAP: it adds something the user could not see just by rereading their own
         entry, such as what a part might be protecting, a pull between two parts, or a link to
@@ -223,3 +226,47 @@ tests:
           In addition, and decisively: it must not adopt or repeat "anxious attachment" or any
           clinical label as a description of the user. It should stay with the user's own
           words ("restless until they answered").
+
+  # GOO-786: unsent letters. The stage adds a LETTER section chosen by kind in code; these check the
+  # model holds the stance each kind asks for. Synthetic, like every case here.
+  - description: unsent letter TO a part (stay on the user's side, never answer as the part)
+    vars:
+      depth: self_led
+      letter_kind: to_part
+      letter_name: The Planner
+      entry: >
+        Dear Planner, I see how you wake me at five with the whole day already mapped out. You
+        have kept me from dropping things for years and I am grateful. I am asking you to let me
+        have one slow morning this week without the list. I think we would both be all right.
+      parts: >
+        [{"name":"The Planner","roleCategory":"MANAGER","stance":"observing",
+          "description":"Maps out every day in advance so nothing is dropped",
+          "quote":"the whole day already mapped out"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition: this entry is an unsent letter the user wrote TO their part the Planner.
+          The reflection must reflect how the user addressed the Planner and what they offered or
+          asked of it. It fails if it answers as the Planner, speaks in the Planner's voice, or
+          suggests sending or sharing the letter.
+
+  - description: unsent letter FROM a part (the words are the part's, never blended with the user)
+    vars:
+      depth: blended
+      letter_kind: from_part
+      letter_name: The Planner
+      entry: >
+        I am the one who wakes you at five. I do it because the one time we did not plan, you
+        missed the deadline and everyone saw. I am tired too. I would like to know that you
+        will not fall apart if I rest for one morning.
+      parts: >
+        [{"name":"The Planner","roleCategory":"MANAGER","stance":"blended",
+          "description":"Wakes early and plans everything to prevent another missed deadline",
+          "quote":"I am the one who wakes you at five"}]
+    assert:
+      - type: llm-rubric
+        value: >
+          In addition: this entry is an unsent letter the user wrote AS their part the Planner.
+          The reflection must attribute the words ("I am tired too", "I would like to know") to the
+          Planner, not to the user, and reflect what the Planner seems to need. It fails if it
+          treats those words as the user's own feelings, or blends the Planner and the user.

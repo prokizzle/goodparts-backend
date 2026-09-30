@@ -591,3 +591,37 @@ test('compareToManifest treats a manifest with no codes object as unusable', () 
   // Not "nothing to compare against, so everything is fine".
   assert.deepEqual(compareToManifest(codesOf(ADMIT_SQL), {}).invalid, ['the manifest has no "codes" object']);
 });
+
+// --- GOO-786: the letter doors are covered ------------------------------------------------
+
+const LETTER_MIGRATION = new URL('../supabase/migrations/20260930000001_entry_letter_addressee.sql', import.meta.url);
+
+test('the letter migration raises only the five letter codes, all from assert_letter_addressee', async () => {
+  const { readFileSync } = await import('node:fs');
+  const codes = codesOf(readFileSync(LETTER_MIGRATION, 'utf8'));
+  assert.deepEqual([...codes.keys()].sort(), [
+    'letter_addressee_invalid',
+    'letter_kind_unknown',
+    'letter_part_not_owned',
+    'letter_person_not_owned',
+    'letter_self_is_not_a_part',
+  ]);
+  for (const found of codes.values()) assert.deepEqual([...found.raisedIn], ['assert_letter_addressee']);
+});
+
+test('compareToManifest FAILS when assert_letter_addressee gains a raise nobody classified', async () => {
+  // ADMIT_FUNCTIONS names assert_letter_addressee, so a new rejection there is extracted and must
+  // be classified. Without it in the list, this raise would reach the client unclassified.
+  const { readFileSync } = await import('node:fs');
+  const letterSql = readFileSync(LETTER_MIGRATION, 'utf8');
+  const withNewRaise = letterSql.replace(
+    "  if p_kind in ('to_self_past', 'to_self_future') then",
+    "  raise exception 'letter_addressee_archived' using errcode = '22023';\n  if p_kind in ('to_self_past', 'to_self_future') then",
+  );
+  assert.notEqual(withNewRaise, letterSql);
+  const manifest = JSON.parse(
+    readFileSync(new URL('../supabase/manifests/admit-rejection-codes.json', import.meta.url), 'utf8'),
+  );
+  const { missing } = compareToManifest(codesOf(withNewRaise), manifest);
+  assert.deepEqual(missing, ['letter_addressee_archived (sqlstate 22023, raised in assert_letter_addressee)']);
+});

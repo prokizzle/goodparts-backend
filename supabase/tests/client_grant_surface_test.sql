@@ -235,8 +235,12 @@ select set_eq(
        -- whole take pipeline. An anonymous session imports as authenticated (017's main flow).
        ('import_entries(text,jsonb,text)',                   'authenticated'),
        ('submit_audio_entry(text,numeric,uuid,text,uuid)',   'authenticated'),
+       -- GOO-786: the letter doors. Each calls the admit above it unchanged, then stamps the
+       -- addressee after validating it against the caller's own roster.
+       ('submit_audio_letter_entry(text,numeric,uuid,text,uuid,text,uuid,uuid,text)', 'authenticated'),
        ('submit_entry(text,numeric,uuid,text,text,uuid)',    'authenticated'),
        ('submit_entry(text,numeric,uuid)',                   'authenticated'),
+       ('submit_letter_entry(text,numeric,uuid,text,text,uuid,text,uuid,uuid,text)', 'authenticated'),
        ('undo_merge(uuid)',                                  'authenticated'),
        ('update_person_relationship(uuid,text)',             'authenticated')
   $$,

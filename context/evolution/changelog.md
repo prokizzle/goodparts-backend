@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-09-30 — An unsent letter records its addressee, and is reflected as a letter (GOO-786)
+
+- Migration 20260930000001 adds four nullable columns to `public.entries`: `letter_kind`,
+  `letter_part_id`, `letter_person_id` and `letter_addressee_name`. There are no foreign keys, and
+  the NOT VALID CHECK constraints fix the kind list, each kind's shape and a 1–120 character name.
+  It also adds two client RPCs, `submit_letter_entry` and `submit_audio_letter_entry`. Each calls
+  the existing admit unchanged and then stamps the letter in the same transaction. Neither
+  existing admit RPC is re-signed, so old clients, the MCP route and the three-argument delegator
+  are untouched.
+- `assert_letter_addressee` (no client grant) resolves a part id against the caller's own `parts`,
+  and a person id against the caller's own `persons` of kind `person`. It refuses a pending part
+  named Self, or a roster part whose name spells Self (`letter_self_is_not_a_part`), and snapshots
+  the name. A replay stamps a letter only on a row its own transaction inserted or re-admitted, never
+  on a plain entry an earlier transaction committed. Its five codes are in the
+  admission manifest as `provesNoEntryRow: false` and `recoverable: true`. The hygiene check now
+  covers all three new functions.
+- The worker's reflect-entry stage reads the letter in its own statement (generic on 42703/42P01)
+  and adds a LETTER section chosen by kind (`letterMode.ts`). The crisis, depth and exile-consent
+  gates stay outside it, and an unconsented exiled addressee is never named. Nor is a part
+  addressee whose id no longer resolves (merge, delete, claim fold), or a typed part name matching an
+  unconsented exile in the roster. A part letter whose addressee resolves to the owner's roster
+  counts that part as present, so it is reflected even when enrichment tagged no part. With no
+  letter, the prompt is byte-identical. This takes effect only when the worker is redeployed.
+- A letter is private and never sent: nothing adds a send or share column or API. Decision 019.
+
 ## 2026-09-29 — Journal-history imports get their own provenance class (GOO-780)
 
 - A journal export (Day One, a notes-app journal, morning pages) had no class of its own: the only

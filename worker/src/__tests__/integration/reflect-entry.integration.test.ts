@@ -239,4 +239,131 @@ describeDb("reflect-entry stage (real database)", () => {
       await sql`delete from public.entries where id = ${olderId}`;
     }
   });
+
+  // GOO-786: an unsent letter's columns reach the prompt as a LETTER section, and the addressee is
+  // resolved against the entry owner's OWN roster only.
+  async function setLetter(kind: string | null, partId: string | null, personId: string | null, name: string | null) {
+    await sql`
+      update public.entries
+         set letter_kind = ${kind}, letter_part_id = ${partId}, letter_person_id = ${personId}, letter_addressee_name = ${name}
+       where id = ${entryId}
+    `;
+  }
+
+  it("reflects a letter to an owned part by the part's live roster name", async () => {
+    const [joker] = await sql<{ id: string }[]>`select id from public.parts where user_id = ${fx.userId} and name = 'The Joker'`;
+    try {
+      await setLetter("to_part", joker!.id, null, "The Old Joker Name");
+      await run();
+      expect(promptUser()).toContain('LETTER:\nThis entry is an unsent letter the user wrote TO their part "The Joker"');
+      expect(promptUser()).not.toContain("The Old Joker Name");
+    } finally {
+      await setLetter(null, null, null, null);
+    }
+  });
+
+  // An id that resolves only in another account is, for this owner, an id that does not resolve: the
+  // part it named may have been an exile, so even the snapshot is withheld (review on #684).
+  it("names neither part when the letter's part id names another account's part", async () => {
+    const other = await seedUser();
+    try {
+      const foreign = randomUUID();
+      await sql`
+        insert into public.parts (id, user_id, name, canonical_name, role_category, description, frequency, created_at, updated_at)
+        values (${foreign}, ${other.userId}, 'Foreign Secret Name', 'foreign secret name', 'MANAGER', 'x', 1, now(), now())
+      `;
+      await setLetter("from_part", foreign, null, "My Snapshot");
+      await run();
+      expect(promptUser()).toContain("AS one of their parts");
+      expect(promptUser()).not.toContain("My Snapshot");
+      expect(promptUser()).not.toContain("Foreign Secret Name");
+    } finally {
+      await setLetter(null, null, null, null);
+      await teardown(other);
+    }
+  });
+
+  it("does not resolve a pet row as the person a letter addresses", async () => {
+    const pet = randomUUID();
+    try {
+      await sql`
+        insert into public.persons (id, user_id, name, canonical_name, kind)
+        values (${pet}, ${fx.userId}, 'Biscuit', 'biscuit', 'pet')
+      `;
+      await setLetter("to_person", null, pet, "Grandma");
+      await run();
+      expect(promptUser()).toContain('wrote to "Grandma"');
+      expect(promptUser()).not.toContain("Biscuit");
+    } finally {
+      await setLetter(null, null, null, null);
+      await sql`delete from public.persons where id = ${pet}`;
+    }
+  });
+
+  // Review on #684: merge_parts, delete and a claim fold never repoint letter_part_id.
+  it("withholds the snapshot of a part letter whose id no longer resolves", async () => {
+    try {
+      await setLetter("to_part", randomUUID(), null, "Little One");
+      await run();
+      expect(promptUser()).toContain("TO one of their parts");
+      expect(promptUser()).not.toContain("Little One");
+    } finally {
+      await setLetter(null, null, null, null);
+    }
+  });
+
+  it("withholds a typed part name that matches the owner's unconsented exile", async () => {
+    const kid = randomUUID();
+    try {
+      await sql`
+        insert into public.parts (id, user_id, name, canonical_name, role_category, description, frequency, created_at, updated_at)
+        values (${kid}, ${fx.userId}, 'The Hidden Kid', 'the hidden kid', 'EXILE', 'x', 1, now(), now())
+      `;
+      await setLetter("from_part", null, null, "the hidden kid");
+      await run();
+      expect(promptUser()).toContain("AS one of their parts");
+      expect(promptUser().toLowerCase()).not.toContain("hidden kid");
+    } finally {
+      await setLetter(null, null, null, null);
+      await sql`delete from public.parts where id = ${kid}`;
+    }
+  });
+
+  it("sends no LETTER section for an entry that is not a letter", async () => {
+    await run();
+    expect(promptUser()).not.toContain("LETTER:");
+  });
+
+  // The acceptance round trip: admitted through the real submit_letter_entry RPC, then reflected.
+  it("carries a letter from submit_letter_entry through to the reflect prompt", async () => {
+    const [joker] = await sql<{ id: string }[]>`select id from public.parts where user_id = ${fx.userId} and name = 'The Joker'`;
+    const claims = JSON.stringify({ sub: fx.userId, role: "authenticated" });
+    const letterId = (await sql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${claims}, true)`;
+      const rows = await tx<{ id: string }[]>`
+        select public.submit_letter_entry(${DEEPER}, 30, null, ${randomUUID()}, null, null,
+                                          'from_part', ${joker!.id}::uuid) as id
+      `;
+      return rows[0]!.id;
+    })) as string;
+    try {
+      await sql`delete from pgmq.q_entry_pipeline where public.pgmq_payload(message)->>'entry_id' = ${letterId}`;
+      const [stored] = await sql<{ letter_kind: string; letter_addressee_name: string }[]>`
+        select letter_kind, letter_addressee_name from public.entries where id = ${letterId}
+      `;
+      expect(stored).toEqual({ letter_kind: "from_part", letter_addressee_name: "The Joker" });
+      await sql`
+        insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, quote, stance)
+        values (${letterId}, ${joker!.id}, ${fx.userId}, 'The Joker', 'PROTECTOR'::public.role_category, 'jokes', 'observing')
+      `;
+      await reflectEntryStage.run({ entryId: letterId, userId: fx.userId, transcript: DEEPER, cleanedTranscript: DEEPER });
+      expect(promptUser()).toContain('This entry is an unsent letter the user wrote AS their part "The Joker"');
+      const [row] = await sql<{ reflection: string | null }[]>`select reflection from public.entries where id = ${letterId}`;
+      expect(row!.reflection).toBe(REFLECTION);
+    } finally {
+      await sql`delete from public.entry_parts where entry_id = ${letterId}`;
+      await sql`delete from public.pipeline_jobs where entry_id = ${letterId}`;
+      await sql`delete from public.entries where id = ${letterId}`;
+    }
+  });
 });

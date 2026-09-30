@@ -1,6 +1,6 @@
 {
-  "purpose": "Every rejection the two admit RPCs, assert_subject_owned and assert_expected_caller can raise, classified by whether reaching it PROVES no public.entries row references the audio object the caller just uploaded. The mobile client (goodparts/src/services/audioCleanupPolicy.ts) deletes that object only on codes marked provesNoEntryRow. A wrong true costs the user their recording; a wrong false costs one orphaned object in a private bucket. When they disagree, choose false.",
-  "checkedBy": "scripts/check-migration-hygiene.mjs \u2014 replays the migrations in version order, extracts every `raise exception` literal reachable from the current effective definitions of submit_entry, submit_audio_entry, assert_subject_owned and assert_expected_caller, and fails if this file does not list all of them with matching sqlstate and raisedIn. A raise it cannot parse fails the check rather than being skipped. scripts/admit-manifest-copy.test.mjs separately fails if the mobile app's copy (apps/goodparts/src/services/admit-rejection-codes.json) disagrees with this file on the code set or on any code's sqlstate, raisedIn, provesNoEntryRow or noEntryRowProof.",
+  "purpose": "Every rejection the two admit RPCs, their two letter wrappers (submit_letter_entry, submit_audio_letter_entry), assert_subject_owned, assert_expected_caller and assert_letter_addressee can raise, classified by whether reaching it PROVES no public.entries row references the audio object the caller just uploaded. The mobile client (goodparts/src/services/audioCleanupPolicy.ts) deletes that object only on codes marked provesNoEntryRow. A wrong true costs the user their recording; a wrong false costs one orphaned object in a private bucket. When they disagree, choose false.",
+  "checkedBy": "scripts/check-migration-hygiene.mjs \u2014 replays the migrations in version order, extracts every `raise exception` literal reachable from the current effective definitions of submit_entry, submit_audio_entry, submit_letter_entry, submit_audio_letter_entry, assert_subject_owned, assert_expected_caller and assert_letter_addressee, and fails if this file does not list all of them with matching sqlstate and raisedIn. A raise it cannot parse fails the check rather than being skipped. scripts/admit-manifest-copy.test.mjs separately fails if the mobile app's copy (apps/goodparts/src/services/admit-rejection-codes.json) disagrees with this file on the code set or on any code's sqlstate, raisedIn, provesNoEntryRow or noEntryRowProof.",
   "fields": {
     "sqlstate": "The errcode on the raise, verbatim.",
     "raisedIn": "The function(s) whose body literally contains the raise. assert_subject_owned's codes surface through both admit RPCs, which call it.",
@@ -13,7 +13,7 @@
     "why": "Why the classification holds.",
     "recoverable": "Whether the caller can succeed by retrying this take after changing something it controls \u2014 re-signing-in, for instance. provesNoEntryRow answers a question about the DATABASE ('would deleting the uploaded object strand an entry?'); this answers one about the USER ('is the recording still needed?'). They came apart for the first time with account_claimed, where no entry row exists (so deleting is safe for the database) but the take has not been stored yet (so deleting loses it). A code that is provesNoEntryRow AND recoverable must NOT be whitelisted for audio cleanup."
   },
-  "definitionsFrom": "supabase/migrations/20260812000003_subject_assert_distinguishes_fresh_admit.sql (all three functions) and supabase/migrations/20260808000002_entry_subject_reference.sql (the 3-arg submit_entry delegator, a `language sql` wrapper that raises nothing of its own), superseded for submit_entry and submit_audio_entry by supabase/migrations/20260913000001_rpcs_reject_unexpected_caller.sql, which also defines assert_expected_caller.",
+  "definitionsFrom": "supabase/migrations/20260812000003_subject_assert_distinguishes_fresh_admit.sql (all three functions) and supabase/migrations/20260808000002_entry_subject_reference.sql (the 3-arg submit_entry delegator, a `language sql` wrapper that raises nothing of its own), superseded for submit_entry and submit_audio_entry by supabase/migrations/20260913000001_rpcs_reject_unexpected_caller.sql, which also defines assert_expected_caller. The letter wrappers and assert_letter_addressee come from supabase/migrations/20260930000001_entry_letter_addressee.sql; the wrappers raise nothing of their own and surface every code above through their nested call.",
   "codes": {
     "account_claimed": {
       "sqlstate": "28000",
@@ -96,6 +96,56 @@
       "recoverable": false,
       "noEntryRowProof": "none",
       "why": "A row was found and its status moved out of 'failed' under the re-admit UPDATE, so a row certainly exists."
+    },
+    "letter_addressee_invalid": {
+      "sqlstate": "22023",
+      "raisedIn": [
+        "assert_letter_addressee"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "The addressee's shape does not fit its kind: an id and a name together or neither for a part or person kind, any field on a self kind, a blank name, or a name over 120 characters. Raised by assert_letter_addressee, which the letter wrappers call only AFTER the nested submit_entry/submit_audio_entry returned. By then that call may have inserted a row (rolled back by this raise) or returned an entry an EARLIER transaction committed (a replay or re-admit of the same take), so a row may reference the uploaded object: the audio must be kept. Recoverable: the app drops the addressee from the job and saves the take without it (GOO-786)."
+    },
+    "letter_kind_unknown": {
+      "sqlstate": "22023",
+      "raisedIn": [
+        "assert_letter_addressee"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "The letter kind is null or not one of to_part, from_part, to_person, to_self_past, to_self_future. Raised by assert_letter_addressee, which the letter wrappers call only AFTER the nested submit_entry/submit_audio_entry returned. By then that call may have inserted a row (rolled back by this raise) or returned an entry an EARLIER transaction committed (a replay or re-admit of the same take), so a row may reference the uploaded object: the audio must be kept. Recoverable: the app drops the addressee from the job and saves the take without it (GOO-786)."
+    },
+    "letter_part_not_owned": {
+      "sqlstate": "42501",
+      "raisedIn": [
+        "assert_letter_addressee"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "letter_part_id is not one of the caller's own parts rows (another account's, or none). Raised by assert_letter_addressee, which the letter wrappers call only AFTER the nested submit_entry/submit_audio_entry returned. By then that call may have inserted a row (rolled back by this raise) or returned an entry an EARLIER transaction committed (a replay or re-admit of the same take), so a row may reference the uploaded object: the audio must be kept. Recoverable: the app drops the addressee from the job and saves the take without it (GOO-786)."
+    },
+    "letter_person_not_owned": {
+      "sqlstate": "42501",
+      "raisedIn": [
+        "assert_letter_addressee"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "letter_person_id is not one of the caller's own persons rows of kind 'person' (another account's, none, or a pet or place). Raised by assert_letter_addressee, which the letter wrappers call only AFTER the nested submit_entry/submit_audio_entry returned. By then that call may have inserted a row (rolled back by this raise) or returned an entry an EARLIER transaction committed (a replay or re-admit of the same take), so a row may reference the uploaded object: the audio must be kept. Recoverable: the app drops the addressee from the job and saves the take without it (GOO-786)."
+    },
+    "letter_self_is_not_a_part": {
+      "sqlstate": "22023",
+      "raisedIn": [
+        "assert_letter_addressee"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "A part-kind letter named Self, Myself or The Self (letters-only), as a pending part name or as the name of the roster part its id resolves to. Self is not a part (decision 017), but the parts table does not enforce that, so both are refused; this mirrors the app validator's backstop. Raised by assert_letter_addressee, which the letter wrappers call only AFTER the nested submit_entry/submit_audio_entry returned. By then that call may have inserted a row (rolled back by this raise) or returned an entry an EARLIER transaction committed (a replay or re-admit of the same take), so a row may reference the uploaded object: the audio must be kept. Recoverable: the app drops the addressee from the job and saves the take without it (GOO-786)."
     },
     "not_authenticated": {
       "sqlstate": "28000",

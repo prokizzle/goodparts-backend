@@ -10,6 +10,7 @@ import { retrieveSimilarEntries } from "../retrieval.ts";
 import {
   buildReflectUser,
   echoLine,
+  letterNameWithheld,
   mentionsUnlistedPart,
   parseReflection,
   reflectEntryStage,
@@ -18,6 +19,7 @@ import {
   type ReflectPart,
 } from "../stages/reflect-entry.ts";
 import { depthReflectionInstruction } from "../stages/depthGate.ts";
+import { letterReflectionInstruction } from "../stages/letterMode.ts";
 import type { StageContext } from "../stages/types.ts";
 
 // GOO-763: the entry's own IFS reflection, separate from analyze's neutral summary. The rules the
@@ -131,6 +133,8 @@ describe("reflectEntryStage", () => {
   let owner = "user-1";
   let writtenAt: Date | null = EFFECTIVE;
   let newerAttempt = false;
+  let letterRow: Record<string, unknown> | null = null;
+  let letterError: unknown = null;
   const order: string[] = [];
 
   beforeEach(() => {
@@ -140,9 +144,16 @@ describe("reflectEntryStage", () => {
     owner = "user-1";
     writtenAt = EFFECTIVE;
     newerAttempt = false;
+    letterRow = null;
+    letterError = null;
     order.length = 0;
     (sql as unknown as Mock).mockImplementation((strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = strings.join("?");
+      // loadLetter (GOO-786): the entry's letter columns, read as their own statement.
+      if (text.includes("from public.entries e") && text.includes("letter_kind")) {
+        if (letterError) return Promise.reject(letterError);
+        return Promise.resolve(letterRow ? [letterRow] : [{ letter_kind: null, letter_addressee_name: null }]);
+      }
       // loadEntry: one row per part, or one all-null part row for an entry with none.
       if (text.includes("from public.entries e")) {
         const head = { owner, written_at: writtenAt };
@@ -280,7 +291,10 @@ describe("reflectEntryStage", () => {
     partRows = [protector];
     owner = "user-2";
     await reflectEntryStage.run(ctx({ embedding: [0.1] }));
-    const loads = (sql as unknown as Mock).mock.calls.filter(([strings]) => strings.join("?").includes("from public.entries e"));
+    const loads = (sql as unknown as Mock).mock.calls.filter(([strings]) => {
+      const text = strings.join("?");
+      return text.includes("from public.entries e") && !text.includes("letter_kind");
+    });
     expect(loads).toHaveLength(1);
     expect(retrieveSimilarEntries).toHaveBeenCalledWith("user-2", [0.1], ["entry-1"], 3, EFFECTIVE);
     expect(written()).toBe(VALID);
@@ -346,5 +360,220 @@ describe("reflectEntryStage", () => {
     await reflectEntryStage.run(ctx({ deliveryGeneration: 4 }));
     expect(chat).toHaveBeenCalledTimes(1);
     expect(writes).toEqual([]);
+  });
+
+  // GOO-786: an unsent letter changes the reflection's stance by kind, and nothing else.
+  describe("unsent letters", () => {
+    const userTurn = () => (vi.mocked(chat).mock.calls[0][0] as { user: string }).user;
+    const generic = () =>
+      buildReflectUser({ text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led" });
+
+    it("sends a byte-identical prompt for an entry that is not a letter", async () => {
+      partRows = [protector];
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toBe(generic());
+      expect(userTurn()).not.toContain("LETTER:");
+    });
+
+    it("reflects a letter TO a part and a letter FROM it differently, and both unlike a plain entry", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Joker", part_name: "The Joker", part_role_category: "PROTECTOR" };
+      await reflectEntryStage.run(ctx());
+      const toPart = userTurn();
+      vi.mocked(chat).mockClear();
+      letterRow = { ...letterRow, letter_kind: "from_part" };
+      await reflectEntryStage.run(ctx());
+      const fromPart = userTurn();
+
+      expect(toPart).toBe(buildReflectUser({
+        text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led",
+        letter: letterReflectionInstruction({ kind: "to_part", name: "The Joker" }, { nameWithheld: false }),
+      }));
+      expect(fromPart).toContain('AS their part "The Joker"');
+      expect(toPart).not.toBe(fromPart);
+      expect(toPart).not.toBe(generic());
+      expect(fromPart).not.toBe(generic());
+    });
+
+    it("reflects a person letter and the self kinds by their own instruction", async () => {
+      partRows = [protector];
+      for (const kind of ["to_person", "to_self_past", "to_self_future"]) {
+        vi.mocked(chat).mockClear();
+        letterRow = { letter_kind: kind, letter_addressee_name: kind === "to_person" ? "Sam" : null, person_name: null };
+        await reflectEntryStage.run(ctx());
+        expect(userTurn()).toContain(`LETTER:\n${letterReflectionInstruction(
+          { kind: kind as "to_person", name: kind === "to_person" ? "Sam" : null }, { nameWithheld: false })}`);
+      }
+    });
+
+    it("reflects generically when the database has no letter columns yet", async () => {
+      partRows = [protector];
+      letterError = Object.assign(new Error('column e.letter_kind does not exist'), { code: "42703" });
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toBe(generic());
+      expect(written()).toBe(VALID);
+    });
+
+    it("reflects generically when a letter relation is missing", async () => {
+      partRows = [protector];
+      letterError = Object.assign(new Error("relation does not exist"), { code: "42P01" });
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toBe(generic());
+    });
+
+    it("lets any other letter-load failure fail the stage rather than reflect without the letter", async () => {
+      partRows = [protector];
+      letterError = Object.assign(new Error("connection reset"), { code: "08006" });
+      await expect(reflectEntryStage.run(ctx())).rejects.toThrow("connection reset");
+      expect(chat).not.toHaveBeenCalled();
+      letterError = null;
+    });
+
+    it("never names an exiled addressee the user has not consented to explore", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Kid at the Edge", part_name: "The Kid at the Edge",
+        part_role_category: "EXILE", part_consent: "not_yet" };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).not.toContain("The Kid at the Edge");
+      expect(userTurn()).toContain("TO one of their parts");
+    });
+
+    it("drops a reflection that speaks of an unlisted part when the letter's exile was withheld", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", part_name: "The Kid", part_role_category: "EXILE", part_consent: null };
+      vi.mocked(chat).mockResolvedValue(JSON.stringify({
+        reflection: "It sounds like the Joker guards a part of you that still feels small. What is the Joker trying to do for you?",
+      }));
+      await reflectEntryStage.run(ctx());
+      expect(written()).toBeNull();
+    });
+
+    it("counts a named part addressee as listed, so naming it beside 'a part of you' is kept", async () => {
+      partRows = [protector, { ...exile, consent: null }];
+      letterRow = { letter_kind: "to_part", part_name: "The Critic", part_role_category: "MANAGER" };
+      const named = "It sounds like a part of you, the Critic, hears you. What is the Joker trying to do for you?";
+      vi.mocked(chat).mockResolvedValue(JSON.stringify({ reflection: named }));
+      await reflectEntryStage.run(ctx());
+      expect(written()).toBe(named);
+    });
+
+    it("still clears a crisis letter with no model call and no letter read", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_person", letter_addressee_name: "Sam" };
+      await reflectEntryStage.run(ctx({ transcript: "I want to kill myself", cleanedTranscript: "I want to kill myself" }));
+      expect(chat).not.toHaveBeenCalled();
+      expect(written()).toBeNull();
+      const letterReads = (sql as unknown as Mock).mock.calls.filter(([strings]) => strings.join("?").includes("letter_kind"));
+      expect(letterReads).toHaveLength(0);
+    });
+
+    it("keeps the zero-parts gate: a letter with no part to speak about gets no reflection", async () => {
+      letterRow = { letter_kind: "to_self_future" };
+      await reflectEntryStage.run(ctx());
+      expect(chat).not.toHaveBeenCalled();
+      expect(written()).toBeNull();
+    });
+
+    // Review on #684: merge_parts, delete and a claim fold leave letter_part_id dangling, and the
+    // admit-time snapshot must not carry an exile's name past its consent.
+    it("withholds the snapshot name of a part letter whose id no longer resolves", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "Little One", part_unresolved: true };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).not.toContain("Little One");
+      expect(userTurn()).toContain("TO one of their parts");
+    });
+
+    it("drops a reflection naming an unlisted part when a dangling addressee was withheld", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "from_part", letter_addressee_name: "Little One", part_unresolved: true };
+      vi.mocked(chat).mockResolvedValue(JSON.stringify({
+        reflection: "It sounds like Little One, a part of you, is speaking. What is the Joker trying to do for you?",
+      }));
+      await reflectEntryStage.run(ctx());
+      expect(written()).toBeNull();
+    });
+
+    it("withholds a typed part name that matches an unconsented exile in the roster", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Kid", part_role_category: "EXILE", part_consent: null };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).not.toContain("The Kid");
+      expect(userTurn()).toContain("TO one of their parts");
+    });
+
+    it("ignores a dangling flag on a letter that is not a part letter", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_person", letter_addressee_name: "Sam", part_unresolved: true };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toContain('wrote to "Sam"');
+    });
+
+    // Review on #684: a letter to a named roster part has a part to speak about even when
+    // enrichment tagged none.
+    it("reflects a letter to a resolved roster part when the entry tagged no part", async () => {
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Critic", part_name: "The Critic",
+        part_role_category: "MANAGER", part_description: "Keeps my standards up" };
+      await reflectEntryStage.run(ctx());
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(userTurn()).toContain(JSON.stringify([{
+        name: "The Critic", roleCategory: "MANAGER", stance: null, description: "Keeps my standards up", quote: null,
+      }]));
+      expect(written()).toBe(VALID);
+    });
+
+    it("does not list the addressee twice when the entry already tagged it", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "the joker", part_name: "the joker", part_role_category: "PROTECTOR" };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toContain(`PARTS FOUND IN THIS ENTRY:\n${JSON.stringify([protector])}`);
+    });
+
+    it("never adds an unconsented exiled addressee to an entry with no parts", async () => {
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Kid", part_name: "The Kid",
+        part_role_category: "EXILE", part_consent: "not_yet" };
+      await reflectEntryStage.run(ctx());
+      expect(chat).not.toHaveBeenCalled();
+      expect(written()).toBeNull();
+    });
+
+    it("adds a consented exiled addressee only where an exile may be shown", async () => {
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Kid", part_name: "The Kid",
+        part_role_category: "EXILE", part_consent: "granted" };
+      await reflectEntryStage.run(ctx());
+      // No part of the entry's own opens exile-forward, so the exile is filtered back out.
+      expect(chat).not.toHaveBeenCalled();
+    });
+
+    it("keeps a resolved part with no role out of the parts list", async () => {
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "The Critic", part_name: "The Critic", part_role_category: null };
+      await reflectEntryStage.run(ctx());
+      expect(chat).not.toHaveBeenCalled();
+    });
+
+    it("treats a part letter addressed to Self as no letter", async () => {
+      partRows = [protector];
+      letterRow = { letter_kind: "to_part", letter_addressee_name: "Myself" };
+      await reflectEntryStage.run(ctx());
+      expect(userTurn()).toBe(generic());
+    });
+  });
+});
+
+describe("letterNameWithheld", () => {
+  it("withholds an exile's name unless it is consented AND the reflection is exile-forward", () => {
+    expect(letterNameWithheld({ partRoleCategory: "EXILE", partConsent: null }, "exile_forward")).toBe(true);
+    expect(letterNameWithheld({ partRoleCategory: "EXILE", partConsent: "revoked" }, "exile_forward")).toBe(true);
+    expect(letterNameWithheld({ partRoleCategory: "EXILE", partConsent: "granted" }, "self_led")).toBe(true);
+    expect(letterNameWithheld({ partRoleCategory: "EXILE", partConsent: "granted" }, "exile_forward")).toBe(false);
+  });
+
+  it("withholds a part letter whose id no longer resolves, whatever the mode", () => {
+    expect(letterNameWithheld({ partRoleCategory: null, partConsent: null, partUnresolved: true }, "exile_forward")).toBe(true);
+  });
+
+  it("never withholds a protector, or an addressee with no part", () => {
+    expect(letterNameWithheld({ partRoleCategory: "MANAGER", partConsent: null }, "self_led")).toBe(false);
+    expect(letterNameWithheld({ partRoleCategory: null, partConsent: null }, "blended")).toBe(false);
   });
 });

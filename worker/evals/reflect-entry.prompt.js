@@ -10,7 +10,8 @@
 // go-deeper consent). The model never chooses its own depth.
 //
 // Vars: entry (the user's words), parts (analyze's parts for this entry, JSON), depth, echoes (earlier
-// entries as the stage lists them, "YYYY-MM-DD: summary", or empty).
+// entries as the stage lists them, "YYYY-MM-DD: summary", or empty), and for an unsent letter
+// (GOO-786) letter_kind and letter_name. LETTER mirrors letterMode.ts's letterReflectionInstruction.
 //
 // What the stage enforces in CODE, because this eval showed the prompt alone does not hold it:
 // - Unless the depth is exile_forward, EXILE parts are left out of the input. Told to stay
@@ -79,6 +80,29 @@ If no parts are listed, name none.
 
 Return ONLY JSON: { "reflection": "string" } — 2 to 5 sentences, the last one the question.`;
 
+// letterMode.ts's letterReflectionInstruction, verbatim. A letter is private and never sent.
+const PRIVATE = "The letter is private and is never sent. Do not score, grade or measure it.";
+
+export function letterInstruction(kind, name, nameWithheld = false) {
+  const part = nameWithheld || name == null ? "one of their parts" : `their part ${JSON.stringify(name)}`;
+  switch (kind) {
+    case "to_part":
+      return `This entry is an unsent letter the user wrote TO ${part}. Reflect how they addressed it and what they offered or asked of it. Stay on the user's side of the letter: never answer as the part or speak in its voice. ${PRIVATE}`;
+    case "from_part":
+      return `This entry is an unsent letter the user wrote AS ${part}, giving it a voice. Attribute these words to the part, not to the user, and reflect what the part seemed to need. Keep the part and the user distinct: never blend them. ${PRIVATE}`;
+    case "to_person": {
+      const person = name == null ? "someone in their life" : JSON.stringify(name);
+      return `This entry is an unsent letter the user wrote to ${person}. Reflect the user's side: what they needed to say, and what saying it stirred in them. Do not guess the other person's motives or feelings, and never suggest sending, sharing or confronting. ${PRIVATE}`;
+    }
+    case "to_self_past":
+      return `This entry is an unsent letter the user wrote to their past self. Reflect what they offer that younger self now, with warmth for who they were then. Stay in the present: do not ask them to relive what happened. ${PRIVATE}`;
+    case "to_self_future":
+      return `This entry is an unsent letter the user wrote to their future self. Reflect what they hope for and what they want to carry forward, without predicting how it will turn out or promising anything for them. ${PRIVATE}`;
+    default:
+      return null;
+  }
+}
+
 /** The parts the stage would show the model for this depth. */
 export function reflectionParts(partsJson, depth) {
   const parts = JSON.parse(partsJson || "[]");
@@ -87,6 +111,8 @@ export function reflectionParts(partsJson, depth) {
 
 export function userTurn(vars) {
   const echoes = vars.echoes && vars.echoes.trim() ? vars.echoes.trim() : "none";
+  const instruction = vars.letter_kind ? letterInstruction(vars.letter_kind, vars.letter_name || null) : null;
+  const letter = instruction ? `\n\nLETTER:\n${instruction}` : "";
   return `ENTRY (the user's own words):
 ${vars.entry}
 
@@ -97,7 +123,7 @@ EARLIER ENTRIES THAT ECHO THIS ONE (neutral summaries, retrieved by meaning):
 ${echoes}
 
 REFLECTION MODE:
-${DEPTH[vars.depth] ?? DEPTH.self_led}`;
+${DEPTH[vars.depth] ?? DEPTH.self_led}${letter}`;
 }
 
 export default ({ vars }) => [

@@ -114,7 +114,7 @@ That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embeddi
 
 ## Architecture
 
-The database is the authority. Clients never write domain tables directly: they call `security definer` RPCs (`submit_entry`, `submit_audio_entry`, `rename_part`, `merge_parts`, `merge_persons`, `resolve_prompt`, `reanalyze_entry`, `delete_account`, …) which enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS + column grants are the backstop; the RPC is the intended door.
+The database is the authority. Clients never write domain tables directly: they call `security definer` RPCs (`submit_entry`, `submit_audio_entry`, `submit_letter_entry`, `submit_audio_letter_entry`, `rename_part`, `merge_parts`, `merge_persons`, `resolve_prompt`, `reanalyze_entry`, `delete_account`, …) which enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS + column grants are the backstop; the RPC is the intended door.
 
 Four PGMQ queues, drained in order by one poll loop (`worker/src/worker.ts:runLoop`):
 

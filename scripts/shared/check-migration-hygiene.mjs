@@ -74,7 +74,17 @@ const MANIFEST_FILE = 'supabase/manifests/admit-rejection-codes.json';
  * is here for the same reason: both admit RPCs call it, and its `session_mismatch` raise
  * appears only in its own body (GOO-557).
  */
-const ADMIT_FUNCTIONS = ['submit_entry', 'submit_audio_entry', 'assert_subject_owned', 'assert_expected_caller'];
+const ADMIT_FUNCTIONS = [
+  'submit_entry',
+  'submit_audio_entry',
+  'assert_subject_owned',
+  'assert_expected_caller',
+  // GOO-786: the letter doors call the two admit RPCs above and then assert_letter_addressee,
+  // whose raises appear only in its own body, as assert_subject_owned's do.
+  'submit_letter_entry',
+  'submit_audio_letter_entry',
+  'assert_letter_addressee',
+];
 
 /** Values `noEntryRowProof` may take; see the manifest's own `fields` block for what each means. */
 const PROOF_KINDS = new Set(['ordering', 'rollback', 'none']);
