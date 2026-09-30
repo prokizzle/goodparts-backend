@@ -1,5 +1,5 @@
 import { createVerify, generateKeyPairSync } from "node:crypto";
-import * as admin from "firebase-admin";
+import { getAuth } from "firebase-admin/auth";
 import type { DecodedIdToken, UserRecord } from "firebase-admin/auth";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { simpleRitualsAppleRevoke } from "../simple-rituals-apple-revoke";
@@ -40,7 +40,7 @@ describe("simpleRitualsAppleRevoke wiring", () => {
   });
 
   it("checks the ID token for revocation, signs with the Apple secrets, and answers 204", async () => {
-    const auth = admin.auth();
+    const auth = getAuth();
     vi.mocked(auth.verifyIdToken).mockResolvedValue({ uid: "firebase-uid" } as DecodedIdToken);
     vi.mocked(auth.getUser).mockResolvedValue({
       providerData: [{ providerId: "apple.com", uid: APPLE_UID }],

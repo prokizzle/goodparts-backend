@@ -11,13 +11,14 @@ const firestoreProjectId = process.env.GCLOUD_PROJECT || "demo-goodparts";
 
 describeWithFirestoreEmulator("Simple Rituals deleted-user Firestore cleanup", () => {
   let testEnv: RulesTestEnvironment;
-  let adminModule: typeof import("firebase-admin");
+  let getFirestore: typeof import("firebase-admin/firestore").getFirestore;
   let deleteUserFirestoreNamespaces: typeof import("../simple-rituals-user-delete-cleanup").deleteUserFirestoreNamespaces;
 
   beforeAll(async () => {
-    vi.doUnmock("firebase-admin");
+    vi.doUnmock("firebase-admin/app");
+    vi.doUnmock("firebase-admin/firestore");
     vi.resetModules();
-    adminModule = await import("firebase-admin");
+    ({ getFirestore } = await import("firebase-admin/firestore"));
     ({ deleteUserFirestoreNamespaces } = await import("../simple-rituals-user-delete-cleanup"));
     testEnv = await initializeTestEnvironment({
       projectId: firestoreProjectId,
@@ -59,9 +60,9 @@ describeWithFirestoreEmulator("Simple Rituals deleted-user Firestore cleanup", (
     await expect(documentExists("users/alice/rateLimits/entries")).resolves.toBe(true);
     await expect(documentExists("users/bob/rateLimits/entries")).resolves.toBe(true);
 
-    await deleteUserFirestoreNamespaces("alice", adminModule.firestore());
+    await deleteUserFirestoreNamespaces("alice", getFirestore());
     // Retries after a partially-observed deletion event must stay a no-op.
-    await deleteUserFirestoreNamespaces("alice", adminModule.firestore());
+    await deleteUserFirestoreNamespaces("alice", getFirestore());
 
     for (const documentPath of aliceDocuments) {
       await expect(documentExists(documentPath)).resolves.toBe(false);
@@ -70,10 +71,10 @@ describeWithFirestoreEmulator("Simple Rituals deleted-user Firestore cleanup", (
   });
 
   async function seedFirestore(documentPath: string, data: Record<string, unknown>) {
-    await adminModule.firestore().doc(documentPath).set(data);
+    await getFirestore().doc(documentPath).set(data);
   }
 
   async function documentExists(documentPath: string) {
-    return (await adminModule.firestore().doc(documentPath).get()).exists;
+    return (await getFirestore().doc(documentPath).get()).exists;
   }
 });

@@ -1,17 +1,19 @@
 import { createSign } from "node:crypto";
-import * as admin from "firebase-admin";
+import { getAuth } from "firebase-admin/auth";
+import { getApps, initializeApp } from "firebase-admin/app";
 import * as logger from "firebase-functions/logger";
 import { defineSecret } from "firebase-functions/params";
 import { onRequest } from "firebase-functions/v2/https";
 
-if (!admin.apps.length) {
-  admin.initializeApp();
+if (getApps().length === 0) {
+  initializeApp();
 }
 
 const APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke";
 const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
 const APPLE_ISSUER = "https://appleid.apple.com";
 const APPLE_CLIENT_ID = "com.feelingmindful.simplerituals";
+const auth = getAuth();
 const APPLE_TEAM_ID = defineSecret("SIMPLE_RITUALS_APPLE_TEAM_ID");
 const APPLE_KEY_ID = defineSecret("SIMPLE_RITUALS_APPLE_KEY_ID");
 const APPLE_PRIVATE_KEY = defineSecret("SIMPLE_RITUALS_APPLE_PRIVATE_KEY");
@@ -273,8 +275,8 @@ export async function handleAppleRevokeRequest(
 }
 
 const firebaseDependencies: AppleRevokeDependencies = {
-  verifyIdToken: (idToken) => admin.auth().verifyIdToken(idToken, true),
-  getUser: (uid) => admin.auth().getUser(uid),
+  verifyIdToken: (idToken) => auth.verifyIdToken(idToken, true),
+  getUser: (uid) => auth.getUser(uid),
   clientSecret: () =>
     buildAppleClientSecret(
       Math.floor(Date.now() / 1000),

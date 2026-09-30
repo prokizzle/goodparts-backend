@@ -1,8 +1,9 @@
-import * as admin from "firebase-admin";
+import { getApps, initializeApp } from "firebase-admin/app";
+import { getFirestore } from "firebase-admin/firestore";
 import { onUserDeleted } from "firebase-functions/v2/identity";
 
-if (!admin.apps.length) {
-  admin.initializeApp();
+if (getApps().length === 0) {
+  initializeApp();
 }
 
 interface DeletedUserEventData {
@@ -16,7 +17,7 @@ interface DeletedUserEventData {
  */
 export async function deleteUserFirestoreNamespaces(
   uid: string,
-  firestore = admin.firestore(),
+  firestore = getFirestore(),
 ): Promise<void> {
   await firestore.recursiveDelete(firestore.doc(`users/${uid}`));
 }

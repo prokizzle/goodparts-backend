@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-09-30 — Firebase Admin 14 initialization API
+
+- Updated deployed functions to use `firebase-admin/app`'s `getApps` and `initializeApp`, replacing
+  removed `admin.apps` access, and synchronized the stack decision with shipped `firebase-admin`
+  14.5.0.
+
 ## 2026-09-30 — supabase-js pin check joins the required `ci` job; Dependabot security updates grouped
 
 - `ci` now runs `backend/scripts/check-supabase-js-pins.test.mjs` and the checker on every

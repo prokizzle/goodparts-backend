@@ -1,4 +1,4 @@
-import * as admin from "firebase-admin";
+import { getFirestore } from "firebase-admin/firestore";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   deleteUserFirestoreNamespaces,
@@ -12,7 +12,7 @@ describe("deleteUserFirestoreNamespaces", () => {
   });
 
   it("recursively deletes the entire users/{uid} Firestore subtree", async () => {
-    const firestore = admin.firestore();
+    const firestore = getFirestore();
 
     await deleteUserFirestoreNamespaces("alice");
 

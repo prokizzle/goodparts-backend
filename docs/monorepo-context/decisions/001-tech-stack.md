@@ -21,7 +21,7 @@ Per surface, as pinned at HEAD:
 | `apps/simplerituals` | Expo SDK `~57.0.11`, React Native `0.86.2`, TypeScript `~6.0.3`; `engines.node` `>=22.13.0` | Vitest `^4.1.8` | `22` |
 | `backend/worker` | Node `engines` `>=24.13.0`, TypeScript `^7.0.2`, Docker `node:24-slim` image on Cloud Run | Vitest `^5.0.1` | `24.13` |
 | `backend/supabase` | PostgreSQL 17 (`major_version = 17` in `config.toml`), Deno `v2.9.5` in the edge-function workflow, Supabase CLI `2.113.0` in the drift check | pgTAP, `deno test` | `24` for the backend scripts |
-| `backend/firebase/functions` | `firebase-functions` `^7.2.5`, `firebase-admin` `^13.10.0`, TypeScript `^6.0.3`; `engines.node` `22`; firebase-tools `15.30.2` through `npx` | Vitest `^4.1.2`; `@firebase/rules-unit-testing` against the Firestore emulator | `22` |
+| `backend/firebase/functions` | `firebase-functions` `^7.2.5`, `firebase-admin` `^14.5.0`, TypeScript `^6.0.3`; `engines.node` `22`; firebase-tools `15.30.2` through `npx` | Vitest `^4.1.2`; `@firebase/rules-unit-testing` against the Firestore emulator | `22` |
 
 Shared toolchain:
 

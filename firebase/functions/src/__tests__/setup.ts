@@ -1,8 +1,8 @@
 import { vi } from "vitest";
 
-// firebase-admin: the revoke function initializes the default app and calls
-// auth().verifyIdToken and auth().getUser. Tests set what those resolve to.
-vi.mock("firebase-admin", () => {
+// Firebase Admin modular SDK: functions initialize one app and call auth and
+// Firestore; tests set the auth results and inspect the Firestore calls.
+const firebaseAdminMocks = vi.hoisted(() => {
   const auth = {
     verifyIdToken: vi.fn(),
     getUser: vi.fn(),
@@ -11,14 +11,23 @@ vi.mock("firebase-admin", () => {
     doc: vi.fn((path: string) => ({ path })),
     recursiveDelete: vi.fn(),
   };
-  const admin = {
-    apps: [],
-    initializeApp: vi.fn(),
-    auth: vi.fn(() => auth),
-    firestore: vi.fn(() => firestore),
+  return {
+    app: {
+      getApps: vi.fn(() => []),
+      initializeApp: vi.fn(),
+    },
+    auth,
+    firestore,
   };
-  return { ...admin, default: admin };
 });
+
+vi.mock("firebase-admin/app", () => firebaseAdminMocks.app);
+vi.mock("firebase-admin/auth", () => ({
+  getAuth: vi.fn(() => firebaseAdminMocks.auth),
+}));
+vi.mock("firebase-admin/firestore", () => ({
+  getFirestore: vi.fn(() => firebaseAdminMocks.firestore),
+}));
 
 // Mock firebase-functions/logger
 vi.mock("firebase-functions/logger", () => ({
