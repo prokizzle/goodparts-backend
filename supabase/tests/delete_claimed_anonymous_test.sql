@@ -77,6 +77,10 @@ select ok(
   not exists (
     select 1 from public.deletion_register
      where user_id = 'c3333333-3333-3333-3333-333333333333'
+       -- The entry residue only. The vendor record the auth.users trigger writes for the
+       -- source's own RevenueCat customer (GOO-867) is keyed under the source on purpose:
+       -- it is not residue delete_account reports to the user.
+       and artifact_kind not in ('posthog_person', 'revenuecat_subscriber')
   ),
   'anonymous-source residue is not keyed under the deleted anonymous uid, so delete_account sees it on retry');
 

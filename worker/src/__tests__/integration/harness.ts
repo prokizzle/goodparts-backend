@@ -84,7 +84,26 @@ export async function seedUser(): Promise<Fixture> {
  * FK-attached to anything, so queues are drained separately by the tests that enqueue.
  */
 export async function teardown(fx: Fixture): Promise<void> {
-  await sql`delete from auth.users where id = ${fx.userId}`;
+  await deleteUser(fx.userId);
+}
+
+/**
+ * Delete a seeded auth user, and the vendor records its deletion registers.
+ *
+ * Since GOO-867 every auth.users delete writes a revenuecat_subscriber row (and a
+ * posthog_person row when a profile exists) to vendor_erasure_inbox, which the drain admits into
+ * deletion_register. Left behind, those rows pile up across runs at the head of the drain's
+ * oldest-first query and crowd out the rows a later test inserts and then reads back with a
+ * small limit.
+ */
+export async function deleteUser(userId: string): Promise<void> {
+  await sql`delete from auth.users where id = ${userId}`;
+  await sql`delete from public.vendor_erasure_inbox where user_id = ${userId}`;
+  await sql`
+    delete from public.deletion_register
+     where user_id = ${userId}
+       and artifact_kind in ('posthog_person', 'revenuecat_subscriber')
+  `;
 }
 
 /**

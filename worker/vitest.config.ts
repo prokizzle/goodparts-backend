@@ -30,6 +30,12 @@ export default defineConfig({
       // what they claim to.
       SUPABASE_URL: "",
       SUPABASE_SERVICE_ROLE_KEY: "",
+      // Pinned EMPTY for the same reason (GOO-867): the vendor-erasure tests assert the
+      // unconfigured contract, and a developer's exported keys must not turn it off.
+      POSTHOG_PERSONAL_API_KEY: "",
+      POSTHOG_PROJECT_ID: "",
+      POSTHOG_API_HOST: "",
+      REVENUECAT_SECRET_API_KEY: "",
       // No LLM_PROVIDER and no AI_GATEWAY_BASE_URL: llm-factory.test.ts asserts the
       // gateway-only defaults, and passes any other value explicitly (GOO-864).
     },

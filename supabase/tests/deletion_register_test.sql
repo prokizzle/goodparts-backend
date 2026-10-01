@@ -13,7 +13,7 @@
 -- drain works from.
 
 begin;
-select plan(15);
+select plan(17);
 
 -- Two users: Alice deletes, Bob must be untouched.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -132,6 +132,20 @@ select ok(
   (select strpos(src, 'lock_account_for_write') < strpos(src, 'insert into public.deletion_register')
      from delete_account_body),
   'the account lock precedes the residue queries it protects'
+);
+
+-- The artifact kinds the drain knows (GOO-867 added the two vendor records).
+set local role postgres;
+select lives_ok(
+  $$ insert into public.deletion_register (user_id, artifact_kind, artifact_ref)
+     values ('a1111111-1111-1111-1111-111111111111', 'posthog_person', 'kind-test-ph'),
+            ('a1111111-1111-1111-1111-111111111111', 'revenuecat_subscriber', 'kind-test-rc') $$,
+  'the register accepts the PostHog and RevenueCat kinds'
+);
+select throws_ok(
+  $$ insert into public.deletion_register (user_id, artifact_kind, artifact_ref)
+     values ('a1111111-1111-1111-1111-111111111111', 'some_vendor', 'kind-test-x') $$,
+  '23514', null, 'an unknown artifact kind is still refused'
 );
 
 select * from finish();

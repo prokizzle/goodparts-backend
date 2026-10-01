@@ -10,7 +10,7 @@ import { analyzeStage } from "../../stages/analyze.ts";
 import { detectPersonsStage } from "../../stages/detect-persons.ts";
 import { mapRelationshipsStage } from "../../stages/map-relationships.ts";
 import type { StageContext } from "../../stages/types.ts";
-import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
  * The ENTRY_STAGES writes across a mid-stage `claim_anonymous_data`, against the real
@@ -44,7 +44,7 @@ describeDb("ENTRY_STAGES writes across a mid-stage claim (real database)", () =>
     // `attempt` is deliberately untouched: the migration re-owns the row and nothing else,
     // which is why the generation fence cannot see this happen.
     await sql`update public.pipeline_jobs set user_id = ${dest.userId} where entry_id = ${entryId}`;
-    await sql`delete from auth.users where id = ${source.userId}`;
+    await deleteUser(source.userId);
   }
 
   const ctx = (over: Partial<StageContext> = {}): StageContext => ({

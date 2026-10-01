@@ -61,7 +61,8 @@ create temporary table _excluded (col text primary key, reason text not null) on
 insert into _excluded values
   ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
-  ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)');
+  ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
+  ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, a signed-in account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867)');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.
 create function pg_temp.account_fk_columns() returns setof text language sql stable as $$

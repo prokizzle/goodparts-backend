@@ -2,13 +2,14 @@ import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import {
+  admitVendorErasures,
   countBlockedDeletions,
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
 } from "../../db.ts";
 import { confirmEnforcedCollectionWithdrawals } from "../../withdrawalGate.ts";
-import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
  * The deletion register's SQL helpers, against the real table.
@@ -30,7 +31,7 @@ describeDb("deletion_register SQL helpers", () => {
   let fx: Fixture;
 
   async function register(
-    kind: "storage_object" | "assemblyai_transcript",
+    kind: "storage_object" | "assemblyai_transcript" | "posthog_person" | "revenuecat_subscriber",
     ref: string,
     over: { attempts?: number; erasedAt?: boolean; recordedAt?: string } = {},
   ): Promise<string> {
@@ -99,6 +100,72 @@ describeDb("deletion_register SQL helpers", () => {
     expect(await countBlockedDeletions(10)).toBeGreaterThanOrEqual(1);
   });
 
+  // GOO-867. A vendor row is not read until it has settled, so a last SDK flush cannot recreate
+  // what the drain just deleted; an unconfigured vendor's rows are left out entirely, so they
+  // cannot fill the oldest-first batch and starve the erasures that can run.
+  it("holds vendor rows until they settle and leaves skipped kinds out of the batch", async () => {
+    const settled = `${randomUUID()}`;
+    const fresh = `${randomUUID()}`;
+    const skipped = `${randomUUID()}`;
+    await register("revenuecat_subscriber", settled, {
+      recordedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    });
+    await register("revenuecat_subscriber", fresh);
+    await register("posthog_person", skipped, { recordedAt: "2026-09-20T08:00:00Z" });
+    await register("storage_object", `${fx.userId}/audio.wav`);
+
+    const refs = (
+      await readOutstandingDeletions(10_000, 10, {
+        skipKinds: ["posthog_person"],
+        settleKinds: ["posthog_person", "revenuecat_subscriber"],
+        settleSeconds: 15 * 60,
+      })
+    )
+      .filter((r) => r.userId === fx.userId)
+      .map((r) => r.artifactRef);
+    expect(refs).toEqual([settled, `${fx.userId}/audio.wav`]);
+
+    // No options keeps the old behaviour: every outstanding row, every kind.
+    const all = (await readOutstandingDeletions(10_000, 10))
+      .filter((r) => r.userId === fx.userId)
+      .map((r) => r.artifactRef);
+    expect(all).toEqual(expect.arrayContaining([settled, fresh, skipped]));
+  });
+
+  // GOO-867. The auth.users trigger writes vendor rows to the inbox, which a pre-GOO-867 worker
+  // never reads; admitting moves them into the register with the deletion's recorded_at, so the
+  // settle window still counts from the deletion.
+  it("admits a deleted account's vendor rows from the inbox, keeping recorded_at", async () => {
+    const gone = await seedUser(); // with a profile, so it has an analytics id
+    await sql`delete from auth.users where id = ${gone.userId}`;
+    try {
+      const inbox = await sql<{ artifact_kind: string; recorded_at: Date }[]>`
+        select artifact_kind, recorded_at from public.vendor_erasure_inbox
+         where user_id = ${gone.userId} order by artifact_kind
+      `;
+      expect(inbox.map((r) => r.artifact_kind)).toEqual(["posthog_person", "revenuecat_subscriber"]);
+      const before = await sql`
+        select 1 from public.deletion_register where user_id = ${gone.userId}
+      `;
+      expect(before).toHaveLength(0);
+
+      expect(await admitVendorErasures(10_000)).toBeGreaterThanOrEqual(2);
+
+      const admitted = await sql<{ artifact_kind: string; recorded_at: Date }[]>`
+        select artifact_kind, recorded_at from public.deletion_register
+         where user_id = ${gone.userId} order by artifact_kind
+      `;
+      expect(admitted.map((r) => r.artifact_kind)).toEqual(["posthog_person", "revenuecat_subscriber"]);
+      expect(admitted.map((r) => r.recorded_at.getTime())).toEqual(
+        inbox.map((r) => r.recorded_at.getTime()),
+      );
+      const left = await sql`select 1 from public.vendor_erasure_inbox where user_id = ${gone.userId}`;
+      expect(left).toHaveLength(0);
+    } finally {
+      await deleteUser(gone.userId);
+    }
+  });
+
   it("marks a row erased, which takes it out of the work set for good", async () => {
     const id = await register("assemblyai_transcript", `t_${randomUUID()}`);
 
@@ -158,7 +225,7 @@ describeDb("deletion_register SQL helpers", () => {
       );
     } finally {
       await sql`delete from public.deletion_register where user_id = ${other.userId}`;
-      await sql`delete from auth.users where id = ${other.userId}`;
+      await deleteUser(other.userId);
     }
   });
 });

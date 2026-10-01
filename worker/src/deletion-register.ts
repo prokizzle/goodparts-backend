@@ -1,5 +1,6 @@
 import { eraseTranscript } from "./assemblyai.ts";
 import {
+  admitVendorErasures,
   countBlockedDeletions,
   markDeletionErased,
   readOutstandingDeletions,
@@ -13,6 +14,8 @@ import {
   isTransientConnectionError,
   type FailureStreak,
 } from "./db-transient.ts";
+import { erasePostHogPerson, isPostHogErasureConfigured } from "./posthog-erasure.ts";
+import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "./revenuecat-erasure.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
 
@@ -74,6 +77,90 @@ export const DELETION_PASS_BUDGET_MS = 20_000;
  * so raising the ceiling later resumes exactly where it stopped.
  */
 export const DELETION_MAX_ATTEMPTS = 10;
+
+/**
+ * The vendor records an account deletion leaves behind (GOO-867, 20261001000004): the
+ * PostHog person (ref = profiles.analytics_id) and the RevenueCat customer (ref = the uid).
+ * The auth.users trigger writes them to vendor_erasure_inbox; this drain admits them into the
+ * register (admitVendorRows) and erases them.
+ */
+export const VENDOR_ARTIFACT_KINDS = ["posthog_person", "revenuecat_subscriber"] as const;
+export type VendorArtifactKind = (typeof VENDOR_ARTIFACT_KINDS)[number];
+
+/**
+ * How old a vendor row must be before the drain touches it.
+ *
+ * The row is written in the deleting transaction, while the app may still be flushing its
+ * last PostHog batch and calling Purchases.logOut. Erasing inside that window lets a late
+ * event or SDK call recreate the person or the customer we just deleted, under the same id,
+ * and nothing would ever register it again. Fifteen minutes is far past any flush or retry
+ * the SDKs make, and nobody is waiting on these rows.
+ */
+export const VENDOR_SETTLE_SECONDS = 15 * 60;
+
+const VENDOR_CONFIGURED: Record<VendorArtifactKind, () => boolean> = {
+  posthog_person: () => isPostHogErasureConfigured(),
+  revenuecat_subscriber: () => isRevenueCatErasureConfigured(),
+};
+
+/**
+ * Kinds already reported as unconfigured by this process. The drain runs every poll pass
+ * (about two seconds), so warning per pass would bury the log; once per process per kind is
+ * enough to say the records are pending and why. No ref and no uid in the line.
+ */
+const warnedUnconfigured = new Set<VendorArtifactKind>();
+
+function warnUnconfiguredOnce(kind: VendorArtifactKind): void {
+  if (warnedUnconfigured.has(kind)) return;
+  warnedUnconfigured.add(kind);
+  console.warn(
+    "deletion-register: vendor erasure unconfigured, its rows stay outstanding until a configured worker drains them",
+    kind,
+  );
+}
+
+/** Test seam: forget what was reported, so each test sees its own first warning. */
+export function resetUnconfiguredVendorWarnings(): void {
+  warnedUnconfigured.clear();
+  admitFailureReported = false;
+}
+
+/**
+ * Inbox rows admitted per pass. Far above any real deletion rate; it only bounds the first pass
+ * after a deploy, when everything deleted since the migration is waiting.
+ */
+export const VENDOR_ADMIT_BATCH = 500;
+
+let admitFailureReported = false;
+
+/**
+ * Move the vendor rows the auth.users trigger wrote to vendor_erasure_inbox into the register.
+ * They are kept apart because a worker that predates GOO-867 would skip them at the head of its
+ * oldest-first batch and stop erasing everything else; this worker is the first that can drain
+ * them, so it is the one that admits them.
+ *
+ * A failure here must not cost the pass its Storage and AssemblyAI erasures, so it is logged and
+ * reported once per process, and the pass goes on. A dropped connection is rethrown instead: the
+ * register reads would fail the same way, and the outer catch puts it on the shared streak.
+ */
+async function admitVendorRows(): Promise<void> {
+  try {
+    await admitVendorErasures(VENDOR_ADMIT_BATCH);
+  } catch (err) {
+    if (isTransientConnectionError(err)) throw err;
+    if (admitFailureReported) return;
+    admitFailureReported = true;
+    console.error("deletion-register: could not admit vendor erasures, continuing without them", err);
+    captureError(err, { flow: "admitVendorErasures" });
+  }
+}
+
+/** The vendor kinds this worker has no credentials for, each reported once per process. */
+function unconfiguredVendorKinds(): VendorArtifactKind[] {
+  const missing = VENDOR_ARTIFACT_KINDS.filter((kind) => !VENDOR_CONFIGURED[kind]());
+  for (const kind of missing) warnUnconfiguredOnce(kind);
+  return missing;
+}
 
 /**
  * last_error is untyped text and the input is a provider response, which on a bad day is
@@ -156,6 +243,23 @@ async function eraseArtifact(row: DeletionRegisterRow): Promise<boolean> {
     case "assemblyai_transcript":
       await eraseTranscript(row.artifactRef);
       return true;
+    // The vendor kinds are left out of the work query while unconfigured, so these gates only
+    // catch a key removed between the read and the call. Same answer as Storage: skip without
+    // charging an attempt.
+    case "posthog_person":
+      if (!isPostHogErasureConfigured()) {
+        warnUnconfiguredOnce("posthog_person");
+        return false;
+      }
+      await erasePostHogPerson(row.artifactRef);
+      return true;
+    case "revenuecat_subscriber":
+      if (!isRevenueCatErasureConfigured()) {
+        warnUnconfiguredOnce("revenuecat_subscriber");
+        return false;
+      }
+      await eraseRevenueCatSubscriber(row.artifactRef);
+      return true;
     default:
       console.warn(
         "deletion-register: unknown artifact_kind, leaving row outstanding",
@@ -197,7 +301,12 @@ export async function drainDeletionRegister(
       );
     }
 
-    const rows = await readOutstandingDeletions(DELETION_DRAIN_BATCH, DELETION_MAX_ATTEMPTS);
+    await admitVendorRows();
+    const rows = await readOutstandingDeletions(DELETION_DRAIN_BATCH, DELETION_MAX_ATTEMPTS, {
+      skipKinds: unconfiguredVendorKinds(),
+      settleKinds: VENDOR_ARTIFACT_KINDS,
+      settleSeconds: VENDOR_SETTLE_SECONDS,
+    });
     // Serial, not concurrent. There is no latency requirement here — every owner of this
     // residue is already gone — and serial keeps the pass's provider pressure and its
     // share of the poll iteration predictable next to the queue drains it shares with.

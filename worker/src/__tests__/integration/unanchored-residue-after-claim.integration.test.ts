@@ -6,7 +6,7 @@ import {
   confirmEnforcedCollectionWithdrawals,
   withholdCompletedTranscription,
 } from "../../withdrawalGate.ts";
-import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
  * A register row with NO entry anchor, against the real schema and the real predicate.
@@ -62,7 +62,7 @@ describeDb("residue with no entry anchor (real database)", () => {
          set effective_at = null, unerased_vendor_copies = null
        where user_id = ${destination} and reinstated_at is null
     `;
-    await sql`delete from auth.users where id = ${anon.userId}`;
+    await deleteUser(anon.userId);
   }
 
   async function withdraw(userId: string): Promise<void> {

@@ -6,7 +6,7 @@ import {
   registerVendorUpload,
   withholdCompletedTranscription,
 } from "../../withdrawalGate.ts";
-import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
  * What the destination account can SEE after a claim, against the real schema.
@@ -36,7 +36,7 @@ describeDb("residue follows the entry across a claim (real database)", () => {
     // deletion_register row written under it keeps naming it: the claim re-owns sixteen
     // tables and this is not one of them.
     await sql`delete from public.processing_withdrawals where user_id = ${anon.userId}`;
-    await sql`delete from auth.users where id = ${anon.userId}`;
+    await deleteUser(anon.userId);
   }
 
   async function withdraw(userId: string): Promise<void> {

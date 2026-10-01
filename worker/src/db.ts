@@ -1467,6 +1467,30 @@ export interface DeletionRegisterRow {
 }
 
 /**
+ * Move vendor rows from vendor_erasure_inbox into deletion_register (GOO-867, 20261001000004),
+ * at most `limit` of them, keeping their recorded_at. Returns how many it moved.
+ */
+export async function admitVendorErasures(limit: number): Promise<number> {
+  const rows = await sql<{ moved: number }[]>`
+    select public.admit_vendor_erasures(${limit}::integer) as moved
+  `;
+  return Number(rows[0]?.moved ?? 0);
+}
+
+/** Narrowing for {@link readOutstandingDeletions} (GOO-867). */
+export interface OutstandingDeletionOptions {
+  /**
+   * Kinds this worker cannot act on right now (a vendor whose credentials are unset). Left out
+   * in SQL rather than skipped in the worker: the query is oldest-first, so rows the drain
+   * would only skip would sit at the head of every batch and starve the erasures that can run.
+   */
+  skipKinds?: readonly string[];
+  /** Kinds that are not read until they are at least `settleSeconds` old. */
+  settleKinds?: readonly string[];
+  settleSeconds?: number;
+}
+
+/**
  * The drain's work queue: outstanding artifacts, oldest registration first, excluding the
  * ones already past the attempts ceiling.
  *
@@ -1481,7 +1505,11 @@ export interface DeletionRegisterRow {
 export async function readOutstandingDeletions(
   limit: number,
   maxAttempts: number,
+  options: OutstandingDeletionOptions = {},
 ): Promise<DeletionRegisterRow[]> {
+  const skipKinds = [...(options.skipKinds ?? [])];
+  const settleKinds = [...(options.settleKinds ?? [])];
+  const settleSeconds = Math.max(0, Math.floor(options.settleSeconds ?? 0));
   const rows = await sql<
     { id: string; user_id: string; artifact_kind: string; artifact_ref: string; attempts: number }[]
   >`
@@ -1489,6 +1517,9 @@ export async function readOutstandingDeletions(
       from public.deletion_register
      where erased_at is null
        and attempts < ${maxAttempts}
+       and not (artifact_kind = any(${skipKinds}::text[]))
+       and (not (artifact_kind = any(${settleKinds}::text[]))
+            or recorded_at <= now() - make_interval(secs => ${settleSeconds}))
      order by recorded_at
      limit ${limit}
   `;

@@ -51,6 +51,7 @@ vi.mock("../db.ts", () => ({
   parkWithdrawnMessage: vi.fn(async () => {}),
   rcEventSeen: vi.fn(async () => false),
   recordRcEvent: vi.fn(async () => {}),
+  admitVendorErasures: vi.fn(async () => 0),
   readOutstandingDeletions: vi.fn(async () => []),
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),

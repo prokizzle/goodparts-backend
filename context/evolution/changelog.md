@@ -39,6 +39,59 @@
   the claim now mirrors the carry instead of deleting the anonymous withdrawals.
 - **Verified**: local `supabase db reset` + `supabase test db`; migration hygiene; backend script
   tests. Nothing was deployed.
+## 2026-10-01 — Account deletion reaches PostHog and RevenueCat (GOO-867)
+
+- Migration `20261001000004_vendor_erasure_on_account_delete.sql`:
+  - `deletion_register` accepts two more kinds, `posthog_person` (ref = `profiles.analytics_id`)
+    and `revenuecat_subscriber` (ref = the uid). The check is re-added `not valid`, as in
+    `20260923000010`.
+  - `profiles.analytics_id uuid not null default gen_random_uuid()`, backfilled. It is the app's
+    PostHog distinct id from now on, so PostHog no longer receives the uid that RevenueCat pairs
+    with an email.
+  - `analytics_identity()`: SECURITY DEFINER, `search_path` pinned, `assert_expected_caller`,
+    authenticated only. It creates the caller's profile if missing and returns its analytics id.
+  - BEFORE DELETE trigger `register_vendor_erasure_on_user_delete` on `auth.users`. It registers
+    the RevenueCat customer on every removal except the claim handoff, and the PostHog person
+    for a permanent account or a self-delete when a profile exists. It swallows its own errors
+    and always returns `old`, like `purge_pgmq_on_user_delete`. The rows land after
+    `delete_account`'s residue count, so that count is unchanged.
+  - The trigger writes to a new `vendor_erasure_inbox`, not to `deletion_register`. The worker
+    running in prod when this merges reads the register oldest first, 25 a pass, and skips
+    unknown kinds without charging an attempt; vendor rows there would fill its batch after
+    about a dozen deletions and stop Storage and AssemblyAI erasure until the worker is
+    redeployed. `admit_vendor_erasures()` (service_role only) moves inbox rows into the register
+    with their `recorded_at`; only the new worker calls it. **Deploy order is safe either way:**
+    the migration first leaves rows waiting in the inbox; the worker deploy turns vendor erasure
+    on.
+  - New `claimed_analytics_ids` and a BEFORE DELETE trigger on `profiles`,
+    `record_claimed_analytics_id`. When a signed-in account deletes another account's profile
+    under an unconsumed claim (`claim_anonymous_data`, `delete_claimed_anonymous_accounts`), the
+    source's analytics id is kept against the destination, and the destination's deletion
+    registers it. PostHog refuses the alias merge into an already-identified person, so the
+    anonymous id can stay a separate person, and the claim deletes the source profile before
+    the source user, so nothing else could register it.
+  - `profiles.analytics_id` NOT NULL goes through a NOT VALID CHECK, VALIDATE, SET NOT NULL, drop
+    CHECK. The CLI applies migrations statement by statement, not in one transaction, so the
+    header claims no atomicity: every statement is re-runnable. `lock_timeout` is 5s.
+- Worker: `posthog-erasure.ts` (persons `bulk_delete` by distinct id, events included; a 2xx means
+  PostHog accepted the request, since it deletes asynchronously) and `revenuecat-erasure.ts`
+  (`DELETE /v1/subscribers/{uid}`; 2xx or 404 confirms). The drain gates each kind on its own
+  config. While a vendor is unconfigured its rows are left out of the work query, so they cannot
+  starve the other kinds. No attempt is charged and one warning per process names the kind,
+  never a ref. Vendor rows are read only once they are 15 minutes old, after the app's last
+  flush and `Purchases.logOut`. A 2xx is not enough on its own: PostHog's `deletion_errors` and
+  RevenueCat's `deleted: false` count as failures. Each drain pass starts with
+  `admitVendorErasures`; a failure there is reported once and does not stop the pass.
+- pgTAP: new `vendor_erasure_on_user_delete_test.sql` and `analytics_identity_test.sql`.
+  `client_grant_surface_test.sql` lists `analytics_identity()`. `delete_claimed_anonymous_test.sql`
+  now scopes its "nothing under the anonymous uid" check to entry residue.
+- `claim_covers_every_account_fk_test.sql` excludes `claimed_analytics_ids.destination_user_id`
+  (a destination column), and `manifests/account-deletion-scope.json` places it under `account`.
+- Integration harness: `deleteUser()` also removes the vendor rows a test user's deletion
+  registers, from the inbox and the register, so they do not pile up across runs.
+- Follow-ups: GOO-881 (the claim source's RevenueCat customer), GOO-882 (PostHog person of an
+  anonymous account an operator sweeps with no claim).
+- Nothing deployed. The owner sets the secrets and runs the worker deploy.
 
 ## 2026-10-01 — Disclosure check covers Sentry, APNs, web billing, AssemblyAI and backups (GOO-868)
 

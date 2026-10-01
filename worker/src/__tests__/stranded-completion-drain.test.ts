@@ -33,6 +33,7 @@ vi.mock("../db.ts", () => ({
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),
   parkWithdrawnMessage: vi.fn(async () => {}),
+  admitVendorErasures: vi.fn(async () => 0),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
   StaleGenerationError: class StaleGenerationError extends Error {},

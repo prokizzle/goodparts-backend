@@ -1,0 +1,268 @@
+-- register_vendor_erasure_on_user_delete: every account removal writes down the PostHog
+-- person and the RevenueCat customer it leaves behind, for the worker's drain (GOO-867).
+--
+-- The rules under test, from 20261001000004:
+--   * the rows go to vendor_erasure_inbox, never straight into deletion_register, so a worker
+--     that predates these kinds never reads them; admit_vendor_erasures() moves them;
+--   * revenuecat_subscriber (ref = uid) on every removal except the claim handoff;
+--   * posthog_person (ref = profiles.analytics_id) only for a permanent account or one that
+--     is deleting itself, and only when a profile exists;
+--   * a claimed or erased-on-behalf anonymous source's analytics id is kept against the
+--     destination (claimed_analytics_ids) and registered when the destination is deleted;
+--   * the trigger's own failure never blocks the deletion;
+--   * delete_account's residue count does not include these rows.
+
+begin;
+select plan(38);
+
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
+values
+  -- Alice: permanent, deletes herself, has a profile and one unpurged audio object.
+  ('a8670000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'alice867@test.dev', now(), now(), false),
+  -- Bob: permanent, removed by an operator (no JWT), has a profile.
+  ('b8670000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'bob867@test.dev', now(), now(), false),
+  -- Carol: permanent, removed by an operator, never had a profile.
+  ('c8670000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'carol867@test.dev', now(), now(), false),
+  -- Dan: the destination of a claim and of a deferred erase.
+  ('d8670000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'dan867@test.dev', now(), now(), false),
+  -- Two anonymous sources owed to Dan: one he claims, one he erases.
+  ('e8670000-0000-0000-0000-000000000005', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  ('f8670000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Gus: anonymous, deletes himself.
+  ('a8670000-0000-0000-0000-000000000007', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Hal: anonymous orphan swept by an operator.
+  ('a8670000-0000-0000-0000-000000000008', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Ivy: permanent, deleted while the register refuses writes.
+  ('a8670000-0000-0000-0000-000000000009', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'ivy867@test.dev', now(), now(), false);
+
+insert into public.profiles (user_id)
+values
+  ('a8670000-0000-0000-0000-000000000001'),
+  ('b8670000-0000-0000-0000-000000000002'),
+  ('d8670000-0000-0000-0000-000000000004'),
+  ('e8670000-0000-0000-0000-000000000005'),
+  ('f8670000-0000-0000-0000-000000000006'),
+  ('a8670000-0000-0000-0000-000000000007'),
+  ('a8670000-0000-0000-0000-000000000008'),
+  ('a8670000-0000-0000-0000-000000000009');
+
+-- The analytics ids, captured before the accounts (and their profiles) go.
+create temp table analytics_ids on commit drop as
+  select user_id, analytics_id::text as ref from public.profiles
+   where user_id::text like '%8670000-0000-0000-0000-%';
+grant select on analytics_ids to authenticated;
+
+insert into storage.objects (bucket_id, name, owner) values
+  ('entry-audio', 'a8670000-0000-0000-0000-000000000001/left.wav',
+   'a8670000-0000-0000-0000-000000000001');
+
+insert into public.account_merge_claims (token, anon_user_id)
+values
+  ('18670000-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'e8670000-0000-0000-0000-000000000005'),
+  ('28670000-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'f8670000-0000-0000-0000-000000000006');
+
+-- ---- 1. Alice deletes herself ----
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8670000-0000-0000-0000-000000000001","role":"authenticated"}';
+select is(public.delete_account(), 1,
+  'delete_account still reports only the entry residue: the vendor rows are not counted');
+set local role postgres;
+
+select is((select count(*)::int from auth.users where id = 'a8670000-0000-0000-0000-000000000001'),
+          0, 'Alice is deleted');
+select is((select artifact_ref from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000001'
+              and artifact_kind = 'revenuecat_subscriber'),
+          'a8670000-0000-0000-0000-000000000001',
+          'a self-delete registers the RevenueCat customer by uid');
+select is((select artifact_ref from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000001'
+              and artifact_kind = 'posthog_person'),
+          (select ref from analytics_ids where user_id = 'a8670000-0000-0000-0000-000000000001'),
+          'a self-delete registers the PostHog person by analytics_id, not by uid');
+select is((select count(*)::int from public.deletion_register
+            where user_id = 'a8670000-0000-0000-0000-000000000001'
+              and artifact_kind in ('posthog_person', 'revenuecat_subscriber')),
+          0, 'nothing vendor-side reaches deletion_register until it is admitted');
+
+-- ---- 2. An operator removes Bob (no JWT) ----
+delete from auth.users where id = 'b8670000-0000-0000-0000-000000000002';
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'b8670000-0000-0000-0000-000000000002'
+              and artifact_kind = 'revenuecat_subscriber'),
+          1, 'an admin delete of a permanent account registers the RevenueCat customer');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'b8670000-0000-0000-0000-000000000002'
+              and artifact_kind = 'posthog_person'),
+          1, 'an admin delete of a permanent account registers the PostHog person');
+
+-- ---- 3. Carol never had a profile ----
+delete from auth.users where id = 'c8670000-0000-0000-0000-000000000003';
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'c8670000-0000-0000-0000-000000000003'
+              and artifact_kind = 'posthog_person'),
+          0, 'no profile means no analytics id and no PostHog row');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'c8670000-0000-0000-0000-000000000003'
+              and artifact_kind = 'revenuecat_subscriber'),
+          1, 'the RevenueCat customer is registered without a profile');
+
+-- ---- 4. Dan claims the first anonymous journal: the handoff registers nothing ----
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"d8670000-0000-0000-0000-000000000004","role":"authenticated"}';
+select lives_ok(
+  $$ select public.claim_anonymous_data('18670000-aaaa-aaaa-aaaa-aaaaaaaaaaaa') $$,
+  'Dan claims the anonymous journal'
+);
+set local role postgres;
+select is((select count(*)::int from auth.users where id = 'e8670000-0000-0000-0000-000000000005'),
+          0, 'the claimed anonymous account is gone');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'e8670000-0000-0000-0000-000000000005'
+               or artifact_ref in ('e8670000-0000-0000-0000-000000000005',
+                                   (select ref from analytics_ids
+                                     where user_id = 'e8670000-0000-0000-0000-000000000005'))),
+          0, 'the claim handoff registers neither vendor record for its source');
+select is((select destination_user_id::text from public.claimed_analytics_ids
+            where analytics_id::text = (select ref from analytics_ids
+                                         where user_id = 'e8670000-0000-0000-0000-000000000005')),
+          'd8670000-0000-0000-0000-000000000004',
+          'the claimed source''s analytics id is kept against the destination');
+
+-- ---- 5. Dan erases the second anonymous journal on his own behalf ----
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"d8670000-0000-0000-0000-000000000004","role":"authenticated"}';
+select lives_ok(
+  $$ select public.delete_claimed_anonymous_accounts(array['28670000-bbbb-bbbb-bbbb-bbbbbbbbbbbb']::uuid[]) $$,
+  'Dan erases the anonymous journal owed to him'
+);
+set local role postgres;
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'f8670000-0000-0000-0000-000000000006'
+              and artifact_kind = 'revenuecat_subscriber'
+              and artifact_ref = 'f8670000-0000-0000-0000-000000000006'),
+          1, 'an erased anonymous source''s RevenueCat customer is registered under its own uid');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind = 'posthog_person'
+              and artifact_ref = (select ref from analytics_ids
+                                   where user_id = 'f8670000-0000-0000-0000-000000000006')),
+          0, 'but not its PostHog id, which resolves to the live destination''s merged person');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'd8670000-0000-0000-0000-000000000004'
+              and artifact_kind in ('posthog_person', 'revenuecat_subscriber')),
+          0, 'nothing vendor-side is registered under the live destination');
+select is((select destination_user_id::text from public.claimed_analytics_ids
+            where analytics_id::text = (select ref from analytics_ids
+                                         where user_id = 'f8670000-0000-0000-0000-000000000006')),
+          'd8670000-0000-0000-0000-000000000004',
+          'an erased-on-behalf source''s analytics id is kept against the destination too');
+
+-- ---- 6. Gus, anonymous, deletes himself ----
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8670000-0000-0000-0000-000000000007","role":"authenticated"}';
+select lives_ok($$ select public.delete_account() $$, 'an anonymous account can delete itself');
+set local role postgres;
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000007'
+              and artifact_kind in ('posthog_person', 'revenuecat_subscriber')),
+          2, 'an anonymous self-delete registers both vendor records');
+select is((select count(*)::int from public.claimed_analytics_ids
+            where analytics_id::text = (select ref from analytics_ids
+                                         where user_id = 'a8670000-0000-0000-0000-000000000007')),
+          0, 'a self-delete keeps no claimed analytics id');
+
+-- ---- 7. An operator sweeps Hal, an anonymous orphan ----
+delete from auth.users where id = 'a8670000-0000-0000-0000-000000000008';
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000008'
+              and artifact_kind = 'posthog_person'),
+          0, 'an admin sweep of an anonymous account leaves PostHog alone');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000008'
+              and artifact_kind = 'revenuecat_subscriber'),
+          1, 'but registers its RevenueCat customer');
+select is((select count(*)::int from public.claimed_analytics_ids
+            where analytics_id::text = (select ref from analytics_ids
+                                         where user_id = 'a8670000-0000-0000-0000-000000000008')),
+          0, 'an operator sweep keeps no claimed analytics id');
+
+-- ---- 7b. Dan, the destination, deletes himself: the claimed ids go with him ----
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"d8670000-0000-0000-0000-000000000004","role":"authenticated"}';
+select lives_ok($$ select public.delete_account() $$, 'the destination deletes himself');
+set local role postgres;
+select set_eq(
+  $$ select artifact_ref from public.vendor_erasure_inbox
+      where user_id = 'd8670000-0000-0000-0000-000000000004'
+        and artifact_kind = 'posthog_person' $$,
+  $$ select ref from analytics_ids
+      where user_id in ('d8670000-0000-0000-0000-000000000004',
+                        'e8670000-0000-0000-0000-000000000005',
+                        'f8670000-0000-0000-0000-000000000006') $$,
+  'the destination''s deletion registers its own analytics id and every id claimed into it');
+select is((select count(*)::int from public.claimed_analytics_ids
+            where destination_user_id = 'd8670000-0000-0000-0000-000000000004'),
+          0, 'the claimed ids cascade away with the destination');
+
+-- ---- 8. The trigger's failure never blocks the deletion ----
+-- A constraint no row can satisfy makes every register insert fail. It is added NOT VALID so
+-- the rows already written stay put, and rolled back with the rest of this file.
+alter table public.vendor_erasure_inbox
+  add constraint vendor_test_refuses_writes check (false) not valid;
+select lives_ok(
+  $$ delete from auth.users where id = 'a8670000-0000-0000-0000-000000000009' $$,
+  'a register that refuses the write does not fail the deletion'
+);
+select is((select count(*)::int from auth.users where id = 'a8670000-0000-0000-0000-000000000009'),
+          0, 'the account is deleted all the same');
+alter table public.vendor_erasure_inbox drop constraint vendor_test_refuses_writes;
+
+-- ---- 9. The trigger and its function ----
+select is((select count(*)::int from pg_trigger t
+            where t.tgrelid = 'auth.users'::regclass
+              and t.tgname = 'register_vendor_erasure_on_user_delete'
+              and not t.tgisinternal),
+          1, 'the trigger is installed on auth.users');
+select ok(
+  not has_function_privilege('authenticated', 'public.register_vendor_erasure_on_user_delete()', 'execute')
+  and not has_function_privilege('anon', 'public.register_vendor_erasure_on_user_delete()', 'execute'),
+  'no client role can execute the trigger function'
+);
+
+
+-- ---- 10. Admitting: the inbox moves into the register, recorded_at kept ----
+create temp table inbox_before on commit drop as
+  select artifact_kind, artifact_ref, recorded_at from public.vendor_erasure_inbox;
+select ok((select count(*) from inbox_before) > 0, 'the deletions above left rows in the inbox');
+select is(public.admit_vendor_erasures(), (select count(*)::int from inbox_before),
+          'admit_vendor_erasures moves every waiting row and says how many');
+select is_empty(
+  $$ select artifact_kind, artifact_ref, recorded_at from inbox_before
+     except
+     select artifact_kind, artifact_ref, recorded_at from public.deletion_register $$,
+  'every admitted row is in deletion_register with the deletion''s recorded_at');
+select is((select count(*)::int from public.vendor_erasure_inbox), 0, 'the inbox is empty');
+select is(public.admit_vendor_erasures(), 0, 'admitting an empty inbox is a no-op');
+select ok(
+  not has_function_privilege('authenticated', 'public.admit_vendor_erasures(integer)', 'execute')
+  and not has_function_privilege('anon', 'public.admit_vendor_erasures(integer)', 'execute')
+  and has_function_privilege('service_role', 'public.admit_vendor_erasures(integer)', 'execute'),
+  'only the service role can admit');
+select ok(
+  not has_table_privilege('authenticated', 'public.vendor_erasure_inbox', 'select')
+  and not has_table_privilege('authenticated', 'public.claimed_analytics_ids', 'select')
+  and not has_table_privilege('anon', 'public.vendor_erasure_inbox', 'select')
+  and not has_table_privilege('anon', 'public.claimed_analytics_ids', 'select'),
+  'no client role can read the inbox or the claimed ids');
+
+select * from finish();
+rollback;

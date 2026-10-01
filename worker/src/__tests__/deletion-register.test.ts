@@ -5,6 +5,7 @@ import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 // bindings deletion-register.ts imports are needed here (unlike worker-concurrency.test.ts,
 // whose mock has to cover worker.ts's whole transitive surface).
 vi.mock("../db.ts", () => ({
+  admitVendorErasures: vi.fn(async () => 0),
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
@@ -23,15 +24,30 @@ vi.mock("../storage.ts", () => ({
 vi.mock("../assemblyai.ts", () => ({
   eraseTranscript: vi.fn(async () => {}),
 }));
+vi.mock("../posthog-erasure.ts", () => ({
+  isPostHogErasureConfigured: vi.fn(() => true),
+  erasePostHogPerson: vi.fn(async () => {}),
+}));
+vi.mock("../revenuecat-erasure.ts", () => ({
+  isRevenueCatErasureConfigured: vi.fn(() => true),
+  eraseRevenueCatSubscriber: vi.fn(async () => {}),
+}));
 vi.mock("../sentry.ts", () => ({ captureError: vi.fn() }));
 
 import {
   DELETION_DRAIN_BATCH,
   DELETION_MAX_ATTEMPTS,
   DELETION_PASS_BUDGET_MS,
+  VENDOR_ADMIT_BATCH,
+  VENDOR_ARTIFACT_KINDS,
+  VENDOR_SETTLE_SECONDS,
   drainDeletionRegister,
+  resetUnconfiguredVendorWarnings,
 } from "../deletion-register.ts";
+import { erasePostHogPerson, isPostHogErasureConfigured } from "../posthog-erasure.ts";
+import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "../revenuecat-erasure.ts";
 import {
+  admitVendorErasures,
   countBlockedDeletions,
   markDeletionErased,
   readOutstandingDeletions,
@@ -80,11 +96,17 @@ beforeEach(() => {
   // Reset as well as cleared: clearAllMocks keeps implementations, so a rejection one test
   // sets, or a mock*Once a failing test never used up, would carry into every test after it.
   vi.mocked(countBlockedDeletions).mockReset().mockResolvedValue(0);
+  vi.mocked(admitVendorErasures).mockReset().mockResolvedValue(0);
   vi.mocked(readOutstandingDeletions).mockReset().mockResolvedValue([]);
   vi.mocked(eraseStorageObject).mockReset().mockResolvedValue(undefined);
   vi.mocked(eraseTranscript).mockReset().mockResolvedValue(undefined);
   vi.mocked(markDeletionErased).mockReset().mockResolvedValue(undefined);
   vi.mocked(recordDeletionFailure).mockReset().mockResolvedValue(undefined);
+  vi.mocked(isPostHogErasureConfigured).mockReset().mockReturnValue(true);
+  vi.mocked(isRevenueCatErasureConfigured).mockReset().mockReturnValue(true);
+  vi.mocked(erasePostHogPerson).mockReset().mockResolvedValue(undefined);
+  vi.mocked(eraseRevenueCatSubscriber).mockReset().mockResolvedValue(undefined);
+  resetUnconfiguredVendorWarnings();
 });
 
 describe("drainDeletionRegister — confirmed erasure", () => {
@@ -187,6 +209,7 @@ describe("drainDeletionRegister — bounds", () => {
     expect(readOutstandingDeletions).toHaveBeenCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: [] }),
     );
     expect(DELETION_DRAIN_BATCH).toBeGreaterThan(0);
   });
@@ -625,3 +648,148 @@ describe("drainDeletionRegister — transient connection errors (GOO-756)", () =
     expect(freshTransient.dbConnectionStreak.fail(START + ESCALATE_AFTER_MS + 2 * POLL_MS)).toBe(5);
   });
 });
+
+// GOO-867: the vendor records an account deletion leaves at PostHog and RevenueCat.
+describe("drainDeletionRegister — vendor records", () => {
+  const ANALYTICS_ID = "0b6f1f5e-1d0c-4c55-9e43-6c7f0f1a2b3c";
+
+  it("erases a PostHog person by its analytics id and marks it erased", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 21, artifactKind: "posthog_person", artifactRef: ANALYTICS_ID }),
+    ]);
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(erasePostHogPerson).toHaveBeenCalledWith(ANALYTICS_ID);
+    expect(markDeletionErased).toHaveBeenCalledWith(21);
+  });
+
+  it("erases a RevenueCat customer by uid and marks it erased", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 22, artifactKind: "revenuecat_subscriber", artifactRef: USER }),
+    ]);
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(eraseRevenueCatSubscriber).toHaveBeenCalledWith(USER);
+    expect(markDeletionErased).toHaveBeenCalledWith(22);
+  });
+
+  it("waits for a vendor row to settle before reading it", async () => {
+    await drainDeletionRegister();
+
+    expect(readOutstandingDeletions).toHaveBeenCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({
+        settleKinds: VENDOR_ARTIFACT_KINDS,
+        settleSeconds: VENDOR_SETTLE_SECONDS,
+      }),
+    );
+    expect(VENDOR_SETTLE_SECONDS).toBeGreaterThanOrEqual(10 * 60);
+  });
+
+  it("leaves an unconfigured vendor's rows out of the batch, so they cannot starve the rest", async () => {
+    vi.mocked(isPostHogErasureConfigured).mockReturnValue(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await drainDeletionRegister();
+
+    expect(readOutstandingDeletions).toHaveBeenCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: ["posthog_person"] }),
+    );
+    warn.mockRestore();
+  });
+
+  it("warns about an unconfigured vendor once per process, without any ref", async () => {
+    vi.mocked(isRevenueCatErasureConfigured).mockReturnValue(false);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await drainDeletionRegister();
+    await drainDeletionRegister();
+    await drainDeletionRegister();
+
+    const lines = warn.mock.calls.filter((c) => String(c[0]).includes("vendor erasure unconfigured"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("revenuecat_subscriber");
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(USER);
+    warn.mockRestore();
+  });
+
+  it("skips a row whose key went missing after the read, charging no attempt", async () => {
+    // Configured when the batch is chosen, gone by the time the row is reached.
+    vi.mocked(isPostHogErasureConfigured).mockReturnValueOnce(true).mockReturnValue(false);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 23, artifactKind: "posthog_person", artifactRef: ANALYTICS_ID }),
+    ]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(erasePostHogPerson).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(ANALYTICS_ID);
+    warn.mockRestore();
+  });
+
+  it("records a refused vendor delete as a failed attempt, never as an erasure", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 24, artifactKind: "revenuecat_subscriber", artifactRef: USER }),
+    ]);
+    vi.mocked(eraseRevenueCatSubscriber).mockRejectedValue(
+      new Error("revenuecat subscriber delete failed: 500"),
+    );
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(recordDeletionFailure).toHaveBeenCalledWith(24, "revenuecat subscriber delete failed: 500");
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    // The failure log names the register row and its kind, not the uid it erases.
+    expect(JSON.stringify(err.mock.calls)).not.toContain(USER);
+    err.mockRestore();
+  });
+});
+
+// GOO-867. The trigger writes vendor rows to an inbox the previous worker never reads; this
+// worker admits them into the register at the start of each pass, so deploying it is what turns
+// vendor erasure on, and an old worker's oldest-first batch is never filled with kinds it skips.
+describe("drainDeletionRegister — admitting vendor rows", () => {
+  it("admits the inbox before it reads the work queue", async () => {
+    await drainDeletionRegister(createFailureStreak());
+
+    expect(admitVendorErasures).toHaveBeenCalledWith(VENDOR_ADMIT_BATCH);
+    expect(vi.mocked(admitVendorErasures).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(readOutstandingDeletions).mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("still erases what is in the register when admitting fails, and reports that once", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(admitVendorErasures).mockRejectedValue(
+      Object.assign(new Error("function public.admit_vendor_erasures(integer) does not exist"), {
+        code: "42883",
+      }),
+    );
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([row({ id: 31 })]);
+
+    expect(await drainDeletionRegister(createFailureStreak())).toBe(1);
+    expect(await drainDeletionRegister(createFailureStreak())).toBe(1);
+
+    expect(markDeletionErased).toHaveBeenCalledWith(31);
+    expect(captureError).toHaveBeenCalledTimes(1);
+    expect(captureError).toHaveBeenCalledWith(expect.any(Error), { flow: "admitVendorErasures" });
+    err.mockRestore();
+  });
+
+  it("treats a dropped connection while admitting as the pass's failure, without an event", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.mocked(admitVendorErasures).mockRejectedValue(reset());
+
+    await expect(drainDeletionRegister(createFailureStreak())).resolves.toBe(0);
+
+    expect(readOutstandingDeletions).not.toHaveBeenCalled();
+    expect(captureError).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});
+

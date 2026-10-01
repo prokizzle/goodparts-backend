@@ -192,6 +192,8 @@ select set_eq(
        -- Every one is authenticated-only. None is callable by anon: the merge-claim pair is
        -- called only after requireSupabaseSession(), and an anonymous SESSION runs as
        -- `authenticated` -- the `anon` role is a request with no JWT at all.
+       -- GOO-867: the caller's own random PostHog distinct id, from auth.uid(), pinned.
+       ('analytics_identity()',                              'authenticated'),
        ('claim_anonymous_data(uuid)',                        'authenticated'),
        ('create_merge_claim()',                              'authenticated'),
        ('consume_mcp_entry_read()',                          'authenticated'),

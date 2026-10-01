@@ -227,6 +227,24 @@ export const config = {
   adminSecret: process.env.ADMIN_SECRET ?? "",
 
   /**
+   * Vendor erasure on account deletion (GOO-867). Each is read by name and set by the owner;
+   * none is required to boot. While a kind is unconfigured the deletion_register drain leaves
+   * its rows outstanding, spends no attempt on them and logs that once per process, so the
+   * records are erased as soon as a configured worker revision is serving.
+   *
+   * posthog.apiHost is PostHog's PRIVATE API host (https://us.posthog.com or
+   * https://eu.posthog.com), not the ingest host the app sends events to. The personal API key
+   * should carry the person:write scope and nothing else.
+   */
+  posthog: {
+    personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY ?? "",
+    projectId: process.env.POSTHOG_PROJECT_ID ?? "",
+    apiHost: process.env.POSTHOG_API_HOST ?? "",
+  },
+  /** RevenueCat v1 secret API key, for DELETE /v1/subscribers/{app_user_id} (GOO-867). */
+  revenueCatSecretApiKey: process.env.REVENUECAT_SECRET_API_KEY ?? "",
+
+  /**
    * Raw APNs credentials, used only to END a Live Activity (GOO-355).
    *
    * Separate from the Expo push path and not replaceable by it: Expo's service does not

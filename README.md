@@ -137,6 +137,13 @@ MAX_ATTEMPTS=3
 PORT=8080
 REVENUECAT_WEBHOOK_SECRET=...
 ADMIN_SECRET=...
+
+# Vendor erasure on account deletion (GOO-867). Optional: while unset, the
+# deletion_register drain leaves that vendor's rows outstanding and logs it once.
+POSTHOG_PERSONAL_API_KEY=...        # person:write scope only
+POSTHOG_PROJECT_ID=...
+POSTHOG_API_HOST=https://us.posthog.com   # private API host, not the ingest host
+REVENUECAT_SECRET_API_KEY=...       # v1 secret key, for DELETE /v1/subscribers
 SENTRY_DSN=...
 DB_SSL=disable                     # local development only
 DB_POOL_MAX=5
