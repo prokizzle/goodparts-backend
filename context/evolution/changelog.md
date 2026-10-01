@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-01 — Disclosure check covers Sentry, APNs, web billing, AssemblyAI and backups (GOO-868)
+
+- New `scripts/disclosure-claims.test.mjs` holds the recipient entries in
+  `apps/goodparts-web/src/lib/subprocessors.json` to the code that feeds them: the app's Sentry
+  user, sample rates, replay and screenshot settings and the worker's scrubbing; the four APNs
+  Live Activity labels in `worker/src/apns.ts`; the email passed to RevenueCat Web Billing; the
+  AssemblyAI EU endpoint and transcript DELETE in both the worker and the transcribe function;
+  and the 7-day backup window and six-month ceiling on the public pages. No backend code changed;
+  nothing was deployed.
+
 ## 2026-10-01 — Disclosure check holds the Expo entry to the push payload (GOO-876)
 
 - `scripts/provider-disclosure.test.mjs` reads `worker/src/push.ts`. It fails if the Expo entry in

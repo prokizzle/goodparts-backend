@@ -36,6 +36,8 @@ name: Scripts
 #   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
 #     backend/supabase/**), the four public pages that describe account deletion, and every
 #     app-owned migration directory, apps/*/supabase/migrations (GOO-849)
+#   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
+#     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -79,6 +81,13 @@ on:
       # ...and asserts the required `ci` job runs it unguarded.
       - ".github/workflows/ci.yml"
       - ".github/workflows/backend-scripts.yml"
+      # disclosure-claims.test.mjs holds recipient entries to the code feeding them (GOO-868).
+      - "apps/goodparts/app/_layout.tsx"
+      - "apps/goodparts/src/services/sentry.ts"
+      - "backend/worker/src/sentry.ts"
+      - "backend/worker/src/apns.ts"
+      - "backend/worker/src/assemblyai.ts"
+      - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
   push:
     branches:
       - main
@@ -121,6 +130,13 @@ on:
       # ...and asserts the required `ci` job runs it unguarded.
       - ".github/workflows/ci.yml"
       - ".github/workflows/backend-scripts.yml"
+      # disclosure-claims.test.mjs holds recipient entries to the code feeding them (GOO-868).
+      - "apps/goodparts/app/_layout.tsx"
+      - "apps/goodparts/src/services/sentry.ts"
+      - "backend/worker/src/sentry.ts"
+      - "backend/worker/src/apns.ts"
+      - "backend/worker/src/assemblyai.ts"
+      - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
 
 concurrency:
   group: scripts-${{ github.event.pull_request.number || github.ref }}

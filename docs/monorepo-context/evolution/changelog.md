@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-01 — Scripts workflow filters on the code behind the recipient entries (GOO-868)
+
+- `backend/scripts/disclosure-claims.test.mjs` reads the app's `_layout.tsx` and
+  `src/services/sentry.ts`, the worker's `sentry.ts`, `apns.ts` and `assemblyai.ts`, and the web
+  upgrade page, so `.github/workflows/backend-scripts.yml` filters on those files in both
+  `pull_request` and `push`. Merging deploys the policy text through goodparts-web's Vercel project.
+
 ## 2026-10-01 — Expo listed as a recipient; Scripts workflow filters on the worker's push.ts (GOO-876)
 
 - The public provider inventory gains Expo, covering push-token registration, completion pushes
