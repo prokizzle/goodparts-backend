@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-09-30 — Sentry scrubber sanitizes spans in all four copies (GOO-877)
+
+- The authority (`apps/goodparts/src/services/sentryScrub.ts`) and its three copies now scrub a
+  transaction's spans, the trace context's root-span data and the request URL and query string:
+  sensitive query and fragment parameters, URL credentials and UUIDs are masked, and span
+  attributes go through the content-key denylist at any depth. `email` joins the denylist. Every
+  app's `beforeSendTransaction` already ran through `scrubEventSafely`; the worker now does too,
+  though it sends no transactions. Fingerprints for GoodParts, BecomingOne, Shanks Awareness and
+  Simple Rituals are unchanged on both platforms. Review follow-ups: the quoted-field scan is
+  linear again on hyphen runs, email addresses are filtered in free text and URLs, and fetch, xhr
+  and http breadcrumbs get the span URL treatment too (the worker had no breadcrumb URL sanitizer;
+  the apps' own `sanitizeBreadcrumbUrl` still runs first).
+
 ## 2026-09-30 — Sentry scrubber gets a fourth copy, in Simple Rituals (SIM-237)
 
 - The content scrubber now has four copies: GoodParts' (`apps/goodparts/src/services/sentryScrub.ts`,

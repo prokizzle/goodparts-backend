@@ -97,6 +97,9 @@ export function initSentry(): void {
       // are entry text, transcripts and model output.
       includeLocalVariables: false,
       beforeSend,
+      // tracesSampleRate is 0, so no transaction is sent today. Should tracing ever be turned on, its
+      // spans carry request URLs with query strings, and transactions skip beforeSend (GOO-877).
+      beforeSendTransaction: scrubEventSafely,
       // The console integration's breadcrumbs render whatever was logged, including a postgres.js
       // error's `detail`, which quotes the failing row (GOO-865). A breadcrumb that cannot be
       // scrubbed is dropped: the SDK does not catch a throw here, so it would reach the logger.

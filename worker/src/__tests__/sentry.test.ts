@@ -67,6 +67,26 @@ describe("initSentry — content scrubbing (GOO-865)", () => {
     expect(options().tracesSampleRate).toBe(0);
   });
 
+  it("scrubs a transaction's span URLs, should tracing ever be turned on (GOO-877)", () => {
+    const sendTransaction = options().beforeSendTransaction;
+    const transaction: Sentry.Event & { type: "transaction" } = {
+      type: "transaction",
+      spans: [
+        {
+          span_id: "s",
+          trace_id: "t",
+          start_timestamp: 1,
+          data: { "http.url": "https://h.co/a?apikey=k&page=1", "http.query": "?token=t" },
+        },
+      ],
+    };
+
+    expect(sendTransaction?.(transaction, {})).toEqual({
+      ...transaction,
+      spans: [{ ...transaction.spans?.[0], data: { "http.url": "https://h.co/a?apikey=[Filtered]&page=1", "http.query": "?token=[Filtered]" } }],
+    });
+  });
+
   it("sends a fail-closed event when a value cannot be scrubbed, instead of losing it", () => {
     const send = options().beforeSend;
     const event: Sentry.ErrorEvent = {

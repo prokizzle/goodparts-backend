@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-09-30 — Scrubber sanitizes spans; `email` is content (GOO-877)
+
+- `worker/src/sentry-scrub.ts` takes the app copy's change, which its parity test requires: span
+  descriptions and attributes, the trace context's root-span `data` and the request URL and query
+  string lose sensitive parameters, credentials and UUIDs, and `email` joins the content-key
+  denylist. `sentry.ts` now sets `beforeSendTransaction: scrubEventSafely`. `tracesSampleRate` is
+  0, so no transaction is sent today; the hook covers tracing if it is ever turned on. Takes
+  effect with the held worker redeploy; nothing was deployed.
+  Review follow-ups, same body as the app copy: a linear `QUOTED_FIELD_START`, email addresses
+  filtered in free text and URLs, and breadcrumb data URL-sanitized, so a PostgREST call's
+  `http.query` (`user_id=eq.…`, `email=eq.…`) no longer reaches Sentry in an error event's
+  breadcrumbs. The request's headers and tuple-form query string are scrubbed and an unscrubbable
+  transaction is dropped.
+
 ## 2026-09-30 — Scrubber denylist matches the app's (SIM-237)
 
 - `worker/src/sentry-scrub.ts` takes the same additions as the GoodParts app's copy (the Simple
