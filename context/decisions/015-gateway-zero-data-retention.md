@@ -151,6 +151,27 @@ content that entry does not name (`worker/src/reembed-disclosure.ts`). The runbo
 sequence. The script runs only when a person invokes it, never from CI or Cloud Run, and logs
 no text.
 
+## Amendment — 2026-10-01: the worker leaves the gateway too (GOO-875)
+
+The worker now runs on Amazon Bedrock (decision 005, GOO-875 amendment), so the per-request ZDR,
+no-prompt-training and allowlist mechanism this decision describes no longer covers any
+production request. Background journal analysis and embeddings rest on the same three points as
+the GOO-873 amendment above: the host is fixed in code (the worker's `bedrock.ts` and its signer
+refuse any other host, and `scripts/provider-disclosure.test.mjs` fails on a new URL), AWS's
+documented no-training and no-sharing behaviour, and the account settings. The account settings
+were read back on 2026-10-01: Bedrock's data retention mode is `none`, so Bedrock refuses any
+model that would need to store prompts or outputs, and model invocation logging is off. The
+published inventory has stated both since GOO-885.
+
+The gateway mechanism above still applies to one case: a rollback. Until the gateway key is
+revoked (after two clean weeks), setting `LLM_PROVIDER` back sends the worker's traffic through
+the gateway under ZDR and the allowlist again, and the inventory keeps the AI Gateway providers
+listed, as a fallback only, for that reason. The rollback procedure is in decision 005's GOO-875
+amendment and the runbook (`context/drafts/goo-874-embedding-1024-runbook.md`, step 5). When
+the key is revoked, this decision is historical, and the open contractual question above goes
+with the gateway. The equivalent question for AWS (whether the account's terms bind the
+documented Bedrock behaviour) stays with the owner.
+
 ## Related
 
 - [App decision 015 — Analysis Runs in the Cloud](../../../apps/goodparts/context/decisions/015-cloud-analysis.md) — the same reasoning for the previous provider; stale on mechanism
@@ -167,5 +188,7 @@ no text.
   is swapped — each changes who can receive journal text.
 - **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock
   directly; ZDR and the allowlist cover the worker only.
+- **Amended**: 2026-10-01 (GOO-875): the worker calls Bedrock directly too; ZDR and the
+  allowlist cover only a rollback to the gateway, until its key is revoked.
 - **Historical**: the `openrouter.ts` comparisons above refer to the rollback adapter that
   GOO-864 (2026-09-30) deleted; the gateway is now the only route (decision 005 amendment).

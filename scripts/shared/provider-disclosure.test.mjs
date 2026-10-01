@@ -257,8 +257,35 @@ test('the interim "either route" wording goes when the worker routes to Bedrock'
   // sentence is stale and this fails until it is edited with the flip.
   const live = read(new URL('../worker/service.yaml', import.meta.url));
   assert.deepEqual(staleCutOverWording(live, inventory), []);
-  assert.ok(staleCutOverWording(cutOverDeployment(live), inventory).length > 0 || routesWorkerToBedrock(live),
-    'the guard should bite on the current interim wording under a simulated flip');
+  // GOO-875 flipped service.yaml and removed the sentence, so the live inventory no longer shows
+  // the guard biting. The pre-flip wording, held as a fixture, still has to be refused.
+  const interim = {
+    services: [{
+      name: 'Amazon Web Services (Amazon Bedrock, US East)',
+      data: 'Journal text you record or save.',
+      purpose: 'Background journal analysis and embeddings are moving from AI Gateway to Amazon Bedrock; while that move is under way, either route may handle them.',
+    }],
+  };
+  assert.equal(staleCutOverWording(cutOverDeployment(live), interim).length, 1,
+    'the guard should bite on the interim wording once the worker routes to Bedrock');
+});
+
+test('the inventory says the worker no longer uses AI Gateway once service.yaml routes to Bedrock', () => {
+  // GOO-875. The gateway key stays mounted for a rollback, so the Vercel entry and the gateway
+  // section stay published, but neither may still read as the current route for analysis.
+  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  if (!routesWorkerToBedrock(live)) return;
+  const vercel = inventory.services.find(({ name }) => name === 'Vercel');
+  assert.doesNotMatch(vercel.purpose, /route background analysis and embedding requests to the inference providers/i,
+    'the Vercel entry still describes AI Gateway as the live analysis route');
+  assert.match(vercel.purpose, /no longer handles background journal analysis or embeddings/);
+  assert.match(vercel.purpose, /short-term fallback/);
+  assert.match(inventory.gatewayData, /short-term fallback only/);
+  // The gateway section still names the content a fallback would send there.
+  assert.match(inventory.gatewayData, /journal text and derived journal context/);
+  // Revoking the key ends the fallback; at that point the gateway disclosure is removed with it.
+  assert.match(live, /- name: AI_GATEWAY_API_KEY\n/,
+    'the gateway key is no longer mounted: remove the AI Gateway entry and section from the inventory');
 });
 
 test('a simulated flip fails while the Bedrock entry names only the edge functions\' traffic', () => {

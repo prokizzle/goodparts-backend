@@ -9,8 +9,9 @@ function required(name: string): string {
 }
 
 /**
- * The LLM routes the worker knows (GOO-872). Unset or "vercel" is Vercel AI Gateway, the
- * route production runs today; "bedrock" is AWS Bedrock in us-east-1, called directly.
+ * The LLM routes the worker knows (GOO-872). "bedrock" is AWS Bedrock in us-east-1, called
+ * directly, which production runs since the GOO-875 cut-over; unset or "vercel" is Vercel AI
+ * Gateway, kept only as the rollback until its key is revoked.
  * Anything else stops the boot in llm/factory.ts (decision 007); here it only picks which
  * defaults to read, so that the factory, not an import, reports the bad value.
  */

@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-01 — Worker switches background analysis and embeddings to Amazon Bedrock (GOO-875)
+
+- `worker/service.yaml` sets `LLM_PROVIDER=bedrock` and `EMBEDDING_DIMENSIONS=1024`, the block
+  GOO-872 left commented. No `MODEL_*` entry is set: `config.ts` defaults to the GOO-871 lineup
+  (DeepSeek V3.2 for analysis and the part/person summaries, Qwen3 Next for cleaning, GLM-5 for
+  synthesizing, Titan Text Embeddings V2 at 1024). `embedding-width.ts` moves every read and
+  write to the `_1024` columns, and the GOO-880 per-width thresholds take effect with it.
+- Preconditions held on 2026-10-01: GOO-874's expand migration applied; the 1024 backfill done
+  (entries 78/78, corpus 22, parts 15, persons 18); the Bedrock `embed-query`, `recall-answer`
+  and `suggest-part-names` deployed (`embed-query` verified at 1024 dimensions, `llm_calls`
+  provider `bedrock`); worker revision 00079 running as `goodparts-worker@`, still on the
+  gateway; an STS smoke as that account passing for all four models; GOO-885's widened
+  disclosure live. The owner approved the cut-over.
+- `AI_GATEWAY_API_KEY` stays mounted. `config.ts` does not require it on the Bedrock route; it is
+  there so the rollback is the reverse env change (delete both entries, `./worker/deploy-config.sh`).
+  After two clean weeks the key is revoked, its mount and the inventory's AI Gateway wording
+  are removed, and the 1536 objects are contracted (runbook step 7).
+- `apps/goodparts-web/src/lib/subprocessors.json`: the Amazon Bedrock entry states that
+  background journal analysis and embeddings run there; the Vercel entry and the AI Gateway
+  section say the gateway is a short-term fallback only. `scripts/provider-disclosure.test.mjs`
+  keeps the interim-wording guard biting through a fixture (the live inventory no longer
+  carries that sentence) and adds a check that, while `service.yaml` routes to Bedrock, the
+  inventory describes AI Gateway as a fallback and the key is still mounted.
+- Not deployed by this change. Apply with `./worker/deploy-config.sh`, then confirm new
+  `llm_calls` rows carry provider `bedrock` and new entries fill `embedding_1024`. Then run the
+  backfill again for entries the gateway embedded after step 3 (runbook step 6).
+
 ## 2026-10-01 — Disclosure gates hold the Bedrock entry to the backfill and the flip (GOO-885)
 
 - `worker/src/__tests__/reembed-disclosure.test.ts` now runs `undisclosedReembedTargets`

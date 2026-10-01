@@ -190,22 +190,25 @@ spec:
             # clients by design.
             - name: SENTRY_DSN
               value: https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176
-            # LLM route (GOO-864, GOO-872). Unset = Vercel AI Gateway, which production runs
-            # until the cut-over. The worker boots on unset, "vercel" or "bedrock" and refuses
-            # anything else (llm/factory.ts).
+            # LLM route (GOO-864, GOO-872, GOO-875). Amazon Bedrock in us-east-1, called directly:
+            # background journal analysis and every embedding the worker writes. The worker boots
+            # on unset, "vercel" or "bedrock" and refuses anything else (llm/factory.ts).
             #
-            # Bedrock (AWS us-east-1, called directly) is built but NOT switched on: the flip
-            # is GOO-875. Titan V2 writes 1024-wide vectors, which go to the embedding_1024
-            # columns GOO-874's expand migration added beside the 1536 ones, so the flip needs
-            # that migration applied and, first, the 1024 backfill
-            # (worker/scripts/reembed-1024.ts; context/drafts/goo-874-embedding-1024-runbook.md).
-            # The worker refuses to boot when EMBEDDING_DIMENSIONS and the route disagree.
-            # The cut-over uncomments exactly this block:
+            # Cut-over approved 2026-10-01 (GOO-875), after GOO-874's expand migration and the 1024
+            # backfill (worker/scripts/reembed-1024.ts; context/drafts/goo-874-embedding-1024-runbook.md).
+            # Titan V2 writes 1024-wide vectors to the embedding_1024 columns, so the two values
+            # below move together: the worker refuses to boot when EMBEDDING_DIMENSIONS and the
+            # route disagree, and embedding-width.ts picks the columns from the width.
             #
-            # - name: LLM_PROVIDER
-            #   value: bedrock
-            # - name: EMBEDDING_DIMENSIONS
-            #   value: "1024"
+            # Rollback = delete these two entries (unset is the gateway at 1536) and run
+            # ./worker/deploy-config.sh, with the interim gateway wording restored in
+            # subprocessors.json in the same PR (decision 005, GOO-875 amendment). That is why
+            # AI_GATEWAY_API_KEY stays mounted below until the flip has held for two clean
+            # weeks; then the key is revoked and the mount goes.
+            - name: LLM_PROVIDER
+              value: bedrock
+            - name: EMBEDDING_DIMENSIONS
+              value: "1024"
             #
             # No AWS credentials go here, ever. On Cloud Run the adapter mints a Google ID token
             # for this service's account (audience goodparts-bedrock) from the metadata server
@@ -213,11 +216,11 @@ spec:
             # arn:aws:iam::063331380238:role/goodparts-worker-bedrock (llm/aws-credentials.ts);
             # AWS_* environment keys are ignored on Cloud Run by design. The role trusts the
             # serviceAccountName above by its unique id, so changing the account (see the
-            # dedicated-account note in backend/context/evolution/changelog.md, GOO-872) means
+            # dedicated-account note in backend/context/evolution/changelog.md, GOO-875) means
             # updating the role's trust policy in the same change. Models default to the GOO-871
-            # lineup (config.ts); MODEL_* overrides must name a model in BEDROCK_MODEL_SPECS.
-            # The Amazon Bedrock entry in subprocessors.json must also cover background journal
-            # analysis before the flip (scripts/provider-disclosure.test.mjs enforces it).
+            # lineup (config.ts), so no MODEL_* entry is set; an override must name a model in
+            # BEDROCK_MODEL_SPECS. The Amazon Bedrock entry in subprocessors.json covers background
+            # journal analysis and embeddings (scripts/provider-disclosure.test.mjs enforces it).
 
             # --- Secrets ------------------------------------------------------------------
             - name: DATABASE_URL
@@ -230,7 +233,9 @@ spec:
                 secretKeyRef:
                   name: SUPABASE_SERVICE_ROLE_KEY
                   key: latest
-            # Vercel AI Gateway (GOO-415): the only LLM credential the worker holds (GOO-864).
+            # Vercel AI Gateway (GOO-415). Unused since the Bedrock cut-over (GOO-875): config.ts
+            # does not require it under LLM_PROVIDER=bedrock. Kept mounted only so the rollback
+            # above is an env change; revoke the key and remove this mount after two clean weeks.
             - name: AI_GATEWAY_API_KEY
               valueFrom:
                 secretKeyRef:

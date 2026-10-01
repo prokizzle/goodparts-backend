@@ -263,6 +263,36 @@ route, it does not yet retire one.
   (which mirrors the IAM policy's four models), and `EMBEDDING_DIMENSIONS` must be the route's
   width (1536 gateway, 1024 Bedrock). `AI_GATEWAY_API_KEY` is required only on the gateway route.
 
+## Amendment — 2026-10-01: the worker runs on Bedrock; the gateway is the rollback only (GOO-875)
+
+The cut-over the GOO-872 amendment deferred is done in configuration. `worker/service.yaml` sets
+`LLM_PROVIDER=bedrock` and `EMBEDDING_DIMENSIONS=1024`, so every chat completion and every
+embedding the worker makes goes to Amazon Bedrock in us-east-1 on the GOO-871 lineup, and its
+vectors go to the `_1024` columns (`embedding-width.ts`). With the GOO-873 edge functions, no
+production path sends journal text through Vercel AI Gateway.
+
+- **Preconditions, all held on 2026-10-01.** GOO-874's expand migration applied; the 1024 backfill
+  complete (entries 78/78, corpus 22, parts 15, persons 18); `embed-query`, `recall-answer` and
+  `suggest-part-names` deployed on Bedrock (`embed-query` at 1024 dimensions, `llm_calls.provider`
+  `bedrock`); the worker running as the dedicated `goodparts-worker@` account, whose STS smoke
+  passed for all four models; GOO-880's per-width similarity thresholds merged; GOO-885's widened
+  Amazon Bedrock disclosure live. The owner approved the cut-over.
+- **The gateway adapter stays, for now.** `gateway.ts`, the `"vercel"` value and the mounted
+  `AI_GATEWAY_API_KEY` remain so that a rollback is an env change, not a code change.
+  `config.ts` does not require the key on the Bedrock route. Nothing falls back automatically:
+  the worker uses exactly the route `LLM_PROVIDER` names.
+- **Rollback.** Delete the two env entries in `service.yaml` (unset is the gateway at 1536) and run
+  `./worker/deploy-config.sh`. In the same PR, put the interim wording back into
+  `apps/goodparts-web/src/lib/subprocessors.json`, because it now says the gateway is a fallback
+  only. Entries embedded while on Bedrock have no current 1536 vector (Bedrock does not write or
+  null that column), so they are missing from 1536 search until they are embedded again on the
+  gateway.
+- **Retirement, after two clean weeks on Bedrock.** Revoke the gateway key, remove its mount and
+  secret, delete `gateway.ts` and the `"vercel"` route with the allowlist and its disclosure
+  (the Vercel AI Gateway wording and provider list in the inventory), and run the GOO-874
+  contract step that drops the 1536 objects. That is a code change with its own disclosure
+  review, as GOO-864 made the OpenRouter removal.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)
@@ -282,3 +312,4 @@ route, it does not yet retire one.
 - **Amended**: 2026-09-30 (GOO-864): the gateway is the only route; OpenRouter removed
 - **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock directly
 - **Amended**: 2026-09-30 (GOO-872): the worker gains a Bedrock adapter; the gateway is removed at cut-over (GOO-875)
+- **Amended**: 2026-10-01 (GOO-875): the worker runs on Bedrock; the gateway is kept only as the rollback until its key is revoked

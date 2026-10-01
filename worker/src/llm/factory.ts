@@ -5,8 +5,8 @@ import { BEDROCK_HOST, assertBedrockModels, bedrockAdapterConfig } from "./bedro
 import type { LlmPort } from "./port.ts";
 
 /**
- * LLM_PROVIDER's gateway value. Unset means the same: Vercel AI Gateway, the route
- * production runs until the Bedrock cut-over (GOO-875).
+ * LLM_PROVIDER's gateway value. Unset means the same: Vercel AI Gateway, the route production
+ * ran until the Bedrock cut-over (GOO-875) and the rollback until its key is revoked.
  */
 export const GATEWAY_LLM_PROVIDER = "vercel";
 /** LLM_PROVIDER's Bedrock value (GOO-872): AWS Bedrock in us-east-1, called directly. */
