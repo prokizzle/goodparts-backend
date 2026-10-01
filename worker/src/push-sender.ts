@@ -49,6 +49,9 @@ async function prune(tokens: string[]): Promise<void> {
 /**
  * Tell every device this user has registered that their entry finished.
  *
+ * `entryId` is for our own error reports only. It is never put in the message: Expo
+ * receives the outcome and fixed copy, nothing more (GOO-866).
+ *
  * Never throws. Never rejects. The caller is a pipeline that has already succeeded.
  */
 export async function sendEntryPush(
@@ -62,7 +65,7 @@ export async function sendEntryPush(
     // whose platform cannot mint a token. Not an error, and not worth a request.
     if (tokens.length === 0) return;
 
-    for (const batch of batchMessages(buildMessages(tokens, entryId, outcome))) {
+    for (const batch of batchMessages(buildMessages(tokens, outcome))) {
       const response = await fetch(EXPO_PUSH_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json", Accept: "application/json" },

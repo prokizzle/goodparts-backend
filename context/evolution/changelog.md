@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-09-30 — Completion push names no entry (GOO-866)
+
+- `buildMessages` takes no entry and the Expo push data is `{ outcome }` only (GOO-666 finding E4:
+  Expo has no US-state processor terms). The key is omitted, not emptied, because old app bundles
+  read a present `entryId` as a route. Title and body were already fixed copy. `sendEntryPush`
+  keeps `entryId` for Sentry context only; `push-sender.test.ts` asserts the bytes sent to
+  exp.host carry no entry or user id. Live Activity end pushes go to APNs directly and carry only
+  the generic label and progress, so they are unchanged. Needs a worker redeploy.
+- Old app bundles (before store build 100, GOO-816) ignore a tap on the id-less push, and while one
+  is in the foreground a completion push shows its generic system banner beside the in-app
+  handoff, because their suppression needed the id. Cosmetic; documented in `push.ts`.
+
 ## 2026-09-30 — Worker Sentry: content scrubbed, frame variables off (GOO-865)
 
 - The worker's `beforeSend` scrubs content after dropping transient unhandled rejections, and

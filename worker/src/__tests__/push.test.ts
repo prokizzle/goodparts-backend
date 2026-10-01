@@ -14,7 +14,6 @@ import {
 
 const TOKEN_A = "ExponentPushToken[aaa]";
 const TOKEN_B = "ExponentPushToken[bbb]";
-const ENTRY = "11111111-1111-1111-1111-111111111111";
 
 describe("the copy is a privacy boundary", () => {
   it("says nothing about what is in the entry", () => {
@@ -34,18 +33,49 @@ describe("the copy is a privacy boundary", () => {
     }
   });
 
-  it("keeps the entry id out of what renders, and in what routes", () => {
-    const [message] = buildMessages([TOKEN_A], ENTRY, "completed");
-    expect(message.title).not.toContain(ENTRY);
-    expect(message.body).not.toContain(ENTRY);
-    expect(message.data.entryId).toBe(ENTRY);
+  it("is the same message whatever entry finished", () => {
+    // buildMessages takes no entry at all (GOO-866): nothing entry-specific can reach
+    // the title, the body or the data, because nothing entry-specific goes in.
+    expect(buildMessages.length).toBe(2);
+    const a = buildMessages([TOKEN_A], "completed")[0];
+    const b = buildMessages([TOKEN_A], "completed")[0];
+    expect(a).toEqual(b);
+  });
+});
+
+describe("the data carries no entry reference (GOO-866)", () => {
+  // Expo relays every message through exp.host, and Expo has no US-state processor terms
+  // (GOO-666 finding E4). The tap routes from the outcome alone; the app opens the newest
+  // finished entry itself.
+  const messages = [
+    ...buildMessages([TOKEN_A, TOKEN_B], "completed"),
+    ...buildMessages([TOKEN_A], "failed"),
+  ];
+
+  it("sends the outcome and nothing else as data", () => {
+    for (const message of messages) {
+      expect(Object.keys(message.data)).toEqual(["outcome"]);
+    }
   });
 
-  it("uses fixed copy that no entry content can be interpolated into", () => {
-    const a = buildMessages([TOKEN_A], ENTRY, "completed")[0];
-    const b = buildMessages([TOKEN_A], "22222222-2222-2222-2222-222222222222", "completed")[0];
-    expect(a.title).toBe(b.title);
-    expect(a.body).toBe(b.body);
+  it("omits the entryId key entirely rather than sending it empty", () => {
+    // Old app bundles read `data.entryId` and ignore the tap when it is absent
+    // (entryNotificationId -> null). An empty string or a sentinel would be read too:
+    // a sentinel would route to a /entry/<sentinel> that does not exist.
+    for (const message of messages) {
+      expect("entryId" in message.data).toBe(false);
+    }
+  });
+
+  it("has no id-shaped or entry-shaped value anywhere in the message", () => {
+    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    for (const message of messages) {
+      const { to: _token, ...rest } = message;
+      const serialized = JSON.stringify(rest);
+      expect(serialized).not.toMatch(uuid);
+      expect(serialized.toLowerCase()).not.toContain("entryid");
+      expect(serialized.toLowerCase()).not.toContain("entry_id");
+    }
   });
 });
 
@@ -73,31 +103,31 @@ describe("buildMessages", () => {
   // reminders there (goodparts GOO-486); the worker has to name the same channel.
   it("routes every message to the app's Android notification channel", () => {
     expect(ANDROID_NOTIFICATION_CHANNEL_ID).toBe("default");
-    for (const message of buildMessages([TOKEN_A, TOKEN_B], ENTRY, "completed")) {
+    for (const message of buildMessages([TOKEN_A, TOKEN_B], "completed")) {
       expect(message.channelId).toBe(ANDROID_NOTIFICATION_CHANNEL_ID);
     }
-    expect(buildMessages([TOKEN_A], ENTRY, "failed")[0].channelId).toBe(ANDROID_NOTIFICATION_CHANNEL_ID);
+    expect(buildMessages([TOKEN_A], "failed")[0].channelId).toBe(ANDROID_NOTIFICATION_CHANNEL_ID);
   });
 
   it("builds one message per token", () => {
-    const messages = buildMessages([TOKEN_A, TOKEN_B], ENTRY, "completed");
+    const messages = buildMessages([TOKEN_A, TOKEN_B], "completed");
     expect(messages.map((m) => m.to)).toEqual([TOKEN_A, TOKEN_B]);
   });
 
   it("drops malformed tokens rather than sending them", () => {
-    expect(buildMessages([TOKEN_A, "junk"], ENTRY, "completed").map((m) => m.to)).toEqual([TOKEN_A]);
+    expect(buildMessages([TOKEN_A, "junk"], "completed").map((m) => m.to)).toEqual([TOKEN_A]);
   });
 
   it("uses different copy for a failure than for a completion", () => {
-    const done = buildMessages([TOKEN_A], ENTRY, "completed")[0];
-    const failed = buildMessages([TOKEN_A], ENTRY, "failed")[0];
+    const done = buildMessages([TOKEN_A], "completed")[0];
+    const failed = buildMessages([TOKEN_A], "failed")[0];
     expect(done.title).not.toBe(failed.title);
     expect(failed.data.outcome).toBe("failed");
   });
 
   it("returns nothing for no tokens", () => {
     // A user who never granted permission has no rows. Not an error.
-    expect(buildMessages([], ENTRY, "completed")).toEqual([]);
+    expect(buildMessages([], "completed")).toEqual([]);
   });
 });
 
@@ -105,7 +135,7 @@ describe("batchMessages", () => {
   const many = (count: number): ExpoPushMessage[] =>
     Array.from(
       { length: count },
-      (_, i) => buildMessages([`ExponentPushToken[t${i}]`], ENTRY, "completed")[0],
+      (_, i) => buildMessages([`ExponentPushToken[t${i}]`], "completed")[0],
     );
 
   it("stays within the limit Expo enforces", () => {
@@ -144,7 +174,7 @@ describe("batchMessages", () => {
 });
 
 describe("tokensToPrune", () => {
-  const batch = buildMessages([TOKEN_A, TOKEN_B], ENTRY, "completed");
+  const batch = buildMessages([TOKEN_A, TOKEN_B], "completed");
 
   it("prunes a token Expo says will never work again", () => {
     // DeviceNotRegistered is permanent: the app was uninstalled or the token retired.

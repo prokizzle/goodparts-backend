@@ -20,6 +20,19 @@
  *
  * The ceiling is "your entry is ready". The constants below are the whole vocabulary, and
  * a test asserts that nothing entry-specific can be interpolated into them.
+ *
+ * ## The data is a processor boundary too (GOO-866)
+ *
+ * Every message is relayed through exp.host, and Expo has no US-state processor terms
+ * (GOO-666 finding E4). So `data` carries the outcome and nothing else: no entry id, no
+ * user id. The app routes a tap to the newest finished entry it already holds
+ * (`apps/goodparts/src/services/entryPushTapRoute.ts`). App bundles older than that read
+ * `data.entryId` and ignore a tap without one: no route, no error, the app opens where it
+ * was. Their foreground suppression also needed the id, so while such a bundle is in the
+ * foreground a completion push shows its generic system banner beside the in-app handoff,
+ * and tapping it does nothing. Cosmetic, and gone with store build 100 (GOO-816). The key is
+ * omitted rather than sent empty or as a placeholder because those bundles route any
+ * present string: a sentinel would open `/entry/<sentinel>`.
  */
 
 /** Expo's push endpoint. Needs no credential to send to an ExponentPushToken. */
@@ -60,11 +73,11 @@ export interface ExpoPushMessage {
   sound: 'default';
   channelId: typeof ANDROID_NOTIFICATION_CHANNEL_ID;
   /**
-   * Enough for the app to route a tap, and nothing more. The entry id is already known
-   * to whoever holds the device — it is not a secret the notification is leaking — but
-   * it stays out of `title`/`body` because those are what render on the Lock Screen.
+   * The outcome, and nothing that identifies an entry or a user (GOO-866). `entryId` is
+   * deliberately absent, not empty: old app bundles treat a missing key as "open the app"
+   * and a present one as a route.
    */
-  data: { entryId: string; outcome: PushOutcome };
+  data: { outcome: PushOutcome };
 }
 
 /**
@@ -79,10 +92,13 @@ export function isExpoPushToken(token: string): boolean {
   return /^Expo(nent)?PushToken\[[^\]]+\]$/.test(token);
 }
 
-/** One message per token, all carrying the same outcome-appropriate copy. */
+/**
+ * One message per token, all carrying the same outcome-appropriate copy.
+ *
+ * Takes no entry on purpose: what is not passed in cannot reach Expo.
+ */
 export function buildMessages(
   tokens: readonly string[],
-  entryId: string,
   outcome: PushOutcome,
 ): ExpoPushMessage[] {
   const copy = PUSH_COPY[outcome];
@@ -92,7 +108,7 @@ export function buildMessages(
     body: copy.body,
     sound: 'default',
     channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
-    data: { entryId, outcome },
+    data: { outcome },
   }));
 }
 
