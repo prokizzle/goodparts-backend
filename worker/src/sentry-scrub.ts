@@ -121,20 +121,35 @@ const CONTENT_KEYS: ReadonlySet<string> = new Set([
   "systemprompt",
   "body",
   "rawbody",
+  // The meditation apps (BecomingOne and Shanks Awareness, BOI-25): the moods on a reflection, the
+  // intentions chosen in onboarding and a dialogue with a part. Reflections, meditation and
+  // session notes and journal prompts are caught by the suffixes below.
+  "mood",
+  "moods",
+  "intention",
+  "intentions",
+  "dialogue",
+  "dialogues",
 ]);
 
 /**
  * Suffixes that mark a key as content however it is prefixed (`short_summary`, `part_description`,
- * `response_body`). Deliberately not `text`, which would catch `context`.
+ * `response_body`, `lesson_reflection`, `session_notes`, `journal_prompts`). Deliberately not
+ * `text`, which would catch `context`.
  */
 const CONTENT_KEY_SUFFIXES: readonly string[] = [
   "transcript",
   "summary",
   "description",
   "prompt",
+  "prompts",
   "question",
   "answer",
   "body",
+  "reflection",
+  "reflections",
+  "note",
+  "notes",
 ];
 
 /**

@@ -58,6 +58,23 @@ describe("isContentKey", () => {
     "names",
     "where",
     "internal_query",
+    "reflection",
+    "reflections",
+    "lesson_reflection",
+    "mood",
+    "moods",
+    "intention",
+    "intentions",
+    "meditation_note",
+    "meditationNotes",
+    "session_note",
+    "sessionNotes",
+    "journal_prompt",
+    "journalPrompts",
+    "dialogue",
+    "dialogues",
+    "meditationNote",
+    "session_notes",
   ])("treats %s as content", (key) => {
     expect(isContentKey(key)).toBe(true);
   });
@@ -145,6 +162,7 @@ describe("scrubText", () => {
   });
 
   it("scans no further than MAX_SCAN_CHARS, marking the cut", () => {
+    expect(MAX_SCAN_CHARS).toBe(16_384);
     const long = "z".repeat(MAX_SCAN_CHARS + 5);
 
     expect(scrubText(long, Infinity)).toBe(`${"z".repeat(MAX_SCAN_CHARS)}…[truncated]`);

@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-09-30 — Scrubber denylist matches the app's (BOI-25)
+
+- `worker/src/sentry-scrub.ts` takes the same denylist additions as the GoodParts app's copy
+  (`mood(s)`, `intention(s)`, `dialogue(s)`, and the suffixes `reflection(s)`, `note(s)`,
+  `prompts`), which its parity test requires. No worker capture site sends those keys. Takes
+  effect at the next worker deploy.
+
 ## 2026-09-30 — Completion push names no entry (GOO-866)
 
 - `buildMessages` takes no entry and the Expo push data is `{ outcome }` only (GOO-666 finding E4:
