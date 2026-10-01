@@ -32,7 +32,9 @@ vi.mock("../db.ts", () => ({
   // this mock already lists bindings none of these tests exercise.
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),
-  admitVendorErasures: vi.fn(async () => 0),
+  admitVendorErasureKinds: vi.fn(async () => 0),
+  analyticsIdsOwned: vi.fn(async () => false),
+  markDeletionCovered: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
   handOffMessage: vi.fn(async () => true),

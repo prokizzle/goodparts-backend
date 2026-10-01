@@ -2,8 +2,10 @@ import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import {
-  admitVendorErasures,
+  admitVendorErasureKinds,
+  analyticsIdsOwned,
   countBlockedDeletions,
+  markDeletionCovered,
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
@@ -32,7 +34,12 @@ describeDb("deletion_register SQL helpers", () => {
   let fx: Fixture;
 
   async function register(
-    kind: "storage_object" | "assemblyai_transcript" | "posthog_person" | "revenuecat_subscriber",
+    kind:
+      | "storage_object"
+      | "assemblyai_transcript"
+      | "posthog_person"
+      | "revenuecat_subscriber"
+      | "posthog_person_if_orphan",
     ref: string,
     over: { attempts?: number; erasedAt?: boolean; recordedAt?: string } = {},
   ): Promise<string> {
@@ -150,7 +157,9 @@ describeDb("deletion_register SQL helpers", () => {
       `;
       expect(before).toHaveLength(0);
 
-      expect(await admitVendorErasures(10_000)).toBeGreaterThanOrEqual(2);
+      expect(
+        await admitVendorErasureKinds(["posthog_person", "revenuecat_subscriber", "posthog_person_if_orphan"], 10_000),
+      ).toBeGreaterThanOrEqual(2);
 
       const admitted = await sql<{ artifact_kind: string; recorded_at: Date }[]>`
         select artifact_kind, recorded_at from public.deletion_register
@@ -165,6 +174,68 @@ describeDb("deletion_register SQL helpers", () => {
     } finally {
       await deleteUser(gone.userId);
     }
+  });
+
+  // GOO-882. An anonymous account swept with no JWT registers its PostHog person under a kind a
+  // GOO-867-era worker cannot erase. Its admit_vendor_erasures() must leave that row in the
+  // inbox, or the row would sit at the head of its batch; the new worker admits it by kind.
+  it("leaves a swept orphan's row in the inbox for the old admit, and admits it by kind", async () => {
+    const swept = randomUUID();
+    await sql`
+      insert into auth.users (id, instance_id, aud, role, created_at, updated_at, is_anonymous)
+      values (${swept}, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated',
+              now(), now(), true)
+    `;
+    await sql`insert into public.profiles (user_id) values (${swept})`;
+    const [{ analytics_id: analyticsId }] = await sql<{ analytics_id: string }[]>`
+      select analytics_id::text from public.profiles where user_id = ${swept}
+    `;
+    await sql`delete from auth.users where id = ${swept}`;
+    try {
+      const inbox = await sql<{ artifact_kind: string; artifact_ref: string; recorded_at: Date }[]>`
+        select artifact_kind, artifact_ref, recorded_at from public.vendor_erasure_inbox
+         where user_id = ${swept} and artifact_kind = 'posthog_person_if_orphan'
+      `;
+      expect(inbox.map((r) => r.artifact_ref)).toEqual([analyticsId]);
+
+      await sql`select public.admit_vendor_erasures(10000)`;
+      const stillWaiting = await sql`
+        select 1 from public.vendor_erasure_inbox
+         where user_id = ${swept} and artifact_kind = 'posthog_person_if_orphan'
+      `;
+      expect(stillWaiting).toHaveLength(1);
+
+      expect(await admitVendorErasureKinds(["posthog_person_if_orphan"], 10_000)).toBeGreaterThanOrEqual(1);
+      const [admitted] = await sql<{ recorded_at: Date }[]>`
+        select recorded_at from public.deletion_register
+         where user_id = ${swept} and artifact_kind = 'posthog_person_if_orphan'
+      `;
+      expect(admitted!.recorded_at.getTime()).toBe(inbox[0]!.recorded_at.getTime());
+    } finally {
+      await deleteUser(swept);
+    }
+  });
+
+  it("asks the database who owns an analytics id (GOO-882)", async () => {
+    const [{ analytics_id: live }] = await sql<{ analytics_id: string }[]>`
+      select analytics_id::text from public.profiles where user_id = ${fx.userId}
+    `;
+    expect(await analyticsIdsOwned([randomUUID(), live.toUpperCase()])).toBe(true);
+    expect(await analyticsIdsOwned([randomUUID(), "device-id-not-a-uuid"])).toBe(false);
+    expect(await analyticsIdsOwned([])).toBe(false);
+  });
+
+  it("settles a covered row: out of the work set, marked as nothing erased (GOO-882)", async () => {
+    const id = await register("posthog_person_if_orphan", randomUUID());
+
+    await markDeletionCovered(Number(id));
+
+    const [row] = await sql<{ erased_at: Date | null; settled_as: string | null }[]>`
+      select erased_at, settled_as from public.deletion_register where id = ${id}
+    `;
+    expect(row!.erased_at).not.toBeNull();
+    expect(row!.settled_as).toBe("covered");
+    expect((await readOutstandingDeletions(10_000, 10)).some((r) => String(r.id) === id)).toBe(false);
   });
 
   it("marks a row erased, which takes it out of the work set for good", async () => {

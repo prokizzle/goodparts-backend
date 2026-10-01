@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-01 — Operator sweeps erase an anonymous account's orphaned PostHog person (GOO-882)
+
+- Backend: `backend/supabase/migrations/20261001000006_posthog_orphan_person_on_sweep.sql`
+  registers a swept anonymous account's analytics id under a new conditional kind and makes
+  the inbox admit by kind. The worker deletes the PostHog person only when no live account owns
+  any of its distinct ids, and otherwise settles the row as covered. Needs a worker redeploy and
+  `person:read` on the PostHog key; until then the rows wait in the inbox.
+- App decision 032 records the rule, the admit-by-kind change and the remaining Open edge.
+
 ## 2026-10-01 — Claim handoff records the anonymous source's RevenueCat customer (GOO-881)
 
 - Backend: `backend/supabase/migrations/20261001000005_claim_records_revenuecat_source.sql` adds

@@ -297,7 +297,8 @@ spec:
             # the work query in SQL (db.ts readOutstandingDeletions skipKinds), so its rows
             # sit outstanding in the register — no attempt spent, no error loop — until a
             # configured worker revision serves. Wiring the references ahead of the secret
-            # values is safe.
+            # values is safe. The PostHog key needs person:read as well as person:write:
+            # a swept anonymous account's person is looked up before it is deleted (GOO-882).
             - name: POSTHOG_PERSONAL_API_KEY
               valueFrom:
                 secretKeyRef:

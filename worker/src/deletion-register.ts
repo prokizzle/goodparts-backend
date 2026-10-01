@@ -1,7 +1,9 @@
 import { eraseTranscript } from "./assemblyai.ts";
 import {
-  admitVendorErasures,
+  admitVendorErasureKinds,
+  analyticsIdsOwned,
   countBlockedDeletions,
+  markDeletionCovered,
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
@@ -16,6 +18,7 @@ import {
   type FailureStreak,
 } from "./db-transient.ts";
 import { erasePostHogPerson, isPostHogErasureConfigured } from "./posthog-erasure.ts";
+import { erasePostHogPersonIfOrphan } from "./posthog-orphan-erasure.ts";
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "./revenuecat-erasure.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
@@ -83,11 +86,17 @@ export const DELETION_MAX_ATTEMPTS = 10;
 
 /**
  * The vendor records an account deletion leaves behind (GOO-867, 20261001000004): the
- * PostHog person (ref = profiles.analytics_id) and the RevenueCat customer (ref = the uid).
- * The auth.users trigger writes them to vendor_erasure_inbox; this drain admits them into the
- * register (admitVendorRows) and erases them.
+ * PostHog person (ref = profiles.analytics_id) and the RevenueCat customer (ref = the uid),
+ * plus the PostHog person of an anonymous account an operator swept, erased only when nothing
+ * live owns it (posthog_person_if_orphan, GOO-882, 20261001000006). The auth.users trigger
+ * writes them to vendor_erasure_inbox; this drain admits exactly these kinds into the register
+ * (admitVendorRows) and erases them.
  */
-export const VENDOR_ARTIFACT_KINDS = ["posthog_person", "revenuecat_subscriber"] as const;
+export const VENDOR_ARTIFACT_KINDS = [
+  "posthog_person",
+  "revenuecat_subscriber",
+  "posthog_person_if_orphan",
+] as const;
 export type VendorArtifactKind = (typeof VENDOR_ARTIFACT_KINDS)[number];
 
 /**
@@ -111,6 +120,7 @@ const vendorBackoff = createVendorBackoff(VENDOR_ARTIFACT_KINDS);
 const VENDOR_CONFIGURED: Record<VendorArtifactKind, () => boolean> = {
   posthog_person: () => isPostHogErasureConfigured(),
   revenuecat_subscriber: () => isRevenueCatErasureConfigured(),
+  posthog_person_if_orphan: () => isPostHogErasureConfigured(),
 };
 
 /**
@@ -146,9 +156,9 @@ let admitFailureReported = false;
 
 /**
  * Move the vendor rows the auth.users trigger wrote to vendor_erasure_inbox into the register.
- * They are kept apart because a worker that predates GOO-867 would skip them at the head of its
- * oldest-first batch and stop erasing everything else; this worker is the first that can drain
- * them, so it is the one that admits them.
+ * They are kept apart because a worker that does not know a kind would skip it at the head of
+ * its oldest-first batch and stop erasing everything else. So each worker admits only the kinds
+ * it can erase (GOO-882): a kind a later migration adds waits in the inbox for its worker.
  *
  * A failure here must not cost the pass its Storage and AssemblyAI erasures, so it is logged and
  * reported once per process, and the pass goes on. A dropped connection is rethrown instead: the
@@ -156,7 +166,7 @@ let admitFailureReported = false;
  */
 async function admitVendorRows(): Promise<void> {
   try {
-    await admitVendorErasures(VENDOR_ADMIT_BATCH);
+    await admitVendorErasureKinds(VENDOR_ARTIFACT_KINDS, VENDOR_ADMIT_BATCH);
   } catch (err) {
     if (isTransientConnectionError(err)) throw err;
     if (admitFailureReported) return;
@@ -270,11 +280,17 @@ function reportPassFailure(err: unknown, streak: FailureStreak): void {
 }
 
 /**
+ * What became of one row: confirmed erased, settled without a deletion because a live account
+ * owns the record (GOO-882), or skipped because this worker cannot act on it right now.
+ */
+type EraseOutcome = "erased" | "covered" | "skipped";
+
+/**
  * Erase one artifact at its provider. Throws unless the provider confirmed it is gone —
  * both helpers below treat a 404 / "already absent" as confirmation, because absence is
  * the end state being asked for.
  *
- * Returns false for an artifact this worker cannot act on right now — an unknown
+ * Returns "skipped" for an artifact this worker cannot act on right now — an unknown
  * artifact_kind, or a storage object on a worker with no Storage credentials. Skipping
  * without recording a failure is the only non-destructive answer in both cases: recording
  * one would burn a row's attempts against the ceiling for a local configuration or
@@ -285,7 +301,7 @@ function reportPassFailure(err: unknown, streak: FailureStreak): void {
  * before the worker that understands it, so this worker WILL see unknown kinds in that
  * window.
  */
-async function eraseArtifact(row: DeletionRegisterRow): Promise<boolean> {
+async function eraseArtifact(row: DeletionRegisterRow): Promise<EraseOutcome> {
   switch (row.artifactKind) {
     case "storage_object":
       // Gated per kind rather than for the whole pass. Storage and AssemblyAI are separate
@@ -298,37 +314,48 @@ async function eraseArtifact(row: DeletionRegisterRow): Promise<boolean> {
           "deletion-register: Storage unconfigured, leaving object outstanding",
           row.id,
         );
-        return false;
+        return "skipped";
       }
       await eraseStorageObject(row.artifactRef);
-      return true;
+      return "erased";
     case "assemblyai_transcript":
       await eraseTranscript(row.artifactRef);
-      return true;
+      return "erased";
     // The vendor kinds are left out of the work query while unconfigured, so these gates only
     // catch a key removed between the read and the call. Same answer as Storage: skip without
     // charging an attempt.
     case "posthog_person":
       if (!isPostHogErasureConfigured()) {
         warnUnconfiguredOnce("posthog_person");
-        return false;
+        return "skipped";
       }
       await erasePostHogPerson(row.artifactRef);
-      return true;
+      return "erased";
     case "revenuecat_subscriber":
       if (!isRevenueCatErasureConfigured()) {
         warnUnconfiguredOnce("revenuecat_subscriber");
-        return false;
+        return "skipped";
       }
       await eraseRevenueCatSubscriber(row.artifactRef);
-      return true;
+      return "erased";
+    // GOO-882: the person of an anonymous account an operator swept. Deleted only when none of
+    // its distinct ids belongs to a live account; otherwise the owner's deletion erases it, and
+    // the row settles as covered. No person at all is the end state, so it counts as erased.
+    case "posthog_person_if_orphan": {
+      if (!isPostHogErasureConfigured()) {
+        warnUnconfiguredOnce("posthog_person_if_orphan");
+        return "skipped";
+      }
+      const outcome = await erasePostHogPersonIfOrphan(row.artifactRef, analyticsIdsOwned);
+      return outcome === "covered" ? "covered" : "erased";
+    }
     default:
       console.warn(
         "deletion-register: unknown artifact_kind, leaving row outstanding",
         row.id,
         row.artifactKind,
       );
-      return false;
+      return "skipped";
   }
 }
 
@@ -387,9 +414,9 @@ export async function drainDeletionRegister(
       }
       // A vendor that failed earlier in this batch is not called again for the rest of it.
       if (isVendorKind(row.artifactKind) && vendorBackoff.isUnavailable(row.artifactKind)) continue;
-      let handled: boolean;
+      let outcome: EraseOutcome;
       try {
-        handled = await eraseArtifact(row);
+        outcome = await eraseArtifact(row);
       } catch (err) {
         // If the bookkeeping write throws it escapes to the outer catch and abandons the rest
         // of the batch on purpose: the database is the thing that just failed, so the
@@ -397,8 +424,14 @@ export async function drainDeletionRegister(
         await recordEraseFailure(row, err);
         continue;
       }
-      if (!handled) continue;
+      if (outcome === "skipped") continue;
       if (isVendorKind(row.artifactKind)) vendorBackoff.succeeded(row.artifactKind);
+      if (outcome === "covered") {
+        // Nothing was deleted, so it is not counted as erased. Outside the per-row catch for
+        // the same reason as markDeletionErased below.
+        await markDeletionCovered(row.id);
+        continue;
+      }
       // Only reached when the provider confirmed. A throw above skips this line, which
       // is the whole mechanism: erased_at cannot be written on an unconfirmed response.
       //

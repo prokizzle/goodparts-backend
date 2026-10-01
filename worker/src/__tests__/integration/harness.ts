@@ -91,7 +91,8 @@ export async function teardown(fx: Fixture): Promise<void> {
  * Delete a seeded auth user, and the vendor records its deletion registers.
  *
  * Since GOO-867 every auth.users delete writes a revenuecat_subscriber row (and a
- * posthog_person row when a profile exists) to vendor_erasure_inbox, which the drain admits into
+ * posthog_person row when a profile exists, or posthog_person_if_orphan for an anonymous
+ * account swept with no JWT, GOO-882) to vendor_erasure_inbox, which the drain admits into
  * deletion_register. Left behind, those rows pile up across runs at the head of the drain's
  * oldest-first query and crowd out the rows a later test inserts and then reads back with a
  * small limit.
@@ -102,7 +103,7 @@ export async function deleteUser(userId: string): Promise<void> {
   await sql`
     delete from public.deletion_register
      where user_id = ${userId}
-       and artifact_kind in ('posthog_person', 'revenuecat_subscriber')
+       and artifact_kind in ('posthog_person', 'revenuecat_subscriber', 'posthog_person_if_orphan')
   `;
 }
 

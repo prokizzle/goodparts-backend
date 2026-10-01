@@ -5,7 +5,9 @@ import { describe, expect, it, vi, afterEach, beforeEach } from "vitest";
 // bindings deletion-register.ts imports are needed here (unlike worker-concurrency.test.ts,
 // whose mock has to cover worker.ts's whole transitive surface).
 vi.mock("../db.ts", () => ({
-  admitVendorErasures: vi.fn(async () => 0),
+  admitVendorErasureKinds: vi.fn(async () => 0),
+  analyticsIdsOwned: vi.fn(async () => false),
+  markDeletionCovered: vi.fn(async () => {}),
   countBlockedDeletions: vi.fn(async () => 0),
   markDeletionErased: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
@@ -29,6 +31,9 @@ vi.mock("../posthog-erasure.ts", () => ({
   isPostHogErasureConfigured: vi.fn(() => true),
   erasePostHogPerson: vi.fn(async () => {}),
 }));
+vi.mock("../posthog-orphan-erasure.ts", () => ({
+  erasePostHogPersonIfOrphan: vi.fn(async () => "erased"),
+}));
 vi.mock("../revenuecat-erasure.ts", () => ({
   isRevenueCatErasureConfigured: vi.fn(() => true),
   eraseRevenueCatSubscriber: vi.fn(async () => {}),
@@ -46,10 +51,13 @@ import {
   resetUnconfiguredVendorWarnings,
 } from "../deletion-register.ts";
 import { erasePostHogPerson, isPostHogErasureConfigured } from "../posthog-erasure.ts";
+import { erasePostHogPersonIfOrphan } from "../posthog-orphan-erasure.ts";
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "../revenuecat-erasure.ts";
 import {
-  admitVendorErasures,
+  admitVendorErasureKinds,
+  analyticsIdsOwned,
   countBlockedDeletions,
+  markDeletionCovered,
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
@@ -100,7 +108,9 @@ beforeEach(() => {
   // Reset as well as cleared: clearAllMocks keeps implementations, so a rejection one test
   // sets, or a mock*Once a failing test never used up, would carry into every test after it.
   vi.mocked(countBlockedDeletions).mockReset().mockResolvedValue(0);
-  vi.mocked(admitVendorErasures).mockReset().mockResolvedValue(0);
+  vi.mocked(admitVendorErasureKinds).mockReset().mockResolvedValue(0);
+  vi.mocked(markDeletionCovered).mockReset().mockResolvedValue(undefined);
+  vi.mocked(erasePostHogPersonIfOrphan).mockReset().mockResolvedValue("erased");
   vi.mocked(readOutstandingDeletions).mockReset().mockResolvedValue([]);
   vi.mocked(eraseStorageObject).mockReset().mockResolvedValue(undefined);
   vi.mocked(eraseTranscript).mockReset().mockResolvedValue(undefined);
@@ -714,7 +724,7 @@ describe("drainDeletionRegister — vendor records", () => {
     expect(readOutstandingDeletions).toHaveBeenCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: ["posthog_person"] }),
+      expect.objectContaining({ skipKinds: ["posthog_person", "posthog_person_if_orphan"] }),
     );
     warn.mockRestore();
   });
@@ -897,16 +907,16 @@ describe("drainDeletionRegister — admitting vendor rows", () => {
   it("admits the inbox before it reads the work queue", async () => {
     await drainDeletionRegister(createFailureStreak());
 
-    expect(admitVendorErasures).toHaveBeenCalledWith(VENDOR_ADMIT_BATCH);
-    expect(vi.mocked(admitVendorErasures).mock.invocationCallOrder[0]).toBeLessThan(
+    expect(admitVendorErasureKinds).toHaveBeenCalledWith(VENDOR_ARTIFACT_KINDS, VENDOR_ADMIT_BATCH);
+    expect(vi.mocked(admitVendorErasureKinds).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(readOutstandingDeletions).mock.invocationCallOrder[0]!,
     );
   });
 
   it("still erases what is in the register when admitting fails, and reports that once", async () => {
     const err = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.mocked(admitVendorErasures).mockRejectedValue(
-      Object.assign(new Error("function public.admit_vendor_erasures(integer) does not exist"), {
+    vi.mocked(admitVendorErasureKinds).mockRejectedValue(
+      Object.assign(new Error("function public.admit_vendor_erasure_kinds(text[], integer) does not exist"), {
         code: "42883",
       }),
     );
@@ -923,7 +933,7 @@ describe("drainDeletionRegister — admitting vendor rows", () => {
 
   it("treats a dropped connection while admitting as the pass's failure, without an event", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    vi.mocked(admitVendorErasures).mockRejectedValue(reset());
+    vi.mocked(admitVendorErasureKinds).mockRejectedValue(reset());
 
     await expect(drainDeletionRegister(createFailureStreak())).resolves.toBe(0);
 
@@ -933,3 +943,115 @@ describe("drainDeletionRegister — admitting vendor rows", () => {
   });
 });
 
+// GOO-882: the person of an anonymous account an operator swept, erased only when nothing live
+// owns it.
+describe("drainDeletionRegister — conditional orphan PostHog person", () => {
+  const SWEPT = "0b6f1f5e-1d0c-4c55-9e43-6c7f0f1a2b3c";
+  const orphan = (id: number) => row({ id, artifactKind: "posthog_person_if_orphan", artifactRef: SWEPT });
+
+  it("is one of the kinds this worker admits from the inbox", async () => {
+    expect(VENDOR_ARTIFACT_KINDS).toEqual(["posthog_person", "revenuecat_subscriber", "posthog_person_if_orphan"]);
+    await drainDeletionRegister(createFailureStreak());
+    expect(admitVendorErasureKinds).toHaveBeenCalledWith(
+      expect.arrayContaining(["posthog_person", "revenuecat_subscriber", "posthog_person_if_orphan"]),
+      VENDOR_ADMIT_BATCH,
+    );
+  });
+
+  it("asks the orphan helper, with the ownership check, and marks a deleted person erased", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(71)]);
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(erasePostHogPersonIfOrphan).toHaveBeenCalledWith(SWEPT, analyticsIdsOwned);
+    expect(erasePostHogPerson).not.toHaveBeenCalled();
+    expect(markDeletionErased).toHaveBeenCalledWith(71);
+    expect(markDeletionCovered).not.toHaveBeenCalled();
+  });
+
+  it("marks an absent person erased: nothing is left to delete", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(72)]);
+    vi.mocked(erasePostHogPersonIfOrphan).mockResolvedValue("absent");
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(markDeletionErased).toHaveBeenCalledWith(72);
+  });
+
+  it("settles a person a live account owns as covered, not erased", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(73)]);
+    vi.mocked(erasePostHogPersonIfOrphan).mockResolvedValue("covered");
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(markDeletionCovered).toHaveBeenCalledWith(73);
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed covered write escape the row, charging no attempt (GOO-756)", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(74), row({ id: 75 })]);
+    vi.mocked(erasePostHogPersonIfOrphan).mockResolvedValue("covered");
+    vi.mocked(markDeletionCovered).mockRejectedValue(new Error("update failed"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(eraseStorageObject).not.toHaveBeenCalled();
+    err.mockRestore();
+  });
+
+  it("charges an attempt when the lookup cannot be judged, deleting nothing", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(76)]);
+    vi.mocked(erasePostHogPersonIfOrphan).mockRejectedValue(new Error("posthog person lookup matched 2 people"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(recordDeletionFailure).toHaveBeenCalledWith(76, "posthog person lookup matched 2 people");
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    expect(markDeletionCovered).not.toHaveBeenCalled();
+    expect(JSON.stringify(err.mock.calls)).not.toContain(SWEPT);
+    err.mockRestore();
+  });
+
+  it("suspends only the orphan kind when the key lacks person:read, and posthog_person keeps draining", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      orphan(81),
+      orphan(82),
+      row({ id: 83, artifactKind: "posthog_person", artifactRef: SWEPT }),
+    ]);
+    vi.mocked(erasePostHogPersonIfOrphan).mockRejectedValue(
+      new VendorErasureError("posthog person lookup failed: 403", "config", 403),
+    );
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(erasePostHogPersonIfOrphan).toHaveBeenCalledTimes(1);
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(markDeletionErased).toHaveBeenCalledWith(83);
+
+    await drainDeletionRegister();
+    expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: ["posthog_person_if_orphan"] }),
+    );
+    err.mockRestore();
+  });
+
+  it("waits out the settle window like the other vendor kinds", async () => {
+    await drainDeletionRegister();
+    const options = vi.mocked(readOutstandingDeletions).mock.calls[0]![2]!;
+    expect(options.settleKinds).toContain("posthog_person_if_orphan");
+    expect(options.settleSeconds).toBe(VENDOR_SETTLE_SECONDS);
+  });
+
+  it("skips the row without an attempt when the key went missing after the read", async () => {
+    vi.mocked(isPostHogErasureConfigured).mockReturnValueOnce(true).mockReturnValueOnce(true).mockReturnValue(false);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([orphan(84)]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(erasePostHogPersonIfOrphan).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(markDeletionCovered).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+});

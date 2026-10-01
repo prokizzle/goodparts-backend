@@ -262,7 +262,9 @@ export const config = {
    *
    * posthog.apiHost is PostHog's PRIVATE API host (https://us.posthog.com or
    * https://eu.posthog.com), not the ingest host the app sends events to. The personal API key
-   * should carry the person:write scope and nothing else.
+   * should carry person:read and person:write and nothing else: person:write for the delete,
+   * person:read for the lookup a swept anonymous account's person needs first (GOO-882).
+   * Without person:read only that kind is suspended, on its first 403.
    */
   posthog: {
     personalApiKey: process.env.POSTHOG_PERSONAL_API_KEY ?? "",

@@ -13,11 +13,14 @@
 --     (claimed_revenuecat_customers, 20261001000005) and registered when the destination is
 --     deleted, by any path; an erased-on-behalf source is registered under its own uid;
 --   * a claimed source that was itself a destination hands both kinds of record on;
+--   * an anonymous account an operator sweeps with no merge claim registers its analytics id,
+--     and every id claimed into it, as posthog_person_if_orphan (20261001000006, GOO-882), and
+--     no other removal does; admit_vendor_erasures() leaves that kind in the inbox;
 --   * the trigger's own failure never blocks the deletion;
 --   * delete_account's residue count does not include these rows.
 
 begin;
-select plan(55);
+select plan(73);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -58,7 +61,18 @@ values
   ('a8810000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', null, now(), now(), true),
   ('a8810000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-000000000000',
-   'authenticated', 'authenticated', 'ned881@test.dev', now(), now(), false);
+   'authenticated', 'authenticated', 'ned881@test.dev', now(), now(), false),
+  -- Oz (anonymous) has an unconsumed claim and is swept by an operator.
+  ('a8820000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Pia: anonymous, swept by an operator, never had a profile.
+  ('a8820000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Quin (anonymous) erases Rue's anonymous journal on her behalf, then Quin is swept.
+  ('a8820000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  ('a8820000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true);
 
 insert into public.profiles (user_id)
 values
@@ -71,13 +85,17 @@ values
   ('a8670000-0000-0000-0000-000000000008'),
   ('a8670000-0000-0000-0000-000000000009'),
   -- Max's anonymous journal has a profile, so its analytics id is claimed into Lea.
-  ('a8810000-0000-0000-0000-00000000000d');
+  ('a8810000-0000-0000-0000-00000000000d'),
+  ('a8820000-0000-0000-0000-00000000000f'),
+  ('a8820000-0000-0000-0000-000000000011'),
+  ('a8820000-0000-0000-0000-000000000012');
 
 -- The analytics ids, captured before the accounts (and their profiles) go.
 create temp table analytics_ids on commit drop as
   select user_id, analytics_id::text as ref from public.profiles
    where user_id::text like '%8670000-0000-0000-0000-%'
-      or user_id = 'a8810000-0000-0000-0000-00000000000d';
+      or user_id = 'a8810000-0000-0000-0000-00000000000d'
+      or user_id::text like 'a8820000-%';
 grant select on analytics_ids to authenticated;
 
 insert into storage.objects (bucket_id, name, owner) values
@@ -90,7 +108,9 @@ values
   ('28670000-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'f8670000-0000-0000-0000-000000000006'),
   ('38810000-cccc-cccc-cccc-cccccccccccc', 'a8810000-0000-0000-0000-00000000000b'),
   ('48810000-dddd-dddd-dddd-dddddddddddd', 'a8810000-0000-0000-0000-00000000000d'),
-  ('58810000-eeee-eeee-eeee-eeeeeeeeeeee', 'a8810000-0000-0000-0000-00000000000c');
+  ('58810000-eeee-eeee-eeee-eeeeeeeeeeee', 'a8810000-0000-0000-0000-00000000000c'),
+  ('68820000-ffff-ffff-ffff-ffffffffffff', 'a8820000-0000-0000-0000-00000000000f'),
+  ('78820000-1111-1111-1111-111111111111', 'a8820000-0000-0000-0000-000000000012');
 
 -- ---- 1. Alice deletes herself ----
 set local role authenticated;
@@ -126,6 +146,10 @@ select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'b8670000-0000-0000-0000-000000000002'
               and artifact_kind = 'posthog_person'),
           1, 'an admin delete of a permanent account registers the PostHog person');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'b8670000-0000-0000-0000-000000000002'
+              and artifact_kind = 'posthog_person_if_orphan'),
+          0, 'and not as a conditional orphan: a permanent account''s person is its own');
 
 -- ---- 3. Carol never had a profile ----
 delete from auth.users where id = 'c8670000-0000-0000-0000-000000000003';
@@ -154,6 +178,11 @@ select is((select count(*)::int from public.vendor_erasure_inbox
                                    (select ref from analytics_ids
                                      where user_id = 'e8670000-0000-0000-0000-000000000005'))),
           0, 'the claim handoff registers neither vendor record for its source');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind = 'posthog_person_if_orphan'
+              and artifact_ref = (select ref from analytics_ids
+                                   where user_id = 'e8670000-0000-0000-0000-000000000005')),
+          0, 'nor a conditional orphan row');
 select is((select destination_user_id::text from public.claimed_analytics_ids
             where analytics_id::text = (select ref from analytics_ids
                                          where user_id = 'e8670000-0000-0000-0000-000000000005')),
@@ -194,6 +223,11 @@ select is((select count(*)::int from public.vendor_erasure_inbox
                                    where user_id = 'f8670000-0000-0000-0000-000000000006')),
           0, 'but not its PostHog id, which resolves to the live destination''s merged person');
 select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind = 'posthog_person_if_orphan'
+              and artifact_ref = (select ref from analytics_ids
+                                   where user_id = 'f8670000-0000-0000-0000-000000000006')),
+          0, 'erasing on someone''s behalf registers no conditional orphan either');
+select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'd8670000-0000-0000-0000-000000000004'
               and artifact_kind in ('posthog_person', 'revenuecat_subscriber')),
           0, 'nothing vendor-side is registered under the live destination');
@@ -215,6 +249,10 @@ select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'a8670000-0000-0000-0000-000000000007'
               and artifact_kind in ('posthog_person', 'revenuecat_subscriber')),
           2, 'an anonymous self-delete registers both vendor records');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8670000-0000-0000-0000-000000000007'
+              and artifact_kind = 'posthog_person_if_orphan'),
+          0, 'a self-delete''s person is its own: no conditional orphan row');
 select is((select count(*)::int from public.claimed_analytics_ids
             where analytics_id::text = (select ref from analytics_ids
                                          where user_id = 'a8670000-0000-0000-0000-000000000007')),
@@ -224,11 +262,20 @@ select is((select count(*)::int from public.claimed_revenuecat_customers
           0, 'a self-delete records no claimed RevenueCat customer');
 
 -- ---- 7. An operator sweeps Hal, an anonymous orphan ----
+-- Gus's claims are still set from section 6; an operator sweep carries none.
+set local "request.jwt.claims" = '';
+select is(auth.uid(), null, 'the sweep runs with no JWT subject');
 delete from auth.users where id = 'a8670000-0000-0000-0000-000000000008';
 select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'a8670000-0000-0000-0000-000000000008'
               and artifact_kind = 'posthog_person'),
-          0, 'an admin sweep of an anonymous account leaves PostHog alone');
+          0, 'an admin sweep of an anonymous account registers no unconditional PostHog row');
+select results_eq(
+  $$ select artifact_ref from public.vendor_erasure_inbox
+      where user_id = 'a8670000-0000-0000-0000-000000000008'
+        and artifact_kind = 'posthog_person_if_orphan' $$,
+  $$ select ref from analytics_ids where user_id = 'a8670000-0000-0000-0000-000000000008' $$,
+  'it registers its analytics id as posthog_person_if_orphan, for the drain to check (GOO-882)');
 select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'a8670000-0000-0000-0000-000000000008'
               and artifact_kind = 'revenuecat_subscriber'),
@@ -240,6 +287,52 @@ select is((select count(*)::int from public.claimed_analytics_ids
 select is((select count(*)::int from public.claimed_revenuecat_customers
             where app_user_id = 'a8670000-0000-0000-0000-000000000008'),
           0, 'an operator sweep records no claimed RevenueCat customer');
+
+-- ---- 7a. More operator sweeps of anonymous accounts (GOO-882) ----
+-- Oz has an unconsumed merge claim: excluded, as the issue scopes it ("no merge claim").
+delete from auth.users where id = 'a8820000-0000-0000-0000-00000000000f';
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8820000-0000-0000-0000-00000000000f'
+              and artifact_kind in ('posthog_person', 'posthog_person_if_orphan')),
+          0, 'a sweep of an anonymous account with a pending claim registers no PostHog row');
+
+-- Pia never had a profile: no analytics id, nothing to register.
+delete from auth.users where id = 'a8820000-0000-0000-0000-000000000010';
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8820000-0000-0000-0000-000000000010'
+              and artifact_kind in ('posthog_person', 'posthog_person_if_orphan')),
+          0, 'a swept anonymous account with no profile registers no PostHog row');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'a8820000-0000-0000-0000-000000000010'
+              and artifact_kind = 'revenuecat_subscriber'),
+          1, 'but still its RevenueCat customer');
+
+-- Quin, still anonymous, erases Rue's journal on her behalf; then an operator sweeps Quin.
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8820000-0000-0000-0000-000000000011","role":"authenticated"}';
+select lives_ok(
+  $$ select public.delete_claimed_anonymous_accounts(array['78820000-1111-1111-1111-111111111111']::uuid[]) $$,
+  'Quin, anonymous, erases Rue''s journal on her own behalf'
+);
+set local role postgres;
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind = 'posthog_person_if_orphan'
+              and artifact_ref = (select ref from analytics_ids
+                                   where user_id = 'a8820000-0000-0000-0000-000000000012')),
+          0, 'Rue''s id is kept against Quin, not registered, while Quin lives');
+set local "request.jwt.claims" = '';
+delete from auth.users where id = 'a8820000-0000-0000-0000-000000000011';
+select set_eq(
+  $$ select artifact_ref from public.vendor_erasure_inbox
+      where user_id = 'a8820000-0000-0000-0000-000000000011'
+        and artifact_kind = 'posthog_person_if_orphan' $$,
+  $$ select ref from analytics_ids
+      where user_id in ('a8820000-0000-0000-0000-000000000011',
+                        'a8820000-0000-0000-0000-000000000012') $$,
+  'sweeping an anonymous destination registers its own id and every id kept against it');
+select is((select count(*)::int from public.claimed_analytics_ids
+            where destination_user_id = 'a8820000-0000-0000-0000-000000000011'),
+          0, 'and the kept ids cascade away with it');
 
 -- ---- 7b. Dan, the destination, deletes himself: the claimed ids go with him ----
 set local role authenticated;
@@ -255,6 +348,10 @@ select set_eq(
                         'e8670000-0000-0000-0000-000000000005',
                         'f8670000-0000-0000-0000-000000000006') $$,
   'the destination''s deletion registers its own analytics id and every id claimed into it');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where user_id = 'd8670000-0000-0000-0000-000000000004'
+              and artifact_kind = 'posthog_person_if_orphan'),
+          0, 'a permanent destination''s self-delete registers no conditional orphan row');
 select is((select count(*)::int from public.claimed_analytics_ids
             where destination_user_id = 'd8670000-0000-0000-0000-000000000004'),
           0, 'the claimed ids cascade away with the destination');
@@ -356,16 +453,28 @@ select ok(
 -- ---- 10. Admitting: the inbox moves into the register, recorded_at kept ----
 create temp table inbox_before on commit drop as
   select artifact_kind, artifact_ref, recorded_at from public.vendor_erasure_inbox;
-select ok((select count(*) from inbox_before) > 0, 'the deletions above left rows in the inbox');
-select is(public.admit_vendor_erasures(), (select count(*)::int from inbox_before),
-          'admit_vendor_erasures moves every waiting row and says how many');
+select ok((select count(*) from inbox_before where artifact_kind <> 'posthog_person_if_orphan') > 0,
+          'the deletions above left rows of the old kinds in the inbox');
+select ok((select count(*) from inbox_before where artifact_kind = 'posthog_person_if_orphan') > 0,
+          'and conditional orphan rows');
+select is(public.admit_vendor_erasures(),
+          (select count(*)::int from inbox_before where artifact_kind <> 'posthog_person_if_orphan'),
+          'admit_vendor_erasures moves every waiting row of the kinds an older worker knows');
 select is_empty(
   $$ select artifact_kind, artifact_ref, recorded_at from inbox_before
+      where artifact_kind <> 'posthog_person_if_orphan'
      except
      select artifact_kind, artifact_ref, recorded_at from public.deletion_register $$,
   'every admitted row is in deletion_register with the deletion''s recorded_at');
+select is((select count(*)::int from public.vendor_erasure_inbox where artifact_kind <> 'posthog_person_if_orphan'),
+          0, 'no row of the old kinds is left in the inbox');
+select is((select count(*)::int from public.deletion_register where artifact_kind = 'posthog_person_if_orphan'),
+          0, 'and no conditional orphan row reached the register: an older worker would starve on it');
+select is(public.admit_vendor_erasures(), 0, 'admitting again is a no-op');
+select is(public.admit_vendor_erasure_kinds(array['posthog_person_if_orphan']),
+          (select count(*)::int from inbox_before where artifact_kind = 'posthog_person_if_orphan'),
+          'admit_vendor_erasure_kinds moves the kinds its caller names');
 select is((select count(*)::int from public.vendor_erasure_inbox), 0, 'the inbox is empty');
-select is(public.admit_vendor_erasures(), 0, 'admitting an empty inbox is a no-op');
 select ok(
   not has_function_privilege('authenticated', 'public.admit_vendor_erasures(integer)', 'execute')
   and not has_function_privilege('anon', 'public.admit_vendor_erasures(integer)', 'execute')

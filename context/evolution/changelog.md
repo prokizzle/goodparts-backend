@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-10-01 — An operator sweep of an anonymous account erases its PostHog person when nothing live owns it (GOO-882)
+
+- `20261001000006_posthog_orphan_person_on_sweep.sql` adds the kind `posthog_person_if_orphan`
+  to `deletion_register` and `vendor_erasure_inbox`. It restates
+  `register_vendor_erasure_on_user_delete` from `20261001000005` unchanged except for one new
+  branch, which settles GOO-881's "whichever lands second restates" note. An anonymous account
+  removed with no JWT and no `account_merge_claims` row registers its analytics id, and every
+  `claimed_analytics_ids` id kept against it, under the new kind. The `posthog_person` path is
+  unchanged.
+- `analytics_ids_owned(text[])` (service_role only) holds the ownership rule: an id is owned
+  when it is a live profile's `analytics_id` or a `claimed_analytics_ids` row. Non-uuid ids
+  never match and never fail the call. `deletion_register.settled_as` (null or `'covered'`)
+  marks a row closed with nothing deleted, so `erased_at is null` keeps meaning "still owed".
+- `admit_vendor_erasures()` now admits only `posthog_person` and `revenuecat_subscriber`, so a
+  GOO-867-era worker deployed from an older main never reads a kind it cannot erase. New
+  `admit_vendor_erasure_kinds(kinds)` is what the worker calls, with the kinds it knows.
+- Worker: new `posthog-orphan-erasure.ts` looks the person up by distinct id and deletes it by
+  uuid only when no distinct id is owned. The outcome is `erased`, `absent` or `covered`, and
+  `covered` goes to `markDeletionCovered`. An answer it cannot judge charges an attempt and
+  deletes nothing: several people, no uuid, a person without the swept id, or 100 distinct ids
+  or more. Lookup statuses map like RevenueCat's: a 403 suspends only the new kind. A delete
+  answering `persons_found: 0` (merged away since the lookup) settles as `absent`.
+- **Needs a worker redeploy (goodparts-4b) and `person:read` added to the PostHog key.** Until
+  then the new rows wait in the inbox; none is lost. Once the new worker has admitted orphan
+  rows, do not roll it back past GOO-882: older workers skip that kind without charging an
+  attempt, and enough of them would block the oldest-first batch.
+- pgTAP: `vendor_erasure_on_user_delete_test.sql` (73) covers the sweep, the pending-claim and
+  no-profile sweeps, an anonymous destination's kept ids, and no orphan row on any other path.
+  Its case 7 now really runs without a JWT: Gus's claims had leaked into it. New
+  `posthog_orphan_admit_test.sql` (17) covers ownership, admit-by-kind, `settled_as` and
+  grants. Worker unit and integration tests cover the drain and the SQL helpers.
+
 ## 2026-10-01 — A claimed anonymous source's RevenueCat customer is erased with its destination (GOO-881)
 
 - `20261001000005_claim_records_revenuecat_source.sql` adds `claimed_revenuecat_customers`

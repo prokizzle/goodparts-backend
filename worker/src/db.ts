@@ -1467,14 +1467,27 @@ export interface DeletionRegisterRow {
 }
 
 /**
- * Move vendor rows from vendor_erasure_inbox into deletion_register (GOO-867, 20261001000004),
- * at most `limit` of them, keeping their recorded_at. Returns how many it moved.
+ * Move vendor rows OF THE NAMED KINDS from vendor_erasure_inbox into deletion_register, at most
+ * `limit` of them, keeping their recorded_at. Returns how many it moved (GOO-867; by kind since
+ * 20261001000006, GOO-882). The drain names the kinds it can erase, so a kind a later migration
+ * adds stays in the inbox until a worker that knows it is deployed.
  */
-export async function admitVendorErasures(limit: number): Promise<number> {
+export async function admitVendorErasureKinds(kinds: readonly string[], limit: number): Promise<number> {
   const rows = await sql<{ moved: number }[]>`
-    select public.admit_vendor_erasures(${limit}::integer) as moved
+    select public.admit_vendor_erasure_kinds(${[...kinds]}::text[], ${limit}::integer) as moved
   `;
   return Number(rows[0]?.moved ?? 0);
+}
+
+/**
+ * Whether any of these PostHog distinct ids belongs to a live account: a profile's analytics_id
+ * or a claimed_analytics_ids row (public.analytics_ids_owned, 20261001000006, GOO-882).
+ */
+export async function analyticsIdsOwned(ids: readonly string[]): Promise<boolean> {
+  const rows = await sql<{ owned: boolean }[]>`
+    select public.analytics_ids_owned(${[...ids]}::text[]) as owned
+  `;
+  return rows[0]?.owned === true;
 }
 
 /** Narrowing for {@link readOutstandingDeletions} (GOO-867). */
@@ -1549,7 +1562,8 @@ export async function countBlockedDeletions(maxAttempts: number): Promise<number
 }
 
 /**
- * Record a CONFIRMED erasure. The only writer of erased_at anywhere in the system.
+ * Record a CONFIRMED erasure. The only writer of erased_at for a provider-confirmed erasure;
+ * markDeletionCovered is the other writer, and it marks its rows with settled_as.
  *
  * `erased_at is null` in the predicate keeps the first confirmation's timestamp when two
  * worker instances sweep the same row concurrently (minScale is 1, but a revision swap
@@ -1561,6 +1575,20 @@ export async function markDeletionErased(id: number): Promise<void> {
   await sql`
     update public.deletion_register
        set erased_at = now()
+     where id = ${id} and erased_at is null
+  `;
+}
+
+/**
+ * Settle a row whose debt is closed without anything having been deleted (GOO-882): the
+ * PostHog person a posthog_person_if_orphan row named also answers to a live account, whose own
+ * deletion will erase it. erased_at is set so every reader of `erased_at is null` stops
+ * counting the row as owed; settled_as says nothing was erased.
+ */
+export async function markDeletionCovered(id: number): Promise<void> {
+  await sql`
+    update public.deletion_register
+       set erased_at = now(), settled_as = 'covered'
      where id = ${id} and erased_at is null
   `;
 }
