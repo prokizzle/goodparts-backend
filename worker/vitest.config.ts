@@ -35,7 +35,8 @@ export default defineConfig({
       POSTHOG_PERSONAL_API_KEY: "",
       POSTHOG_PROJECT_ID: "",
       POSTHOG_API_HOST: "",
-      REVENUECAT_SECRET_API_KEY: "",
+      REVENUECAT_V2_SECRET_API_KEY: "",
+      REVENUECAT_PROJECT_ID: "",
       // No LLM_PROVIDER and no AI_GATEWAY_BASE_URL: llm-factory.test.ts asserts the
       // gateway-only defaults, and passes any other value explicitly (GOO-864).
     },

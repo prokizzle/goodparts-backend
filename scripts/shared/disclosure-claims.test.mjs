@@ -114,3 +114,33 @@ test('the pages state the database backup window and keep the six-month ceiling'
   assert.doesNotMatch(health, /notifying recipients to delete/);
   assert.match(health, /asking the recipients that hold the data to delete it, with these exceptions/);
 });
+
+test('account deletion reaches RevenueCat through the v2 customer delete, wired to a v2 key', () => {
+  // GOO-883. RevenueCat no longer issues v1 secret keys and refuses a v2 key on v1 paths, so
+  // the erasure the RevenueCat entry relies on must call the v2 endpoint with the v2 key, and
+  // the deployment must mount that key and the project id the path needs.
+  const erasure = read('backend/worker/src/revenuecat-erasure.ts');
+  assert.match(erasure, /const REVENUECAT_API = "https:\/\/api\.revenuecat\.com";/, 'the RevenueCat host changed');
+  assert.ok(
+    erasure.includes('`${REVENUECAT_API}/v2/projects/${projectId}/customers/${customerId}`'),
+    'the v2 customer delete path changed; review the RevenueCat entry and decision 032',
+  );
+  assert.match(erasure, /const customerId = encodeURIComponent\(appUserId\);/, 'the customer id must be encoded');
+  assert.match(erasure, /method: "DELETE"/);
+  assert.match(erasure, /authorization: `Bearer \$\{cfg\.secretApiKey\.trim\(\)\}`/);
+  assert.doesNotMatch(erasure, /\/v1\/subscribers/, 'the v1 subscriber delete refuses v2 keys');
+  // The response body is never read, so it can never be logged.
+  assert.doesNotMatch(erasure, /\.json\(\)|\.text\(\)|readJsonBody/);
+
+  const deployment = read('backend/worker/service.yaml');
+  assert.match(deployment, /- name: REVENUECAT_V2_SECRET_API_KEY\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: REVENUECAT_V2_SECRET_API_KEY\n/);
+  assert.doesNotMatch(deployment, /REVENUECAT_SECRET_API_KEY/, 'the retired v1 secret is still mounted');
+  const projectId = deployment.match(/- name: REVENUECAT_PROJECT_ID\n\s+value:\s*"?([^"\n]+)"?\n/);
+  assert.ok(projectId, 'service.yaml must set REVENUECAT_PROJECT_ID for the v2 path');
+  assert.match(projectId[1].trim(), /^proj[0-9a-f]+$/);
+
+  const config = read('backend/worker/src/config.ts');
+  assert.match(config, /export const REVENUECAT_PROJECT_ID_PATTERN = \/\^proj\[0-9a-f\]\+\$\/;/);
+  const preflight = read('backend/worker/deploy-config.sh');
+  assert.ok(preflight.includes('[[ "$RC_PROJECT_ID" =~ ^proj[0-9a-f]+$ ]]'), 'deploy-config.sh must check the same project id rule');
+});

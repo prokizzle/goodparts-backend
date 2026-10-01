@@ -282,7 +282,7 @@ spec:
                   key: latest
             # Vendor erasure on account deletion (GOO-867, decision 032). The worker's
             # deletion_register drain erases the PostHog person (by profiles.analytics_id,
-            # never the uid) and the RevenueCat customer (by uid) once these four are set.
+            # never the uid) and the RevenueCat customer (by uid) once these five are set.
             # Each kind is gated on its own credentials in config.ts: the drain admits every
             # vendor row into deletion_register and then excludes an unconfigured kind from
             # the work query in SQL (db.ts readOutstandingDeletions skipKinds), so its rows
@@ -294,10 +294,12 @@ spec:
                 secretKeyRef:
                   name: POSTHOG_PERSONAL_API_KEY
                   key: latest
-            - name: REVENUECAT_SECRET_API_KEY
+            # RevenueCat V2 secret key (GOO-883), with customer_information:customers:read_write.
+            # RevenueCat no longer issues v1 keys, and a v2 key is refused on v1 paths.
+            - name: REVENUECAT_V2_SECRET_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: REVENUECAT_SECRET_API_KEY
+                  name: REVENUECAT_V2_SECRET_API_KEY
                   key: latest
             # PostHog's PRIVATE API host (us.posthog.com), not the ingest host the app
             # posts events to (us.i.posthog.com); the erasure calls are REST endpoints
@@ -306,6 +308,10 @@ spec:
               value: "631857"
             - name: POSTHOG_API_HOST
               value: https://us.posthog.com
+            # The v2 erasure path is /v2/projects/{id}/customers/{uid}. Not a secret: the id
+            # from RevenueCat Project Settings. config.ts refuses to boot on a malformed one.
+            - name: REVENUECAT_PROJECT_ID
+              value: projbf601b57
 
   traffic:
     - latestRevision: true

@@ -10,6 +10,7 @@ vi.mock("../db.ts", () => ({
   markDeletionErased: vi.fn(async () => {}),
   readOutstandingDeletions: vi.fn(async () => []),
   recordDeletionFailure: vi.fn(async () => {}),
+  recordPermanentDeletionFailure: vi.fn(async () => {}),
   handOffMessage: vi.fn(async () => true),
   StaleGenerationError: class StaleGenerationError extends Error {},
 }));
@@ -52,8 +53,11 @@ import {
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
+  recordPermanentDeletionFailure,
   type DeletionRegisterRow,
 } from "../db.ts";
+import { VendorErasureError } from "../vendor-erasure-error.ts";
+import { VENDOR_BACKOFF_MAX_MS } from "../vendor-backoff.ts";
 import { eraseTranscript } from "../assemblyai.ts";
 import { eraseStorageObject, isStorageConfigured } from "../storage.ts";
 import { captureError } from "../sentry.ts";
@@ -102,6 +106,7 @@ beforeEach(() => {
   vi.mocked(eraseTranscript).mockReset().mockResolvedValue(undefined);
   vi.mocked(markDeletionErased).mockReset().mockResolvedValue(undefined);
   vi.mocked(recordDeletionFailure).mockReset().mockResolvedValue(undefined);
+  vi.mocked(recordPermanentDeletionFailure).mockReset().mockResolvedValue(undefined);
   vi.mocked(isPostHogErasureConfigured).mockReset().mockReturnValue(true);
   vi.mocked(isRevenueCatErasureConfigured).mockReset().mockReturnValue(true);
   vi.mocked(erasePostHogPerson).mockReset().mockResolvedValue(undefined);
@@ -746,6 +751,128 @@ describe("drainDeletionRegister — vendor records", () => {
     expect(markDeletionErased).not.toHaveBeenCalled();
     // The failure log names the register row and its kind, not the uid it erases.
     expect(JSON.stringify(err.mock.calls)).not.toContain(USER);
+    err.mockRestore();
+  });
+});
+
+// GOO-883: a vendor failure is answered by what it says about the vendor, not just the row.
+describe("drainDeletionRegister — vendor failure dispositions", () => {
+  const rc = (id: number) => row({ id, artifactKind: "revenuecat_subscriber", artifactRef: USER });
+  const rcError = (status: number, disposition: "config" | "transient" | "permanent", retryAfterMs?: number) =>
+    new VendorErasureError(`revenuecat customer delete failed: ${status}`, disposition, status, retryAfterMs);
+
+  afterEach(() => vi.useRealTimers());
+
+  it.each([401, 403])(
+    "suspends RevenueCat on a %i, alerts once, and charges no row",
+    async (status) => {
+      vi.mocked(readOutstandingDeletions).mockResolvedValue([rc(31), rc(32), rc(33)]);
+      vi.mocked(eraseRevenueCatSubscriber).mockRejectedValue(rcError(status, "config"));
+      const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      expect(await drainDeletionRegister()).toBe(0);
+      // One call: the rest of the batch is not sent once the key is known to be refused.
+      expect(eraseRevenueCatSubscriber).toHaveBeenCalledTimes(1);
+      expect(recordDeletionFailure).not.toHaveBeenCalled();
+      expect(recordPermanentDeletionFailure).not.toHaveBeenCalled();
+      expect(captureError).toHaveBeenCalledTimes(1);
+      expect(captureError).toHaveBeenCalledWith(
+        expect.any(VendorErasureError),
+        expect.objectContaining({ artifactKind: "revenuecat_subscriber", vendor_config: "true", status: String(status) }),
+        "error",
+      );
+
+      // Later passes leave the kind out of the work query, and do not alert again.
+      await drainDeletionRegister();
+      expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
+        DELETION_DRAIN_BATCH,
+        DELETION_MAX_ATTEMPTS,
+        expect.objectContaining({ skipKinds: ["revenuecat_subscriber"] }),
+      );
+      expect(eraseRevenueCatSubscriber).toHaveBeenCalledTimes(1);
+      expect(captureError).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(err.mock.calls)).not.toContain(USER);
+      err.mockRestore();
+    },
+  );
+
+  it("pauses RevenueCat for the Retry-After of a 429, charging the row one attempt", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([rc(41), rc(42)]);
+    vi.mocked(eraseRevenueCatSubscriber).mockRejectedValueOnce(rcError(429, "transient", 5000));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(eraseRevenueCatSubscriber).toHaveBeenCalledTimes(1);
+    expect(recordDeletionFailure).toHaveBeenCalledTimes(1);
+    expect(recordDeletionFailure).toHaveBeenCalledWith(41, "revenuecat customer delete failed: 429");
+    expect(captureError).toHaveBeenCalledWith(
+      expect.any(VendorErasureError),
+      expect.objectContaining({ status: "429" }),
+      "warning",
+    );
+
+    vi.setSystemTime(1_000_000 + 4999);
+    await drainDeletionRegister();
+    expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: ["revenuecat_subscriber"] }),
+    );
+
+    vi.setSystemTime(1_000_000 + 5000);
+    expect(await drainDeletionRegister()).toBe(2);
+    expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: [] }),
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(USER);
+    warn.mockRestore();
+  });
+
+  it("caps an oversized Retry-After on a 5xx", async () => {
+    vi.useFakeTimers({ now: 1_000_000, toFake: ["Date"] });
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([rc(43)]);
+    vi.mocked(eraseRevenueCatSubscriber).mockRejectedValueOnce(rcError(503, "transient", 24 * 3600 * 1000));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await drainDeletionRegister();
+    vi.setSystemTime(1_000_000 + VENDOR_BACKOFF_MAX_MS);
+    expect(await drainDeletionRegister()).toBe(1);
+    warn.mockRestore();
+  });
+
+  it("blocks the row at once on another 4xx", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([rc(51), rc(52)]);
+    vi.mocked(eraseRevenueCatSubscriber).mockRejectedValueOnce(rcError(400, "permanent"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    // The kind keeps going: one refused id says nothing about the next.
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(recordPermanentDeletionFailure).toHaveBeenCalledWith(
+      51,
+      "revenuecat customer delete failed: 400",
+      DELETION_MAX_ATTEMPTS,
+    );
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(markDeletionErased).toHaveBeenCalledWith(52);
+    expect(JSON.stringify(err.mock.calls)).not.toContain(USER);
+    err.mockRestore();
+  });
+
+  it("keeps the other kinds draining while RevenueCat is suspended", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      rc(61),
+      row({ id: 62, artifactKind: "posthog_person", artifactRef: "0b6f1f5e" }),
+      row({ id: 63 }),
+    ]);
+    vi.mocked(eraseRevenueCatSubscriber).mockRejectedValue(rcError(401, "config"));
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    expect(await drainDeletionRegister()).toBe(2);
+    expect(markDeletionErased).toHaveBeenCalledWith(62);
+    expect(markDeletionErased).toHaveBeenCalledWith(63);
     err.mockRestore();
   });
 });

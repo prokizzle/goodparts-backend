@@ -80,6 +80,33 @@ export function embeddingDimensionsFrom(raw: string | undefined, provider: LlmPr
   return n;
 }
 
+/** A RevenueCat project id as Project Settings shows it, e.g. "projbf601b57". */
+export const REVENUECAT_PROJECT_ID_PATTERN = /^proj[0-9a-f]+$/;
+
+export interface RevenueCatErasureConfig {
+  secretApiKey: string;
+  projectId: string;
+}
+
+/**
+ * REVENUECAT_V2_SECRET_API_KEY and REVENUECAT_PROJECT_ID, strictly. Neither is required: with
+ * no key, RevenueCat erasure is off and its rows wait in the register. But a key with a missing
+ * or malformed project id throws, as does a malformed project id on its own, so the worker
+ * fails closed at boot instead of calling a path RevenueCat can only refuse. The thrown
+ * message names the variable, never the key.
+ */
+export function revenueCatErasureFrom(env: Record<string, string | undefined>): RevenueCatErasureConfig {
+  const secretApiKey = (env.REVENUECAT_V2_SECRET_API_KEY ?? "").trim();
+  const projectId = (env.REVENUECAT_PROJECT_ID ?? "").trim();
+  if (projectId !== "" && !REVENUECAT_PROJECT_ID_PATTERN.test(projectId)) {
+    throw new Error("REVENUECAT_PROJECT_ID is not a RevenueCat project id (proj followed by hex)");
+  }
+  if (secretApiKey !== "" && projectId === "") {
+    throw new Error("REVENUECAT_V2_SECRET_API_KEY is set but REVENUECAT_PROJECT_ID is not");
+  }
+  return { secretApiKey, projectId };
+}
+
 function optionalInt(name: string, fallback: number): number {
   const v = process.env[name];
   if (!v) return fallback;
@@ -241,8 +268,13 @@ export const config = {
     projectId: process.env.POSTHOG_PROJECT_ID ?? "",
     apiHost: process.env.POSTHOG_API_HOST ?? "",
   },
-  /** RevenueCat v1 secret API key, for DELETE /v1/subscribers/{app_user_id} (GOO-867). */
-  revenueCatSecretApiKey: process.env.REVENUECAT_SECRET_API_KEY ?? "",
+  /**
+   * RevenueCat customer erasure through the v2 API (GOO-883):
+   * DELETE /v2/projects/{projectId}/customers/{app_user_id}. The key is a V2 secret key with
+   * customer_information:customers:read_write; RevenueCat no longer issues v1 keys. Validated
+   * at import, so a key without a usable project id stops the boot (revenueCatErasureFrom).
+   */
+  revenueCat: revenueCatErasureFrom(process.env),
 
   /**
    * Raw APNs credentials, used only to END a Live Activity (GOO-355).

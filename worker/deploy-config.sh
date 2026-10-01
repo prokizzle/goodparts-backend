@@ -86,8 +86,28 @@ Notes on the ones with a history:
   APNS_AUTH_KEY  The contents of an APNs .p8, whole file including the BEGIN/END lines.
       Apple allows two auth keys per team and Expo's push service holds one, so this is the
       second — revoking either breaks a different feature.
+
+  REVENUECAT_V2_SECRET_API_KEY  A RevenueCat secret key created with version V2 and the
+      customer_information:customers:read_write permission (GOO-883). Not the retired
+      REVENUECAT_SECRET_API_KEY: RevenueCat refuses a v2 key on v1 paths and no longer issues
+      v1 keys. It belongs to the project REVENUECAT_PROJECT_ID names in service.yaml.
 EOF
   } >&2
+  if [[ "$DRY_RUN" == false ]]; then
+    exit 1
+  fi
+  echo "(--dry-run: rendering anyway; the apply would stop here.)" >&2
+fi
+
+# The worker refuses to boot when the RevenueCat key is set and REVENUECAT_PROJECT_ID is not a
+# project id (config.ts revenueCatErasureFrom, GOO-883). Check the same rule here, so a typo
+# stops the apply instead of producing a revision that never becomes ready.
+RC_PROJECT_ID="$(grep -A1 -E '^[[:space:]]*- name: REVENUECAT_PROJECT_ID[[:space:]]*$' "$MANIFEST" \
+  | sed -n -E 's/^[[:space:]]*value:[[:space:]]*"?([^"[:space:]]*)"?[[:space:]]*$/\1/p' || true)"
+if grep -qE '^[[:space:]]*name: REVENUECAT_V2_SECRET_API_KEY[[:space:]]*$' "$MANIFEST" \
+  && ! [[ "$RC_PROJECT_ID" =~ ^proj[0-9a-f]+$ ]]; then
+  echo "service.yaml mounts REVENUECAT_V2_SECRET_API_KEY but REVENUECAT_PROJECT_ID is missing or" >&2
+  echo "not a RevenueCat project id (proj followed by hex); the worker would refuse to boot." >&2
   if [[ "$DRY_RUN" == false ]]; then
     exit 1
   fi

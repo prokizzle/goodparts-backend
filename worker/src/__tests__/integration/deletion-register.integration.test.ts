@@ -7,6 +7,7 @@ import {
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
+  recordPermanentDeletionFailure,
 } from "../../db.ts";
 import { confirmEnforcedCollectionWithdrawals } from "../../withdrawalGate.ts";
 import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
@@ -193,6 +194,22 @@ describeDb("deletion_register SQL helpers", () => {
     // erasure, however many times it happens.
     expect(row!.erased_at).toBeNull();
     expect((await readOutstandingDeletions(10, 10)).some((r) => String(r.id) === id)).toBe(true);
+  });
+
+  it("blocks a permanently refused row at the ceiling, kept unerased and counted (GOO-883)", async () => {
+    const id = await register("revenuecat_subscriber", fx.userId, { attempts: 2 });
+    const blockedBefore = await countBlockedDeletions(10);
+
+    await recordPermanentDeletionFailure(Number(id), "revenuecat customer delete failed: 400", 10);
+
+    const [row] = await sql<{ attempts: number; last_error: string; erased_at: Date | null }[]>`
+      select attempts, last_error, erased_at from public.deletion_register where id = ${id}
+    `;
+    expect(row!.attempts).toBe(10);
+    expect(row!.last_error).toBe("revenuecat customer delete failed: 400");
+    expect(row!.erased_at).toBeNull();
+    expect(await countBlockedDeletions(10)).toBe(blockedBefore + 1);
+    expect((await readOutstandingDeletions(10, 10)).some((r) => String(r.id) === id)).toBe(false);
   });
 
   it("registers failed provider transcripts only for actively withdrawn accounts", async () => {

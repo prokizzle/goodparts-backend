@@ -1575,3 +1575,21 @@ export async function recordDeletionFailure(id: number, error: string): Promise<
      where id = ${id} and erased_at is null
   `;
 }
+
+/**
+ * Record an erasure the provider refused for good (GOO-883: a RevenueCat 4xx other than
+ * 401/403/404/423/429). Same as recordDeletionFailure, except attempts jumps to the ceiling, so
+ * the row stops being retried and shows up in countBlockedDeletions instead of spending nine
+ * more identical refusals first. The row is kept, unerased, like every other blocked row.
+ */
+export async function recordPermanentDeletionFailure(
+  id: number,
+  error: string,
+  maxAttempts: number,
+): Promise<void> {
+  await sql`
+    update public.deletion_register
+       set attempts = greatest(attempts + 1, ${maxAttempts}), last_error = ${error}
+     where id = ${id} and erased_at is null
+  `;
+}

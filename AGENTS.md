@@ -81,7 +81,7 @@ DB_SSL=disable
 PORT=8080
 ```
 
-Production or integration environments may also set `AI_GATEWAY_BASE_URL`, `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, `DB_POOL_MAX`, and the vendor-erasure keys `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_API_HOST` and `REVENUECAT_SECRET_API_KEY` (GOO-867; unset leaves those deletion_register rows pending).
+Production or integration environments may also set `AI_GATEWAY_BASE_URL`, `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, `DB_POOL_MAX`, and the vendor-erasure keys `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_API_HOST`, `REVENUECAT_V2_SECRET_API_KEY` and `REVENUECAT_PROJECT_ID` (GOO-867, GOO-883; unset leaves those deletion_register rows pending, and a RevenueCat key without a valid project id stops the boot).
 
 ## Development Workflow
 

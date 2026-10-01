@@ -40,7 +40,8 @@ name: Scripts
 #     backend/supabase/**), the four public pages that describe account deletion, and every
 #     app-owned migration directory, apps/*/supabase/migrations (GOO-849)
 #   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
-#     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868)
+#     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868),
+#     and the worker's RevenueCat v2 erasure, config.ts and deploy-config.sh (GOO-883)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -95,6 +96,11 @@ on:
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
       - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
+      # ...and the RevenueCat v2 erasure behind account deletion, its config rule and the
+      # deploy preflight that repeats it (GOO-883).
+      - "backend/worker/src/revenuecat-erasure.ts"
+      - "backend/worker/src/config.ts"
+      - "backend/worker/deploy-config.sh"
   push:
     branches:
       - main
@@ -148,6 +154,11 @@ on:
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
       - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
+      # ...and the RevenueCat v2 erasure behind account deletion, its config rule and the
+      # deploy preflight that repeats it (GOO-883).
+      - "backend/worker/src/revenuecat-erasure.ts"
+      - "backend/worker/src/config.ts"
+      - "backend/worker/deploy-config.sh"
 
 concurrency:
   group: scripts-${{ github.event.pull_request.number || github.ref }}

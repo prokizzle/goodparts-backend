@@ -5,6 +5,7 @@ import {
   markDeletionErased,
   readOutstandingDeletions,
   recordDeletionFailure,
+  recordPermanentDeletionFailure,
   type DeletionRegisterRow,
 } from "./db.ts";
 import {
@@ -18,6 +19,8 @@ import { erasePostHogPerson, isPostHogErasureConfigured } from "./posthog-erasur
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "./revenuecat-erasure.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
+import { createVendorBackoff } from "./vendor-backoff.ts";
+import { VendorErasureError } from "./vendor-erasure-error.ts";
 
 // The consumer of public.deletion_register (GOO-670).
 //
@@ -98,6 +101,13 @@ export type VendorArtifactKind = (typeof VENDOR_ARTIFACT_KINDS)[number];
  */
 export const VENDOR_SETTLE_SECONDS = 15 * 60;
 
+function isVendorKind(kind: string): kind is VendorArtifactKind {
+  return (VENDOR_ARTIFACT_KINDS as readonly string[]).includes(kind);
+}
+
+/** Vendor kinds paused or suspended after the vendor itself failed (GOO-883). */
+const vendorBackoff = createVendorBackoff(VENDOR_ARTIFACT_KINDS);
+
 const VENDOR_CONFIGURED: Record<VendorArtifactKind, () => boolean> = {
   posthog_person: () => isPostHogErasureConfigured(),
   revenuecat_subscriber: () => isRevenueCatErasureConfigured(),
@@ -123,6 +133,7 @@ function warnUnconfiguredOnce(kind: VendorArtifactKind): void {
 export function resetUnconfiguredVendorWarnings(): void {
   warnedUnconfigured.clear();
   admitFailureReported = false;
+  vendorBackoff.reset();
 }
 
 /**
@@ -155,11 +166,62 @@ async function admitVendorRows(): Promise<void> {
   }
 }
 
-/** The vendor kinds this worker has no credentials for, each reported once per process. */
-function unconfiguredVendorKinds(): VendorArtifactKind[] {
+/**
+ * The vendor kinds this pass must not call: the ones with no credentials (each reported once
+ * per process), and the ones paused or suspended after a vendor failure. Both are left out of
+ * the work query in SQL, so they spend no attempts and cannot crowd the batch.
+ */
+function unavailableVendorKinds(): VendorArtifactKind[] {
   const missing = VENDOR_ARTIFACT_KINDS.filter((kind) => !VENDOR_CONFIGURED[kind]());
   for (const kind of missing) warnUnconfiguredOnce(kind);
-  return missing;
+  const backedOff = vendorBackoff.unavailable();
+  return VENDOR_ARTIFACT_KINDS.filter((kind) => missing.includes(kind) || backedOff.includes(kind));
+}
+
+/**
+ * Book a failed erasure. A vendor's VendorErasureError is answered by its disposition
+ * (GOO-883); anything else charges the row one attempt and is retried next pass, as before.
+ * Log lines carry the register id, the kind and the status: never the ref, never a body.
+ */
+async function recordEraseFailure(row: DeletionRegisterRow, err: unknown): Promise<void> {
+  const tags = {
+    flow: "drainDeletionRegister",
+    registerId: String(row.id),
+    artifactKind: row.artifactKind,
+  };
+  if (err instanceof VendorErasureError && isVendorKind(row.artifactKind)) {
+    const kind = row.artifactKind;
+    switch (err.disposition) {
+      case "config":
+        // The key, not the row, is wrong: charging rows would write off every one of them
+        // within seconds. The kind stops until a revision with a working key serves, and the
+        // alert fires once per process.
+        if (vendorBackoff.suspend(kind)) {
+          console.error(
+            "deletion-register: vendor refused the worker's credentials, kind suspended until redeploy",
+            kind,
+            err.status,
+          );
+          captureError(err, { ...tags, vendor_config: "true", status: String(err.status) }, "error");
+        }
+        return;
+      case "transient": {
+        const pausedMs = vendorBackoff.pause(kind, err.retryAfterMs);
+        console.warn("deletion-register: vendor unavailable, kind paused", kind, err.status, pausedMs);
+        captureError(err, { ...tags, status: String(err.status) }, "warning");
+        await recordDeletionFailure(row.id, describeError(err));
+        return;
+      }
+      case "permanent":
+        console.error("deletion-register: vendor refused the erasure, row blocked", row.id, kind, err.status);
+        captureError(err, { ...tags, status: String(err.status) });
+        await recordPermanentDeletionFailure(row.id, describeError(err), DELETION_MAX_ATTEMPTS);
+        return;
+    }
+  }
+  console.error("deletion-register: erase failed, will retry", row.id, row.artifactKind, err);
+  captureError(err, tags);
+  await recordDeletionFailure(row.id, describeError(err));
 }
 
 /**
@@ -303,7 +365,7 @@ export async function drainDeletionRegister(
 
     await admitVendorRows();
     const rows = await readOutstandingDeletions(DELETION_DRAIN_BATCH, DELETION_MAX_ATTEMPTS, {
-      skipKinds: unconfiguredVendorKinds(),
+      skipKinds: unavailableVendorKinds(),
       settleKinds: VENDOR_ARTIFACT_KINDS,
       settleSeconds: VENDOR_SETTLE_SECONDS,
     });
@@ -323,28 +385,20 @@ export async function drainDeletionRegister(
         );
         break;
       }
+      // A vendor that failed earlier in this batch is not called again for the rest of it.
+      if (isVendorKind(row.artifactKind) && vendorBackoff.isUnavailable(row.artifactKind)) continue;
       let handled: boolean;
       try {
         handled = await eraseArtifact(row);
       } catch (err) {
-        console.error(
-          "deletion-register: erase failed, will retry",
-          row.id,
-          row.artifactKind,
-          err,
-        );
-        captureError(err, {
-          flow: "drainDeletionRegister",
-          registerId: String(row.id),
-          artifactKind: row.artifactKind,
-        });
-        // If THIS write throws it escapes to the outer catch and abandons the rest of the
-        // batch on purpose: the database is the thing that just failed, so the remaining
-        // rows would fail their bookkeeping too. The next pass re-reads them unchanged.
-        await recordDeletionFailure(row.id, describeError(err));
+        // If the bookkeeping write throws it escapes to the outer catch and abandons the rest
+        // of the batch on purpose: the database is the thing that just failed, so the
+        // remaining rows would fail their bookkeeping too. The next pass re-reads them.
+        await recordEraseFailure(row, err);
         continue;
       }
       if (!handled) continue;
+      if (isVendorKind(row.artifactKind)) vendorBackoff.succeeded(row.artifactKind);
       // Only reached when the provider confirmed. A throw above skips this line, which
       // is the whole mechanism: erased_at cannot be written on an unconfirmed response.
       //

@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-01 — RevenueCat erasure moves to the v2 API (GOO-883)
+
+- RevenueCat no longer issues v1 secret keys, and a v2 key is refused on v1 paths (403, code
+  7723). `worker/src/revenuecat-erasure.ts` now sends
+  `DELETE /v2/projects/{project_id}/customers/{encodeURIComponent(uid)}` with
+  `Authorization: Bearer <v2 key>`, replacing `DELETE /v1/subscribers/{uid}`. A 2xx (v2 queues
+  the delete and answers 200) and a 404 both count as erased. The body is never read.
+- Config: `REVENUECAT_V2_SECRET_API_KEY` replaces `REVENUECAT_SECRET_API_KEY`, and
+  `REVENUECAT_PROJECT_ID` is new. `config.ts` (`revenueCatErasureFrom`) throws at import when the
+  key is set without a project id, or the id is not `proj` followed by hex, so a bad deploy fails
+  closed instead of looping on refusals. `service.yaml` mounts the renamed secret and sets
+  `REVENUECAT_PROJECT_ID=projbf601b57`; `deploy-config.sh` checks the same id rule before it
+  applies and explains the new secret when it is missing.
+- Failures now carry a disposition (`vendor-erasure-error.ts`) and the drain answers each
+  (`vendor-backoff.ts`): 401/403 suspends the kind for the rest of the process with one Sentry
+  alert and no attempt charged; 429, 423 and 5xx pause the kind for `Retry-After` (capped at 15
+  minutes; doubling from 30 s without one) and charge one attempt; any other 4xx blocks the row
+  at once (`recordPermanentDeletionFailure` takes attempts to the ceiling). Before this, a bad
+  key burned every row's ten attempts within seconds. Account deletion itself never waits on
+  any of it.
+- Tests: request shape including `$RCAnonymousID:abc`, each status class, missing config, the
+  boot rule, Retry-After parsing and the backoff caps; `disclosure-claims.test.mjs` holds the
+  endpoint, the secret name and the project id to the deployment. Decision 032 (apps/goodparts)
+  is amended to name the v2 endpoint and the new owner items. Not deployed: the worker
+  redeploy and the settings apply wait for the owner.
+
 ## 2026-10-01 — service.yaml wires the vendor-erasure env (GOO-867)
 
 - `backend/worker/service.yaml` now carries the four variables the deletion_register drain
