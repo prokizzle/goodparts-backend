@@ -60,8 +60,9 @@ Every chat and embedding request carries per-request Zero Data Retention, in
 If no ZDR-compliant provider can serve the model, the gateway fails closed
 (`no_providers_available`) rather than falling through to a retaining route.
 
-The synchronous Edge Functions (`suggest-part-names`, `embed-query`) mirror the same
-gateway base URL, key, and `providerOptions.gateway.zeroDataRetention: true` payload.
+The synchronous Edge Functions (`suggest-part-names`, `embed-query`) mirrored the same
+gateway base URL, key, and `providerOptions.gateway.zeroDataRetention: true` payload until
+GOO-873 moved them, with `recall-answer`, to Amazon Bedrock (amendment below).
 
 ## Rationale
 
@@ -117,7 +118,7 @@ reasoning on lets it spend the max_tokens budget thinking, truncating the JSON a
 now call `https://ai-gateway.vercel.sh/v1` with `AI_GATEWAY_API_KEY` and per-request
 `providerOptions.gateway.zeroDataRetention: true`. Model slugs unchanged. OpenRouter
 env vars may remain for rollback but are not read by request paths. Edge Functions
-`suggest-part-names` and `embed-query` mirror the same contract.
+`suggest-part-names` and `embed-query` mirrored the same contract until GOO-873.
 
 ## Update — 2026-08-14: routing behind a port (GOO-418)
 
@@ -186,6 +187,25 @@ env flip. Revoking the OpenRouter key and deleting its Secret Manager secret are
 tracked on GOO-864. The historical OpenRouter calls before 2026-08-14 stay in `llm_calls` as
 they are (GOO-666 E3). The mentions of OpenRouter above this amendment are history.
 
+## Amendment — 2026-09-30: the synchronous edge functions call Bedrock directly (GOO-873)
+
+The gateway is the only route **for the worker**. The three synchronous edge functions
+(`recall-answer`, `suggest-part-names`, `embed-query`) no longer use it: they call Amazon
+Bedrock in us-east-1 directly, authenticated with a bearer `BEDROCK_API_KEY`.
+
+- Chat is DeepSeek V3.2 (`deepseek.v3.2`, `BEDROCK_CHAT_MODEL` may override) on Bedrock's
+  OpenAI-compatible `/openai/v1/chat/completions`. Embeddings are Titan Text Embeddings V2
+  (`amazon.titan-embed-text-v2:0`) at a pinned 1024 dimensions; both are constants.
+- The host is pinned in code, not only by config: each function's `bedrock.ts` refuses a
+  `BEDROCK_BASE_URL` that is not exactly `https://bedrock-runtime.us-east-1.amazonaws.com`
+  before any request is built, the same reasoning as `AI_GATEWAY_BASE_URL` above.
+- There is no per-request privacy payload and no provider allowlist on these three, because
+  there is one serving provider and it is named. What stood in for ZDR is recorded in
+  decision 015's amendment.
+- Adding AWS was a recipient change: `apps/goodparts-web/src/lib/subprocessors.json` names
+  Amazon Bedrock, and `scripts/provider-disclosure.test.mjs` fails if it stops doing so or if
+  an edge function reaches any other host.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)
@@ -203,3 +223,4 @@ they are (GOO-666 E3). The mentions of OpenRouter above this amendment are histo
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
 - **Amended**: 2026-09-30 (GOO-864): the gateway is the only route; OpenRouter removed
+- **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock directly

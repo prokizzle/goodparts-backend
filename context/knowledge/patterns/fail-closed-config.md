@@ -179,8 +179,12 @@ asserting what it claims to):
   the server unless `VITEST` is exactly `"true"`, because staying down silently is the
   outage.
 - `supabase/functions/suggest-part-names/handler.ts` — returns `server_misconfigured`
-  (500) when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `AI_GATEWAY_API_KEY` is missing,
-  before doing any work.
+  (500) when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `BEDROCK_API_KEY` is missing, or when
+  `BEDROCK_BASE_URL` is set to anything but exactly
+  `https://bedrock-runtime.us-east-1.amazonaws.com`, before doing any work. Its
+  `bedrock.ts` (byte-identical in `recall-answer` and `embed-query`, GOO-873) throws
+  `BedrockConfigError` naming the variable, never its value, so the key is never sent to
+  another host.
 - `worker/vitest.config.ts` — supplies the required vars for unit tests and pins the
   Supabase credentials empty on purpose.
 

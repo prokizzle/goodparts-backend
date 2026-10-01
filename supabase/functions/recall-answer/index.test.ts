@@ -3,7 +3,7 @@
 //     --lock=supabase/functions/recall-answer/deno.lock --frozen supabase/functions/recall-answer/index.test.ts
 //
 // The handler takes its env, both Supabase clients, fetch and the clock as dependencies, so these
-// run it end to end against an in-memory table store and a scripted gateway: no network, no env.
+// run it end to end against an in-memory table store and a scripted Bedrock: no network, no env.
 import { assert, assertEquals } from 'jsr:@std/assert@1';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import contract from './recall-contract.json' with { type: 'json' };
@@ -18,7 +18,17 @@ import {
   RECALL_MAX_QUESTION_LENGTH,
   RECALL_REPLY_REASONS,
 } from './contract.ts';
-import { buildRecallUserMessage, RECALL_SYSTEM, servingProvider } from './compose.ts';
+import {
+  assertBedrockBaseUrl,
+  BEDROCK_DEFAULT_BASE_URL,
+  BedrockConfigError,
+  bedrockEndpointFrom,
+  bedrockErrorType,
+  bedrockFailure,
+  isTransientBedrockFailure,
+  TransientError,
+} from './bedrock.ts';
+import { bedrockChatConfigFrom, buildRecallUserMessage, RECALL_SYSTEM } from './compose.ts';
 import { createHandler, isUnexpectedCaller, type RecallDeps } from './handler.ts';
 import { RECALL_DAILY_CAP, releaseRecallQuota, utcDayKey } from './quota.ts';
 
@@ -49,9 +59,7 @@ const ENV: Record<string, string> = {
   SUPABASE_URL: 'https://db.test',
   SUPABASE_ANON_KEY: 'anon',
   SUPABASE_SERVICE_ROLE_KEY: 'service',
-  AI_GATEWAY_API_KEY: 'gw',
-  AI_GATEWAY_BASE_URL: 'https://gw.test/v1',
-  MODEL_ANALYZE: 'test/model',
+  BEDROCK_API_KEY: 'bedrock-key',
 };
 
 type Row = Record<string, unknown>;
@@ -176,9 +184,9 @@ function fakeClient(db: Db, options: FakeOptions = {}) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// A scripted gateway.
+// A scripted Bedrock.
 
-type Reply = { status?: number; body?: unknown; hang?: boolean; advance?: number };
+type Reply = { status?: number; body?: unknown; hang?: boolean; advance?: number; headers?: Record<string, string> };
 
 const completion = (content: string, finish = 'stop') => ({
   choices: [{ message: { content }, finish_reason: finish }],
@@ -202,10 +210,12 @@ function setup(options: Setup = {}) {
   const replies = options.replies ?? [{ body: answerJson(ANSWER, [E1]) }];
   const bodies: Row[] = [];
   const urls: string[] = [];
+  const headers: Headers[] = [];
   const clock = { now: NOW };
   const env = options.env ?? ENV;
   const fetchStub = ((url: string | URL | Request, init?: RequestInit) => {
     urls.push(String(url));
+    headers.push(new Headers(init?.headers));
     bodies.push(JSON.parse(String(init?.body)) as Row);
     const reply = replies[Math.min(bodies.length - 1, replies.length - 1)];
     clock.now += reply.advance ?? 0;
@@ -214,7 +224,9 @@ function setup(options: Setup = {}) {
         init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
       });
     }
-    return Promise.resolve(new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200 }));
+    return Promise.resolve(
+      new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200, headers: reply.headers }),
+    );
   }) as typeof fetch;
   const deps: RecallDeps = {
     env: (name) => env[name],
@@ -228,7 +240,7 @@ function setup(options: Setup = {}) {
     },
     deadlineMs: options.deadlineMs ?? 22_000,
   };
-  return { handler: createHandler(deps), db, user, admin, bodies, urls, clock };
+  return { handler: createHandler(deps), db, user, admin, bodies, urls, headers, clock };
 }
 
 const EVIDENCE = [
@@ -382,13 +394,100 @@ Deno.test('the prompt treats the question and records as data, and the records g
   assert(message.endsWith(JSON.stringify([{ id: E1, kind: 'entry', summary: 's' }])));
 });
 
-Deno.test('servingProvider reads the nested and the top-level shapes', () => {
-  assertEquals(
-    servingProvider({ choices: [{ message: { provider_metadata: { gateway: { routing: { finalProvider: 'azure' } } } } }] }),
-    'azure',
+// ---------------------------------------------------------------------------------------------
+// Bedrock (GOO-873). bedrock.ts is byte-identical in suggest-part-names and embed-query.
+
+Deno.test('the Bedrock base URL accepts only https on the us-east-1 runtime host', () => {
+  for (const ok of [BEDROCK_DEFAULT_BASE_URL, `${BEDROCK_DEFAULT_BASE_URL}/`, `${BEDROCK_DEFAULT_BASE_URL}:443`]) {
+    assertEquals(assertBedrockBaseUrl(ok), BEDROCK_DEFAULT_BASE_URL, ok);
+  }
+  for (const bad of [
+    'http://bedrock-runtime.us-east-1.amazonaws.com',
+    'https://bedrock-runtime.us-west-2.amazonaws.com',
+    'https://bedrock-runtime.us-east-1.amazonaws.com.evil.test',
+    'https://evil.test/bedrock-runtime.us-east-1.amazonaws.com',
+    'https://bedrock-runtime.us-east-1.amazonaws.com.',
+    'https://user:pass@bedrock-runtime.us-east-1.amazonaws.com',
+    'https://user@bedrock-runtime.us-east-1.amazonaws.com',
+    'https://bedrock-runtime.us-east-1.amazonaws.com:8443',
+    'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1',
+    'https://bedrock-runtime.us-east-1.amazonaws.com/?x=1',
+    'https://bedrock-runtime.us-east-1.amazonaws.com/?',
+    'https://bedrock-runtime.us-east-1.amazonaws.com/#frag',
+    'https://ai-gateway.vercel.sh/v1',
+    'bedrock-runtime.us-east-1.amazonaws.com',
+    '',
+  ]) {
+    let thrown: unknown;
+    try {
+      assertBedrockBaseUrl(bad);
+    } catch (err) {
+      thrown = err;
+    }
+    assert(thrown instanceof BedrockConfigError, `accepted ${bad}`);
+    // The raw value is never echoed: it could carry a credential.
+    if (bad) assert(!(thrown as Error).message.includes(bad), bad);
+  }
+});
+
+Deno.test('bedrockEndpointFrom needs the key and fails closed on the base URL', () => {
+  const env = (vars: Record<string, string>) => (name: string) => vars[name];
+  assertEquals(bedrockEndpointFrom(env({ BEDROCK_API_KEY: 'k' })), { apiKey: 'k', baseUrl: BEDROCK_DEFAULT_BASE_URL });
+  const cases: Record<string, string>[] = [
+    {},
+    { BEDROCK_API_KEY: '' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://gw.test' },
+  ];
+  for (const vars of cases) {
+    let thrown: unknown;
+    try {
+      bedrockEndpointFrom(env(vars));
+    } catch (err) {
+      thrown = err;
+    }
+    assert(thrown instanceof BedrockConfigError, JSON.stringify(vars));
+  }
+});
+
+Deno.test('bedrockChatConfigFrom defaults to DeepSeek V3.2 and lets BEDROCK_CHAT_MODEL override', () => {
+  assertEquals(bedrockChatConfigFrom((name) => ENV[name]).model, 'deepseek.v3.2');
+  assertEquals(bedrockChatConfigFrom((name) => ({ ...ENV, BEDROCK_CHAT_MODEL: 'x.y' })[name]).model, 'x.y');
+});
+
+Deno.test('bedrockErrorType reads the header, __type and the OpenAI-compatible error shape', () => {
+  assertEquals(bedrockErrorType('ValidationException:http://internal.amazon.com/coral/com.amazon.bedrock/', null), 'ValidationException');
+  assertEquals(bedrockErrorType('ThrottlingException', { __type: 'ValidationException' }), 'ThrottlingException');
+  assertEquals(bedrockErrorType(null, { __type: 'com.amazon.coral.availability#ThrottlingException' }), 'ThrottlingException');
+  assertEquals(bedrockErrorType(null, { error: { message: 'm', type: 'invalid_request_error', code: 'ValidationException' } }), 'ValidationException');
+  assertEquals(bedrockErrorType(null, { error: { message: 'm', type: 'ServiceUnavailableException' } }), 'ServiceUnavailableException');
+  assertEquals(bedrockErrorType(null, { message: 'no type' }), null);
+  assertEquals(bedrockErrorType(null, null), null);
+});
+
+Deno.test('isTransientBedrockFailure classifies by status, then refines by type', () => {
+  for (const status of [429, 500, 502, 503, 504]) assertEquals(isTransientBedrockFailure(status, null), true, `${status}`);
+  for (const status of [400, 401, 403, 404]) assertEquals(isTransientBedrockFailure(status, null), false, `${status}`);
+  for (const type of ['ThrottlingException', 'ServiceUnavailableException', 'ModelNotReadyException', 'InternalServerException']) {
+    assertEquals(isTransientBedrockFailure(400, type), true, type);
+  }
+  assertEquals(isTransientBedrockFailure(400, 'ValidationException'), false);
+  assertEquals(isTransientBedrockFailure(403, 'AccessDeniedException'), false);
+  assertEquals(isTransientBedrockFailure(500, 'ValidationException'), false);
+  assertEquals(isTransientBedrockFailure(503, 'SomethingNew'), true);
+});
+
+Deno.test('bedrockFailure builds the right class and never carries the body', async () => {
+  const echo = { message: `rejected: ${QUESTION}` };
+  const throttled = await bedrockFailure(
+    new Response(JSON.stringify(echo), { status: 429, headers: { 'x-amzn-errortype': 'ThrottlingException:http://x' } }),
   );
-  assertEquals(servingProvider({ gateway: { routing: { provider: 'x' } } }), 'x');
-  assertEquals(servingProvider({}), null);
+  assert(throttled instanceof TransientError);
+  assertEquals(throttled.message, 'Bedrock 429 ThrottlingException');
+  const invalid = await bedrockFailure(new Response(JSON.stringify(echo), { status: 400 }));
+  assert(!(invalid instanceof TransientError));
+  assertEquals(invalid.message, 'Bedrock 400');
+  const notJson = await bedrockFailure(new Response('<html>bad gateway</html>', { status: 502 }));
+  assert(notJson instanceof TransientError);
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -414,7 +513,7 @@ Deno.test('handler requires an Authorization header', async () => {
 });
 
 Deno.test('handler fails fast on missing env', async () => {
-  for (const missing of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'AI_GATEWAY_API_KEY']) {
+  for (const missing of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'BEDROCK_API_KEY']) {
     const env = { ...ENV };
     delete env[missing];
     const { handler } = setup({ env });
@@ -498,7 +597,7 @@ Deno.test('handler answers from verified evidence, reading user data through the
   // The service role reads provenance only, scoped to the uid.
   const imports = admin.ops.find((op) => op.table === 'entry_imports')!;
   assert(imports.filters.some(([o, c, v]) => o === 'eq' && c === 'user_id' && v === UID));
-  assertEquals(urls, ['https://gw.test/v1/chat/completions']);
+  assertEquals(urls, ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions']);
   assertEquals(sentRecords(bodies[0]).map((r) => r.id), [E1, E2, P1]);
 });
 
@@ -755,20 +854,55 @@ Deno.test('a failed release is logged by code and the refusal still goes out', a
 // ---------------------------------------------------------------------------------------------
 // Compose
 
-Deno.test('the gateway request carries ZDR, the allowlist, reasoning off and a 400-token budget', async () => {
-  const { handler, bodies } = setup();
+Deno.test('the Bedrock request is the agreed shape: OpenAI-compatible path, bearer key, plain body', async () => {
+  const { handler, bodies, urls, headers } = setup();
   await handler(post());
-  assertEquals(bodies[0].reasoning, { effort: 'none' });
+  assertEquals(urls, ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions']);
+  assertEquals(headers[0].get('Authorization'), 'Bearer bedrock-key');
+  assertEquals(Object.keys(bodies[0]).sort(), ['max_tokens', 'messages', 'model', 'temperature']);
+  assertEquals(bodies[0].model, 'deepseek.v3.2');
   assertEquals(bodies[0].max_tokens, 400);
-  assertEquals(bodies[0].model, 'test/model');
-  assertEquals(bodies[0].providerOptions, {
-    gateway: {
-      zeroDataRetention: true,
-      disallowPromptTraining: true,
-      only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-      order: ['deepinfra', 'digitalocean', 'azure'],
-    },
+  assertEquals(bodies[0].temperature, 0.2);
+  assertEquals((bodies[0].messages as { role: string }[]).map((m) => m.role), ['system', 'user']);
+});
+
+Deno.test('BEDROCK_CHAT_MODEL overrides the model', async () => {
+  const { handler, bodies } = setup({ env: { ...ENV, BEDROCK_CHAT_MODEL: 'deepseek.other' } });
+  await handler(post());
+  assertEquals(bodies[0].model, 'deepseek.other');
+});
+
+Deno.test('an off-host BEDROCK_BASE_URL is server_misconfigured before any request', async () => {
+  for (const base of ['https://bedrock-runtime.us-east-1.amazonaws.com.evil.test', 'http://bedrock-runtime.us-east-1.amazonaws.com']) {
+    const { handler, bodies, user } = setup({ env: { ...ENV, BEDROCK_BASE_URL: base } });
+    assertEquals(await reply(await handler(post())), { status: 500, body: { error: 'server_misconfigured' } });
+    assertEquals(bodies.length, 0);
+    assertEquals(user.ops.length, 0);
+  }
+});
+
+Deno.test('a Bedrock throttling type is retried even on a 400 status', async () => {
+  const { handler, bodies } = setup({
+    replies: [
+      { status: 400, body: { message: 'slow down' }, headers: { 'x-amzn-errortype': 'ThrottlingException:http://x' } },
+      { body: answerJson(ANSWER, [E1]) },
+    ],
   });
+  assertEquals((await reply(await handler(post()))).status, 200);
+  assertEquals(bodies.length, 2);
+});
+
+Deno.test('a Bedrock ValidationException or AccessDenied is compose_failed without a retry', async () => {
+  for (const r of [
+    { status: 400, body: { error: { message: 'bad', type: 'invalid_request_error', code: 'ValidationException' } } },
+    { status: 403, body: { message: 'no' }, headers: { 'x-amzn-errortype': 'AccessDeniedException:http://x' } },
+    { status: 401, body: {} },
+    { status: 404, body: {} },
+  ]) {
+    const { handler, bodies } = setup({ replies: [r] });
+    assertEquals(await reply(await handler(post())), { status: 500, body: { error: 'compose_failed' } }, `${r.status}`);
+    assertEquals(bodies.length, 1);
+  }
 });
 
 Deno.test('an empty model answer is thin', async () => {
@@ -861,6 +995,10 @@ Deno.test('each model call records an llm_calls row with no text', async () => {
   assertEquals(row.stage, 'recall-answer');
   assertEquals(row.user_id, UID);
   assertEquals(row.total_tokens, 15);
+  assertEquals(row.provider, 'bedrock');
+  assertEquals(row.model, 'deepseek.v3.2');
+  // No Bedrock price table yet, even when a usage block carries a cost.
+  assertEquals(row.cost_usd, null);
   const serialized = JSON.stringify(row);
   for (const text of [QUESTION, SUMMARY_1, ANSWER]) assert(!serialized.includes(text));
   assert(admin.ops.some((op) => op.table === 'llm_calls' && op.kind === 'insert'));

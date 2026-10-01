@@ -71,6 +71,37 @@
   app's copy. Both hooks fail closed rather than throw.
 - `stackFrameVariables: false` in `WORKER_DATA_COLLECTION`, the one deliberate change from the
   GOO-802 baseline, and `includeLocalVariables: false` explicitly. Needs a worker redeploy.
+## 2026-09-30 — The synchronous edge functions call AWS Bedrock directly (GOO-873)
+
+- `recall-answer`, `suggest-part-names` and `embed-query` leave Vercel AI Gateway for Bedrock in
+  us-east-1, authenticated with a bearer `BEDROCK_API_KEY`. Chat: `POST /openai/v1/chat/completions`
+  on `deepseek.v3.2` (`BEDROCK_CHAT_MODEL` may override), with no `providerOptions`, `reasoning` or
+  `response_format`. Embeddings: `POST /model/amazon.titan-embed-text-v2:0/invoke` at
+  `dimensions: 1024, normalize: true`; the model id and width are constants, and a vector that is
+  not exactly 1024 finite numbers is `invalid_embedding`.
+- Each function has a byte-identical `bedrock.ts` (decision 010: copies, not a shared module). It
+  refuses a `BEDROCK_BASE_URL` that is not exactly `https://bedrock-runtime.us-east-1.amazonaws.com`
+  before any request is built, so a bad override answers `server_misconfigured` and the key goes
+  nowhere else. It classifies failures from the status, refined by `x-amzn-errortype`, `__type` or
+  the OpenAI-compatible `error.code`: throttling, unavailable, not-ready and internal errors retry;
+  validation and access-denied do not. No error carries the key or a response body.
+- `llm_calls` rows say `provider: 'bedrock'` and `cost_usd: null` (no price table yet); embed-query
+  records Titan's `inputTextTokenCount`. The gateway response-shape parsing is gone from the three.
+- `gateway-privacy-contract.test.ts` takes the three out of the gateway scope by name and holds them
+  to the Bedrock contract instead; `provider-disclosure.test.mjs` checks they reach only that host
+  (the one comment-only exemption, `http://internal.amazon.com`, is matched exactly).
+- The recipient inventory (`apps/goodparts-web/src/lib/subprocessors.json`) names Amazon Bedrock
+  for search phrases, part quotes and recall evidence, and no longer says search phrases go
+  through AI Gateway. `provider-disclosure.test.mjs` asserts it. Its `lastReviewed` date is the
+  owner's to bump after reviewing the new entry (web decision 009).
+- The web MCP route accepts 1024- or 1536-wide vectors from `embed-query`, so it can deploy on
+  either side of it; `scripts/embed-query-width.test.mjs` fails if `embed-query`'s exported
+  `EMBED_DIMENSIONS` is not one the route accepts. Drop 1536 from the route after GOO-874.
+- Decisions 005, 010 and 015 carry GOO-873 amendments (015 records what stands in for ZDR on
+  Bedrock, and that model-invocation logging must stay off on the AWS account).
+- Deploy order: `embed-query` ships with GOO-874's migration, because `search_entries` takes
+  `halfvec(1536)` until then and a 1024-wide query vector fails that RPC. The web route change
+  may land first. `recall-answer` and `suggest-part-names` need only `BEDROCK_API_KEY` set.
 
 ## 2026-09-30 — Accepted: phone (SMS OTP) login and one identity across the apps (GOO-822)
 

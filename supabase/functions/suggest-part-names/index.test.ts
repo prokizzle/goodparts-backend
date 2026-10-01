@@ -1,14 +1,21 @@
 // Pure-logic tests for the suggest-part-names edge function. Run with:
 //   deno test supabase/functions/suggest-part-names/
-import { assertEquals } from 'jsr:@std/assert@1';
+import { assert, assertEquals } from 'jsr:@std/assert@1';
 import {
+  assertBedrockBaseUrl,
+  BEDROCK_DEFAULT_BASE_URL,
+  BedrockConfigError,
+  bedrockErrorType,
+  isTransientBedrockFailure,
+} from './bedrock.ts';
+import {
+  bedrockChatConfigFrom,
   buildUser,
-  callGateway,
+  callBedrock,
   clampLimit,
   extractJsonObject,
   handler,
   parseSuggestions,
-  servingProviderFromResponse,
 } from './handler.ts';
 
 const post = (body?: unknown, auth = false) =>
@@ -125,7 +132,7 @@ Deno.test('buildUser handles missing description and quotes', () => {
   assertEquals(out.includes('quotes: (none)'), true);
 });
 
-// Handler branches that return before touching Supabase/the AI Gateway (no network).
+// Handler branches that return before touching Supabase/Bedrock (no network).
 Deno.test('handler answers OPTIONS preflight', async () => {
   const res = await handler(new Request('http://localhost', { method: 'OPTIONS' }));
   assertEquals(res.status, 200);
@@ -140,88 +147,150 @@ Deno.test('handler requires an Authorization header', async () => {
   const res = await handler(post({ partId: 'p1' }, false));
   assertEquals(res.status, 401);
 });
-// Note: the env fail-fast branch (missing SUPABASE_URL/ANON_KEY/AI_GATEWAY_API_KEY
-// → 500 server_misconfigured) isn't unit-tested on purpose — reading Deno.env would
-// force the whole suite to require --allow-env. It's a trivial guard verified on
-// deploy; keeping the suite permission-free lets `deno test <dir>` run flag-free.
+// Note: the env fail-fast branch (missing SUPABASE_URL/ANON_KEY/BEDROCK_API_KEY
+// → 500 server_misconfigured) isn't unit-tested through the handler on purpose —
+// reading Deno.env would force the whole suite to require --allow-env. The config
+// resolution it calls, bedrockChatConfigFrom, is tested below with an explicit env.
 
-// --- Gateway behaviour (GOO-425) -------------------------------------------------
+// --- Bedrock config (GOO-873) ----------------------------------------------------
 //
-// These stub globalThis.fetch and pass an explicit GatewayConfig, so they assert what
+// bedrock.ts is byte-identical to recall-answer's and embed-query's copies (the worker's
+// gateway-privacy-contract test holds that); recall-answer's suite tests it in full.
+
+const envOf = (vars: Record<string, string>) => (name: string) => vars[name];
+
+Deno.test('bedrockChatConfigFrom defaults to DeepSeek V3.2 on the us-east-1 runtime', () => {
+  assertEquals(bedrockChatConfigFrom(envOf({ BEDROCK_API_KEY: 'k' })), {
+    apiKey: 'k',
+    baseUrl: 'https://bedrock-runtime.us-east-1.amazonaws.com',
+    model: 'deepseek.v3.2',
+  });
+  assertEquals(bedrockChatConfigFrom(envOf({ BEDROCK_API_KEY: 'k', BEDROCK_CHAT_MODEL: 'x.y' })).model, 'x.y');
+});
+
+Deno.test('bedrockChatConfigFrom fails closed on a missing key or an off-host base URL', () => {
+  const cases: Record<string, string>[] = [
+    {},
+    { BEDROCK_API_KEY: '' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com.evil.test' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.eu-west-1.amazonaws.com' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'http://bedrock-runtime.us-east-1.amazonaws.com' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://a:b@bedrock-runtime.us-east-1.amazonaws.com' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com:444' },
+    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com/v1' },
+  ];
+  for (const vars of cases) {
+    let thrown: unknown;
+    try {
+      bedrockChatConfigFrom(envOf(vars));
+    } catch (err) {
+      thrown = err;
+    }
+    assert(thrown instanceof BedrockConfigError, JSON.stringify(vars));
+  }
+  assertEquals(assertBedrockBaseUrl(`${BEDROCK_DEFAULT_BASE_URL}/`), BEDROCK_DEFAULT_BASE_URL);
+});
+
+Deno.test('Bedrock errors classify by status, then by x-amzn-errortype', () => {
+  assertEquals(bedrockErrorType('ThrottlingException:http://internal.amazon.com/coral/', null), 'ThrottlingException');
+  assertEquals(isTransientBedrockFailure(400, 'ThrottlingException'), true);
+  assertEquals(isTransientBedrockFailure(400, 'ValidationException'), false);
+  assertEquals(isTransientBedrockFailure(503, null), true);
+  assertEquals(isTransientBedrockFailure(403, null), false);
+});
+
+// --- Bedrock behaviour (GOO-425, GOO-873) ----------------------------------------
+//
+// These stub globalThis.fetch and pass an explicit BedrockChatConfig, so they assert what
 // the call actually DOES rather than that a keyword appears in the source. The repo-wide
 // contract test (worker/src/__tests__/gateway-privacy-contract.test.ts) greps every call
 // site for these invariants; it cannot tell whether the handling is correct, only that it
 // is present. Both checks are wanted — grep for totality, these for behaviour.
 
-const CFG = { apiKey: 'k', baseUrl: 'https://gw.test/v1', model: 'test/model' };
+const CFG = { apiKey: 'bedrock-key', baseUrl: BEDROCK_DEFAULT_BASE_URL, model: 'deepseek.v3.2' };
 
-/** Replace fetch with a scripted sequence of responses; returns the captured bodies. */
-function stubFetch(responses: Array<{ status?: number; body: unknown }>) {
+type Scripted = { status?: number; body: unknown; headers?: Record<string, string> };
+
+/** Replace fetch with a scripted sequence of responses; returns the captured requests. */
+function stubFetch(responses: Scripted[]) {
   const bodies: Array<Record<string, unknown>> = [];
+  const urls: string[] = [];
+  const headers: Headers[] = [];
   const original = globalThis.fetch;
   let i = 0;
-  globalThis.fetch = ((_url: string | URL | Request, init?: RequestInit) => {
+  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+    urls.push(String(url));
+    headers.push(new Headers(init?.headers));
     bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
     const next = responses[Math.min(i, responses.length - 1)];
     i++;
     return Promise.resolve(
-      new Response(JSON.stringify(next.body), { status: next.status ?? 200 }),
+      new Response(JSON.stringify(next.body), { status: next.status ?? 200, headers: next.headers }),
     );
   }) as typeof fetch;
-  return { bodies, restore: () => { globalThis.fetch = original; } };
+  return { bodies, urls, headers, restore: () => { globalThis.fetch = original; } };
 }
 
 const completion = (content: string, finish = 'stop') => ({
   choices: [{ message: { content }, finish_reason: finish }],
 });
 
-Deno.test('gateway request disables reasoning with effort:none, not enabled:false', async () => {
-  const { bodies, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
+Deno.test('the Bedrock request is the agreed shape: OpenAI-compatible path, bearer key, plain body', async () => {
+  const { bodies, urls, headers, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
   try {
-    await callGateway(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null);
   } finally {
     restore();
   }
-  // enabled:false only hides the reasoning text — the model still spends the completion
-  // budget thinking, which is what truncated this call's JSON against max_tokens 500.
-  assertEquals(bodies[0].reasoning, { effort: 'none' });
+  assertEquals(urls, ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions']);
+  assertEquals(headers[0].get('Authorization'), 'Bearer bedrock-key');
+  // No providerOptions, no reasoning, no response_format: V3.2 does not reason by default
+  // on Bedrock, and the gateway-only options mean nothing there.
+  assertEquals(Object.keys(bodies[0]).sort(), ['max_tokens', 'messages', 'model', 'temperature']);
+  assertEquals(bodies[0].model, 'deepseek.v3.2');
+  assertEquals(bodies[0].temperature, 0.4);
+  assertEquals(bodies[0].messages, [
+    { role: 'system', content: 'sys' },
+    { role: 'user', content: 'usr' },
+  ]);
 });
 
-Deno.test('gateway request carries per-request ZDR and the non-CN provider allowlist', async () => {
-  const { bodies, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
+Deno.test('a Bedrock throttling type is retried even on a 400 status', async () => {
+  const { bodies, restore } = stubFetch([
+    { status: 400, body: { message: 'slow' }, headers: { 'x-amzn-errortype': 'ThrottlingException:http://x' } },
+    { body: completion('{"suggestions":[{"name":"The Guard"}]}') },
+  ]);
+  let out = '';
   try {
-    await callGateway(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null);
   } finally {
     restore();
   }
-  // The allowlist and order are hand-maintained copies of the worker's
-  // gatewayZdrOptions (GOO-390, 2026-08-14 incident); the worker's
-  // gateway-privacy-contract test holds all copies element-equal.
-  assertEquals(bodies[0].providerOptions, {
-    gateway: {
-      zeroDataRetention: true,
-      disallowPromptTraining: true,
-      only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-      order: ['deepinfra', 'digitalocean', 'azure'],
-    },
-  });
+  assertEquals(bodies.length, 2);
+  assertEquals(out.includes('The Guard'), true);
 });
 
-Deno.test('provider extraction reads the nested gateway chat shape', () => {
-  assertEquals(
-    servingProviderFromResponse({
-      choices: [
-        {
-          message: {
-            provider_metadata: { gateway: { routing: { resolvedProvider: 'azure' } } },
-          },
-        },
-      ],
-    } as Parameters<typeof servingProviderFromResponse>[0]),
-    'azure',
-  );
-  // Legacy top-level shape still wins when present.
-  assertEquals(servingProviderFromResponse({ provider: 'Novita' }), 'Novita');
+Deno.test('a Bedrock ValidationException or AccessDenied is not retried', async () => {
+  for (const r of [
+    { status: 400, body: { error: { message: 'bad', type: 'invalid_request_error', code: 'ValidationException' } } },
+    { status: 403, body: { message: 'no' }, headers: { 'x-amzn-errortype': 'AccessDeniedException:http://x' } },
+    { status: 401, body: {} },
+    { status: 404, body: {} },
+  ]) {
+    const { bodies, restore } = stubFetch([r]);
+    let message = '';
+    try {
+      await callBedrock(CFG, 'sys', 'usr', null);
+    } catch (err) {
+      message = (err as Error).message;
+    } finally {
+      restore();
+    }
+    assertEquals(bodies.length, 1, `${r.status}`);
+    // The error names the status (and type), never the body or the key.
+    assert(message.startsWith(`Bedrock ${r.status}`), message);
+    assert(!message.includes('bedrock-key'), message);
+  }
 });
 
 Deno.test('a truncated response is retried once with a doubled budget', async () => {
@@ -231,7 +300,7 @@ Deno.test('a truncated response is retried once with a doubled budget', async ()
   ]);
   let out = '';
   try {
-    out = await callGateway(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null);
   } finally {
     restore();
   }
@@ -245,7 +314,7 @@ Deno.test('a response still truncated after the bump fails without further retri
   const { bodies, restore } = stubFetch([{ body: completion('{"sugg', 'length') }]);
   let threw = false;
   try {
-    await callGateway(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null);
   } catch {
     // Before GOO-425 this path returned HTTP 200 with zero suggestions: the truncated
     // body reached parseSuggestions, extractJsonObject returned null, and the user saw
@@ -269,7 +338,7 @@ Deno.test('a transient 500 is retried rather than surfaced on the first attempt'
   ]);
   let out = '';
   try {
-    out = await callGateway(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null);
   } finally {
     restore();
   }
@@ -280,7 +349,7 @@ Deno.test('a transient 500 is retried rather than surfaced on the first attempt'
 Deno.test('a permanent 400 is not retried', async () => {
   const { bodies, restore } = stubFetch([{ status: 400, body: { error: 'bad request' } }]);
   try {
-    await callGateway(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null);
   } catch {
     // expected
   } finally {

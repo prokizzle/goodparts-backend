@@ -1,6 +1,14 @@
 // Authenticated query embeddings for RLS-scoped semantic search (GOO-144).
+//
+// Embeds through Amazon Titan Text Embeddings V2 on AWS Bedrock in us-east-1, called directly
+// with a bearer Bedrock API key (GOO-873). ./bedrock.ts only ever sends the key to that one host.
+// The model and its 1024 dimensions are constants, not env: every stored vector has to come
+// from the same model at the same width, so neither is a deploy setting.
 // Exact pin lives in ./deno.json so this function deploys independently of the others.
 import { createClient } from '@supabase/supabase-js';
+import { type BedrockEndpoint, bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
+
+export { BedrockConfigError, TransientError } from './bedrock.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -15,6 +23,12 @@ function json(body: unknown, status = 200) {
   });
 }
 
+/** Bedrock's model id for Titan Text Embeddings V2. Not env-overridable (GOO-873). */
+export const BEDROCK_EMBED_MODEL = 'amazon.titan-embed-text-v2:0';
+/** The width requested from Titan and required of its answer. Not env-overridable (GOO-873). */
+export const EMBED_DIMENSIONS = 1024;
+
+// Titan V2 takes up to 8,192 tokens or 50,000 characters; a search phrase is far inside both.
 const MAX_QUERY_LENGTH = 1000;
 
 export function queryFromBody(body: unknown) {
@@ -29,61 +43,49 @@ export function queryFromBody(body: unknown) {
 }
 
 export function validEmbedding(value: unknown): value is number[] {
-  return Array.isArray(value) && value.length === 1536 && value.every(Number.isFinite);
+  return Array.isArray(value) && value.length === EMBED_DIMENSIONS && value.every(Number.isFinite);
 }
 
-export class TransientError extends Error {}
-
-/** Token/cost usage as returned by the gateway. Mirrors the worker's LlmUsage. */
-interface LlmUsage {
-  prompt_tokens?: number;
-  completion_tokens?: number;
-  total_tokens?: number;
-  cost?: number;
-}
-
-interface EmbeddingResponse {
-  data?: Array<{ embedding?: unknown }>;
-  usage?: LlmUsage;
-  provider?: string;
-  gateway?: { provider?: string; routing?: { provider?: string } };
+/** Titan V2's InvokeModel answer. */
+interface TitanEmbeddingResponse {
+  embedding?: unknown;
+  inputTextTokenCount?: unknown;
 }
 
 /**
- * Serving provider from a gateway response. Read defensively across the shapes the
- * gateway has been seen to use — mirrors servingProviderFromResponse in the worker.
- * GOO-424 tracks the calls where none of these are present.
+ * The vector from a Titan answer, or a thrown plain Error (permanent: the same request would
+ * get the same answer) when it is not exactly EMBED_DIMENSIONS finite numbers.
  */
-export function servingProviderFromResponse(data: {
-  provider?: string;
-  gateway?: { provider?: string; routing?: { provider?: string } };
-  // Current gateway chat shape (2026-08): provider nested in the first choice's
-  // message; every top-level shape came back empty post-cutover (provider=null
-  // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
-  choices?: {
-    message?: {
-      provider_metadata?: {
-        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-      };
-    };
-  }[];
-  // Current gateway embeddings shape — the one THIS function actually receives:
-  // same routing object, at the response top level.
-  providerMetadata?: {
-    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-  };
-}): string | null {
-  const routing =
-    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
-    data.providerMetadata?.gateway?.routing;
-  return (
-    data.provider ??
-    data.gateway?.provider ??
-    data.gateway?.routing?.provider ??
-    routing?.resolvedProvider ??
-    routing?.finalProvider ??
-    null
-  );
+export function titanEmbedding(payload: unknown): number[] {
+  const embedding = typeof payload === 'object' && payload !== null
+    ? (payload as TitanEmbeddingResponse).embedding
+    : undefined;
+  if (!validEmbedding(embedding)) throw new Error(`Bedrock embedding is not ${EMBED_DIMENSIONS} finite numbers`);
+  return embedding;
+}
+
+/** Titan's input token count, when it is a usable count. */
+function inputTokens(payload: unknown): number | null {
+  const count = typeof payload === 'object' && payload !== null
+    ? (payload as TitanEmbeddingResponse).inputTextTokenCount
+    : undefined;
+  return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : null;
+}
+
+/** The InvokeModel request for one query: URL and init, bearer auth, the fixed model and width. */
+export function titanEmbedRequest(endpoint: BedrockEndpoint, query: string): [string, RequestInit] {
+  return [
+    `${endpoint.baseUrl}/model/${BEDROCK_EMBED_MODEL}/invoke`,
+    {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${endpoint.apiKey}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true }),
+    },
+  ];
 }
 
 /**
@@ -131,7 +133,7 @@ async function recordLlmCall(row: {
 }
 
 /**
- * Retry transient gateway failures (429 / 5xx / network) with backoff.
+ * Retry transient Bedrock failures (429 / 5xx / network / a throttling type) with backoff.
  *
  * The worker has had this since GOO-415. This function classified transient failures
  * correctly — it answered 503 rather than 500 — but never retried, so a single blip the
@@ -158,9 +160,16 @@ export async function handler(req: Request): Promise<Response> {
   const authHeader = req.headers.get('Authorization');
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  const gatewayKey = Deno.env.get('AI_GATEWAY_API_KEY');
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
-  if (!supabaseUrl || !supabaseAnonKey || !gatewayKey) return json({ error: 'server_misconfigured' }, 500);
+  // A missing BEDROCK_API_KEY or a BEDROCK_BASE_URL off its one host is a config error before
+  // any request is built, so the key cannot be sent anywhere else.
+  let endpoint: BedrockEndpoint;
+  try {
+    endpoint = bedrockEndpointFrom((name) => Deno.env.get(name));
+  } catch {
+    return json({ error: 'server_misconfigured' }, 500);
+  }
+  if (!supabaseUrl || !supabaseAnonKey) return json({ error: 'server_misconfigured' }, 500);
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -178,47 +187,24 @@ export async function handler(req: Request): Promise<Response> {
   const query = queryFromBody(body);
   if (!query) return json({ error: 'invalid_query' }, 400);
 
-  const model = Deno.env.get('MODEL_EMBEDDING') ?? 'openai/text-embedding-3-small';
   let response: { res: Response; latencyMs: number };
   try {
     response = await retryTransient(async () => {
       const startedAt = Date.now();
       let res: Response;
       try {
-        res = await fetch(
-          `${Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1'}/embeddings`,
-          {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${gatewayKey}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model,
-              input: query,
-              // Per-request ZDR + non-CN provider allowlist on Vercel AI Gateway
-              // (GOO-415, GOO-390) — mirrors the worker's gatewayZdrOptions. The
-              // gateway intersects `only` with the model's own pool; the contract
-              // test holds this inline copy element-equal to gatewayAllowedProviders.
-              providerOptions: {
-                gateway: {
-                  zeroDataRetention: true,
-                  // Implied by ZDR, stated so all three copies say it; no route changes.
-                  // See worker/src/llm/gateway.ts gatewayZdrOptions (GOO-653).
-                  disallowPromptTraining: true,
-                  only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-                  // Uniform with the worker + suggest-part-names; inert for
-                  // embeddings (azure is the only ZDR route, and embeddings
-                  // never reason) but keeps the three copies byte-comparable.
-                  order: ['deepinfra', 'digitalocean', 'azure'],
-                },
-              },
-            }),
-          },
-        );
+        res = await fetch(...titanEmbedRequest(endpoint, query));
       } catch {
         // Network / DNS / TLS — transient, so retryTransient backs off rather than
         // failing the user's search on a single blip (GOO-425).
         throw new TransientError('network');
       }
-      if (res.status === 429 || res.status >= 500) throw new TransientError(`gateway ${res.status}`);
+      // Transient (429, 5xx, a throttling type) is thrown and retried; a permanent failure
+      // (400 validation, 401, 403, 404) comes back as a Response and is answered below.
+      if (!res.ok) {
+        const failure = await bedrockFailure(res);
+        if (failure instanceof TransientError) throw failure;
+      }
       // Latency is measured per HTTP call and carried out of the closure, so a run that
       // needed two attempts reports the successful attempt's latency rather than the sum.
       return { res, latencyMs: Date.now() - startedAt };
@@ -233,27 +219,35 @@ export async function handler(req: Request): Promise<Response> {
   // 200 with a truncated or non-JSON body throws, and an uncaught throw leaves Deno.serve
   // to return a bare 500 with none of the CORS headers every other path sets — so a
   // browser client sees an opaque CORS failure instead of a readable error.
-  let payload: EmbeddingResponse;
+  let payload: unknown;
   try {
-    payload = (await response.res.json()) as EmbeddingResponse;
+    payload = await response.res.json();
   } catch {
     return json({ error: 'embedding_failed' }, 500);
   }
 
   // Recorded before the embedding is validated: a 200 carrying an unusable vector still
   // cost tokens, and skipping the row for exactly that case would hide it. Fire-and-forget.
+  const tokens = inputTokens(payload);
   void recordLlmCall({
     stage: 'embed-query',
-    model,
-    provider: servingProviderFromResponse(payload),
+    model: BEDROCK_EMBED_MODEL,
+    provider: 'bedrock',
     user_id: data.user.id,
-    prompt_tokens: payload.usage?.prompt_tokens ?? null,
-    completion_tokens: payload.usage?.completion_tokens ?? null,
-    total_tokens: payload.usage?.total_tokens ?? null,
-    cost_usd: payload.usage?.cost ?? null,
+    // Titan reports input tokens only; an embedding has no completion.
+    prompt_tokens: tokens,
+    completion_tokens: null,
+    total_tokens: tokens,
+    // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
+    cost_usd: null,
     latency_ms: response.latencyMs,
   });
 
-  const embedding = payload.data?.[0]?.embedding;
-  return validEmbedding(embedding) ? json({ embedding }) : json({ error: 'invalid_embedding' }, 500);
+  let embedding: number[];
+  try {
+    embedding = titanEmbedding(payload);
+  } catch {
+    return json({ error: 'invalid_embedding' }, 500);
+  }
+  return json({ embedding });
 }

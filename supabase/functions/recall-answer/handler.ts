@@ -23,9 +23,10 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { checkComposedAnswer, parseRecallRequest, type RecallReplyReason } from './contract.ts';
 import {
+  bedrockChatConfigFrom,
+  type BedrockChatConfig,
   type ComposeDeps,
   composeRecallAnswer,
-  gatewayConfigFrom,
   RECALL_DEADLINE_MS,
   recordLlmCall,
   TransientError,
@@ -80,14 +81,25 @@ interface Config {
   url: string;
   anonKey: string;
   serviceKey: string;
+  chat: BedrockChatConfig;
 }
 
+/**
+ * Null when anything is missing or the Bedrock base URL is off its one host (GOO-873), so a
+ * misconfigured deploy answers server_misconfigured before the caller is looked up, and long
+ * before any model request could carry the key.
+ */
 function configFrom(env: RecallDeps['env']): Config | null {
   const url = env('SUPABASE_URL');
   const anonKey = env('SUPABASE_ANON_KEY');
   const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
-  if (!url || !anonKey || !serviceKey || !env('AI_GATEWAY_API_KEY')) return null;
-  return { url, anonKey, serviceKey };
+  if (!url || !anonKey || !serviceKey) return null;
+  try {
+    return { url, anonKey, serviceKey, chat: bedrockChatConfigFrom(env) };
+  } catch {
+    // BedrockConfigError. Its message names the variable, never its value.
+    return null;
+  }
 }
 
 async function readBody(req: Request): Promise<unknown> {
@@ -150,7 +162,7 @@ async function answer(
   let raw: string;
   try {
     raw = await composeRecallAnswer(
-      gatewayConfigFrom(deps.env),
+      cfg.chat,
       request.question,
       verified.records,
       uid,

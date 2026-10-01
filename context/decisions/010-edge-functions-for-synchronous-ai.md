@@ -81,8 +81,9 @@ On why the caller's JWT is forwarded, from `supabase/functions/suggest-part-name
 // the client).
 ```
 
-(Quoted as written before the gateway cutover. Since GOO-864 the comment names the AI Gateway
-key, `AI_GATEWAY_API_KEY`, which is what the function has used since GOO-415.)
+(Quoted as written before the gateway cutover. The function used the AI Gateway key,
+`AI_GATEWAY_API_KEY`, from GOO-415; since GOO-873 the comment names `BEDROCK_API_KEY` and adds
+that `./bedrock.ts` only ever sends it to Bedrock's us-east-1 runtime host.)
 
 The two reads in that function carry the same note inline — `// RLS scopes both reads to
 the caller — a user can't request another's part.` — so authorization is not re-implemented
@@ -155,4 +156,5 @@ Outcomes to be documented as the project evolves.
 - **Created**: 2026-07-28 (Phase: Intent)
 - **Status**: Accepted
 - **Note**: Documented from existing implementation
-- **Historical**: its OpenRouter mentions describe the provider before GOO-415 (2026-08-10). Vercel AI Gateway is the only LLM route since GOO-864 (2026-09-30); see decision 005's amendment.
+- **Historical**: its OpenRouter mentions describe the provider before GOO-415 (2026-08-10). Vercel AI Gateway became the only LLM route in GOO-864 (2026-09-30); since GOO-873 (2026-09-30) that holds for the worker only, and the three synchronous edge functions call Amazon Bedrock in us-east-1 directly. See decision 005's amendments.
+- **Amended**: 2026-09-30 (GOO-873): the per-function-copy rule covers the Bedrock client too. `recall-answer`, `suggest-part-names` and `embed-query` each carry a byte-identical `bedrock.ts` (host pin, config, error classification); `gateway-privacy-contract.test.ts` holds the copies equal, as it held the inline allowlists before.

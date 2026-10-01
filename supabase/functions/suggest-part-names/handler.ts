@@ -8,11 +8,13 @@
 //
 // Auth: the caller's JWT is forwarded to a per-request Supabase client, so every
 // read is RLS-scoped to the caller — a user can only get suggestions for their own
-// part. The AI Gateway key (AI_GATEWAY_API_KEY) lives only in this edge function's
-// env (never the DB or the client).
+// part. The Bedrock API key (BEDROCK_API_KEY) lives only in this edge function's
+// env (never the DB or the client), and ./bedrock.ts only ever sends it to Bedrock's
+// us-east-1 runtime host (GOO-873).
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient } from '@supabase/supabase-js';
+import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 const QUOTES_PER_PART = 5;
 const DEFAULT_LIMIT = 3;
@@ -138,7 +140,7 @@ const MAX_TOKENS = 500;
 const TRUNCATION_RETRY_CAP = 2000;
 
 /**
- * Retry transient gateway failures (429 / 5xx / network) with backoff.
+ * Retry transient Bedrock failures (429 / 5xx / network / a throttling type) with backoff.
  *
  * The worker has had this since GOO-415; this function classified transient errors
  * correctly and then surfaced them on the first attempt anyway, so a single blip the
@@ -158,51 +160,14 @@ async function retryTransient<T>(fn: () => Promise<T>, attempts = 3): Promise<T>
   throw lastErr;
 }
 
-/** Token/cost usage as returned by the gateway. Mirrors the worker's LlmUsage. */
+/** Token usage from Bedrock's OpenAI-compatible endpoint. Mirrors the worker's LlmUsage. */
 interface LlmUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
-  cost?: number;
-  /** reasoning_tokens > 0 on a suppressed call = provider ignored effort:"none"
-   * (GOO-453) — feeds the dashboard's reasoning_suppressed_ignored warn. */
+  /** reasoning_tokens > 0 = the model reasoned on a call meant not to (GOO-453) —
+   * feeds the dashboard's reasoning_suppressed_ignored warn. */
   completion_tokens_details?: { reasoning_tokens?: number };
-}
-
-/**
- * Serving provider from a gateway response. Read defensively across the shapes the
- * gateway has been seen to use — mirrors servingProviderFromResponse in the worker.
- * GOO-424 tracks the calls where none of these are present.
- */
-export function servingProviderFromResponse(data: {
-  provider?: string;
-  gateway?: { provider?: string; routing?: { provider?: string } };
-  // Current gateway chat shape (2026-08): provider nested in the first choice's
-  // message; every top-level shape came back empty post-cutover (provider=null
-  // in llm_calls, 2026-08-14 incident). Mirrors the worker's extractor.
-  choices?: {
-    message?: {
-      provider_metadata?: {
-        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-      };
-    };
-  }[];
-  // Current gateway embeddings shape: same routing object, top level.
-  providerMetadata?: {
-    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-  };
-}): string | null {
-  const routing =
-    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
-    data.providerMetadata?.gateway?.routing;
-  return (
-    data.provider ??
-    data.gateway?.provider ??
-    data.gateway?.routing?.provider ??
-    routing?.resolvedProvider ??
-    routing?.finalProvider ??
-    null
-  );
 }
 
 /**
@@ -250,32 +215,33 @@ async function recordLlmCall(row: {
   }
 }
 
+/** Bedrock's model id for DeepSeek V3.2; BEDROCK_CHAT_MODEL may override it. */
+export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';
+
 /**
- * Where and how to reach the gateway. Passed in rather than read from env inside the
+ * Where and how to reach Bedrock. Passed in rather than read from env inside the
  * call so the retry and truncation behaviour below can be tested without --allow-env,
  * which is what keeps this suite runnable flag-free (see the note at the end of
  * index.test.ts).
  */
-export interface GatewayConfig {
+export interface BedrockChatConfig {
   apiKey: string;
+  /** The canonical Bedrock origin, already through assertBedrockBaseUrl. */
   baseUrl: string;
   model: string;
 }
 
-/** Resolve the gateway config from env. Throws if the key is absent. */
-export function gatewayConfigFromEnv(): GatewayConfig {
-  const apiKey = Deno.env.get('AI_GATEWAY_API_KEY');
-  if (!apiKey) throw new Error('AI_GATEWAY_API_KEY is not configured');
-  return {
-    apiKey,
-    baseUrl: Deno.env.get('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1',
-    model: Deno.env.get('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro',
-  };
+/**
+ * Resolve the Bedrock config from an env reader. Throws BedrockConfigError on a missing
+ * key or a BEDROCK_BASE_URL off the one allowed host, before any request is built.
+ */
+export function bedrockChatConfigFrom(env: (name: string) => string | undefined): BedrockChatConfig {
+  return { ...bedrockEndpointFrom(env), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
 }
 
 /** One chat/completions call. Does not interpret truncation — the caller decides. */
 async function chatCompletion(
-  cfg: GatewayConfig,
+  cfg: BedrockChatConfig,
   system: string,
   user: string,
   maxTokens: number,
@@ -285,7 +251,7 @@ async function chatCompletion(
   const startedAt = Date.now();
   let res: Response;
   try {
-    res = await fetch(`${baseUrl}/chat/completions`, {
+    res = await fetch(`${baseUrl}/openai/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -296,66 +262,25 @@ async function chatCompletion(
         ],
         temperature: 0.4,
         max_tokens: maxTokens,
-        // No response_format — AI Gateway rejects json_object for deepseek/* (GOO-420).
-        // The system prompt asks for JSON; parseSuggestions handles the body.
+        // No response_format: the system prompt asks for JSON; parseSuggestions handles
+        // the body.
         //
-        // Reasoning off via `effort: "none"`, NOT `enabled: false` (GOO-421 / GOO-425).
-        // The latter only hides the reasoning text — the model still burns the completion
-        // budget thinking, which against a 500-token cap on a reasoning model truncated
-        // the JSON and returned zero suggestions with HTTP 200.
-        reasoning: { effort: 'none' },
-        // Per-request ZDR + non-CN provider allowlist on Vercel AI Gateway
-        // (GOO-415, GOO-390) — mirrors the worker's gatewayZdrOptions. The
-        // gateway intersects `only` with the model's own pool; the contract test
-        // holds this inline copy element-equal to gatewayAllowedProviders.
-        providerOptions: {
-          gateway: {
-            zeroDataRetention: true,
-            // Implied by ZDR (Vercel: prompt-training is a subset of ZDR), stated so all
-            // three copies say it. Every allowed provider is on the no-training list, so no
-            // route changes. See worker/src/llm/gateway.ts gatewayZdrOptions (GOO-653).
-            disallowPromptTraining: true,
-            only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-            // Reasoning-honoring providers first (2026-08-14 incident: fireworks/
-            // baseten/togetherai ignore reasoning effort:none and burn the token
-            // budget — this function's 500-token cap is exactly where that bites).
-            // Mirrors the worker's gatewayZdrOptions; azure demoted 2026-09-23 after
-            // it was measured ignoring effort:none intermittently on pro. Read the
-            // full measurement in worker/src/llm/gateway.ts before reordering.
-            //
-            // UNFIXED here: the order is a preference, not a guarantee, so the
-            // 500-token cap this comment names is still a live exposure — the worker
-            // hit exactly that on a 1024-token cap (entry 50b634f4) and had to raise
-            // the budget instead. No measurement exists for THIS prompt, so the cap is
-            // left alone rather than guessed at.
-            order: ['deepinfra', 'digitalocean', 'azure'],
-          },
-        },
+        // No reasoning field (GOO-873). DeepSeek V3.2 does not reason unless asked on
+        // Bedrock, which is what the gateway's `effort: 'none'` was fighting for: a
+        // reasoning model burned this 500-token cap thinking and truncated the JSON
+        // (GOO-421 / GOO-425). The truncation retry below still covers a long answer.
       }),
     });
   } catch {
     // Network / DNS / TLS failure — transient, so surface a 503 (retryable), not 500.
-    throw new TransientError('AI Gateway request failed');
+    throw new TransientError('Bedrock request failed');
   }
-  if (res.status === 429 || res.status >= 500) {
-    throw new TransientError(`AI Gateway ${res.status}`);
-  }
-  if (!res.ok) {
-    throw new Error(`AI Gateway ${res.status}: ${await res.text().catch(() => '')}`);
-  }
+  // Transient (429, 5xx, a throttling type) or permanent (400 validation, 401, 403, 404).
+  // The error names the status and type only, never the body, which can echo the prompt.
+  if (!res.ok) throw await bedrockFailure(res);
   const data = (await res.json()) as {
-    choices?: {
-      message?: {
-        content?: string;
-        provider_metadata?: {
-          gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-        };
-      };
-      finish_reason?: string;
-    }[];
+    choices?: { message?: { content?: string }; finish_reason?: string }[];
     usage?: LlmUsage;
-    provider?: string;
-    gateway?: { provider?: string; routing?: { provider?: string } };
   };
   const choice = data.choices?.[0];
 
@@ -365,13 +290,14 @@ async function chatCompletion(
   void recordLlmCall({
     stage: 'suggest-part-names',
     model,
-    provider: servingProviderFromResponse(data),
+    provider: 'bedrock',
     user_id: userId,
     prompt_tokens: data.usage?.prompt_tokens ?? null,
     completion_tokens: data.usage?.completion_tokens ?? null,
     reasoning_tokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? null,
     total_tokens: data.usage?.total_tokens ?? null,
-    cost_usd: data.usage?.cost ?? null,
+    // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
+    cost_usd: null,
     latency_ms: Date.now() - startedAt,
   });
 
@@ -380,8 +306,8 @@ async function chatCompletion(
 
 // Not `async`: it returns the retry wrapper's promise directly and awaits nothing
 // itself, which deno lint's require-await rejects.
-export function callGateway(
-  cfg: GatewayConfig,
+export function callBedrock(
+  cfg: BedrockChatConfig,
   system: string,
   user: string,
   userId: string | null,
@@ -403,18 +329,16 @@ export function callGateway(
       // sequence — three attempts of two calls each, six requests to reach the same
       // answer. The worker throws a plain Error here for the same reason (llm.ts:195).
       throw new Error(
-        `AI Gateway response truncated (finish_reason=length) for ${cfg.model} — increase max_tokens (or disable reasoning)`,
+        `Bedrock response truncated (finish_reason=length) for ${cfg.model} — increase max_tokens`,
       );
     }
 
     // Empty content is usually a transient provider hiccup — surface it as a 503
     // (llm_unavailable) so the caller can retry, not a "successful" empty result.
-    if (!result.text.trim()) throw new TransientError('AI Gateway returned empty content');
+    if (!result.text.trim()) throw new TransientError('Bedrock returned empty content');
     return result.text;
   });
 }
-
-class TransientError extends Error {}
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -431,13 +355,18 @@ export async function handler(req: Request): Promise<Response> {
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
 
   // Fail fast on a misconfigured deploy — missing Supabase creds (empty-string
-  // client that fails obscurely) or a missing LLM key — rather than surfacing it
-  // later as a generic suggest_failed.
+  // client that fails obscurely), a missing Bedrock key, or a BEDROCK_BASE_URL off
+  // its one host — rather than surfacing it later as a generic suggest_failed.
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
-  if (!supabaseUrl || !supabaseAnonKey || !Deno.env.get('AI_GATEWAY_API_KEY')) {
+  let bedrock: BedrockChatConfig;
+  try {
+    bedrock = bedrockChatConfigFrom((name) => Deno.env.get(name));
+  } catch {
+    // BedrockConfigError. Its message names the variable, never its value.
     return json({ error: 'server_misconfigured' }, 500);
   }
+  if (!supabaseUrl || !supabaseAnonKey) return json({ error: 'server_misconfigured' }, 500);
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -497,8 +426,8 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   try {
-    const raw = await callGateway(
-      gatewayConfigFromEnv(),
+    const raw = await callBedrock(
+      bedrock,
       SYSTEM,
       buildUser(part as PartRow, quotes, limit),
       userData.user.id,

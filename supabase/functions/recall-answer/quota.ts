@@ -11,7 +11,7 @@
 // stop.
 //
 // An ask that is thin, withdrawn or invalid is refused before this runs, so it costs nothing. An
-// ask whose compose then fails with nothing answered (the gateway down, a permanent error, output
+// ask whose compose then fails with nothing answered (the model down, a permanent error, output
 // that is not JSON) gives its slot back through releaseRecallQuota, so the retry the app offers
 // does not spend the cap. An answer that was composed keeps its slot, whatever the checks make of
 // it.

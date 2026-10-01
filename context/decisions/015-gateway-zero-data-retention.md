@@ -15,7 +15,8 @@ The app-side `apps/goodparts/context/decisions/015-cloud-analysis.md` answered t
 previous provider: the mechanism was OpenRouter's `provider: { data_collection: "deny" }`.
 That document is now stale on the mechanism, though not on the reasoning. Production routes
 through Vercel AI Gateway (`backend/worker/src/llm/gateway.ts`), and the two synchronous edge
-functions inline the same options.
+functions inlined the same options until GOO-873 moved them to Amazon Bedrock (amendment
+below).
 
 ## Decision
 
@@ -78,7 +79,9 @@ fix, because the guarantee is already present.
 `gatewayAllowedProviders` was checked against Vercel's no-prompt-training list (2026-09-18), so
 the AND removed no route. `gateway-privacy-contract.test.ts` now asserts the field wherever it
 asserts ZDR, including per request in the edge functions. `embed-query` has no test of its own
-that pins the payload, so this is the only thing that would catch it drifting.
+that pins the payload, so this is the only thing that would catch it drifting. (Until GOO-873:
+the edge functions no longer send a gateway payload, and the test holds them to the Bedrock
+contract instead; see the amendment.)
 
 It closes neither limit ZDR leaves open. ZDR's per-feature exclusions do not fail the request,
 because Vercel fails closed per provider, not per feature. And neither filter is enforced on BYOK
@@ -101,6 +104,32 @@ is real and the products that receive content are known.
 - The "is the account contractually bound" question is recorded as open and assigned to the
   owner, not silently resolved.
 
+## Amendment — 2026-09-30: the synchronous edge functions leave the gateway (GOO-873)
+
+`recall-answer`, `suggest-part-names` and `embed-query` now call Amazon Bedrock in us-east-1
+directly (decision 005's GOO-873 amendment). Everything above still holds for the worker. For
+these three it no longer applies, and nothing per-request replaces it: Bedrock has no
+`zeroDataRetention` field, and there is no allowlist because there is one serving provider.
+
+What stands in its place, and what it is worth:
+
+1. **The recipient is fixed in code.** Each function's `bedrock.ts` refuses any base URL that
+   is not exactly `https://bedrock-runtime.us-east-1.amazonaws.com` before a request is built,
+   and `scripts/provider-disclosure.test.mjs` fails if a function names another host. This is
+   the part a reviewer can see in a diff.
+2. **Training and sharing are AWS's documented service behaviour, not a request flag.** AWS
+   documents that Amazon Bedrock does not use prompts or completions to train models and does
+   not share them with model providers. That is the same kind of evidence as the gateway's
+   documentation above, without the per-request field this decision preferred for being
+   visible in code.
+3. **The open limit is an account setting.** Bedrock model-invocation logging, if turned on for
+   the AWS account, stores prompts and outputs in the account's own CloudWatch or S3. The
+   repository cannot see it, like the gateway's BYOK setting. It must stay off for this
+   account; confirming that belongs to the owner, with the contractual question below.
+
+The public copy ("never used to train AI") rests on point 2 for these three functions, and the
+recipient inventory names Amazon Bedrock (`apps/goodparts-web/src/lib/subprocessors.json`).
+
 ## Related
 
 - [App decision 015 — Analysis Runs in the Cloud](../../../apps/goodparts/context/decisions/015-cloud-analysis.md) — the same reasoning for the previous provider; stale on mechanism
@@ -115,5 +144,7 @@ is real and the products that receive content are known.
   gateway account's terms and belongs with the owner alongside GOO-652.
 - **Revisit if** the provider allowlist changes, ZDR is relaxed for any request, or the gateway
   is swapped — each changes who can receive journal text.
+- **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock
+  directly; ZDR and the allowlist cover the worker only.
 - **Historical**: the `openrouter.ts` comparisons above refer to the rollback adapter that
   GOO-864 (2026-09-30) deleted; the gateway is now the only route (decision 005 amendment).

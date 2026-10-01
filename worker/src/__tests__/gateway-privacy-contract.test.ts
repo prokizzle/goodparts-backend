@@ -1,21 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
  * Repo-wide contract for every AI Gateway call site (GOO-415, broadened by GOO-426).
  *
- * Why a grep and not a unit test: the call path exists in three places across two
- * runtimes — a Node worker and two Deno edge functions — with no shared module and
- * no shared test runner. Grepping source text is crude, and it is the only technique
- * that reaches all three. For a property that must hold at EVERY call site, crude and
+ * Why a grep and not a unit test: the call path exists in several places across two
+ * runtimes — a Node worker and Deno edge functions — with no shared module and no
+ * shared test runner. Grepping source text is crude, and it is the only technique
+ * that reaches all of them. For a property that must hold at EVERY call site, crude and
  * total beats careful and partial. Do not replace this with something narrower.
  *
  * The evidence for that choice is in the repo's own history: ZDR was the one invariant
  * with a test, and it is the one invariant that propagated to all three sites. The
  * three without a test — telemetry, truncation handling, retry — all drifted (GOO-425).
  * This file now asserts all four so the next one cannot drift silently.
+ *
+ * Since GOO-873 the three synchronous edge functions call AWS Bedrock in us-east-1
+ * directly, not the gateway. They leave the gateway scope by name (BEDROCK_EDGE_SITES)
+ * and are held instead to the Bedrock edge contract at the end of this file; the
+ * worker is still the gateway's only caller.
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -91,8 +96,21 @@ function zdrHelperDeclaration(source: string): string | undefined {
   return open === -1 ? undefined : balancedObjectAt(source, open);
 }
 
+/**
+ * The edge functions that call Bedrock instead of the gateway (GOO-873), by the file that
+ * holds the model call. Named, not discovered: leaving the gateway's ZDR and allowlist
+ * checks is a reviewed decision, so each exit is a line in a diff. Every entry must pass
+ * the Bedrock edge contract below, and its directory must hold the shared bedrock.ts copy.
+ */
+const BEDROCK_EDGE_SITES: Record<string, "chat" | "embed"> = {
+  "supabase/functions/recall-answer/compose.ts": "chat",
+  "supabase/functions/suggest-part-names/handler.ts": "chat",
+  "supabase/functions/embed-query/handler.ts": "embed",
+};
+
 const callSites = ROOTS.flatMap(sourceFiles)
   .map((path) => ({ path, source: readFileSync(path, "utf8") }))
+  .filter(({ path }) => !(path.slice(REPO.length + 1) in BEDROCK_EDGE_SITES))
   .filter(({ source }) => GATEWAY_CALL.test(source))
   .map(({ path, source }) => ({
     relative: path.slice(REPO.length + 1),
@@ -203,9 +221,10 @@ const KNOWN_GAPS: Record<string, InvariantName[]> = {};
 describe("AI Gateway privacy contract", () => {
   it("finds the call sites at all", () => {
     // A hard floor against the whole suite passing vacuously because a directory
-    // moved. Consolidating the three paths into one is therefore a deliberate,
-    // guard-rewriting change rather than a refactor that happens to stay green.
-    expect(callSites.length).toBeGreaterThanOrEqual(3);
+    // moved. GOO-873 moved the three edge functions to Bedrock, which left the
+    // worker's engine as the one gateway caller — named here, so moving or deleting
+    // it is a guard-rewriting change rather than a refactor that happens to stay green.
+    expect(callSites.map((c) => c.relative)).toContain("worker/src/llm/http-port.ts");
   });
 
   it("has no exemption for a call site that no longer exists", () => {
@@ -331,10 +350,11 @@ describe("AI Gateway privacy contract", () => {
    * gateway's ZDR pool still contained Alibaba, and the router preferred it for
    * flash. Every request must therefore also restrict providers via `only`.
    *
-   * The two Deno edge functions cannot import the worker's constant, so their
-   * inline copies are hand-maintained — exactly the drift class GOO-432 closed for
+   * A Deno edge function that calls the gateway cannot import the worker's constant,
+   * so its inline copy is hand-maintained — exactly the drift class GOO-432 closed for
    * the analyze prompt, and closed here the same way: each inline list is asserted
-   * ELEMENT-EQUAL to the canonical `gatewayAllowedProviders`, not merely present.
+   * ELEMENT-EQUAL to the canonical `gatewayAllowedProviders`, not merely present. None
+   * does since GOO-873; the check stays for the next one.
    */
   it(`the shared ${ZDR_HELPER} helper restricts providers to gatewayAllowedProviders`, () => {
     // Scanned across allSources (not callSites) — see the comment on allSources for why.
@@ -460,5 +480,179 @@ describe("AI Gateway privacy contract", () => {
         expect(source, `${relative} privacy payload lost ${shape}`).toMatch(shape);
       }
     }
+  });
+});
+
+/**
+ * The Bedrock edge contract (GOO-873), agreed for the three synchronous edge functions.
+ *
+ * Bedrock carries no gateway routing options: the privacy property that replaces the
+ * allowlist is WHERE the key and the text go — one host, us-east-1, asserted before any
+ * request is built. That assertion lives in a per-function bedrock.ts (decision 010: no
+ * shared module), so the copies are held byte-identical here, and the one copy's source
+ * is checked for each half of the host check. Behaviour is tested in each function's own
+ * Deno suite; this file is the part that reaches all three at once.
+ */
+describe("Bedrock edge contract", () => {
+  const BEDROCK_HOST = "bedrock-runtime.us-east-1.amazonaws.com";
+  const read = (relative: string) => readFileSync(join(REPO, relative), "utf8");
+  const bedrockCopy = (site: string) => join(dirname(site), "bedrock.ts");
+  const sites = Object.entries(BEDROCK_EDGE_SITES);
+  const chatSites = sites.filter(([, kind]) => kind === "chat").map(([site]) => site);
+  const embedSites = sites.filter(([, kind]) => kind === "embed").map(([site]) => site);
+
+  /** The object literal JSON.stringify'd for the first request after `marker`. */
+  function bodyAfter(source: string, marker: string): string | undefined {
+    const at = source.indexOf(marker);
+    if (at === -1) return undefined;
+    const stringify = source.indexOf("JSON.stringify(", at);
+    if (stringify === -1) return undefined;
+    return balancedObjectAt(source, source.indexOf("{", stringify));
+  }
+
+  it("names three sites, one per function, each beside its own bedrock.ts", () => {
+    expect(sites.length).toBe(3);
+    for (const [site] of sites) {
+      expect(existsSync(join(REPO, site)), `${site} is gone`).toBe(true);
+      expect(existsSync(join(REPO, bedrockCopy(site))), `${bedrockCopy(site)} is missing`).toBe(true);
+    }
+  });
+
+  it("keeps every bedrock.ts copy byte-identical", () => {
+    const [first, ...rest] = sites.map(([site]) => bedrockCopy(site));
+    for (const copy of rest) {
+      expect(read(copy), `${copy} has drifted from ${first!}`).toBe(read(first!));
+    }
+  });
+
+  it("knows every bedrock.ts and every file that reads the Bedrock key", () => {
+    // Closed world, like KNOWN_GAPS: a fourth Bedrock caller, or a site reading the key
+    // or base URL itself instead of through bedrock.ts, fails by existing.
+    const known = new Set(sites.map(([site]) => bedrockCopy(site)));
+    for (const { relative, source } of allSources) {
+      if (relative.endsWith("/bedrock.ts")) {
+        expect(known, `${relative} is a Bedrock copy no site owns`).toContain(relative);
+        continue;
+      }
+      expect(source, `${relative} reads the Bedrock key outside bedrock.ts`).not.toMatch(
+        /['"`]BEDROCK_API_KEY['"`]/,
+      );
+      expect(source, `${relative} reads the Bedrock base URL outside bedrock.ts`).not.toMatch(
+        /['"`]BEDROCK_BASE_URL['"`]/,
+      );
+      if (!relative.startsWith("supabase/functions/")) continue;
+      if (relative in BEDROCK_EDGE_SITES) continue;
+      expect(source, `${relative} calls Bedrock but is not a named site`).not.toMatch(
+        /\/openai\/v1\/chat\/completions|\/model\/[^'"`]*\/invoke|bedrockEndpointFrom\(/,
+      );
+    }
+  });
+
+  it("bedrock.ts sends the key to one host and fails closed on anything else", () => {
+    const source = read(bedrockCopy(sites[0]![0]));
+    expect(source).toContain(`export const BEDROCK_HOST = '${BEDROCK_HOST}';`);
+    expect(source).toMatch(/export const BEDROCK_DEFAULT_BASE_URL = `https:\/\/\$\{BEDROCK_HOST\}`;/);
+    const assertion = source.slice(source.indexOf("export function assertBedrockBaseUrl"));
+    for (const clause of [
+      /new URL\(raw\)/,
+      /url\.protocol === 'https:'/,
+      /url\.hostname === BEDROCK_HOST/,
+      /url\.username === ''/,
+      /url\.password === ''/,
+      /url\.port === ''/,
+      /url\.search === ''/,
+      /url\.hash === ''/,
+      /url\.pathname === '' \|\| url\.pathname === '\/'/,
+      /throw new BedrockConfigError/,
+      // Requests are built from the canonical origin, never the raw env string.
+      /return BEDROCK_DEFAULT_BASE_URL;/,
+    ]) {
+      expect(assertion, `assertBedrockBaseUrl lost ${clause}`).toMatch(clause);
+    }
+    expect(source).toMatch(/env\('BEDROCK_API_KEY'\)/);
+    expect(source).toMatch(/if \(!apiKey\) throw new BedrockConfigError/);
+    expect(source).toMatch(
+      /baseUrl: assertBedrockBaseUrl\(env\('BEDROCK_BASE_URL'\) \?\? BEDROCK_DEFAULT_BASE_URL\)/,
+    );
+    for (const type of [
+      "ThrottlingException",
+      "ServiceUnavailableException",
+      "ModelNotReadyException",
+      "InternalServerException",
+      "ValidationException",
+      "AccessDeniedException",
+    ]) {
+      expect(source, `bedrock.ts no longer classifies ${type}`).toContain(`'${type}'`);
+    }
+    expect(source).toMatch(/res\.headers\.get\('x-amzn-errortype'\)/);
+    expect(source).toMatch(/return status === 429 \|\| status >= 500;/);
+  });
+
+  it.each(sites.map(([site]) => site))("%s leaves nothing of the gateway behind", (site) => {
+    const source = read(site);
+    expect(source).not.toMatch(/AI_GATEWAY_/);
+    expect(source).not.toMatch(/ai-gateway\.vercel\.sh/);
+    expect(source).not.toMatch(/providerOptions/);
+    expect(source).not.toMatch(/servingProvider/);
+    expect(source).not.toMatch(/\bMODEL_(ANALYZE|EMBEDDING|CLEANUP)\b/);
+  });
+
+  it.each(sites.map(([site]) => site))(
+    "%s resolves its endpoint through bedrock.ts and classifies failures with it",
+    (site) => {
+      const source = read(site);
+      expect(source).toMatch(/from '\.\/bedrock\.ts'/);
+      expect(source).toMatch(/\bbedrockEndpointFrom\(/);
+      expect(source).toMatch(/\bbedrockFailure\(/);
+    },
+  );
+
+  it.each(sites.map(([site]) => site))(
+    "%s records an llm_calls row as provider bedrock with no cost, and retries",
+    (site) => {
+      const source = read(site);
+      expect(source).toMatch(INVARIANTS.telemetry.pattern);
+      expect(source).toMatch(/provider: 'bedrock',/);
+      expect(source).toMatch(/cost_usd: null,/);
+      expect(source).toMatch(INVARIANTS.retry.pattern);
+    },
+  );
+
+  it.each(chatSites)(
+    "%s posts the agreed chat body to the OpenAI-compatible path, and handles truncation",
+    (site) => {
+      const source = read(site);
+      expect(source).toMatch(/\$\{(cfg\.)?baseUrl\}\/openai\/v1\/chat\/completions/);
+      expect(source).toMatch(/Authorization: `Bearer \$\{(cfg\.)?apiKey\}`/);
+      expect(source).toContain("export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';");
+      expect(source).toMatch(/env\('BEDROCK_CHAT_MODEL'\) \?\? BEDROCK_CHAT_MODEL/);
+      expect(source).toMatch(INVARIANTS.truncation.pattern);
+
+      const body = bodyAfter(source, "/openai/v1/chat/completions");
+      expect(body, `${site}: no request body found`).toBeDefined();
+      const keys = [...body!.matchAll(/^\s{8,10}(\w+)[:,]/gm)].map((m) => m[1]);
+      expect(keys, `${site}: the chat body carries more than the agreed fields`).toEqual([
+        "model",
+        "messages",
+        "temperature",
+        "max_tokens",
+      ]);
+      // Code only: the comments above the body explain why these fields are absent.
+      const code = body!.replace(/\/\/.*$/gm, "");
+      expect(code).not.toMatch(/\breasoning\b|response_format|providerOptions/);
+    },
+  );
+
+  it.each(embedSites)("%s invokes Titan V2 at a pinned 1024 dimensions", (site) => {
+    const source = read(site);
+    expect(source).toContain("export const BEDROCK_EMBED_MODEL = 'amazon.titan-embed-text-v2:0';");
+    expect(source).toContain("export const EMBED_DIMENSIONS = 1024;");
+    // Constants, not settings: nothing in the file reads a model or width from env.
+    expect(source).not.toMatch(/env(\.get)?\(\s*['"`](MODEL_|BEDROCK_EMBED|EMBED_)/);
+    expect(source).toMatch(/\$\{endpoint\.baseUrl\}\/model\/\$\{BEDROCK_EMBED_MODEL\}\/invoke/);
+    expect(source).toMatch(/Authorization: `Bearer \$\{endpoint\.apiKey\}`/);
+    expect(source).toMatch(/value\.length === EMBED_DIMENSIONS && value\.every\(Number\.isFinite\)/);
+    const body = bodyAfter(source, "/invoke");
+    expect(body).toBe("{ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true }");
   });
 });

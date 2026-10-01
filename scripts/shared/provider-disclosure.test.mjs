@@ -15,18 +15,20 @@ import { existsSync, readFileSync } from 'node:fs';
  * So this reconciles the disclosure against the code, which is what GOO-633 asked for. It
  * compares the provider SET, not the prose around it.
  *
- * The allowlist is written out in four places — the worker's gateway adapter and the three edge
- * functions that call the gateway synchronously — so the drift risk is between those four as
- * much as between code and copy. All four are checked.
+ * The allowlist is written out once, in the worker's gateway adapter. Until GOO-873 the three
+ * synchronous edge functions carried inline copies; they now call AWS Bedrock in us-east-1
+ * directly, so what has to agree with the disclosure there is the one host they may reach.
  */
 
 const GATEWAY = new URL('../worker/src/llm/gateway.ts', import.meta.url);
-const EDGE_FUNCTIONS = [
+/** The edge functions that call Bedrock (GOO-873), by the file holding the model call. */
+const BEDROCK_EDGE_FUNCTIONS = [
   new URL('../supabase/functions/embed-query/handler.ts', import.meta.url),
   new URL('../supabase/functions/suggest-part-names/handler.ts', import.meta.url),
-  // recall-answer (GOO-788) keeps its gateway call in compose.ts, beside its handler.
+  // recall-answer (GOO-788) keeps its model call in compose.ts, beside its handler.
   new URL('../supabase/functions/recall-answer/compose.ts', import.meta.url),
 ];
+const BEDROCK_HOST = 'bedrock-runtime.us-east-1.amazonaws.com';
 const PRIVACY_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/privacy/page.tsx', import.meta.url);
 
 const INVENTORY = new URL('../../apps/goodparts-web/src/lib/subprocessors.json', import.meta.url);
@@ -45,16 +47,49 @@ export function providerList(source, binding) {
     .filter((entry) => entry.length > 0 && !entry.startsWith('//'));
 }
 
-test('the worker and every edge function agree on the provider allowlist', () => {
+test('the worker names a non-empty provider allowlist', () => {
   const expected = providerList(read(GATEWAY), 'gatewayAllowedProviders');
   assert.ok(expected.length > 0, 'the allowlist should not be empty');
-  for (const fn of EDGE_FUNCTIONS) {
-    assert.deepEqual(
-      providerList(read(fn), 'only'),
-      expected,
-      `${fn.pathname} inlines a provider allowlist that has drifted from gateway.ts`,
-    );
+});
+
+test('the edge functions reach Bedrock in us-east-1 and nothing else', () => {
+  // GOO-873. Each function's bedrock.ts is its only route: one host, asserted before any
+  // request is built, and no gateway allowlist left behind to disagree with the inventory.
+  for (const fn of BEDROCK_EDGE_FUNCTIONS) {
+    const source = read(fn);
+    assert.doesNotMatch(source, /\bonly:\s*\[/, `${fn.pathname} still inlines a gateway allowlist`);
+    assert.doesNotMatch(source, /ai-gateway\.vercel\.sh|AI_GATEWAY_/, `${fn.pathname} still reaches the gateway`);
+    assert.match(source, /from '\.\/bedrock\.ts'/, `${fn.pathname} does not route through its bedrock.ts`);
+    const bedrock = read(new URL('./bedrock.ts', fn));
+    assert.ok(bedrock.includes(`export const BEDROCK_HOST = '${BEDROCK_HOST}';`), `${fn.pathname}: bedrock.ts host`);
+    assert.match(bedrock, /url\.hostname === BEDROCK_HOST/, `${fn.pathname}: bedrock.ts no longer pins the host`);
+    // Every URL literal in the function and its bedrock.ts is the Bedrock host. The one other
+    // host is the x-amzn-errortype example in a comment, matched exactly so a lookalike
+    // (internal.amazon.com.evil.test) is still a new recipient.
+    for (const text of [source, bedrock]) {
+      for (const [url] of text.matchAll(/https?:\/\/[\w.-]+/g)) {
+        assert.ok(
+          url === `https://${BEDROCK_HOST}` || url === 'http://internal.amazon.com',
+          `${fn.pathname} names ${url}; a new recipient needs a disclosure review`,
+        );
+      }
+    }
   }
+});
+
+test('the published inventory names Amazon Bedrock for what the edge functions send it', () => {
+  // GOO-873. Journal-derived text (part quotes, recall evidence) and search phrases reach
+  // Amazon Bedrock from the three edge functions, not AI Gateway. The inventory has to name
+  // that recipient and stop attributing search phrases to the gateway's providers.
+  const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
+  assert.ok(bedrock, 'subprocessors.json must name Amazon Bedrock as a recipient');
+  for (const category of [/search phrases/i, /part/i, /recall/i]) {
+    assert.match(`${bedrock.data} ${bedrock.purpose}`, category, `the Bedrock entry must cover ${category}`);
+  }
+  assert.doesNotMatch(inventory.gatewayData, /search phrases/i,
+    'search phrases go to Amazon Bedrock since GOO-873, not to the AI Gateway providers');
+  const vercel = inventory.services.find(({ name }) => name === 'Vercel');
+  assert.doesNotMatch(vercel.data, /search phrases sent through AI Gateway/i);
 });
 
 test('the published inventory exactly covers every permitted gateway provider', () => {

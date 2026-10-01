@@ -15,9 +15,10 @@ name: Worker
 # nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
 # required, drop the pull_request filter first (see the header of ci.yml).
 #
-# Keep the two path lists identical. The edge functions are on both because the gateway
-# privacy and provider-discard contract tests (worker Vitest) read their source for ZDR and the
-# provider allowlist, so an edge-only change can break this suite (GOO-390).
+# Keep the two path lists identical. The edge functions are on both because the privacy and
+# provider-discard contract tests (worker Vitest) read their source: since GOO-873 for the
+# Bedrock edge contract (one pinned host, byte-identical bedrock.ts copies, request shapes)
+# rather than ZDR and the provider allowlist, so an edge-only change can break this suite (GOO-390).
 on:
   pull_request:
     paths:

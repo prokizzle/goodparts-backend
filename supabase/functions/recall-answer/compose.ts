@@ -1,8 +1,9 @@
-// Composing a recall answer through the AI Gateway (GOO-788).
+// Composing a recall answer through AWS Bedrock (GOO-788; Bedrock since GOO-873).
 //
-// The gateway call copies suggest-part-names: the same inline ZDR options and provider allowlist
-// (the worker's gateway-privacy-contract test holds every copy element-equal), reasoning off with
-// `effort: 'none'`, a one-shot budget bump on truncation, and a best-effort llm_calls row per call.
+// The model call copies suggest-part-names: Bedrock's OpenAI-compatible chat endpoint in us-east-1
+// with a bearer Bedrock API key (./bedrock.ts holds the host assertion and error classification),
+// a one-shot budget bump on truncation, and a best-effort llm_calls row per call. DeepSeek V3.2 is
+// non-reasoning by default on Bedrock, so the body carries no reasoning field.
 //
 // Unlike suggest-part-names, the whole call runs under ONE deadline. Every fetch is aborted at the
 // time left, a retry whose backoff would pass the deadline is not taken, and the truncation retry
@@ -11,7 +12,10 @@
 //
 // Nothing here logs the question, a record or the model's output (app decision 029).
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 import type { RecallRecord } from './evidence.ts';
+
+export { BedrockConfigError, TransientError } from './bedrock.ts';
 
 /** The server's whole budget for composing, from the moment the handler starts. */
 export const RECALL_DEADLINE_MS = 22_000;
@@ -19,14 +23,16 @@ export const RECALL_DEADLINE_MS = 22_000;
 export const RECALL_MAX_TOKENS = 400;
 /** The one truncation retry's budget. */
 export const RECALL_TRUNCATION_RETRY_TOKENS = 800;
-/** Gateway attempts for a transient failure (429, 5xx, network, a timeout). */
+/** Model attempts for a transient failure (429, 5xx, network, a timeout). */
 const ATTEMPTS = 2;
 const BACKOFF_MS = 500;
 
-export class TransientError extends Error {}
+/** Bedrock's model id for DeepSeek V3.2; BEDROCK_CHAT_MODEL may override it. */
+export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';
 
-export interface GatewayConfig {
+export interface BedrockChatConfig {
   apiKey: string;
+  /** The canonical Bedrock origin, already through assertBedrockBaseUrl. */
   baseUrl: string;
   model: string;
 }
@@ -78,43 +84,19 @@ export function buildRecallUserMessage(question: string, records: readonly Recal
   return `QUESTION (data):\n${JSON.stringify(question)}\n\nRECORDS (data):\n${JSON.stringify(records)}`;
 }
 
-/** Gateway config from env. Throws if the key is absent. */
-export function gatewayConfigFrom(env: (name: string) => string | undefined): GatewayConfig {
-  const apiKey = env('AI_GATEWAY_API_KEY');
-  if (!apiKey) throw new Error('AI_GATEWAY_API_KEY is not configured');
-  return {
-    apiKey,
-    baseUrl: env('AI_GATEWAY_BASE_URL') ?? 'https://ai-gateway.vercel.sh/v1',
-    model: env('MODEL_ANALYZE') ?? 'deepseek/deepseek-v4-pro',
-  };
+/** Bedrock config from env. Throws BedrockConfigError on a missing key or an off-host base URL. */
+export function bedrockChatConfigFrom(env: (name: string) => string | undefined): BedrockChatConfig {
+  return { ...bedrockEndpointFrom(env), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
 }
 
-interface GatewayChoice {
-  message?: {
-    content?: string;
-    provider_metadata?: { gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } } };
-  };
-  finish_reason?: string;
-}
-
-interface GatewayResponse {
-  choices?: GatewayChoice[];
+interface ChatResponse {
+  choices?: { message?: { content?: string }; finish_reason?: string }[];
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
     total_tokens?: number;
-    cost?: number;
     completion_tokens_details?: { reasoning_tokens?: number };
   };
-  provider?: string;
-  gateway?: { provider?: string; routing?: { provider?: string } };
-}
-
-/** Serving provider, read defensively; mirrors suggest-part-names and the worker. */
-export function servingProvider(data: GatewayResponse): string | null {
-  const routing = data.choices?.[0]?.message?.provider_metadata?.gateway?.routing;
-  return data.provider ?? data.gateway?.provider ?? data.gateway?.routing?.provider ??
-    routing?.resolvedProvider ?? routing?.finalProvider ?? null;
 }
 
 /**
@@ -132,17 +114,17 @@ export async function recordLlmCall(admin: SupabaseClient, row: LlmCallRow): Pro
 }
 
 async function postCompletion(
-  cfg: GatewayConfig,
+  cfg: BedrockChatConfig,
   system: string,
   user: string,
   maxTokens: number,
   deps: ComposeDeps,
   remaining: number,
-): Promise<{ res: Response; data: GatewayResponse | null }> {
+): Promise<{ res: Response; data: ChatResponse | null; failure: Error | null }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const res = await deps.fetch(`${cfg.baseUrl}/chat/completions`, {
+    const res = await deps.fetch(`${cfg.baseUrl}/openai/v1/chat/completions`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
       signal: controller.signal,
@@ -154,22 +136,13 @@ async function postCompletion(
         ],
         temperature: 0.2,
         max_tokens: maxTokens,
-        // No response_format: the gateway rejects json_object for deepseek/* (GOO-420).
-        reasoning: { effort: 'none' },
-        // Per-request ZDR and the provider allowlist, as the worker's gatewayZdrOptions sets them
-        // (GOO-415, GOO-390, GOO-653); the order prefers providers that honour effort none.
-        providerOptions: {
-          gateway: {
-            zeroDataRetention: true,
-            disallowPromptTraining: true,
-            only: ['fireworks', 'baseten', 'togetherai', 'azure', 'deepinfra', 'digitalocean', 'openai'],
-            order: ['deepinfra', 'digitalocean', 'azure'],
-          },
-        },
+        // No response_format and no reasoning field: the system prompt asks for JSON, and V3.2
+        // does not reason unless asked on Bedrock (GOO-873).
       }),
     });
-    if (!res.ok) return { res, data: null };
-    return { res, data: (await res.json()) as GatewayResponse };
+    // The error body is read under the same abort, so a stalled error cannot outlive the deadline.
+    if (!res.ok) return { res, data: null, failure: await bedrockFailure(res) };
+    return { res, data: (await res.json()) as ChatResponse, failure: null };
   } finally {
     clearTimeout(timer);
   }
@@ -177,7 +150,7 @@ async function postCompletion(
 
 /** One completion. Does not interpret truncation; the caller decides. */
 async function chatCompletion(
-  cfg: GatewayConfig,
+  cfg: BedrockChatConfig,
   system: string,
   user: string,
   maxTokens: number,
@@ -188,33 +161,35 @@ async function chatCompletion(
   const remaining = deadline - deps.now();
   if (remaining <= 0) throw new TransientError('recall deadline spent');
   const startedAt = deps.now();
-  let reply: { res: Response; data: GatewayResponse | null };
+  let reply: { res: Response; data: ChatResponse | null; failure: Error | null };
   try {
     reply = await postCompletion(cfg, system, user, maxTokens, deps, remaining);
   } catch {
     // Network, TLS, or the deadline's abort: transient either way.
-    throw new TransientError('AI Gateway request failed');
+    throw new TransientError('Bedrock request failed');
   }
-  const { res, data } = reply;
-  if (res.status === 429 || res.status >= 500) throw new TransientError(`AI Gateway ${res.status}`);
-  if (!res.ok || data === null) throw new Error(`AI Gateway ${res.status}`);
+  const { res, data, failure } = reply;
+  // Transient (429, 5xx, a throttling type) or permanent (400 validation, 401, 403, 404).
+  if (failure !== null) throw failure;
+  if (data === null) throw new Error(`Bedrock ${res.status}`);
   const choice = data.choices?.[0];
 
   // Recorded before truncation or empty content is judged: those cost tokens too.
   void deps.record({
     stage: 'recall-answer',
     model: cfg.model,
-    provider: servingProvider(data),
+    provider: 'bedrock',
     user_id: userId,
     prompt_tokens: data.usage?.prompt_tokens ?? null,
     completion_tokens: data.usage?.completion_tokens ?? null,
     total_tokens: data.usage?.total_tokens ?? null,
     reasoning_tokens: data.usage?.completion_tokens_details?.reasoning_tokens ?? null,
-    cost_usd: data.usage?.cost ?? null,
+    // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
+    cost_usd: null,
     latency_ms: deps.now() - startedAt,
   });
 
-  // The gateway's finish_reason, as `finishReason`.
+  // Bedrock's finish_reason, as `finishReason`.
   return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason };
 }
 
@@ -240,7 +215,7 @@ async function retryTransient<T>(fn: () => Promise<T>, deps: ComposeDeps, deadli
  * spent deadline (the handler answers 503), and a plain Error for anything permanent.
  */
 export function composeRecallAnswer(
-  cfg: GatewayConfig,
+  cfg: BedrockChatConfig,
   question: string,
   records: readonly RecallRecord[],
   userId: string,
@@ -255,8 +230,8 @@ export function composeRecallAnswer(
       result = await chatCompletion(cfg, RECALL_SYSTEM, user, RECALL_TRUNCATION_RETRY_TOKENS, userId, deps, deadline);
     }
     // Still truncated after the bump is permanent for this prompt: a plain Error, not retried.
-    if (result.finishReason === 'length') throw new Error('AI Gateway response truncated');
-    if (!result.text.trim()) throw new TransientError('AI Gateway returned empty content');
+    if (result.finishReason === 'length') throw new Error('Bedrock response truncated');
+    if (!result.text.trim()) throw new TransientError('Bedrock returned empty content');
     return result.text;
   }, deps, deadline);
 }
