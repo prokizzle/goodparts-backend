@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-10-01 — CI detect steps admit every path their filters start on (GOO-886)
+
+- `.github/workflows/backend-worker.yml`'s detect step (`own`) now admits
+  `backend/supabase/manifests/recall-contract.json` and `apps/goodparts/src/services/sentryScrub.ts`.
+  Both were in the path filters, so a PR touching only one of them started the worker workflow,
+  then skipped every step and reported green, without running `recallContract.test.ts` or the
+  GOO-865 scrubber parity tests.
+- `ci.yml`'s `ci` detect step re-admits `backend/worker/src/crisisSignal.ts` through `$authority`.
+  The guarded "Check generated crisis signal" step reads it, so a hand-edit to only the worker
+  copy skipped that step in the required check. No ignore list was widened.
+- `backend-scripts.yml` filters on `apps/simplerituals/package{,-lock}.json`, which
+  `check-supabase-js-pins` has read since Simple Rituals joined the pin, and on
+  `.github/workflows/**` in place of `ci.yml` and itself, so the new guard runs on any workflow edit.
+- `simplerituals.yml` filters on the root `.gitignore`: `biome.json` sets `vcs.useIgnoreFile`, so
+  that file decides what `npm run lint` checks.
+- New guard `backend/scripts/workflow-detect-coverage.test.mjs` (reader in `workflow-filters.mjs`,
+  no YAML dependency). It asserts that each workflow's two triggers carry identical filters, that
+  every filter entry passes that workflow's detect step, that a declared list of cross-surface
+  inputs reaches both gates, and that every supabase-js pin home from `collectRepoPins` starts
+  the Scripts workflow. It failed on main with exactly the gaps above. The declared inputs pin the
+  required `ci` and `deps` jobs' own inputs too (the app's source and package files, the root
+  notice and crisis-signal scripts, `ci.yml`), and goodparts-web's cross-surface reads. The reader
+  throws on flow-style triggers, on a detect pattern it cannot parse and on a job that writes
+  `run=` without an `id: changes` step, rather than reading any of them as "no gate".
+- The required `ci` job runs the guard as an unguarded step beside the supabase-js pins check, so
+  a broken detect regexp cannot merge while only the optional Scripts check is red.
+- `backend-worker.yml` (filters and `own`) and `backend-worker-integration.yml` filter on
+  `apps/goodparts/src/services/crisisSignal.ts`, which their `sync-crisis-signal.mjs --check` reads.
+
 ## 2026-10-01 — Play release helpers reach Simple Rituals; CI runs their tests (SIM-229)
 
 - `apps/goodparts/scripts/play-status.mjs` and `play-promote.mjs` take `--package`,

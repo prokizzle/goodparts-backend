@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-01 — Scripts guard holds CI path filters to detect steps (GOO-886)
+
+- New `scripts/workflow-detect-coverage.test.mjs` and its reader `scripts/workflow-filters.mjs`.
+  The test parses every workflow's `paths` filters and `id: changes` detect regexps and fails
+  when the two disagree, when a known cross-surface input (recall contract, the app's scrubber,
+  the crisis-signal copies, contract authorities) misses either gate, or when a
+  `collectRepoPins` home misses the Scripts filter. `backend-scripts.yml` now filters on
+  `.github/workflows/**` and `apps/simplerituals/package{,-lock}.json`, and `backend-worker.yml`'s
+  `own` regexp admits the recall contract and the app's `sentryScrub.ts`.
+- The required `ci` job also runs the guard, unguarded, so it gates merges. The worker and
+  worker-integration workflows filter on the app's `crisisSignal.ts`, which their crisis-signal
+  check reads. The reader throws on shapes it cannot parse instead of skipping them.
+
 ## 2026-10-01 — Bedrock hardening: the GOO-875 carry-overs (GOO-888)
 
 - Cleanup truncation no longer fails the entry. Qwen3 Next stops at 8K output tokens where the

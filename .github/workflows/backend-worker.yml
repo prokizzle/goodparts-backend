@@ -15,7 +15,12 @@ name: Worker
 # nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
 # required, drop the pull_request filter first (see the header of ci.yml).
 #
-# Keep the two path lists identical. The edge functions are on both because the privacy and
+# Keep the two path lists identical, and keep the detect step's `own` regexp admitting every entry:
+# the filter starts this workflow, and a path `own` misses then skips every step and reports green
+# (recall-contract.json and the app's sentryScrub.ts did, GOO-886). backend/scripts'
+# workflow-detect-coverage.test.mjs holds the two together.
+#
+# The edge functions are on both because the privacy and
 # provider-discard contract tests (worker Vitest) read their source: since GOO-873 for the
 # Bedrock edge contract (one pinned host, byte-identical bedrock.ts copies, request shapes)
 # rather than ZDR and the provider allowlist, so an edge-only change can break this suite (GOO-390).
@@ -25,6 +30,8 @@ on:
       - "backend/worker/**"
       - "packages/crisis-signal/**"
       - "scripts/sync-crisis-signal.mjs"
+      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
+      - "apps/goodparts/src/services/crisisSignal.ts"
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
@@ -42,6 +49,8 @@ on:
       - "backend/worker/**"
       - "packages/crisis-signal/**"
       - "scripts/sync-crisis-signal.mjs"
+      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
+      - "apps/goodparts/src/services/crisisSignal.ts"
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
@@ -86,7 +95,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|backend/supabase/functions/|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|apps/goodparts-web/src/lib/subprocessors\.json$|\.github/workflows/backend-worker\.yml$)'
+          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/crisisSignal\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|apps/goodparts-web/src/lib/subprocessors\.json$|\.github/workflows/backend-worker\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

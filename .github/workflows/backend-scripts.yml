@@ -17,8 +17,9 @@ name: Scripts
 #   - check-migration-hygiene: supabase/migrations, backfilled-versions.txt, manifests/
 #   - check-supabase-config.test: supabase/config.toml
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
-#     worker/package{,-lock}.json, and the package{,-lock}.json of apps/goodparts and
-#     apps/goodparts-web (web since GOO-793), and .github/dependabot.yml, whose entries for
+#     worker/package{,-lock}.json, the package{,-lock}.json of apps/goodparts,
+#     apps/goodparts-web (web since GOO-793), the meditation apps and apps/simplerituals (in
+#     this filter only since GOO-886), and .github/dependabot.yml, whose entries for
 #     those homes must ignore supabase-js. Its test also reads .github/workflows/ci.yml to
 #     confirm the required `ci` job runs the check with no skip condition. That step, not
 #     this workflow, is what blocks a merge. This workflow runs it again alongside the
@@ -42,6 +43,8 @@ name: Scripts
 #   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
 #     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868),
 #     and the worker's RevenueCat v2 erasure, config.ts and deploy-config.sh (GOO-883)
+#   - workflow-detect-coverage.test: every file in .github/workflows, holding each path filter to
+#     its detect step and the cross-surface inputs above to both (GOO-886)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -57,6 +60,9 @@ on:
       - "apps/becomingone/package-lock.json"
       - "apps/shanks-awareness/package.json"
       - "apps/shanks-awareness/package-lock.json"
+      # Simple Rituals joined the supabase-js pin after Dependabot #709 (GOO-886).
+      - "apps/simplerituals/package.json"
+      - "apps/simplerituals/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
@@ -86,9 +92,9 @@ on:
       - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
-      # ...and asserts the required `ci` job runs it unguarded.
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/backend-scripts.yml"
+      # ...and asserts the required `ci` job runs it unguarded. workflow-detect-coverage.test.mjs
+      # reads every workflow's filters and detect step (GOO-886), so all of them are inputs.
+      - ".github/workflows/**"
       # disclosure-claims.test.mjs holds recipient entries to the code feeding them (GOO-868).
       - "apps/goodparts/app/_layout.tsx"
       - "apps/goodparts/src/services/sentry.ts"
@@ -115,6 +121,9 @@ on:
       - "apps/becomingone/package-lock.json"
       - "apps/shanks-awareness/package.json"
       - "apps/shanks-awareness/package-lock.json"
+      # Simple Rituals joined the supabase-js pin after Dependabot #709 (GOO-886).
+      - "apps/simplerituals/package.json"
+      - "apps/simplerituals/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
@@ -144,9 +153,9 @@ on:
       - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
       - ".github/dependabot.yml"
-      # ...and asserts the required `ci` job runs it unguarded.
-      - ".github/workflows/ci.yml"
-      - ".github/workflows/backend-scripts.yml"
+      # ...and asserts the required `ci` job runs it unguarded. workflow-detect-coverage.test.mjs
+      # reads every workflow's filters and detect step (GOO-886), so all of them are inputs.
+      - ".github/workflows/**"
       # disclosure-claims.test.mjs holds recipient entries to the code feeding them (GOO-868).
       - "apps/goodparts/app/_layout.tsx"
       - "apps/goodparts/src/services/sentry.ts"
