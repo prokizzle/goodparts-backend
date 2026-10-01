@@ -226,6 +226,37 @@ describe("credential cache", () => {
     await expect(get()).rejects.toThrow("STS 503");
     await expect(get()).resolves.toMatchObject({ secretAccessKey: "s" });
   });
+
+  // GOO-888 item 4: Bedrock said the cached credentials are stale (expired session token or a
+  // signature AWS will not accept), so the next call must go back to the source.
+  it("invalidate() drops unexpired credentials so the next call refreshes", async () => {
+    let n = 0;
+    const source = vi.fn(async () => ({ ...creds(Date.now() + 3_600_000), accessKeyId: `k${++n}` }));
+    const get = cachedCredentials(source);
+    expect((await get()).accessKeyId).toBe("k1");
+    expect((await get()).accessKeyId).toBe("k1");
+    get.invalidate();
+    expect((await get()).accessKeyId).toBe("k2");
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
+  it("a refresh already in flight when invalidate() runs is not cached", async () => {
+    let n = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const source = vi.fn(async () => {
+      const id = `k${++n}`;
+      if (id === "k1") await gate;
+      return { ...creds(Date.now() + 3_600_000), accessKeyId: id };
+    });
+    const get = cachedCredentials(source);
+    const stale = get();
+    get.invalidate();
+    release();
+    expect((await stale).accessKeyId).toBe("k1");
+    expect((await get()).accessKeyId).toBe("k2");
+    expect((await get()).accessKeyId).toBe("k2");
+  });
 });
 
 describe("local credentials (off Cloud Run, smoke runs and tests only)", () => {

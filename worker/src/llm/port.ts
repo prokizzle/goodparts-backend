@@ -103,10 +103,24 @@ export interface AdapterConfig {
   /** USD for a call from the adapter's price table; null when the model is not priced. */
   costUsd?(model: string, promptTokens: number, completionTokens: number): number | null;
   /**
-   * A non-OpenAI embedding call (Bedrock InvokeModel). Absent: POST the OpenAI-compatible
-   * embeddings body to baseUrl.
+   * After a non-2xx response, before it is classified: true when it says the credentials the
+   * request was signed with are stale, in which case the adapter has dropped them and the
+   * engine re-signs and resends the same body exactly once (GOO-888). The response it sends
+   * back the second time is classified as usual, so a repeat rejection stays permanent.
    */
-  embedRequest?(text: string): { url: string; body: string; parse(data: unknown): number[] };
+  refreshStaleCredentials?(status: number, headers: Headers, body: string): boolean;
+  /**
+   * A non-OpenAI embedding call (Bedrock InvokeModel). Absent: POST the OpenAI-compatible
+   * embeddings body to baseUrl, and record no llm_calls row (the gateway's embeddings never
+   * did). Present: the engine records one row per 2xx call, priced through costUsd from the
+   * input token count `inputTokens` reads off the response (GOO-888).
+   */
+  embedRequest?(text: string): {
+    url: string;
+    body: string;
+    parse(data: unknown): number[];
+    inputTokens?(data: unknown): number | undefined;
+  };
   /** Structured per-call log line (request id, status, latency). Never content. */
   logCall?(entry: {
     kind: "chat" | "embed";

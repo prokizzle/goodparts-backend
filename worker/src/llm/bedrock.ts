@@ -43,13 +43,39 @@ export function bedrockModelSpec(model: string): BedrockModelSpec | undefined {
   return Object.hasOwn(BEDROCK_MODEL_SPECS, model) ? BEDROCK_MODEL_SPECS[model] : undefined;
 }
 
-/** Refuse, at startup, any configured model this adapter has no spec for. */
+/** The one config.models key whose model is called through InvokeModel, not chat. */
+export const EMBEDDING_STAGE = "embedding";
+
+/**
+ * Refuse, at startup, any configured model this adapter has no spec for, or one that does not
+ * fit its stage (GOO-888). A chat stage needs a chat spec, i.e. one with maxOutputTokens: the
+ * truncation ladder's ceiling, without which it would climb past what the model can produce.
+ * The embedding stage must be BEDROCK_EMBED_MODEL itself, because titanEmbedRequest always
+ * calls Titan: a MODEL_EMBEDDING override would be ignored by the call while still naming
+ * itself in config, so it is rejected rather than silently not applied.
+ */
 export function assertBedrockModels(models: Record<string, string>): void {
   for (const [stage, model] of Object.entries(models)) {
-    if (bedrockModelSpec(model) === undefined) {
+    const spec = bedrockModelSpec(model);
+    if (stage === EMBEDDING_STAGE) {
+      if (model !== BEDROCK_EMBED_MODEL) {
+        throw new Error(
+          `Bedrock model "${model}" (models.${stage}) is not supported: the embedding stage must be ` +
+            `${BEDROCK_EMBED_MODEL}, which the adapter always calls; unset MODEL_EMBEDDING (GOO-888).`,
+        );
+      }
+      continue;
+    }
+    if (spec === undefined) {
       throw new Error(
         `Bedrock model "${model}" (models.${stage}) is not in BEDROCK_MODEL_SPECS: add its price, ` +
           `output cap and IAM grant before routing traffic to it (GOO-872).`,
+      );
+    }
+    if (spec.maxOutputTokens === undefined) {
+      throw new Error(
+        `Bedrock model "${model}" (models.${stage}) is not a chat model: its spec has no ` +
+          `maxOutputTokens, so it cannot serve a chat stage (GOO-888).`,
       );
     }
   }
@@ -77,9 +103,31 @@ export const BEDROCK_PERMANENT_TYPES: ReadonlySet<string> = new Set([
 /**
  * The account runs data-retention mode `none` (GOO-870), and Bedrock refuses a model that
  * needs retention with a message naming that mode. Matched on the body (never echoed), and
- * treated as a configuration break: permanent, and paged.
+ * treated as a configuration break: permanent, and paged at fatal.
+ *
+ * The body alone is not enough (GOO-888): it must come with a refusal's shape, a 400 or 403
+ * status or a ValidationException / AccessDeniedException type. Otherwise a throttle or a 5xx
+ * whose message happens to contain the phrase would page fatal and skip the retry.
  */
 const DATA_RETENTION_REFUSAL = /data[\s_-]*retention/i;
+const DATA_RETENTION_STATUSES: ReadonlySet<number> = new Set([400, 403]);
+const DATA_RETENTION_TYPES: ReadonlySet<string> = new Set(["ValidationException", "AccessDeniedException"]);
+
+function isDataRetentionRefusal(status: number, type: string | null, body: string): boolean {
+  const refusalShaped = DATA_RETENTION_STATUSES.has(status) || (type !== null && DATA_RETENTION_TYPES.has(type));
+  return refusalShaped && DATA_RETENTION_REFUSAL.test(body);
+}
+
+/**
+ * Rejections that mean the request's SigV4 credentials were stale rather than not allowed
+ * (GOO-888): an STS session token that expired before our cache's margin said it would, or a
+ * signature AWS will not accept. Worth one refresh-and-resend; anything else at 403 is not.
+ */
+export const BEDROCK_STALE_CREDENTIAL_TYPES: ReadonlySet<string> = new Set([
+  "ExpiredTokenException",
+  "InvalidSignatureException",
+  "SignatureDoesNotMatch",
+]);
 /**
  * Titan's two input limits, as its 400 ValidationException words them (measured 2026-09-30 on
  * synthetic text): "Too many input tokens. Max input tokens: 8192, ..." and "Malformed input
@@ -120,7 +168,7 @@ export function classifyBedrockFailure(
 ): { transient: boolean; detail: string; code?: string; alert?: string } {
   const type = bedrockErrorType(headers.get("x-amzn-errortype"), body);
   const detail = type ?? "no error type";
-  if (DATA_RETENTION_REFUSAL.test(body)) {
+  if (isDataRetentionRefusal(status, type, body)) {
     return {
       transient: false,
       detail: `${detail} data_retention_refused`,
@@ -145,6 +193,33 @@ export function classifyBedrockFailure(
 
 const credentials = cachedCredentials(defaultCredentialSource());
 
+/** Drop the cached STS credentials so the next signature fetches fresh ones (GOO-888). */
+export function invalidateBedrockCredentials(): void {
+  credentials.invalidate();
+}
+
+/**
+ * The adapter's refreshStaleCredentials: on a 403 whose type is a stale-credential one, drop
+ * the cache and ask the engine for its one resend. Logs the type and request id, never the body.
+ */
+export function refreshStaleBedrockCredentials(status: number, headers: Headers, body: string): boolean {
+  if (status !== 403) return false;
+  const type = bedrockErrorType(headers.get("x-amzn-errortype"), body);
+  if (type === null || !BEDROCK_STALE_CREDENTIAL_TYPES.has(type)) return false;
+  invalidateBedrockCredentials();
+  console.warn(
+    JSON.stringify({
+      severity: "WARNING",
+      message: "bedrock rejected stale credentials; refreshing and retrying once",
+      provider: "bedrock",
+      status,
+      type,
+      request_id: headers.get("x-amzn-requestid"),
+    }),
+  );
+  return true;
+}
+
 /** SigV4 headers for one request, with current (cached) credentials. Exported for tests. */
 export async function bedrockSignedHeaders(
   req: { url: string; body: string },
@@ -168,7 +243,12 @@ export async function bedrockSignedHeaders(
 }
 
 /** Titan V2 InvokeModel: one text, a pinned width, unit-normalized. */
-export function titanEmbedRequest(text: string): { url: string; body: string; parse(data: unknown): number[] } {
+export function titanEmbedRequest(text: string): {
+  url: string;
+  body: string;
+  parse(data: unknown): number[];
+  inputTokens(data: unknown): number | undefined;
+} {
   return {
     url: `${BEDROCK_ORIGIN}/model/${encodeURIComponent(BEDROCK_EMBED_MODEL)}/invoke`,
     body: JSON.stringify({ inputText: text, dimensions: EMBED_DIMENSIONS, normalize: true }),
@@ -182,6 +262,11 @@ export function titanEmbedRequest(text: string): { url: string; body: string; pa
         return value;
       }
       throw new Error(`Bedrock returned an embedding that is not ${EMBED_DIMENSIONS} finite numbers`);
+    },
+    /** Titan's own count of the input it billed, for the llm_calls row (GOO-888). */
+    inputTokens(data: unknown): number | undefined {
+      const value = (data as { inputTextTokenCount?: unknown } | null)?.inputTextTokenCount;
+      return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : undefined;
     },
   };
 }
@@ -232,6 +317,7 @@ export const bedrockAdapterConfig: AdapterConfig = {
   embeddingModel: () => BEDROCK_EMBED_MODEL,
   signedHeaders: (req) => bedrockSignedHeaders(req),
   classifyFailure: classifyBedrockFailure,
+  refreshStaleCredentials: refreshStaleBedrockCredentials,
   jsonMode: (model) => bedrockModelSpec(model)?.jsonMode ?? false,
   maxOutputTokens: (model) => bedrockModelSpec(model)?.maxOutputTokens,
   costUsd: (model, promptTokens, completionTokens) => {

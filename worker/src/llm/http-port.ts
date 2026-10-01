@@ -67,9 +67,20 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
     return { Authorization: `Bearer ${key}`, "Content-Type": "application/json" };
   }
 
-  /** POST `body` to `url` with the adapter's auth; the body string is what gets signed and sent. */
+  /**
+   * POST `body` to `url` with the adapter's auth; the body string is what gets signed and sent.
+   * An adapter with refreshStaleCredentials gets one re-signed resend when a rejection says
+   * its credentials were stale (GOO-888); the gateway has no such hook and takes the first path.
+   */
   async function post(url: string, body: string): Promise<Response> {
-    return portFetch(url, { method: "POST", headers: await headers(url, body), body });
+    const send = async () => portFetch(url, { method: "POST", headers: await headers(url, body), body });
+    const res = await send();
+    if (res.ok || !cfg.refreshStaleCredentials) return res;
+    // Read a copy: when the credentials are fine, `failure` still needs the original body.
+    const text = await res.clone().text().catch(() => "");
+    if (!cfg.refreshStaleCredentials(res.status, res.headers, text)) return res;
+    await res.body?.cancel().catch(() => {});
+    return send();
   }
 
   /**
@@ -300,6 +311,21 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
     });
   }
 
+  /**
+   * The llm_calls row for one custom (Bedrock Titan) embedding call (GOO-888): input tokens
+   * only, priced from the adapter's table. Unknown tokens leave the cost null rather than a
+   * misleading zero. Best-effort, fire-and-forget, like chat's row.
+   */
+  function recordEmbedCall(inputTokens: number | undefined, latencyMs: number): void {
+    const model = cfg.embeddingModel();
+    const cost = inputTokens === undefined ? null : (cfg.costUsd?.(model, inputTokens, 0) ?? null);
+    const usage: LlmUsage | undefined =
+      inputTokens === undefined
+        ? undefined
+        : { prompt_tokens: inputTokens, total_tokens: inputTokens, ...(cost === null ? {} : { cost }) };
+    void recordLlmCall(buildLlmCallRow(model, latencyMs, usage, cfg.provider, llmContext.getStore()));
+  }
+
   /** One embedding vector for `text`. */
   async function embed(text: string): Promise<number[]> {
     return withRetry(async () => {
@@ -328,7 +354,11 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       } catch {
         throw new TransientLlmError(`${cfg.label} embed ${res.status}: malformed response body`);
       }
-      if (custom) return custom.parse(parsed);
+      if (custom) {
+        // Billed whether or not the vector then passes parse(), so the row goes first.
+        recordEmbedCall(custom.inputTokens?.(parsed), Date.now() - startedAt);
+        return custom.parse(parsed);
+      }
       const data = parsed as { data?: { embedding?: number[] }[] };
       const vector = data.data?.[0]?.embedding;
       if (!Array.isArray(vector) || vector.length === 0) {

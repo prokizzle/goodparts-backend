@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-01 — Bedrock hardening: the GOO-875 carry-overs (GOO-888)
+
+- Cleanup truncation no longer fails the entry. Qwen3 Next stops at 8K output tokens where the
+  gateway ladder reached 16K, so a long recording (about 40 minutes and up) can still truncate
+  after the ladder. `stages/cleanup.ts` now catches `LlmTruncationError`, keeps the raw
+  transcript as the cleaned one (what every later stage already falls back to), and records the
+  fallback as a structured warning and a Sentry warning. Both carry ids, counts and the model,
+  never content. Any other cleanup failure still fails the stage. This applies on both routes.
+- `assertBedrockModels` checks each model against its stage. A chat stage needs a spec with
+  `maxOutputTokens`. The embedding stage must be `BEDROCK_EMBED_MODEL`, so a `MODEL_EMBEDDING`
+  override stops the boot rather than being ignored by the Titan call.
+- Titan embedding calls write `llm_calls` rows through the existing best-effort recorder:
+  stage, model, provider `bedrock`, `inputTextTokenCount` as input tokens, and the cost from
+  `BEDROCK_MODEL_SPECS`. A response with no token count gets a null cost rather than a zero
+  cost. Verified live on synthetic text: Titan returns the count. The gateway's embeddings
+  still write no row.
+- A 403 `ExpiredTokenException`, `InvalidSignatureException` or `SignatureDoesNotMatch`
+  invalidates the cached STS credentials (`cachedCredentials(...).invalidate()`, new) and
+  resends the request once, re-signed. A second rejection, or any other 403, stays permanent.
+  The engine hook is `AdapterConfig.refreshStaleCredentials`, which only Bedrock sets.
+- `DATA_RETENTION_REFUSAL` matches only with a refusal's shape: status 400 or 403, or type
+  `ValidationException` or `AccessDeniedException`. A throttle or 5xx whose body happens to
+  contain the phrase is retried and does not page. A real refusal is still permanent and still
+  pages at fatal.
+- The gateway route's requests and classification are unchanged. Not deployed: the redeploy
+  needs the owner's yes.
+
 ## 2026-10-01 — Worker switches background analysis and embeddings to Amazon Bedrock (GOO-875)
 
 - `worker/service.yaml` sets `LLM_PROVIDER=bedrock` and `EMBEDDING_DIMENSIONS=1024`, the block

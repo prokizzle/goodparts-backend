@@ -180,28 +180,52 @@ export function defaultCredentialSource(env: Env = process.env): CredentialSourc
   return env.K_SERVICE ? webIdentitySource(env) : localSource(env);
 }
 
+/** A cached credential getter, plus the way to drop what it holds (GOO-888). */
+export interface CachedCredentials {
+  (): Promise<TimedCredentials>;
+  /**
+   * Forget the cached credentials, and any refresh already in flight, so the next call goes
+   * back to the source. For when AWS says the credentials it was signed with are stale
+   * (expired session token, or a signature it will not accept) before our own clock does.
+   */
+  invalidate(): void;
+}
+
 /**
  * Cache around a source: reuse until REFRESH_MARGIN_MS before expiry, share one in-flight
- * refresh, and forget a failed refresh so the next call tries again.
+ * refresh, and forget a failed refresh so the next call tries again. `invalidate()` forces a
+ * refresh on the next call; a refresh that was in flight when it ran still answers its own
+ * callers but is not cached (the generation check below).
  */
 export function cachedCredentials(
   source: CredentialSource,
   now: () => number = Date.now,
-): () => Promise<TimedCredentials> {
+): CachedCredentials {
   let cached: TimedCredentials | undefined;
   let inflight: Promise<TimedCredentials> | undefined;
-  return () => {
+  let generation = 0;
+  const get = (): Promise<TimedCredentials> => {
     if (cached && (cached.expiresAt === undefined || cached.expiresAt - REFRESH_MARGIN_MS > now())) {
       return Promise.resolve(cached);
     }
-    inflight ??= source()
+    if (inflight) return inflight;
+    const started = generation;
+    const refresh = source()
       .then((creds) => {
-        cached = creds;
+        if (started === generation) cached = creds;
         return creds;
       })
       .finally(() => {
-        inflight = undefined;
+        if (inflight === refresh) inflight = undefined;
       });
-    return inflight;
+    inflight = refresh;
+    return refresh;
   };
+  return Object.assign(get, {
+    invalidate(): void {
+      generation++;
+      cached = undefined;
+      inflight = undefined;
+    },
+  });
 }

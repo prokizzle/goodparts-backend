@@ -1,6 +1,8 @@
 import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat } from "../llm.ts";
+import { LlmTruncationError } from "../llm/shared.ts";
+import { captureError } from "../sentry.ts";
 import { updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
@@ -25,18 +27,61 @@ ${roster}` : SYSTEM;
   }
 }
 
-export const cleanupStage: Stage = {
-  name: "cleaning",
-  async run(ctx) {
-    const cleaned = (
+/**
+ * GOO-888: a cleaned transcript cut off by the model's output cap, even after the engine's
+ * truncation ladder. Bedrock's cleanup model (Qwen3 Next) stops at 8K output tokens where the
+ * gateway ladder reached 16K, so a long entry (roughly 40 minutes of speech and up) can hit it.
+ * Cleanup only fixes punctuation and transcription slips, so the raw transcript is a sound
+ * stand-in: every later stage already reads `cleanedTranscript ?? transcript`. Failing the
+ * entry instead would lose its analysis over a cosmetic pass.
+ *
+ * Recorded as a structured warning and a Sentry warning with counts, ids and the model only.
+ * The truncation message is built for pipeline_jobs.error and carries no content either.
+ */
+function reportTruncationFallback(ctx: { entryId: string; transcript: string }, model: string, err: Error): void {
+  console.warn(
+    JSON.stringify({
+      severity: "WARNING",
+      message: "cleanup truncated; using the raw transcript",
+      stage: "cleaning",
+      entry_id: ctx.entryId,
+      model,
+      transcript_chars: ctx.transcript.length,
+      detail: err.message,
+    }),
+  );
+  captureError(
+    new Error(`cleanup truncated at the model's output cap; fell back to the raw transcript (${model})`),
+    { stage: "cleaning", model },
+    "warning",
+    ["cleanup-truncation-fallback", model],
+  );
+}
+
+/** The cleaned transcript, or null when the model could not finish it (see above). */
+async function cleanTranscript(ctx: { entryId: string; userId: string; transcript: string }): Promise<string | null> {
+  const model = config.models.cleanup;
+  try {
+    return (
       await chat({
-        model: config.models.cleanup,
+        model,
         system: await withPartsRoster(await buildCleanSystem(ctx.userId), ctx.userId),
         user: ctx.transcript,
         temperature: 0.1,
         maxTokens: 4096,
       })
     ).trim();
+  } catch (err) {
+    if (!(err instanceof LlmTruncationError)) throw err;
+    reportTruncationFallback(ctx, model, err);
+    return null;
+  }
+}
+
+export const cleanupStage: Stage = {
+  name: "cleaning",
+  async run(ctx) {
+    const cleaned = (await cleanTranscript(ctx)) ?? "";
 
     ctx.cleanedTranscript = cleaned.length > 0 ? cleaned : ctx.transcript;
     // Conditioned on the generation when this run has one. A superseded run committing
