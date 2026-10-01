@@ -280,6 +280,32 @@ spec:
                 secretKeyRef:
                   name: APNS_TEAM_ID
                   key: latest
+            # Vendor erasure on account deletion (GOO-867, decision 032). The worker's
+            # deletion_register drain erases the PostHog person (by profiles.analytics_id,
+            # never the uid) and the RevenueCat customer (by uid) once these four are set.
+            # Each kind is gated on its own credentials in config.ts: the drain admits every
+            # vendor row into deletion_register and then excludes an unconfigured kind from
+            # the work query in SQL (db.ts readOutstandingDeletions skipKinds), so its rows
+            # sit outstanding in the register — no attempt spent, no error loop — until a
+            # configured worker revision serves. Wiring the references ahead of the secret
+            # values is safe.
+            - name: POSTHOG_PERSONAL_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: POSTHOG_PERSONAL_API_KEY
+                  key: latest
+            - name: REVENUECAT_SECRET_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: REVENUECAT_SECRET_API_KEY
+                  key: latest
+            # PostHog's PRIVATE API host (us.posthog.com), not the ingest host the app
+            # posts events to (us.i.posthog.com); the erasure calls are REST endpoints
+            # under /api/projects/{id}/persons/. Project id, not the phc_ ingest token.
+            - name: POSTHOG_PROJECT_ID
+              value: "631857"
+            - name: POSTHOG_API_HOST
+              value: https://us.posthog.com
 
   traffic:
     - latestRevision: true

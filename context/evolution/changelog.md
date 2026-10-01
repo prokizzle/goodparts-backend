@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-01 — service.yaml wires the vendor-erasure env (GOO-867)
+
+- `backend/worker/service.yaml` now carries the four variables the deletion_register drain
+  reads: `POSTHOG_PERSONAL_API_KEY` and `REVENUECAT_SECRET_API_KEY` as `secretKeyRef`s (the
+  secrets themselves are owner items — the PostHog key must be minted in the dashboard with
+  scope `person:write` only; the API refuses personal-key minting), plus
+  `POSTHOG_PROJECT_ID=631857` (the GoodParts PostHog project, not Horton) and
+  `POSTHOG_API_HOST=https://us.posthog.com` — the private API host, not the
+  `us.i.posthog.com` ingest host.
+- Applying the file is what turns vendor erasure on: the drain admits every vendor row into
+  `deletion_register` and skips an unconfigured kind in SQL until a configured revision
+  serves, and `deploy-config.sh` refuses to apply while either secret is missing. Wiring the
+  references ahead of the values is safe for the same reason.
 ## 2026-10-01 — Worker scrubber filters `uid`
 
 - `worker/src/sentry-scrub.ts` adds `uid` to `CONTENT_KEYS`, taking the GoodParts copy's change
