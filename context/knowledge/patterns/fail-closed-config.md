@@ -140,7 +140,9 @@ asserting what it claims to):
     // The DB client is constructed lazily and never connects in these unit tests.
     env: {
       DATABASE_URL: "postgres://test:test@localhost:5432/test",
-      AI_GATEWAY_API_KEY: "test-key",
+      // Fake static AWS keys, so no test ever signs a real Bedrock request (GOO-887).
+      AWS_ACCESS_KEY_ID: "AKIATEST",
+      AWS_SECRET_ACCESS_KEY: "test-secret",
       DB_SSL: "disable",
       // Known value so transcription-webhook.test.ts can exercise both the
       // correct-secret and wrong-secret paths through the real authorizeWebhook fn.
@@ -165,7 +167,7 @@ asserting what it claims to):
 ```
 
 ## Files Using This Pattern
-- `worker/src/config.ts` — `required()` for `DATABASE_URL` and `AI_GATEWAY_API_KEY`;
+- `worker/src/config.ts` — `required()` for `DATABASE_URL`; `LLM_PROVIDER` (unset or `bedrock`) and `EMBEDDING_DIMENSIONS` (1024) fail closed at import (GOO-887);
   every secret and endpoint base defaults to `""`.
 - `worker/src/pipeline.ts` — `assertTranscriptionCallbackConfigured`, called after the
   redelivery guard and before the download/submit/delete sequence ("the last point at

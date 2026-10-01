@@ -10,8 +10,8 @@ export class TransientLlmError extends Error {}
  * model, the serving provider and the token budget, none of which mean anything to the
  * person who recorded the entry. pipeline.ts writes `message` to pipeline_jobs.error and
  * `userMessage` to entries.analysis_error, which the app renders verbatim (entry/[id].tsx).
- * Before this split the user was shown "AI Gateway response truncated (finish_reason=length)
- * for deepseek/deepseek-v4-pro — increase max_tokens (or disable reasoning)" — an instruction
+ * Before this split the user was shown "<provider> response truncated (finish_reason=length)
+ * for <model> — increase max_tokens (or disable reasoning)" — an instruction
  * addressed to someone with commit access, on a screen whose only control is "Try again".
  */
 export class LlmTruncationError extends Error {
@@ -24,7 +24,7 @@ export class LlmTruncationError extends Error {
   }
 }
 
-/** Retry transient gateway failures (429 / 5xx / network) with backoff. */
+/** Retry transient provider failures (429 / 5xx / network) with backoff. */
 export async function withRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
   let lastErr: unknown;
   for (let i = 0; i < attempts; i++) {
@@ -46,19 +46,15 @@ export const DEFAULT_MAX_TOKENS = 4096;
 export const TRUNCATION_RETRY_CAP = 16_384;
 
 /**
- * A gateway error body reduced to the provider's own error taxonomy, with the
- * free-text `message` dropped.
- *
- * Despite the name, this applies to any OpenAI-compatible error body, not only
- * the gateway's — it is shared by every adapter (GOO-418) because the whitelist
+ * An OpenAI-compatible error body reduced to the provider's own error taxonomy, with
+ * the free-text `message` dropped. Shared by the engine (GOO-418) because the whitelist
  * rationale below is provider-independent.
  *
  * WHY the body cannot be included verbatim: processEntry writes a failed stage's
  * `err.message` straight into `pipeline_jobs.error` (pipeline.ts), and the admin
- * operations dashboard renders that column. A gateway 4xx routinely quotes the
+ * operations dashboard renders that column. A provider 4xx routinely quotes the
  * request back inside `error.message` — and on the embedding request the request
- * body IS the user's entry, verbatim (see the ZDR note on `embed` in
- * llm/http-port.ts). So a raw body puts journal text on an ops page that
+ * body IS the user's entry, verbatim (see the note on `embed` in llm/http-port.ts). So a raw body puts journal text on an ops page that
  * promises it holds none.
  *
  * WHY NOT truncate it instead: a character cap bounds the VOLUME of such an echo,
@@ -82,10 +78,10 @@ function errorToken(label: string, value: unknown): string | undefined {
 }
 
 /**
- * The gateway's `error.code`, when it is a machine identifier (the same whitelist as
- * {@link gatewayErrorDetail}), for a caller that branches on it. Undefined otherwise.
+ * The body's `error.code`, when it is a machine identifier (the same whitelist as
+ * {@link providerErrorDetail}), for a caller that branches on it. Undefined otherwise.
  */
-export function gatewayErrorCode(body: string): string | undefined {
+export function providerErrorCode(body: string): string | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -96,7 +92,7 @@ export function gatewayErrorCode(body: string): string | undefined {
   return typeof code === "string" && ERROR_TOKEN.test(code) ? code : undefined;
 }
 
-export function gatewayErrorDetail(body: string): string {
+export function providerErrorDetail(body: string): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
@@ -113,44 +109,6 @@ export function gatewayErrorDetail(body: string): string {
     errorToken("param", err.param),
   ].filter((part): part is string => part !== undefined);
   return detail.length > 0 ? detail.join(" ") : "no machine-readable error code in body";
-}
-
-/** Serving provider label from a gateway/OpenAI-compatible response body. */
-export function servingProviderFromResponse(data: {
-  provider?: string;
-  model?: string;
-  // Gateway routing metadata (shape varies; read defensively).
-  gateway?: { provider?: string; routing?: { provider?: string } };
-  // Current gateway chat shape (2026-08): the ONLY place the serving provider
-  // appears is nested inside the first choice's message. Every top-level shape
-  // above came back empty on real responses after the GOO-415 cutover deploy,
-  // which is why every llm_calls row since the cutover had provider=null
-  // (2026-08-14 incident). Kept alongside the legacy shapes, not instead of them.
-  choices?: {
-    message?: {
-      content?: string;
-      provider_metadata?: {
-        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-      };
-    };
-  }[];
-  // Current gateway EMBEDDINGS shape (2026-08): same routing object, but at the
-  // response top level under `providerMetadata` (embeddings have no choices).
-  providerMetadata?: {
-    gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-  };
-}): string | undefined {
-  const routing =
-    data.choices?.[0]?.message?.provider_metadata?.gateway?.routing ??
-    data.providerMetadata?.gateway?.routing;
-  return (
-    data.provider ??
-    data.gateway?.provider ??
-    data.gateway?.routing?.provider ??
-    routing?.resolvedProvider ??
-    routing?.finalProvider ??
-    undefined
-  );
 }
 
 /**
@@ -198,8 +156,8 @@ function balancedObjectEnd(text: string, start: number): number {
  *
  * Nothing operational is lost. The parser position and the excerpt are only
  * meaningful against the payload they came from, and the payload is not stored
- * (gateway.ts's privacy payload: Zero Data Retention + the non-CN allowlist) —
- * so at read time the window can never be matched back to anything. "It did not parse" is the
+ * (Bedrock runs with data-retention mode none, llm/bedrock.ts) — so at read time
+ * the window can never be matched back to anything. "It did not parse" is the
  * entire actionable fact.
  */
 export function extractJsonObject(raw: string): unknown {

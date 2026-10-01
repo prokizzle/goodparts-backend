@@ -23,7 +23,7 @@ import {
   invalidateBedrockCredentials,
 } from "../llm/bedrock.ts";
 import { createLlmPort } from "../llm/factory.ts";
-import { gatewayAdapterConfig } from "../llm/gateway.ts";
+import { baselineAdapter } from "./baseline-adapter.ts";
 import { createHttpLlmPort } from "../llm/http-port.ts";
 import { TransientLlmError } from "../llm/shared.ts";
 import { llmContext, recordLlmCall } from "../observability.ts";
@@ -121,14 +121,12 @@ describe("item 2: assertBedrockModels checks each model fits its stage", () => {
   });
 
   it("a mismatched lineup stops the factory too", () => {
-    expect(() => createLlmPort("bedrock", undefined, 1024, { ...BEDROCK_MODELS, embedding: BEDROCK_CHAT_MODEL })).toThrow(
+    expect(() => createLlmPort("bedrock", 1024, { ...BEDROCK_MODELS, embedding: BEDROCK_CHAT_MODEL })).toThrow(
       /models\.embedding/,
     );
   });
 
   it("MODEL_EMBEDDING overriding Titan stops the worker at startup", async () => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
     vi.stubEnv("MODEL_EMBEDDING", BEDROCK_CHAT_MODEL);
     vi.resetModules();
     try {
@@ -138,15 +136,15 @@ describe("item 2: assertBedrockModels checks each model fits its stage", () => {
     }
   });
 
-  it("the gateway route ignores the check (its slugs are not Bedrock's)", () => {
+  it("the retired gateway lineup no longer boots (GOO-887)", () => {
     expect(() =>
-      createLlmPort("vercel", "https://ai-gateway.vercel.sh/v1", 1536, {
+      createLlmPort("bedrock", 1024, {
         cleanup: "deepseek/deepseek-v4-flash",
         analyze: "deepseek/deepseek-v4-pro",
         synthesize: "deepseek/deepseek-v4-pro",
         embedding: "openai/text-embedding-3-small",
       }),
-    ).not.toThrow();
+    ).toThrow();
   });
 });
 
@@ -194,9 +192,9 @@ describe("item 3: Titan embedding calls write llm_calls rows", () => {
     expect(recordLlmCall).not.toHaveBeenCalled();
   });
 
-  it("the gateway's embed path is unchanged: no row", async () => {
+  it("the engine's baseline embed path (no embedRequest) records no row", async () => {
     stubFetch(() => new Response(JSON.stringify({ data: [{ embedding: [0.1, 0.2] }] }), { status: 200 }));
-    await createHttpLlmPort({ ...gatewayAdapterConfig, apiKey: () => "k" }).embed("x");
+    await createHttpLlmPort(baselineAdapter).embed("x");
     expect(recordLlmCall).not.toHaveBeenCalled();
   });
 });
@@ -259,11 +257,11 @@ describe("item 4: stale credentials are refreshed and the call retried once", ()
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("the gateway never retries a 403, whatever it says", async () => {
+  it("an adapter without refreshStaleCredentials never retries a 403, whatever it says", async () => {
     const fetchMock = stubFetch(rejected(403, "ExpiredTokenException"));
     await expect(
-      createHttpLlmPort({ ...gatewayAdapterConfig, apiKey: () => "k" }).chat({ model: "m", system: "s", user: "u" }),
-    ).rejects.toThrow(/AI Gateway chat 403/);
+      createHttpLlmPort(baselineAdapter).chat({ model: "m", system: "s", user: "u" }),
+    ).rejects.toThrow(/Baseline LLM chat 403/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

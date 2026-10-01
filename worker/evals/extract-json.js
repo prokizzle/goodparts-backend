@@ -1,6 +1,6 @@
 // JSON extraction for evals — deliberately NOT a copy of worker/src/llm.ts.
 //
-// The worker reads the AI Gateway's `message.content`, which holds the answer alone.
+// The worker reads the provider's `message.content`, which holds the answer alone.
 // promptfoo surfaces reasoning AND content concatenated, so an eval output looks like
 // `Thinking: <the model restating the system prompt, braces and all> {...the answer}`.
 //

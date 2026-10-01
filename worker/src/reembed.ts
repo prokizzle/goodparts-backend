@@ -15,16 +15,20 @@ import { mapWithConcurrency } from "./util.ts";
  * scripts/reembed-1024.ts, which is the only caller: a person runs it, by hand, before the
  * Bedrock flip (GOO-875) and once more after it. Nothing in the worker calls this.
  *
+ * It is the one place in worker/src that still READS a 1536 column (`embedding is not null`), and
+ * on purpose: its pending set must be exactly the contract step's refusal guard
+ * (context/drafts/goo-874-embedding-1024-contract.sql), so a dry run reporting 0 proves the guard
+ * will pass. It never writes one. It goes with the 1536 columns in the contract PR.
+ *
  * Properties the runbook relies on:
  *   - Idempotent. A row is pending only while its embedding_1024 is null, and every write
  *     re-checks that, so a second run writes nothing and a concurrent run cannot double-write.
  *   - Resumable. Each row commits on its own; a stop or a failed row loses only that row, and the
  *     next run picks up exactly what is still null.
  *   - Batched. Rows are read `batchSize` at a time by id, embedded `EMBED_CONCURRENCY` at a time.
- *   - Race-safe against the live gateway worker. An entry's write also requires its embedded_at to
- *     be the one read: the gateway nulls embedding_1024 when it re-embeds an entry
- *     (embedding-width.ts, staleOnEntryWrite), and without the check a vector computed from the
- *     old text could land after that null.
+ *   - Race-safe against the live worker. An entry's write also requires its embedded_at to be the
+ *     one read, so a vector computed from old text cannot land over a newer write. (Before
+ *     GOO-887 retired it, the gateway route also nulled embedding_1024 on every re-embed.)
  *   - Content-free logging. Nothing logs a text or a vector: only targets, counts, row ids and an
  *     error's code and message.
  *

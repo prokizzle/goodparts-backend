@@ -12,15 +12,17 @@ import { existsSync, readFileSync } from 'node:fs';
  * Washington's My Health My Data Act naming actual recipients is an obligation rather than a
  * courtesy — see apps/goodparts-web/context/decisions/009-regulated-data-classification.md.
  *
- * So this reconciles the disclosure against the code, which is what GOO-633 asked for. It
- * compares the provider SET, not the prose around it.
+ * So this reconciles the disclosure against the code, which is what GOO-633 asked for.
  *
- * The allowlist is written out once, in the worker's gateway adapter. Until GOO-873 the three
- * synchronous edge functions carried inline copies; they now call AWS Bedrock in us-east-1
- * directly, so what has to agree with the disclosure there is the one host they may reach.
+ * The three synchronous edge functions call AWS Bedrock in us-east-1 directly (GOO-873), and the
+ * worker does too (GOO-872, GOO-875). The Vercel AI Gateway route, with its allowlist of seven
+ * inference providers, was retired on 2026-10-01 (GOO-887): its adapter, key mount and
+ * disclosure section are gone, and the tests below fail if any of them comes back without the
+ * other, so the inventory and the routes cannot drift apart again.
  */
 
 const GATEWAY = new URL('../worker/src/llm/gateway.ts', import.meta.url);
+const CONSUMER_HEALTH_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx', import.meta.url);
 /** The edge functions that call Bedrock (GOO-873), by the file holding the model call. */
 const BEDROCK_EDGE_FUNCTIONS = [
   new URL('../supabase/functions/embed-query/handler.ts', import.meta.url),
@@ -35,21 +37,13 @@ const INVENTORY = new URL('../../apps/goodparts-web/src/lib/subprocessors.json',
 const read = (url) => readFileSync(url, 'utf8');
 const inventory = JSON.parse(read(INVENTORY));
 
-/** Pull a string-array literal out of a source file by the name it is bound to. */
-export function providerList(source, binding) {
-  // Matches both `export const gatewayAllowedProviders = [...]` and an inline `only: [...]`.
-  const pattern = new RegExp(`${binding}\\s*[=:]\\s*\\[([^\\]]*)\\]`);
-  const match = source.match(pattern);
-  assert.ok(match, `could not find the provider list bound to \`${binding}\``);
-  return match[1]
-    .split(',')
-    .map((entry) => entry.trim().replace(/^["']|["'],?$/g, '').trim())
-    .filter((entry) => entry.length > 0 && !entry.startsWith('//'));
-}
-
-test('the worker names a non-empty provider allowlist', () => {
-  const expected = providerList(read(GATEWAY), 'gatewayAllowedProviders');
-  assert.ok(expected.length > 0, 'the allowlist should not be empty');
+test('the worker has no gateway adapter, so no gateway provider allowlist exists to disclose', () => {
+  // GOO-887. The allowlist lived in the gateway adapter; with the adapter gone there is no
+  // provider set to reconcile, and the inventory must not keep publishing one.
+  assert.equal(existsSync(GATEWAY), false, 'worker/src/llm/gateway.ts is back; it needs decision 005 and a disclosure review');
+  for (const key of ['gatewayProviders', 'gatewayData', 'gatewayRouting']) {
+    assert.equal(key in inventory, false, `subprocessors.json still publishes ${key}`);
+  }
 });
 
 test('the edge functions reach Bedrock in us-east-1 and nothing else', () => {
@@ -86,19 +80,19 @@ test('the published inventory names Amazon Bedrock for what the edge functions s
   for (const category of [/search phrases/i, /part/i, /recall/i]) {
     assert.match(`${bedrock.data} ${bedrock.purpose}`, category, `the Bedrock entry must cover ${category}`);
   }
-  assert.doesNotMatch(inventory.gatewayData, /search phrases/i,
-    'search phrases go to Amazon Bedrock since GOO-873, not to the AI Gateway providers');
   const vercel = inventory.services.find(({ name }) => name === 'Vercel');
   assert.doesNotMatch(vercel.data, /search phrases sent through AI Gateway/i);
 });
 
-test('the published inventory exactly covers every permitted gateway provider', () => {
-  // Include conditional routes: a vendor can become ZDR-eligible without a code change.
-  const allowed = providerList(read(GATEWAY), 'gatewayAllowedProviders');
-  const disclosed = inventory.gatewayProviders.map(({ id }) => id);
-  assert.equal(new Set(disclosed).size, disclosed.length, 'duplicate provider IDs');
-  assert.deepEqual(disclosed.toSorted(), allowed.toSorted(),
-    'review recipients and update subprocessors.json when the provider allowlist changes');
+test('no inventory entry describes AI Gateway as a route or a fallback for our AI processing', () => {
+  // GOO-887. The key is revoked and unmounted, so a sentence offering AI Gateway as a fallback
+  // (or as where inference runs) would publish a recipient that no longer exists. The Vercel
+  // entry is reviewed with the ChatGPT connector change that owns it, so it is excluded here.
+  for (const service of inventory.services) {
+    if (service.name === 'Vercel') continue;
+    assert.doesNotMatch(`${service.data} ${service.purpose}`, /AI Gateway/,
+      `${service.name} still mentions AI Gateway`);
+  }
 });
 
 test('the recipient inventory has a review date and describes data and purposes', () => {
@@ -111,9 +105,6 @@ test('the recipient inventory has a review date and describes data and purposes'
       assert.ok(service[field].trim(), `${service.name} is missing ${field}`);
     }
   }
-  for (const provider of inventory.gatewayProviders) assert.ok(provider.name.trim());
-  assert.ok(inventory.gatewayData.trim());
-  assert.ok(inventory.gatewayRouting.trim());
 });
 
 test('the privacy page renders the maintained inventory and review date', () => {
@@ -122,30 +113,40 @@ test('the privacy page renders the maintained inventory and review date', () => 
   for (const expression of [
     'subprocessors.lastReviewed', 'subprocessors.services.map',
     'service.name', 'service.data', 'service.purpose',
-    'subprocessors.gatewayProviders.map', 'provider.name',
-    'subprocessors.gatewayData', 'subprocessors.gatewayRouting',
   ]) assert.ok(page.includes(expression), `privacy page stopped rendering ${expression}`);
 });
 
-test('the worker can be configured for exactly two routes: the gateway and Bedrock', () => {
-  // GOO-864 made the gateway the only route; GOO-872 adds Bedrock in us-east-1, which the
-  // inventory already names (GOO-873). The OpenRouter rollback adapter, its key mount and any
-  // third route stay out: a route added needs a disclosure review first, and this is where
-  // that shows up.
+test('neither privacy page renders an AI Gateway provider section any more', () => {
+  // GOO-887. The "AI Gateway Inference Providers (Fallback Only)" list and its two paragraphs
+  // went with the inventory keys they rendered.
+  for (const url of [PRIVACY_PAGE, CONSUMER_HEALTH_PAGE]) {
+    const page = read(url);
+    assert.match(page, /subprocessors\.services\.map/, `${url.pathname} stopped rendering the inventory`);
+    assert.doesNotMatch(page, /gatewayProviders|gatewayData|gatewayRouting|AI Gateway Inference Providers/,
+      `${url.pathname} still renders the AI Gateway section`);
+    assert.doesNotMatch(page, /AI Gateway/, `${url.pathname} still names AI Gateway`);
+  }
+});
+
+test('the worker can be configured for exactly one route: Bedrock', () => {
+  // GOO-864 removed OpenRouter, GOO-872 added Bedrock in us-east-1, and GOO-887 retired the
+  // gateway. A route added needs a disclosure review first, and this is where that shows up.
   const deployment = read(new URL('../worker/service.yaml', import.meta.url));
   assert.doesNotMatch(deployment, /OPENROUTER/i,
     'the worker must not hold an OpenRouter credential; review the recipient inventory');
+  assert.doesNotMatch(deployment, /AI_GATEWAY_|ai-gateway\.vercel\.sh/,
+    'the worker must not hold a Vercel AI Gateway credential; it was retired (GOO-887)');
   assert.equal(existsSync(new URL('../worker/src/llm/openrouter.ts', import.meta.url)), false,
-    'a third LLM adapter needs a disclosure review (decision 005)');
-  // An uncommented LLM_PROVIDER entry may only name one of the two routes.
-  for (const [, value] of deployment.matchAll(/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?([^"\n]*)"?/gm)) {
-    assert.ok(['vercel', 'bedrock'].includes(value.trim()), `LLM_PROVIDER=${value} is not a reviewed route`);
-  }
+    'a second LLM adapter needs a disclosure review (decision 005)');
+  assert.equal(existsSync(GATEWAY), false, 'a second LLM adapter needs a disclosure review (decision 005)');
+  // An uncommented LLM_PROVIDER entry may only name Bedrock.
+  const values = [...deployment.matchAll(/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?([^"\n]*)"?/gm)].map(([, v]) => v.trim());
+  assert.deepEqual(values, ['bedrock'], 'service.yaml must route the worker to Bedrock, and only Bedrock');
   const factory = read(new URL('../worker/src/llm/factory.ts', import.meta.url));
-  assert.match(factory, /return createHttpLlmPort\(gatewayAdapterConfig\);/);
   assert.match(factory, /return createHttpLlmPort\(bedrockAdapterConfig\);/);
-  assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 2,
-    'the factory builds exactly two adapters: the gateway and Bedrock');
+  assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
+    'the factory builds exactly one adapter: Bedrock');
+  assert.doesNotMatch(factory, /gatewayAdapterConfig|ai-gateway/);
 });
 
 test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing else', () => {
@@ -270,22 +271,17 @@ test('the interim "either route" wording goes when the worker routes to Bedrock'
     'the guard should bite on the interim wording once the worker routes to Bedrock');
 });
 
-test('the inventory says the worker no longer uses AI Gateway once service.yaml routes to Bedrock', () => {
-  // GOO-875. The gateway key stays mounted for a rollback, so the Vercel entry and the gateway
-  // section stay published, but neither may still read as the current route for analysis.
+test('the gateway key is unmounted, so the inventory carries no AI Gateway fallback', () => {
+  // GOO-875 kept the key mounted for a two-week rollback and published the fallback; GOO-887
+  // revoked it, unmounted it and removed that disclosure. Both halves are held together: a key
+  // mounted again fails above, and a fallback sentence published again fails here.
   const live = read(new URL('../worker/service.yaml', import.meta.url));
-  if (!routesWorkerToBedrock(live)) return;
-  const vercel = inventory.services.find(({ name }) => name === 'Vercel');
-  assert.doesNotMatch(vercel.purpose, /route background analysis and embedding requests to the inference providers/i,
-    'the Vercel entry still describes AI Gateway as the live analysis route');
-  assert.match(vercel.purpose, /no longer handles background journal analysis or embeddings/);
-  assert.match(vercel.purpose, /short-term fallback/);
-  assert.match(inventory.gatewayData, /short-term fallback only/);
-  // The gateway section still names the content a fallback would send there.
-  assert.match(inventory.gatewayData, /journal text and derived journal context/);
-  // Revoking the key ends the fallback; at that point the gateway disclosure is removed with it.
-  assert.match(live, /- name: AI_GATEWAY_API_KEY\n/,
-    'the gateway key is no longer mounted: remove the AI Gateway entry and section from the inventory');
+  assert.ok(routesWorkerToBedrock(live));
+  assert.doesNotMatch(live, /- name: AI_GATEWAY_API_KEY\n/);
+  const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
+  assert.doesNotMatch(`${bedrock.data} ${bedrock.purpose}`, /fallback|AI Gateway/i,
+    'the Bedrock entry still describes an AI Gateway fallback');
+  assert.match(bedrock.purpose, /go to Amazon Bedrock directly/);
 });
 
 test('a simulated flip fails while the Bedrock entry names only the edge functions\' traffic', () => {

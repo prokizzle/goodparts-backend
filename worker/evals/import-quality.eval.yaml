@@ -12,7 +12,7 @@
 # own-experience rule this eval motivated (OWN_EXPERIENCE_GUIDE in stages/analyze.ts).
 #
 # Run from worker/evals/:
-#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c import-quality.eval.yaml
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c import-quality.eval.yaml
 #
 # Every entry is SYNTHETIC. Never paste real journal text or real ChatGPT exports here.
 description: Imported-text analyze quality (GOO-619)
@@ -27,22 +27,8 @@ env:
   AWS_BEDROCK_MAX_TOKENS: "4096"
 
 providers:
-  - id: openai:chat:deepseek/deepseek-v4-pro
-    label: analyze (production model)
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      response_format: { type: json_object }
-      # As in production: reasoning off for analyze (llm/gateway.ts sends effort "none") and the
-      # analyze stage's FIRST-attempt budget, 4096 (stages/analyze.ts). Production retries at 8192
-      # only after a truncated response; that retry is not modelled here, so a truncation below
-      # counts as a failure rather than being rescued. Without reasoning off the model spent the
-      # budget reasoning and returned no JSON, which measured the harness, not the analyzer.
-      max_tokens: 4096
-      passthrough:
-        reasoning: { effort: "none" }
-  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  # Bedrock candidates (GOO-871), the production lineup among them. The gateway baseline that
+  # ran beside them was removed with the gateway route (GOO-887): no eval calls the gateway.
   - file://providers/bedrock-candidates.yaml
 
 evaluateOptions:

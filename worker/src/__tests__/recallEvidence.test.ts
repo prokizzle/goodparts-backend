@@ -74,8 +74,8 @@ describe("RECALL_PROVENANCE", () => {
 });
 
 describe("RECALL_MAX_DISTANCE per embedding width (GOO-874)", () => {
-  it("keeps text-embedding-3-small's 0.8 for 1536 and the measured Titan value for 1024", () => {
-    expect(RECALL_MAX_DISTANCE_BY_WIDTH).toEqual({ 1536: 0.8, 1024: RECALL_TITAN_MAX_DISTANCE });
+  it("carries the measured Titan value for 1024 only: the 1536 row went with the gateway (GOO-887)", () => {
+    expect(RECALL_MAX_DISTANCE_BY_WIDTH).toEqual({ 1024: RECALL_TITAN_MAX_DISTANCE });
     // Measured by evals/recall-threshold (results.json: floor 0.2). Moving it means re-running
     // that eval and recall-threshold.integration.test.ts, not editing this number alone.
     expect(RECALL_TITAN_MAX_DISTANCE).toBe(0.8);
@@ -85,13 +85,13 @@ describe("RECALL_MAX_DISTANCE per embedding width (GOO-874)", () => {
     expect(measured).toMatchObject({ dimensions: 1024, maxDistance: RECALL_TITAN_MAX_DISTANCE });
   });
 
-  it("runs the unit suite on the gateway's width and ceiling", () => {
-    expect(RECALL_EMBEDDING_DIM).toBe(1536);
-    expect(RECALL_MAX_DISTANCE).toBe(RECALL_MAX_DISTANCE_BY_WIDTH[1536]);
+  it("runs on Titan's width and ceiling", () => {
+    expect(RECALL_EMBEDDING_DIM).toBe(1024);
+    expect(RECALL_MAX_DISTANCE).toBe(RECALL_MAX_DISTANCE_BY_WIDTH[1024]);
   });
 
-  it("refuses a 1024-wide question on the gateway route without querying", async () => {
-    await expect(readRecallEvidence(USER, new Array<number>(1024).fill(0.01), 5)).resolves.toEqual({
+  it("refuses a 1536-wide question (the retired gateway's width) without querying", async () => {
+    await expect(readRecallEvidence(USER, new Array<number>(1536).fill(0.01), 5)).resolves.toEqual({
       ok: false,
       reason: "invalid_input",
     });
@@ -166,8 +166,8 @@ describe("readRecallEvidence lookup", () => {
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
     const read = await readRecallEvidence(USER, vector(), 500);
-    // The unit suite runs on the gateway route, so the 1536 column (GOO-874).
-    expect(identifiers).toEqual(["e.embedding"]);
+    // The worker's one column (GOO-874, GOO-887): never the legacy 1536 one.
+    expect(identifiers).toEqual(["e.embedding_1024"]);
 
     expect(read).toEqual({ ok: true, rows: [rows[0], { ...rows[2], distance: 0.4 }] });
     const text = calls.map((c) => c.text).join("\n");

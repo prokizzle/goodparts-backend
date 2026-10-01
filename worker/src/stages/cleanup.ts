@@ -30,7 +30,7 @@ ${roster}` : SYSTEM;
 /**
  * GOO-888: a cleaned transcript cut off by the model's output cap, even after the engine's
  * truncation ladder. Bedrock's cleanup model (Qwen3 Next) stops at 8K output tokens where the
- * gateway ladder reached 16K, so a long entry (roughly 40 minutes of speech and up) can hit it.
+ * retired gateway route's ladder reached 16K, so a long entry (roughly 40 minutes of speech and up) can hit it.
  * Cleanup only fixes punctuation and transcription slips, so the raw transcript is a sound
  * stand-in: every later stage already reads `cleanedTranscript ?? transcript`. Failing the
  * entry instead would lose its analysis over a cosmetic pass.

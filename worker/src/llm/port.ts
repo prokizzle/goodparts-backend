@@ -13,25 +13,22 @@ export interface ChatOptions {
   maxTokens?: number;
   /**
    * Callers that need structured output already instruct the model in the system
-   * prompt and parse with `extractJsonObject`. On the gateway this is NOT mapped to
-   * `response_format: json_object` — Vercel AI Gateway rejects that param for the
-   * DeepSeek routes we use (GOODPARTS-SERVER-D / GOO-420). On Bedrock it is, for the
-   * models AdapterConfig.jsonMode names (verified on the endpoint, GOO-872); the prompt
-   * and extractJsonObject stay as the fallback either way.
+   * prompt and parse with `extractJsonObject`. It is mapped to `response_format:
+   * json_object` only for the models AdapterConfig.jsonMode names (verified on the
+   * Bedrock endpoint, GOO-872); the prompt and extractJsonObject stay as the fallback.
    */
   json?: boolean;
   /**
    * Allow the model's chain-of-thought reasoning tokens. Default FALSE: every
    * stage here parses structured JSON out of `content` and never consumes exposed
-   * reasoning, and DeepSeek-V4 is a reasoning model — leaving reasoning on lets it
-   * spend the max_tokens budget thinking, truncating the JSON answer (empty
-   * content / unbalanced JSON) and inflating cost. Disabled unless a stage
-   * genuinely benefits from reasoning AND is given a large enough budget for both.
+   * reasoning, and a reasoning model left on spends the max_tokens budget thinking,
+   * truncating the JSON answer (empty content / unbalanced JSON) and inflating cost.
+   * Disabled unless a stage genuinely benefits from reasoning AND is given a large
+   * enough budget for both.
    *
-   * The disable SHAPE is adapter-specific (see each AdapterConfig.reasoningPayload):
-   * the gateway needs `reasoning.effort: "none"` (GOO-421); `reasoning.enabled:
-   * false` only hides the text there. Bedrock's lineup is non-reasoning by default, so
-   * that adapter sends no reasoning field at all and watches usage instead (GOO-872).
+   * The disable SHAPE is adapter-specific (AdapterConfig.reasoningPayload). Bedrock's
+   * lineup is non-reasoning by default, so that adapter sends no reasoning field at all
+   * and the engine watches usage instead (GOO-872).
    */
   reasoning?: boolean;
 }
@@ -44,14 +41,14 @@ export interface LlmPort {
 }
 
 /**
- * Everything that differs between OpenAI-compatible providers. The HTTP engine
- * (http-port.ts) owns everything that must NOT differ: retry, truncation
- * handling, telemetry, and the error-detail whitelist — GOO-425 measured what
- * happens when those are copied per provider (three implementations, three
- * drifts).
+ * Everything that is adapter-specific. The HTTP engine (http-port.ts) owns everything
+ * that must NOT differ: retry, truncation handling, telemetry, and the error-detail
+ * whitelist — GOO-425 measured what happens when those are copied per provider (three
+ * implementations, three drifts). Bedrock (llm/bedrock.ts) is the only production
+ * adapter since the Vercel AI Gateway route was retired (GOO-887).
  */
 export interface AdapterConfig {
-  /** Human-readable provider name used in error messages ("AI Gateway"). */
+  /** Human-readable provider name used in error messages ("Bedrock"). */
   label: string;
   /** OpenAI-compatible API root, no trailing slash (…/v1). Read lazily so tests can stub config. */
   baseUrl(): string;
@@ -63,24 +60,21 @@ export interface AdapterConfig {
    */
   apiKey(): string;
   /**
-   * The provider's privacy fields, spread verbatim into every request body —
-   * chat AND embeddings. This is the payload the repo-wide privacy contract
-   * test pins per adapter; never build a request body that omits it.
+   * The provider's privacy fields, spread verbatim into every OpenAI-compatible request
+   * body, chat AND embeddings. Bedrock's is empty by design (llm/bedrock.ts); the
+   * repo-wide privacy contract test pins it.
    */
   privacyPayload: Record<string, unknown>;
   /** The provider's reasoning-off payload ({} when reasoning is allowed). */
   reasoningPayload(allow: boolean | undefined): Record<string, unknown>;
-  /** Embedding model slug for this provider (same slug today; indirected for symmetry). */
+  /** Embedding model slug for this provider. */
   embeddingModel(): string;
+  /** The provider recorded in llm_calls.provider and named in errors and alerts ("bedrock"). */
+  provider: string;
 
-  // Everything below is optional and absent on the gateway, so the gateway's requests are
-  // byte-for-byte what they were before GOO-872. Bedrock sets all of them (llm/bedrock.ts).
+  // Everything below is optional: absent, the engine uses the OpenAI-compatible baseline
+  // (bearer key, status-based classification, the OpenAI embeddings path). Bedrock sets all of them.
 
-  /**
-   * The fixed provider recorded in llm_calls.provider. Absent: read the serving provider
-   * from the response (the gateway routes between hosts; Bedrock is one host).
-   */
-  provider?: string;
   /**
    * Request headers for a signed request, replacing the static bearer key. Async because
    * signing needs current credentials (STS, cached). Receives the exact URL and body bytes.
@@ -88,7 +82,7 @@ export interface AdapterConfig {
   signedHeaders?(req: { url: string; body: string }): Promise<Record<string, string>>;
   /**
    * Classify a non-2xx response. `transient` decides the retry; `detail` is the whole of
-   * what enters the error message (identifiers only, never body text, as gatewayErrorDetail);
+   * what enters the error message (identifiers only, never body text, as providerErrorDetail);
    * `alert` asks the engine to page through Sentry as well as fail.
    */
   classifyFailure?(
@@ -111,9 +105,9 @@ export interface AdapterConfig {
   refreshStaleCredentials?(status: number, headers: Headers, body: string): boolean;
   /**
    * A non-OpenAI embedding call (Bedrock InvokeModel). Absent: POST the OpenAI-compatible
-   * embeddings body to baseUrl, and record no llm_calls row (the gateway's embeddings never
-   * did). Present: the engine records one row per 2xx call, priced through costUsd from the
-   * input token count `inputTokens` reads off the response (GOO-888).
+   * embeddings body to baseUrl, and record no llm_calls row. Present: the engine records
+   * one row per 2xx call, priced through costUsd from the input token count `inputTokens`
+   * reads off the response (GOO-888).
    */
   embedRequest?(text: string): {
     url: string;

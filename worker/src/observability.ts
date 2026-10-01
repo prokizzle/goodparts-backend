@@ -11,16 +11,15 @@ export interface LlmCallContext {
 
 export const llmContext = new AsyncLocalStorage<LlmCallContext>();
 
-/** Token/cost usage as returned by the AI Gateway's OpenAI-compatible surface
- * (`cost` is present only when the response carries it). */
+/** Token/cost usage as returned by an OpenAI-compatible surface (`cost` is present only
+ * when the response carries it or the adapter prices the call, as Bedrock's does). */
 export interface LlmUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   total_tokens?: number;
   cost?: number;
-  /** Gateway breakdown; reasoning_tokens > 0 on a suppressed call means the
-   * serving provider ignored reasoning effort:"none" (GOO-453, the 2026-08-14
-   * incident signal). May carry reasoning_tokens_estimated alongside. */
+  /** reasoning_tokens > 0 on a call that did not ask for reasoning means a model reasoned
+   * unrequested (GOO-453, the 2026-08-14 incident signal; http-port.ts's canary). */
   completion_tokens_details?: { reasoning_tokens?: number };
 }
 

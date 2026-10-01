@@ -4,7 +4,7 @@
 # IFS-tone rubric) and cost/tokens (promptfoo reports tokens + $ per provider).
 #
 # Run from worker/evals/:
-#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval
 #   npx promptfoo@latest view        # side-by-side results + per-provider cost/tokens
 #
 # Entries below are SYNTHETIC — never commit real user journal text here.
@@ -20,25 +20,8 @@ env:
   AWS_BEDROCK_MAX_TOKENS: "4096"
 
 providers:
-  - id: openai:chat:deepseek/deepseek-v4-pro
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      response_format: { type: json_object }
-  - id: openai:chat:deepseek/deepseek-v4-flash
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      response_format: { type: json_object }
-  - id: openai:chat:anthropic/claude-sonnet-4.6
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      response_format: { type: json_object }
-  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  # Bedrock candidates (GOO-871), the production lineup among them. The gateway baseline that
+  # ran beside them was removed with the gateway route (GOO-887): no eval calls the gateway.
   - file://providers/bedrock-candidates.yaml
 
 defaultTest:

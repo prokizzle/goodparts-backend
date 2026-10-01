@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
  * Recipient-entry claims that can be checked against code (GOO-868, from the GOO-666 processor
  * review, section 4).
  *
- * `provider-disclosure.test.mjs` reconciles the gateway allowlist and the Expo push payload. This
+ * `provider-disclosure.test.mjs` reconciles the LLM routes and the Expo push payload. This
  * file holds the other entries in `subprocessors.json` to the code that feeds those recipients:
  * Sentry's sampling and identity, the direct APNs Live Activity push, the email handed to
  * RevenueCat Web Billing, AssemblyAI's EU endpoint and transcript deletion, and the backup window

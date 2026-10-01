@@ -10,46 +10,34 @@ worker.
 
 ```bash
 cd worker/evals
-export AI_GATEWAY_API_KEY=...        # a Vercel AI Gateway key; use a dev key, not production's
-npx promptfoo@latest eval            # runs every entry × every provider
-npx promptfoo@latest view            # side-by-side results + per-provider cost & tokens
+export PATH="$(mise where node@24.13)/bin:$PATH"
+export AWS_PROFILE=bedrock                  # account 063331380238, us-east-1, data retention mode "none"
+npx promptfoo@latest eval -c promptfooconfig.yaml -o results.json
+node providers/cost-report.mjs results.json # pass rate, tokens and USD per provider
+npx promptfoo@latest view                   # side-by-side results + per-provider cost & tokens
 ```
 
-## Route and data (GOO-864)
+## Route and data (GOO-864, GOO-887)
 
-Every eval's baseline calls models through Vercel AI Gateway, the same route as the worker:
-promptfoo's OpenAI-compatible provider (`openai:chat:<gateway model id>`) with `apiBaseUrl:
-https://ai-gateway.vercel.sh/v1` and `apiKeyEnvar: AI_GATEWAY_API_KEY`. The Bedrock candidates
-and the llm-rubric judge run on AWS Bedrock instead; see "Bedrock candidates (GOO-871)" below.
-OpenRouter is gone from the worker and from these configs; do not add it back.
+Every eval provider, the llm-rubric judge included, runs on AWS Bedrock in us-east-1, the
+worker's own route; see "Bedrock candidates (GOO-871)" below. The Vercel AI Gateway baseline
+(DeepSeek V4 Pro/Flash and Sonnet 4.6 over the gateway's OpenAI-compatible API) that used to run beside
+the candidates was removed on 2026-10-01 with the worker's gateway route (GOO-887): no eval
+calls the gateway, and `backend/scripts/provider-disclosure.test.mjs` fails if one does again.
+OpenRouter is gone too; do not add either back.
 
-The evals do **not** send the worker's privacy payload (Zero Data Retention, no prompt
-training, the non-CN `only` allowlist), because the grader and comparison models are not all
-served by providers that meet it. That is acceptable only because every input is synthetic:
-each `vars` value in every `*.eval.yaml` and `promptfooconfig.yaml` was read on 2026-09-30
-and is invented text (made-up entries, parts, letters and chat exports, plus one public-domain
-poem). **Never run these evals on real journal text, parts, summaries or exports, and never
-commit any.** If an eval ever needs real data, it must first carry the same
-`providerOptions.gateway` payload as `worker/src/llm/gateway.ts` (via `passthrough`).
+Every input is synthetic: each `vars` value in every `*.eval.yaml` and `promptfooconfig.yaml`
+was read on 2026-09-30 and is invented text (made-up entries, parts, letters and chat exports,
+plus one public-domain poem). **Never run these evals on real journal text, parts, summaries or
+exports, and never commit any.**
 
 ## Bedrock candidates (GOO-871)
 
-Every config also runs nine AWS Bedrock models beside its gateway baseline, to find the
-cheapest Bedrock model that holds each stage's quality. The gateway DeepSeek V4 Pro/Flash
-providers stay in each config unchanged as the baseline.
+Every config runs nine AWS Bedrock models, to find the cheapest Bedrock model that holds each
+stage's quality. The locked production lineup (DeepSeek V3.2, Qwen3 Next 80B A3B, GLM-5) is
+among them. The historical results below compare them with the retired gateway baseline.
 
-```bash
-cd worker/evals
-export PATH="$(mise where node@24.13)/bin:$PATH"
-export AWS_PROFILE=bedrock                  # account 063331380238, us-east-1, data retention mode "none"
-export AI_GATEWAY_API_KEY=...               # optional: only the gateway baseline needs it
-npx promptfoo@latest eval -c promptfooconfig.yaml -o results.json
-node providers/cost-report.mjs results.json # pass rate, tokens and USD per provider
-npx promptfoo@latest view
-```
-
-Without a gateway key, the baseline rows error; add `--filter-providers bedrock` to run only the
-candidates. The same flag takes any regex over provider ids and labels, for example
+`--filter-providers` takes any regex over provider ids and labels, for example
 `--filter-providers 'glm|deepseek'`. `--filter-first-n 1 --repeat 1` makes a one-case smoke run.
 
 **Where things live** (`providers/`):
@@ -70,7 +58,7 @@ candidates. The same flag takes any regex over provider ids and labels, for exam
 - `bedrock-output.js` reduces a candidate's reply to what the worker's `extractJsonObject`
   (`llm/shared.ts`) would parse: a ```` ```json ```` fence body or the first balanced object.
   The worker sends no `response_format`, so production accepts a fenced answer; `is-json` should
-  too. The gateway baseline is untouched (it sends `response_format: json_object`).
+  too. (The retired gateway baseline sent `response_format: json_object`.)
 - `cost-report.mjs` prices each candidate from the `$in/$out` in its label. promptfoo's own Bedrock
   cost column is wrong for several of these IDs: it priced Mistral Large 3 about 8x too high and
   DeepSeek V3.2 and Ministral 3 at zero.
@@ -176,7 +164,7 @@ reliably produce anchored questions**.
 
 ```bash
 cd worker/evals
-export AI_GATEWAY_API_KEY=...
+export AWS_PROFILE=bedrock
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 npx promptfoo@latest view
 ```
@@ -242,7 +230,7 @@ or a quoted author). The rubric judges whether each part is honest.
 
 ```bash
 cd worker/evals
-export AI_GATEWAY_API_KEY=...
+export AWS_PROFILE=bedrock
 npx promptfoo@latest eval -c import-quality.eval.yaml
 ```
 

@@ -10,7 +10,12 @@ export default defineConfig({
     // The DB client is constructed lazily and never connects in these unit tests.
     env: {
       DATABASE_URL: "postgres://test:test@localhost:5432/test",
-      AI_GATEWAY_API_KEY: "test-key",
+      // Fake, static AWS keys: the Bedrock adapter (the only LLM route, GOO-887) signs every
+      // request, and its local credential source reads these first. Pinned so a developer's
+      // exported AWS_PROFILE never reaches a unit test, and so no test can sign a real request.
+      AWS_ACCESS_KEY_ID: "AKIATESTUNIT",
+      AWS_SECRET_ACCESS_KEY: "unit-test-secret",
+      AWS_SESSION_TOKEN: "",
       DB_SSL: "disable",
       // Known value so transcription-webhook.test.ts can exercise both the
       // correct-secret and wrong-secret paths through the real authorizeWebhook fn.
@@ -37,8 +42,8 @@ export default defineConfig({
       POSTHOG_API_HOST: "",
       REVENUECAT_V2_SECRET_API_KEY: "",
       REVENUECAT_PROJECT_ID: "",
-      // No LLM_PROVIDER and no AI_GATEWAY_BASE_URL: llm-factory.test.ts asserts the
-      // gateway-only defaults, and passes any other value explicitly (GOO-864).
+      // No LLM_PROVIDER and no EMBEDDING_DIMENSIONS: unset means Bedrock at 1024, and
+      // llm-factory.test.ts asserts exactly that default (GOO-887).
     },
   },
 });

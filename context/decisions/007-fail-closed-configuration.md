@@ -37,7 +37,7 @@ function required(name: string): string {
 }
 ```
 
-applied to `DATABASE_URL` and `AI_GATEWAY_API_KEY`.
+applied to `DATABASE_URL`. (Until GOO-887, 2026-10-01, it also covered `AI_GATEWAY_API_KEY`. The Bedrock route takes no API key: credentials come from STS web identity on Cloud Run. The provider and width guards are `resolveLlmProvider`, which fails closed on anything but unset or `bedrock`, and `assertEmbeddingDimensions`, which allows 1024 only.)
 
 **Every shared secret defaults to the empty string, which rejects all callers.** There
 are three of them, deliberately distinct:

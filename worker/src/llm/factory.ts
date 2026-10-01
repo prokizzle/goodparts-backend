@@ -1,78 +1,51 @@
-import { EMBEDDING_DIMENSIONS_BY_PROVIDER, config, type LlmProviderName } from "../config.ts";
+import { EMBED_DIMENSIONS, config, type LlmProviderName } from "../config.ts";
 import { createHttpLlmPort } from "./http-port.ts";
-import { gatewayAdapterConfig } from "./gateway.ts";
 import { BEDROCK_HOST, assertBedrockModels, bedrockAdapterConfig } from "./bedrock.ts";
 import type { LlmPort } from "./port.ts";
 
-/**
- * LLM_PROVIDER's gateway value. Unset means the same: Vercel AI Gateway, the route production
- * ran until the Bedrock cut-over (GOO-875) and the rollback until its key is revoked.
- */
-export const GATEWAY_LLM_PROVIDER = "vercel";
-/** LLM_PROVIDER's Bedrock value (GOO-872): AWS Bedrock in us-east-1, called directly. */
+/** LLM_PROVIDER's one accepted value (GOO-872): AWS Bedrock in us-east-1, called directly. Unset means the same. */
 export const BEDROCK_LLM_PROVIDER = "bedrock";
+/** LLM_PROVIDER's value for the Vercel AI Gateway route, retired on 2026-10-01 (GOO-887). */
+export const RETIRED_GATEWAY_LLM_PROVIDER = "vercel";
 
 /**
- * Fail-closed startup check (decision 007). Exactly two routes exist, the gateway and Bedrock
- * (GOO-872); anything else, the retired rollback value above all, stops the boot:
- * whoever set it expected a route that does not exist, and the worker must not start and
- * quietly serve them another one instead. Matching is exact, so "Bedrock" or "gateway" fail too.
+ * Fail-closed startup check (decision 007). One route exists, Bedrock; unset selects it too.
+ * Anything else stops the boot: whoever set it expected a route that does not exist, and the
+ * worker must not start and quietly serve them another one instead. The retired gateway value
+ * gets its own message, because it is the one a rollback runbook might still name. Matching is
+ * exact, so "Bedrock" fails too.
  */
 export function resolveLlmProvider(value: string | undefined): LlmProviderName {
-  if (value === undefined || value === GATEWAY_LLM_PROVIDER) return "vercel";
-  if (value === BEDROCK_LLM_PROVIDER) return "bedrock";
-  throw new Error(
-    `LLM_PROVIDER="${value}" is not supported: the LLM routes are Vercel AI Gateway (unset or ` +
-      `"${GATEWAY_LLM_PROVIDER}") and AWS Bedrock ("${BEDROCK_LLM_PROVIDER}") (GOO-864, GOO-872).`,
-  );
-}
-
-/**
- * The embedding width must be the selected route's: 1536 from the gateway's
- * text-embedding-3-small, 1024 from Bedrock's Titan V2. Any other pairing would write vectors
- * the schema's halfvec columns refuse, or compare across two models' spaces, so it stops the
- * boot. GOO-874's migration sizes the columns to the Bedrock value; the cut-over (GOO-875)
- * flips both together.
- */
-export function assertEmbeddingDimensions(provider: LlmProviderName, dimensions: number): void {
-  const expected = EMBEDDING_DIMENSIONS_BY_PROVIDER[provider];
-  if (dimensions === expected) return;
-  throw new Error(
-    `EMBEDDING_DIMENSIONS=${dimensions} does not match LLM_PROVIDER route "${provider}", which ` +
-      `produces ${expected}-dimension embeddings (GOO-872).`,
-  );
-}
-
-/** The gateway's only host. AI_GATEWAY_BASE_URL may change the path, never the host. */
-export const GATEWAY_HOST = "ai-gateway.vercel.sh";
-
-/**
- * AI_GATEWAY_BASE_URL is the one remaining env value that names where LLM
- * traffic goes. Without this check, pointing it at any other OpenAI-compatible
- * API (the retired rollback provider's included) would send every transcript
- * there on the next restart: the request body leaves before any auth failure
- * comes back. So it must be https on the gateway's host, or the boot stops
- * (GOO-864, decision 007).
- */
-export function assertGatewayBaseUrl(value: string): void {
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`AI_GATEWAY_BASE_URL="${value}" is not a valid URL`);
-  }
-  if (url.protocol !== "https:" || url.hostname !== GATEWAY_HOST) {
+  if (value === undefined || value === BEDROCK_LLM_PROVIDER) return "bedrock";
+  if (value === RETIRED_GATEWAY_LLM_PROVIDER) {
     throw new Error(
-      `AI_GATEWAY_BASE_URL="${value}" is not Vercel AI Gateway: LLM traffic may only go to ` +
-        `https://${GATEWAY_HOST} (GOO-864).`,
+      `LLM_PROVIDER="${value}" is not supported: the Vercel AI Gateway route was retired on ` +
+        `2026-10-01 (GOO-887) and there is no rollback to it. Unset LLM_PROVIDER or set it to ` +
+        `"${BEDROCK_LLM_PROVIDER}".`,
     );
   }
+  throw new Error(
+    `LLM_PROVIDER="${value}" is not supported: the only LLM route is AWS Bedrock (unset or ` +
+      `"${BEDROCK_LLM_PROVIDER}") (GOO-872, GOO-887).`,
+  );
 }
 
 /**
- * Bedrock's counterpart of assertGatewayBaseUrl: the adapter's base URL is a constant, so this
- * cannot fail today; it exists so a future edit that makes it configurable inherits the
- * one-host rule rather than bypassing it.
+ * The embedding width must be Titan V2's 1024. Any other value would write vectors the schema's
+ * halfvec(1024) columns refuse, or reach for the legacy 1536 columns the contract step
+ * (GOO-874) drops, so it stops the boot.
+ */
+export function assertEmbeddingDimensions(dimensions: number): void {
+  if (dimensions === EMBED_DIMENSIONS) return;
+  throw new Error(
+    `EMBEDDING_DIMENSIONS=${dimensions} is not supported: Bedrock's Titan V2 produces ` +
+      `${EMBED_DIMENSIONS}-dimension embeddings, the only width the worker reads or writes (GOO-887).`,
+  );
+}
+
+/**
+ * The adapter's base URL is a constant, so this cannot fail today; it exists so a future edit
+ * that makes it configurable inherits the one-host rule rather than bypassing it.
  */
 export function assertBedrockBaseUrl(value: string): void {
   const url = new URL(value);
@@ -82,23 +55,18 @@ export function assertBedrockBaseUrl(value: string): void {
 }
 
 /**
- * Build the LlmPort for the selected route. The arguments exist for tests of the startup
- * checks; production reads them all from config. llm.ts calls this at module load, so a
- * failed check stops the worker before it drains anything.
+ * Build the LlmPort. The arguments exist for tests of the startup checks; production reads
+ * them all from config. llm.ts calls this at module load, so a failed check stops the worker
+ * before it drains anything.
  */
 export function createLlmPort(
   provider: string | undefined = config.llmProvider,
-  baseUrl: string = config.aiGatewayBaseUrl,
   embeddingDimensions: number = config.embeddingDimensions,
   models: Record<string, string> = config.models,
 ): LlmPort {
-  const route = resolveLlmProvider(provider);
-  assertEmbeddingDimensions(route, embeddingDimensions);
-  if (route === "bedrock") {
-    assertBedrockBaseUrl(bedrockAdapterConfig.baseUrl());
-    assertBedrockModels(models);
-    return createHttpLlmPort(bedrockAdapterConfig);
-  }
-  assertGatewayBaseUrl(baseUrl);
-  return createHttpLlmPort(gatewayAdapterConfig);
+  resolveLlmProvider(provider);
+  assertEmbeddingDimensions(embeddingDimensions);
+  assertBedrockBaseUrl(bedrockAdapterConfig.baseUrl());
+  assertBedrockModels(models);
+  return createHttpLlmPort(bedrockAdapterConfig);
 }

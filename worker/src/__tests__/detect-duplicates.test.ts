@@ -76,9 +76,14 @@ describe("cosineSim / blendScore", () => {
     expect(blendScore(0.8, [1, 0], null)).toBe(0.8);
   });
 
-  it("blends 50/50 when both embeddings present", () => {
-    // heuristic 0.4, cosine 1 → 0.4*0.5 + 1*0.5 = 0.7
-    expect(blendScore(0.4, [1, 0], [1, 0])).toBeCloseTo(0.7, 5);
+  it("blends at Titan's 0.25 / 0.75 when both embeddings present", () => {
+    // heuristic 0.4, cosine 1 → 0.4*0.25 + 1*0.75 = 0.85
+    expect(blendScore(0.4, [1, 0], [1, 0])).toBeCloseTo(0.85, 5);
+  });
+
+  it("still blends at any weights it is given", () => {
+    // heuristic 0.4, cosine 1 at the retired 1536 route's 0.5 / 0.5 → 0.7
+    expect(blendScore(0.4, [1, 0], [1, 0], { heuristic: 0.5, embedding: 0.5 })).toBeCloseTo(0.7, 5);
   });
 });
 

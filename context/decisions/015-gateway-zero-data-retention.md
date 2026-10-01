@@ -172,6 +172,21 @@ the key is revoked, this decision is historical, and the open contractual questi
 with the gateway. The equivalent question for AWS (whether the account's terms bind the
 documented Bedrock behaviour) stays with the owner.
 
+## Amendment — 2026-10-01: the gateway is retired; this decision is historical (GOO-887)
+
+The rollback window above closed early. After the GOO-862 gate review blocked on it, the owner
+retired the gateway route the same day: the adapter and its ZDR/allowlist payload
+(`gatewayZdrOptions`, `gatewayAllowedProviders`) are deleted, the key is unmounted from the
+worker and is to be revoked in Vercel and deleted from GCP Secret Manager and Supabase secrets,
+the evals no longer call the gateway, and the AI Gateway provider list is gone from the
+published inventory. No request can reach the gateway, so ZDR on the gateway guarantees nothing
+for anyone any more, and the open contractual question above goes with it.
+
+What carries the retention guarantee now is decision 005's Bedrock amendments: one host in
+us-east-1, the account's data-retention mode `none` (a model that would need storage fails
+instead), invocation logging off, and an IAM policy that allows only the four models in use.
+Whether the AWS account's terms bind the documented Bedrock behaviour stays with the owner.
+
 ## Related
 
 - [App decision 015 — Analysis Runs in the Cloud](../../../apps/goodparts/context/decisions/015-cloud-analysis.md) — the same reasoning for the previous provider; stale on mechanism
@@ -190,5 +205,7 @@ documented Bedrock behaviour) stays with the owner.
   directly; ZDR and the allowlist cover the worker only.
 - **Amended**: 2026-10-01 (GOO-875): the worker calls Bedrock directly too; ZDR and the
   allowlist cover only a rollback to the gateway, until its key is revoked.
+- **Historical** since 2026-10-01 (GOO-887): the gateway route is retired and nothing sends it
+  a request; the guarantee lives in decision 005's Bedrock amendments.
 - **Historical**: the `openrouter.ts` comparisons above refer to the rollback adapter that
-  GOO-864 (2026-09-30) deleted; the gateway is now the only route (decision 005 amendment).
+  GOO-864 (2026-09-30) deleted. That made the gateway the sole route, until GOO-887 retired it on 2026-10-01 (decision 005 amendments).

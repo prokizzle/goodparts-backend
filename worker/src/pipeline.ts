@@ -917,7 +917,7 @@ export async function processEntry(
     // every THROW SITE instead, where the code still knows which strings are derived
     // from user content. If you add a throw anywhere reachable from this try block,
     // its message must be content-free: no transcript, no model output, no prompt,
-    // no parser excerpt of any of them (see extractJsonObject and gatewayErrorDetail
+    // no parser excerpt of any of them (see extractJsonObject and providerErrorDetail
     // in llm.ts, which is where this last leaked from).
     const message = err instanceof Error ? err.message : String(err);
     // entries.analysis_error is rendered verbatim to the person who recorded the entry
@@ -1340,7 +1340,7 @@ export async function processPostEnrichment(
   //
   // Batch concurrency 3, not unbounded: bounded concurrency for background LLM calls is
   // the stance this codebase already takes elsewhere (detect-duplicates.ts,
-  // summarize-persons.ts) to avoid inviting gateway 429s, and three in flight already
+  // summarize-persons.ts) to avoid inviting provider 429s, and three in flight already
   // cuts wall clock 2-3x on the remaining stages.
   const head = stages.slice(0, SERIAL_HEAD_STAGES);
   const afterHead = stages.slice(SERIAL_HEAD_STAGES);

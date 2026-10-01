@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
+import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
@@ -32,7 +32,8 @@ export const HEURISTIC_ONLY_GATE = 0.3;
  * embedding model (GOO-880), selected as recallEvidence.ts selects its ceiling. The cosine part
  * belongs to the model, so the gate does too.
  *
- * 1536, text-embedding-3-small: 0.3, at 0.5 / 0.5. A pair sharing neither name words nor role must
+ * 1536, text-embedding-3-small (the retired gateway route's model, GOO-887; kept for the record):
+ * 0.3, at 0.5 / 0.5. A pair sharing neither name words nor role must
  * reach a cosine of 0.6, near-paraphrase on that model, and a same-role pair a cosine of 0.3; the
  * LLM pass below does the precision work.
  *
@@ -47,7 +48,6 @@ export const HEURISTIC_ONLY_GATE = 0.3;
  * top 20. At 0.5 / 0.5, with either 0.3 or a lowered gate, 7 do.
  */
 export const PART_DUPLICATE_GATE_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
-  [GATEWAY_WIDTH]: 0.3,
   [BEDROCK_WIDTH]: 0.19,
 });
 /** The selected route's gate, fixed at boot with its width (embedding-width.ts). */
@@ -139,7 +139,8 @@ export interface BlendWeights {
  * The blend's weights per embedding model (GOO-880), keyed like the gates above. Both duplicate
  * stages blend with them.
  *
- * 1536, text-embedding-3-small: 0.5 / 0.5, the legacy port's equal footing.
+ * 1536, text-embedding-3-small (retired with the gateway route, GOO-887): 0.5 / 0.5, the legacy
+ * port's equal footing.
  *
  * 1024, Titan V2: 0.25 heuristic / 0.75 cosine, measured by evals/titan-similarity-thresholds.
  * Titan's cosines are compressed (a duplicate part pair sits at a median of 0.34), so at equal
@@ -151,7 +152,6 @@ export interface BlendWeights {
  * together keep the most duplicates there: 11 of 11 and 8 of 12.
  */
 export const BLEND_WEIGHTS_BY_WIDTH: Readonly<Record<EmbeddingWidth, BlendWeights>> = Object.freeze({
-  [GATEWAY_WIDTH]: Object.freeze({ heuristic: 0.5, embedding: 0.5 }),
   [BEDROCK_WIDTH]: Object.freeze({ heuristic: 0.25, embedding: 0.75 }),
 });
 /** The selected route's weights, fixed at boot with its width (embedding-width.ts). */

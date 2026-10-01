@@ -14,7 +14,6 @@ import {
   BEDROCK_MODEL_SPECS,
   BEDROCK_SYNTHESIZE_MODEL,
   EMBED_DIMENSIONS,
-  GATEWAY_EMBED_DIMENSIONS,
   embeddingDimensionsFrom,
 } from "../config.ts";
 import {
@@ -273,7 +272,7 @@ describe("Titan embeddings via InvokeModel", () => {
   });
 
   it("refuses a vector of the wrong width", async () => {
-    stubFetch(() => new Response(JSON.stringify({ embedding: vector(GATEWAY_EMBED_DIMENSIONS) }), { status: 200 }));
+    stubFetch(() => new Response(JSON.stringify({ embedding: vector(1536) }), { status: 200 }));
     await expect(port().embed("x")).rejects.toThrow(/not 1024 finite numbers/);
   });
 
@@ -423,16 +422,16 @@ describe("signing is host-locked", () => {
 });
 
 describe("provider selection and the embedding-width guard", () => {
-  it("LLM_PROVIDER resolves to exactly two routes", () => {
-    expect(resolveLlmProvider(undefined)).toBe("vercel");
-    expect(resolveLlmProvider("vercel")).toBe("vercel");
+  it("LLM_PROVIDER resolves to exactly one route, and the retired gateway value fails", () => {
+    expect(resolveLlmProvider(undefined)).toBe("bedrock");
     expect(resolveLlmProvider("bedrock")).toBe("bedrock");
+    expect(() => resolveLlmProvider("vercel")).toThrow(/retired on 2026-10-01 \(GOO-887\)/);
     expect(() => resolveLlmProvider("openrouter")).toThrow(/is not supported/);
   });
 
   it('LLM_PROVIDER="bedrock" with the lineup and 1024 dimensions routes to Bedrock', async () => {
     const fetchMock = stubFetch(() => chatResponse());
-    await createLlmPort("bedrock", "https://ai-gateway.vercel.sh/v1", 1024, BEDROCK_MODELS).chat({
+    await createLlmPort("bedrock", 1024, BEDROCK_MODELS).chat({
       model: BEDROCK_CHAT_MODEL,
       system: "s",
       user: "u",
@@ -440,19 +439,16 @@ describe("provider selection and the embedding-width guard", () => {
     expect(String(fetchMock.mock.calls[0]![0])).toBe(`https://${BEDROCK_HOST}/openai/v1/chat/completions`);
   });
 
-  it("a provider/width mismatch fails the boot, either way round", () => {
-    expect(() => createLlmPort("bedrock", undefined, 1536, BEDROCK_MODELS)).toThrow(
-      /EMBEDDING_DIMENSIONS=1536 does not match LLM_PROVIDER route "bedrock"/,
+  it("any width but 1024 fails the boot, the retired gateway's 1536 included", () => {
+    expect(() => createLlmPort("bedrock", 1536, BEDROCK_MODELS)).toThrow(
+      /EMBEDDING_DIMENSIONS=1536 is not supported/,
     );
-    expect(() => createLlmPort("vercel", undefined, 1024)).toThrow(
-      /EMBEDDING_DIMENSIONS=1024 does not match LLM_PROVIDER route "vercel"/,
-    );
-    expect(() => assertEmbeddingDimensions("vercel", 1536)).not.toThrow();
-    expect(() => assertEmbeddingDimensions("bedrock", 1024)).not.toThrow();
+    expect(() => assertEmbeddingDimensions(1536)).toThrow(/is not supported/);
+    expect(() => assertEmbeddingDimensions(1024)).not.toThrow();
   });
 
   it("a Bedrock model outside the priced, IAM-granted table fails the boot", () => {
-    expect(() => createLlmPort("bedrock", undefined, 1024, { ...BEDROCK_MODELS, analyze: "deepseek/deepseek-v4-pro" })).toThrow(
+    expect(() => createLlmPort("bedrock", 1024, { ...BEDROCK_MODELS, analyze: "deepseek/deepseek-v4-pro" })).toThrow(
       /not in BEDROCK_MODEL_SPECS/,
     );
     expect(() => assertBedrockModels(BEDROCK_MODELS)).not.toThrow();
@@ -463,7 +459,7 @@ describe("provider selection and the embedding-width guard", () => {
     (inherited) => {
       expect(bedrockModelSpec(inherited)).toBeUndefined();
       expect(() => assertBedrockModels({ ...BEDROCK_MODELS, analyze: inherited })).toThrow(/not in BEDROCK_MODEL_SPECS/);
-      expect(() => createLlmPort("bedrock", undefined, 1024, { ...BEDROCK_MODELS, analyze: inherited })).toThrow(
+      expect(() => createLlmPort("bedrock", 1024, { ...BEDROCK_MODELS, analyze: inherited })).toThrow(
         /not in BEDROCK_MODEL_SPECS/,
       );
       expect(bedrockAdapterConfig.jsonMode?.(inherited)).toBe(false);
@@ -472,12 +468,12 @@ describe("provider selection and the embedding-width guard", () => {
     },
   );
 
-  it("EMBEDDING_DIMENSIONS defaults per route and rejects garbage", () => {
-    expect(embeddingDimensionsFrom(undefined, "vercel")).toBe(1536);
-    expect(embeddingDimensionsFrom(undefined, "bedrock")).toBe(1024);
-    expect(embeddingDimensionsFrom("1024", "vercel")).toBe(1024);
+  it("EMBEDDING_DIMENSIONS defaults to 1024 and rejects garbage", () => {
+    expect(embeddingDimensionsFrom(undefined)).toBe(1024);
+    expect(embeddingDimensionsFrom("")).toBe(1024);
+    expect(embeddingDimensionsFrom("1024")).toBe(1024);
     for (const bad of ["abc", "0", "-1", "1024.5"]) {
-      expect(() => embeddingDimensionsFrom(bad, "bedrock")).toThrow(/not a positive integer/);
+      expect(() => embeddingDimensionsFrom(bad)).toThrow(/not a positive integer/);
     }
   });
 
@@ -490,10 +486,8 @@ describe("provider selection and the embedding-width guard", () => {
   });
 });
 
-describe("config under LLM_PROVIDER=bedrock", () => {
+describe("config (Bedrock, the only route)", () => {
   it.each(["toString", "constructor", "__proto__"])("MODEL_ANALYZE=%s stops the worker at startup", async (inherited) => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
     vi.stubEnv("MODEL_ANALYZE", inherited);
     vi.resetModules();
     try {
@@ -505,9 +499,7 @@ describe("config under LLM_PROVIDER=bedrock", () => {
     }
   });
 
-  it("defaults every stage to the GOO-871 lineup, 1024 dimensions, and needs no gateway key", async () => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
+  it("defaults every stage to the GOO-871 lineup and 1024 dimensions, with LLM_PROVIDER unset", async () => {
     vi.resetModules();
     try {
       const { config } = await import("../config.ts");
@@ -518,19 +510,12 @@ describe("config under LLM_PROVIDER=bedrock", () => {
         embedding: "amazon.titan-embed-text-v2:0",
       });
       expect(config.embeddingDimensions).toBe(1024);
-      expect(config.aiGatewayApiKey).toBe("");
+      expect(config).not.toHaveProperty("aiGatewayApiKey");
+      expect(config).not.toHaveProperty("aiGatewayBaseUrl");
       // The facade boots on that config: the factory's checks all pass.
       await expect(import("../llm.ts")).resolves.toBeDefined();
     } finally {
       vi.resetModules();
     }
-  });
-
-  it("the gateway default keeps synthesis on the analysis model", async () => {
-    vi.resetModules();
-    const { config } = await import("../config.ts");
-    expect(config.models.synthesize).toBe(config.models.analyze);
-    expect(config.embeddingDimensions).toBe(1536);
-    vi.resetModules();
   });
 });

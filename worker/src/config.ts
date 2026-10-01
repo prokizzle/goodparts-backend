@@ -9,14 +9,12 @@ function required(name: string): string {
 }
 
 /**
- * The LLM routes the worker knows (GOO-872). "bedrock" is AWS Bedrock in us-east-1, called
- * directly, which production runs since the GOO-875 cut-over; unset or "vercel" is Vercel AI
- * Gateway, kept only as the rollback until its key is revoked.
- * Anything else stops the boot in llm/factory.ts (decision 007); here it only picks which
- * defaults to read, so that the factory, not an import, reports the bad value.
+ * The one LLM route the worker has: AWS Bedrock in us-east-1, called directly (GOO-872), which
+ * production runs since the GOO-875 cut-over. The Vercel AI Gateway route it replaced was
+ * retired on 2026-10-01 (GOO-887). LLM_PROVIDER is read raw below and checked by
+ * llm/factory.ts, so that the factory, not an import, reports a bad value (decision 007).
  */
-export type LlmProviderName = "vercel" | "bedrock";
-const selectedProvider: LlmProviderName = process.env.LLM_PROVIDER === "bedrock" ? "bedrock" : "vercel";
+export type LlmProviderName = "bedrock";
 
 /**
  * The Bedrock lineup, locked by the owner after the GOO-871 evals. Every pro stage plus the
@@ -30,8 +28,6 @@ export const BEDROCK_SYNTHESIZE_MODEL = "zai.glm-5";
 export const BEDROCK_EMBED_MODEL = "amazon.titan-embed-text-v2:0";
 /** Titan Text Embeddings V2 output width the worker requests (GOO-874 sizes the columns to it). */
 export const EMBED_DIMENSIONS = 1024;
-/** text-embedding-3-small's width: what the gateway route writes and the schema holds today. */
-export const GATEWAY_EMBED_DIMENSIONS = 1536;
 
 export interface BedrockModelSpec {
   /** USD per 1M input tokens, us-east-1 on-demand list price (AWS Price List API, 2026-09-30). */
@@ -61,19 +57,14 @@ export const BEDROCK_MODEL_SPECS: Readonly<Record<string, BedrockModelSpec>> = {
   [BEDROCK_EMBED_MODEL]: { inputPerMillion: 0.02, outputPerMillion: 0, jsonMode: false },
 };
 
-/** The one embedding width each route can produce. A mismatch stops the boot (llm/factory.ts). */
-export const EMBEDDING_DIMENSIONS_BY_PROVIDER: Readonly<Record<LlmProviderName, number>> = {
-  vercel: GATEWAY_EMBED_DIMENSIONS,
-  bedrock: EMBED_DIMENSIONS,
-};
-
 /**
- * EMBEDDING_DIMENSIONS, strictly: unset takes the provider's width, and anything that is not
+ * EMBEDDING_DIMENSIONS, strictly: unset takes Titan V2's width (1024), and anything that is not
  * a positive integer throws rather than falling back, since a silently wrong width would
- * write vectors the schema refuses (or, worse, accepts into the wrong index).
+ * write vectors the schema refuses (or, worse, accepts into the wrong index). A positive
+ * integer other than 1024 parses here and stops the boot in llm/factory.ts.
  */
-export function embeddingDimensionsFrom(raw: string | undefined, provider: LlmProviderName): number {
-  if (raw === undefined || raw.trim() === "") return EMBEDDING_DIMENSIONS_BY_PROVIDER[provider];
+export function embeddingDimensionsFrom(raw: string | undefined): number {
+  if (raw === undefined || raw.trim() === "") return EMBED_DIMENSIONS;
   const n = Number(raw);
   if (!Number.isInteger(n) || n <= 0) {
     throw new Error(`EMBEDDING_DIMENSIONS="${raw}" is not a positive integer`);
@@ -118,26 +109,17 @@ function optionalInt(name: string, fallback: number): number {
 export const config = {
   /** Postgres connection string for the Supabase database (use the pooler URL). */
   databaseUrl: required("DATABASE_URL"),
-  /**
-   * Vercel AI Gateway API key for every chat + embedding call on the gateway route (GOO-415).
-   * Required while the gateway is selected; with LLM_PROVIDER=bedrock it is not needed and may
-   * be absent (an unselected adapter never has to boot, port.ts). Bedrock has no key here at
-   * all: its credentials come from STS at call time (llm/aws-credentials.ts), and its host is a
-   * constant (llm/bedrock.ts), so no environment value can send traffic anywhere else.
-   */
-  aiGatewayApiKey:
-    selectedProvider === "vercel" ? required("AI_GATEWAY_API_KEY") : (process.env.AI_GATEWAY_API_KEY ?? ""),
-  aiGatewayBaseUrl: process.env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1",
   // Raw LLM_PROVIDER, asserted by llm/factory.ts at startup (fail-closed, decision 007):
-  // unset or "vercel" selects the gateway, "bedrock" selects Bedrock (GOO-872), and anything
-  // else (the retired rollback value included) stops the boot.
+  // unset or "bedrock" selects Bedrock; "vercel", the retired gateway route (GOO-887), and
+  // anything else stop the boot. Bedrock has no key here: its credentials come from STS at
+  // call time (llm/aws-credentials.ts), and its host is a constant (llm/bedrock.ts), so no
+  // environment value can send traffic anywhere else.
   llmProvider: process.env.LLM_PROVIDER,
   /**
-   * Width of every embedding the worker writes. Defaults to the selected route's width
-   * (1536 gateway, 1024 Bedrock); llm/factory.ts stops the boot if it disagrees with the
-   * route. The schema's halfvec columns are sized by GOO-874 to this same number.
+   * Width of every embedding the worker writes: Titan V2's 1024 unless set, and llm/factory.ts
+   * stops the boot on any other value. The schema's 1024 columns are GOO-874's _1024 siblings.
    */
-  embeddingDimensions: embeddingDimensionsFrom(process.env.EMBEDDING_DIMENSIONS, selectedProvider),
+  embeddingDimensions: embeddingDimensionsFrom(process.env.EMBEDDING_DIMENSIONS),
   /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
   sentryDsn: process.env.SENTRY_DSN ?? null,
   /** Deploy environment tag for Sentry events. */
@@ -153,25 +135,14 @@ export const config = {
   // Dedicated shared secret AssemblyAI echoes back on the completion webhook.
   transcriptionWebhookSecret: process.env.TRANSCRIPTION_WEBHOOK_SECRET ?? "",
 
-  // Per-stage models, defaulted by route. Gateway: DeepSeek V4 (Flash for the cheap cleanup
-  // pass, Pro for analysis and synthesis) with per-request ZDR, and OpenAI's embeddings.
-  // Bedrock (GOO-871 lineup): see the BEDROCK_* constants above. MODEL_* env vars override a
-  // stage; under Bedrock llm/factory.ts refuses a model it has no price and output cap for.
-  models: selectedProvider === "bedrock"
-    ? {
-        cleanup: process.env.MODEL_CLEANUP ?? BEDROCK_CLEANUP_MODEL,
-        analyze: process.env.MODEL_ANALYZE ?? BEDROCK_CHAT_MODEL,
-        synthesize: process.env.MODEL_SYNTHESIZE ?? BEDROCK_SYNTHESIZE_MODEL,
-        embedding: process.env.MODEL_EMBEDDING ?? BEDROCK_EMBED_MODEL,
-      }
-    : {
-        cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
-        analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
-        // Synthesis stays on the analysis model on the gateway, as before GOO-872.
-        synthesize: process.env.MODEL_SYNTHESIZE ?? process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
-        // Embeddings stay on OpenAI — DeepSeek has no embedding model.
-        embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
-      },
+  // Per-stage models (GOO-871 lineup): see the BEDROCK_* constants above. MODEL_* env vars
+  // override a stage; llm/factory.ts refuses a model it has no price and output cap for.
+  models: {
+    cleanup: process.env.MODEL_CLEANUP ?? BEDROCK_CLEANUP_MODEL,
+    analyze: process.env.MODEL_ANALYZE ?? BEDROCK_CHAT_MODEL,
+    synthesize: process.env.MODEL_SYNTHESIZE ?? BEDROCK_SYNTHESIZE_MODEL,
+    embedding: process.env.MODEL_EMBEDDING ?? BEDROCK_EMBED_MODEL,
+  },
 
   queues: {
     transcription: "transcription", // NEW — first in the chain

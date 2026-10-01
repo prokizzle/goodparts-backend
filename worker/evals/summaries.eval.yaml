@@ -23,26 +23,8 @@ env:
   AWS_BEDROCK_MAX_TOKENS: "256"
 
 providers:
-  - id: openai:chat:deepseek/deepseek-v4-pro
-    label: summaries (production model)
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      max_tokens: 256
-      response_format: { type: json_object }
-      passthrough:
-        reasoning: { effort: "none" }
-  - id: openai:chat:deepseek/deepseek-v4-flash
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.4
-      max_tokens: 256
-      response_format: { type: json_object }
-      passthrough:
-        reasoning: { effort: "none" }
-  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  # Bedrock candidates (GOO-871), the production lineup among them. The gateway baseline that
+  # ran beside them was removed with the gateway route (GOO-887): no eval calls the gateway.
   - file://providers/bedrock-candidates.yaml
 
 defaultTest:

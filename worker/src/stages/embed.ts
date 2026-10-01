@@ -3,8 +3,8 @@ import { sql } from "../db.ts";
 import { embeddingColumns } from "../embedding-width.ts";
 import type { Stage } from "./types.ts";
 
-/** A byte-level BPE token covers at least one UTF-8 byte, so this many bytes stays under
- *  text-embedding-3-small's 8,191-token input limit in any script. */
+/** A token covers at least one UTF-8 byte, so this many bytes stays under Titan V2's
+ *  8,192-token and 50,000-character input limits in any script. */
 export const EMBED_FALLBACK_BYTES = 8_000;
 
 /** The OpenAI-compatible error code for an input past the model's limit. */
@@ -39,10 +39,10 @@ export async function embedEntryText(
     // input limit. Embed the opening instead of nothing: this is an import's only
     // post-enrichment stage, and an entry without a vector is invisible to search and to
     // echoes. Takes change only in the case that used to fail outright.
-    // The live gateway answers an over-long input with a 400 and no error code (the GOO-620
-    // smoke import, 2026-09-26: `type=AI_APICallError`), so a 400 without a code counts, as
-    // does the OpenAI-compatible context_length_exceeded. A 400 that names another reason
-    // would be refused again, so it is not retried.
+    // Bedrock's Titan reports an over-long input as context_length_exceeded (bedrock.ts maps
+    // its two limit messages to that code). A 400 without a code counts too, as it did for the
+    // retired gateway route (GOO-620); a 400 that names another reason would be refused again,
+    // so it is not retried.
     const rejection = err as { status?: unknown; code?: unknown } | null;
     const tooLong =
       rejection?.status === 400 && (rejection.code === undefined || rejection.code === INPUT_TOO_LONG_CODE);
@@ -64,14 +64,11 @@ export const embedStage: Stage = {
     ctx.embedding = vector;
     const literal = toVectorLiteral(vector);
 
-    // The selected width's column (embedding-width.ts). A gateway write also nulls the 1024
-    // sibling: the text may have changed, and the 1024 backfill finds work only by null.
-    const { vector: column, staleOnEntryWrite: stale } = embeddingColumns;
+    // The worker's one column (embedding-width.ts); the legacy 1536 column is never touched.
     await sql`
       update public.entries
-      set ${sql(column)} = ${literal}::extensions.halfvec,
+      set ${sql(embeddingColumns.vector)} = ${literal}::extensions.halfvec,
           embedded_at = now()
-          ${stale ? sql`, ${sql(stale)} = null` : sql``}
       where id = ${ctx.entryId}
     `;
   },

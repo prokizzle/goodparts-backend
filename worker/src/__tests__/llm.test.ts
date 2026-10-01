@@ -2,15 +2,15 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  chat,
-  embed,
-  extractJsonObject,
-  gatewayAllowedProviders,
-  gatewayErrorDetail,
-  toVectorLiteral,
-  TransientLlmError,
-} from "../llm.ts";
+import { extractJsonObject, providerErrorDetail, toVectorLiteral, TransientLlmError } from "../llm.ts";
+import { createHttpLlmPort } from "../llm/http-port.ts";
+import { baselineAdapter } from "./baseline-adapter.ts";
+
+// The engine (llm/http-port.ts) driven through an adapter with no optional hooks, so these pin
+// its OpenAI-compatible baseline: retry, the truncation ladder, the no-echo error reduction.
+// Bedrock's own request shapes are bedrock-adapter.test.ts's (GOO-887 retired the gateway, which
+// these used to run through).
+const { chat, embed } = createHttpLlmPort(baselineAdapter);
 
 const okResponse = (body: unknown) => ({
   ok: true,
@@ -102,7 +102,7 @@ describe("chat", () => {
     await expect(chat({ model: "m", system: "s", user: "u" })).resolves.toBe('{"ok":1}');
   });
 
-  it("does not send response_format even when json:true (Gateway rejects it for deepseek)", async () => {
+  it("does not send response_format when the adapter names no JSON-mode model, even when json:true", async () => {
     const fetchMock = vi.fn(async () =>
       okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
     );
@@ -110,21 +110,6 @@ describe("chat", () => {
     await chat({ model: "m", system: "s", user: "u", json: true });
     const body = requestBody(fetchMock) as Record<string, unknown>;
     expect(body).not.toHaveProperty("response_format");
-  });
-
-  // GOO-421: Gateway maps effort "none" to provider-native "don't think".
-  // `enabled: false` only hides reasoning text — the model can still spend the
-  // max_tokens budget thinking (SERVER-B truncation after the Gateway migration).
-  it("disables reasoning via effort:none by default (Gateway-correct)", async () => {
-    const fetchMock = vi.fn(async () =>
-      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    await chat({ model: "m", system: "s", user: "u" });
-    const body = requestBody(fetchMock) as {
-      reasoning?: { effort?: string; enabled?: boolean };
-    };
-    expect(body.reasoning).toEqual({ effort: "none" });
   });
 
   it("omits the reasoning block when a stage opts back into reasoning", async () => {
@@ -226,10 +211,7 @@ describe("chat", () => {
       okResponse({
         choices: [
           {
-            message: {
-              content: '{"partial"',
-              provider_metadata: { gateway: { routing: { resolvedProvider: "azure" } } },
-            },
+            message: { content: '{"partial"' },
             finish_reason: "length",
           },
         ],
@@ -238,13 +220,13 @@ describe("chat", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     await expect(
-      chat({ model: "deepseek/deepseek-v4-pro", system: "s", user: "u", maxTokens: 8192 }),
+      chat({ model: "deepseek.v3.2", system: "s", user: "u", maxTokens: 8192 }),
     ).rejects.toThrow(
-      /truncated .* for deepseek\/deepseek-v4-pro at max_tokens=16384 via azure \(reasoning_tokens=16390\)/,
+      /truncated .* for deepseek\.v3\.2 at max_tokens=16384 via baseline \(reasoning_tokens=16390\)/,
     );
   });
 
-  // The counts are diagnostic, not load-bearing: a provider that omits the usage breakdown must
+  // The counts are diagnostic, not load-bearing: a response that omits the usage breakdown must
   // still produce a readable error rather than "reasoning_tokens=null" or a thrown TypeError.
   it("still reports a truncation error when the provider omits usage details", async () => {
     const fetchMock = vi.fn(async () =>
@@ -253,7 +235,7 @@ describe("chat", () => {
     vi.stubGlobal("fetch", fetchMock);
     await expect(
       chat({ model: "m", system: "s", user: "u", maxTokens: 16_384 }),
-    ).rejects.toThrow(/at max_tokens=16384 via unknown provider \(reasoning_tokens=unknown\)/);
+    ).rejects.toThrow(/at max_tokens=16384 via baseline \(reasoning_tokens=unknown\)/);
   });
 
   it("retries empty content as a transient error, then fails", async () => {
@@ -364,7 +346,7 @@ describe("errors carry no user content", () => {
     expect(extractJsonObject(`Result: {"name":"${MARKER}"} — done.`)).toEqual({ name: MARKER });
   });
 
-  it("chat() drops the free-text error message from a gateway 4xx", async () => {
+  it("chat() drops the free-text error message from a provider 4xx", async () => {
     const body = JSON.stringify({
       error: {
         message: `Invalid content in messages[1]: "I felt abandoned at the ${MARKER} funeral"`,
@@ -374,7 +356,7 @@ describe("errors carry no user content", () => {
     });
     vi.stubGlobal("fetch", vi.fn(async () => errorResponse(400, body)));
     await expect(chat({ model: "m", system: "s", user: "u" })).rejects.toThrow(
-      "AI Gateway chat 400: type=invalid_request_error code=content_policy_violation",
+      "Baseline LLM chat 400: type=invalid_request_error code=content_policy_violation",
     );
     await expect(chat({ model: "m", system: "s", user: "u" })).rejects.not.toThrow(
       new RegExp(MARKER),
@@ -391,7 +373,7 @@ describe("errors carry no user content", () => {
     });
     vi.stubGlobal("fetch", vi.fn(async () => errorResponse(400, body)));
     await expect(embed("the user's entire journal entry")).rejects.toThrow(
-      "AI Gateway embed 400: type=invalid_request_error code=context_length_exceeded",
+      "Baseline LLM embed 400: type=invalid_request_error code=context_length_exceeded",
     );
     await expect(embed("the user's entire journal entry")).rejects.not.toThrow(new RegExp(MARKER));
   });
@@ -421,7 +403,7 @@ describe("errors carry no user content", () => {
     expect(err).not.toBeInstanceOf(TransientLlmError);
     expect((err as { status?: unknown }).status).toBe(status);
     expect((err as { code?: unknown }).code).toBe(code);
-    expect((err as Error).message).toBe(`AI Gateway embed ${status}: type=invalid_request_error code=${code}`);
+    expect((err as Error).message).toBe(`Baseline LLM embed ${status}: type=invalid_request_error code=${code}`);
     expect((err as Error).message).not.toContain(MARKER);
   });
 
@@ -456,7 +438,7 @@ describe("errors carry no user content", () => {
     const err = await pending;
 
     expect(err).toBeInstanceOf(TransientLlmError);
-    expect((err as Error).message).toBe("AI Gateway chat 200: malformed response body");
+    expect((err as Error).message).toBe("Baseline LLM chat 200: malformed response body");
     expect((err as Error).message).not.toContain(MARKER);
   });
 
@@ -469,7 +451,7 @@ describe("errors carry no user content", () => {
     const err = await pending;
 
     expect(err).toBeInstanceOf(TransientLlmError);
-    expect((err as Error).message).toBe("AI Gateway embed 200: malformed response body");
+    expect((err as Error).message).toBe("Baseline LLM embed 200: malformed response body");
     expect((err as Error).message).not.toContain(MARKER);
   });
 
@@ -509,9 +491,9 @@ describe("errors carry no user content", () => {
         .replace(/'(?:[^'\\]|\\.)*'/g, "")
         .replace(/"(?:[^"\\]|\\.)*"/g, "");
 
-    // gatewayErrorDetail() is the ONE sanctioned path from a raw body to a message; it is
+    // providerErrorDetail() is the ONE sanctioned path from a raw body to a message; it is
     // unit-tested directly below. Everything else is tainted.
-    const stripSanitizer = (s: string) => s.replace(/gatewayErrorDetail\([^)]*\)/g, "");
+    const stripSanitizer = (s: string) => s.replace(/providerErrorDetail\([^)]*\)/g, "");
 
     const isMessageSite = (line: string) => /\bnew\s+\w*Error\(|(?:const|let)\s+msg\b/.test(line);
     const sites = source.split("\n").filter(isMessageSite);
@@ -528,7 +510,7 @@ describe("errors carry no user content", () => {
 
     // The scan must actually reject the shapes Copilot flagged, or it proves nothing.
     for (const planted of [
-      'throw new Error("AI Gateway chat " + body);',
+      'throw new Error("Bedrock chat " + body);',
       "throw new Error(body + ' failed');",
       'throw new Error("x".concat(body));',
       "const msg = `${body}`;",
@@ -540,17 +522,17 @@ describe("errors carry no user content", () => {
   });
 });
 
-describe("gatewayErrorDetail", () => {
+describe("providerErrorDetail", () => {
   it("keeps the provider's machine-readable taxonomy", () => {
     const body = JSON.stringify({
       error: { message: "anything at all", type: "invalid_request_error", code: "bad_route" },
     });
-    expect(gatewayErrorDetail(body)).toBe("type=invalid_request_error code=bad_route");
+    expect(providerErrorDetail(body)).toBe("type=invalid_request_error code=bad_route");
   });
 
   it("never keeps the message field, whatever else is present", () => {
     const body = JSON.stringify({ error: { message: "my mother's drinking" } });
-    expect(gatewayErrorDetail(body)).toBe("no machine-readable error code in body");
+    expect(providerErrorDetail(body)).toBe("no machine-readable error code in body");
   });
 
   it("rejects a taxonomy field that is carrying prose rather than an identifier", () => {
@@ -559,88 +541,22 @@ describe("gatewayErrorDetail", () => {
     const body = JSON.stringify({
       error: { code: "the exile who hides", type: "invalid_request_error" },
     });
-    expect(gatewayErrorDetail(body)).toBe("type=invalid_request_error");
+    expect(providerErrorDetail(body)).toBe("type=invalid_request_error");
   });
 
   it("keeps nothing from a body that is not JSON", () => {
-    expect(gatewayErrorDetail("<html><body>502 Bad Gateway: quokka</body></html>")).toBe(
+    expect(providerErrorDetail("<html><body>502 Bad Gateway: quokka</body></html>")).toBe(
       "unparseable error body",
     );
   });
 
   it("keeps nothing from JSON without an error object", () => {
-    expect(gatewayErrorDetail('{"detail":"quokka"}')).toBe("no error object in body");
-    expect(gatewayErrorDetail("null")).toBe("no error object in body");
+    expect(providerErrorDetail('{"detail":"quokka"}')).toBe("no error object in body");
+    expect(providerErrorDetail("null")).toBe("no error object in body");
   });
 
-  it("preserves the no_providers_available signal that ZDR routing depends on", () => {
-    // Classification reads the raw body, but the operator-visible message must still
-    // name the reason a ZDR-only model could not be served (GOO-415).
-    const body = JSON.stringify({ error: { code: "no_providers_available" } });
-    expect(gatewayErrorDetail(body)).toContain("no_providers_available");
-  });
-});
-
-// Zero Data Retention on Vercel AI Gateway (GOO-415) — the retention filter that
-// replaced the retired OpenRouter adapter's data_collection/zdr pair. Asserted because it is one field
-// on a request body with no local effect: nothing fails, nothing looks different,
-// and deleting it would be silent.
-describe("zero data retention guarantee", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  });
-
-  const bodyOf = (fetchMock: ReturnType<typeof vi.fn>) =>
-    JSON.parse((fetchMock.mock.calls[0][1] as { body: string }).body) as Record<string, unknown>;
-
-  // Expected literally rather than by importing gatewayZdrOptions, so a change to
-  // the shipped payload shape fails HERE and has to be mirrored consciously. The
-  // allowlist content itself is shared: the contract test pins the helper to
-  // gatewayAllowedProviders, and this file pins the request bodies to the same list.
-  const zdr = {
-    providerOptions: {
-      gateway: {
-        zeroDataRetention: true,
-        disallowPromptTraining: true,
-        only: [...gatewayAllowedProviders],
-        // Reasoning-honoring providers first — see llm-provider-attribution.test.ts.
-        order: ["deepinfra", "digitalocean", "azure"],
-      },
-    },
-  };
-
-  it("chat() requests only ZDR-compliant gateway routes", async () => {
-    const fetchMock = vi.fn(async () =>
-      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
-    );
-    vi.stubGlobal("fetch", fetchMock);
-    await chat({ model: "m", system: "s", user: "u" });
-    const body = bodyOf(fetchMock);
-    expect(body.providerOptions).toEqual(zdr.providerOptions);
-    expect(requestUrl(fetchMock)).toMatch(/ai-gateway\.vercel\.sh/);
-  });
-
-  it("embed() requests them too, and it carries the entire transcript", async () => {
-    // embedStage passes `cleanedTranscript ?? transcript` — the whole entry, verbatim.
-    const fetchMock = vi.fn(async () => okResponse({ data: [{ embedding: [0.1, 0.2] }] }));
-    vi.stubGlobal("fetch", fetchMock);
-    await embed("the user's entire journal entry");
-    expect(bodyOf(fetchMock).providerOptions).toEqual(zdr.providerOptions);
-  });
-
-  it("sends the same guarantee on both paths, so neither can drift", async () => {
-    const chatFetch = vi.fn(async () =>
-      okResponse({ choices: [{ message: { content: "{}" }, finish_reason: "stop" }] }),
-    );
-    vi.stubGlobal("fetch", chatFetch);
-    await chat({ model: "m", system: "s", user: "u" });
-    const chatZdr = bodyOf(chatFetch).providerOptions;
-    vi.unstubAllGlobals();
-
-    const embedFetch = vi.fn(async () => okResponse({ data: [{ embedding: [0.1] }] }));
-    vi.stubGlobal("fetch", embedFetch);
-    await embed("t");
-    expect(bodyOf(embedFetch).providerOptions).toEqual(chatZdr);
+  it("keeps an identifier-shaped code on its own, so the operator still sees the reason", () => {
+    const body = JSON.stringify({ error: { code: "context_length_exceeded" } });
+    expect(providerErrorDetail(body)).toBe("code=context_length_exceeded");
   });
 });

@@ -6,10 +6,10 @@
 --
 -- PRECONDITIONS (all of them; the guard below checks the ones the database can see):
 --   1. GOO-875 is done and has held: the worker runs LLM_PROVIDER=bedrock with
---      EMBEDDING_DIMENSIONS=1024, and nobody intends to roll it back to the gateway. After this
---      runs, a gateway worker has no column to write, and llm/factory.ts would let it boot.
---      Remove the gateway route (or its 1536 row in worker/src/embedding-width.ts) in the same
---      PR or before it.
+--      EMBEDDING_DIMENSIONS=1024. DONE by GOO-887 (2026-10-01): the gateway route is gone, the
+--      worker refuses LLM_PROVIDER=vercel and any width but 1024 at boot, and
+--      worker/src/embedding-width.ts has no 1536 row. Only worker/src/reembed.ts still reads the
+--      1536 columns, as this guard does; delete that read in the same PR.
 --   2. `node worker/scripts/reembed-1024.ts --dry-run` against production reports 0 pending for
 --      entries, corpus, parts and persons. Run it AFTER the flip, so it also covers entries the
 --      gateway embedded between the first backfill and the flip.

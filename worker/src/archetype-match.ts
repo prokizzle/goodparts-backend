@@ -1,5 +1,5 @@
 import { sql } from "./db.ts";
-import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "./embedding-width.ts";
+import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm.ts";
 
 /**
@@ -19,8 +19,9 @@ import { toVectorLiteral } from "./llm.ts";
  * proposes a name the user may accept or ignore".
  */
 
-/**
- * Minimum cosine similarity for a match to be worth mentioning, on text-embedding-3-small (1536).
+/*
+ * The floor on text-embedding-3-small (1536), the retired gateway route's model (GOO-887), kept
+ * here as the record the Titan floor below was derived from: 0.55.
  *
  * Set from the measurement above rather than guessed. On this corpus the five genuine
  * matches — Inner Critic→Inner Critic 0.677, People-Pleaser→People Pleaser 0.645,
@@ -32,7 +33,6 @@ import { toVectorLiteral } from "./llm.ts";
  * nearest neighbour ALWAYS exists: without it every part gets its least-bad match, and a
  * part resembling nothing would be described to the model as resembling something.
  */
-export const ARCHETYPE_GATEWAY_SIMILARITY_FLOOR = 0.55;
 
 /**
  * Titan V2's floor: 0.38, measured on 2026-10-01 by evals/titan-similarity-thresholds (synthetic,
@@ -56,7 +56,6 @@ export const ARCHETYPE_TITAN_SIMILARITY_FLOOR = 0.38;
  * neither is ported from the other.
  */
 export const ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
-  [GATEWAY_WIDTH]: ARCHETYPE_GATEWAY_SIMILARITY_FLOOR,
   [BEDROCK_WIDTH]: ARCHETYPE_TITAN_SIMILARITY_FLOOR,
 });
 

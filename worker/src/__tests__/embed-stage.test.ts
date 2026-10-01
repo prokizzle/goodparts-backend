@@ -3,8 +3,9 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 /**
  * embedStage's fallback for an input the model rejects as too long (GOO-620).
  *
- * An import may be 20,000 characters, which in a dense script is past text-embedding-3-small's
- * 8,191-token input limit, and the gateway answers that with a 400 and no error code. Embed is an
+ * An import may be 20,000 characters, which in a dense script is past the embedding model's input
+ * limit (Titan V2: 8,192 tokens or 50,000 characters, reported as context_length_exceeded by
+ * llm/bedrock.ts; the retired gateway answered with a 400 and no error code). Embed is an
  * import's only post-enrichment stage, and an entry without a vector is invisible to search and
  * to echoes, so the stage embeds the opening instead of nothing. Only that case changes: a 400 on
  * an input already within the budget, a 400 that names another reason, and every other failure
@@ -37,12 +38,12 @@ const ctx = (transcript: string): StageContext => ({
 });
 
 /**
- * What http-port.ts throws for a permanent embed failure: the status and the gateway's
+ * What http-port.ts throws for a permanent embed failure: the status and the provider's
  * whitelisted error code ride on the error. The code defaults to the over-long-input one; null
  * is a body with no usable code.
  */
 const rejected = (status: number, code: string | null = "context_length_exceeded"): Error =>
-  Object.assign(new Error(`AI Gateway embed ${status}: code=${code ?? "none"}`), {
+  Object.assign(new Error(`Bedrock embed ${status}: code=${code ?? "none"}`), {
     status,
     ...(code === null ? {} : { code }),
   });
@@ -129,7 +130,7 @@ describe("embedStage", () => {
     expect(vectorWrites()).toHaveLength(0);
   });
 
-  it("retries a 400 with no error code, which is how the live gateway answers an over-long input", async () => {
+  it("retries a 400 with no error code, which is how the retired gateway answered an over-long input", async () => {
     // Captured by the GOO-620 smoke import (2026-09-26): a 58,215-byte CJK entry was refused with
     // `AI Gateway embed 400: type=AI_APICallError` and no code, so a code-only gate never fired.
     const text = "心".repeat(20_000);

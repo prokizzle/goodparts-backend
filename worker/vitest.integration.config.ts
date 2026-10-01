@@ -32,7 +32,11 @@ export default defineConfig({
       // The local stack does not serve TLS. db.ts reads this directly from process.env.
       DB_SSL: "disable",
       // config.ts fails fast on these at import; none are exercised here.
-      AI_GATEWAY_API_KEY: "test-key",
+      // Fake AWS keys for the Bedrock adapter's local credential source; no test signs a
+      // request that leaves the machine (fetch is stubbed wherever embed() runs).
+      AWS_ACCESS_KEY_ID: "AKIATESTINTEGRATION",
+      AWS_SECRET_ACCESS_KEY: "integration-test-secret",
+      AWS_SESSION_TOKEN: "",
       ASSEMBLYAI_API_KEY: "test-assemblyai-key",
       PUBLIC_WEBHOOK_BASE: "https://worker.test",
       TRANSCRIPTION_WEBHOOK_SECRET: "test-transcription-secret",

@@ -3,7 +3,6 @@ import { join, relative } from "node:path";
 import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import {
   BEDROCK_WIDTH,
-  GATEWAY_WIDTH,
   embeddingColumns,
   embeddingColumnsFor,
   isEmbeddingOfWidth,
@@ -11,9 +10,10 @@ import {
 } from "../embedding-width.ts";
 
 /**
- * GOO-874: the worker picks its embedding columns from EMBEDDING_DIMENSIONS through one helper,
- * so the 1536 (gateway) and 1024 (Bedrock) vectors never meet. These pin the mapping, what each
- * route selects at boot, and that no other source file names a width or a 1024 column.
+ * GOO-874 gave every 1536 column a 1024 sibling; GOO-887 retired the gateway route and its 1536
+ * row. The worker now reads and writes the 1024 columns only. These pin the mapping, that boot
+ * refuses any other width (the legacy 1536 included), and that no other source file names a
+ * width, a 1024 column, or a legacy 1536 column.
  */
 
 afterEach(() => {
@@ -22,31 +22,20 @@ afterEach(() => {
 });
 
 describe("embeddingColumnsFor", () => {
-  it("maps the gateway width to the original columns", () => {
-    expect(embeddingColumnsFor(1536)).toEqual({
-      dimensions: 1536,
-      vector: "embedding",
-      hash: "embedding_hash",
-      staleOnEntryWrite: "embedding_1024",
-    });
-  });
-
-  it("maps the Bedrock width to the 1024 siblings, and leaves the 1536 column alone on write", () => {
+  it("maps Titan V2's width to the 1024 columns", () => {
     expect(embeddingColumnsFor(1024)).toEqual({
       dimensions: 1024,
       vector: "embedding_1024",
       hash: "embedding_1024_hash",
-      staleOnEntryWrite: null,
     });
   });
 
-  it.each([768, 3072, 0, -1, 1024.5, Number.NaN])("refuses %p, for which the schema has no column", (width) => {
-    expect(() => embeddingColumnsFor(width)).toThrow(/has no schema columns/);
+  it.each([1536, 768, 3072, 0, -1, 1024.5, Number.NaN])("refuses %p, the retired gateway width included", (width) => {
+    expect(() => embeddingColumnsFor(width)).toThrow(/has no schema columns the worker may use/);
     expect(isEmbeddingWidth(width)).toBe(false);
   });
 
   it("is frozen, so no caller can repoint a column at runtime", () => {
-    expect(Object.isFrozen(embeddingColumnsFor(GATEWAY_WIDTH))).toBe(true);
     expect(Object.isFrozen(embeddingColumnsFor(BEDROCK_WIDTH))).toBe(true);
   });
 });
@@ -60,27 +49,21 @@ describe("isEmbeddingOfWidth", () => {
   });
 });
 
-describe("the route selects its columns at boot", () => {
-  it("the gateway (the unit suite's default) reads and writes the 1536 columns", () => {
-    expect(embeddingColumns.dimensions).toBe(1536);
-    expect(embeddingColumns.vector).toBe("embedding");
-  });
-
-  it("Bedrock reads and writes the 1024 columns, recall included", async () => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
-    vi.resetModules();
-    const width = await import("../embedding-width.ts");
-    expect(width.embeddingColumns.vector).toBe("embedding_1024");
+describe("the worker selects its columns at boot", () => {
+  it("reads and writes the 1024 columns by default, recall included", async () => {
+    expect(embeddingColumns.dimensions).toBe(1024);
+    expect(embeddingColumns.vector).toBe("embedding_1024");
     const recall = await import("../recallEvidence.ts");
     expect(recall.RECALL_EMBEDDING_DIM).toBe(1024);
     expect(recall.RECALL_MAX_DISTANCE).toBe(recall.RECALL_MAX_DISTANCE_BY_WIDTH[1024]);
   });
 
-  it("an EMBEDDING_DIMENSIONS with no columns stops the import", async () => {
-    vi.stubEnv("EMBEDDING_DIMENSIONS", "768");
+  it.each(["1536", "768"])("EMBEDDING_DIMENSIONS=%s stops the import", async (width) => {
+    vi.stubEnv("EMBEDDING_DIMENSIONS", width);
     vi.resetModules();
-    await expect(import("../embedding-width.ts")).rejects.toThrow(/EMBEDDING_DIMENSIONS=768 has no schema columns/);
+    await expect(import("../embedding-width.ts")).rejects.toThrow(
+      new RegExp(`EMBEDDING_DIMENSIONS=${width} has no schema columns`),
+    );
   });
 });
 
@@ -111,20 +94,11 @@ describe("embedStage writes the selected column", () => {
     vi.doUnmock("../llm.ts");
   });
 
-  it("the gateway writes embedding and nulls the stale 1024 sibling", async () => {
-    vi.resetModules();
-    const { identifiers, texts } = await runEmbedStage();
-    expect(identifiers).toEqual(["embedding", "embedding_1024"]);
-    expect(texts.some((t) => t.includes("update public.entries"))).toBe(true);
-    expect(texts.some((t) => t.includes("= null"))).toBe(true);
-  });
-
-  it("Bedrock writes embedding_1024 and leaves embedding alone", async () => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
+  it("writes embedding_1024 and never touches the legacy 1536 column", async () => {
     vi.resetModules();
     const { identifiers, texts } = await runEmbedStage();
     expect(identifiers).toEqual(["embedding_1024"]);
+    expect(texts.some((t) => t.includes("update public.entries"))).toBe(true);
     expect(texts.some((t) => t.includes("= null"))).toBe(false);
   });
 });
@@ -153,6 +127,19 @@ describe("no other source file names a width or a 1024 column", () => {
 
   it("names the 1024 columns only in embedding-width.ts", () => {
     const offenders = files.filter((f) => f.rel !== "embedding-width.ts" && /["'`]embedding_1024/.test(f.text));
+    expect(offenders.map((f) => f.rel)).toEqual([]);
+  });
+
+  it("names no legacy 1536 column outside reembed.ts, the contract step's guard mirror", () => {
+    // `embedding` and `embedding_hash` as SQL identifiers: the 1536 columns the contract step
+    // drops. reembed.ts reads `embedding is not null` on purpose (its pending set is the
+    // contract guard's); nothing else in the worker may read or write them (GOO-887).
+    const legacy = /\bembedding(?:_hash)?\s+is\s+(?:not\s+)?null|sql\(\s*["'`]embedding(?:_hash)?["'`]\s*\)/;
+    // The scan must catch the shapes it exists for, or it proves nothing.
+    expect(legacy.test("where embedding is not null")).toBe(true);
+    expect(legacy.test('set ${sql("embedding")} = ${v}')).toBe(true);
+    expect(legacy.test("where embedding_1024 is null")).toBe(false);
+    const offenders = files.filter((f) => f.rel !== "reembed.ts" && legacy.test(f.text));
     expect(offenders.map((f) => f.rel)).toEqual([]);
   });
 });

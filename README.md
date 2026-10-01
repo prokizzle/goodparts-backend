@@ -18,7 +18,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Worker | Node.js 24 (LTS), TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
 | DB access | `postgres` 3.4 (`prepare: false` for Supavisor transaction pooling) |
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
-| LLM / embeddings | Vercel AI Gateway, the only route (DeepSeek V4 Flash + Pro, OpenAI `text-embedding-3-small`) |
+| LLM / embeddings | AWS Bedrock in us-east-1, the only route (DeepSeek V3.2, Qwen3 Next 80B A3B, GLM-5, Amazon Titan Text Embeddings V2 at 1024); the Vercel AI Gateway route was retired 2026-10-01 (GOO-887) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
 | Error reporting | Sentry (`@sentry/node` 10.75.3) — no-op without `SENTRY_DSN` |
 | Worker tests | Vitest 5.0.2 |
@@ -108,17 +108,21 @@ Required worker environment:
 
 ```bash
 DATABASE_URL=postgres://...        # Supabase pooler URL in production
-AI_GATEWAY_API_KEY=...
 ```
+
+Bedrock needs no key here: on Cloud Run the worker trades its service account's ID token through
+STS for one-hour role credentials; locally it reads `AWS_PROFILE` or
+`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
 
 Optional environment, grouped by what it enables:
 
 ```bash
-# LLM routing
-AI_GATEWAY_BASE_URL=https://ai-gateway.vercel.sh/v1
-MODEL_CLEANUP=deepseek/deepseek-v4-flash
-MODEL_ANALYZE=deepseek/deepseek-v4-pro
-MODEL_EMBEDDING=openai/text-embedding-3-small
+# LLM routing (Bedrock only; any other value stops the boot)
+LLM_PROVIDER=bedrock
+EMBEDDING_DIMENSIONS=1024
+MODEL_CLEANUP=qwen.qwen3-next-80b-a3b       # must be in BEDROCK_MODEL_SPECS
+MODEL_ANALYZE=deepseek.v3.2
+MODEL_SYNTHESIZE=zai.glm-5
 
 # Async audio transcription (all four required for the audio path to work)
 ASSEMBLYAI_API_KEY=...
@@ -150,7 +154,7 @@ DB_SSL=disable                     # local development only
 DB_POOL_MAX=5
 ```
 
-Configuration is **fail-closed**: `DATABASE_URL` and `AI_GATEWAY_API_KEY` throw at import if missing, and every shared secret defaults to `""`, which rejects all callers rather than opening a hole. The transcription submit path refuses to run when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because an unreachable callback would burn a paid submission after the audio has already been deleted.
+Configuration is **fail-closed**: `DATABASE_URL` throws at import if missing, an `LLM_PROVIDER` other than `bedrock` or an `EMBEDDING_DIMENSIONS` other than 1024 stops the boot, and every shared secret defaults to `""`, which rejects all callers rather than opening a hole. The transcription submit path refuses to run when `PUBLIC_WEBHOOK_BASE` or `TRANSCRIPTION_WEBHOOK_SECRET` is unset, because an unreachable callback would burn a paid submission after the audio has already been deleted.
 
 ## Project Structure
 
@@ -180,7 +184,7 @@ Each edge function splits into `handler.ts` (all logic plus pure, testable helpe
 - Async long-audio transcription: transient private Storage bucket, AssemblyAI EU submission, webhook completion, and a `pg_cron` reconciliation sweep for lost callbacks.
 - Durable background processing on `pgmq`, with a two-tier failure contract (terminal core stages, best-effort enrichment).
 - LLM analysis for moods, themes, IFS parts, persons, relationships, forecasts, memory, and follow-up prompts.
-- Vector embeddings stored as `halfvec` with HNSW cosine indexes: 1536-wide (text-embedding-3-small, gateway route) and, beside them until the GOO-874 contract step, 1024-wide (Titan V2, Bedrock route).
+- Vector embeddings stored as `halfvec` with HNSW cosine indexes: 1024-wide (Titan V2, Bedrock), which the worker reads and writes, and beside them until the GOO-874 contract step the legacy 1536-wide columns (text-embedding-3-small, from the retired gateway route), which nothing serving touches.
 - Part and person lifecycle RPCs: rename, merge, undo-merge, duplicate detection, and stale-insight expiry.
 - RevenueCat webhook ingestion with idempotent subscription updates and retry-correct status codes.
 - Owner-scoped RLS plus column-level grants that keep billing, quota, queue, and observability state server-only.
@@ -300,7 +304,7 @@ Prompt and model evals — synthetic fixtures only, never real journal text:
 
 ```bash
 cd worker/evals
-export AI_GATEWAY_API_KEY=...
+export AWS_PROFILE=bedrock
 npx promptfoo@latest eval                              # analyze-stage model/cost comparison
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml # prompt-anchoring regression
 npx promptfoo@latest view
@@ -346,7 +350,7 @@ It has no counterpart to `backend-scripts.yml`'s unit tests, supabase-js pin gua
 6. Keep `README.md`, `AGENTS.md`, and `CLAUDE.md` in sync when commands, setup, or architecture change.
 7. Keep changes scoped to the requested behavior — no unrelated refactors, no reverting unrelated working-tree changes.
 
-Never commit `.env`, service-role keys, AI Gateway or AssemblyAI keys, Firebase service-account JSON, or RevenueCat/admin secrets. Never put real user journal text in tests or eval fixtures.
+Never commit `.env`, service-role keys, AWS or AssemblyAI keys, Firebase service-account JSON, or RevenueCat/admin secrets. Never put real user journal text in tests or eval fixtures.
 
 Reference implementations worth reading before writing similar code:
 

@@ -293,6 +293,37 @@ production path sends journal text through Vercel AI Gateway.
   contract step that drops the 1536 objects. That is a code change with its own disclosure
   review, as GOO-864 made the OpenRouter removal.
 
+## Amendment — 2026-10-01: the gateway route is retired (GOO-887)
+
+The GOO-875 amendment planned retirement after two clean weeks on Bedrock. The GOO-862 gate
+review (2026-10-01) blocked on that window: while `gateway.ts`, the `"vercel"` value and the
+mounted `AI_GATEWAY_API_KEY` remained, one env change could send journal text through the
+gateway to providers we hold no contract with (DeepInfra, Together AI, DigitalOcean, OpenAI).
+The owner pulled GOO-887 forward to the same day.
+
+- **One route.** `worker/src/llm/gateway.ts` is deleted. `llm/factory.ts` builds the Bedrock
+  adapter only. `LLM_PROVIDER` accepts unset or `"bedrock"`; `"vercel"` stops the boot with a
+  message saying the route is retired, and any other value stops it as before. `config.ts` has
+  no `AI_GATEWAY_API_KEY`, `AI_GATEWAY_BASE_URL` or gateway model defaults, and the response
+  parsing that read the gateway's routing metadata (`servingProviderFromResponse`) is gone:
+  `llm_calls.provider` is the adapter's own name.
+- **One width.** `EMBEDDING_DIMENSIONS` defaults to 1024, and any other value stops the boot.
+  `embedding-width.ts` has no 1536 row, and no serving code path reads or writes the 1536
+  columns. They stay in the schema, untouched, until the GOO-874 contract step drops them (its
+  own PR; `context/drafts/goo-874-embedding-1024-runbook.md`, step 7). The one reader left is
+  `worker/src/reembed.ts`, whose pending set mirrors the contract guard on purpose.
+- **No rollback by env.** `service.yaml` no longer mounts `AI_GATEWAY_API_KEY`. Going back to
+  the gateway, or to any second route, is a reviewed code change with its own amendment here,
+  a `subprocessors.json` entry and the privacy contract tests updated, as GOO-864 required.
+- **Evals.** The promptfoo configs' gateway baseline providers are removed; every eval runs on
+  Bedrock (`worker/evals/README.md`).
+- **Disclosure.** The AI Gateway provider list and its two paragraphs are removed from
+  `subprocessors.json`, `/privacy` and `/consumer-health-privacy`.
+- **Enforced by** `gateway-privacy-contract.test.ts` (no gateway host, key or payload in any
+  shipped worker or edge source or eval config; exactly one adapter; no key in `service.yaml`)
+  and `backend/scripts/provider-disclosure.test.mjs` (one route; no gateway section in the
+  inventory or on either page). OpenRouter stays forbidden in both.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)
@@ -313,3 +344,4 @@ production path sends journal text through Vercel AI Gateway.
 - **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock directly
 - **Amended**: 2026-09-30 (GOO-872): the worker gains a Bedrock adapter; the gateway is removed at cut-over (GOO-875)
 - **Amended**: 2026-10-01 (GOO-875): the worker runs on Bedrock; the gateway is kept only as the rollback until its key is revoked
+- **Amended**: 2026-10-01 (GOO-887): the gateway route is retired; Bedrock is the only route and 1024 the only width

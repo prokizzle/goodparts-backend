@@ -9,9 +9,9 @@ import type { Stage } from "./types.ts";
 /**
  * Completion budget for the detection call. Was 1024, sized for the JSON roster alone.
  *
- * `config.models.analyze` is a REASONING model, and suppression is a request the gateway may
- * not deliver (see gateway.ts's 2026-09-23 note), so this has to cover reasoning + content or
- * the stage dies before it writes a byte. Measured on entry 50b634f4: a 1024 budget came back
+ * `config.models.analyze` was a REASONING model on the retired gateway route (GOO-887), where
+ * suppression was a request a provider might not honor (the 2026-09-23 incident), so this
+ * covers reasoning + content or the stage dies before it writes a byte. Measured on entry 50b634f4: a 1024 budget came back
  * having spent 1115 tokens reasoning, 2048 spent 2117 — both cut off mid-thought, both
  * terminal for the entry. The analyze stage, on this same model and a comparable prompt,
  * settled at 4031 reasoning tokens once given room, so 4096 is the first value with evidence

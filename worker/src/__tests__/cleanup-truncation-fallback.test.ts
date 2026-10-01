@@ -51,8 +51,6 @@ function truncated(): Response {
 type Call = [string, RequestInit];
 
 async function loadUnderBedrock() {
-  vi.stubEnv("LLM_PROVIDER", "bedrock");
-  vi.stubEnv("AI_GATEWAY_API_KEY", "");
   vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIATEST");
   vi.stubEnv("AWS_SECRET_ACCESS_KEY", "secret");
   vi.resetModules();

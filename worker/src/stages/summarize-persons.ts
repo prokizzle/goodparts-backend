@@ -220,7 +220,7 @@ export const summarizePersonsStage: Stage = {
 
     // Bounded, not serial: the per-person summaries are independent (each reads its own
     // mentions, writes its own persons row). 4 matches detect-duplicates'
-    // EMBED_CONCURRENCY — gentle on the gateway, ~Nx faster on multi-person entries.
+    // EMBED_CONCURRENCY — gentle on the provider, ~Nx faster on multi-person entries.
     // summarizeOnePerson never rejects (see its doc comment) — mapWithConcurrency
     // cannot cancel an in-flight worker, so a rejection here would let up to 3 others
     // keep running past this await, unawaited.

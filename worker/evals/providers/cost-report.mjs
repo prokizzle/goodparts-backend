@@ -7,7 +7,7 @@
 // Mistral Large 3 about 8x too high and DeepSeek V3.2 and Ministral 3 at zero). So a
 // provider whose label carries "$<input>/$<output>" (USD per 1M tokens, as every entry in
 // bedrock-candidates.yaml does) is priced from its label; any other provider, such as the
-// gateway baseline, keeps promptfoo's figure, marked "(promptfoo)".
+// judge, keeps promptfoo's figure, marked "(promptfoo)".
 import { readFileSync } from "node:fs";
 
 const PRICE_IN_LABEL = /\$(\d+(?:\.\d+)?)\/\$(\d+(?:\.\d+)?)/;

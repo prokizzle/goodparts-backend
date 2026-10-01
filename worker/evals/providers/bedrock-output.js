@@ -4,8 +4,8 @@
 // would parse: the body of a ```json fence if there is one, else the text itself, else the first
 // balanced {...} object in it. The worker sends no response_format, so a fenced or lightly
 // wrapped answer parses in production; without this, `is-json` would fail a Bedrock candidate
-// for something production accepts, while the gateway baseline sends response_format
-// json_object and never meets the case. A reply production could NOT parse is returned as is,
+// for something production accepts. (The gateway baseline, removed with the gateway route in
+// GOO-887, sent response_format json_object and never met the case.) A reply production could NOT parse is returned as is,
 // so it still fails.
 const FENCE = /```(?:json)?\s*([\s\S]*?)```/i;
 

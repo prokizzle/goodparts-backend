@@ -6,21 +6,29 @@ import {
   passesFloor,
 } from "../archetype-match.ts";
 
+/**
+ * The first floor, 0.55, was measured on text-embedding-3-small (1536), the retired gateway route's
+ * model (GOO-887). Its measurement is kept here as the record of the rule the Titan floor (0.38,
+ * titan-similarity-thresholds.test.ts) reapplies: the floor sits just above the band where a
+ * generic archetype attracts everything. Those similarities only mean anything at that floor.
+ */
+const LEGACY_1536_FLOOR = 0.55;
+
 describe("passesFloor", () => {
-  it("admits the similarities that were genuine matches when measured", () => {
+  it("admitted the similarities that were genuine matches when measured on 1536", () => {
     // Inner Critic→Inner Critic, People-Pleaser→People Pleaser, Caretaker→Caretaker,
     // Gatekeeper→Guarded Part, Caretaker→Caretaker. Every one a real correspondence.
     for (const s of [0.677, 0.645, 0.64, 0.563, 0.561]) {
-      expect(passesFloor(s)).toBe(true);
+      expect(passesFloor(s, LEGACY_1536_FLOOR)).toBe(true);
     }
   });
 
-  it("rejects the band where Caretaker was a generic attractor", () => {
+  it("rejected the band where Caretaker was a generic attractor on 1536", () => {
     // Everything from 0.514 down matched "Caretaker" for anything vaguely tending or
     // watchful. A nearest neighbour ALWAYS exists; without the floor each of these would
     // be described to the model as a resemblance.
     for (const s of [0.514, 0.504, 0.496, 0.479, 0.464, 0.412, 0.242]) {
-      expect(passesFloor(s)).toBe(false);
+      expect(passesFloor(s, LEGACY_1536_FLOOR)).toBe(false);
     }
   });
 
@@ -38,11 +46,11 @@ describe("passesFloor", () => {
     expect(passesFloor(-1)).toBe(false);
   });
 
-  it("sits between the measured noise ceiling and the measured match floor", () => {
-    // The property that survives re-tuning: whatever the number is, it must separate the
-    // two populations the measurement found.
-    expect(ARCHETYPE_SIMILARITY_FLOOR).toBeGreaterThan(0.514);
-    expect(ARCHETYPE_SIMILARITY_FLOOR).toBeLessThanOrEqual(0.561);
+  it("runs on Titan's measured floor, which sits between that eval's noise ceiling and match floor", () => {
+    // The property that survives re-tuning, on the model the worker runs (GOO-880): a generic
+    // name resembling nothing reached 0.349, and the floor sits 0.03 above it.
+    expect(ARCHETYPE_SIMILARITY_FLOOR).toBe(0.38);
+    expect(ARCHETYPE_SIMILARITY_FLOOR).toBeGreaterThan(0.349);
   });
 });
 

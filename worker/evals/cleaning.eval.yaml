@@ -23,24 +23,8 @@ env:
 
 # Plain text, not JSON: the stage sends no json flag, so neither baseline sets response_format.
 providers:
-  - id: openai:chat:deepseek/deepseek-v4-flash
-    label: cleaning (production model)
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.1
-      max_tokens: 4096
-      passthrough:
-        reasoning: { effort: "none" }
-  - id: openai:chat:deepseek/deepseek-v4-pro
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.1
-      max_tokens: 4096
-      passthrough:
-        reasoning: { effort: "none" }
-  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  # Bedrock candidates (GOO-871), the production lineup among them. The gateway baseline that
+  # ran beside them was removed with the gateway route (GOO-887): no eval calls the gateway.
   - file://providers/bedrock-candidates.yaml
 
 defaultTest:

@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
+import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
@@ -25,7 +25,7 @@ const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see em
  * per embedding model (GOO-880). A pair without both embeddings is gated on the heuristic alone,
  * at detect-duplicates' HEURISTIC_ONLY_GATE (0.3).
  *
- * 1536, text-embedding-3-small: 0.3, as for parts.
+ * 1536, text-embedding-3-small (retired with the gateway route, GOO-887): 0.3, as for parts.
  *
  * 1024, Titan V2: 0.22, at 0.25 / 0.75, measured on 2026-10-01 by evals/titan-similarity-thresholds.
  * The synthetic set has 11 duplicate person pairs, such as "Mom (mother)" / "my mother (mother)" or
@@ -37,7 +37,6 @@ const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see em
  * 0.5 / 0.5, with 0.3 or a lowered gate, 7 do.
  */
 export const PERSON_DUPLICATE_GATE_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
-  [GATEWAY_WIDTH]: 0.3,
   [BEDROCK_WIDTH]: 0.22,
 });
 /** The selected route's gate, fixed at boot with its width (embedding-width.ts). */

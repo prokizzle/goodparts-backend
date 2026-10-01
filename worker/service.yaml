@@ -190,21 +190,15 @@ spec:
             # clients by design.
             - name: SENTRY_DSN
               value: https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176
-            # LLM route (GOO-864, GOO-872, GOO-875). Amazon Bedrock in us-east-1, called directly:
-            # background journal analysis and every embedding the worker writes. The worker boots
-            # on unset, "vercel" or "bedrock" and refuses anything else (llm/factory.ts).
-            #
-            # Cut-over approved 2026-10-01 (GOO-875), after GOO-874's expand migration and the 1024
-            # backfill (worker/scripts/reembed-1024.ts; context/drafts/goo-874-embedding-1024-runbook.md).
-            # Titan V2 writes 1024-wide vectors to the embedding_1024 columns, so the two values
-            # below move together: the worker refuses to boot when EMBEDDING_DIMENSIONS and the
-            # route disagree, and embedding-width.ts picks the columns from the width.
-            #
-            # Rollback = delete these two entries (unset is the gateway at 1536) and run
-            # ./worker/deploy-config.sh, with the interim gateway wording restored in
-            # subprocessors.json in the same PR (decision 005, GOO-875 amendment). That is why
-            # AI_GATEWAY_API_KEY stays mounted below until the flip has held for two clean
-            # weeks; then the key is revoked and the mount goes.
+            # LLM route (GOO-864, GOO-872, GOO-875, GOO-887). Amazon Bedrock in us-east-1, called
+            # directly: background journal analysis and every embedding the worker writes. It is the
+            # only route: the Vercel AI Gateway route was retired on 2026-10-01 (GOO-887), and the
+            # worker refuses LLM_PROVIDER="vercel" (or anything but unset/"bedrock") at boot
+            # (llm/factory.ts). Titan V2 writes 1024-wide vectors to the embedding_1024 columns, and
+            # the worker refuses any other EMBEDDING_DIMENSIONS. Unset means the same as both values
+            # below; they stay explicit so this file states the route. There is no env rollback:
+            # going back to a gateway would be a reviewed PR with a decision-005 amendment and a
+            # subprocessors.json entry, not a flip here.
             - name: LLM_PROVIDER
               value: bedrock
             - name: EMBEDDING_DIMENSIONS
@@ -232,14 +226,6 @@ spec:
               valueFrom:
                 secretKeyRef:
                   name: SUPABASE_SERVICE_ROLE_KEY
-                  key: latest
-            # Vercel AI Gateway (GOO-415). Unused since the Bedrock cut-over (GOO-875): config.ts
-            # does not require it under LLM_PROVIDER=bedrock. Kept mounted only so the rollback
-            # above is an env change; revoke the key and remove this mount after two clean weeks.
-            - name: AI_GATEWAY_API_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: AI_GATEWAY_API_KEY
                   key: latest
             - name: ASSEMBLYAI_API_KEY
               valueFrom:

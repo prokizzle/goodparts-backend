@@ -3,14 +3,13 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
-  ARCHETYPE_GATEWAY_SIMILARITY_FLOOR,
   ARCHETYPE_SIMILARITY_FLOOR,
   ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH,
   ARCHETYPE_TITAN_SIMILARITY_FLOOR,
   passesFloor,
 } from "../archetype-match.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
-import { BEDROCK_WIDTH, GATEWAY_WIDTH } from "../embedding-width.ts";
+import { BEDROCK_WIDTH } from "../embedding-width.ts";
 import {
   BLEND_WEIGHTS,
   BLEND_WEIGHTS_BY_WIDTH,
@@ -92,7 +91,18 @@ const fixture = JSON.parse(readFileSync(join(EVAL, "fixture.json"), "utf8")) as 
 const results = JSON.parse(readFileSync(join(EVAL, "results.json"), "utf8")) as Results;
 const regression = JSON.parse(readFileSync(join(EVAL, "regression-vectors.json"), "utf8")) as Regression;
 const TITAN_WEIGHTS = BLEND_WEIGHTS_BY_WIDTH[BEDROCK_WIDTH];
-const GATEWAY_WEIGHTS = BLEND_WEIGHTS_BY_WIDTH[GATEWAY_WIDTH];
+/**
+ * The text-embedding-3-small (1536) values the retired gateway route ran on (GOO-887). The source
+ * no longer carries them; they stay here as the "ported unchanged" baseline the replays below
+ * hold the measured Titan values against.
+ */
+const LEGACY_1536 = Object.freeze({
+  archetypeFloor: 0.55,
+  partGate: 0.3,
+  personGate: 0.3,
+  weights: Object.freeze({ heuristic: 0.5, embedding: 0.5 }),
+});
+const GATEWAY_WEIGHTS = LEGACY_1536.weights;
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -100,13 +110,11 @@ afterEach(() => {
 });
 
 describe("per-width thresholds (GOO-880)", () => {
-  it("keeps every text-embedding-3-small value exactly and adds the measured Titan ones", () => {
-    expect(ARCHETYPE_GATEWAY_SIMILARITY_FLOOR).toBe(0.55);
-    expect(ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH).toEqual({ [GATEWAY_WIDTH]: 0.55, [BEDROCK_WIDTH]: 0.38 });
-    expect(PART_DUPLICATE_GATE_BY_WIDTH).toEqual({ [GATEWAY_WIDTH]: 0.3, [BEDROCK_WIDTH]: 0.19 });
-    expect(PERSON_DUPLICATE_GATE_BY_WIDTH).toEqual({ [GATEWAY_WIDTH]: 0.3, [BEDROCK_WIDTH]: 0.22 });
+  it("carries the measured Titan values only: the 1536 row went with the gateway (GOO-887)", () => {
+    expect(ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH).toEqual({ [BEDROCK_WIDTH]: 0.38 });
+    expect(PART_DUPLICATE_GATE_BY_WIDTH).toEqual({ [BEDROCK_WIDTH]: 0.19 });
+    expect(PERSON_DUPLICATE_GATE_BY_WIDTH).toEqual({ [BEDROCK_WIDTH]: 0.22 });
     expect(BLEND_WEIGHTS_BY_WIDTH).toEqual({
-      [GATEWAY_WIDTH]: { heuristic: 0.5, embedding: 0.5 },
       [BEDROCK_WIDTH]: { heuristic: 0.25, embedding: 0.75 },
     });
     // The heuristic-only path has no embedding to scale, so it is one value on both routes.
@@ -123,40 +131,27 @@ describe("per-width thresholds (GOO-880)", () => {
     expect(results.personDuplicates.weights).toEqual(TITAN_WEIGHTS);
   });
 
-  it("selects the gateway's values in the unit suite (1536)", () => {
-    expect(ARCHETYPE_SIMILARITY_FLOOR).toBe(0.55);
-    expect(PART_DUPLICATE_GATE).toBe(0.3);
-    expect(PERSON_DUPLICATE_GATE).toBe(0.3);
-    expect(BLEND_WEIGHTS).toEqual({ heuristic: 0.5, embedding: 0.5 });
-  });
-
-  it("selects the Titan values on the Bedrock route (1024)", async () => {
-    vi.stubEnv("LLM_PROVIDER", "bedrock");
-    vi.stubEnv("AI_GATEWAY_API_KEY", "");
-    vi.resetModules();
-    const archetype = await import("../archetype-match.ts");
-    const parts = await import("../stages/detect-duplicates.ts");
-    const persons = await import("../stages/detect-person-duplicates.ts");
-    expect(archetype.ARCHETYPE_SIMILARITY_FLOOR).toBe(0.38);
-    expect(parts.PART_DUPLICATE_GATE).toBe(0.19);
-    expect(persons.PERSON_DUPLICATE_GATE).toBe(0.22);
-    expect(parts.BLEND_WEIGHTS).toEqual({ heuristic: 0.25, embedding: 0.75 });
-    // The defaults follow the selected width. Two parts sharing nothing at cosine 0.4 blend to
-    // 0.3 on Bedrock (0.75 x 0.4), past 0.19, and to 0.2 on the gateway, short of 0.3.
-    expect(archetype.passesFloor(0.4)).toBe(true);
-    expect(archetype.passesFloor(0.37)).toBe(false);
+  it("selects the Titan values at boot (1024, the only width)", () => {
+    expect(ARCHETYPE_SIMILARITY_FLOOR).toBe(0.38);
+    expect(PART_DUPLICATE_GATE).toBe(0.19);
+    expect(PERSON_DUPLICATE_GATE).toBe(0.22);
+    expect(BLEND_WEIGHTS).toEqual({ heuristic: 0.25, embedding: 0.75 });
+    // Two parts sharing nothing at cosine 0.4 blend to 0.3 (0.75 x 0.4), past 0.19; at the
+    // retired 1536 weights they blended to 0.2, short of that route's 0.3.
+    expect(passesFloor(0.4)).toBe(true);
+    expect(passesFloor(0.37)).toBe(false);
     const a = { id: "a", name: "A", canonical_name: "a", role_category: "MANAGER", description: null, frequency: 1, embedding: null, embedding_hash: null };
     const b = { ...a, id: "b", name: "B", canonical_name: "b", role_category: "EXILE" };
-    expect(parts.selectCandidatePairs([a, b], [unit(1), unit(0.4)])).toHaveLength(1);
-    expect(selectPartPairs([a, b], [unit(1), unit(0.4)])).toHaveLength(0);
+    expect(selectPartPairs([a, b], [unit(1), unit(0.4)])).toHaveLength(1);
+    expect(selectPartPairs([a, b], [unit(1), unit(0.4)], LEGACY_1536.partGate, LEGACY_1536.weights)).toHaveLength(0);
   });
 });
 
 describe("passesFloor at each width", () => {
-  it("admits 0.4 on Titan and rejects it on text-embedding-3-small", () => {
+  it("admits 0.4 on Titan, which the retired text-embedding-3-small floor rejected", () => {
     expect(passesFloor(0.4, ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH[BEDROCK_WIDTH])).toBe(true);
-    expect(passesFloor(0.4, ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH[GATEWAY_WIDTH])).toBe(false);
-    expect(passesFloor(0.4)).toBe(false);
+    expect(passesFloor(0.4, LEGACY_1536.archetypeFloor)).toBe(false);
+    expect(passesFloor(0.4)).toBe(true);
   });
 
   it("is inclusive at each width's floor and still refuses a broken similarity", () => {
@@ -176,7 +171,7 @@ describe("passesCandidateGate", () => {
     // The same 0.2 with no embeddings is the name + role heuristic alone: not Titan's to lower.
     expect(passesCandidateGate(0.2, false, titan)).toBe(false);
     expect(passesCandidateGate(0.3, false, titan)).toBe(true);
-    expect(passesCandidateGate(0.2, true, PART_DUPLICATE_GATE_BY_WIDTH[GATEWAY_WIDTH])).toBe(false);
+    expect(passesCandidateGate(0.2, true, LEGACY_1536.partGate)).toBe(false);
   });
 
   it("does not let a shared role alone pass the Titan gate", () => {
@@ -283,8 +278,8 @@ describe("replay: the archetype floor on Titan's scores", () => {
 
   it("would withhold nearly every hint if the 1536 floor were ported unchanged", () => {
     // The reason the floor is per width: Titan's right matches mostly sit below 0.55.
-    expect(decide(ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH[GATEWAY_WIDTH]).recall).toBeLessThan(0.15);
-    expect(decide(ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH[GATEWAY_WIDTH], "rename-candidate").right).toBe(0);
+    expect(decide(LEGACY_1536.archetypeFloor).recall).toBeLessThan(0.15);
+    expect(decide(LEGACY_1536.archetypeFloor, "rename-candidate").right).toBe(0);
   });
 
   it("is reproduced through the same text composition the stage embeds", () => {
@@ -333,6 +328,7 @@ describe.each([
     pairs: fixture.partPairs,
     cosines: results.replay.partPairs,
     byWidth: PART_DUPLICATE_GATE_BY_WIDTH,
+    legacyGate: LEGACY_1536.partGate,
     measured: results.partDuplicates,
     heuristic: (a: string, b: string) => partHeuristic(dupPart(a), dupPart(b)),
     sent: (a: string, b: string, cos: number, gate: number, w: typeof TITAN_WEIGHTS) =>
@@ -343,12 +339,13 @@ describe.each([
     pairs: fixture.personPairs,
     cosines: results.replay.personPairs,
     byWidth: PERSON_DUPLICATE_GATE_BY_WIDTH,
+    legacyGate: LEGACY_1536.personGate,
     measured: results.personDuplicates,
     heuristic: (a: string, b: string) => personHeuristic(dupPerson(a), dupPerson(b)),
     sent: (a: string, b: string, cos: number, gate: number, w: typeof TITAN_WEIGHTS) =>
       selectPersonPairs([dupPerson(a), dupPerson(b)], [unit(1), unit(cos)], gate, w).length === 1,
   },
-])("replay: the $stage duplicate gate on Titan's cosines", ({ pairs, cosines, byWidth, measured, heuristic, sent }) => {
+])("replay: the $stage duplicate gate on Titan's cosines", ({ pairs, cosines, byWidth, legacyGate, measured, heuristic, sent }) => {
   const cosineOf = new Map(cosines.map((c) => [c.id, c.cosine]));
   const passed = (keep: (p: (typeof pairs)[number]) => boolean, gate: number, w: typeof TITAN_WEIGHTS) =>
     pairs.filter((p) => keep(p) && sent(p.a, p.b, cosineOf.get(p.id)!, gate, w));
@@ -384,7 +381,7 @@ describe.each([
 
   it("would drop duplicates before the LLM if the 1536 gate and weights were ported unchanged", () => {
     const duplicates = pairs.filter((p) => p.label === "duplicate").length;
-    expect(passed((p) => p.label === "duplicate", byWidth[GATEWAY_WIDTH], GATEWAY_WEIGHTS).length).toBeLessThan(duplicates);
+    expect(passed((p) => p.label === "duplicate", legacyGate, GATEWAY_WEIGHTS).length).toBeLessThan(duplicates);
   });
 });
 
@@ -432,7 +429,7 @@ describe.each([
 
   it("keeps more duplicates there than the 1536 weights do, whatever their gate", () => {
     // The reason the blend is per width: at 0.5 / 0.5 a shared role outranks Titan's semantic signal.
-    expect(keptAt(titanGate, TITAN_WEIGHTS)).toBeGreaterThan(keptAt(PART_DUPLICATE_GATE_BY_WIDTH[GATEWAY_WIDTH], GATEWAY_WEIGHTS));
+    expect(keptAt(titanGate, TITAN_WEIGHTS)).toBeGreaterThan(keptAt(LEGACY_1536.partGate, GATEWAY_WEIGHTS));
     expect(keptAt(titanGate, TITAN_WEIGHTS)).toBeGreaterThan(measured.roster.atPortedWeightsLowGate.duplicatesInTop);
   });
 });

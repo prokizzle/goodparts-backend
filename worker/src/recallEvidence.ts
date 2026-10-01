@@ -1,5 +1,5 @@
 import { sql } from "./db.ts";
-import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, isEmbeddingOfWidth, type EmbeddingWidth } from "./embedding-width.ts";
+import { BEDROCK_WIDTH, embeddingColumns, isEmbeddingOfWidth, type EmbeddingWidth } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm.ts";
 import { isUuid } from "./util.ts";
 
@@ -64,9 +64,8 @@ export const RECALL_TITAN_MAX_DISTANCE = 0.8;
  * embedding model (GOO-874). An absolute floor depends on the model's similarity distribution, so
  * each width carries its own number and none is ported from the other.
  *
- * 1536, text-embedding-3-small: 0.8, a similarity of 0.2. That model puts unrelated short texts
- * below 0.2 and related ones well above it. Provisional until the answer path (GOO-788) has real
- * questions to tune on.
+ * 1536, text-embedding-3-small (retired with the gateway route, GOO-887): 0.8, a similarity of
+ * 0.2. That model put unrelated short texts below 0.2 and related ones well above it.
  *
  * 1024, Titan Text Embeddings V2 (normalize: true): RECALL_TITAN_MAX_DISTANCE, measured.
  *
@@ -74,7 +73,6 @@ export const RECALL_TITAN_MAX_DISTANCE = 0.8;
  * (recall-threshold.integration.test.ts holds that test for 1024).
  */
 export const RECALL_MAX_DISTANCE_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
-  [GATEWAY_WIDTH]: 0.8,
   [BEDROCK_WIDTH]: RECALL_TITAN_MAX_DISTANCE,
 });
 

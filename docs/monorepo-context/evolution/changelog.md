@@ -8,6 +8,9 @@
   any of its distinct ids, and otherwise settles the row as covered. Needs a worker redeploy and
   `person:read` on the PostHog key; until then the rows wait in the inbox.
 - App decision 032 records the rule, the admit-by-kind change and the remaining Open edge.
+## 2026-10-01 — Vercel AI Gateway retired (GOO-887)
+
+- Cross-surface: the worker, the edge functions, the evals and the web disclosure now name a single LLM route, Amazon Bedrock (us-east-1). `llm/gateway.ts`, the `AI_GATEWAY_API_KEY` mount and every `ai-gateway.vercel.sh` provider are removed. `LLM_PROVIDER=vercel` fails the boot. The root README and the backend and web records describe Bedrock only. Pulled forward from 2026-10-15 under the GOO-862 release-gate decision. The stacked PR rewrites the Vercel platform entry for the connector-off state.
 
 ## 2026-10-01 — Claim handoff records the anonymous source's RevenueCat customer (GOO-881)
 

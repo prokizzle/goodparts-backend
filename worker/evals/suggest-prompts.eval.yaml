@@ -5,7 +5,7 @@
 # cheapest/best" but "does the prompt reliably produce ANCHORED questions".
 #
 # Run from worker/evals/:
-#   AI_GATEWAY_API_KEY=... npx promptfoo@latest eval -c suggest-prompts.eval.yaml
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 #   npx promptfoo@latest view
 #
 # Records below are SYNTHETIC — never commit real user parts, descriptions or summaries
@@ -36,19 +36,8 @@ env:
   AWS_BEDROCK_MAX_TOKENS: "800"
 
 providers:
-  - id: openai:chat:deepseek/deepseek-v4-pro
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.5
-      response_format: { type: json_object }
-  - id: openai:chat:deepseek/deepseek-v4-flash
-    config:
-      apiBaseUrl: https://ai-gateway.vercel.sh/v1
-      apiKeyEnvar: AI_GATEWAY_API_KEY
-      temperature: 0.5
-      response_format: { type: json_object }
-  # Bedrock candidates (GOO-871): one shared list, run beside the gateway baseline above.
+  # Bedrock candidates (GOO-871), the production lineup among them. The gateway baseline that
+  # ran beside them was removed with the gateway route (GOO-887): no eval calls the gateway.
   - file://providers/bedrock-candidates.yaml
 
 defaultTest:

@@ -1,5 +1,6 @@
 /**
- * AWS Bedrock adapter (GOO-872): us-east-1, called directly, no gateway in between.
+ * AWS Bedrock adapter (GOO-872): us-east-1, called directly, no intermediary. The only LLM
+ * route since the Vercel AI Gateway route was retired (GOO-887).
  *
  * Chat goes to Bedrock's OpenAI-compatible Chat Completions path on bedrock-runtime, so the
  * shared engine (http-port.ts) keeps owning retry, the truncation ladder, telemetry and the
@@ -11,9 +12,8 @@
  * STS for the goodparts-worker-bedrock role; never a static key. See aws-sigv4.ts for why
  * SigV4 rather than a minted Bedrock API key.
  *
- * Privacy has no request field here. The gateway's providerOptions (ZDR, allowlist) have no
- * Bedrock equivalent and would be rejected; what replaces them is WHERE requests go and what
- * the account allows: one host in us-east-1 (asserted, not configurable), the account's
+ * Privacy has no request field here: there is no per-request retention or routing flag to send.
+ * What carries it is WHERE requests go and what the account allows: one host in us-east-1 (asserted, not configurable), the account's
  * data-retention mode `none` (GOO-870), which makes a model that needs retention FAIL rather
  * than store (classified below as permanent, and paged), and an IAM policy that allows only
  * the four models in BEDROCK_MODEL_SPECS. The edge functions' bedrock.ts copies (GOO-873)

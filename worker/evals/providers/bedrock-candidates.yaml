@@ -1,7 +1,8 @@
 # Bedrock candidate models (GOO-871). Shared by every eval config through
 #   providers:
 #     - file://providers/bedrock-candidates.yaml
-# so each config runs every candidate beside its gateway baseline without repeating this list.
+# so each config runs every candidate without repeating this list. (The gateway baseline that
+# ran beside them was removed with the gateway route, GOO-887.)
 #
 # Sampling is NOT set here. Each eval config sets it for its own stage through its top-level
 # `env:` block (AWS_BEDROCK_TEMPERATURE, AWS_BEDROCK_MAX_TOKENS), which promptfoo's Bedrock
@@ -16,8 +17,8 @@
 # out of the output, as the worker reads only the answer (message.content).
 #
 # Output: bedrock-output.js reduces each reply to what the worker's extractJsonObject
-# (llm/shared.ts) would parse (a ```json fence body, or the first balanced object). The gateway
-# baseline sends response_format json_object; Bedrock Converse has no JSON mode for these
+# (llm/shared.ts) would parse (a ```json fence body, or the first balanced object). The retired
+# gateway baseline sent response_format json_object; Bedrock Converse has no JSON mode for these
 # models and production sends none, so a fence production accepts must not fail `is-json`.
 # The `:bedrockOutput` suffix is required: without a function name, promptfoo inlines a
 # file:// reference found in a provider file as text, and the ES module fails to compile.

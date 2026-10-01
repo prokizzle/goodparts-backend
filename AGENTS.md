@@ -71,8 +71,9 @@ Required worker environment:
 
 ```bash
 DATABASE_URL=postgres://...
-AI_GATEWAY_API_KEY=...
 ```
+
+The LLM route is AWS Bedrock in us-east-1 with no key in the environment: on Cloud Run the worker trades its service account's ID token through STS; locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
 
 Useful local-only environment:
 
@@ -81,7 +82,7 @@ DB_SSL=disable
 PORT=8080
 ```
 
-Production or integration environments may also set `AI_GATEWAY_BASE_URL`, `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, `DB_POOL_MAX`, and the vendor-erasure keys `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_API_HOST`, `REVENUECAT_V2_SECRET_API_KEY` and `REVENUECAT_PROJECT_ID` (GOO-867, GOO-883; unset leaves those deletion_register rows pending, and a RevenueCat key without a valid project id stops the boot).
+Production or integration environments may also set `LLM_PROVIDER` (`bedrock` only), `EMBEDDING_DIMENSIONS` (`1024` only), `MODEL_CLEANUP`, `MODEL_ANALYZE`, `MODEL_EMBEDDING`, `PGMQ_VT_SECONDS`, `PGMQ_BATCH`, `IDLE_POLL_MS`, `MAX_ATTEMPTS`, `REVENUECAT_WEBHOOK_SECRET`, `ADMIN_SECRET`, `DB_POOL_MAX`, and the vendor-erasure keys `POSTHOG_PERSONAL_API_KEY`, `POSTHOG_PROJECT_ID`, `POSTHOG_API_HOST`, `REVENUECAT_V2_SECRET_API_KEY` and `REVENUECAT_PROJECT_ID` (GOO-867, GOO-883; unset leaves those deletion_register rows pending, and a RevenueCat key without a valid project id stops the boot).
 
 ## Development Workflow
 
@@ -157,7 +158,7 @@ Analyze-stage evals:
 
 ```bash
 cd worker/evals
-export AI_GATEWAY_API_KEY=...
+export AWS_PROFILE=bedrock
 npx promptfoo@latest eval
 npx promptfoo@latest view
 ```
@@ -190,7 +191,7 @@ Scripts:
 
 ## Security Considerations
 
-- Never commit `.env`, service-role keys, AI Gateway keys, Firebase service-account JSON, or RevenueCat/admin secrets.
+- Never commit `.env`, service-role keys, AWS keys, Firebase service-account JSON, or RevenueCat/admin secrets.
 - `DATABASE_URL` in production should use the Supabase pooler URL. The worker uses `prepare: false` to support transaction pooling.
 - Client access must go through RLS, grants, and RPCs. Do not grant broad table access to `anon` or `authenticated`.
 - Subscription and trial fields on `profiles` are server-managed. Clients must not be able to self-grant paid status or reset trial counters.

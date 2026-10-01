@@ -31,6 +31,39 @@
   Its case 7 now really runs without a JWT: Gus's claims had leaked into it. New
   `posthog_orphan_admit_test.sql` (17) covers ownership, admit-by-kind, `settled_as` and
   grants. Worker unit and integration tests cover the drain and the SQL helpers.
+## 2026-10-01 — The Vercel AI Gateway route is retired (GOO-887)
+
+- Pulled forward from 2026-10-15 after the GOO-862 gate review blocked on it: one env flip could
+  still send journal text through the gateway to providers we hold no contract with.
+- Worker: `llm/gateway.ts` is deleted, and the factory builds the Bedrock adapter only.
+  `LLM_PROVIDER` accepts unset or `"bedrock"`; `"vercel"` stops the boot with a "retired"
+  message. `config.ts` drops `AI_GATEWAY_API_KEY`, `AI_GATEWAY_BASE_URL` and the gateway model
+  defaults. `EMBEDDING_DIMENSIONS` defaults to 1024 and refuses anything else, and
+  `embedding-width.ts` has no 1536 row, so no serving path reads or writes a 1536 column (the
+  columns and `search_entries` stay until the GOO-874 contract step; `reembed.ts` still reads
+  them to mirror its guard). The engine records the adapter's own provider name, and
+  `servingProviderFromResponse` is gone; `gatewayErrorDetail` / `gatewayErrorCode` are renamed
+  `providerErrorDetail` / `providerErrorCode`. The per-width threshold tables keep the 1024 row
+  only. `embedStage` no longer nulls a sibling column.
+- `service.yaml` no longer mounts `AI_GATEWAY_API_KEY`; `LLM_PROVIDER=bedrock` and
+  `EMBEDDING_DIMENSIONS=1024` stay explicit.
+- Evals: every promptfoo config's gateway baseline is removed; all providers and the judge run
+  on Bedrock.
+- Disclosure: `subprocessors.json` loses `gatewayProviders`, `gatewayData` and
+  `gatewayRouting`, and `/privacy` and `/consumer-health-privacy` lose the "AI Gateway Inference
+  Providers (Fallback Only)" section. The Bedrock and ChatGPT entries no longer mention AI
+  Gateway. The Vercel entry is left for the ChatGPT connector change, which owns it.
+  `lastReviewed` is unchanged.
+- Tests: `gateway-privacy-contract.test.ts` now asserts that `gateway.ts` is absent, that Bedrock
+  is exactly one adapter, and that no shipped worker or edge source or eval config names the
+  gateway host, its key or its payload. It also asserts that `service.yaml` mounts no gateway key,
+  and it still forbids OpenRouter. `provider-disclosure.test.mjs` asserts the same one-route rule
+  and that neither page renders a gateway section. The engine's baseline tests run on a test
+  adapter (`__tests__/baseline-adapter.ts`) instead of the gateway. The unit and integration
+  configs carry fake AWS keys, so no test signs a real request.
+- Ops, after merge: `./worker/deploy.sh`, then `./worker/deploy-config.sh`. Then delete
+  `AI_GATEWAY_API_KEY` from GCP Secret Manager and from Supabase secrets, and revoke the key in
+  Vercel.
 
 ## 2026-10-01 — A claimed anonymous source's RevenueCat customer is erased with its destination (GOO-881)
 

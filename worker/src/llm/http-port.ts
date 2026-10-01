@@ -5,9 +5,8 @@ import {
   TRUNCATION_RETRY_CAP,
   LlmTruncationError,
   TransientLlmError,
-  gatewayErrorCode,
-  gatewayErrorDetail,
-  servingProviderFromResponse,
+  providerErrorCode,
+  providerErrorDetail,
   withRetry,
 } from "./shared.ts";
 
@@ -18,16 +17,11 @@ type ChatResponse = {
       /** Present only when a model reasons; the reasoning canary below watches for it. */
       reasoning_content?: string;
       reasoning?: string;
-      provider_metadata?: {
-        gateway?: { routing?: { resolvedProvider?: string; finalProvider?: string } };
-      };
     };
     finish_reason?: string;
   }[];
   usage?: LlmUsage;
-  provider?: string;
   model?: string;
-  gateway?: { provider?: string; routing?: { provider?: string } };
 };
 
 /**
@@ -70,7 +64,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
   /**
    * POST `body` to `url` with the adapter's auth; the body string is what gets signed and sent.
    * An adapter with refreshStaleCredentials gets one re-signed resend when a rejection says
-   * its credentials were stale (GOO-888); the gateway has no such hook and takes the first path.
+   * its credentials were stale (GOO-888); an adapter without the hook takes the first path.
    */
   async function post(url: string, body: string): Promise<Response> {
     const send = async () => portFetch(url, { method: "POST", headers: await headers(url, body), body });
@@ -86,8 +80,8 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
   /**
    * A non-2xx response as the error to throw. The adapter's classifier, when it has one,
    * decides transient vs permanent and supplies the (identifier-only) detail; otherwise the
-   * gateway rules apply. An `alert` from the classifier also pages through Sentry: it marks
-   * a configuration break, not a bad request.
+   * OpenAI-compatible status rules below apply. An `alert` from the classifier also pages
+   * through Sentry: it marks a configuration break, not a bad request.
    */
   async function failure(
     kind: "chat" | "embed",
@@ -110,26 +104,20 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
         : Object.assign(new Error(msg), { status: res.status, ...(c.code === undefined ? {} : { code: c.code }) });
     }
     if (res.status === 429 || res.status >= 500) {
-      // Message shapes as before GOO-872: "AI Gateway 503", "AI Gateway embed 503".
       return new TransientLlmError(kind === "chat" ? `${cfg.label} ${res.status}` : `${cfg.label} embed ${res.status}`);
     }
-    // Permanent: policy/auth/not-found (incl. no ZDR route) — do not spin retries.
+    // Permanent: policy/auth/not-found — do not spin retries.
     // Other unexpected statuses stay transient so withRetry can recover.
-    const permanent =
-      res.status === 400 ||
-      res.status === 401 ||
-      res.status === 403 ||
-      res.status === 404 ||
-      /no_providers_available/i.test(body);
+    const permanent = res.status === 400 || res.status === 401 || res.status === 403 || res.status === 404;
     // Classification above reads the whole body; the MESSAGE gets only the
     // taxonomy fields, because it ends up in pipeline_jobs.error.
-    const msg = `${cfg.label} ${kind} ${res.status}: ${gatewayErrorDetail(body)}`;
+    const msg = `${cfg.label} ${kind} ${res.status}: ${providerErrorDetail(body)}`;
     if (kind === "chat") return permanent ? new Error(msg) : new TransientLlmError(msg);
-    // The status and the gateway's error code ride on a permanent embed error so embedStage
+    // The status and the body's error code ride on a permanent embed error so embedStage
     // can tell an over-long input (400, context_length_exceeded) from every other rejection
     // (GOO-620). A number and a whitelisted identifier, never body text: the reduction above
     // is what keeps the entry out of pipeline_jobs.error.
-    const code = gatewayErrorCode(body);
+    const code = providerErrorCode(body);
     return permanent
       ? Object.assign(new Error(msg), { status: res.status, ...(code === undefined ? {} : { code }) })
       : new TransientLlmError(msg);
@@ -143,7 +131,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
    * usable, and the truncation ladder covers the budget.
    */
   function reasoningCanary(opts: ChatOptions, data: ChatResponse): void {
-    if (!cfg.provider || opts.reasoning) return;
+    if (opts.reasoning) return;
     const tokens = data.usage?.completion_tokens_details?.reasoning_tokens ?? 0;
     const message = data.choices?.[0]?.message;
     const text = message?.reasoning_content ?? message?.reasoning;
@@ -185,13 +173,12 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
     text: string | undefined;
     finishReason: string | undefined;
     reasoningTokens: number | null;
-    provider: string | undefined;
+    provider: string;
   }> {
     const startedAt = Date.now();
     // JSON mode only where the adapter has verified the endpoint honors it (Bedrock, GOO-872).
-    // The gateway omits response_format — it returns 400 invalid_request_error on that param
-    // for deepseek/* (GOO-420) — and every stage still asks for JSON in the prompt and parses
-    // with extractJsonObject, which stays the fallback under JSON mode too.
+    // Every stage still asks for JSON in the prompt and parses with extractJsonObject, which
+    // stays the fallback under JSON mode too.
     const jsonMode = opts.json === true && (cfg.jsonMode?.(opts.model) ?? false);
     const res = await post(
       `${cfg.baseUrl()}/chat/completions`,
@@ -204,7 +191,6 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
         temperature: opts.temperature ?? 0.3,
         max_tokens: maxTokens,
         ...(jsonMode ? { response_format: { type: "json_object" } } : {}),
-        // Gateway: reasoning off (effort:none) so the whole budget goes to content.
         // Bedrock: {} — no reasoning field at all (bedrock.ts).
         ...cfg.reasoningPayload(opts.reasoning),
         ...cfg.privacyPayload,
@@ -223,11 +209,10 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       throw new TransientLlmError(`${cfg.label} chat ${res.status}: malformed response body`);
     }
     const choice = data.choices?.[0];
-    // A single-host adapter names itself; the gateway reports which host it routed to.
-    const provider = cfg.provider ?? servingProviderFromResponse(data);
-    // Bedrock: record the model id the response says served the call, and price it from the
-    // adapter's table (Bedrock returns no cost). The gateway's row is unchanged.
-    const recordedModel = cfg.provider ? (data.model ?? opts.model) : opts.model;
+    const provider = cfg.provider;
+    // Record the model id the response says served the call, and price it from the adapter's
+    // table (Bedrock returns no cost).
+    const recordedModel = data.model ?? opts.model;
     const usage: LlmUsage | undefined =
       cfg.costUsd && data.usage
         ? {
@@ -262,9 +247,8 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       let result = await chatCompletion(opts, baseBudget);
 
       // Escalating budget bump on truncation (GOO-421 / SERVER-B, widened by GOO-680 /
-      // SERVER-G). DeepSeek-V4-pro may still reason even after effort:none depending on
-      // provider mapping, so a larger budget is often enough for reasoning+JSON without
-      // failing the stage.
+      // SERVER-G). A model may reason or run long despite the request, so a larger budget is
+      // often enough for the whole JSON answer without failing the stage.
       //
       // This doubles until TRUNCATION_RETRY_CAP rather than bumping once. A single bump
       // left half the allowed headroom unused for exactly the stage that needed it:
@@ -286,8 +270,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       if (result.finishReason === "length") {
         // Name the budget actually reached and what ate it. Without these three numbers the
         // 2026-09-23 incident (entry 50b634f4) needed an llm_calls dig to tell "the answer is
-        // genuinely longer than the cap" from "the provider ignored effort:none and spent the
-        // cap thinking" — opposite fixes, identical message. reasoning_tokens ≈ budget on a
+        // genuinely longer than the cap" from "the model spent the cap thinking" — opposite fixes, identical message. reasoning_tokens ≈ budget on a
         // call that asked for suppression is the incident signal (observability.ts).
         // Counts and a provider slug only: this string lands in pipeline_jobs.error, so
         // nothing derived from the journal may enter it. The user sees the second argument
@@ -296,7 +279,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
           result.reasoningTokens === null ? "unknown" : String(result.reasoningTokens);
         throw new LlmTruncationError(
           `${cfg.label} response truncated (finish_reason=length) for ${opts.model} ` +
-            `at max_tokens=${budget} via ${result.provider ?? "unknown provider"} ` +
+            `at max_tokens=${budget} via ${result.provider} ` +
             `(reasoning_tokens=${spentReasoning}) — increase max_tokens (or disable reasoning)`,
           // Shown to the person who recorded the entry, whose only control is "Try again".
           // Says what happened to their entry and that retrying is worth a go, and nothing
@@ -330,11 +313,11 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
   async function embed(text: string): Promise<number[]> {
     return withRetry(async () => {
       const startedAt = Date.now();
-      // Bedrock's Titan is an InvokeModel call with its own body; the gateway's is the
-      // OpenAI-compatible request below. Either way the body carries
+      // Bedrock's Titan is an InvokeModel call with its own body; without embedRequest the
+      // engine sends the OpenAI-compatible request below. Either way the body carries
       // `cleanedTranscript ?? transcript` (the entire entry, verbatim) on embedStage — the
-      // most sensitive payload in the pipeline — so the gateway body spreads the ZDR payload
-      // exactly as chat does, and errors are reduced exactly as chat's are.
+      // most sensitive payload in the pipeline — so the baseline body spreads the privacy
+      // payload exactly as chat does, and errors are reduced exactly as chat's are.
       const custom = cfg.embedRequest?.(text);
       const request = custom ?? {
         url: `${cfg.baseUrl()}/embeddings`,

@@ -27,9 +27,9 @@ name: Scripts
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
 #   - visit-prompt-ids.test: the app's self-finding prompts
 #   - visit-stances.test: the app's stance vocabulary for Visits
-#   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
-#     policy, so both are filtered paths even though neither lives under backend/scripts;
-#     since GOO-864 also the worker's whole llm/ directory and service.yaml (gateway-only)
+#   - provider-disclosure.test: the worker's LLM routes and the published privacy pages, so
+#     both are filtered paths even though neither lives under backend/scripts; since GOO-864
+#     also the worker's whole llm/ directory and service.yaml (Bedrock-only since GOO-887)
 #   - provider-disclosure.test also reads the worker's push.ts, to hold the Expo recipient entry
 #     to what a completion push carries (GOO-876)
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
@@ -72,8 +72,9 @@ on:
       - "apps/goodparts/src/services/selfFindingPrompts.ts"
       # visit-stances.test.mjs reads the app's Visit stance vocabulary (GOO-609).
       - "apps/goodparts/src/data/partStances.ts"
-      # provider-disclosure.test reads gateway.ts and factory.ts, and asserts no second
-      # adapter file exists beside them (GOO-864), so the whole directory is an input.
+      # provider-disclosure.test reads factory.ts and bedrock.ts, and asserts no second
+      # adapter file (gateway.ts, openrouter.ts) exists beside them (GOO-864, GOO-887), so the
+      # whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
       # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
@@ -133,8 +134,9 @@ on:
       - "apps/goodparts/src/services/selfFindingPrompts.ts"
       # visit-stances.test.mjs reads the app's Visit stance vocabulary (GOO-609).
       - "apps/goodparts/src/data/partStances.ts"
-      # provider-disclosure.test reads gateway.ts and factory.ts, and asserts no second
-      # adapter file exists beside them (GOO-864), so the whole directory is an input.
+      # provider-disclosure.test reads factory.ts and bedrock.ts, and asserts no second
+      # adapter file (gateway.ts, openrouter.ts) exists beside them (GOO-864, GOO-887), so the
+      # whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
       # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
