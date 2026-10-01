@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { undisclosedReembedTargets } from "../reembed-disclosure.ts";
 
@@ -101,5 +102,17 @@ describe("undisclosedReembedTargets", () => {
     expect(undisclosedReembedTargets({ services: [{ name: "Amazon Bedrock", data: 7 }] }, ["persons"])).toEqual([
       "persons",
     ]);
+  });
+});
+
+describe("the published inventory (apps/goodparts-web/src/lib/subprocessors.json)", () => {
+  // GOO-885: the backfill's --confirm reads this same file. Every user-data target has to pass
+  // against the real inventory, not only against the fixtures above.
+  const published: unknown = JSON.parse(
+    readFileSync(new URL("../../../../apps/goodparts-web/src/lib/subprocessors.json", import.meta.url), "utf8"),
+  );
+
+  it("names every target the 1024 backfill sends to Amazon Bedrock", () => {
+    expect(undisclosedReembedTargets(published, ["entries", "corpus", "parts", "persons"])).toEqual([]);
   });
 });

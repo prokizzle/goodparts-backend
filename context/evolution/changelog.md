@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-01 — Disclosure gates hold the Bedrock entry to the backfill and the flip (GOO-885)
+
+- `worker/src/__tests__/reembed-disclosure.test.ts` now runs `undisclosedReembedTargets`
+  against the real `apps/goodparts-web/src/lib/subprocessors.json` (it returned
+  `["entries","parts","persons"]` before GOO-885 widened the entry, `[]` after), so
+  `reembed-1024.ts --confirm` and CI agree. `backend-worker.yml` adds the inventory to its path
+  filters and its detect step's `own` pattern for that reason.
+- `scripts/provider-disclosure.test.mjs`: the LLM_PROVIDER=bedrock check is now
+  `bedrockRouteDisclosureGaps` (journal text, background journal analysis, embeddings, each in a
+  sentence with no negation, the same rule as `reembed-disclosure.ts`), run
+  against the live `service.yaml` and against a simulated cut-over (`simulateBedrockCutOver`
+  uncomments the block GOO-875 will) without changing config. The simulation also proves the
+  check refuses the pre-GOO-885 wording. A new test pins the entry's region, retention, logging
+  and training statements and its model names to the worker's `BEDROCK_*_MODEL` constants.
+- The simulated flip goes through `cutOverDeployment`, which leaves an already-flipped
+  `service.yaml` unchanged, so GOO-875's real uncommenting does not trip it (checked by
+  uncommenting the block locally). `staleCutOverWording` fails once `service.yaml` routes to
+  Bedrock while the entry still says the move is under way, so GOO-875 edits that sentence with
+  the flip instead of relying on memory.
+
 ## 2026-10-01 — Worker runs as a dedicated service account (GOO-875)
 
 - `service.yaml` sets `serviceAccountName` to `goodparts-worker@goodparts-prod.iam.gserviceaccount.com`

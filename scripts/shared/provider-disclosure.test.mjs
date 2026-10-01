@@ -168,18 +168,146 @@ test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing els
   }
 });
 
+/** Whether a deployment routes the worker's LLM calls to Bedrock (an uncommented LLM_PROVIDER). */
+export function routesWorkerToBedrock(deployment) {
+  return /^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?bedrock"?/m.test(deployment);
+}
+
+/** service.yaml as the GOO-875 cut-over leaves it: the commented LLM_PROVIDER block uncommented. */
+export function simulateBedrockCutOver(deployment) {
+  return deployment.replace(
+    /^(\s*)# (- name: LLM_PROVIDER)\n(\s*)# ( +value: bedrock)$/m,
+    (_match, indent, name, valueIndent, value) => `${indent}${name}\n${valueIndent}${value}`,
+  );
+}
+
+/** service.yaml after the cut-over: unchanged once it already routes to Bedrock, simulated before. */
+export function cutOverDeployment(deployment) {
+  return routesWorkerToBedrock(deployment) ? deployment : simulateBedrockCutOver(deployment);
+}
+
+/** The interim "moving from AI Gateway" wording, which has to go once the worker routes to Bedrock. */
+export function staleCutOverWording(deployment, inventoryJson) {
+  if (!routesWorkerToBedrock(deployment)) return [];
+  const bedrock = inventoryJson.services.find(({ name }) => /Amazon Bedrock/.test(name));
+  return [bedrock?.data, bedrock?.purpose]
+    .filter((field) => typeof field === 'string')
+    .flatMap((field) => field.split(/(?<=\.)\s+/))
+    .filter((sentence) => /moving from AI Gateway|either route/i.test(sentence));
+}
+
+/** Same negation rule as worker/src/reembed-disclosure.ts: a negated sentence discloses nothing. */
+const NEGATION =
+  /\b(no|not|never|none|neither|nor|without|except|excluding|excludes?|unless|other than)\b|n['’]t\b/i;
+
+/** The sentences of an entry's data and purpose that do not negate anything. */
+function affirmedSentences({ data, purpose }) {
+  return [data, purpose].join('.\n').split(/[;.\n]/).filter((sentence) => !NEGATION.test(sentence));
+}
+
+/**
+ * What a deployment that routes the worker to Bedrock needs the Amazon Bedrock entry to name:
+ * background journal analysis on journal text, and the embeddings the worker writes, each in an
+ * affirmative sentence. Returns the missing categories; empty when the deployment keeps the
+ * gateway or the entry covers them.
+ */
+export function bedrockRouteDisclosureGaps(deployment, inventoryJson) {
+  if (!routesWorkerToBedrock(deployment)) return [];
+  const bedrock = inventoryJson.services.find(({ name }) => /Amazon Bedrock/.test(name));
+  if (!bedrock) return ['an Amazon Bedrock entry'];
+  const sentences = affirmedSentences(bedrock);
+  return [
+    [/journal (text|entries)/i, 'journal text'],
+    [/background journal analysis/i, 'background journal analysis'],
+    [/embeddings?/i, 'embeddings'],
+  ].filter(([pattern]) => !sentences.some((sentence) => pattern.test(sentence))).map(([, label]) => label);
+}
+
 test('switching the worker to Bedrock needs the inventory to cover journal analysis there', () => {
   // GOO-875 flips LLM_PROVIDER. Until the Amazon Bedrock entry names background journal
-  // analysis and embeddings (today it names only the edge functions' traffic), that flip
-  // fails here, so the disclosure cannot trail the routing.
+  // analysis and embeddings, that flip fails here, so the disclosure cannot trail the routing.
   const deployment = read(new URL('../worker/service.yaml', import.meta.url));
-  if (!/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?bedrock"?/m.test(deployment)) return;
+  assert.deepEqual(bedrockRouteDisclosureGaps(deployment, inventory), [],
+    'the Bedrock entry must cover journal text, background analysis and embeddings before the worker routes to it');
+});
+
+test('the published inventory already covers the GOO-875 cut-over (simulated flip)', () => {
+  // GOO-885. The cut-over must not wait on a disclosure edit, so the flip is simulated here
+  // against the real inventory without touching service.yaml.
+  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
+  const flipped = cutOverDeployment(deployment);
+  if (!routesWorkerToBedrock(deployment)) {
+    assert.notEqual(flipped, deployment, 'service.yaml no longer carries the commented cut-over block to simulate');
+  }
+  assert.ok(routesWorkerToBedrock(flipped), 'the simulated flip should route the worker to Bedrock');
+  assert.deepEqual(bedrockRouteDisclosureGaps(flipped, inventory), []);
+});
+
+test('the simulated flip is a no-op once service.yaml really routes to Bedrock', () => {
+  // GOO-875 uncomments the block itself; the simulated-flip test must keep passing then.
+  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  const reallyFlipped = simulateBedrockCutOver(live);
+  assert.ok(routesWorkerToBedrock(reallyFlipped));
+  assert.equal(cutOverDeployment(reallyFlipped), reallyFlipped);
+  assert.deepEqual(bedrockRouteDisclosureGaps(cutOverDeployment(reallyFlipped), inventory), []);
+});
+
+test('the interim "either route" wording goes when the worker routes to Bedrock', () => {
+  // GOO-885 review. The purpose says the move is under way; once service.yaml flips, that
+  // sentence is stale and this fails until it is edited with the flip.
+  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  assert.deepEqual(staleCutOverWording(live, inventory), []);
+  assert.ok(staleCutOverWording(cutOverDeployment(live), inventory).length > 0 || routesWorkerToBedrock(live),
+    'the guard should bite on the current interim wording under a simulated flip');
+});
+
+test('a simulated flip fails while the Bedrock entry names only the edge functions\' traffic', () => {
+  // The guard has to bite: the pre-GOO-885 wording (edge-function traffic only) is refused.
+  const flipped = simulateBedrockCutOver(read(new URL('../worker/service.yaml', import.meta.url)));
+  const narrow = {
+    services: [{
+      name: 'Amazon Web Services (Amazon Bedrock, US East)',
+      data: 'Search phrases from the ChatGPT connector; part quotes used to suggest part names; recall questions you ask and the journal excerpts used to answer them.',
+      purpose: 'Run AI models for search (Amazon Titan Text Embeddings), part-name suggestions and recall answers.',
+    }],
+  };
+  assert.deepEqual(bedrockRouteDisclosureGaps(flipped, narrow), ['journal text', 'background journal analysis']);
+  assert.deepEqual(bedrockRouteDisclosureGaps(flipped, { services: [] }), ['an Amazon Bedrock entry']);
+  // A sentence that denies the transfer discloses nothing, as in reembed-disclosure.ts.
+  const denied = {
+    services: [{
+      name: 'Amazon Web Services (Amazon Bedrock, US East)',
+      data: 'Journal text is not used for background journal analysis or embeddings.',
+      purpose: 'Run AI models.',
+    }],
+  };
+  assert.deepEqual(bedrockRouteDisclosureGaps(flipped, denied), ['journal text', 'background journal analysis', 'embeddings']);
+});
+
+test('the Amazon Bedrock entry states the reviewed account controls and the models in use', () => {
+  // GOO-885. Region, retention, logging and training are account facts (verified read-only
+  // against the AWS account on 2026-10-01); the model list is held to the code here.
   const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
-  assert.ok(bedrock, 'subprocessors.json must name Amazon Bedrock');
-  assert.match(`${bedrock.data} ${bedrock.purpose}`, /journal (text|entries)/i,
-    'the Bedrock entry must cover journal text before the worker routes to it');
-  assert.match(`${bedrock.data} ${bedrock.purpose}`, /background|analysis/i,
-    'the Bedrock entry must cover background analysis before the worker routes to it');
+  const text = `${bedrock.data} ${bedrock.purpose}`;
+  assert.match(text, /us-east-1/);
+  assert.match(text, /data retention mode to none/);
+  assert.match(text, /model invocation logging is off/i);
+  assert.match(text, /does not use prompts or outputs to train models/);
+  // GOO-885 review: analysis also sends context derived from the journal (rosters, summaries),
+  // and embeddings use the raw transcript when cleaning did not run.
+  assert.match(bedrock.data, /context derived from your journal/);
+  assert.match(bedrock.data, /whole journal transcripts \(cleaned where available\)/);
+  const config = read(new URL('../worker/src/config.ts', import.meta.url));
+  const models = {
+    'deepseek.v3.2': 'DeepSeek V3.2',
+    'qwen.qwen3-next-80b-a3b': 'Qwen3 Next',
+    'zai.glm-5': 'GLM-5',
+    'amazon.titan-embed-text-v2:0': 'Amazon Titan Text Embeddings V2',
+  };
+  const configured = [...config.matchAll(/^export const BEDROCK_\w+_MODEL = "([^"]+)";$/gm)].map((m) => m[1]);
+  assert.deepEqual(configured.toSorted(), Object.keys(models).toSorted(),
+    'the worker\'s Bedrock lineup changed; review the models the Amazon Bedrock entry names');
+  for (const name of Object.values(models)) assert.ok(text.includes(name), `the Bedrock entry should name ${name}`);
 });
 
 test('the Expo entry says what a completion push actually carries', () => {
