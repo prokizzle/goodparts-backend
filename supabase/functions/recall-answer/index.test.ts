@@ -467,11 +467,21 @@ Deno.test('bedrockErrorType reads the header, __type and the OpenAI-compatible e
 Deno.test('isTransientBedrockFailure classifies by status, then refines by type', () => {
   for (const status of [429, 500, 502, 503, 504]) assertEquals(isTransientBedrockFailure(status, null), true, `${status}`);
   for (const status of [400, 401, 403, 404]) assertEquals(isTransientBedrockFailure(status, null), false, `${status}`);
-  for (const type of ['ThrottlingException', 'ServiceUnavailableException', 'ModelNotReadyException', 'InternalServerException']) {
+  for (
+    const type of [
+      'ThrottlingException',
+      'ServiceUnavailableException',
+      'ModelNotReadyException',
+      'InternalServerException',
+      'ModelTimeoutException',
+      'ModelErrorException',
+    ]
+  ) {
     assertEquals(isTransientBedrockFailure(400, type), true, type);
   }
   assertEquals(isTransientBedrockFailure(400, 'ValidationException'), false);
   assertEquals(isTransientBedrockFailure(403, 'AccessDeniedException'), false);
+  assertEquals(isTransientBedrockFailure(500, 'ResourceNotFoundException'), false);
   assertEquals(isTransientBedrockFailure(500, 'ValidationException'), false);
   assertEquals(isTransientBedrockFailure(503, 'SomethingNew'), true);
 });

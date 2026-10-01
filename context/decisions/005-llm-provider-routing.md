@@ -206,6 +206,63 @@ Bedrock in us-east-1 directly, authenticated with a bearer `BEDROCK_API_KEY`.
   Amazon Bedrock, and `scripts/provider-disclosure.test.mjs` fails if it stops doing so or if
   an edge function reaches any other host.
 
+## Amendment — 2026-09-30: the worker gains a Bedrock adapter; the gateway goes at cut-over (GOO-872)
+
+The worker now has exactly two routes, selected by `LLM_PROVIDER`: unset or `"vercel"` is the
+gateway (still what production runs), `"bedrock"` is Amazon Bedrock in us-east-1, called directly
+(`worker/src/llm/bedrock.ts`). Any other value stops the boot, as GOO-864's assertion did. The
+gateway is to be **removed** once the cut-over (GOO-875) has run on Bedrock; this amendment adds a
+route, it does not yet retire one.
+
+- **Lineup (GOO-871, locked by the owner).** `deepseek.v3.2` for every pro stage plus
+  `summarizing_parts` / `summarizing_persons` (`config.models.analyze`); `qwen.qwen3-next-80b-a3b`
+  for cleaning (`config.models.cleanup`); `zai.glm-5` for synthesizing (new
+  `config.models.synthesize`, which on the gateway stays equal to the analysis model);
+  `amazon.titan-embed-text-v2:0` at 1024 dimensions, `normalize: true`. Worker config exports
+  `BEDROCK_CHAT_MODEL`, `BEDROCK_EMBED_MODEL` and `EMBED_DIMENSIONS` under the edge functions'
+  names, and the contract test holds the worker and the three edge copies equal.
+- **Transport.** Chat is the OpenAI-compatible `POST /openai/v1/chat/completions` on
+  `bedrock-runtime.us-east-1.amazonaws.com`, so the shared engine (`http-port.ts`) still owns retry,
+  the truncation ladder, telemetry and error reduction. Embeddings are `InvokeModel` for Titan, one
+  text per call. The AWS Bedrock user guide ("Chat Completions API", "Endpoints supported by Amazon
+  Bedrock") documents both SigV4 and Bedrock API keys on that path.
+- **Auth: SigV4 on every request, no static keys.** On Cloud Run the GCP metadata server mints an
+  ID token (audience `goodparts-bedrock`) for the service account, and STS
+  `AssumeRoleWithWebIdentity` trades it for one-hour credentials on
+  `arn:aws:iam::063331380238:role/goodparts-worker-bedrock` (session name = revision), cached until
+  five minutes before expiry with one shared refresh. SigV4 rather than a minted short-term API key:
+  the key is itself a presign of the same STS credentials, so it would add a second expiry and a
+  bearer secret without removing a step, and SigV4 also signs `InvokeModel`. The signer is
+  `node:crypto` (`aws-sigv4.ts`), checked against AWS's published SigV4 test vectors, so no AWS SDK
+  enters the lockfile. Off Cloud Run (smoke runs, tests) the source is env keys or `AWS_PROFILE`;
+  on Cloud Run those are ignored.
+- **One host.** The base URL is a constant, and the signer refuses any other host, so a signature
+  (a credential) cannot be produced for anywhere else.
+- **Reasoning.** The lineup is non-reasoning by default; no reasoning field is sent. A canary warns
+  and reports to Sentry (level warning) if a non-reasoning call returns reasoning tokens or text.
+- **Output caps.** DeepSeek V3.2 and Qwen3 Next stop at 8K output tokens (model cards; the endpoint
+  accepts larger `max_tokens` silently), GLM-5 at 128K. The truncation ladder never climbs past
+  `min(TRUNCATION_RETRY_CAP, model cap)`, and a stage budget above the cap is clamped to it. Every
+  stage budget (largest 4096; `resultsListBudget(20)` = 1632) is inside 8K.
+- **JSON mode.** Unlike the gateway (GOO-420), Bedrock accepts and honors
+  `response_format: {type: "json_object"}` for all three chat models (synthetic smoke calls,
+  2026-09-30), so a stage that passes `json: true` gets it — notably GLM-5 on synthesize, whose
+  free-form JSON was the GOO-871 risk. Prompts still ask for JSON and `extractJsonObject` still
+  parses, so a model that ignores the mode degrades to today's behaviour.
+- **Errors.** Throttling, ServiceUnavailable, ModelNotReady, InternalServer, ModelTimeout and
+  ModelError are transient (bounded by `withRetry`); Validation, AccessDenied and ResourceNotFound
+  are permanent; otherwise 429/5xx transient, other 4xx permanent. The same sets are in the edge
+  copies (updated here). A "data retention" refusal is permanent and pages (Sentry, fatal): it
+  means a model needing retention reached an account in mode `none`. Titan's input-limit 400s are
+  reported as `context_length_exceeded` so `embedStage` clamps and retries as on the gateway.
+- **Telemetry.** `llm_calls.provider` is `bedrock`, `model` is the model id the response names,
+  tokens come from `usage`, and `cost_usd` is priced from `BEDROCK_MODEL_SPECS` in `config.ts`
+  (us-east-1 list prices, 2026-09-30). `x-amzn-requestid` and the region go to a structured log
+  line per call, not to a column (GOO-874 owns that schema).
+- **Fail-closed config.** Under Bedrock every configured model must be in `BEDROCK_MODEL_SPECS`
+  (which mirrors the IAM policy's four models), and `EMBEDDING_DIMENSIONS` must be the route's
+  width (1536 gateway, 1024 Bedrock). `AI_GATEWAY_API_KEY` is required only on the gateway route.
+
 ## Related
 - [Project Intent](../intent/project-intent.md)
 - [Feature: Entry Analysis](../intent/feature-entry-analysis.md)
@@ -224,3 +281,4 @@ Bedrock in us-east-1 directly, authenticated with a bearer `BEDROCK_API_KEY`.
 - **Note**: Documented from existing implementation
 - **Amended**: 2026-09-30 (GOO-864): the gateway is the only route; OpenRouter removed
 - **Amended**: 2026-09-30 (GOO-873): the three synchronous edge functions call Bedrock directly
+- **Amended**: 2026-09-30 (GOO-872): the worker gains a Bedrock adapter; the gateway is removed at cut-over (GOO-875)

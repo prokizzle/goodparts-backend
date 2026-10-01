@@ -19,9 +19,9 @@ async function firstRequestUrl(port: ReturnType<typeof createLlmPort>): Promise<
   return String(calls[0]?.[0]);
 }
 
-// GOO-864: the gateway is the only route. No LLM_PROVIDER value and no base URL can
-// send a request anywhere else; the values that used to (or could) fail the boot.
-describe("llm factory — gateway only", () => {
+// GOO-864 made the gateway the only route; GOO-872 adds exactly one more, Bedrock. No other
+// LLM_PROVIDER value and no base URL can send a request anywhere else.
+describe("llm factory — gateway or Bedrock, nothing else", () => {
   it("uses the gateway by default — vitest.config injects no LLM_PROVIDER", async () => {
     expect(await firstRequestUrl(createLlmPort())).toMatch(
       /^https:\/\/ai-gateway\.vercel\.sh\/v1\/chat\/completions$/,
@@ -32,13 +32,13 @@ describe("llm factory — gateway only", () => {
     expect(await firstRequestUrl(createLlmPort("vercel"))).toMatch(/ai-gateway\.vercel\.sh/);
   });
 
-  it.each(["openrouter", "OpenRouter", "gateway", "bedrock", ""])(
+  it.each(["openrouter", "OpenRouter", "gateway", "Bedrock", "aws", "bedrock ", ""])(
     "LLM_PROVIDER=%j fails the boot rather than routing anywhere",
     (value) => {
       const fetchMock = vi.fn(async () => okChat());
       vi.stubGlobal("fetch", fetchMock);
       expect(() => createLlmPort(value)).toThrow(
-        /is not supported: Vercel AI Gateway is the only LLM route/,
+        /is not supported: the LLM routes are Vercel AI Gateway .* and AWS Bedrock/,
       );
       expect(fetchMock).not.toHaveBeenCalled();
     },

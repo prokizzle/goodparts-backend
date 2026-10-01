@@ -60,15 +60,20 @@ export function bedrockEndpointFrom(env: (name: string) => string | undefined): 
   return { apiKey, baseUrl: assertBedrockBaseUrl(env('BEDROCK_BASE_URL') ?? BEDROCK_DEFAULT_BASE_URL) };
 }
 
-/** Bedrock error types worth retrying, whatever the status says. */
+/**
+ * Bedrock error types worth retrying, whatever the status says. The same sets as the worker's
+ * llm/bedrock.ts (GOO-872); gateway-privacy-contract.test.ts holds the two equal.
+ */
 const TRANSIENT_TYPES = new Set([
   'ThrottlingException',
   'ServiceUnavailableException',
   'ModelNotReadyException',
   'InternalServerException',
+  'ModelTimeoutException',
+  'ModelErrorException',
 ]);
 /** Bedrock error types that will not change on a retry, whatever the status says. */
-const PERMANENT_TYPES = new Set(['ValidationException', 'AccessDeniedException']);
+const PERMANENT_TYPES = new Set(['ValidationException', 'AccessDeniedException', 'ResourceNotFoundException']);
 
 /**
  * The bare error type, from any of the shapes Bedrock answers with: the x-amzn-errortype header

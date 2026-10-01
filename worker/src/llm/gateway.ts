@@ -101,7 +101,7 @@ export function gatewayReasoningOptions(allowReasoning: boolean | undefined): {
   return { reasoning: { effort: "none" } };
 }
 
-/** The only adapter (GOO-415, GOO-864): Vercel AI Gateway, OpenAI-compatible surface. */
+/** The gateway adapter (GOO-415): Vercel AI Gateway, OpenAI-compatible surface. Bedrock is the other (GOO-872). */
 export const gatewayAdapterConfig: AdapterConfig = {
   label: "AI Gateway",
   baseUrl: () => config.aiGatewayBaseUrl,

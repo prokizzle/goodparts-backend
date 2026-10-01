@@ -127,22 +127,59 @@ test('the privacy page renders the maintained inventory and review date', () => 
   ]) assert.ok(page.includes(expression), `privacy page stopped rendering ${expression}`);
 });
 
-test('the gateway is the only route the worker can be configured to use', () => {
-  // GOO-864. The disclosure names the gateway's providers and no one else, so no deploy
-  // setting may reach a different recipient. The OpenRouter rollback adapter, its key
-  // mount and the LLM_PROVIDER switch are gone; a route added back needs a disclosure
-  // review first, and this is where that shows up.
+test('the worker can be configured for exactly two routes: the gateway and Bedrock', () => {
+  // GOO-864 made the gateway the only route; GOO-872 adds Bedrock in us-east-1, which the
+  // inventory already names (GOO-873). The OpenRouter rollback adapter, its key mount and any
+  // third route stay out: a route added needs a disclosure review first, and this is where
+  // that shows up.
   const deployment = read(new URL('../worker/service.yaml', import.meta.url));
-  assert.doesNotMatch(deployment, /name: LLM_PROVIDER\b/,
-    'LLM_PROVIDER selects nothing now; review the recipient inventory before adding a route');
   assert.doesNotMatch(deployment, /OPENROUTER/i,
     'the worker must not hold an OpenRouter credential; review the recipient inventory');
   assert.equal(existsSync(new URL('../worker/src/llm/openrouter.ts', import.meta.url)), false,
-    'a second LLM adapter needs a disclosure review (decision 005)');
+    'a third LLM adapter needs a disclosure review (decision 005)');
+  // An uncommented LLM_PROVIDER entry may only name one of the two routes.
+  for (const [, value] of deployment.matchAll(/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?([^"\n]*)"?/gm)) {
+    assert.ok(['vercel', 'bedrock'].includes(value.trim()), `LLM_PROVIDER=${value} is not a reviewed route`);
+  }
   const factory = read(new URL('../worker/src/llm/factory.ts', import.meta.url));
   assert.match(factory, /return createHttpLlmPort\(gatewayAdapterConfig\);/);
-  assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
-    'the factory builds exactly one adapter: the gateway');
+  assert.match(factory, /return createHttpLlmPort\(bedrockAdapterConfig\);/);
+  assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 2,
+    'the factory builds exactly two adapters: the gateway and Bedrock');
+});
+
+test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing else', () => {
+  // GOO-872. Journal text leaves the worker for one AWS host. The other two URLs in the
+  // credential path carry no journal text: GCP's metadata server (the service account's ID
+  // token) and STS in the same region (the token, for one-hour role credentials).
+  const adapter = read(new URL('../worker/src/llm/bedrock.ts', import.meta.url));
+  assert.ok(adapter.includes(`export const BEDROCK_HOST = "${BEDROCK_HOST}";`), 'worker bedrock.ts host');
+  assert.match(adapter, /url\.host !== BEDROCK_HOST/, 'worker bedrock.ts no longer pins the signing host');
+  const allowed = new Set([
+    'https://sts.us-east-1.amazonaws.com',
+    'http://metadata.google.internal',
+    'http://internal.amazon.com',
+  ]);
+  for (const file of ['bedrock.ts', 'aws-credentials.ts', 'aws-sigv4.ts']) {
+    const text = read(new URL(`../worker/src/llm/${file}`, import.meta.url));
+    for (const [url] of text.matchAll(/https?:\/\/[\w.-]+/g)) {
+      assert.ok(allowed.has(url), `worker/src/llm/${file} names ${url}; a new recipient needs a disclosure review`);
+    }
+  }
+});
+
+test('switching the worker to Bedrock needs the inventory to cover journal analysis there', () => {
+  // GOO-875 flips LLM_PROVIDER. Until the Amazon Bedrock entry names background journal
+  // analysis and embeddings (today it names only the edge functions' traffic), that flip
+  // fails here, so the disclosure cannot trail the routing.
+  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
+  if (!/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?bedrock"?/m.test(deployment)) return;
+  const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
+  assert.ok(bedrock, 'subprocessors.json must name Amazon Bedrock');
+  assert.match(`${bedrock.data} ${bedrock.purpose}`, /journal (text|entries)/i,
+    'the Bedrock entry must cover journal text before the worker routes to it');
+  assert.match(`${bedrock.data} ${bedrock.purpose}`, /background|analysis/i,
+    'the Bedrock entry must cover background analysis before the worker routes to it');
 });
 
 test('the Expo entry says what a completion push actually carries', () => {

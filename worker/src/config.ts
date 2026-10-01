@@ -8,6 +8,78 @@ function required(name: string): string {
   return v;
 }
 
+/**
+ * The LLM routes the worker knows (GOO-872). Unset or "vercel" is Vercel AI Gateway, the
+ * route production runs today; "bedrock" is AWS Bedrock in us-east-1, called directly.
+ * Anything else stops the boot in llm/factory.ts (decision 007); here it only picks which
+ * defaults to read, so that the factory, not an import, reports the bad value.
+ */
+export type LlmProviderName = "vercel" | "bedrock";
+const selectedProvider: LlmProviderName = process.env.LLM_PROVIDER === "bedrock" ? "bedrock" : "vercel";
+
+/**
+ * The Bedrock lineup, locked by the owner after the GOO-871 evals. Every pro stage plus the
+ * part and person summaries run on DeepSeek V3.2; transcript cleaning on Qwen3 Next 80B A3B;
+ * synthesizing on GLM-5. These three names and EMBED_DIMENSIONS are also the values the edge
+ * functions' bedrock.ts copies carry, and gateway-privacy-contract.test.ts holds them equal.
+ */
+export const BEDROCK_CHAT_MODEL = "deepseek.v3.2";
+export const BEDROCK_CLEANUP_MODEL = "qwen.qwen3-next-80b-a3b";
+export const BEDROCK_SYNTHESIZE_MODEL = "zai.glm-5";
+export const BEDROCK_EMBED_MODEL = "amazon.titan-embed-text-v2:0";
+/** Titan Text Embeddings V2 output width the worker requests (GOO-874 sizes the columns to it). */
+export const EMBED_DIMENSIONS = 1024;
+/** text-embedding-3-small's width: what the gateway route writes and the schema holds today. */
+export const GATEWAY_EMBED_DIMENSIONS = 1536;
+
+export interface BedrockModelSpec {
+  /** USD per 1M input tokens, us-east-1 on-demand list price (AWS Price List API, 2026-09-30). */
+  inputPerMillion: number;
+  /** USD per 1M output tokens; 0 for an embedding model. */
+  outputPerMillion: number;
+  /** Max output tokens from the Bedrock model card; undefined for an embedding model. */
+  maxOutputTokens?: number;
+  /** response_format json_object accepted and honored on the endpoint (verified 2026-09-30). */
+  jsonMode: boolean;
+}
+
+/**
+ * Every model the worker may call on Bedrock, which is also exactly what the IAM policy
+ * GoodPartsBedrockInvoke allows. A model outside this table stops the boot (factory.ts):
+ * without a price its llm_calls cost would be null, and without a cap the truncation ladder
+ * would climb past what the model can produce.
+ *
+ * Output caps are the AWS model cards': DeepSeek V3.2 8K, Qwen3 Next 80B A3B 8K, GLM-5 128K
+ * (the ladder's own cap, TRUNCATION_RETRY_CAP, binds first there). The endpoint ACCEPTS a
+ * larger max_tokens for all three without error, so the cap is enforced here, not by AWS.
+ */
+export const BEDROCK_MODEL_SPECS: Readonly<Record<string, BedrockModelSpec>> = {
+  [BEDROCK_CHAT_MODEL]: { inputPerMillion: 0.62, outputPerMillion: 1.85, maxOutputTokens: 8192, jsonMode: true },
+  [BEDROCK_CLEANUP_MODEL]: { inputPerMillion: 0.14, outputPerMillion: 1.2, maxOutputTokens: 8192, jsonMode: true },
+  [BEDROCK_SYNTHESIZE_MODEL]: { inputPerMillion: 1.0, outputPerMillion: 3.2, maxOutputTokens: 131_072, jsonMode: true },
+  [BEDROCK_EMBED_MODEL]: { inputPerMillion: 0.02, outputPerMillion: 0, jsonMode: false },
+};
+
+/** The one embedding width each route can produce. A mismatch stops the boot (llm/factory.ts). */
+export const EMBEDDING_DIMENSIONS_BY_PROVIDER: Readonly<Record<LlmProviderName, number>> = {
+  vercel: GATEWAY_EMBED_DIMENSIONS,
+  bedrock: EMBED_DIMENSIONS,
+};
+
+/**
+ * EMBEDDING_DIMENSIONS, strictly: unset takes the provider's width, and anything that is not
+ * a positive integer throws rather than falling back, since a silently wrong width would
+ * write vectors the schema refuses (or, worse, accepts into the wrong index).
+ */
+export function embeddingDimensionsFrom(raw: string | undefined, provider: LlmProviderName): number {
+  if (raw === undefined || raw.trim() === "") return EMBEDDING_DIMENSIONS_BY_PROVIDER[provider];
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new Error(`EMBEDDING_DIMENSIONS="${raw}" is not a positive integer`);
+  }
+  return n;
+}
+
 function optionalInt(name: string, fallback: number): number {
   const v = process.env[name];
   if (!v) return fallback;
@@ -19,17 +91,25 @@ export const config = {
   /** Postgres connection string for the Supabase database (use the pooler URL). */
   databaseUrl: required("DATABASE_URL"),
   /**
-   * Vercel AI Gateway API key for every chat + embedding call (GOO-415). The
-   * gateway is the only LLM route (GOO-864): there is no other provider's key
-   * or base URL in this config, so no environment value can send traffic
-   * anywhere else.
+   * Vercel AI Gateway API key for every chat + embedding call on the gateway route (GOO-415).
+   * Required while the gateway is selected; with LLM_PROVIDER=bedrock it is not needed and may
+   * be absent (an unselected adapter never has to boot, port.ts). Bedrock has no key here at
+   * all: its credentials come from STS at call time (llm/aws-credentials.ts), and its host is a
+   * constant (llm/bedrock.ts), so no environment value can send traffic anywhere else.
    */
-  aiGatewayApiKey: required("AI_GATEWAY_API_KEY"),
+  aiGatewayApiKey:
+    selectedProvider === "vercel" ? required("AI_GATEWAY_API_KEY") : (process.env.AI_GATEWAY_API_KEY ?? ""),
   aiGatewayBaseUrl: process.env.AI_GATEWAY_BASE_URL ?? "https://ai-gateway.vercel.sh/v1",
-  // Read only so llm/factory.ts can reject a stale value at startup (fail-closed,
-  // decision 007). It selects nothing: unset or "vercel" boots, anything else
-  // (e.g. the retired rollback value) throws.
+  // Raw LLM_PROVIDER, asserted by llm/factory.ts at startup (fail-closed, decision 007):
+  // unset or "vercel" selects the gateway, "bedrock" selects Bedrock (GOO-872), and anything
+  // else (the retired rollback value included) stops the boot.
   llmProvider: process.env.LLM_PROVIDER,
+  /**
+   * Width of every embedding the worker writes. Defaults to the selected route's width
+   * (1536 gateway, 1024 Bedrock); llm/factory.ts stops the boot if it disagrees with the
+   * route. The schema's halfvec columns are sized by GOO-874 to this same number.
+   */
+  embeddingDimensions: embeddingDimensionsFrom(process.env.EMBEDDING_DIMENSIONS, selectedProvider),
   /** Sentry DSN for worker error reporting. Optional — reporting is disabled when unset. */
   sentryDsn: process.env.SENTRY_DSN ?? null,
   /** Deploy environment tag for Sentry events. */
@@ -45,17 +125,25 @@ export const config = {
   // Dedicated shared secret AssemblyAI echoes back on the completion webhook.
   transcriptionWebhookSecret: process.env.TRANSCRIPTION_WEBHOOK_SECRET ?? "",
 
-  models: {
-    // DeepSeek V4 via Vercel AI Gateway — Flash for the cheap cleanup pass, Pro for
-    // the quality-critical analysis. Routed through the gateway (not DeepSeek-direct)
-    // so per-request `providerOptions.gateway.zeroDataRetention: true` keeps journal
-    // text on ZDR-compliant routes only. Override per stage with the MODEL_* env
-    // vars if a swap-back is needed.
-    cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
-    analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
-    // Embeddings stay on OpenAI — DeepSeek has no embedding model.
-    embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
-  },
+  // Per-stage models, defaulted by route. Gateway: DeepSeek V4 (Flash for the cheap cleanup
+  // pass, Pro for analysis and synthesis) with per-request ZDR, and OpenAI's embeddings.
+  // Bedrock (GOO-871 lineup): see the BEDROCK_* constants above. MODEL_* env vars override a
+  // stage; under Bedrock llm/factory.ts refuses a model it has no price and output cap for.
+  models: selectedProvider === "bedrock"
+    ? {
+        cleanup: process.env.MODEL_CLEANUP ?? BEDROCK_CLEANUP_MODEL,
+        analyze: process.env.MODEL_ANALYZE ?? BEDROCK_CHAT_MODEL,
+        synthesize: process.env.MODEL_SYNTHESIZE ?? BEDROCK_SYNTHESIZE_MODEL,
+        embedding: process.env.MODEL_EMBEDDING ?? BEDROCK_EMBED_MODEL,
+      }
+    : {
+        cleanup: process.env.MODEL_CLEANUP ?? "deepseek/deepseek-v4-flash",
+        analyze: process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
+        // Synthesis stays on the analysis model on the gateway, as before GOO-872.
+        synthesize: process.env.MODEL_SYNTHESIZE ?? process.env.MODEL_ANALYZE ?? "deepseek/deepseek-v4-pro",
+        // Embeddings stay on OpenAI — DeepSeek has no embedding model.
+        embedding: process.env.MODEL_EMBEDDING ?? "openai/text-embedding-3-small",
+      },
 
   queues: {
     transcription: "transcription", // NEW — first in the chain

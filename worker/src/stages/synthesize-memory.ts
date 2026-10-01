@@ -404,7 +404,7 @@ export const synthesizeMemoryStage: Stage = {
     const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
 
     const raw = await chat({
-      model: config.models.analyze,
+      model: config.models.synthesize,
       system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildPrompt(
         current,

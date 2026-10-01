@@ -21,6 +21,10 @@ import { fileURLToPath } from "node:url";
  * directly, not the gateway. They leave the gateway scope by name (BEDROCK_EDGE_SITES)
  * and are held instead to the Bedrock edge contract at the end of this file; the
  * worker is still the gateway's only caller.
+ *
+ * Since GOO-872 the worker has a second adapter, also Bedrock in us-east-1. It shares the
+ * worker's engine (http-port.ts), so it is held by the adapter table below rather than as a
+ * call site, and the "Worker Bedrock adapter" block at the end holds it equal to the edge.
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -459,6 +463,17 @@ describe("AI Gateway privacy contract", () => {
       /disallowPromptTraining:\s*true/,
       /only:\s*gatewayAllowedProviders\b/,
     ],
+    // GOO-872. Bedrock takes no privacy fields in the body (the gateway's would be rejected),
+    // so its shape is the one-host lock instead: the payload is bound to an empty object, every
+    // request is signed only for the us-east-1 runtime host, and the base URL is that host.
+    "worker/src/llm/bedrock.ts": [
+      /privacyPayload:\s*bedrockPrivacyPayload\b/,
+      /export const bedrockPrivacyPayload: Record<string, never> = \{\};/,
+      /export const BEDROCK_HOST = "bedrock-runtime\.us-east-1\.amazonaws\.com";/,
+      /url\.protocol !== "https:" \|\| url\.host !== BEDROCK_HOST/,
+      /signedHeaders: \(req\) => bedrockSignedHeaders\(req\)/,
+      /baseUrl: \(\) => BEDROCK_OPENAI_BASE_URL/,
+    ],
   };
 
   it("knows every adapter, and every adapter passes its privacy-shape checks", () => {
@@ -467,12 +482,13 @@ describe("AI Gateway privacy contract", () => {
       .map((path) => ({ relative: path.slice(REPO.length + 1), source: readFileSync(path, "utf8") }))
       .filter(({ source }) => /AdapterConfig\s*=\s*{/.test(source));
 
-    // Exactly one adapter since GOO-864: a second AdapterConfig is a second route and
-    // needs a decision (005), not just a privacy shape added to the table above.
+    // Exactly two adapters since GOO-872 (one since GOO-864): the gateway and Bedrock. A
+    // third AdapterConfig is a third route and needs a decision (005) and a disclosure
+    // review, not just a privacy shape added to the table above.
     expect(
-      adapters.map((a) => a.relative),
-      "the worker must have exactly one LLM adapter: the gateway (GOO-864)",
-    ).toEqual(["worker/src/llm/gateway.ts"]);
+      adapters.map((a) => a.relative).sort(),
+      "the worker's LLM adapters are exactly the gateway and Bedrock (GOO-864, GOO-872)",
+    ).toEqual(["worker/src/llm/bedrock.ts", "worker/src/llm/gateway.ts"]);
     for (const { relative, source } of adapters) {
       const shapes = ADAPTER_PRIVACY[relative];
       expect(shapes, `${relative} declares an AdapterConfig this contract does not know — add its privacy shape`).toBeDefined();
@@ -493,6 +509,9 @@ describe("AI Gateway privacy contract", () => {
  * is checked for each half of the host check. Behaviour is tested in each function's own
  * Deno suite; this file is the part that reaches all three at once.
  */
+/** The worker's Bedrock adapter (GOO-872): the one bedrock.ts outside supabase/functions. */
+const WORKER_BEDROCK = "worker/src/llm/bedrock.ts";
+
 describe("Bedrock edge contract", () => {
   const BEDROCK_HOST = "bedrock-runtime.us-east-1.amazonaws.com";
   const read = (relative: string) => readFileSync(join(REPO, relative), "utf8");
@@ -527,8 +546,9 @@ describe("Bedrock edge contract", () => {
 
   it("knows every bedrock.ts and every file that reads the Bedrock key", () => {
     // Closed world, like KNOWN_GAPS: a fourth Bedrock caller, or a site reading the key
-    // or base URL itself instead of through bedrock.ts, fails by existing.
-    const known = new Set(sites.map(([site]) => bedrockCopy(site)));
+    // or base URL itself instead of through bedrock.ts, fails by existing. The worker's
+    // adapter (GOO-872) is the one non-edge bedrock.ts, held by its own block below.
+    const known = new Set([...sites.map(([site]) => bedrockCopy(site)), WORKER_BEDROCK]);
     for (const { relative, source } of allSources) {
       if (relative.endsWith("/bedrock.ts")) {
         expect(known, `${relative} is a Bedrock copy no site owns`).toContain(relative);
@@ -579,8 +599,11 @@ describe("Bedrock edge contract", () => {
       "ServiceUnavailableException",
       "ModelNotReadyException",
       "InternalServerException",
+      "ModelTimeoutException",
+      "ModelErrorException",
       "ValidationException",
       "AccessDeniedException",
+      "ResourceNotFoundException",
     ]) {
       expect(source, `bedrock.ts no longer classifies ${type}`).toContain(`'${type}'`);
     }
@@ -654,5 +677,82 @@ describe("Bedrock edge contract", () => {
     expect(source).toMatch(/value\.length === EMBED_DIMENSIONS && value\.every\(Number\.isFinite\)/);
     const body = bodyAfter(source, "/invoke");
     expect(body).toBe("{ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true }");
+  });
+});
+
+/**
+ * The worker's Bedrock adapter against the edge copies (GOO-872). Two runtimes, no shared
+ * module, so the values that must agree (host, lineup, Titan width, error classes) are read
+ * out of the edge sources and compared with what the worker exports. If one side moves, the
+ * other has to move in the same diff.
+ */
+describe("Worker Bedrock adapter matches the edge", () => {
+  const read = (relative: string) => readFileSync(join(REPO, relative), "utf8");
+  const edgeCopies = Object.keys(BEDROCK_EDGE_SITES).map((site) => join(dirname(site), "bedrock.ts"));
+  const chatSites = Object.entries(BEDROCK_EDGE_SITES).filter(([, k]) => k === "chat").map(([s]) => s);
+  const embedSites = Object.entries(BEDROCK_EDGE_SITES).filter(([, k]) => k === "embed").map(([s]) => s);
+
+  /** `export const NAME = 'value';` or `= 1024;` from an edge source. */
+  function edgeConst(source: string, name: string): string | undefined {
+    return new RegExp(`export const ${name} = '?([^';]+)'?;`).exec(source)?.[1];
+  }
+
+  /** The members of `const NAME = new Set([...])` in an edge bedrock.ts. */
+  function edgeSet(source: string, name: string): string[] {
+    const m = new RegExp(`const ${name} = new Set\\(\\[([^\\]]*)\\]\\)`).exec(source);
+    expect(m, `edge bedrock.ts lost ${name}`).not.toBeNull();
+    return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!).sort();
+  }
+
+  it("every edge bedrock.ts names the worker's host", async () => {
+    const { BEDROCK_HOST } = await import("../llm/bedrock.ts");
+    expect(BEDROCK_HOST).toBe("bedrock-runtime.us-east-1.amazonaws.com");
+    for (const copy of edgeCopies) {
+      expect(edgeConst(read(copy), "BEDROCK_HOST"), copy).toBe(BEDROCK_HOST);
+    }
+  });
+
+  it("every edge chat site uses the worker's BEDROCK_CHAT_MODEL", async () => {
+    const { BEDROCK_CHAT_MODEL } = await import("../config.ts");
+    expect(chatSites.length).toBeGreaterThan(0);
+    for (const site of chatSites) {
+      expect(edgeConst(read(site), "BEDROCK_CHAT_MODEL"), site).toBe(BEDROCK_CHAT_MODEL);
+    }
+  });
+
+  it("the edge embed site uses the worker's BEDROCK_EMBED_MODEL and EMBED_DIMENSIONS", async () => {
+    const { BEDROCK_EMBED_MODEL, EMBED_DIMENSIONS } = await import("../config.ts");
+    expect(embedSites.length).toBeGreaterThan(0);
+    for (const site of embedSites) {
+      const source = read(site);
+      expect(edgeConst(source, "BEDROCK_EMBED_MODEL"), site).toBe(BEDROCK_EMBED_MODEL);
+      expect(Number(edgeConst(source, "EMBED_DIMENSIONS")), site).toBe(EMBED_DIMENSIONS);
+    }
+  });
+
+  it("the worker and every edge copy classify the same Bedrock error types", async () => {
+    const { BEDROCK_TRANSIENT_TYPES, BEDROCK_PERMANENT_TYPES } = await import("../llm/bedrock.ts");
+    expect([...BEDROCK_TRANSIENT_TYPES]).toEqual(
+      expect.arrayContaining(["ModelTimeoutException", "ModelErrorException"]),
+    );
+    for (const copy of edgeCopies) {
+      const source = read(copy);
+      expect(edgeSet(source, "TRANSIENT_TYPES"), `${copy} transient types`).toEqual(
+        [...BEDROCK_TRANSIENT_TYPES].sort(),
+      );
+      expect(edgeSet(source, "PERMANENT_TYPES"), `${copy} permanent types`).toEqual(
+        [...BEDROCK_PERMANENT_TYPES].sort(),
+      );
+    }
+  });
+
+  it("the worker adapter reads no Bedrock key: SigV4 from federated credentials only", () => {
+    const sources = ["worker/src/llm/bedrock.ts", "worker/src/llm/aws-credentials.ts", "worker/src/config.ts"].map(read);
+    for (const source of sources) {
+      expect(source).not.toMatch(/['"`]BEDROCK_API_KEY['"`]|AWS_BEARER_TOKEN_BEDROCK/);
+    }
+    // On Cloud Run, environment keys are never a credential source.
+    const creds = read("worker/src/llm/aws-credentials.ts");
+    expect(creds).toMatch(/return env\.K_SERVICE \? webIdentitySource\(env\) : localSource\(env\);/);
   });
 });

@@ -71,6 +71,45 @@
   app's copy. Both hooks fail closed rather than throw.
 - `stackFrameVariables: false` in `WORKER_DATA_COLLECTION`, the one deliberate change from the
   GOO-802 baseline, and `includeLocalVariables: false` explicitly. Needs a worker redeploy.
+## 2026-09-30 — The worker can call AWS Bedrock directly (GOO-872)
+
+- New `worker/src/llm/bedrock.ts` adapter, selected by `LLM_PROVIDER=bedrock`; unset or `vercel`
+  stays the gateway, and any other value still stops the boot. **Not switched on**: production
+  keeps the gateway until GOO-875, which lands with GOO-874's 1024-wide migration.
+- Lineup (GOO-871): `deepseek.v3.2` for analysis and the summaries, `qwen.qwen3-next-80b-a3b` for
+  cleaning, `zai.glm-5` for synthesizing (new `config.models.synthesize`), Titan Text Embeddings V2
+  at 1024 dimensions. `EMBEDDING_DIMENSIONS` defaults to the route's width and a mismatch fails the
+  boot; a Bedrock model outside `BEDROCK_MODEL_SPECS` (price, output cap, JSON mode) fails it too.
+- Auth is SigV4 from STS credentials: the Cloud Run service account's Google ID token (audience
+  `goodparts-bedrock`) is exchanged for the `goodparts-worker-bedrock` role, cached until near
+  expiry. No AWS keys in the service; on Cloud Run, env keys are ignored. The signer is
+  `node:crypto` and passes AWS's SigV4 test vectors; no AWS SDK dependency.
+- The engine (`http-port.ts`) gains optional adapter hooks (signed headers, failure classifier,
+  JSON mode, per-model output cap, price table, custom embed request, per-call log). The gateway
+  sets none of them, so its requests and messages are unchanged.
+- JSON mode (`response_format: json_object`) is on for `json: true` stages on Bedrock, verified on
+  the endpoint for all three models; `extractJsonObject` stays the fallback. No reasoning field is
+  sent; a canary reports any reasoning tokens. The truncation ladder stops at each model's cap (8K
+  for DeepSeek V3.2 and Qwen3 Next).
+- Errors: ModelTimeoutException and ModelErrorException join the transient types and
+  ResourceNotFoundException the permanent ones, in the worker and in the three edge `bedrock.ts`
+  copies alike. A data-retention refusal is permanent and pages. Titan's over-long 400 maps to
+  `context_length_exceeded`, so `embedStage` still clamps.
+- `llm_calls`: provider `bedrock`, the served model id, mapped usage and a priced cost. The AWS
+  request id is logged per call (structured), not stored.
+- Contract tests: the worker allows exactly two adapters (gateway, Bedrock) and still forbids
+  OpenRouter; the worker's host, lineup, Titan width and error classes are held equal to the edge
+  copies; `provider-disclosure.test.mjs` allows `LLM_PROVIDER` only `vercel` or `bedrock`, pins the
+  worker's Bedrock URLs, and fails a `service.yaml` that switches to Bedrock before the Amazon
+  Bedrock inventory entry covers background journal analysis.
+- `service.yaml` carries the cut-over block commented out. The worker still runs as the project's
+  default compute service account, which the AWS role trusts by unique id; a dedicated worker
+  service account should replace it before or at cut-over, with the role's trust policy updated
+  in the same change.
+- Synthetic live smoke (2026-09-30, `AWS_PROFILE=bedrock`, through the adapter): all three chat
+  models answered parseable JSON; Titan returned a unit-norm 1024 vector; an over-long Titan input
+  and an unknown model id came back as permanent 400s with identifier-only messages.
+
 ## 2026-09-30 — The synchronous edge functions call AWS Bedrock directly (GOO-873)
 
 - `recall-answer`, `suggest-part-names` and `embed-query` leave Vercel AI Gateway for Bedrock in

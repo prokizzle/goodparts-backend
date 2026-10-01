@@ -186,9 +186,32 @@ spec:
             # clients by design.
             - name: SENTRY_DSN
               value: https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176
-            # No LLM_PROVIDER (GOO-864). Vercel AI Gateway is the only LLM route; the
-            # variable selects nothing, and the worker refuses to boot on any value but
-            # unset or "vercel" (llm/factory.ts). Do not add it back.
+            # LLM route (GOO-864, GOO-872). Unset = Vercel AI Gateway, which production runs
+            # until the cut-over. The worker boots on unset, "vercel" or "bedrock" and refuses
+            # anything else (llm/factory.ts).
+            #
+            # Bedrock (AWS us-east-1, called directly) is built but NOT switched on: the flip
+            # is GOO-875, and it has to land with GOO-874's migration (halfvec(1536) ->
+            # halfvec(1024) and the re-embed), because Titan V2 writes 1024-wide vectors and
+            # the worker refuses to boot when EMBEDDING_DIMENSIONS and the route disagree.
+            # The cut-over uncomments exactly this block:
+            #
+            # - name: LLM_PROVIDER
+            #   value: bedrock
+            # - name: EMBEDDING_DIMENSIONS
+            #   value: "1024"
+            #
+            # No AWS credentials go here, ever. On Cloud Run the adapter mints a Google ID token
+            # for this service's account (audience goodparts-bedrock) from the metadata server
+            # and trades it with STS for one-hour credentials on
+            # arn:aws:iam::063331380238:role/goodparts-worker-bedrock (llm/aws-credentials.ts);
+            # AWS_* environment keys are ignored on Cloud Run by design. The role trusts the
+            # serviceAccountName above by its unique id, so changing the account (see the
+            # dedicated-account note in backend/context/evolution/changelog.md, GOO-872) means
+            # updating the role's trust policy in the same change. Models default to the GOO-871
+            # lineup (config.ts); MODEL_* overrides must name a model in BEDROCK_MODEL_SPECS.
+            # The Amazon Bedrock entry in subprocessors.json must also cover background journal
+            # analysis before the flip (scripts/provider-disclosure.test.mjs enforces it).
 
             # --- Secrets ------------------------------------------------------------------
             - name: DATABASE_URL
