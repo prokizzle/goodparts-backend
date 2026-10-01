@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-01 — A claimed anonymous source's RevenueCat customer is erased with its destination (GOO-881)
+
+- `20261001000005_claim_records_revenuecat_source.sql` adds `claimed_revenuecat_customers`
+  (restricted, no client role) and restates `register_vendor_erasure_on_user_delete`. At a claim
+  handoff it records `(source uid, auth.uid())` instead of returning bare, and hands on any
+  customers and `claimed_analytics_ids` rows the source had itself been given, so a chain of
+  anonymous claims orphans no PostHog person either. A failed record logs its own warning
+  (`claimed revenuecat customer not recorded`) and never blocks the claim. Every removal of an account then registers each
+  recorded source as a `revenuecat_subscriber` inbox row under the destination's uid. The worker
+  deletes by `artifact_ref`, so it is unchanged; a drain test pins that a ref other than the row's
+  user is what gets deleted.
+- Additive and re-runnable; no backfill (claims already redeemed kept no destination). It applies
+  on merge; the rows wait in `vendor_erasure_inbox` until the pending worker deploy turns vendor
+  erasure on, as before.
+- pgTAP: `vendor_erasure_on_user_delete_test.sql` covers claim, replay, erase-on-behalf,
+  self-delete, operator sweep, operator removal of a destination and a two-step claim chain. New
+  `claim_into_existing_account_revenuecat_test.sql` is the acceptance case: the GOO-765 carry
+  still happens, and deleting the existing account registers the anonymous customer.
+  `claim_covers_every_account_fk_test.sql` and the account-deletion-scope manifest place the new
+  foreign key.
+- GOO-882 edits the same function: whichever of the two lands second restates the other's change.
+
 ## 2026-10-01 — Scripts guard holds CI path filters to detect steps (GOO-886)
 
 - New `scripts/workflow-detect-coverage.test.mjs` and its reader `scripts/workflow-filters.mjs`.

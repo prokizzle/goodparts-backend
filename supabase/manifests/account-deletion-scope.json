@@ -56,9 +56,10 @@
     }
   ],
   "account": {
-    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the record of a withdrawal of consent, and the analytics ids of anonymous journals claimed into the account (GOO-867). Deleted with the account; the dialog covers them by saying the whole account goes.",
+    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the record of a withdrawal of consent, and the analytics ids and RevenueCat customer ids of anonymous journals claimed into the account (GOO-867, GOO-881). Deleted with the account; the dialog covers them by saying the whole account goes.",
     "columns": [
       "public.claimed_analytics_ids.destination_user_id",
+      "public.claimed_revenuecat_customers.destination_user_id",
       "public.processing_withdrawals.user_id",
       "public.profiles.user_id",
       "public.rate_limits.user_id",

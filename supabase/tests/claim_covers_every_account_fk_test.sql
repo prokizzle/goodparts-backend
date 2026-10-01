@@ -62,7 +62,8 @@ insert into _excluded values
   ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
-  ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, a signed-in account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867)');
+  ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, the account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867), and when a source that was itself a destination is claimed, the vendor trigger hands them on to the new destination first (GOO-881)'),
+  ('public.claimed_revenuecat_customers.destination_user_id', 'names a claim DESTINATION, like claimed_analytics_ids; when a source that was itself a destination is claimed, the vendor trigger hands its rows on to the new destination before the delete (GOO-881)');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.
 create function pg_temp.account_fk_columns() returns setof text language sql stable as $$

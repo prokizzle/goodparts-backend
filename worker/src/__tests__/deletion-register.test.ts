@@ -678,6 +678,19 @@ describe("drainDeletionRegister — vendor records", () => {
     expect(markDeletionErased).toHaveBeenCalledWith(22);
   });
 
+  // GOO-881: a claimed anonymous source's customer is registered under the destination's uid.
+  it("erases a claimed source's RevenueCat customer by its ref, not by the row's user", async () => {
+    const SOURCE = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee";
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 25, userId: USER, artifactKind: "revenuecat_subscriber", artifactRef: SOURCE }),
+    ]);
+
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(eraseRevenueCatSubscriber).toHaveBeenCalledTimes(1);
+    expect(eraseRevenueCatSubscriber).toHaveBeenCalledWith(SOURCE);
+    expect(markDeletionErased).toHaveBeenCalledWith(25);
+  });
+
   it("waits for a vendor row to settle before reading it", async () => {
     await drainDeletionRegister();
 

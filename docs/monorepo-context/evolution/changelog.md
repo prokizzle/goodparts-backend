@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-01 — Claim handoff records the anonymous source's RevenueCat customer (GOO-881)
+
+- Backend: `backend/supabase/migrations/20261001000005_claim_records_revenuecat_source.sql` adds
+  `claimed_revenuecat_customers`. At a claim into an existing account it records the anonymous
+  source against the destination, handing on any records along a chain of claims. When the
+  destination is removed, the source's RevenueCat customer is queued for erasure with the
+  existing vendor erasure. The worker is unchanged.
+- Cross-surface contract: `backend/supabase/manifests/account-deletion-scope.json` gains the new
+  table's row, regenerated into `apps/goodparts/src/data/account-deletion-scope.json`
+  (`node scripts/generate-app-contracts.mjs --check` passes).
+- App decisions 007 and 032 record the behaviour and the remaining residue (a later renewal
+  can recreate the source customer).
+
 ## 2026-10-01 — CI detect steps admit every path their filters start on (GOO-886)
 
 - `.github/workflows/backend-worker.yml`'s detect step (`own`) now admits

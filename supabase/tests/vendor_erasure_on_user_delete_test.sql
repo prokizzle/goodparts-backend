@@ -9,11 +9,15 @@
 --     is deleting itself, and only when a profile exists;
 --   * a claimed or erased-on-behalf anonymous source's analytics id is kept against the
 --     destination (claimed_analytics_ids) and registered when the destination is deleted;
+--   * a CLAIMED source's RevenueCat customer is kept against the destination
+--     (claimed_revenuecat_customers, 20261001000005) and registered when the destination is
+--     deleted, by any path; an erased-on-behalf source is registered under its own uid;
+--   * a claimed source that was itself a destination hands both kinds of record on;
 --   * the trigger's own failure never blocks the deletion;
 --   * delete_account's residue count does not include these rows.
 
 begin;
-select plan(38);
+select plan(55);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -42,7 +46,19 @@ values
    'authenticated', 'authenticated', null, now(), now(), true),
   -- Ivy: permanent, deleted while the register refuses writes.
   ('a8670000-0000-0000-0000-000000000009', '00000000-0000-0000-0000-000000000000',
-   'authenticated', 'authenticated', 'ivy867@test.dev', now(), now(), false);
+   'authenticated', 'authenticated', 'ivy867@test.dev', now(), now(), false),
+  -- Jay: permanent, claims Kim's anonymous journal, then is removed by an operator.
+  ('a8810000-0000-0000-0000-00000000000a', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'jay881@test.dev', now(), now(), false),
+  ('a8810000-0000-0000-0000-00000000000b', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Lea (anonymous) claims Max (anonymous); Ned (permanent) then claims Lea.
+  ('a8810000-0000-0000-0000-00000000000c', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  ('a8810000-0000-0000-0000-00000000000d', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  ('a8810000-0000-0000-0000-00000000000e', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', 'ned881@test.dev', now(), now(), false);
 
 insert into public.profiles (user_id)
 values
@@ -53,12 +69,15 @@ values
   ('f8670000-0000-0000-0000-000000000006'),
   ('a8670000-0000-0000-0000-000000000007'),
   ('a8670000-0000-0000-0000-000000000008'),
-  ('a8670000-0000-0000-0000-000000000009');
+  ('a8670000-0000-0000-0000-000000000009'),
+  -- Max's anonymous journal has a profile, so its analytics id is claimed into Lea.
+  ('a8810000-0000-0000-0000-00000000000d');
 
 -- The analytics ids, captured before the accounts (and their profiles) go.
 create temp table analytics_ids on commit drop as
   select user_id, analytics_id::text as ref from public.profiles
-   where user_id::text like '%8670000-0000-0000-0000-%';
+   where user_id::text like '%8670000-0000-0000-0000-%'
+      or user_id = 'a8810000-0000-0000-0000-00000000000d';
 grant select on analytics_ids to authenticated;
 
 insert into storage.objects (bucket_id, name, owner) values
@@ -68,7 +87,10 @@ insert into storage.objects (bucket_id, name, owner) values
 insert into public.account_merge_claims (token, anon_user_id)
 values
   ('18670000-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'e8670000-0000-0000-0000-000000000005'),
-  ('28670000-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'f8670000-0000-0000-0000-000000000006');
+  ('28670000-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'f8670000-0000-0000-0000-000000000006'),
+  ('38810000-cccc-cccc-cccc-cccccccccccc', 'a8810000-0000-0000-0000-00000000000b'),
+  ('48810000-dddd-dddd-dddd-dddddddddddd', 'a8810000-0000-0000-0000-00000000000d'),
+  ('58810000-eeee-eeee-eeee-eeeeeeeeeeee', 'a8810000-0000-0000-0000-00000000000c');
 
 -- ---- 1. Alice deletes herself ----
 set local role authenticated;
@@ -137,6 +159,21 @@ select is((select destination_user_id::text from public.claimed_analytics_ids
                                          where user_id = 'e8670000-0000-0000-0000-000000000005')),
           'd8670000-0000-0000-0000-000000000004',
           'the claimed source''s analytics id is kept against the destination');
+select is((select destination_user_id::text from public.claimed_revenuecat_customers
+            where app_user_id = 'e8670000-0000-0000-0000-000000000005'),
+          'd8670000-0000-0000-0000-000000000004',
+          'the claimed source''s RevenueCat customer is kept against the destination (GOO-881)');
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"d8670000-0000-0000-0000-000000000004","role":"authenticated"}';
+select throws_ok(
+  $$ select public.claim_anonymous_data('18670000-aaaa-aaaa-aaaa-aaaaaaaaaaaa') $$,
+  'P0002', null, 'replaying the claim token is refused'
+);
+set local role postgres;
+select is((select count(*)::int from public.claimed_revenuecat_customers
+            where app_user_id = 'e8670000-0000-0000-0000-000000000005'),
+          1, 'and records nothing twice');
 
 -- ---- 5. Dan erases the second anonymous journal on his own behalf ----
 set local role authenticated;
@@ -165,6 +202,9 @@ select is((select destination_user_id::text from public.claimed_analytics_ids
                                          where user_id = 'f8670000-0000-0000-0000-000000000006')),
           'd8670000-0000-0000-0000-000000000004',
           'an erased-on-behalf source''s analytics id is kept against the destination too');
+select is((select count(*)::int from public.claimed_revenuecat_customers
+            where app_user_id = 'f8670000-0000-0000-0000-000000000006'),
+          0, 'an erased-on-behalf source is not recorded: its customer is already registered');
 
 -- ---- 6. Gus, anonymous, deletes himself ----
 set local role authenticated;
@@ -179,6 +219,9 @@ select is((select count(*)::int from public.claimed_analytics_ids
             where analytics_id::text = (select ref from analytics_ids
                                          where user_id = 'a8670000-0000-0000-0000-000000000007')),
           0, 'a self-delete keeps no claimed analytics id');
+select is((select count(*)::int from public.claimed_revenuecat_customers
+            where app_user_id = 'a8670000-0000-0000-0000-000000000007'),
+          0, 'a self-delete records no claimed RevenueCat customer');
 
 -- ---- 7. An operator sweeps Hal, an anonymous orphan ----
 delete from auth.users where id = 'a8670000-0000-0000-0000-000000000008';
@@ -194,6 +237,9 @@ select is((select count(*)::int from public.claimed_analytics_ids
             where analytics_id::text = (select ref from analytics_ids
                                          where user_id = 'a8670000-0000-0000-0000-000000000008')),
           0, 'an operator sweep keeps no claimed analytics id');
+select is((select count(*)::int from public.claimed_revenuecat_customers
+            where app_user_id = 'a8670000-0000-0000-0000-000000000008'),
+          0, 'an operator sweep records no claimed RevenueCat customer');
 
 -- ---- 7b. Dan, the destination, deletes himself: the claimed ids go with him ----
 set local role authenticated;
@@ -212,6 +258,74 @@ select set_eq(
 select is((select count(*)::int from public.claimed_analytics_ids
             where destination_user_id = 'd8670000-0000-0000-0000-000000000004'),
           0, 'the claimed ids cascade away with the destination');
+select set_eq(
+  $$ select artifact_ref from public.vendor_erasure_inbox
+      where user_id = 'd8670000-0000-0000-0000-000000000004'
+        and artifact_kind = 'revenuecat_subscriber' $$,
+  array['d8670000-0000-0000-0000-000000000004', 'e8670000-0000-0000-0000-000000000005'],
+  'the destination''s deletion registers its own RevenueCat customer and the claimed source''s');
+select is((select count(*)::int from public.claimed_revenuecat_customers
+            where destination_user_id = 'd8670000-0000-0000-0000-000000000004'),
+          0, 'the claimed RevenueCat customers cascade away with the destination');
+
+-- ---- 7c. An operator removes a destination (no JWT): its claimed source still goes ----
+-- The earlier claim's fold tables live until commit; this file never commits.
+drop table if exists _part_fold, _person_fold;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8810000-0000-0000-0000-00000000000a","role":"authenticated"}';
+select lives_ok(
+  $$ select public.claim_anonymous_data('38810000-cccc-cccc-cccc-cccccccccccc') $$,
+  'Jay claims Kim''s anonymous journal'
+);
+set local role postgres;
+-- Clear Jay's claims so this is a real no-JWT operator delete: auth.uid() must be null here,
+-- or an accidental auth.uid() = old.id guard would pass this as a self-delete.
+set local "request.jwt.claims" = '';
+select is(auth.uid(), null, 'the operator delete runs with no JWT subject');
+delete from auth.users where id = 'a8810000-0000-0000-0000-00000000000a';
+select is((select user_id::text from public.vendor_erasure_inbox
+            where artifact_kind = 'revenuecat_subscriber'
+              and artifact_ref = 'a8810000-0000-0000-0000-00000000000b'),
+          'a8810000-0000-0000-0000-00000000000a',
+          'an operator removal of the destination registers the claimed source''s customer');
+
+-- ---- 7d. A claimed source that was itself a destination hands its record on ----
+-- The earlier claim's fold tables live until commit; this file never commits.
+drop table if exists _part_fold, _person_fold;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8810000-0000-0000-0000-00000000000c","role":"authenticated"}';
+select lives_ok(
+  $$ select public.claim_anonymous_data('48810000-dddd-dddd-dddd-dddddddddddd') $$,
+  'Lea, still anonymous, claims Max''s journal'
+);
+set local role postgres;
+select is((select destination_user_id::text from public.claimed_revenuecat_customers
+            where app_user_id = 'a8810000-0000-0000-0000-00000000000d'),
+          'a8810000-0000-0000-0000-00000000000c', 'Max''s customer is kept against Lea');
+-- The earlier claim's fold tables live until commit; this file never commits.
+drop table if exists _part_fold, _person_fold;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8810000-0000-0000-0000-00000000000e","role":"authenticated"}';
+select lives_ok(
+  $$ select public.claim_anonymous_data('58810000-eeee-eeee-eeee-eeeeeeeeeeee') $$,
+  'Ned claims Lea''s journal, which holds Max''s'
+);
+set local role postgres;
+select set_eq(
+  $$ select app_user_id::text from public.claimed_revenuecat_customers
+      where destination_user_id = 'a8810000-0000-0000-0000-00000000000e' $$,
+  array['a8810000-0000-0000-0000-00000000000c', 'a8810000-0000-0000-0000-00000000000d'],
+  'both earlier customers now follow the journal to Ned, so neither is orphaned');
+select is((select destination_user_id::text from public.claimed_analytics_ids
+            where analytics_id::text = (select ref from analytics_ids
+                                         where user_id = 'a8810000-0000-0000-0000-00000000000d')),
+          'a8810000-0000-0000-0000-00000000000e',
+          'Max''s analytics id follows the journal to Ned too, instead of cascading with Lea');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind = 'revenuecat_subscriber'
+              and artifact_ref in ('a8810000-0000-0000-0000-00000000000c',
+                                   'a8810000-0000-0000-0000-00000000000d')),
+          0, 'and neither is erased while Ned exists');
 
 -- ---- 8. The trigger's failure never blocks the deletion ----
 -- A constraint no row can satisfy makes every register insert fail. It is added NOT VALID so
@@ -261,7 +375,9 @@ select ok(
   not has_table_privilege('authenticated', 'public.vendor_erasure_inbox', 'select')
   and not has_table_privilege('authenticated', 'public.claimed_analytics_ids', 'select')
   and not has_table_privilege('anon', 'public.vendor_erasure_inbox', 'select')
-  and not has_table_privilege('anon', 'public.claimed_analytics_ids', 'select'),
+  and not has_table_privilege('anon', 'public.claimed_analytics_ids', 'select')
+  and not has_table_privilege('authenticated', 'public.claimed_revenuecat_customers', 'select')
+  and not has_table_privilege('anon', 'public.claimed_revenuecat_customers', 'select'),
   'no client role can read the inbox or the claimed ids');
 
 select * from finish();
