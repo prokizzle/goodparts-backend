@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-10-01 — The account claim carries withdrawals of consent (GOO-829)
+
+- **Bug**: `claim_anonymous_data` never re-owned `processing_withdrawals`, which cascades from
+  `auth.users`, so the delete of the anonymous user at the end of a claim erased its withdrawals.
+  Someone who withdrew collection or optional sharing before signing in was opted back in by
+  signing in: every gate reads row existence for the destination uid. Latent: no claim has been
+  consumed in production. The same claim also failed with 23505 when both accounts held a
+  BecomingOne `meditation_sessions` row under the same `client_session_id`.
+- **Fix**: migration `20261001000003_claim_carries_withdrawals.sql` restates the function from
+  `20260930000005` (local `pg_get_functiondef` md5 `26574b12…` before, `081653fb…` after, added
+  lines only). In step 4 the stricter record wins. Every anonymous withdrawal row, both scopes,
+  active and reinstated, moves to the destination. Where both accounts hold an active episode of
+  the same scope, the destination's row (and id) keeps the earlier `requested_at` with that
+  request's `requested_by` and note, and the anonymous row is removed. Any other active anonymous
+  episode is re-created on the destination under a new id rather than re-owned in place: the
+  worker's confirming pass lists `(id, user_id)` outside any lock and re-reads by id, so a pass
+  that listed the anonymous episode before the claim would otherwise stamp it under the deleted
+  uid's lock. Reinstated history moves in place. No statement sets `reinstated_at` or moves
+  `requested_at` later. `effective_at` and `unerased_vendor_copies` are then cleared on every
+  active destination episode, carried or its own, including a scope the anonymous account never
+  withdrew: the drain measured each stamp for one account, so none covers the work the claim moves
+  onto the destination, and the next confirming pass re-measures the merged account. In step 3
+  an anonymous `meditation_sessions` row whose `client_session_id` the destination already holds
+  is dropped before the re-own, as GOO-827 did for `shanks_meditation_sessions`. `CREATE OR
+  REPLACE` only; owner, `SECURITY DEFINER`, `search_path` and grants unchanged; no data rewritten.
+- **Guard**: `tests/claim_covers_every_account_fk_test.sql` moves
+  `processing_withdrawals.user_id` from excluded to handled, matched on the fold statement.
+- **Behaviour**: `tests/claim_carries_withdrawals_test.sql` (49 tests) runs six claims: carry-over
+  onto a destination with no withdrawal, the same scope on both sides with each side earlier,
+  different scopes, a shared meditation session, and a verified destination-only withdrawal
+  receiving an anonymous failed take (its stamp is cleared). It asserts no active anonymous
+  episode survives under its old id. After the claim it asserts that the
+  destination is refused by `submit_entry`, `submit_audio_entry`, `seed_prompts` and
+  `reanalyze_entry`, by `has_withdrawn_processing`, by the worker's `collectionGate` query, and
+  that `active_processing_withdrawals` (both signatures, the connector gate's read) reports the
+  carried episodes. The worker's `unanchored-residue-after-claim.integration.test.ts` hand-copy of
+  the claim now mirrors the carry instead of deleting the anonymous withdrawals.
+- **Verified**: local `supabase db reset` + `supabase test db`; migration hygiene; backend script
+  tests. Nothing was deployed.
+
 ## 2026-10-01 — Disclosure check covers Sentry, APNs, web billing, AssemblyAI and backups (GOO-868)
 
 - New `scripts/disclosure-claims.test.mjs` holds the recipient entries in

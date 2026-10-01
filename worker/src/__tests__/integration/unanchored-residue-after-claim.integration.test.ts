@@ -20,6 +20,10 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
  *
  * `claim_anonymous_data` is reproduced rather than called (it needs a live JWT and a merge
  * claim): the entry is re-owned, `deletion_register` is not, and the source account goes.
+ * Withdrawals of consent follow the claim as 20261001000003 carries them (GOO-829): a
+ * same-scope pair folds into the destination's row at the earlier request, any other active
+ * anonymous episode is re-created on the destination under a new id, reinstated history moves
+ * in place, and every active destination episode loses its stamp so the pass re-measures.
  */
 describeDb("residue with no entry anchor (real database)", () => {
   let anon: Fixture;
@@ -29,7 +33,35 @@ describeDb("residue with no entry anchor (real database)", () => {
 
   async function claimEntryTo(destination: string): Promise<void> {
     await sql`update public.entries set user_id = ${destination} where id = ${entryId}`;
-    await sql`delete from public.processing_withdrawals where user_id = ${anon.userId}`;
+    await sql`
+      update public.processing_withdrawals t
+         set requested_at = least(t.requested_at, a.requested_at)
+        from public.processing_withdrawals a
+       where t.user_id = ${destination} and t.reinstated_at is null
+         and a.user_id = ${anon.userId} and a.reinstated_at is null and a.scope = t.scope
+    `;
+    await sql`
+      insert into public.processing_withdrawals (user_id, scope, requested_at, requested_by, note)
+      select ${destination}, a.scope, a.requested_at, a.requested_by, a.note
+        from public.processing_withdrawals a
+       where a.user_id = ${anon.userId} and a.reinstated_at is null
+         and not exists (select 1 from public.processing_withdrawals t
+                          where t.user_id = ${destination} and t.scope = a.scope
+                            and t.reinstated_at is null)
+    `;
+    await sql`
+      delete from public.processing_withdrawals
+       where user_id = ${anon.userId} and reinstated_at is null
+    `;
+    await sql`
+      update public.processing_withdrawals set user_id = ${destination}
+       where user_id = ${anon.userId}
+    `;
+    await sql`
+      update public.processing_withdrawals
+         set effective_at = null, unerased_vendor_copies = null
+       where user_id = ${destination} and reinstated_at is null
+    `;
     await sql`delete from auth.users where id = ${anon.userId}`;
   }
 
@@ -138,8 +170,10 @@ describeDb("residue with no entry anchor (real database)", () => {
     );
     expect((await registerRow()).entry_id).toBe(entryId);
 
+    // The anonymous account's withdrawal follows the claim (GOO-829), so the destination is
+    // withdrawn by the carried episode rather than by a request of its own.
     await claimEntryTo(dest.userId);
-    await withdraw(dest.userId);
+    expect(await episodeOf(dest.userId)).toEqual({ effective: null, residue: null });
     await spendTheDrainsAttempts();
 
     await confirmEnforcedCollectionWithdrawals();

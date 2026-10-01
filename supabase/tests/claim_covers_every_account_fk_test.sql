@@ -50,14 +50,18 @@ insert into _handled values
    'one row per user: the destination''s row wins, the counters and subscription are carried in step 4'),
   ('public.rate_limits.user_id', 'insert\s+into\s+public\.rate_limits\s*\(\s*user_id\M',
    'claim_carries_quota_test.sql',
-   'counters: same-day counts are summed onto the destination in step 4 (GOO-659)');
+   'counters: same-day counts are summed onto the destination in step 4 (GOO-659)'),
+  ('public.processing_withdrawals.user_id',
+   'update\s+public\.processing_withdrawals\s+t\s+set\s+requested_at\s*=\s*least\(',
+   'claim_carries_withdrawals_test.sql',
+   'withdrawals of consent: every row is carried in step 4 and the stricter record wins; a same-scope '
+   'active episode on both sides folds into the destination''s row at the earlier requested_at (GOO-829)');
 
 create temporary table _excluded (col text primary key, reason text not null) on commit drop;
 insert into _excluded values
   ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
-  ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
-  ('public.processing_withdrawals.user_id', 'not carried today; whether a withdrawal of consent should follow the claim is GOO-829');
+  ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.
 create function pg_temp.account_fk_columns() returns setof text language sql stable as $$
