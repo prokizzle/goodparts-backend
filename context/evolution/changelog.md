@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-01 — Worker scrubber filters `uid`
+
+- `worker/src/sentry-scrub.ts` adds `uid` to `CONTENT_KEYS`, taking the GoodParts copy's change
+  as the parity test requires. Exact key only; `sourceUid`, `documentId` and `ritualId` stay
+  readable. Test: `uid`/`UID` are content and `scrubData` filters them. Takes effect at the next
+  worker deploy.
+
 ## 2026-10-01 — Titan's own archetype floor, duplicate gates and blend (GOO-880)
 
 - **Problem**: `ARCHETYPE_SIMILARITY_FLOOR` (0.55), the duplicate gates (0.3 on the blended score)

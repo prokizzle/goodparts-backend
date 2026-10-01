@@ -30,7 +30,9 @@ Each Expo app is its own EAS project, configured entirely inside its own directo
   GitHub link for that project uses `apps/goodparts` as its base directory (GOO-555).
 - **Native release tooling stays in the app.** The Android release helpers
   `apps/goodparts/scripts/play-status.mjs` and `play-promote.mjs` read and move Play tracks for
-  GoodParts; `CLAUDE.md` lists the commands and
+  GoodParts by default, and for another app named by `--package` or `PLAY_PACKAGE_NAME`
+  (Simple Rituals, from SIM-229). They still live in `apps/goodparts/scripts` and still
+  refuse `production`; `CLAUDE.md` lists the commands and
   `apps/goodparts/docs/android-play-release-runbook.md` owns the sequence. One exception:
   `apps/becomingone/fastlane/Fastfile`'s metadata lane also accepts `app:GoodParts` (bundle
   `com.feelingmindful.goodparts`) and uploads `apps/becomingone/fastlane/metadata/GoodParts/`,

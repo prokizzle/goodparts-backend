@@ -427,8 +427,14 @@ describe("Simple Rituals and Firestore content (SIM-237)", () => {
     },
   );
 
-  it.each(["ritualId", "documentId", "uid", "timeKey"])("leaves %s alone", (key) => {
+  it.each(["ritualId", "documentId", "sourceUid", "destinationUid", "timeKey"])("leaves %s alone", (key) => {
     expect(isContentKey(key)).toBe(false);
+  });
+
+  it("treats the auth uid as identifying, by its exact key only", () => {
+    expect(isContentKey("uid")).toBe(true);
+    expect(isContentKey("UID")).toBe(true);
+    expect(scrubData({ uid: "kQ3vT9xZpL0aB7cD8eF1gH2iJ4k2", ritualId: "r-1" })).toEqual({ uid: FILTERED, ritualId: "r-1" });
   });
 
   it("filters a ritual, its name and subtitle wherever they sit", () => {

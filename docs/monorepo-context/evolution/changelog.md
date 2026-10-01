@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-01 — Play release helpers reach Simple Rituals; CI runs their tests (SIM-229)
+
+- `apps/goodparts/scripts/play-status.mjs` and `play-promote.mjs` take `--package`,
+  `--package=` or `PLAY_PACKAGE_NAME`, default to GoodParts, and reject a malformed or blank
+  package rather than falling back to GoodParts. Decision 013's outcome now records the
+  scope. `ci.yml` runs the new `play-api.test.mjs`, and `simplerituals.yml` also filters on
+  GoodParts' `sentryScrub.ts`, which the Simple Rituals parity test reads.
+
 ## 2026-10-01 — Worker CI also filters on the archetype corpus seed (GOO-880)
 
 - `.github/workflows/backend-worker.yml` adds `backend/supabase/migrations/20260806000004_seed_parts_corpus.sql`
