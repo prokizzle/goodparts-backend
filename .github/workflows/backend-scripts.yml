@@ -108,6 +108,14 @@ on:
       - "backend/worker/src/revenuecat-erasure.ts"
       - "backend/worker/src/config.ts"
       - "backend/worker/deploy-config.sh"
+      # ...and the PostHog entry to the worker's person erasure, the app's PostHog options and the
+      # build profiles that would ship its keys; the connector entries to the default-off gate on
+      # the connector routes (GOO-862).
+      - "backend/worker/src/posthog-erasure.ts"
+      - "apps/goodparts/src/services/posthogConfig.ts"
+      - "apps/goodparts/eas.json"
+      - "apps/goodparts-web/src/lib/connector-flag.ts"
+      - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
   push:
     branches:
       - main
@@ -170,6 +178,14 @@ on:
       - "backend/worker/src/revenuecat-erasure.ts"
       - "backend/worker/src/config.ts"
       - "backend/worker/deploy-config.sh"
+      # ...and the PostHog entry to the worker's person erasure, the app's PostHog options and the
+      # build profiles that would ship its keys; the connector entries to the default-off gate on
+      # the connector routes (GOO-862).
+      - "backend/worker/src/posthog-erasure.ts"
+      - "apps/goodparts/src/services/posthogConfig.ts"
+      - "apps/goodparts/eas.json"
+      - "apps/goodparts-web/src/lib/connector-flag.ts"
+      - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
 
 concurrency:
   group: scripts-${{ github.event.pull_request.number || github.ref }}

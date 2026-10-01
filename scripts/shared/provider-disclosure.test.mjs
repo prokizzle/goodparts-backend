@@ -86,10 +86,9 @@ test('the published inventory names Amazon Bedrock for what the edge functions s
 
 test('no inventory entry describes AI Gateway as a route or a fallback for our AI processing', () => {
   // GOO-887. The key is revoked and unmounted, so a sentence offering AI Gateway as a fallback
-  // (or as where inference runs) would publish a recipient that no longer exists. The Vercel
-  // entry is reviewed with the ChatGPT connector change that owns it, so it is excluded here.
+  // (or as where inference runs) would publish a recipient that no longer exists. GOO-862
+  // rewrote the Vercel entry, so it is no longer excluded.
   for (const service of inventory.services) {
-    if (service.name === 'Vercel') continue;
     assert.doesNotMatch(`${service.data} ${service.purpose}`, /AI Gateway/,
       `${service.name} still mentions AI Gateway`);
   }

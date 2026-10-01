@@ -31,6 +31,19 @@
   Its case 7 now really runs without a JWT: Gus's claims had leaked into it. New
   `posthog_orphan_admit_test.sql` (17) covers ownership, admit-by-kind, `settled_as` and
   grants. Worker unit and integration tests cover the drain and the SQL helpers.
+## 2026-10-01 — Disclosure tests follow the connector shutdown and the PostHog entry (GOO-862)
+
+- `disclosure-claims.test.mjs` adds four checks:
+  - The Supabase entry carries no AI assistant claim.
+  - The RevenueCat entry and both pages state the customer delete.
+  - The PostHog entry is held to `posthog-erasure.ts`, the app's `posthogConfig.ts`, the
+    worker's key mount and `eas.json` (no PostHog keys), and claims no DPA.
+  - The Vercel and OpenAI entries and both pages say the connector is unavailable, and the web
+    routes are gated by the default-off `MCP_CONNECTOR_ENABLED`.
+- `provider-disclosure.test.mjs` no longer exempts the Vercel entry from the "no AI Gateway"
+  check.
+- `backend-scripts.yml` filters gain the newly read paths.
+
 ## 2026-10-01 — The Vercel AI Gateway route is retired (GOO-887)
 
 - Pulled forward from 2026-10-15 after the GOO-862 gate review blocked on it: one env flip could

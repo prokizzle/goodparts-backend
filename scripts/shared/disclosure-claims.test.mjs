@@ -144,3 +144,93 @@ test('account deletion reaches RevenueCat through the v2 customer delete, wired 
   const preflight = read('backend/worker/deploy-config.sh');
   assert.ok(preflight.includes('[[ "$RC_PROJECT_ID" =~ ^proj[0-9a-f]+$ ]]'), 'deploy-config.sh must check the same project id rule');
 });
+
+test('the Supabase entry no longer describes AI assistant opt-ins that are off', () => {
+  // GOO-862 gate, item 5: get_organization returned opt_in_tags [] on 2026-10-01, so the
+  // sentence saying the dashboard AI assistant was enabled over-disclosed. Re-enabling an opt-in
+  // needs this entry to say so again.
+  const supabase = entry(/^Supabase$/);
+  assert.doesNotMatch(supabase.text, /AI assistant|to OpenAI/);
+});
+
+test('the RevenueCat retention wording matches the customer delete on account deletion', () => {
+  // GOO-883 deletes the RevenueCat customer through the v2 API (asserted above), so no page may
+  // say RevenueCat keeps the subscription records; Stripe and the stores still keep theirs.
+  const billing = entry(/RevenueCat/);
+  assert.match(billing.purpose, /our server deletes your RevenueCat customer record/);
+  assert.match(billing.purpose, /Stripe, Apple and Google keep their own payment and purchase records/);
+  // The customer delete cancels a RevenueCat Billing (web) subscription at once
+  // (revenuecat-erasure.ts); only the store subscriptions outlive the account.
+  assert.match(billing.purpose, /does not cancel an App Store or Google Play subscription/);
+  assert.match(billing.purpose, /a web subscription is cancelled when the RevenueCat customer is deleted/);
+  assert.doesNotMatch(billing.purpose, /does not cancel a subscription/);
+  const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
+  const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
+  for (const page of [privacy, health]) {
+    assert.doesNotMatch(page, /records (?:stay with|held by) RevenueCat/, 'a page still says RevenueCat keeps the records');
+  }
+  assert.match(privacy, /we delete your RevenueCat customer record/);
+  assert.match(privacy, /a web subscription is cancelled when we delete your RevenueCat customer record/);
+  assert.match(health, /we delete the RevenueCat customer record/);
+});
+
+test('the PostHog entry matches decision 032 and what reaches PostHog today', () => {
+  // GOO-862 gate, item 6b: the worker sends PostHog person deletions, so PostHog is a recipient
+  // and must be named. Each claim in the entry is held to the code that makes it true.
+  const posthog = entry(/^PostHog$/);
+  const erasure = read('backend/worker/src/posthog-erasure.ts');
+  const appConfig = read('apps/goodparts/src/services/posthogConfig.ts');
+  const deployment = read('backend/worker/service.yaml');
+
+  // Keyed by the random analytics id, never the uid (decision 032 §1).
+  assert.match(posthog.data, /pseudonymous analytics ID/);
+  assert.match(posthog.data, /not derived from your account ID or email/);
+  assert.match(erasure, /The ref is a profiles\.analytics_id/);
+  // Person and events deleted on account deletion, and PostHog deletes asynchronously.
+  assert.match(erasure, /delete_events: true,/);
+  assert.match(erasure, /\/persons\/bulk_delete\//);
+  assert.match(deployment, /- name: POSTHOG_PERSONAL_API_KEY\n/, 'the worker no longer erases PostHog persons; review the entry');
+  assert.match(posthog.purpose, /asks PostHog to delete the person and events recorded under your analytics ID/);
+  assert.match(posthog.purpose, /on its own schedule/);
+  // No content, no recordings, no replays; GeoIP is off in the app's options.
+  assert.match(posthog.data, /never journal content, recordings or session replays/);
+  assert.match(appConfig, /disableGeoip: true as const,/);
+  assert.match(appConfig, /enableSessionReplay: false as const,/);
+  assert.match(posthog.purpose, /turn off PostHog's IP-based location lookup/);
+
+  // "No released version sends analytics" holds only while no build config carries the keys.
+  // EAS environments were checked by name on 2026-10-01 (no EXPO_PUBLIC_POSTHOG_*); eas.json is
+  // the part a repository can hold.
+  assert.match(posthog.data, /no released version of the app sends analytics to PostHog/);
+  assert.doesNotMatch(read('apps/goodparts/eas.json'), /POSTHOG/,
+    'a build profile sets PostHog keys; the PostHog entry says no released version sends analytics');
+  // A DPA is claimed only once one is filed (GOO-862 gate); none is evidenced yet.
+  assert.doesNotMatch(posthog.text, /\bDPA\b|data processing (?:agreement|addendum)/i);
+});
+
+test('while the ChatGPT connector is off, the inventory and pages say so and the routes refuse', () => {
+  // GOO-862 gate: Vercel's terms prohibit sensitive data in Customer Data, so the connector is
+  // dark (MCP_CONNECTOR_ENABLED unset) and nothing published may say journal data flows through
+  // Vercel. The disclosure and the default-off gate are held together.
+  const vercel = entry(/^Vercel$/);
+  assert.doesNotMatch(vercel.text, /journal results|search phrases|reflection text|AI Gateway/);
+  assert.match(vercel.data, /No journal content passes through Vercel while the ChatGPT connector is unavailable/);
+  assert.match(vercel.purpose, /currently unavailable/);
+  assert.match(entry(/^OpenAI ChatGPT$/).data, /^Nothing while the ChatGPT connector is unavailable\./);
+
+  const flag = read(`${WEB}lib/connector-flag.ts`);
+  assert.match(flag, /export const CONNECTOR_FLAG = "MCP_CONNECTOR_ENABLED";/);
+  assert.match(flag, /return env\[CONNECTOR_FLAG\]\?\.trim\(\)\.toLowerCase\(\) === "true";/,
+    'the connector must stay off unless the flag is set to true');
+  assert.match(read(`${WEB}app/mcp/route.ts`), /export \{ gated as GET, gated as POST, gated as DELETE \};/);
+  assert.match(read(`${WEB}app/.well-known/oauth-protected-resource/route.ts`), /export const GET = gateConnector\(/);
+
+  const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
+  const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
+  assert.match(privacy, /Connecting \{APP_NAME\} to ChatGPT is currently unavailable/);
+  assert.match(health, /The optional ChatGPT connector is currently unavailable/);
+  for (const page of [privacy, health]) {
+    assert.doesNotMatch(page, /authorizes OpenAI to receive|Allowing this optional connection/,
+      'a page still describes the connector as available');
+  }
+});

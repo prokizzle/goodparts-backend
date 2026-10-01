@@ -11,6 +11,19 @@
 ## 2026-10-01 — Vercel AI Gateway retired (GOO-887)
 
 - Cross-surface: the worker, the edge functions, the evals and the web disclosure now name a single LLM route, Amazon Bedrock (us-east-1). `llm/gateway.ts`, the `AI_GATEWAY_API_KEY` mount and every `ai-gateway.vercel.sh` provider are removed. `LLM_PROVIDER=vercel` fails the boot. The root README and the backend and web records describe Bedrock only. Pulled forward from 2026-10-15 under the GOO-862 release-gate decision. The stacked PR rewrites the Vercel platform entry for the connector-off state.
+## 2026-10-01 — ChatGPT connector off by default; recipient disclosures corrected (GOO-862)
+
+- Web: `/mcp`, its OAuth metadata and the consent page are gated by `MCP_CONNECTOR_ENABLED`.
+  The gate is off when the variable is unset, and the routes answer
+  `503 {"error":"connector_unavailable"}` (web decision 014).
+- Disclosure (`subprocessors.json`, `/privacy`, `/consumer-health-privacy`):
+  - The connector is described as unavailable.
+  - The Vercel entry no longer names journal data or AI Gateway.
+  - The Supabase AI assistant sentence is gone.
+  - RevenueCat retention matches the GOO-883 customer delete.
+  - PostHog is named as a recipient (decision 032).
+- Backend scripts: `disclosure-claims.test.mjs` holds those claims to the worker, the app and
+  the web routes.
 
 ## 2026-10-01 — Claim handoff records the anonymous source's RevenueCat customer (GOO-881)
 
