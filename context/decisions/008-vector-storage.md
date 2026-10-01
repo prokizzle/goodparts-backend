@@ -1,4 +1,4 @@
-# Decision: halfvec(1536) with HNSW Cosine Indexes
+# Decision: halfvec with HNSW Cosine Indexes (1536, and 1024 beside it since GOO-874)
 
 ## Context
 
@@ -152,6 +152,36 @@ On the index: for realistic per-user volumes the planner filters on `user_id` wi
 B-tree and exact-sorts the remainder, which is correct and free of ANN recall loss. The
 query still sets `hnsw.iterative_scan = strict_order`, because if the planner ever does
 choose the HNSW index a filtered ANN scan can silently return fewer rows than asked for.
+
+**2026-10-01 — a second width beside the first (GOO-874).**
+
+The Bedrock route (GOO-872) embeds with Titan Text Embeddings V2 at 1024 dimensions, and vectors
+from two models cannot share a column or an index. So the decision above now covers two widths:
+`20261001000002_embedding_1024_expand.sql` adds `halfvec(1024)` siblings (`embedding_1024`, and
+`embedding_1024_hash` for the entity caches) beside every `halfvec(1536)` column. The HNSW cosine
+indexes are twinned on `entries` and `parts_knowledge_base`, and `search_entries_1024` sits
+beside `search_entries`. The storage reasoning is unchanged: still halfvec, still HNSW over
+`halfvec_cosine_ops`, still the filtered-ANN query with `hnsw.iterative_scan = strict_order`.
+
+The change is expand/contract rather than `alter column ... type`, because the three things
+that must agree on a width deploy separately (the auto-applied migration, the worker's route,
+the edge and web deploys). The worker picks its column through one helper
+(`worker/src/embedding-width.ts`), and the web route picks its RPC by vector length. The
+contract step drops the 1536 objects once the Bedrock flip has held. It is drafted in
+`context/drafts/goo-874-embedding-1024-contract.sql` and keeps the `_1024` names, because
+renaming a column the running worker writes would break it at apply time.
+
+Two facts this decision did not record and the change surfaced:
+
+- **A function argument's `halfvec(N)` is documentation.** PostgreSQL drops type modifiers on
+  function arguments, so neither search RPC refuses a vector of the wrong width at its
+  signature. pgvector refuses it at the first comparison (22000, `different halfvec
+  dimensions`). Width checks therefore belong in the caller and in the column, which does
+  enforce its modifier on write.
+- **Thresholds belong to the model, not the type.** Every absolute similarity cut-off in the
+  worker (recall's distance ceiling, the archetype floor, the duplicate blend) was calibrated on
+  text-embedding-3-small. Titan's similarities run lower. Recall's ceiling is now per width and
+  was measured for Titan (`worker/evals/recall-threshold/`). The other two are open.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

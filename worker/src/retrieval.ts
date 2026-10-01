@@ -1,4 +1,5 @@
 import { sql } from "./db.ts";
+import { embeddingColumns } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm.ts";
 
 /**
@@ -50,6 +51,9 @@ export async function retrieveSimilarEntries(
 ): Promise<SimilarEntryRow[]> {
   if (embedding.length === 0 || limit <= 0) return [];
   const literal = toVectorLiteral(embedding);
+  // The selected width's column (embedding-width.ts): an entry embedded only at the other width
+  // is not a candidate, since its vector lives in another model's space.
+  const column = embeddingColumns.vector;
   // `not (id = any($ids))` rather than `not in (...)`: postgres.js binds the array as a
   // single parameter, and an EMPTY array is valid here — it serialises to '{}'::uuid[],
   // `id = any('{}')` is false, and the negation admits every row. An earlier version
@@ -60,6 +64,7 @@ export async function retrieveSimilarEntries(
   try {
     return await sql.begin(async (tx) => {
       await tx`set local hnsw.iterative_scan = strict_order`;
+      const vector = tx(column);
       return tx<SimilarEntryRow[]>`
         select id, summary, themes,
                case when source = 'import' and occurred_at is null then null
@@ -67,7 +72,7 @@ export async function retrieveSimilarEntries(
           from public.entries
          where user_id = ${userId}
            and status = 'enriched'
-           and embedding is not null
+           and ${vector} is not null
            and summary is not null
            and not (id = any(${excludeIds}::uuid[]))
            -- The same written date as the SELECT: an undated import has none, so it is never
@@ -75,7 +80,7 @@ export async function retrieveSimilarEntries(
            and (${before}::timestamptz is null
                 or (case when source = 'import' and occurred_at is null then null
                          else coalesce(occurred_at, created_at) end) < ${before}::timestamptz)
-         order by embedding <=> ${literal}::extensions.halfvec(1536)
+         order by ${vector} <=> ${literal}::extensions.halfvec
          limit ${limit}
       `;
     });

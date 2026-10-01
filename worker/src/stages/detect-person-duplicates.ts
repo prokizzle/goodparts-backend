@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
+import { embeddingColumns } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { blendScore } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
@@ -173,7 +174,7 @@ export function resolveConfirmed(
  * dropping the whole batch to heuristic-only.
  */
 async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
-  const plan = planEmbeddings(people, personEmbedText, EMBED_CAP);
+  const plan = planEmbeddings(people, personEmbedText, EMBED_CAP, embeddingColumns.dimensions);
   if (plan.skipped > 0) {
     console.warn(`detect-person-duplicates: ${plan.skipped} person(s) over the embed budget, heuristic-only`);
   }
@@ -190,8 +191,8 @@ async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
       // later, so it must not fail an already non-fatal stage.
       await sql`
         update public.persons
-           set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536),
-               embedding_hash = ${hash}
+           set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
+               ${sql(embeddingColumns.hash)} = ${hash}
          where id = ${item.id}
       `.catch((err: unknown) => {
         captureError(err, { flow: "detectPersonDuplicates.cacheWrite", person: item.id });
@@ -219,7 +220,7 @@ export const detectPersonDuplicatesStage: Stage = {
     // person-merge suggestions. Same-kind dedup for the other kinds is a follow-up.
     const people = await sql<DupPerson[]>`
       select id, name, canonical_name, relationship, frequency,
-             embedding, embedding_hash
+             ${sql(embeddingColumns.vector)} as embedding, ${sql(embeddingColumns.hash)} as embedding_hash
       from public.persons
       where user_id = ${ctx.userId} and kind = 'person'
       order by frequency desc, last_mentioned desc nulls last

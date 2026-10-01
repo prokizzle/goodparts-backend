@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-01 — Worker integration suite runs at both embedding widths; Scripts filters on the web width contract (GOO-874)
+
+- `.github/workflows/backend-worker-integration.yml` runs `npm run test:integration` a second time
+  with `LLM_PROVIDER=bedrock`, so the harness and every SQL site take the 1024-wide
+  `embedding_1024` columns and `search_entries_1024` from `worker/src/embedding-width.ts`. No
+  Bedrock call is made: every test that embeds mocks `embed()`. The first run still covers the
+  1536 columns the gateway route writes until the contract step drops them.
+- The backend/web embedding-width contract (`backend/scripts/embed-query-width.test.mjs`) now also
+  reads `apps/goodparts-web/src/lib/mcp-journal-reads.ts`, which picks the search RPC by the
+  vector's width, beside the MCP route's accepted widths and embed-query's handler.
+  `.github/workflows/backend-scripts.yml` filters on that file in both `pull_request` and `push`.
+
 ## 2026-10-01 — Scripts workflow filters on the code behind the recipient entries (GOO-868)
 
 - `backend/scripts/disclosure-claims.test.mjs` reads the app's `_layout.tsx` and

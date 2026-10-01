@@ -110,6 +110,13 @@ The rubric failed `glm-4.7-flash` and `ministral-3-14b`; Ministral invented a pa
 not name. One case per model decides nothing. It shows only that each model runs, parses and gets
 graded. Run the full configs before choosing.
 
+## Recall threshold (GOO-874)
+
+`recall-threshold/` is not a promptfoo config. It is a Node script that embeds its synthetic
+fixture on Titan V2 and sweeps `readRecallEvidence`'s similarity floor. It set
+`RECALL_TITAN_MAX_DISTANCE`. `recall-threshold/README.md` has the method and the numbers. Its
+data rule is this file's: synthetic text only.
+
 ## What it checks
 
 Each synthetic entry is scored on three asserts (see `promptfooconfig.yaml`):

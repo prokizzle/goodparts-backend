@@ -23,8 +23,10 @@ import {
 // gateway-privacy-contract test holds that); recall-answer's suite tests it in full.
 
 Deno.test('the embedding model and width are pinned constants', () => {
-  // Every stored vector must come from one model at one width; GOO-874 moves search_entries
-  // to halfvec(1024) to match. Changing either is a re-embed, not a config edit.
+  // Every vector compared with this one must come from the same model at the same width. GOO-874
+  // stores Titan vectors in the embedding_1024 columns, and the web MCP route sends a 1024-wide
+  // query to search_entries_1024 by its length (SEARCH_RPC_BY_WIDTH). Changing either constant
+  // is a re-embed, not a config edit.
   assertEquals(BEDROCK_EMBED_MODEL, 'amazon.titan-embed-text-v2:0');
   assertEquals(EMBED_DIMENSIONS, 1024);
 });

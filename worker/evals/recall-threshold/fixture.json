@@ -1,0 +1,147 @@
+{
+  "_note": "SYNTHETIC. Every persona, entry and question below is invented for GOO-874's recall-threshold eval; none is, paraphrases or was derived from real journal text. Entries are written in the register of a cleaned voice take (first person, spoken), because that is what the worker embeds (stages/embed.ts: cleanedTranscript ?? transcript). Never add real data here.",
+  "personas": [
+    {
+      "id": "maya",
+      "entries": [
+        { "id": "maya-01", "text": "Today my manager Dana moved the launch date up by two weeks without asking anyone. I said yes in the meeting and then sat in my car afterwards shaking. There's a part of me that will not let me say no to her, it just jumps in before I can think. I'm going to be working weekends again." },
+        { "id": "maya-02", "text": "I rewrote the quarterly report four times tonight. Every time I read it the critical voice says it's sloppy and everyone will see I don't know what I'm doing. It was fine the first time, honestly. I went to bed at two and I'm exhausted." },
+        { "id": "maya-03", "text": "Called my sister Ana for her birthday and it turned into the same fight about Mom's house. She thinks I abandoned the family by moving away. I got really quiet and polite, which is what I do when I'm hurt. I hung up and cried for a while." },
+        { "id": "maya-04", "text": "Went for a long run along the river this morning, first one in weeks. Something about the rhythm of my feet calmed everything down. For about forty minutes nobody needed anything from me. I want to protect that time." },
+        { "id": "maya-05", "text": "Couldn't sleep again. I lay there going over the email I sent Dana, checking whether the tone was too sharp. At four I got up and drafted an apology for something she probably didn't even notice. My mind just won't switch off at night." },
+        { "id": "maya-06", "text": "Ana texted a photo of her kids today, out of nowhere, like the fight never happened. I didn't know how to answer. Part of me wants to stay mad and part of me misses her so much it aches. I sent a heart and nothing else." },
+        { "id": "maya-07", "text": "Performance review today. Dana said I'm doing great and I only heard the one sentence about needing to delegate more. I replayed it all afternoon. That inner critic took a small comment and turned it into proof I'm failing." },
+        { "id": "maya-08", "text": "Signed up for a half marathon in the spring. It feels a bit scary but good. Running is the only place where effort feels clean, where I'm not being graded. I'm going to follow a proper training plan this time." },
+        { "id": "maya-09", "text": "Third night this week waking up at three. I tried the breathing thing from the app and it helped a little. I keep thinking it's the coffee but I know it's the work worry sitting on my chest." },
+        { "id": "maya-10", "text": "Made a really good lentil soup tonight and ate it on the balcony. Nothing big happened today, which was lovely. I noticed I wasn't checking my phone every five minutes for messages from work." }
+      ],
+      "questions": [
+        { "id": "maya-q1", "kind": "on_topic", "text": "What have I written about my manager Dana?", "relevant": ["maya-01", "maya-05", "maya-07"] },
+        { "id": "maya-q2", "kind": "on_topic", "text": "How have things been with my sister?", "relevant": ["maya-03", "maya-06"] },
+        { "id": "maya-q3", "kind": "on_topic", "text": "When have I had trouble sleeping?", "relevant": ["maya-05", "maya-09", "maya-02"] },
+        { "id": "maya-q4", "kind": "on_topic", "text": "What does running do for me?", "relevant": ["maya-04", "maya-08"] },
+        { "id": "maya-q5", "kind": "on_topic", "text": "When has my inner critic shown up about my work?", "relevant": ["maya-02", "maya-07"] },
+        { "id": "maya-q6", "kind": "near_miss", "text": "What did I say about my father's health?", "relevant": [] },
+        { "id": "maya-q7", "kind": "near_miss", "text": "Have I written about learning to swim?", "relevant": [] },
+        { "id": "maya-q8", "kind": "near_miss", "text": "What did I decide about buying a new car?", "relevant": [] }
+      ]
+    },
+    {
+      "id": "theo",
+      "entries": [
+        { "id": "theo-01", "text": "The baby was up every two hours last night. I did the three a.m. feed and just stared at the wall afterwards. I love her so much and I am so tired I can barely form sentences. Jess and I barely spoke this morning." },
+        { "id": "theo-02", "text": "Jess and I fought about the dishes again, but it isn't about the dishes. She feels like she's carrying everything and I feel like nothing I do gets noticed. I got defensive and walked out to the garage." },
+        { "id": "theo-03", "text": "Dad's scan results came back and the tumor has grown. Mom told me on the phone very calmly, the way she does. I drove to work and didn't remember any of the drive. I keep thinking I should be there more." },
+        { "id": "theo-04", "text": "Picked up the guitar for the first time since the baby came. My fingers were soft and clumsy but I played the old songs for twenty minutes and felt like myself again. Lily fell asleep on Jess while I played." },
+        { "id": "theo-05", "text": "Apologized to Jess about the garage thing. We actually talked, made a list of who does what at night. She cried a bit, I did too. It feels lighter tonight than it has in weeks." },
+        { "id": "theo-06", "text": "Visited Dad in the hospital. He made jokes with the nurses like always. When I left I sat in the parking lot for half an hour. There's a part of me that keeps acting fine for everyone and I don't know how long it can hold." },
+        { "id": "theo-07", "text": "Two hours of sleep total. I fell asleep in a meeting on camera and my boss was kind about it, which almost made it worse. Newborn life is no joke." },
+        { "id": "theo-08", "text": "Recorded a little lullaby for Lily on the guitar. Nothing fancy, just four chords. Jess played it during the night feed and said it worked. Small win." },
+        { "id": "theo-09", "text": "Mom asked if I could take Dad to his chemo on Thursdays. I said yes without checking with Jess and now I have to tell her. I feel pulled in two directions, my new family and the old one." },
+        { "id": "theo-10", "text": "Cleaned out the gutters and fixed the fence gate this weekend. Physical jobs help, there's an end to them. Lily watched from the window in her bouncer." }
+      ],
+      "questions": [
+        { "id": "theo-q1", "kind": "on_topic", "text": "How has my dad's illness been affecting me?", "relevant": ["theo-03", "theo-06", "theo-09"] },
+        { "id": "theo-q2", "kind": "on_topic", "text": "What have Jess and I argued about?", "relevant": ["theo-02", "theo-05"] },
+        { "id": "theo-q3", "kind": "on_topic", "text": "How am I coping with the lack of sleep since the baby?", "relevant": ["theo-01", "theo-07"] },
+        { "id": "theo-q4", "kind": "on_topic", "text": "When have I played guitar lately?", "relevant": ["theo-04", "theo-08"] },
+        { "id": "theo-q5", "kind": "on_topic", "text": "When did I feel torn between my parents and my own family?", "relevant": ["theo-09", "theo-03"] },
+        { "id": "theo-q6", "kind": "near_miss", "text": "What have I written about my brother?", "relevant": [] },
+        { "id": "theo-q7", "kind": "near_miss", "text": "Did I ever talk about my own childhood piano lessons?", "relevant": [] },
+        { "id": "theo-q8", "kind": "near_miss", "text": "What happened with the house renovation budget?", "relevant": [] }
+      ]
+    },
+    {
+      "id": "priya",
+      "entries": [
+        { "id": "priya-01", "text": "Opened my thesis document, looked at chapter three, closed it, and reorganized my bookshelf instead. Then I watched videos for two hours. There's a part that just refuses to start when it matters most." },
+        { "id": "priya-02", "text": "Meeting with my advisor went badly. He said my literature review is thin and the argument isn't clear yet. I nodded and said I'd fix it and then I went home and felt like a fraud for the rest of the day." },
+        { "id": "priya-03", "text": "Rina didn't reply to my message about dinner, again. We used to talk every day in undergrad. I wonder if I did something or if we just drifted. It makes me lonely in a way I don't say out loud." },
+        { "id": "priya-04", "text": "Signed the lease for the new apartment. It's smaller but it has a window over the sink and morning light. Packing boxes are everywhere and I feel both excited and unsettled." },
+        { "id": "priya-05", "text": "Wrote eight hundred words today after doing the twenty-five minute timer thing. The procrastinating part went quiet once I'd started. It always seems to be the first step that's the wall." },
+        { "id": "priya-06", "text": "Made my grandmother's dal from memory and it tasted almost right. Cooking reminds me of her kitchen in Pune. I ate it slowly and called my mom afterward to ask what I'd missed. Cumin, of course." },
+        { "id": "priya-07", "text": "Moving day. My back hurts from the stairs and I can't find the box with my mugs. The new place echoes. I sat on the floor eating takeout and felt very far from everyone." },
+        { "id": "priya-08", "text": "Saw Rina at a friend's party and it was awkward for a minute and then it wasn't. She said she's been struggling with her job. I realized the drift wasn't about me. We made a plan to get coffee." },
+        { "id": "priya-09", "text": "Advisor sent back my chapter covered in comments. Some of them are fair. The critic in my head reads every comment as proof I shouldn't be here. I'm trying to just treat it as a to-do list." },
+        { "id": "priya-10", "text": "Tried baking bread in the new oven. The loaf came out flat but the apartment smelled amazing. Cooking in a new kitchen makes it feel more like mine." }
+      ],
+      "questions": [
+        { "id": "priya-q1", "kind": "on_topic", "text": "What's been going on with my thesis and my advisor?", "relevant": ["priya-02", "priya-09", "priya-01", "priya-05"] },
+        { "id": "priya-q2", "kind": "on_topic", "text": "How is my friendship with Rina?", "relevant": ["priya-03", "priya-08"] },
+        { "id": "priya-q3", "kind": "on_topic", "text": "How did the move to the new apartment go?", "relevant": ["priya-04", "priya-07", "priya-10"] },
+        { "id": "priya-q4", "kind": "on_topic", "text": "When have I procrastinated?", "relevant": ["priya-01", "priya-05"] },
+        { "id": "priya-q5", "kind": "on_topic", "text": "What have I been cooking?", "relevant": ["priya-06", "priya-10"] },
+        { "id": "priya-q6", "kind": "near_miss", "text": "What did I write about my trip to the mountains?", "relevant": [] },
+        { "id": "priya-q7", "kind": "near_miss", "text": "Have I mentioned any problems with my car?", "relevant": [] },
+        { "id": "priya-q8", "kind": "near_miss", "text": "What did my dentist tell me?", "relevant": [] }
+      ]
+    },
+    {
+      "id": "sam",
+      "entries": [
+        { "id": "sam-01", "text": "Three months since Alex left. Today I found one of their sweaters in the closet and just held it. I keep thinking I'm over it and then something small knocks me flat." },
+        { "id": "sam-02", "text": "Really wanted a drink tonight. The urge came in hard around eight, the usual time. I made tea and texted my sponsor instead. The part that wants to drink just wants the noise to stop, I get that." },
+        { "id": "sam-03", "text": "Therapy today. We talked about the part that goes numb when I'm rejected. My therapist asked what it's protecting me from and I didn't have an answer yet, but I felt something shift." },
+        { "id": "sam-04", "text": "Took Biscuit to the dog park. He made friends with a huge Newfoundland and came home covered in mud. Honestly that dog is keeping me going right now." },
+        { "id": "sam-05", "text": "Sent out five job applications. Two rejections came back the same day, automated. I felt the old shame rise up. I didn't drink, I walked Biscuit around the block twice instead." },
+        { "id": "sam-06", "text": "Saw Alex's new relationship on social media. I muted them. The urge to drink came right after, like clockwork. Called my sister and talked for an hour until it passed." },
+        { "id": "sam-07", "text": "Therapist suggested I write to the numb part like it's a person. Felt silly but I did it. It wrote back, sort of, that it's tired of me getting hurt. That made me cry in a good way." },
+        { "id": "sam-08", "text": "Got a second interview for the warehouse logistics job. I prepared all evening. Even if I don't get it, I'm proud I showed up sober and clear." },
+        { "id": "sam-09", "text": "Biscuit had a vet appointment, ear infection, nothing serious. I was more worried than I let on. He's all I've got at home right now." },
+        { "id": "sam-10", "text": "Ninety days sober today. My sponsor gave me a chip. I keep it in my pocket and touch it when the cravings come." }
+      ],
+      "questions": [
+        { "id": "sam-q1", "kind": "on_topic", "text": "How have I been handling the urge to drink?", "relevant": ["sam-02", "sam-06", "sam-10"] },
+        { "id": "sam-q2", "kind": "on_topic", "text": "What have I written about Alex and the breakup?", "relevant": ["sam-01", "sam-06"] },
+        { "id": "sam-q3", "kind": "on_topic", "text": "What have I worked on in therapy?", "relevant": ["sam-03", "sam-07"] },
+        { "id": "sam-q4", "kind": "on_topic", "text": "What's been happening with my dog?", "relevant": ["sam-04", "sam-09"] },
+        { "id": "sam-q5", "kind": "on_topic", "text": "How is the job search going?", "relevant": ["sam-05", "sam-08"] },
+        { "id": "sam-q6", "kind": "near_miss", "text": "What have I said about my cat?", "relevant": [] },
+        { "id": "sam-q7", "kind": "near_miss", "text": "Did I write about going back to college?", "relevant": [] },
+        { "id": "sam-q8", "kind": "near_miss", "text": "What happened at my cousin's wedding?", "relevant": [] }
+      ]
+    },
+    {
+      "id": "lena",
+      "entries": [
+        { "id": "lena-01", "text": "Mom fell again in the bathroom. She's okay, just bruised, but I drove over at midnight and stayed until morning. I don't know how much longer she can live alone and I can't bring myself to say it to her." },
+        { "id": "lena-02", "text": "Said yes to organizing the church bake sale even though I'm already exhausted. There's a part of me that can't bear disappointing anyone. Now I'm resentful and it's my own doing." },
+        { "id": "lena-03", "text": "Spent the afternoon in the garden. The tomatoes are finally coming in and the roses look healthy. With my hands in the dirt I forget about everything for a while." },
+        { "id": "lena-04", "text": "Choir practice tonight. We're learning a hard piece for Easter and the altos keep coming in late, me included. Singing with others makes me feel held." },
+        { "id": "lena-05", "text": "Toured an assisted living place with my brother. It's clean and kind but Mom would hate it. I felt so guilty even walking through the door. Like I'm giving up on her." },
+        { "id": "lena-06", "text": "My neighbor asked me to water her plants for two weeks and I said of course, while my own week is overflowing. Why can't I just say I'm too busy? The people-pleaser runs the show." },
+        { "id": "lena-07", "text": "Mom didn't recognize me for a moment today. It passed, but it scared me badly. I sat in her kitchen afterwards making her tea and trying to look normal." },
+        { "id": "lena-08", "text": "Planted garlic for next year and mulched the beds. There's something hopeful about planting for a season you can't see yet." },
+        { "id": "lena-09", "text": "We sang the Easter piece in church and it went beautifully. Afterwards an older woman thanked me and I nearly cried. Choir is the one thing I do just for me." },
+        { "id": "lena-10", "text": "I told the pastor I can't run the bake sale next year. My voice shook but I did it. He said thank you for everything. The guilt is still there but quieter." }
+      ],
+      "questions": [
+        { "id": "lena-q1", "kind": "on_topic", "text": "What's been happening with my mother's health?", "relevant": ["lena-01", "lena-07", "lena-05"] },
+        { "id": "lena-q2", "kind": "on_topic", "text": "When have I said yes when I wanted to say no?", "relevant": ["lena-02", "lena-06", "lena-10"] },
+        { "id": "lena-q3", "kind": "on_topic", "text": "What have I been doing in the garden?", "relevant": ["lena-03", "lena-08"] },
+        { "id": "lena-q4", "kind": "on_topic", "text": "How has choir been?", "relevant": ["lena-04", "lena-09"] },
+        { "id": "lena-q5", "kind": "on_topic", "text": "How do I feel about moving Mom into care?", "relevant": ["lena-05", "lena-01"] },
+        { "id": "lena-q6", "kind": "near_miss", "text": "What have I written about my own retirement savings?", "relevant": [] },
+        { "id": "lena-q7", "kind": "near_miss", "text": "Did I go on the trip to see my daughter?", "relevant": [] },
+        { "id": "lena-q8", "kind": "near_miss", "text": "What happened with the roof leak?", "relevant": [] }
+      ]
+    }
+  ],
+  "unrelated": [
+    { "id": "u-01", "text": "What is the capital of Peru?" },
+    { "id": "u-02", "text": "What tire pressure should my car have?" },
+    { "id": "u-03", "text": "How do I convert Celsius to Fahrenheit?" },
+    { "id": "u-04", "text": "Who won the football world cup in 1998?" },
+    { "id": "u-05", "text": "Explain how a binary search tree works." },
+    { "id": "u-06", "text": "What's a good recipe for sourdough starter?" },
+    { "id": "u-07", "text": "How many moons does Jupiter have?" },
+    { "id": "u-08", "text": "What is the best way to learn Python programming?" },
+    { "id": "u-09", "text": "Recommend a laptop for video editing under two thousand dollars." },
+    { "id": "u-10", "text": "What are the side effects of ibuprofen?" },
+    { "id": "u-11", "text": "How do I file my taxes as a freelancer in Germany?" },
+    { "id": "u-12", "text": "Translate 'good morning' into Japanese." },
+    { "id": "u-13", "text": "What time does the sun set in Reykjavik in December, and how long is the day there in winter compared with summer?" },
+    { "id": "u-14", "text": "asdf" },
+    { "id": "u-15", "text": "Summarize the plot of Moby Dick in three sentences." }
+  ]
+}

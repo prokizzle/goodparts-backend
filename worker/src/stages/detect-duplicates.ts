@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
+import { embeddingColumns } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
@@ -203,7 +204,7 @@ const EMBED_CONCURRENCY = 4; // don't burst the AI Gateway with up to EMBED_CAP 
  * nothing and only new or edited parts spend budget.
  */
 async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
-  const plan = planEmbeddings(parts, partEmbedText, EMBED_CAP);
+  const plan = planEmbeddings(parts, partEmbedText, EMBED_CAP, embeddingColumns.dimensions);
   if (plan.skipped > 0) {
     console.warn(`detect-duplicates: ${plan.skipped} part(s) over the embed budget, heuristic-only`);
   }
@@ -222,8 +223,8 @@ async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
       // later, so it must not fail an already non-fatal stage.
       await sql`
         update public.parts
-           set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536),
-               embedding_hash = ${hash}
+           set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
+               ${sql(embeddingColumns.hash)} = ${hash}
          where id = ${item.id}
       `.catch((err: unknown) => {
         captureError(err, { flow: "detectDuplicates.cacheWrite", part: item.id });
@@ -247,7 +248,7 @@ export const detectDuplicatesStage: Stage = {
   async run(ctx) {
     const parts = await sql<DupPart[]>`
       select id, name, canonical_name, role_category, description, frequency,
-             embedding, embedding_hash
+             ${sql(embeddingColumns.vector)} as embedding, ${sql(embeddingColumns.hash)} as embedding_hash
       from public.parts
       where user_id = ${ctx.userId}
       order by frequency desc, last_seen desc nulls last

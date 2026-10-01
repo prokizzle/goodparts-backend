@@ -15,7 +15,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  */
 const h = vi.hoisted(() => {
   const recorded: string[] = [];
-  function tag(strings: TemplateStringsArray): Promise<unknown[]> {
+  function tag(strings: TemplateStringsArray | string): Promise<unknown[]> | { identifier: string } {
+    // A plain string is postgres.js's identifier helper (the embedding column, embedding-width.ts).
+    if (typeof strings === "string") return { identifier: strings };
     recorded.push(strings.join("?").replace(/\s+/g, " "));
     return Promise.resolve([]);
   }

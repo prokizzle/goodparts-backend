@@ -19,6 +19,8 @@
     // which is what rejects those files otherwise.
     "rootDir": "."
   },
-  "include": ["src/**/*.ts", "*.config.ts"],
+  // scripts/ and evals/ hold the TypeScript a person runs with node directly (GOO-874's
+  // reembed-1024.ts and recall-threshold/run.ts); checked here because nothing else compiles them.
+  "include": ["src/**/*.ts", "*.config.ts", "scripts/**/*.ts", "evals/**/*.ts"],
   "exclude": ["dist", "node_modules", "src/**/__tests__/**"]
 }

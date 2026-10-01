@@ -261,3 +261,14 @@ jobs:
         env:
           INTEGRATION_REQUIRE_DB: "1"
         run: npm run test:integration
+
+      # The same suite on the Bedrock route's 1024-wide columns (GOO-874). The harness and every
+      # SQL site take their embedding column from embedding-width.ts, so this run exercises the
+      # embedding_1024 siblings end to end. No Bedrock call is made: every test that embeds
+      # mocks embed().
+      - name: Run SQL integration tests (1024-wide embeddings)
+        working-directory: backend/worker
+        env:
+          INTEGRATION_REQUIRE_DB: "1"
+          LLM_PROVIDER: bedrock
+        run: npm run test:integration

@@ -33,8 +33,9 @@ name: Scripts
 #     to what a completion push carries (GOO-876)
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
 #     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
-#   - embed-query-width.test: embed-query's handler.ts (under backend/supabase/**) and the web MCP
-#     route that checks the width of the vector it returns (GOO-873)
+#   - embed-query-width.test: embed-query's handler.ts (under backend/supabase/**), the web MCP
+#     route that checks the width of the vector it returns (GOO-873), and the web journal reads
+#     that pick the search RPC by that width (GOO-874)
 #   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
 #     backend/supabase/**), the four public pages that describe account deletion, and every
 #     app-owned migration directory, apps/*/supabase/migrations (GOO-849)
@@ -72,8 +73,10 @@ on:
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
-      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873).
+      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873)
+      # and the search RPC the journal reads pick for each (GOO-874).
       - "apps/goodparts-web/src/app/mcp/route.ts"
+      - "apps/goodparts-web/src/lib/mcp-journal-reads.ts"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
       - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
       - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"
@@ -123,8 +126,10 @@ on:
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
-      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873).
+      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873)
+      # and the search RPC the journal reads pick for each (GOO-874).
       - "apps/goodparts-web/src/app/mcp/route.ts"
+      - "apps/goodparts-web/src/lib/mcp-journal-reads.ts"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
       - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
       - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"

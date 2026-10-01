@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe } from "vitest";
 import { sql } from "../../db.ts";
+import { embeddingColumns } from "../../embedding-width.ts";
 
 /**
  * Shared fixture for the SQL integration suite.
@@ -150,13 +151,21 @@ export async function importEntriesAs(
 }
 
 /**
- * A unit vector of the schema's width with its 1 at `axis`.
+ * The embedding column and width this run reads and writes: the selected route's
+ * (embedding-width.ts), so the suite runs once per width — plain, and again with
+ * LLM_PROVIDER=bedrock for the 1024 columns (GOO-874). Fixtures interpolate VECTOR_COLUMN as an
+ * identifier and cast to the unconstrained `extensions.halfvec`; the column holds the width.
+ */
+export const VECTOR_COLUMN = embeddingColumns.vector;
+
+/**
+ * A unit vector of the selected width with its 1 at `axis`.
  *
  * Orthogonal axes make distance ordering exact and independent of the metric's scaling,
  * so an ordering assertion cannot pass by coincidence: cosine distance from axis i to
  * axis i is 0 and to any other axis is 1.
  */
-export const VECTOR_DIM = 1536;
+export const VECTOR_DIM: number = embeddingColumns.dimensions;
 export function axisVector(axis: number): number[] {
   const v = new Array<number>(VECTOR_DIM).fill(0);
   v[axis % VECTOR_DIM] = 1;

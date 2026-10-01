@@ -71,6 +71,63 @@
   app's copy. Both hooks fail closed rather than throw.
 - `stackFrameVariables: false` in `WORKER_DATA_COLLECTION`, the one deliberate change from the
   GOO-802 baseline, and `includeLocalVariables: false` explicitly. Needs a worker redeploy.
+## 2026-10-01 — Embeddings get 1024-wide Titan columns beside the 1536 ones (GOO-874)
+
+- **Expand only.** Migration `20261001000002_embedding_1024_expand.sql` adds `embedding_1024`
+  (`halfvec(1024)`) to `entries`, `parts_knowledge_base`, `parts` and `persons`, plus
+  `embedding_1024_hash` on `parts` and `persons`. It also adds the 1536 HNSW indexes' twins
+  (`entries_embedding_1024_idx`, `parts_kb_embedding_1024_idx`) and `search_entries_1024`, a
+  line-for-line copy of `search_entries` (invoker, own rows, the same null handling and clamp,
+  EXECUTE for `authenticated` only). Nothing that exists is altered. Merging it auto-applies it,
+  and the gateway worker that is live then keeps working as before. So no backup table is
+  needed: the 1536 vectors stay until the contract step.
+- Why not `alter ... type halfvec(1024)`, as GOO-874 first said: that is one atomic change across
+  three separately deployed pieces (the auto-applied migration, the worker's route flip, the
+  edge and web deploys). The live gateway worker would have failed every embed write until the
+  flip. It also would have needed a `create or replace` of `search_entries` at 1024, which
+  replaces the 1536 RPC in place, because PostgreSQL ignores argument type modifiers.
+- Worker: `src/embedding-width.ts` maps `EMBEDDING_DIMENSIONS` to columns: 1536 →
+  `embedding`/`embedding_hash`, 1024 → `embedding_1024`/`embedding_1024_hash`. Every SQL site now
+  takes its column from there and casts to the unconstrained `extensions.halfvec`. That covers
+  embed, retrieval, archetype match, corpus backfill, both duplicate stages and recall evidence.
+  The column's modifier refuses a wrong-width write. `embedding-width.test.ts` fails if a source
+  file names a 1024 column or a sized cast. A gateway entry write nulls `embedding_1024`, so a
+  re-embedded entry is backfilled again rather than left stale. The entity cache also treats a
+  stored vector of the wrong length as a miss.
+- `RECALL_EMBEDDING_DIM` follows the route, so under Bedrock recall evidence no longer refuses
+  every 1024 question as `invalid_input`. `RECALL_MAX_DISTANCE` is per width
+  (`RECALL_MAX_DISTANCE_BY_WIDTH`): 1536 keeps 0.8. 1024 is `RECALL_TITAN_MAX_DISTANCE` = 0.8, a
+  similarity floor of 0.20, measured rather than ported. `worker/evals/recall-threshold/` embeds
+  a synthetic fixture on Titan (5 personas, 50 entries, 115 cases) and sweeps the floor. At 0.20,
+  every unrelated question and near miss is thin, and 72% of answerable questions are answered at
+  0.89 precision. The README there has the method and the table.
+  `recall-threshold.integration.test.ts` replays committed Titan vectors through the real SQL.
+- `worker/scripts/reembed-1024.ts` (library `src/reembed.ts`) fills the 1024 columns through the
+  Bedrock adapter. It is idempotent (pending means `embedding_1024` is null, and every write
+  re-checks), resumable (each row commits alone), batched (`--batch`, `--limit`), has
+  `--dry-run`, and needs `--confirm` to write. It refuses under CI, GitHub Actions or Cloud Run.
+  It logs ids and counts, never text. An entry's write also requires an unchanged `embedded_at`,
+  so it cannot land a vector the live gateway made stale. Run on 2026-10-01 against a local
+  stack seeded with synthetic rows: 10 entries, 22 corpus archetypes, 2 parts and 2 persons
+  written; a second run wrote nothing; `search_entries_1024` ranked the rows exactly as the eval
+  did. **Not run against production.**
+- The backfill sends new content to Bedrock: whole transcripts, part names and descriptions, and
+  people's names and relationships. Its `subprocessors.json` entry names only the GOO-873
+  traffic. `--confirm` therefore refuses any target whose content that entry does not name
+  (`src/reembed-disclosure.ts`). Today that is entries, parts and persons. Widening the
+  inventory, and deploying the site that renders it, is a runbook precondition of step 3.
+- The integration suite runs twice in CI, the second time with `LLM_PROVIDER=bedrock`, so every
+  SQL site is exercised on both widths. The worker typecheck now also covers `scripts/` and
+  `evals/`.
+- Rollout and the contract step: `context/drafts/goo-874-embedding-1024-runbook.md` and
+  `context/drafts/goo-874-embedding-1024-contract.sql`. The draft is not a migration. It drops the
+  1536 objects only after the flip has held, the backfill reports nothing pending, and the web
+  route accepts 1024 only. It guards the first two itself and keeps the `_1024` names.
+- Open: `ARCHETYPE_SIMILARITY_FLOOR` (0.55) and the duplicate blend threshold are still tuned for
+  text-embedding-3-small. A Titan spot check put clear archetype matches at 0.33 to 0.56, so after
+  the flip most rename hints would be withheld (fail-safe, but a loss). Re-measure them before or
+  soon after GOO-875.
+
 ## 2026-09-30 — The worker can call AWS Bedrock directly (GOO-872)
 
 - New `worker/src/llm/bedrock.ts` adapter, selected by `LLM_PROVIDER=bedrock`; unset or `vercel`

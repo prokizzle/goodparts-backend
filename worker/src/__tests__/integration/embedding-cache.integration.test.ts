@@ -3,13 +3,17 @@ import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import { toVectorLiteral } from "../../llm.ts";
 import { embedHash, parseVectorLiteral, partEmbedText } from "../../embedding-cache.ts";
-import { axisVector, describeDb, seedUser, teardown, VECTOR_DIM, type Fixture } from "./harness.ts";
+import { embeddingColumns } from "../../embedding-width.ts";
+import { axisVector, describeDb, seedUser, teardown, VECTOR_COLUMN, VECTOR_DIM, type Fixture } from "./harness.ts";
+
+/** The cache-key column paired with VECTOR_COLUMN at this run's width. */
+const HASH_COLUMN = embeddingColumns.hash;
 
 /**
  * The entity embedding cache, round-tripped through Postgres.
  *
  * The cache is a two-sided contract that no unit test spans. `toVectorLiteral` formats a
- * vector on the way in, Postgres stores it as `extensions.halfvec(1536)`, and
+ * vector on the way in, Postgres stores it as `extensions.halfvec(<width>)` (GOO-874: 1536 or 1024, per route), and
  * `parseVectorLiteral` reads whatever comes back out. Both halves are unit-tested against
  * each other's ASSUMED format; only the database says whether that format is what it
  * actually emits.
@@ -57,13 +61,13 @@ describeDb("entity embedding cache (real database)", () => {
 
     await sql`
       update public.parts
-         set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536),
-             embedding_hash = ${hash}
+         set ${sql(VECTOR_COLUMN)} = ${toVectorLiteral(vector)}::extensions.halfvec,
+             ${sql(HASH_COLUMN)} = ${hash}
        where id = ${partId}
     `;
 
     const [row] = await sql<{ embedding: string | null; embedding_hash: string | null }[]>`
-      select embedding::text as embedding, embedding_hash from public.parts where id = ${partId}
+      select ${sql(VECTOR_COLUMN)}::text as embedding, ${sql(HASH_COLUMN)} as embedding_hash from public.parts where id = ${partId}
     `;
 
     expect(row.embedding_hash).toBe(hash);
@@ -85,11 +89,11 @@ describeDb("entity embedding cache (real database)", () => {
 
     await sql`
       update public.parts
-         set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536)
+         set ${sql(VECTOR_COLUMN)} = ${toVectorLiteral(vector)}::extensions.halfvec
        where id = ${partId}
     `;
     const [row] = await sql<{ embedding: string | null }[]>`
-      select embedding::text as embedding from public.parts where id = ${partId}
+      select ${sql(VECTOR_COLUMN)}::text as embedding from public.parts where id = ${partId}
     `;
 
     const parsed = parseVectorLiteral(row.embedding);
@@ -102,7 +106,7 @@ describeDb("entity embedding cache (real database)", () => {
   it("reads an unset embedding as null rather than an empty vector", async () => {
     partId = await seedPart("The Firefighter", null);
     const [row] = await sql<{ embedding: string | null; embedding_hash: string | null }[]>`
-      select embedding::text as embedding, embedding_hash from public.parts where id = ${partId}
+      select ${sql(VECTOR_COLUMN)}::text as embedding, ${sql(HASH_COLUMN)} as embedding_hash from public.parts where id = ${partId}
     `;
     expect(row.embedding).toBeNull();
     expect(row.embedding_hash).toBeNull();
@@ -118,7 +122,7 @@ describeDb("entity embedding cache (real database)", () => {
     await expect(
       sql`
         update public.parts
-           set embedding_hash = ${embedHash("anything")}
+           set ${sql(HASH_COLUMN)} = ${embedHash("anything")}
          where id = ${partId}
       `,
     ).resolves.toBeDefined();

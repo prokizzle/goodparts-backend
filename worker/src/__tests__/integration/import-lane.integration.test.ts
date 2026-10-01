@@ -15,7 +15,7 @@ import { chat, embed } from "../../llm.ts";
 import { sendEntryPush } from "../../push-sender.ts";
 import { endLiveActivities } from "../../apns-sender.ts";
 import { IMPORT_ENTRY_STAGES, processEntry, processPostEnrichment } from "../../pipeline.ts";
-import { axisVector, describeDb, importEntriesAs, seedUser, teardown, type Fixture } from "./harness.ts";
+import { axisVector, describeDb, importEntriesAs, seedUser, teardown, VECTOR_COLUMN, type Fixture } from "./harness.ts";
 
 /**
  * The import lane end to end (GOO-620 PR 2, decision 017 §1): an imported entry, admitted by the
@@ -136,7 +136,7 @@ describeDb("the import lane (real database)", () => {
       trial_counted_at: Date;
       has_embedding: boolean;
     }[]>`
-      select status, cleaned_transcript, trial_counted_at, embedding is not null as has_embedding
+      select status, cleaned_transcript, trial_counted_at, ${sql(VECTOR_COLUMN)} is not null as has_embedding
         from public.entries where id = ${id}
     `;
     expect(entry!.status).toBe("enriched");

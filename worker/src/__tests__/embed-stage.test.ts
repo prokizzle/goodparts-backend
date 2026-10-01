@@ -53,7 +53,8 @@ const sqlMock = sql as unknown as Mock;
 
 /** The UPDATE that writes the vector, if one ran. */
 function vectorWrites(): unknown[][] {
-  return sqlMock.mock.calls.filter((c) => (c[0] as string[]).join("?").includes("update public.entries"));
+  // Array.isArray: the stage also calls sql(name) for its column identifiers (embedding-width.ts).
+  return sqlMock.mock.calls.filter((c) => Array.isArray(c[0]) && (c[0] as string[]).join("?").includes("update public.entries"));
 }
 
 beforeEach(() => {

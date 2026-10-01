@@ -14,7 +14,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Layer | Technology |
 |---|---|
 | Database | PostgreSQL 17 via the Supabase stack (Auth, Realtime, Storage, Studio) |
-| Postgres extensions | `pgvector` (halfvec 1536 + HNSW), `pgmq` (durable queues), `pg_cron` (scheduled sweeps), `pg_net` |
+| Postgres extensions | `pgvector` (halfvec 1536 and 1024 + HNSW, GOO-874), `pgmq` (durable queues), `pg_cron` (scheduled sweeps), `pg_net` |
 | Worker | Node.js 24 (LTS), TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
 | DB access | `postgres` 3.4 (`prepare: false` for Supavisor transaction pooling) |
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
@@ -172,7 +172,7 @@ Each edge function splits into `handler.ts` (all logic plus pure, testable helpe
 - Async long-audio transcription: transient private Storage bucket, AssemblyAI EU submission, webhook completion, and a `pg_cron` reconciliation sweep for lost callbacks.
 - Durable background processing on `pgmq`, with a two-tier failure contract (terminal core stages, best-effort enrichment).
 - LLM analysis for moods, themes, IFS parts, persons, relationships, forecasts, memory, and follow-up prompts.
-- Vector embeddings stored as `halfvec(1536)` with HNSW cosine indexes.
+- Vector embeddings stored as `halfvec` with HNSW cosine indexes: 1536-wide (text-embedding-3-small, gateway route) and, beside them until the GOO-874 contract step, 1024-wide (Titan V2, Bedrock route).
 - Part and person lifecycle RPCs: rename, merge, undo-merge, duplicate detection, and stale-insight expiry.
 - RevenueCat webhook ingestion with idempotent subscription updates and retry-correct status codes.
 - Owner-scoped RLS plus column-level grants that keep billing, quota, queue, and observability state server-only.

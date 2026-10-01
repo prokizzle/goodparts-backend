@@ -191,9 +191,11 @@ spec:
             # anything else (llm/factory.ts).
             #
             # Bedrock (AWS us-east-1, called directly) is built but NOT switched on: the flip
-            # is GOO-875, and it has to land with GOO-874's migration (halfvec(1536) ->
-            # halfvec(1024) and the re-embed), because Titan V2 writes 1024-wide vectors and
-            # the worker refuses to boot when EMBEDDING_DIMENSIONS and the route disagree.
+            # is GOO-875. Titan V2 writes 1024-wide vectors, which go to the embedding_1024
+            # columns GOO-874's expand migration added beside the 1536 ones, so the flip needs
+            # that migration applied and, first, the 1024 backfill
+            # (worker/scripts/reembed-1024.ts; context/drafts/goo-874-embedding-1024-runbook.md).
+            # The worker refuses to boot when EMBEDDING_DIMENSIONS and the route disagree.
             # The cut-over uncomments exactly this block:
             #
             # - name: LLM_PROVIDER

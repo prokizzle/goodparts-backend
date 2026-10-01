@@ -10,7 +10,7 @@ vi.mock("../../llm.ts", async (importOriginal) => ({
 import { sql } from "../../db.ts";
 import { chat } from "../../llm.ts";
 import { reflectEntryStage } from "../../stages/reflect-entry.ts";
-import { describeDb, importEntriesAs, seedUser, teardown, type Fixture } from "./harness.ts";
+import { describeDb, importEntriesAs, seedUser, teardown, VECTOR_COLUMN, VECTOR_DIM, type Fixture } from "./harness.ts";
 
 /**
  * The reflect-entry stage's SQL, against a real database (GOO-763). Its unit tests fake `sql`, so
@@ -212,7 +212,7 @@ describeDb("reflect-entry stage (real database)", () => {
   // Copilot and Sentry on #626: an undated import has no written date. Its admission time must not
   // stand in for one, or an entry written after it could be offered as an EARLIER entry.
   it("offers an undated import no earlier entries, and still reflects on it", async () => {
-    const embedding = `[${Array.from({ length: 1536 }, () => 0.01).join(",")}]`;
+    const embedding = `[${Array.from({ length: VECTOR_DIM }, () => 0.01).join(",")}]`;
     const olderId = randomUUID();
     // Admitted through the real RPC, undated: source 'import' with no occurred_at.
     const { entries } = await importEntriesAs(fx, "text", [{ text: DEEPER }]);
@@ -220,9 +220,9 @@ describeDb("reflect-entry stage (real database)", () => {
     try {
       // Written a day before the import was admitted: under the admission time it would count as earlier.
       await sql`
-        insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+        insert into public.entries (id, user_id, status, transcript, summary, themes, ${sql(VECTOR_COLUMN)}, created_at, updated_at)
         values (${olderId}, ${fx.userId}, 'enriched', 'older', 'An older entry.', ${sql.array<string[]>([])},
-                ${embedding}::extensions.halfvec(1536), now() - interval '1 day', now())
+                ${embedding}::extensions.halfvec, now() - interval '1 day', now())
       `;
       await sql`
         insert into public.entry_parts (entry_id, part_id, user_id, name, role_category, quote, stance)
@@ -230,7 +230,7 @@ describeDb("reflect-entry stage (real database)", () => {
       `;
       await reflectEntryStage.run({
         entryId: importId, userId: fx.userId, transcript: DEEPER, cleanedTranscript: DEEPER,
-        embedding: Array.from({ length: 1536 }, () => 0.01),
+        embedding: Array.from({ length: VECTOR_DIM }, () => 0.01),
       });
       expect(promptUser()).not.toContain("An older entry.");
       const [row] = await sql<{ reflection: string | null }[]>`select reflection from public.entries where id = ${importId}`;

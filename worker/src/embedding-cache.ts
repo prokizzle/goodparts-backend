@@ -75,11 +75,20 @@ export function parseVectorLiteral(raw: string | null): number[] | null {
   return out;
 }
 
-/** Decide whether `row`'s stored vector still describes `text`. */
-export function lookupCached(row: EmbeddingCacheRow, text: string): CacheLookup {
+/**
+ * Decide whether `row`'s stored vector still describes `text`.
+ *
+ * With `dimensions`, a stored vector of any other length is a miss too (GOO-874). Each width has
+ * its own column pair, so this should never fire; it is here because the alternative is silent:
+ * the stages' cosineSim returns 0 for vectors of different lengths, and a pair would quietly fall
+ * back to the heuristic score instead of being re-embedded.
+ */
+export function lookupCached(row: EmbeddingCacheRow, text: string, dimensions?: number): CacheLookup {
   const hash = embedHash(text);
   if (row.embedding_hash !== hash) return { hash, cached: null };
-  return { hash, cached: parseVectorLiteral(row.embedding) };
+  const cached = parseVectorLiteral(row.embedding);
+  if (cached && dimensions !== undefined && cached.length !== dimensions) return { hash, cached: null };
+  return { hash, cached };
 }
 
 export interface EmbedPlan<T> {
@@ -118,6 +127,8 @@ export function planEmbeddings<T extends EmbeddingCacheRow>(
   items: T[],
   toText: (item: T) => string,
   budget: number,
+  /** The width a usable cached vector must have; see lookupCached. */
+  dimensions?: number,
 ): EmbedPlan<T> {
   const cached: (number[] | null)[] = [];
   const hashes: string[] = [];
@@ -125,7 +136,7 @@ export function planEmbeddings<T extends EmbeddingCacheRow>(
 
   items.forEach((item, index) => {
     const text = toText(item);
-    const { hash, cached: hit } = lookupCached(item, text);
+    const { hash, cached: hit } = lookupCached(item, text, dimensions);
     hashes.push(hash);
     cached.push(hit);
     if (!hit) misses.push({ index, item, text, hash });

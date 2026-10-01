@@ -11,6 +11,7 @@ import {
   seedUser,
   teardown,
   type Fixture,
+  VECTOR_COLUMN,
 } from "./harness.ts";
 
 /**
@@ -36,9 +37,9 @@ const ids = { near: randomUUID(), mid: randomUUID(), far: randomUUID() };
 
 async function seedEntry(id: string, userId: string, embedding: number[], summary: string): Promise<void> {
   await sql`
-    insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+    insert into public.entries (id, user_id, status, transcript, summary, themes, ${sql(VECTOR_COLUMN)}, created_at, updated_at)
     values (${id}, ${userId}, 'enriched', 'transcript', ${summary}, ${sql.array<string[]>([])},
-            ${toVectorLiteral(embedding)}::extensions.halfvec(1536), now(), now())
+            ${toVectorLiteral(embedding)}::extensions.halfvec, now(), now())
   `;
 }
 
@@ -111,9 +112,9 @@ describeDb("retrieveSimilarEntries (real database)", () => {
   it("ignores entries that are not enriched", async () => {
     const pending = randomUUID();
     await sql`
-      insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+      insert into public.entries (id, user_id, status, transcript, summary, themes, ${sql(VECTOR_COLUMN)}, created_at, updated_at)
       values (${pending}, ${fx.userId}, 'received', 'transcript', 'pending', ${sql.array<string[]>([])},
-              ${toVectorLiteral(axisVector(AXIS.near))}::extensions.halfvec(1536), now(), now())
+              ${toVectorLiteral(axisVector(AXIS.near))}::extensions.halfvec, now(), now())
     `;
     try {
       const rows = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10);
@@ -177,14 +178,14 @@ describeDb("retrieveSimilarEntries echo dates (real database)", () => {
     for (const [id, axis] of [[echo.dated, 10], [echo.undated, 11]] as const) {
       await sql`
         update public.entries
-           set status = 'enriched', summary = 'imported', embedding = ${toVectorLiteral(axisVector(axis))}::extensions.halfvec(1536)
+           set status = 'enriched', summary = 'imported', ${sql(VECTOR_COLUMN)} = ${toVectorLiteral(axisVector(axis))}::extensions.halfvec
          where id = ${id}
       `;
     }
     await sql`
-      insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+      insert into public.entries (id, user_id, status, transcript, summary, themes, ${sql(VECTOR_COLUMN)}, created_at, updated_at)
       values (${echo.take}, ${owner.userId}, 'enriched', 'transcript', 'take', ${sql.array<string[]>([])},
-              ${toVectorLiteral(axisVector(12))}::extensions.halfvec(1536), ${TAKE_CREATED_AT}, now())
+              ${toVectorLiteral(axisVector(12))}::extensions.halfvec, ${TAKE_CREATED_AT}, now())
     `;
   });
 

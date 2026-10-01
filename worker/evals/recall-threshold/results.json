@@ -1,0 +1,385 @@
+{
+  "model": "amazon.titan-embed-text-v2:0",
+  "dimensions": 1024,
+  "normalize": true,
+  "cases": {
+    "onTopic": 25,
+    "nearMiss": 15,
+    "unrelated": 75
+  },
+  "distributions": {
+    "relevantPairs": {
+      "n": 59,
+      "min": 0.101,
+      "p05": 0.136,
+      "p50": 0.301,
+      "p95": 0.463,
+      "max": 0.543
+    },
+    "nonRelevantPairsOnTopic": {
+      "n": 191,
+      "min": -0.022,
+      "p05": 0.025,
+      "p50": 0.084,
+      "p95": 0.167,
+      "max": 0.254
+    },
+    "nearMissPairs": {
+      "n": 150,
+      "min": -0.003,
+      "p05": 0.019,
+      "p50": 0.085,
+      "p95": 0.166,
+      "max": 0.227
+    },
+    "unrelatedPairs": {
+      "n": 750,
+      "min": -0.079,
+      "p05": -0.015,
+      "p50": 0.039,
+      "p95": 0.096,
+      "max": 0.152
+    },
+    "onTopicSecondBest": {
+      "n": 25,
+      "min": 0.133,
+      "p05": 0.14,
+      "p50": 0.268,
+      "p95": 0.404,
+      "max": 0.422
+    },
+    "nearMissSecondBest": {
+      "n": 15,
+      "min": 0.101,
+      "p05": 0.102,
+      "p50": 0.131,
+      "p95": 0.171,
+      "max": 0.173
+    },
+    "unrelatedSecondBest": {
+      "n": 75,
+      "min": 0.016,
+      "p05": 0.034,
+      "p50": 0.068,
+      "p95": 0.113,
+      "max": 0.126
+    },
+    "unrelatedBest": {
+      "n": 75,
+      "min": 0.023,
+      "p05": 0.047,
+      "p50": 0.081,
+      "p95": 0.139,
+      "max": 0.152
+    }
+  },
+  "rule": "floor = ceil(max(max unrelated second-best 0.126, p95 same-persona non-relevant 0.168) + 0.03, 0.01)",
+  "floor": 0.2,
+  "maxDistance": 0.8,
+  "atFloor": {
+    "t": 0.2,
+    "unrelatedThin": 1,
+    "nearMissThin": 1,
+    "onTopicAnswered": 0.72,
+    "recall": 0.712,
+    "precision": 0.894
+  },
+  "loosestUnrelatedThinFloor": {
+    "t": 0.13,
+    "unrelatedThin": 1,
+    "nearMissThin": 0.467,
+    "onTopicAnswered": 1,
+    "recall": 0.966,
+    "precision": 0.695
+  },
+  "atPortedFloor": {
+    "t": 0.2,
+    "unrelatedThin": 1,
+    "nearMissThin": 1,
+    "onTopicAnswered": 0.72,
+    "recall": 0.712,
+    "precision": 0.894
+  },
+  "sweep": [
+    {
+      "t": 0.05,
+      "unrelatedThin": 0.213,
+      "nearMissThin": 0,
+      "onTopicAnswered": 1,
+      "recall": 1,
+      "precision": 0.282
+    },
+    {
+      "t": 0.1,
+      "unrelatedThin": 0.867,
+      "nearMissThin": 0,
+      "onTopicAnswered": 1,
+      "recall": 1,
+      "precision": 0.488
+    },
+    {
+      "t": 0.11,
+      "unrelatedThin": 0.92,
+      "nearMissThin": 0.2,
+      "onTopicAnswered": 1,
+      "recall": 0.983,
+      "precision": 0.586
+    },
+    {
+      "t": 0.12,
+      "unrelatedThin": 0.987,
+      "nearMissThin": 0.467,
+      "onTopicAnswered": 1,
+      "recall": 0.966,
+      "precision": 0.655
+    },
+    {
+      "t": 0.13,
+      "unrelatedThin": 1,
+      "nearMissThin": 0.467,
+      "onTopicAnswered": 1,
+      "recall": 0.966,
+      "precision": 0.695
+    },
+    {
+      "t": 0.14,
+      "unrelatedThin": 1,
+      "nearMissThin": 0.733,
+      "onTopicAnswered": 0.92,
+      "recall": 0.898,
+      "precision": 0.746
+    },
+    {
+      "t": 0.15,
+      "unrelatedThin": 1,
+      "nearMissThin": 0.867,
+      "onTopicAnswered": 0.92,
+      "recall": 0.898,
+      "precision": 0.779
+    },
+    {
+      "t": 0.16,
+      "unrelatedThin": 1,
+      "nearMissThin": 0.867,
+      "onTopicAnswered": 0.88,
+      "recall": 0.864,
+      "precision": 0.81
+    },
+    {
+      "t": 0.17,
+      "unrelatedThin": 1,
+      "nearMissThin": 0.867,
+      "onTopicAnswered": 0.8,
+      "recall": 0.78,
+      "precision": 0.836
+    },
+    {
+      "t": 0.18,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.8,
+      "recall": 0.78,
+      "precision": 0.836
+    },
+    {
+      "t": 0.19,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.76,
+      "recall": 0.746,
+      "precision": 0.88
+    },
+    {
+      "t": 0.2,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.72,
+      "recall": 0.712,
+      "precision": 0.894
+    },
+    {
+      "t": 0.21,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.68,
+      "recall": 0.678,
+      "precision": 0.93
+    },
+    {
+      "t": 0.22,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.6,
+      "recall": 0.61,
+      "precision": 0.923
+    },
+    {
+      "t": 0.23,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.56,
+      "recall": 0.559,
+      "precision": 0.971
+    },
+    {
+      "t": 0.24,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.56,
+      "recall": 0.542,
+      "precision": 0.97
+    },
+    {
+      "t": 0.25,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.52,
+      "recall": 0.508,
+      "precision": 0.968
+    },
+    {
+      "t": 0.26,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.52,
+      "recall": 0.508,
+      "precision": 1
+    },
+    {
+      "t": 0.27,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.48,
+      "recall": 0.475,
+      "precision": 1
+    },
+    {
+      "t": 0.28,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.48,
+      "recall": 0.458,
+      "precision": 1
+    },
+    {
+      "t": 0.29,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.44,
+      "recall": 0.407,
+      "precision": 1
+    },
+    {
+      "t": 0.3,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.44,
+      "recall": 0.407,
+      "precision": 1
+    },
+    {
+      "t": 0.35,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.24,
+      "recall": 0.203,
+      "precision": 1
+    },
+    {
+      "t": 0.4,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0.08,
+      "recall": 0.068,
+      "precision": 1
+    },
+    {
+      "t": 0.45,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.5,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.55,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.6,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.65,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.7,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.75,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.8,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.85,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.9,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    },
+    {
+      "t": 0.95,
+      "unrelatedThin": 1,
+      "nearMissThin": 1,
+      "onTopicAnswered": 0,
+      "recall": 0,
+      "precision": 0
+    }
+  ]
+}

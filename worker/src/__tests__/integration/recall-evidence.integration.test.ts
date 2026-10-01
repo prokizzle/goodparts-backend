@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import { toVectorLiteral } from "../../llm.ts";
 import { readRecallEvidence } from "../../recallEvidence.ts";
-import { axisVector, blendVector, describeDb, importEntriesAs, seedUser, teardown, type Fixture } from "./harness.ts";
+import { axisVector, blendVector, describeDb, importEntriesAs, seedUser, teardown, VECTOR_COLUMN, type Fixture } from "./harness.ts";
 
 /**
  * readRecallEvidence against a real database (GOO-789).
@@ -34,9 +34,9 @@ async function seedTake(
 ): Promise<void> {
   const embedding = typeof axis === "number" ? axisVector(axis) : axis;
   await sql`
-    insert into public.entries (id, user_id, status, transcript, summary, themes, embedding, created_at, updated_at)
+    insert into public.entries (id, user_id, status, transcript, summary, themes, ${sql(VECTOR_COLUMN)}, created_at, updated_at)
     values (${id}, ${userId}, ${status}, 'transcript', ${summary}, ${sql.array<string[]>([])},
-            ${toVectorLiteral(embedding)}::extensions.halfvec(1536), now(), now())
+            ${toVectorLiteral(embedding)}::extensions.halfvec, now(), now())
   `;
 }
 
@@ -48,7 +48,7 @@ describeDb("readRecallEvidence (real database)", () => {
     await sql`
       update public.entries
          set status = 'enriched', summary = 'an imported page',
-             embedding = ${toVectorLiteral(blendVector(0, 1, 0.8))}::extensions.halfvec(1536)
+             ${sql(VECTOR_COLUMN)} = ${toVectorLiteral(blendVector(0, 1, 0.8))}::extensions.halfvec
        where id = ${batch.entries[0]!.id}
     `;
   });

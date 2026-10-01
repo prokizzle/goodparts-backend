@@ -130,6 +130,27 @@ What stands in its place, and what it is worth:
 The public copy ("never used to train AI") rests on point 2 for these three functions, and the
 recipient inventory names Amazon Bedrock (`apps/goodparts-web/src/lib/subprocessors.json`).
 
+## Amendment — 2026-10-01: stored text is embedded on Bedrock too, by a person, before the flip (GOO-874)
+
+Until GOO-875 flips the worker, its embeddings still go through the gateway under this decision
+(Azure, ZDR). GOO-874 adds one path that sends **stored** journal text to Bedrock before the
+flip: `worker/scripts/reembed-1024.ts`, which fills the new 1024-wide columns by embedding each
+row's own text (an entry's cleaned transcript, a part's name and description, a person's name
+and relationship, the shared corpus) on Titan V2 in us-east-1. The recipient, the model, the
+region and the request are the ones the GOO-873 amendment above covers for `embed-query`. The
+script uses the worker's own adapter, so the host is fixed the same way. Amazon Bedrock is a
+disclosed recipient, but only for the GOO-873 content. What is new is the content: whole
+transcripts, part names and descriptions, and people's names and relationships, not search
+phrases. A disclosed recipient is not a disclosed transfer, so the published inventory has to
+name this content before it goes. Run the script only after all three of these: the Amazon
+Bedrock entry in `subprocessors.json` (and the privacy copy built from it) is widened to name
+it and the website is deployed; point 3 above (model-invocation logging off) is confirmed for
+the account; and the owner has accepted the new content. `--confirm` refuses any target whose
+content that entry does not name (`worker/src/reembed-disclosure.ts`). The runbook
+(`context/drafts/goo-874-embedding-1024-runbook.md`, step 3 preconditions) carries the
+sequence. The script runs only when a person invokes it, never from CI or Cloud Run, and logs
+no text.
+
 ## Related
 
 - [App decision 015 — Analysis Runs in the Cloud](../../../apps/goodparts/context/decisions/015-cloud-analysis.md) — the same reasoning for the previous provider; stale on mechanism

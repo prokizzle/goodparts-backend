@@ -1,4 +1,5 @@
 import { sql } from "./db.ts";
+import { embeddingColumns } from "./embedding-width.ts";
 import { embed, toVectorLiteral } from "./llm.ts";
 import { captureError } from "./sentry.ts";
 
@@ -20,8 +21,16 @@ import { captureError } from "./sentry.ts";
  * what is left.
  */
 
-/** The rows still needing a vector. Kept in one place so the count and the fetch agree. */
-const UNEMBEDDED = sql`user_id is null and source = 'corpus' and embedding is null`;
+/**
+ * The rows still needing a vector at the selected width (embedding-width.ts picks the column:
+ * the 1536 one on the gateway, its 1024 sibling on Bedrock). Kept in one place so the count and
+ * the fetch agree.
+ */
+function unembedded() {
+  // Built per call, not at import: stage modules import this file, and their unit tests mock
+  // `sql` with a tagged-template fake that a module-level identifier call would trip.
+  return sql`user_id is null and source = 'corpus' and ${sql(embeddingColumns.vector)} is null`;
+}
 
 interface CorpusRow {
   id: string;
@@ -60,7 +69,7 @@ export async function backfillCorpusEmbeddings(
   const rows = await sql<CorpusRow[]>`
     select id, name, description
     from public.parts_knowledge_base
-    where ${UNEMBEDDED}
+    where ${unembedded()}
     order by name
     limit ${n}
   `;
@@ -72,7 +81,7 @@ export async function backfillCorpusEmbeddings(
       const vector = await embed(corpusEmbeddingText(row.name, row.description));
       await sql`
         update public.parts_knowledge_base
-           set embedding = ${toVectorLiteral(vector)}::extensions.halfvec(1536)
+           set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec
          where id = ${row.id}
       `;
       written++;
@@ -85,7 +94,7 @@ export async function backfillCorpusEmbeddings(
   }
 
   const rest = await sql<{ n: number }[]>`
-    select count(*)::int as n from public.parts_knowledge_base where ${UNEMBEDDED}
+    select count(*)::int as n from public.parts_knowledge_base where ${unembedded()}
   `;
   return { written, failed, remaining: rest[0]?.n ?? 0 };
 }

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 vi.mock("../db.ts", () => ({ sql: { begin: vi.fn() } }));
 import { sql } from "../db.ts";
@@ -5,7 +7,9 @@ import {
   RECALL_EMBEDDING_DIM,
   RECALL_EVIDENCE_LIMIT,
   RECALL_MAX_DISTANCE,
+  RECALL_MAX_DISTANCE_BY_WIDTH,
   RECALL_MIN_EVIDENCE_ROWS,
+  RECALL_TITAN_MAX_DISTANCE,
   RECALL_PROVENANCE,
   isRecallProvenance,
   readRecallEvidence,
@@ -22,15 +26,28 @@ const begin = sql.begin as unknown as Mock;
 const USER = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
 const vector = (value = 0.01): number[] => new Array<number>(RECALL_EMBEDDING_DIM).fill(value);
 
-/** A fake transaction: each tagged-template call resolves to the next queued result. */
-function fakeTx(results: unknown[][]): { tx: Mock; calls: { text: string; values: unknown[] }[] } {
+/**
+ * A fake transaction: each tagged-template call resolves to the next queued result. A plain
+ * string is postgres.js's identifier helper (the embedding column, embedding-width.ts); it is
+ * recorded in `identifiers` and consumes no result.
+ */
+function fakeTx(results: unknown[][]): {
+  tx: Mock;
+  calls: { text: string; values: unknown[] }[];
+  identifiers: string[];
+} {
   const calls: { text: string; values: unknown[] }[] = [];
+  const identifiers: string[] = [];
   const queue = [...results];
-  const tx = vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => {
+  const tx = vi.fn((strings: TemplateStringsArray | string, ...values: unknown[]) => {
+    if (typeof strings === "string") {
+      identifiers.push(strings);
+      return { identifier: strings };
+    }
     calls.push({ text: strings.join("$"), values });
     return Promise.resolve(queue.shift() ?? []);
   });
-  return { tx, calls };
+  return { tx, calls, identifiers };
 }
 
 let warn: ReturnType<typeof vi.spyOn>;
@@ -53,6 +70,32 @@ describe("RECALL_PROVENANCE", () => {
   // seed one. A future class (therapy notes, say) must be dropped until someone allows it here.
   it.each(["therapy_notes", "therapy_transcript", "", "TAKE", null, undefined, 3])("drops %p", (kind) => {
     expect(isRecallProvenance(kind)).toBe(false);
+  });
+});
+
+describe("RECALL_MAX_DISTANCE per embedding width (GOO-874)", () => {
+  it("keeps text-embedding-3-small's 0.8 for 1536 and the measured Titan value for 1024", () => {
+    expect(RECALL_MAX_DISTANCE_BY_WIDTH).toEqual({ 1536: 0.8, 1024: RECALL_TITAN_MAX_DISTANCE });
+    // Measured by evals/recall-threshold (results.json: floor 0.2). Moving it means re-running
+    // that eval and recall-threshold.integration.test.ts, not editing this number alone.
+    expect(RECALL_TITAN_MAX_DISTANCE).toBe(0.8);
+    const measured = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../evals/recall-threshold/results.json"), "utf8"),
+    ) as { maxDistance: number; dimensions: number };
+    expect(measured).toMatchObject({ dimensions: 1024, maxDistance: RECALL_TITAN_MAX_DISTANCE });
+  });
+
+  it("runs the unit suite on the gateway's width and ceiling", () => {
+    expect(RECALL_EMBEDDING_DIM).toBe(1536);
+    expect(RECALL_MAX_DISTANCE).toBe(RECALL_MAX_DISTANCE_BY_WIDTH[1536]);
+  });
+
+  it("refuses a 1024-wide question on the gateway route without querying", async () => {
+    await expect(readRecallEvidence(USER, new Array<number>(1024).fill(0.01), 5)).resolves.toEqual({
+      ok: false,
+      reason: "invalid_input",
+    });
+    expect(begin).not.toHaveBeenCalled();
   });
 });
 
@@ -119,10 +162,12 @@ describe("readRecallEvidence lookup", () => {
       { id: "b", summary: "two", themes: [], provenance: "therapy_notes", written_at: null, distance: 0.3 },
       { id: "c", summary: "three", themes: ["x"], provenance: "journal_export", written_at: null, distance: "0.4" },
     ];
-    const { tx, calls } = fakeTx([[], [], [], [], rows]);
+    const { tx, calls, identifiers } = fakeTx([[], [], [], [], rows]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
     const read = await readRecallEvidence(USER, vector(), 500);
+    // The unit suite runs on the gateway route, so the 1536 column (GOO-874).
+    expect(identifiers).toEqual(["e.embedding"]);
 
     expect(read).toEqual({ ok: true, rows: [rows[0], { ...rows[2], distance: 0.4 }] });
     const text = calls.map((c) => c.text).join("\n");

@@ -1,4 +1,5 @@
 import { sql } from "./db.ts";
+import { embeddingColumns } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm.ts";
 
 /**
@@ -79,15 +80,18 @@ export async function nearestArchetype(embedding: number[]): Promise<ArchetypeMa
   try {
     const rows = await sql.begin(async (tx) => {
       await tx`set local hnsw.iterative_scan = strict_order`;
+      // The selected width's column (embedding-width.ts); the corpus is embedded at both
+      // widths by corpus-embeddings.ts / scripts/reembed-1024.ts.
+      const vector = tx(embeddingColumns.vector);
       return tx<MatchRow[]>`
         select name,
                role_category::text as role_category,
-               1 - (embedding <=> ${literal}::extensions.halfvec(1536)) as similarity
+               1 - (${vector} <=> ${literal}::extensions.halfvec) as similarity
           from public.parts_knowledge_base
          where user_id is null
            and source = 'corpus'
-           and embedding is not null
-         order by embedding <=> ${literal}::extensions.halfvec(1536)
+           and ${vector} is not null
+         order by ${vector} <=> ${literal}::extensions.halfvec
          limit 1
       `;
     });
