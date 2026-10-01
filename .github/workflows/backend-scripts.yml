@@ -29,6 +29,8 @@ name: Scripts
 #   - provider-disclosure.test: the worker's gateway allowlist and the published privacy
 #     policy, so both are filtered paths even though neither lives under backend/scripts;
 #     since GOO-864 also the worker's whole llm/ directory and service.yaml (gateway-only)
+#   - provider-disclosure.test also reads the worker's push.ts, to hold the Expo recipient entry
+#     to what a completion push carries (GOO-876)
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
 #     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
 #   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
@@ -62,6 +64,8 @@ on:
       # adapter file exists beside them (GOO-864), so the whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
+      # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
+      - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
@@ -102,6 +106,8 @@ on:
       # adapter file exists beside them (GOO-864), so the whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
+      # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
+      - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).

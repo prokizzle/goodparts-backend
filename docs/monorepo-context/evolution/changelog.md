@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-01 — Expo listed as a recipient; Scripts workflow filters on the worker's push.ts (GOO-876)
+
+- The public provider inventory gains Expo, covering push-token registration, completion pushes
+  and update checks. `backend/scripts/provider-disclosure.test.mjs` now reads
+  `backend/worker/src/push.ts`, so `.github/workflows/backend-scripts.yml` filters on that file in
+  both `pull_request` and `push`. Merging deploys the policy text through goodparts-web's Vercel
+  project.
+
 ## 2026-09-30 — Sentry scrubber sanitizes spans in all four copies (GOO-877)
 
 - The authority (`apps/goodparts/src/services/sentryScrub.ts`) and its three copies now scrub a

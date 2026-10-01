@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-01 — Disclosure check holds the Expo entry to the push payload (GOO-876)
+
+- `scripts/provider-disclosure.test.mjs` reads `worker/src/push.ts`. It fails if the Expo entry in
+  `apps/goodparts-web/src/lib/subprocessors.json` stops quoting all four `PUSH_COPY` strings, if
+  the push data type or `buildMessages` grows past `{ outcome }`, or if an `entryId` reaches Expo
+  again. The bytes sent are still guarded by `worker/src/__tests__/push-sender.test.ts`. No worker
+  code changed; nothing was deployed.
+
 ## 2026-09-30 — Scrubber sanitizes spans; `email` is content (GOO-877)
 
 - `worker/src/sentry-scrub.ts` takes the app copy's change, which its parity test requires: span

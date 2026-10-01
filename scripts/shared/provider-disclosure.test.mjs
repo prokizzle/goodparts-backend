@@ -109,3 +109,33 @@ test('the gateway is the only route the worker can be configured to use', () => 
   assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
     'the factory builds exactly one adapter: the gateway');
 });
+
+test('the Expo entry says what a completion push actually carries', () => {
+  // GOO-876. Every completion push is relayed through exp.host, and since GOO-866 its data
+  // is the outcome alone. The inventory has to name the generic copy the worker sends, and
+  // must not claim (or, after a regression, quietly omit) more than that: if push.ts starts
+  // sending an entry reference again, this fails until the disclosure is reviewed.
+  const push = read(new URL('../worker/src/push.ts', import.meta.url));
+  const expo = inventory.services.find(({ name }) => name === 'Expo');
+  assert.ok(expo, 'Expo relays every completion push and must be listed as a recipient');
+
+  // All four PUSH_COPY strings: a changed title or body must be reviewed against the entry.
+  const copy = [...push.matchAll(/^ {4}title: (['"])(.+?)\1,\n {4}body: (['"])(.+?)\3,$/gm)]
+    .map((match) => ({ title: match[2], body: match[4] }));
+  assert.equal(copy.length, 2, 'expected the completed and failed title and body in PUSH_COPY');
+  for (const { title, body } of copy) {
+    assert.ok(expo.data.includes(`"${title}. ${body}"`),
+      `the Expo entry should quote "${title}. ${body}"`);
+  }
+  assert.match(expo.data, /push token/);
+  assert.match(expo.data, /installation identifier/);
+  assert.match(expo.purpose, /app updates/);
+  assert.match(expo.data, /no journal content or entry identifiers/);
+
+  assert.match(push, /^ {2}data: \{ outcome: PushOutcome \};$/m,
+    'the push data type widened; review the Expo disclosure before sending more');
+  assert.match(push, /^ {4}data: \{ outcome \},$/m,
+    'buildMessages sends more than the outcome; review the Expo disclosure');
+  assert.doesNotMatch(push, /^\s*entryId\s*[:,]/m,
+    'an entry id reaches Expo again; review the Expo disclosure');
+});
