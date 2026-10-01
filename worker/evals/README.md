@@ -117,6 +117,15 @@ fixture on Titan V2 and sweeps `readRecallEvidence`'s similarity floor. It set
 `RECALL_TITAN_MAX_DISTANCE`. `recall-threshold/README.md` has the method and the numbers. Its
 data rule is this file's: synthetic text only.
 
+## Similarity thresholds (GOO-880)
+
+`titan-similarity-thresholds/` is the same kind of Node script. It embeds a synthetic set of
+parts, people and the archetype corpus on Titan V2 and derives the 1024 archetype floor, the
+duplicate blend's weights and the two duplicate gates. It set `ARCHETYPE_TITAN_SIMILARITY_FLOOR`
+and the `BEDROCK_WIDTH` rows of `BLEND_WEIGHTS_BY_WIDTH`, `PART_DUPLICATE_GATE_BY_WIDTH` and
+`PERSON_DUPLICATE_GATE_BY_WIDTH`. Its `README.md` has the method and the numbers. Same data
+rule: synthetic text only.
+
 ## What it checks
 
 Each synthetic entry is scored on three asserts (see `promptfooconfig.yaml`):

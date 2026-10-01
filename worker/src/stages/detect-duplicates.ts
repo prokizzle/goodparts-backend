@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { embeddingColumns } from "../embedding-width.ts";
+import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
@@ -22,7 +22,36 @@ import type { Stage } from "./types.ts";
 
 const LOAD_CAP = 60; // most parts to consider (bounds the O(n^2) scan + LLM size)
 const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see embedParts)
-const HEURISTIC_THRESHOLD = 0.3; // min blended score to send a pair to the LLM
+/**
+ * Min score to send a pair to the LLM when either part has no embedding: the name + role
+ * heuristic alone, which no embedding model scales, so it is the same on both routes.
+ */
+export const HEURISTIC_ONLY_GATE = 0.3;
+/**
+ * Min BLENDED score (blendScore, at the width's BLEND_WEIGHTS) to send a pair to the LLM, per
+ * embedding model (GOO-880), selected as recallEvidence.ts selects its ceiling. The cosine part
+ * belongs to the model, so the gate does too.
+ *
+ * 1536, text-embedding-3-small: 0.3, at 0.5 / 0.5. A pair sharing neither name words nor role must
+ * reach a cosine of 0.6, near-paraphrase on that model, and a same-role pair a cosine of 0.3; the
+ * LLM pass below does the precision work.
+ *
+ * 1024, Titan V2: 0.19, at 0.25 / 0.75, measured on 2026-10-01 by evals/titan-similarity-thresholds
+ * (synthetic: 12 duplicate part pairs, 8 related-but-distinct, 10 unrelated sharing nothing, 12
+ * unrelated sharing a role). This is NOT the 1536 rule re-applied, because on Titan no gate can
+ * be: two different MANAGER parts blend as high as 0.28 and a duplicate as low as 0.246. The 1024
+ * gate does only what a gate can there. It keeps every labelled duplicate and drops pairs that
+ * share nothing (the midpoint of their top blend 0.14 and the duplicates' floor 0.246). It still
+ * passes half of the same-role unrelated pairs, and the top-MAX_PAIRS_TO_ANALYZE ranking and the
+ * LLM filter those. On the whole 32-part synthetic roster, 8 of the 12 duplicates reach the LLM's
+ * top 20. At 0.5 / 0.5, with either 0.3 or a lowered gate, 7 do.
+ */
+export const PART_DUPLICATE_GATE_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
+  [GATEWAY_WIDTH]: 0.3,
+  [BEDROCK_WIDTH]: 0.19,
+});
+/** The selected route's gate, fixed at boot with its width (embedding-width.ts). */
+export const PART_DUPLICATE_GATE = PART_DUPLICATE_GATE_BY_WIDTH[embeddingColumns.dimensions];
 const MAX_PAIRS_TO_ANALYZE = 20; // top-N candidates the LLM judges
 const LLM_CONFIDENCE_THRESHOLD = 0.55; // min LLM confidence to write a prompt
 const MAX_PROMPTS_WRITTEN = 5; // don't flood the user with merge suggestions
@@ -88,28 +117,73 @@ export function cosineSim(a: number[], b: number[]): number {
   return denom === 0 ? 0 : dot / denom;
 }
 
+/**
+ * Whether a pair's score clears the gate: `blendedGate` (the width's) when both sides have an
+ * embedding, so the score is a blend, and HEURISTIC_ONLY_GATE when it is the heuristic alone.
+ */
+export function passesCandidateGate(
+  score: number,
+  embedded: boolean,
+  blendedGate: number,
+): boolean {
+  return score >= (embedded ? blendedGate : HEURISTIC_ONLY_GATE);
+}
+
+/** How blendScore weighs the name + role heuristic against the embedding cosine. */
+export interface BlendWeights {
+  readonly heuristic: number;
+  readonly embedding: number;
+}
+
+/**
+ * The blend's weights per embedding model (GOO-880), keyed like the gates above. Both duplicate
+ * stages blend with them.
+ *
+ * 1536, text-embedding-3-small: 0.5 / 0.5, the legacy port's equal footing.
+ *
+ * 1024, Titan V2: 0.25 heuristic / 0.75 cosine, measured by evals/titan-similarity-thresholds.
+ * Titan's cosines are compressed (a duplicate part pair sits at a median of 0.34), so at equal
+ * weight a shared role (+0.15) outweighs most of the semantic difference between a duplicate and
+ * an unrelated pair: on the eval's synthetic rosters, two different "friend"s or two different
+ * MANAGER parts outrank a name variant such as "Sara" / "Sarah (best friend)", and only 7 of 11
+ * person duplicates and 7 of 12 part duplicates reach the top MAX_PAIRS_TO_ANALYZE the LLM sees.
+ * 0.75 is the smallest cosine weight (0.05 steps from 0.5, up to 0.8) at which the two rosters
+ * together keep the most duplicates there: 11 of 11 and 8 of 12.
+ */
+export const BLEND_WEIGHTS_BY_WIDTH: Readonly<Record<EmbeddingWidth, BlendWeights>> = Object.freeze({
+  [GATEWAY_WIDTH]: Object.freeze({ heuristic: 0.5, embedding: 0.5 }),
+  [BEDROCK_WIDTH]: Object.freeze({ heuristic: 0.25, embedding: 0.75 }),
+});
+/** The selected route's weights, fixed at boot with its width (embedding-width.ts). */
+export const BLEND_WEIGHTS = BLEND_WEIGHTS_BY_WIDTH[embeddingColumns.dimensions];
+
 /** Blend heuristic with embedding cosine; pure heuristic when either is missing. */
 export function blendScore(
   heuristic: number,
   embA: number[] | null,
   embB: number[] | null,
+  weights: BlendWeights = BLEND_WEIGHTS,
 ): number {
   if (!embA || !embB) return heuristic;
-  return heuristic * 0.5 + cosineSim(embA, embB) * 0.5;
+  return heuristic * weights.heuristic + cosineSim(embA, embB) * weights.embedding;
 }
 
-/** All-pairs → blended score → threshold → top-N by score. `embeddings` is index-aligned to `parts`. */
+/** All-pairs → blended score → gate → top-N by score. `embeddings` is index-aligned to `parts`. */
 export function selectCandidatePairs(
   parts: DupPart[],
   embeddings: (number[] | null)[],
+  blendedGate: number = PART_DUPLICATE_GATE,
+  weights: BlendWeights = BLEND_WEIGHTS,
 ): CandidatePair[] {
   const pairs: CandidatePair[] = [];
   for (let i = 0; i < parts.length; i++) {
     const pi = parts[i] as DupPart;
     for (let j = i + 1; j < parts.length; j++) {
       const pj = parts[j] as DupPart;
-      const score = blendScore(heuristicScore(pi, pj), embeddings[i] ?? null, embeddings[j] ?? null);
-      if (score >= HEURISTIC_THRESHOLD) pairs.push({ a: pi, b: pj, score });
+      const embA = embeddings[i] ?? null;
+      const embB = embeddings[j] ?? null;
+      const score = blendScore(heuristicScore(pi, pj), embA, embB, weights);
+      if (passesCandidateGate(score, embA !== null && embB !== null, blendedGate)) pairs.push({ a: pi, b: pj, score });
     }
   }
   pairs.sort((x, y) => y.score - x.score);

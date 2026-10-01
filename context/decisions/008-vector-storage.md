@@ -181,7 +181,11 @@ Two facts this decision did not record and the change surfaced:
 - **Thresholds belong to the model, not the type.** Every absolute similarity cut-off in the
   worker (recall's distance ceiling, the archetype floor, the duplicate blend) was calibrated on
   text-embedding-3-small. Titan's similarities run lower. Recall's ceiling is now per width and
-  was measured for Titan (`worker/evals/recall-threshold/`). The other two are open.
+  was measured for Titan (`worker/evals/recall-threshold/`). The archetype floor, the duplicate
+  gates and the duplicate blend's weights followed in GOO-880. Each is a per-width table keyed by
+  `EmbeddingWidth`, with its 1536 value unchanged and its Titan value measured
+  (`worker/evals/titan-similarity-thresholds/`). A cut-off must be measured on the population
+  the stage actually sees: a first Titan cut was set on probes the stage never receives.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

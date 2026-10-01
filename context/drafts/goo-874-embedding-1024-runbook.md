@@ -60,17 +60,17 @@ available throughout. The step 6 re-run needs the same preconditions, which hold
 
 ## Not covered here (open)
 
-- `ARCHETYPE_SIMILARITY_FLOOR` (0.55) and the duplicate-detection blend threshold were both
-  calibrated on text-embedding-3-small. Both apply unchanged to Titan after step 5. Titan's
-  similarities run lower. A spot check on 2026-10-01 compared eight synthetic parts with the
-  Titan-embedded corpus. Clear matches scored 0.33 to 0.56 (Inner Critic to Inner Critic 0.509,
-  Pleaser to People Pleaser 0.456, Caretaker to Caretaker 0.557, Night Worrier to Worrier 0.325).
-  A made-up name with no archetype ("The Pine Cone") scored 0.162. At 0.55, only one of the eight
-  would get a hint. That fails safe: the floor withholds hints rather than inventing them.
-  Rename hints would still mostly disappear. Duplicate detection would lean more on its name
-  heuristic. Re-measure both with the recall eval's method on a larger synthetic set, before
-  step 5 or soon after. The archetype floor probably belongs near 0.30 on Titan, but eight
-  samples are not enough to set it.
+- Resolved by GOO-880: the archetype floor, the duplicate gates and the duplicate blend are per
+  width now, like the recall ceiling. A spot check on 2026-10-01 had found the problem: against
+  the Titan-embedded corpus, clear matches scored 0.33 to 0.56 and a made-up name ("The Pine
+  Cone") 0.162, so the 1536 floor of 0.55 would have withheld most rename hints.
+  `ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH` keeps 0.55 for 1536 and sets 0.38 for 1024.
+  `BLEND_WEIGHTS_BY_WIDTH` keeps 0.5/0.5 for 1536 and sets 0.25 heuristic / 0.75 cosine for 1024.
+  `PART_DUPLICATE_GATE_BY_WIDTH` and `PERSON_DUPLICATE_GATE_BY_WIDTH` keep 0.3 for 1536 and set
+  0.19 and 0.22 for 1024. The Titan values were measured on a synthetic eval
+  (`worker/evals/titan-similarity-thresholds/`), not ported, and take effect with step 5, when
+  the width does. On the parts detect-rename-candidates actually grounds, 0.55 keeps none of 22
+  right hints. 0.38 keeps 8 and writes none for a part that resembles no archetype.
 - Titan embedding calls write no `llm_calls` rows (GOO-875 carry-over 3). The backfill's cost is
   therefore invisible to the cost dashboard. It is about $0.02 per million tokens, a fraction of
   a cent for 111 rows.

@@ -1,5 +1,51 @@
 # Changelog
 
+## 2026-10-01 — Titan's own archetype floor, duplicate gates and blend (GOO-880)
+
+- **Problem**: `ARCHETYPE_SIMILARITY_FLOOR` (0.55), the duplicate gates (0.3 on the blended score)
+  and the blend itself (0.5 heuristic / 0.5 cosine) were set on text-embedding-3-small. Without a
+  change they would have applied to Titan V2 at the GOO-875 flip. Titan's similarities run lower
+  and in a narrower band. On the new eval, 0.55 grounds none of 22 rename-shaped parts. At equal
+  weight, a shared role or relationship outranks Titan's semantic signal. Only 7 of 11 duplicate
+  people and 7 of 12 duplicate parts reach the 20 pairs the LLM judges, whatever the gate.
+- **Change**: each value is now a per-width table keyed by `EmbeddingWidth` and selected at boot
+  from `embeddingColumns.dimensions`, the same way `RECALL_MAX_DISTANCE_BY_WIDTH` is.
+  `ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH` is 0.55 / 0.38 (1536 / 1024). `BLEND_WEIGHTS_BY_WIDTH` is
+  0.5/0.5 / 0.25/0.75, and both duplicate stages blend with it. `PART_DUPLICATE_GATE_BY_WIDTH` is
+  0.3 / 0.19 and `PERSON_DUPLICATE_GATE_BY_WIDTH` 0.3 / 0.22. `ARCHETYPE_SIMILARITY_FLOOR`,
+  `BLEND_WEIGHTS` and the stages read the selected value. The 1536 numbers are unchanged, so the
+  gateway route behaves exactly as before. A pair without both embeddings is gated on the
+  name/role heuristic alone at `HEURISTIC_ONLY_GATE` (0.3) on both routes, because no model
+  scales that path. `LLM_CONFIDENCE_THRESHOLD` is unchanged.
+- **Measurement**: `worker/evals/titan-similarity-thresholds/` embeds a synthetic set on live
+  Titan V2 (1024, normalize). No 1536 run was made: the gateway is being retired, and no direct
+  OpenAI key could embed.
+  - **Archetype floor.** The 1536 rule is reapplied: the floor sits 0.03 above the
+    resembles-nothing band. The probes that set it have the shape detect-rename-candidates really
+    grounds, parts passing `isRenameCandidate`. There are 22 generic names ("Part 4", "Manager")
+    describing one archetype each, and 20 generic names with no, a content-free or an off-topic
+    description. A contentless "Protector" lands on an archetype that shares its role word, up to
+    0.349, so the floor is 0.38. The rename-shaped positives get 8 right hints out of 22 and no
+    wrong one.
+  - **Gates and blend.** These do not reproduce the 1536 rule, because on Titan no gate can. Two
+    different MANAGER parts, or two different friends, blend as high as a duplicate. The weights
+    were therefore chosen on the whole synthetic rosters (32 parts, 35 people) run through
+    `selectCandidatePairs`: the smallest cosine weight from 0.5 to 0.8 that puts the most
+    labelled duplicates in the LLM's top 20. That weight is 0.75. Each gate keeps every duplicate
+    and drops pairs that share nothing, by the midpoint rule. Pairs that share a role or
+    relationship mostly still pass, and the ranking and the LLM filter those. Result: 8 of 12
+    part duplicates and 11 of 11 person duplicates in the top 20.
+  - **Review.** A first cut (0.33 / 0.13 / 0.14 at the 1536 weights) was set on distinct-name
+    probes and cross-role pairs only. Review found that neither population is what the stages
+    see, and the fixture now covers both.
+- **Guard**: `titan-similarity-thresholds.test.ts` pins both widths' values and their selection.
+  It replays every labelled decision offline from the eval's committed scores, through the stages'
+  own `passesFloor`, `heuristicScore`, `blendScore` and `selectCandidatePairs`. It replays the
+  whole-roster top 20 from committed span-projected Titan vectors, checks the rename-shaped probes
+  against `isRenameCandidate`, and checks the fixture's corpus against the seed migration.
+  `archetype-floor.integration.test.ts` runs the real `nearestArchetype` SQL on committed Titan
+  vectors in the suite's 1024 pass. `backend-worker.yml` now also triggers on that seed migration.
+
 ## 2026-10-01 — The account claim carries withdrawals of consent (GOO-829)
 
 - **Bug**: `claim_anonymous_data` never re-owned `processing_withdrawals`, which cascades from

@@ -1,0 +1,3637 @@
+{
+  "model": "amazon.titan-embed-text-v2:0",
+  "dimensions": 1024,
+  "normalize": true,
+  "margin": 0.03,
+  "archetype": {
+    "probes": {
+      "renameCandidate": {
+        "positive": 22,
+        "negative": 20
+      },
+      "distinctName": {
+        "positive": 48,
+        "negative": 16
+      }
+    },
+    "distributions": {
+      "renameCandidate": {
+        "positiveNearestCorrect": {
+          "n": 21,
+          "min": 0.257,
+          "p05": 0.282,
+          "p25": 0.33,
+          "p50": 0.36,
+          "mean": 0.379,
+          "p75": 0.407,
+          "p95": 0.534,
+          "max": 0.543
+        },
+        "positiveNearestWrong": {
+          "n": 1,
+          "min": 0.279,
+          "p05": 0.279,
+          "p25": 0.279,
+          "p50": 0.279,
+          "mean": 0.279,
+          "p75": 0.279,
+          "p95": 0.279,
+          "max": 0.279
+        },
+        "negativeNearest": {
+          "n": 20,
+          "min": 0.118,
+          "p05": 0.123,
+          "p25": 0.153,
+          "p50": 0.181,
+          "mean": 0.201,
+          "p75": 0.237,
+          "p95": 0.313,
+          "max": 0.349
+        },
+        "positiveToLabelled": {
+          "n": 22,
+          "min": 0.241,
+          "p05": 0.259,
+          "p25": 0.314,
+          "p50": 0.357,
+          "mean": 0.372,
+          "p75": 0.404,
+          "p95": 0.534,
+          "max": 0.543
+        }
+      },
+      "distinctName": {
+        "positiveNearestCorrect": {
+          "n": 43,
+          "min": 0.244,
+          "p05": 0.278,
+          "p25": 0.327,
+          "p50": 0.377,
+          "mean": 0.408,
+          "p75": 0.471,
+          "p95": 0.663,
+          "max": 0.724
+        },
+        "positiveNearestWrong": {
+          "n": 5,
+          "min": 0.173,
+          "p05": 0.183,
+          "p25": 0.222,
+          "p50": 0.325,
+          "mean": 0.305,
+          "p75": 0.337,
+          "p95": 0.439,
+          "max": 0.465
+        },
+        "negativeNearest": {
+          "n": 16,
+          "min": 0.104,
+          "p05": 0.111,
+          "p25": 0.129,
+          "p50": 0.196,
+          "mean": 0.186,
+          "p75": 0.236,
+          "p95": 0.282,
+          "max": 0.292
+        },
+        "positiveToLabelled": {
+          "n": 48,
+          "min": 0.159,
+          "p05": 0.207,
+          "p25": 0.308,
+          "p50": 0.376,
+          "mean": 0.39,
+          "p75": 0.452,
+          "p95": 0.639,
+          "max": 0.724
+        }
+      }
+    },
+    "negativeCeiling": {
+      "renameCandidate": 0.349,
+      "distinctName": 0.292,
+      "probe": "rn-11"
+    },
+    "rule": "floor = ceil(max nearest similarity of a probe resembling no archetype 0.349 (rn-11) + 0.03, 0.01)",
+    "floor": 0.38,
+    "atFloor": {
+      "all": {
+        "floor": 0.38,
+        "hints": 30,
+        "correctHints": 29,
+        "wrongHints": 1,
+        "negativeHints": 0,
+        "precision": 0.967,
+        "recall": 0.414
+      },
+      "renameCandidate": {
+        "floor": 0.38,
+        "hints": 8,
+        "correctHints": 8,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.364
+      },
+      "distinctName": {
+        "floor": 0.38,
+        "hints": 22,
+        "correctHints": 21,
+        "wrongHints": 1,
+        "negativeHints": 0,
+        "precision": 0.955,
+        "recall": 0.438
+      }
+    },
+    "nearMissesAtFloor": [
+      {
+        "id": "ap-18",
+        "nearest": "Frightened Part",
+        "similarity": 0.465
+      }
+    ],
+    "strictPrecisionFloor": {
+      "all": {
+        "floor": 0.5,
+        "hints": 11,
+        "correctHints": 11,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.157
+      },
+      "renameCandidate": {
+        "floor": 0.5,
+        "hints": 3,
+        "correctHints": 3,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.136
+      },
+      "distinctName": {
+        "floor": 0.5,
+        "hints": 8,
+        "correctHints": 8,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.167
+      }
+    },
+    "atPortedFloor": {
+      "all": {
+        "floor": 0.55,
+        "hints": 5,
+        "correctHints": 5,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.071
+      },
+      "renameCandidate": {
+        "floor": 0.55,
+        "hints": 0,
+        "correctHints": 0,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0
+      },
+      "distinctName": {
+        "floor": 0.55,
+        "hints": 5,
+        "correctHints": 5,
+        "wrongHints": 0,
+        "negativeHints": 0,
+        "precision": 1,
+        "recall": 0.104
+      }
+    },
+    "sweep": [
+      {
+        "all": {
+          "floor": 0.15,
+          "hints": 94,
+          "correctHints": 64,
+          "wrongHints": 30,
+          "negativeHints": 24,
+          "precision": 0.681,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.15,
+          "hints": 37,
+          "correctHints": 21,
+          "wrongHints": 16,
+          "negativeHints": 15,
+          "precision": 0.568,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.15,
+          "hints": 57,
+          "correctHints": 43,
+          "wrongHints": 14,
+          "negativeHints": 9,
+          "precision": 0.754,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.16,
+          "hints": 92,
+          "correctHints": 64,
+          "wrongHints": 28,
+          "negativeHints": 22,
+          "precision": 0.696,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.16,
+          "hints": 35,
+          "correctHints": 21,
+          "wrongHints": 14,
+          "negativeHints": 13,
+          "precision": 0.6,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.16,
+          "hints": 57,
+          "correctHints": 43,
+          "wrongHints": 14,
+          "negativeHints": 9,
+          "precision": 0.754,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.17,
+          "hints": 92,
+          "correctHints": 64,
+          "wrongHints": 28,
+          "negativeHints": 22,
+          "precision": 0.696,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.17,
+          "hints": 35,
+          "correctHints": 21,
+          "wrongHints": 14,
+          "negativeHints": 13,
+          "precision": 0.6,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.17,
+          "hints": 57,
+          "correctHints": 43,
+          "wrongHints": 14,
+          "negativeHints": 9,
+          "precision": 0.754,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.18,
+          "hints": 88,
+          "correctHints": 64,
+          "wrongHints": 24,
+          "negativeHints": 19,
+          "precision": 0.727,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.18,
+          "hints": 32,
+          "correctHints": 21,
+          "wrongHints": 11,
+          "negativeHints": 10,
+          "precision": 0.656,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.18,
+          "hints": 56,
+          "correctHints": 43,
+          "wrongHints": 13,
+          "negativeHints": 9,
+          "precision": 0.768,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.19,
+          "hints": 86,
+          "correctHints": 64,
+          "wrongHints": 22,
+          "negativeHints": 17,
+          "precision": 0.744,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.19,
+          "hints": 30,
+          "correctHints": 21,
+          "wrongHints": 9,
+          "negativeHints": 8,
+          "precision": 0.7,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.19,
+          "hints": 56,
+          "correctHints": 43,
+          "wrongHints": 13,
+          "negativeHints": 9,
+          "precision": 0.768,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.2,
+          "hints": 85,
+          "correctHints": 64,
+          "wrongHints": 21,
+          "negativeHints": 16,
+          "precision": 0.753,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.2,
+          "hints": 30,
+          "correctHints": 21,
+          "wrongHints": 9,
+          "negativeHints": 8,
+          "precision": 0.7,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.2,
+          "hints": 55,
+          "correctHints": 43,
+          "wrongHints": 12,
+          "negativeHints": 8,
+          "precision": 0.782,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.21,
+          "hints": 82,
+          "correctHints": 64,
+          "wrongHints": 18,
+          "negativeHints": 13,
+          "precision": 0.78,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.21,
+          "hints": 28,
+          "correctHints": 21,
+          "wrongHints": 7,
+          "negativeHints": 6,
+          "precision": 0.75,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.21,
+          "hints": 54,
+          "correctHints": 43,
+          "wrongHints": 11,
+          "negativeHints": 7,
+          "precision": 0.796,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.22,
+          "hints": 80,
+          "correctHints": 64,
+          "wrongHints": 16,
+          "negativeHints": 11,
+          "precision": 0.8,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.22,
+          "hints": 28,
+          "correctHints": 21,
+          "wrongHints": 7,
+          "negativeHints": 6,
+          "precision": 0.75,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.22,
+          "hints": 52,
+          "correctHints": 43,
+          "wrongHints": 9,
+          "negativeHints": 5,
+          "precision": 0.827,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.23,
+          "hints": 78,
+          "correctHints": 64,
+          "wrongHints": 14,
+          "negativeHints": 10,
+          "precision": 0.821,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.23,
+          "hints": 27,
+          "correctHints": 21,
+          "wrongHints": 6,
+          "negativeHints": 5,
+          "precision": 0.778,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.23,
+          "hints": 51,
+          "correctHints": 43,
+          "wrongHints": 8,
+          "negativeHints": 5,
+          "precision": 0.843,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.24,
+          "hints": 76,
+          "correctHints": 64,
+          "wrongHints": 12,
+          "negativeHints": 8,
+          "precision": 0.842,
+          "recall": 0.914
+        },
+        "renameCandidate": {
+          "floor": 0.24,
+          "hints": 27,
+          "correctHints": 21,
+          "wrongHints": 6,
+          "negativeHints": 5,
+          "precision": 0.778,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.24,
+          "hints": 49,
+          "correctHints": 43,
+          "wrongHints": 6,
+          "negativeHints": 3,
+          "precision": 0.878,
+          "recall": 0.896
+        }
+      },
+      {
+        "all": {
+          "floor": 0.25,
+          "hints": 74,
+          "correctHints": 62,
+          "wrongHints": 12,
+          "negativeHints": 8,
+          "precision": 0.838,
+          "recall": 0.886
+        },
+        "renameCandidate": {
+          "floor": 0.25,
+          "hints": 27,
+          "correctHints": 21,
+          "wrongHints": 6,
+          "negativeHints": 5,
+          "precision": 0.778,
+          "recall": 0.955
+        },
+        "distinctName": {
+          "floor": 0.25,
+          "hints": 47,
+          "correctHints": 41,
+          "wrongHints": 6,
+          "negativeHints": 3,
+          "precision": 0.872,
+          "recall": 0.854
+        }
+      },
+      {
+        "all": {
+          "floor": 0.26,
+          "hints": 72,
+          "correctHints": 61,
+          "wrongHints": 11,
+          "negativeHints": 7,
+          "precision": 0.847,
+          "recall": 0.871
+        },
+        "renameCandidate": {
+          "floor": 0.26,
+          "hints": 26,
+          "correctHints": 20,
+          "wrongHints": 6,
+          "negativeHints": 5,
+          "precision": 0.769,
+          "recall": 0.909
+        },
+        "distinctName": {
+          "floor": 0.26,
+          "hints": 46,
+          "correctHints": 41,
+          "wrongHints": 5,
+          "negativeHints": 2,
+          "precision": 0.891,
+          "recall": 0.854
+        }
+      },
+      {
+        "all": {
+          "floor": 0.27,
+          "hints": 72,
+          "correctHints": 61,
+          "wrongHints": 11,
+          "negativeHints": 7,
+          "precision": 0.847,
+          "recall": 0.871
+        },
+        "renameCandidate": {
+          "floor": 0.27,
+          "hints": 26,
+          "correctHints": 20,
+          "wrongHints": 6,
+          "negativeHints": 5,
+          "precision": 0.769,
+          "recall": 0.909
+        },
+        "distinctName": {
+          "floor": 0.27,
+          "hints": 46,
+          "correctHints": 41,
+          "wrongHints": 5,
+          "negativeHints": 2,
+          "precision": 0.891,
+          "recall": 0.854
+        }
+      },
+      {
+        "all": {
+          "floor": 0.28,
+          "hints": 67,
+          "correctHints": 59,
+          "wrongHints": 8,
+          "negativeHints": 5,
+          "precision": 0.881,
+          "recall": 0.843
+        },
+        "renameCandidate": {
+          "floor": 0.28,
+          "hints": 24,
+          "correctHints": 20,
+          "wrongHints": 4,
+          "negativeHints": 4,
+          "precision": 0.833,
+          "recall": 0.909
+        },
+        "distinctName": {
+          "floor": 0.28,
+          "hints": 43,
+          "correctHints": 39,
+          "wrongHints": 4,
+          "negativeHints": 1,
+          "precision": 0.907,
+          "recall": 0.813
+        }
+      },
+      {
+        "all": {
+          "floor": 0.29,
+          "hints": 63,
+          "correctHints": 56,
+          "wrongHints": 7,
+          "negativeHints": 4,
+          "precision": 0.889,
+          "recall": 0.8
+        },
+        "renameCandidate": {
+          "floor": 0.29,
+          "hints": 22,
+          "correctHints": 19,
+          "wrongHints": 3,
+          "negativeHints": 3,
+          "precision": 0.864,
+          "recall": 0.864
+        },
+        "distinctName": {
+          "floor": 0.29,
+          "hints": 41,
+          "correctHints": 37,
+          "wrongHints": 4,
+          "negativeHints": 1,
+          "precision": 0.902,
+          "recall": 0.771
+        }
+      },
+      {
+        "all": {
+          "floor": 0.3,
+          "hints": 62,
+          "correctHints": 56,
+          "wrongHints": 6,
+          "negativeHints": 3,
+          "precision": 0.903,
+          "recall": 0.8
+        },
+        "renameCandidate": {
+          "floor": 0.3,
+          "hints": 22,
+          "correctHints": 19,
+          "wrongHints": 3,
+          "negativeHints": 3,
+          "precision": 0.864,
+          "recall": 0.864
+        },
+        "distinctName": {
+          "floor": 0.3,
+          "hints": 40,
+          "correctHints": 37,
+          "wrongHints": 3,
+          "negativeHints": 0,
+          "precision": 0.925,
+          "recall": 0.771
+        }
+      },
+      {
+        "all": {
+          "floor": 0.31,
+          "hints": 55,
+          "correctHints": 50,
+          "wrongHints": 5,
+          "negativeHints": 2,
+          "precision": 0.909,
+          "recall": 0.714
+        },
+        "renameCandidate": {
+          "floor": 0.31,
+          "hints": 18,
+          "correctHints": 16,
+          "wrongHints": 2,
+          "negativeHints": 2,
+          "precision": 0.889,
+          "recall": 0.727
+        },
+        "distinctName": {
+          "floor": 0.31,
+          "hints": 37,
+          "correctHints": 34,
+          "wrongHints": 3,
+          "negativeHints": 0,
+          "precision": 0.919,
+          "recall": 0.708
+        }
+      },
+      {
+        "all": {
+          "floor": 0.32,
+          "hints": 53,
+          "correctHints": 49,
+          "wrongHints": 4,
+          "negativeHints": 1,
+          "precision": 0.925,
+          "recall": 0.7
+        },
+        "renameCandidate": {
+          "floor": 0.32,
+          "hints": 17,
+          "correctHints": 16,
+          "wrongHints": 1,
+          "negativeHints": 1,
+          "precision": 0.941,
+          "recall": 0.727
+        },
+        "distinctName": {
+          "floor": 0.32,
+          "hints": 36,
+          "correctHints": 33,
+          "wrongHints": 3,
+          "negativeHints": 0,
+          "precision": 0.917,
+          "recall": 0.688
+        }
+      },
+      {
+        "all": {
+          "floor": 0.33,
+          "hints": 49,
+          "correctHints": 46,
+          "wrongHints": 3,
+          "negativeHints": 1,
+          "precision": 0.939,
+          "recall": 0.657
+        },
+        "renameCandidate": {
+          "floor": 0.33,
+          "hints": 16,
+          "correctHints": 15,
+          "wrongHints": 1,
+          "negativeHints": 1,
+          "precision": 0.938,
+          "recall": 0.682
+        },
+        "distinctName": {
+          "floor": 0.33,
+          "hints": 33,
+          "correctHints": 31,
+          "wrongHints": 2,
+          "negativeHints": 0,
+          "precision": 0.939,
+          "recall": 0.646
+        }
+      },
+      {
+        "all": {
+          "floor": 0.34,
+          "hints": 46,
+          "correctHints": 44,
+          "wrongHints": 2,
+          "negativeHints": 1,
+          "precision": 0.957,
+          "recall": 0.629
+        },
+        "renameCandidate": {
+          "floor": 0.34,
+          "hints": 16,
+          "correctHints": 15,
+          "wrongHints": 1,
+          "negativeHints": 1,
+          "precision": 0.938,
+          "recall": 0.682
+        },
+        "distinctName": {
+          "floor": 0.34,
+          "hints": 30,
+          "correctHints": 29,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.967,
+          "recall": 0.604
+        }
+      },
+      {
+        "all": {
+          "floor": 0.35,
+          "hints": 42,
+          "correctHints": 41,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.976,
+          "recall": 0.586
+        },
+        "renameCandidate": {
+          "floor": 0.35,
+          "hints": 13,
+          "correctHints": 13,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.591
+        },
+        "distinctName": {
+          "floor": 0.35,
+          "hints": 29,
+          "correctHints": 28,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.966,
+          "recall": 0.583
+        }
+      },
+      {
+        "all": {
+          "floor": 0.36,
+          "hints": 37,
+          "correctHints": 36,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.973,
+          "recall": 0.514
+        },
+        "renameCandidate": {
+          "floor": 0.36,
+          "hints": 10,
+          "correctHints": 10,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.455
+        },
+        "distinctName": {
+          "floor": 0.36,
+          "hints": 27,
+          "correctHints": 26,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.963,
+          "recall": 0.542
+        }
+      },
+      {
+        "all": {
+          "floor": 0.37,
+          "hints": 34,
+          "correctHints": 33,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.971,
+          "recall": 0.471
+        },
+        "renameCandidate": {
+          "floor": 0.37,
+          "hints": 9,
+          "correctHints": 9,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.409
+        },
+        "distinctName": {
+          "floor": 0.37,
+          "hints": 25,
+          "correctHints": 24,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.96,
+          "recall": 0.5
+        }
+      },
+      {
+        "all": {
+          "floor": 0.38,
+          "hints": 30,
+          "correctHints": 29,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.967,
+          "recall": 0.414
+        },
+        "renameCandidate": {
+          "floor": 0.38,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.364
+        },
+        "distinctName": {
+          "floor": 0.38,
+          "hints": 22,
+          "correctHints": 21,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.955,
+          "recall": 0.438
+        }
+      },
+      {
+        "all": {
+          "floor": 0.39,
+          "hints": 29,
+          "correctHints": 28,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.966,
+          "recall": 0.4
+        },
+        "renameCandidate": {
+          "floor": 0.39,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.364
+        },
+        "distinctName": {
+          "floor": 0.39,
+          "hints": 21,
+          "correctHints": 20,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.952,
+          "recall": 0.417
+        }
+      },
+      {
+        "all": {
+          "floor": 0.4,
+          "hints": 25,
+          "correctHints": 24,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.96,
+          "recall": 0.343
+        },
+        "renameCandidate": {
+          "floor": 0.4,
+          "hints": 6,
+          "correctHints": 6,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.273
+        },
+        "distinctName": {
+          "floor": 0.4,
+          "hints": 19,
+          "correctHints": 18,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.947,
+          "recall": 0.375
+        }
+      },
+      {
+        "all": {
+          "floor": 0.41,
+          "hints": 22,
+          "correctHints": 21,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.955,
+          "recall": 0.3
+        },
+        "renameCandidate": {
+          "floor": 0.41,
+          "hints": 5,
+          "correctHints": 5,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.227
+        },
+        "distinctName": {
+          "floor": 0.41,
+          "hints": 17,
+          "correctHints": 16,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.941,
+          "recall": 0.333
+        }
+      },
+      {
+        "all": {
+          "floor": 0.42,
+          "hints": 21,
+          "correctHints": 20,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.952,
+          "recall": 0.286
+        },
+        "renameCandidate": {
+          "floor": 0.42,
+          "hints": 5,
+          "correctHints": 5,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.227
+        },
+        "distinctName": {
+          "floor": 0.42,
+          "hints": 16,
+          "correctHints": 15,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.938,
+          "recall": 0.313
+        }
+      },
+      {
+        "all": {
+          "floor": 0.43,
+          "hints": 19,
+          "correctHints": 18,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.947,
+          "recall": 0.257
+        },
+        "renameCandidate": {
+          "floor": 0.43,
+          "hints": 4,
+          "correctHints": 4,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.182
+        },
+        "distinctName": {
+          "floor": 0.43,
+          "hints": 15,
+          "correctHints": 14,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.933,
+          "recall": 0.292
+        }
+      },
+      {
+        "all": {
+          "floor": 0.44,
+          "hints": 19,
+          "correctHints": 18,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.947,
+          "recall": 0.257
+        },
+        "renameCandidate": {
+          "floor": 0.44,
+          "hints": 4,
+          "correctHints": 4,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.182
+        },
+        "distinctName": {
+          "floor": 0.44,
+          "hints": 15,
+          "correctHints": 14,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.933,
+          "recall": 0.292
+        }
+      },
+      {
+        "all": {
+          "floor": 0.45,
+          "hints": 16,
+          "correctHints": 15,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.938,
+          "recall": 0.214
+        },
+        "renameCandidate": {
+          "floor": 0.45,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.45,
+          "hints": 13,
+          "correctHints": 12,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.923,
+          "recall": 0.25
+        }
+      },
+      {
+        "all": {
+          "floor": 0.46,
+          "hints": 16,
+          "correctHints": 15,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.938,
+          "recall": 0.214
+        },
+        "renameCandidate": {
+          "floor": 0.46,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.46,
+          "hints": 13,
+          "correctHints": 12,
+          "wrongHints": 1,
+          "negativeHints": 0,
+          "precision": 0.923,
+          "recall": 0.25
+        }
+      },
+      {
+        "all": {
+          "floor": 0.47,
+          "hints": 14,
+          "correctHints": 14,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.2
+        },
+        "renameCandidate": {
+          "floor": 0.47,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.47,
+          "hints": 11,
+          "correctHints": 11,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.229
+        }
+      },
+      {
+        "all": {
+          "floor": 0.48,
+          "hints": 12,
+          "correctHints": 12,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.171
+        },
+        "renameCandidate": {
+          "floor": 0.48,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.48,
+          "hints": 9,
+          "correctHints": 9,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.188
+        }
+      },
+      {
+        "all": {
+          "floor": 0.49,
+          "hints": 12,
+          "correctHints": 12,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.171
+        },
+        "renameCandidate": {
+          "floor": 0.49,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.49,
+          "hints": 9,
+          "correctHints": 9,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.188
+        }
+      },
+      {
+        "all": {
+          "floor": 0.5,
+          "hints": 11,
+          "correctHints": 11,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.157
+        },
+        "renameCandidate": {
+          "floor": 0.5,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.5,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.167
+        }
+      },
+      {
+        "all": {
+          "floor": 0.51,
+          "hints": 11,
+          "correctHints": 11,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.157
+        },
+        "renameCandidate": {
+          "floor": 0.51,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.51,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.167
+        }
+      },
+      {
+        "all": {
+          "floor": 0.52,
+          "hints": 11,
+          "correctHints": 11,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.157
+        },
+        "renameCandidate": {
+          "floor": 0.52,
+          "hints": 3,
+          "correctHints": 3,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.136
+        },
+        "distinctName": {
+          "floor": 0.52,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.167
+        }
+      },
+      {
+        "all": {
+          "floor": 0.53,
+          "hints": 8,
+          "correctHints": 8,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.114
+        },
+        "renameCandidate": {
+          "floor": 0.53,
+          "hints": 2,
+          "correctHints": 2,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.091
+        },
+        "distinctName": {
+          "floor": 0.53,
+          "hints": 6,
+          "correctHints": 6,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.125
+        }
+      },
+      {
+        "all": {
+          "floor": 0.54,
+          "hints": 7,
+          "correctHints": 7,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.1
+        },
+        "renameCandidate": {
+          "floor": 0.54,
+          "hints": 1,
+          "correctHints": 1,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.045
+        },
+        "distinctName": {
+          "floor": 0.54,
+          "hints": 6,
+          "correctHints": 6,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.125
+        }
+      },
+      {
+        "all": {
+          "floor": 0.55,
+          "hints": 5,
+          "correctHints": 5,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.071
+        },
+        "renameCandidate": {
+          "floor": 0.55,
+          "hints": 0,
+          "correctHints": 0,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0
+        },
+        "distinctName": {
+          "floor": 0.55,
+          "hints": 5,
+          "correctHints": 5,
+          "wrongHints": 0,
+          "negativeHints": 0,
+          "precision": 1,
+          "recall": 0.104
+        }
+      }
+    ]
+  },
+  "blend": {
+    "rule": "smallest cosine weight in the sweep at which the part and person rosters together keep the most labelled duplicates in their top 20 (no gate)",
+    "sweep": [
+      {
+        "embedding": 0.5,
+        "parts": 7,
+        "persons": 7,
+        "total": 14
+      },
+      {
+        "embedding": 0.55,
+        "parts": 7,
+        "persons": 7,
+        "total": 14
+      },
+      {
+        "embedding": 0.6,
+        "parts": 8,
+        "persons": 8,
+        "total": 16
+      },
+      {
+        "embedding": 0.65,
+        "parts": 8,
+        "persons": 9,
+        "total": 17
+      },
+      {
+        "embedding": 0.7,
+        "parts": 8,
+        "persons": 10,
+        "total": 18
+      },
+      {
+        "embedding": 0.75,
+        "parts": 8,
+        "persons": 11,
+        "total": 19
+      },
+      {
+        "embedding": 0.8,
+        "parts": 8,
+        "persons": 11,
+        "total": 19
+      }
+    ],
+    "chosen": {
+      "heuristic": 0.25,
+      "embedding": 0.75
+    }
+  },
+  "partDuplicates": {
+    "pairs": {
+      "duplicate": 12,
+      "related": 8,
+      "unrelatedHeuristicZero": 10,
+      "unrelatedSharedHeuristic": 12
+    },
+    "distributions": {
+      "cosine": {
+        "duplicate": {
+          "n": 12,
+          "min": 0.244,
+          "p05": 0.25,
+          "p25": 0.304,
+          "p50": 0.342,
+          "mean": 0.363,
+          "p75": 0.402,
+          "p95": 0.522,
+          "max": 0.537
+        },
+        "related": {
+          "n": 8,
+          "min": 0.113,
+          "p05": 0.125,
+          "p25": 0.169,
+          "p50": 0.212,
+          "mean": 0.208,
+          "p75": 0.258,
+          "p95": 0.277,
+          "max": 0.278
+        },
+        "unrelatedHeuristicZero": {
+          "n": 10,
+          "min": 0.015,
+          "p05": 0.026,
+          "p25": 0.07,
+          "p50": 0.099,
+          "mean": 0.098,
+          "p75": 0.126,
+          "p95": 0.172,
+          "max": 0.187
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 12,
+          "min": 0.059,
+          "p05": 0.08,
+          "p25": 0.122,
+          "p50": 0.151,
+          "mean": 0.158,
+          "p75": 0.191,
+          "p95": 0.247,
+          "max": 0.274
+        }
+      },
+      "heuristic": {
+        "duplicate": {
+          "n": 12,
+          "min": 0,
+          "p05": 0,
+          "p25": 0.3,
+          "p50": 0.3,
+          "mean": 0.299,
+          "p75": 0.3,
+          "p95": 0.586,
+          "max": 0.65
+        },
+        "related": {
+          "n": 8,
+          "min": 0.3,
+          "p05": 0.3,
+          "p25": 0.3,
+          "p50": 0.3,
+          "mean": 0.329,
+          "p75": 0.3,
+          "p95": 0.452,
+          "max": 0.533
+        },
+        "unrelatedHeuristicZero": {
+          "n": 10,
+          "min": 0,
+          "p05": 0,
+          "p25": 0,
+          "p50": 0,
+          "mean": 0,
+          "p75": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 12,
+          "min": 0.3,
+          "p05": 0.3,
+          "p25": 0.3,
+          "p50": 0.3,
+          "mean": 0.3,
+          "p75": 0.3,
+          "p95": 0.3,
+          "max": 0.3
+        }
+      },
+      "blendedAtChosenWeights": {
+        "duplicate": {
+          "n": 12,
+          "min": 0.246,
+          "p05": 0.252,
+          "p25": 0.276,
+          "p50": 0.327,
+          "mean": 0.347,
+          "p75": 0.387,
+          "p95": 0.501,
+          "max": 0.53
+        },
+        "related": {
+          "n": 8,
+          "min": 0.16,
+          "p05": 0.169,
+          "p25": 0.202,
+          "p50": 0.241,
+          "mean": 0.238,
+          "p75": 0.282,
+          "p95": 0.299,
+          "max": 0.308
+        },
+        "unrelatedHeuristicZero": {
+          "n": 10,
+          "min": 0.011,
+          "p05": 0.019,
+          "p25": 0.052,
+          "p50": 0.074,
+          "mean": 0.074,
+          "p75": 0.095,
+          "p95": 0.129,
+          "max": 0.14
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 12,
+          "min": 0.119,
+          "p05": 0.135,
+          "p25": 0.167,
+          "p50": 0.189,
+          "mean": 0.194,
+          "p75": 0.218,
+          "p95": 0.26,
+          "max": 0.28
+        }
+      },
+      "blendedAtPortedWeights": {
+        "duplicate": {
+          "n": 12,
+          "min": 0.164,
+          "p05": 0.214,
+          "p25": 0.276,
+          "p50": 0.308,
+          "mean": 0.331,
+          "p75": 0.357,
+          "p95": 0.501,
+          "max": 0.57
+        },
+        "related": {
+          "n": 8,
+          "min": 0.207,
+          "p05": 0.213,
+          "p25": 0.235,
+          "p50": 0.261,
+          "mean": 0.269,
+          "p75": 0.288,
+          "p95": 0.35,
+          "max": 0.383
+        },
+        "unrelatedHeuristicZero": {
+          "n": 10,
+          "min": 0.007,
+          "p05": 0.013,
+          "p25": 0.035,
+          "p50": 0.049,
+          "mean": 0.049,
+          "p75": 0.063,
+          "p95": 0.086,
+          "max": 0.093
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 12,
+          "min": 0.18,
+          "p05": 0.19,
+          "p25": 0.211,
+          "p50": 0.226,
+          "mean": 0.229,
+          "p75": 0.245,
+          "p95": 0.273,
+          "max": 0.287
+        }
+      }
+    },
+    "weights": {
+      "heuristic": 0.25,
+      "embedding": 0.75
+    },
+    "rule": "gate = round(midpoint(max heuristic-0 unrelated blended 0.14, min duplicate blended 0.246), 0.01)",
+    "separated": true,
+    "unrelatedCeiling": 0.14,
+    "duplicateFloor": 0.246,
+    "gate": 0.19,
+    "atGate": {
+      "gate": 0.19,
+      "weights": {
+        "heuristic": 0.25,
+        "embedding": 0.75
+      },
+      "duplicatePassed": 1,
+      "relatedPassed": 0.75,
+      "unrelatedHeuristicZeroPassed": 0,
+      "unrelatedSharedHeuristicPassed": 0.5,
+      "precision": 0.5,
+      "recall": 1
+    },
+    "atPortedGate": {
+      "gate": 0.3,
+      "weights": {
+        "heuristic": 0.5,
+        "embedding": 0.5
+      },
+      "duplicatePassed": 0.583,
+      "relatedPassed": 0.125,
+      "unrelatedHeuristicZeroPassed": 0,
+      "unrelatedSharedHeuristicPassed": 0,
+      "precision": 0.875,
+      "recall": 0.583
+    },
+    "roster": {
+      "atGate": {
+        "gate": 0.19,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "rosterSize": 32,
+        "sentToLlm": 20,
+        "duplicatesInTop": 8,
+        "duplicates": 12,
+        "recallAtTop": 0.667
+      },
+      "atPortedWeightsLowGate": {
+        "gate": 0.13,
+        "weights": {
+          "heuristic": 0.5,
+          "embedding": 0.5
+        },
+        "rosterSize": 32,
+        "sentToLlm": 20,
+        "duplicatesInTop": 7,
+        "duplicates": 12,
+        "recallAtTop": 0.583
+      },
+      "atPortedGate": {
+        "gate": 0.3,
+        "weights": {
+          "heuristic": 0.5,
+          "embedding": 0.5
+        },
+        "rosterSize": 32,
+        "sentToLlm": 16,
+        "duplicatesInTop": 7,
+        "duplicates": 12,
+        "recallAtTop": 0.583
+      }
+    },
+    "sweep": [
+      {
+        "gate": 0.1,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0.3,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.343,
+        "recall": 1
+      },
+      {
+        "gate": 0.11,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0.2,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.353,
+        "recall": 1
+      },
+      {
+        "gate": 0.12,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0.1,
+        "unrelatedSharedHeuristicPassed": 0.917,
+        "precision": 0.375,
+        "recall": 1
+      },
+      {
+        "gate": 0.13,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0.1,
+        "unrelatedSharedHeuristicPassed": 0.917,
+        "precision": 0.375,
+        "recall": 1
+      },
+      {
+        "gate": 0.14,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0.1,
+        "unrelatedSharedHeuristicPassed": 0.917,
+        "precision": 0.375,
+        "recall": 1
+      },
+      {
+        "gate": 0.15,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 1,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.833,
+        "precision": 0.4,
+        "recall": 1
+      },
+      {
+        "gate": 0.16,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.875,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.75,
+        "precision": 0.429,
+        "recall": 1
+      },
+      {
+        "gate": 0.17,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.875,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.667,
+        "precision": 0.444,
+        "recall": 1
+      },
+      {
+        "gate": 0.18,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.875,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.667,
+        "precision": 0.444,
+        "recall": 1
+      },
+      {
+        "gate": 0.19,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.75,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.5,
+        "precision": 0.5,
+        "recall": 1
+      },
+      {
+        "gate": 0.2,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.75,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.417,
+        "precision": 0.522,
+        "recall": 1
+      },
+      {
+        "gate": 0.21,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.625,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.333,
+        "precision": 0.571,
+        "recall": 1
+      },
+      {
+        "gate": 0.22,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.5,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.25,
+        "precision": 0.632,
+        "recall": 1
+      },
+      {
+        "gate": 0.23,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.5,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.167,
+        "precision": 0.667,
+        "recall": 1
+      },
+      {
+        "gate": 0.24,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.5,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.167,
+        "precision": 0.667,
+        "recall": 1
+      },
+      {
+        "gate": 0.25,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.917,
+        "relatedPassed": 0.5,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.083,
+        "precision": 0.688,
+        "recall": 0.917
+      },
+      {
+        "gate": 0.26,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.833,
+        "relatedPassed": 0.5,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.083,
+        "precision": 0.667,
+        "recall": 0.833
+      },
+      {
+        "gate": 0.27,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.75,
+        "relatedPassed": 0.375,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.083,
+        "precision": 0.692,
+        "recall": 0.75
+      },
+      {
+        "gate": 0.28,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.667,
+        "relatedPassed": 0.375,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.083,
+        "precision": 0.667,
+        "recall": 0.667
+      },
+      {
+        "gate": 0.29,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.667,
+        "relatedPassed": 0.125,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 0.889,
+        "recall": 0.667
+      },
+      {
+        "gate": 0.3,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.667,
+        "relatedPassed": 0.125,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 0.889,
+        "recall": 0.667
+      },
+      {
+        "gate": 0.31,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.667,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.667
+      },
+      {
+        "gate": 0.32,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.5,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.5
+      },
+      {
+        "gate": 0.33,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.5,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.5
+      },
+      {
+        "gate": 0.34,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.5,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.5
+      },
+      {
+        "gate": 0.35,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.417,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.417
+      },
+      {
+        "gate": 0.36,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.333,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.333
+      },
+      {
+        "gate": 0.37,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.333,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.333
+      },
+      {
+        "gate": 0.38,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.333,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.333
+      },
+      {
+        "gate": 0.39,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.25,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.25
+      },
+      {
+        "gate": 0.4,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.167,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0,
+        "precision": 1,
+        "recall": 0.167
+      }
+    ]
+  },
+  "personDuplicates": {
+    "pairs": {
+      "duplicate": 11,
+      "related": 6,
+      "unrelatedHeuristicZero": 8,
+      "unrelatedSharedHeuristic": 8
+    },
+    "distributions": {
+      "cosine": {
+        "duplicate": {
+          "n": 11,
+          "min": 0.439,
+          "p05": 0.452,
+          "p25": 0.488,
+          "p50": 0.61,
+          "mean": 0.63,
+          "p75": 0.772,
+          "p95": 0.843,
+          "max": 0.853
+        },
+        "related": {
+          "n": 6,
+          "min": 0.132,
+          "p05": 0.138,
+          "p25": 0.19,
+          "p50": 0.286,
+          "mean": 0.258,
+          "p75": 0.31,
+          "p95": 0.357,
+          "max": 0.37
+        },
+        "unrelatedHeuristicZero": {
+          "n": 8,
+          "min": 0.027,
+          "p05": 0.028,
+          "p25": 0.05,
+          "p50": 0.074,
+          "mean": 0.077,
+          "p75": 0.107,
+          "p95": 0.128,
+          "max": 0.136
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 8,
+          "min": 0.25,
+          "p05": 0.25,
+          "p25": 0.272,
+          "p50": 0.33,
+          "mean": 0.327,
+          "p75": 0.363,
+          "p95": 0.421,
+          "max": 0.453
+        }
+      },
+      "heuristic": {
+        "duplicate": {
+          "n": 11,
+          "min": 0,
+          "p05": 0,
+          "p25": 0,
+          "p50": 0.3,
+          "mean": 0.291,
+          "p75": 0.475,
+          "p95": 0.825,
+          "max": 1
+        },
+        "related": {
+          "n": 6,
+          "min": 0,
+          "p05": 0,
+          "p25": 0,
+          "p50": 0,
+          "mean": 0.1,
+          "p75": 0.225,
+          "p95": 0.3,
+          "max": 0.3
+        },
+        "unrelatedHeuristicZero": {
+          "n": 8,
+          "min": 0,
+          "p05": 0,
+          "p25": 0,
+          "p50": 0,
+          "mean": 0,
+          "p75": 0,
+          "p95": 0,
+          "max": 0
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 8,
+          "min": 0.3,
+          "p05": 0.3,
+          "p25": 0.3,
+          "p50": 0.3,
+          "mean": 0.329,
+          "p75": 0.3,
+          "p95": 0.452,
+          "max": 0.533
+        }
+      },
+      "blendedAtChosenWeights": {
+        "duplicate": {
+          "n": 11,
+          "min": 0.329,
+          "p05": 0.339,
+          "p25": 0.366,
+          "p50": 0.519,
+          "mean": 0.545,
+          "p75": 0.698,
+          "p95": 0.838,
+          "max": 0.874
+        },
+        "related": {
+          "n": 6,
+          "min": 0.099,
+          "p05": 0.104,
+          "p25": 0.142,
+          "p50": 0.215,
+          "mean": 0.219,
+          "p75": 0.289,
+          "p95": 0.343,
+          "max": 0.352
+        },
+        "unrelatedHeuristicZero": {
+          "n": 8,
+          "min": 0.021,
+          "p05": 0.021,
+          "p25": 0.037,
+          "p50": 0.055,
+          "mean": 0.058,
+          "p75": 0.08,
+          "p95": 0.096,
+          "max": 0.102
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 8,
+          "min": 0.263,
+          "p05": 0.263,
+          "p25": 0.279,
+          "p50": 0.323,
+          "mean": 0.328,
+          "p75": 0.347,
+          "p95": 0.429,
+          "max": 0.473
+        }
+      },
+      "blendedAtPortedWeights": {
+        "duplicate": {
+          "n": 11,
+          "min": 0.22,
+          "p05": 0.226,
+          "p25": 0.244,
+          "p50": 0.446,
+          "mean": 0.46,
+          "p75": 0.623,
+          "p95": 0.834,
+          "max": 0.916
+        },
+        "related": {
+          "n": 6,
+          "min": 0.066,
+          "p05": 0.069,
+          "p25": 0.095,
+          "p50": 0.143,
+          "mean": 0.179,
+          "p75": 0.267,
+          "p95": 0.328,
+          "max": 0.335
+        },
+        "unrelatedHeuristicZero": {
+          "n": 8,
+          "min": 0.014,
+          "p05": 0.014,
+          "p25": 0.025,
+          "p50": 0.037,
+          "mean": 0.038,
+          "p75": 0.053,
+          "p95": 0.064,
+          "max": 0.068
+        },
+        "unrelatedSharedHeuristic": {
+          "n": 8,
+          "min": 0.275,
+          "p05": 0.275,
+          "p25": 0.286,
+          "p50": 0.315,
+          "mean": 0.328,
+          "p75": 0.331,
+          "p95": 0.437,
+          "max": 0.493
+        }
+      }
+    },
+    "weights": {
+      "heuristic": 0.25,
+      "embedding": 0.75
+    },
+    "rule": "gate = round(midpoint(max heuristic-0 unrelated blended 0.102, min duplicate blended 0.329), 0.01)",
+    "separated": true,
+    "unrelatedCeiling": 0.102,
+    "duplicateFloor": 0.329,
+    "gate": 0.22,
+    "atGate": {
+      "gate": 0.22,
+      "weights": {
+        "heuristic": 0.25,
+        "embedding": 0.75
+      },
+      "duplicatePassed": 1,
+      "relatedPassed": 0.333,
+      "unrelatedHeuristicZeroPassed": 0,
+      "unrelatedSharedHeuristicPassed": 1,
+      "precision": 0.524,
+      "recall": 1
+    },
+    "atPortedGate": {
+      "gate": 0.3,
+      "weights": {
+        "heuristic": 0.5,
+        "embedding": 0.5
+      },
+      "duplicatePassed": 0.636,
+      "relatedPassed": 0.333,
+      "unrelatedHeuristicZeroPassed": 0,
+      "unrelatedSharedHeuristicPassed": 0.625,
+      "precision": 0.5,
+      "recall": 0.636
+    },
+    "roster": {
+      "atGate": {
+        "gate": 0.22,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "rosterSize": 35,
+        "sentToLlm": 20,
+        "duplicatesInTop": 11,
+        "duplicates": 11,
+        "recallAtTop": 1
+      },
+      "atPortedWeightsLowGate": {
+        "gate": 0.14,
+        "weights": {
+          "heuristic": 0.5,
+          "embedding": 0.5
+        },
+        "rosterSize": 35,
+        "sentToLlm": 20,
+        "duplicatesInTop": 7,
+        "duplicates": 11,
+        "recallAtTop": 0.636
+      },
+      "atPortedGate": {
+        "gate": 0.3,
+        "weights": {
+          "heuristic": 0.5,
+          "embedding": 0.5
+        },
+        "rosterSize": 35,
+        "sentToLlm": 19,
+        "duplicatesInTop": 7,
+        "duplicates": 11,
+        "recallAtTop": 0.636
+      }
+    },
+    "sweep": [
+      {
+        "gate": 0.1,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.833,
+        "unrelatedHeuristicZeroPassed": 0.125,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.44,
+        "recall": 1
+      },
+      {
+        "gate": 0.11,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.833,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.458,
+        "recall": 1
+      },
+      {
+        "gate": 0.12,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.13,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.14,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.15,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.16,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.17,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.18,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.19,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.2,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.21,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.667,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.478,
+        "recall": 1
+      },
+      {
+        "gate": 0.22,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.524,
+        "recall": 1
+      },
+      {
+        "gate": 0.23,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.524,
+        "recall": 1
+      },
+      {
+        "gate": 0.24,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.524,
+        "recall": 1
+      },
+      {
+        "gate": 0.25,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.524,
+        "recall": 1
+      },
+      {
+        "gate": 0.26,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 1,
+        "precision": 0.524,
+        "recall": 1
+      },
+      {
+        "gate": 0.27,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.75,
+        "precision": 0.579,
+        "recall": 1
+      },
+      {
+        "gate": 0.28,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.75,
+        "precision": 0.579,
+        "recall": 1
+      },
+      {
+        "gate": 0.29,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.625,
+        "precision": 0.611,
+        "recall": 1
+      },
+      {
+        "gate": 0.3,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.625,
+        "precision": 0.611,
+        "recall": 1
+      },
+      {
+        "gate": 0.31,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.333,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.625,
+        "precision": 0.611,
+        "recall": 1
+      },
+      {
+        "gate": 0.32,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 1,
+        "relatedPassed": 0.167,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.5,
+        "precision": 0.688,
+        "recall": 1
+      },
+      {
+        "gate": 0.33,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.909,
+        "relatedPassed": 0.167,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.5,
+        "precision": 0.667,
+        "recall": 0.909
+      },
+      {
+        "gate": 0.34,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.909,
+        "relatedPassed": 0.167,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.375,
+        "precision": 0.714,
+        "recall": 0.909
+      },
+      {
+        "gate": 0.35,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.818,
+        "relatedPassed": 0.167,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.818,
+        "recall": 0.818
+      },
+      {
+        "gate": 0.36,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.818,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.9,
+        "recall": 0.818
+      },
+      {
+        "gate": 0.37,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.727,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.889,
+        "recall": 0.727
+      },
+      {
+        "gate": 0.38,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.636,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.875,
+        "recall": 0.636
+      },
+      {
+        "gate": 0.39,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.636,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.875,
+        "recall": 0.636
+      },
+      {
+        "gate": 0.4,
+        "weights": {
+          "heuristic": 0.25,
+          "embedding": 0.75
+        },
+        "duplicatePassed": 0.636,
+        "relatedPassed": 0,
+        "unrelatedHeuristicZeroPassed": 0,
+        "unrelatedSharedHeuristicPassed": 0.125,
+        "precision": 0.875,
+        "recall": 0.636
+      }
+    ]
+  },
+  "replay": {
+    "archetype": [
+      {
+        "id": "ap-01",
+        "nearest": "Inner Critic",
+        "similarity": 0.3063
+      },
+      {
+        "id": "ap-02",
+        "nearest": "Lonely Child",
+        "similarity": 0.1729
+      },
+      {
+        "id": "ap-03",
+        "nearest": "Inner Critic",
+        "similarity": 0.4738
+      },
+      {
+        "id": "ap-04",
+        "nearest": "Perfectionist",
+        "similarity": 0.4296
+      },
+      {
+        "id": "ap-05",
+        "nearest": "Perfectionist",
+        "similarity": 0.3595
+      },
+      {
+        "id": "ap-06",
+        "nearest": "Perfectionist",
+        "similarity": 0.6718
+      },
+      {
+        "id": "ap-07",
+        "nearest": "Rule Follower",
+        "similarity": 0.3375
+      },
+      {
+        "id": "ap-08",
+        "nearest": "People Pleaser",
+        "similarity": 0.3618
+      },
+      {
+        "id": "ap-09",
+        "nearest": "People Pleaser",
+        "similarity": 0.6957
+      },
+      {
+        "id": "ap-10",
+        "nearest": "Controller",
+        "similarity": 0.5209
+      },
+      {
+        "id": "ap-11",
+        "nearest": "Controller",
+        "similarity": 0.3333
+      },
+      {
+        "id": "ap-12",
+        "nearest": "Achiever",
+        "similarity": 0.3744
+      },
+      {
+        "id": "ap-13",
+        "nearest": "Achiever",
+        "similarity": 0.4131
+      },
+      {
+        "id": "ap-14",
+        "nearest": "Analyst",
+        "similarity": 0.4012
+      },
+      {
+        "id": "ap-15",
+        "nearest": "Analyst",
+        "similarity": 0.3974
+      },
+      {
+        "id": "ap-16",
+        "nearest": "Worrier",
+        "similarity": 0.4958
+      },
+      {
+        "id": "ap-17",
+        "nearest": "Worrier",
+        "similarity": 0.3506
+      },
+      {
+        "id": "ap-18",
+        "nearest": "Frightened Part",
+        "similarity": 0.4647
+      },
+      {
+        "id": "ap-19",
+        "nearest": "Caretaker",
+        "similarity": 0.4685
+      },
+      {
+        "id": "ap-20",
+        "nearest": "Caretaker",
+        "similarity": 0.2861
+      },
+      {
+        "id": "ap-21",
+        "nearest": "Rule Follower",
+        "similarity": 0.4026
+      },
+      {
+        "id": "ap-22",
+        "nearest": "Rule Follower",
+        "similarity": 0.7241
+      },
+      {
+        "id": "ap-23",
+        "nearest": "Shutdown Part",
+        "similarity": 0.3252
+      },
+      {
+        "id": "ap-24",
+        "nearest": "Numbing Part",
+        "similarity": 0.5288
+      },
+      {
+        "id": "ap-25",
+        "nearest": "Distractor",
+        "similarity": 0.4461
+      },
+      {
+        "id": "ap-26",
+        "nearest": "Distractor",
+        "similarity": 0.3084
+      },
+      {
+        "id": "ap-27",
+        "nearest": "Escape Artist",
+        "similarity": 0.3999
+      },
+      {
+        "id": "ap-28",
+        "nearest": "Escape Artist",
+        "similarity": 0.2442
+      },
+      {
+        "id": "ap-29",
+        "nearest": "Angry Protector",
+        "similarity": 0.2775
+      },
+      {
+        "id": "ap-30",
+        "nearest": "Angry Protector",
+        "similarity": 0.3827
+      },
+      {
+        "id": "ap-31",
+        "nearest": "Indulger",
+        "similarity": 0.3173
+      },
+      {
+        "id": "ap-32",
+        "nearest": "Indulger",
+        "similarity": 0.2797
+      },
+      {
+        "id": "ap-33",
+        "nearest": "Shutdown Part",
+        "similarity": 0.3766
+      },
+      {
+        "id": "ap-34",
+        "nearest": "Shutdown Part",
+        "similarity": 0.2445
+      },
+      {
+        "id": "ap-35",
+        "nearest": "Lonely Child",
+        "similarity": 0.5787
+      },
+      {
+        "id": "ap-36",
+        "nearest": "Lonely Child",
+        "similarity": 0.5418
+      },
+      {
+        "id": "ap-37",
+        "nearest": "Shamed Part",
+        "similarity": 0.2803
+      },
+      {
+        "id": "ap-38",
+        "nearest": "Shamed Part",
+        "similarity": 0.4449
+      },
+      {
+        "id": "ap-39",
+        "nearest": "Unworthy Part",
+        "similarity": 0.3351
+      },
+      {
+        "id": "ap-40",
+        "nearest": "Shamed Part",
+        "similarity": 0.2223
+      },
+      {
+        "id": "ap-41",
+        "nearest": "Frightened Part",
+        "similarity": 0.4731
+      },
+      {
+        "id": "ap-42",
+        "nearest": "Frightened Part",
+        "similarity": 0.3009
+      },
+      {
+        "id": "ap-43",
+        "nearest": "Rejected Part",
+        "similarity": 0.5731
+      },
+      {
+        "id": "ap-44",
+        "nearest": "Rejected Part",
+        "similarity": 0.3247
+      },
+      {
+        "id": "ap-45",
+        "nearest": "Grieving Part",
+        "similarity": 0.3296
+      },
+      {
+        "id": "ap-46",
+        "nearest": "Grieving Part",
+        "similarity": 0.3409
+      },
+      {
+        "id": "ap-47",
+        "nearest": "Guarded Part",
+        "similarity": 0.3771
+      },
+      {
+        "id": "ap-48",
+        "nearest": "Guarded Part",
+        "similarity": 0.3656
+      },
+      {
+        "id": "an-01",
+        "nearest": "Lonely Child",
+        "similarity": 0.1379
+      },
+      {
+        "id": "an-02",
+        "nearest": "Guarded Part",
+        "similarity": 0.1145
+      },
+      {
+        "id": "an-03",
+        "nearest": "Lonely Child",
+        "similarity": 0.1041
+      },
+      {
+        "id": "an-04",
+        "nearest": "Distractor",
+        "similarity": 0.1317
+      },
+      {
+        "id": "an-05",
+        "nearest": "Rule Follower",
+        "similarity": 0.119
+      },
+      {
+        "id": "an-06",
+        "nearest": "Achiever",
+        "similarity": 0.2021
+      },
+      {
+        "id": "an-07",
+        "nearest": "People Pleaser",
+        "similarity": 0.2149
+      },
+      {
+        "id": "an-08",
+        "nearest": "Lonely Child",
+        "similarity": 0.2108
+      },
+      {
+        "id": "an-09",
+        "nearest": "Lonely Child",
+        "similarity": 0.1478
+      },
+      {
+        "id": "an-10",
+        "nearest": "Escape Artist",
+        "similarity": 0.2783
+      },
+      {
+        "id": "an-11",
+        "nearest": "Caretaker",
+        "similarity": 0.252
+      },
+      {
+        "id": "an-12",
+        "nearest": "Analyst",
+        "similarity": 0.2354
+      },
+      {
+        "id": "an-13",
+        "nearest": "Worrier",
+        "similarity": 0.1902
+      },
+      {
+        "id": "an-14",
+        "nearest": "Worrier",
+        "similarity": 0.2389
+      },
+      {
+        "id": "an-15",
+        "nearest": "Achiever",
+        "similarity": 0.2918
+      },
+      {
+        "id": "an-16",
+        "nearest": "Frightened Part",
+        "similarity": 0.1131
+      },
+      {
+        "id": "rp-01",
+        "nearest": "Inner Critic",
+        "similarity": 0.2574
+      },
+      {
+        "id": "rp-02",
+        "nearest": "Perfectionist",
+        "similarity": 0.3662
+      },
+      {
+        "id": "rp-03",
+        "nearest": "People Pleaser",
+        "similarity": 0.3756
+      },
+      {
+        "id": "rp-04",
+        "nearest": "Controller",
+        "similarity": 0.3404
+      },
+      {
+        "id": "rp-05",
+        "nearest": "Achiever",
+        "similarity": 0.3457
+      },
+      {
+        "id": "rp-06",
+        "nearest": "Analyst",
+        "similarity": 0.2823
+      },
+      {
+        "id": "rp-07",
+        "nearest": "Worrier",
+        "similarity": 0.3597
+      },
+      {
+        "id": "rp-08",
+        "nearest": "Caretaker",
+        "similarity": 0.4263
+      },
+      {
+        "id": "rp-09",
+        "nearest": "Rule Follower",
+        "similarity": 0.5428
+      },
+      {
+        "id": "rp-10",
+        "nearest": "Angry Protector",
+        "similarity": 0.2789
+      },
+      {
+        "id": "rp-11",
+        "nearest": "Distractor",
+        "similarity": 0.4068
+      },
+      {
+        "id": "rp-12",
+        "nearest": "Escape Artist",
+        "similarity": 0.3298
+      },
+      {
+        "id": "rp-13",
+        "nearest": "Angry Protector",
+        "similarity": 0.3915
+      },
+      {
+        "id": "rp-14",
+        "nearest": "Indulger",
+        "similarity": 0.3063
+      },
+      {
+        "id": "rp-15",
+        "nearest": "Shutdown Part",
+        "similarity": 0.5344
+      },
+      {
+        "id": "rp-16",
+        "nearest": "Lonely Child",
+        "similarity": 0.4475
+      },
+      {
+        "id": "rp-17",
+        "nearest": "Shamed Part",
+        "similarity": 0.3085
+      },
+      {
+        "id": "rp-18",
+        "nearest": "Unworthy Part",
+        "similarity": 0.3005
+      },
+      {
+        "id": "rp-19",
+        "nearest": "Frightened Part",
+        "similarity": 0.3968
+      },
+      {
+        "id": "rp-20",
+        "nearest": "Rejected Part",
+        "similarity": 0.3524
+      },
+      {
+        "id": "rp-21",
+        "nearest": "Grieving Part",
+        "similarity": 0.3534
+      },
+      {
+        "id": "rp-22",
+        "nearest": "Guarded Part",
+        "similarity": 0.5269
+      },
+      {
+        "id": "rn-01",
+        "nearest": "Angry Protector",
+        "similarity": 0.3112
+      },
+      {
+        "id": "rn-02",
+        "nearest": "Escape Artist",
+        "similarity": 0.3012
+      },
+      {
+        "id": "rn-03",
+        "nearest": "Controller",
+        "similarity": 0.2232
+      },
+      {
+        "id": "rn-04",
+        "nearest": "Escape Artist",
+        "similarity": 0.1496
+      },
+      {
+        "id": "rn-05",
+        "nearest": "Rejected Part",
+        "similarity": 0.2063
+      },
+      {
+        "id": "rn-06",
+        "nearest": "Analyst",
+        "similarity": 0.1233
+      },
+      {
+        "id": "rn-07",
+        "nearest": "Unworthy Part",
+        "similarity": 0.1705
+      },
+      {
+        "id": "rn-08",
+        "nearest": "Caretaker",
+        "similarity": 0.174
+      },
+      {
+        "id": "rn-09",
+        "nearest": "Guarded Part",
+        "similarity": 0.2798
+      },
+      {
+        "id": "rn-10",
+        "nearest": "Controller",
+        "similarity": 0.1361
+      },
+      {
+        "id": "rn-11",
+        "nearest": "Guarded Part",
+        "similarity": 0.3495
+      },
+      {
+        "id": "rn-12",
+        "nearest": "Rejected Part",
+        "similarity": 0.2037
+      },
+      {
+        "id": "rn-13",
+        "nearest": "Escape Artist",
+        "similarity": 0.2801
+      },
+      {
+        "id": "rn-14",
+        "nearest": "Achiever",
+        "similarity": 0.1858
+      },
+      {
+        "id": "rn-15",
+        "nearest": "Distractor",
+        "similarity": 0.1429
+      },
+      {
+        "id": "rn-16",
+        "nearest": "Indulger",
+        "similarity": 0.1182
+      },
+      {
+        "id": "rn-17",
+        "nearest": "Perfectionist",
+        "similarity": 0.1833
+      },
+      {
+        "id": "rn-18",
+        "nearest": "Rule Follower",
+        "similarity": 0.1781
+      },
+      {
+        "id": "rn-19",
+        "nearest": "Numbing Part",
+        "similarity": 0.1577
+      },
+      {
+        "id": "rn-20",
+        "nearest": "Numbing Part",
+        "similarity": 0.1546
+      }
+    ],
+    "partPairs": [
+      {
+        "id": "pp-d01",
+        "cosine": 0.5366
+      },
+      {
+        "id": "pp-d02",
+        "cosine": 0.2435
+      },
+      {
+        "id": "pp-d03",
+        "cosine": 0.3176
+      },
+      {
+        "id": "pp-d04",
+        "cosine": 0.355
+      },
+      {
+        "id": "pp-d05",
+        "cosine": 0.2545
+      },
+      {
+        "id": "pp-d06",
+        "cosine": 0.3727
+      },
+      {
+        "id": "pp-d07",
+        "cosine": 0.5109
+      },
+      {
+        "id": "pp-d08",
+        "cosine": 0.3282
+      },
+      {
+        "id": "pp-d09",
+        "cosine": 0.2727
+      },
+      {
+        "id": "pp-d10",
+        "cosine": 0.3139
+      },
+      {
+        "id": "pp-d11",
+        "cosine": 0.4906
+      },
+      {
+        "id": "pp-d12",
+        "cosine": 0.3558
+      },
+      {
+        "id": "pp-h01",
+        "cosine": 0.1472
+      },
+      {
+        "id": "pp-h02",
+        "cosine": 0.2751
+      },
+      {
+        "id": "pp-h03",
+        "cosine": 0.2523
+      },
+      {
+        "id": "pp-h04",
+        "cosine": 0.1132
+      },
+      {
+        "id": "pp-h05",
+        "cosine": 0.1763
+      },
+      {
+        "id": "pp-h06",
+        "cosine": 0.1906
+      },
+      {
+        "id": "pp-h07",
+        "cosine": 0.2779
+      },
+      {
+        "id": "pp-h08",
+        "cosine": 0.2326
+      },
+      {
+        "id": "pp-u01",
+        "cosine": 0.1869
+      },
+      {
+        "id": "pp-u02",
+        "cosine": 0.095
+      },
+      {
+        "id": "pp-u03",
+        "cosine": 0.0615
+      },
+      {
+        "id": "pp-u04",
+        "cosine": 0.0965
+      },
+      {
+        "id": "pp-u05",
+        "cosine": 0.0147
+      },
+      {
+        "id": "pp-u06",
+        "cosine": 0.0392
+      },
+      {
+        "id": "pp-u07",
+        "cosine": 0.1018
+      },
+      {
+        "id": "pp-u08",
+        "cosine": 0.1347
+      },
+      {
+        "id": "pp-u09",
+        "cosine": 0.1012
+      },
+      {
+        "id": "pp-u10",
+        "cosine": 0.1528
+      },
+      {
+        "id": "pp-s01",
+        "cosine": 0.2004
+      },
+      {
+        "id": "pp-s02",
+        "cosine": 0.1597
+      },
+      {
+        "id": "pp-s03",
+        "cosine": 0.2737
+      },
+      {
+        "id": "pp-s04",
+        "cosine": 0.1095
+      },
+      {
+        "id": "pp-s05",
+        "cosine": 0.177
+      },
+      {
+        "id": "pp-s06",
+        "cosine": 0.1878
+      },
+      {
+        "id": "pp-s07",
+        "cosine": 0.1262
+      },
+      {
+        "id": "pp-s08",
+        "cosine": 0.1431
+      },
+      {
+        "id": "pp-s09",
+        "cosine": 0.0593
+      },
+      {
+        "id": "pp-s10",
+        "cosine": 0.225
+      },
+      {
+        "id": "pp-s11",
+        "cosine": 0.1416
+      },
+      {
+        "id": "pp-s12",
+        "cosine": 0.0968
+      }
+    ],
+    "personPairs": [
+      {
+        "id": "qp-d01",
+        "cosine": 0.5923
+      },
+      {
+        "id": "qp-d02",
+        "cosine": 0.6178
+      },
+      {
+        "id": "qp-d03",
+        "cosine": 0.8326
+      },
+      {
+        "id": "qp-d04",
+        "cosine": 0.7529
+      },
+      {
+        "id": "qp-d05",
+        "cosine": 0.494
+      },
+      {
+        "id": "qp-d06",
+        "cosine": 0.6098
+      },
+      {
+        "id": "qp-d07",
+        "cosine": 0.482
+      },
+      {
+        "id": "qp-d08",
+        "cosine": 0.4393
+      },
+      {
+        "id": "qp-d09",
+        "cosine": 0.7905
+      },
+      {
+        "id": "qp-d10",
+        "cosine": 0.8528
+      },
+      {
+        "id": "qp-d11",
+        "cosine": 0.4651
+      },
+      {
+        "id": "qp-h01",
+        "cosine": 0.287
+      },
+      {
+        "id": "qp-h02",
+        "cosine": 0.3176
+      },
+      {
+        "id": "qp-h03",
+        "cosine": 0.3697
+      },
+      {
+        "id": "qp-h04",
+        "cosine": 0.1321
+      },
+      {
+        "id": "qp-h05",
+        "cosine": 0.2859
+      },
+      {
+        "id": "qp-h06",
+        "cosine": 0.1574
+      },
+      {
+        "id": "qp-u01",
+        "cosine": 0.0274
+      },
+      {
+        "id": "qp-u02",
+        "cosine": 0.0806
+      },
+      {
+        "id": "qp-u03",
+        "cosine": 0.0565
+      },
+      {
+        "id": "qp-u04",
+        "cosine": 0.1356
+      },
+      {
+        "id": "qp-u05",
+        "cosine": 0.1041
+      },
+      {
+        "id": "qp-u06",
+        "cosine": 0.0667
+      },
+      {
+        "id": "qp-u07",
+        "cosine": 0.0295
+      },
+      {
+        "id": "qp-u08",
+        "cosine": 0.1138
+      },
+      {
+        "id": "qp-s01",
+        "cosine": 0.2793
+      },
+      {
+        "id": "qp-s02",
+        "cosine": 0.3622
+      },
+      {
+        "id": "qp-s03",
+        "cosine": 0.3405
+      },
+      {
+        "id": "qp-s04",
+        "cosine": 0.3201
+      },
+      {
+        "id": "qp-s05",
+        "cosine": 0.4526
+      },
+      {
+        "id": "qp-s06",
+        "cosine": 0.3637
+      },
+      {
+        "id": "qp-s07",
+        "cosine": 0.25
+      },
+      {
+        "id": "qp-s08",
+        "cosine": 0.25
+      }
+    ]
+  }
+}

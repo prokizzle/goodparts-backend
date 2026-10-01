@@ -2,9 +2,9 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { embeddingColumns } from "../embedding-width.ts";
+import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
-import { blendScore } from "./detect-duplicates.ts";
+import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import type { Stage } from "./types.ts";
@@ -20,7 +20,28 @@ import type { Stage } from "./types.ts";
 
 const LOAD_CAP = 60; // most people to consider (bounds the O(n^2) scan + LLM size)
 const EMBED_CAP = 40; // max NEW embeddings per run; cache hits are free (see embedPeople)
-const HEURISTIC_THRESHOLD = 0.3;
+/**
+ * Min BLENDED score (detect-duplicates' blendScore and BLEND_WEIGHTS) to send a pair to the LLM,
+ * per embedding model (GOO-880). A pair without both embeddings is gated on the heuristic alone,
+ * at detect-duplicates' HEURISTIC_ONLY_GATE (0.3).
+ *
+ * 1536, text-embedding-3-small: 0.3, as for parts.
+ *
+ * 1024, Titan V2: 0.22, at 0.25 / 0.75, measured on 2026-10-01 by evals/titan-similarity-thresholds.
+ * The synthetic set has 11 duplicate person pairs, such as "Mom (mother)" / "my mother (mother)" or
+ * "Jon (boss)" / "Jonathan (manager)", plus 6 related-but-distinct pairs, 8 unrelated pairs that
+ * share nothing and 8 that share a relationship. As for parts, the gate keeps every duplicate and
+ * drops what shares nothing: the midpoint of 0.102 and 0.329. Every same-relationship pair passes
+ * it, because two different friends blend from 0.263 up, so the top-MAX_PAIRS_TO_ANALYZE ranking
+ * and the LLM filter those. On the whole 35-person roster, all 11 duplicates reach the top 20. At
+ * 0.5 / 0.5, with 0.3 or a lowered gate, 7 do.
+ */
+export const PERSON_DUPLICATE_GATE_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
+  [GATEWAY_WIDTH]: 0.3,
+  [BEDROCK_WIDTH]: 0.22,
+});
+/** The selected route's gate, fixed at boot with its width (embedding-width.ts). */
+export const PERSON_DUPLICATE_GATE = PERSON_DUPLICATE_GATE_BY_WIDTH[embeddingColumns.dimensions];
 const MAX_PAIRS_TO_ANALYZE = 20;
 const LLM_CONFIDENCE_THRESHOLD = 0.55;
 const MAX_PROMPTS_WRITTEN = 5;
@@ -74,18 +95,22 @@ export function heuristicScore(a: DupPerson, b: DupPerson): number {
   return Math.min(nameWordJaccard(a, b) * 0.7 + (relationshipMatch(a, b) ? 0.3 : 0), 1);
 }
 
-/** All-pairs → blended score → threshold → top-N by score. `embeddings` index-aligned to `people`. */
+/** All-pairs → blended score → gate → top-N by score. `embeddings` index-aligned to `people`. */
 export function selectCandidatePairs(
   people: DupPerson[],
   embeddings: (number[] | null)[],
+  blendedGate: number = PERSON_DUPLICATE_GATE,
+  weights: BlendWeights = BLEND_WEIGHTS,
 ): CandidatePersonPair[] {
   const pairs: CandidatePersonPair[] = [];
   for (let i = 0; i < people.length; i++) {
     const pi = people[i] as DupPerson;
     for (let j = i + 1; j < people.length; j++) {
       const pj = people[j] as DupPerson;
-      const score = blendScore(heuristicScore(pi, pj), embeddings[i] ?? null, embeddings[j] ?? null);
-      if (score >= HEURISTIC_THRESHOLD) pairs.push({ a: pi, b: pj, score });
+      const embA = embeddings[i] ?? null;
+      const embB = embeddings[j] ?? null;
+      const score = blendScore(heuristicScore(pi, pj), embA, embB, weights);
+      if (passesCandidateGate(score, embA !== null && embB !== null, blendedGate)) pairs.push({ a: pi, b: pj, score });
     }
   }
   pairs.sort((x, y) => y.score - x.score);

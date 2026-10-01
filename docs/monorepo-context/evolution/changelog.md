@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-01 — Worker CI also filters on the archetype corpus seed (GOO-880)
+
+- `.github/workflows/backend-worker.yml` adds `backend/supabase/migrations/20260806000004_seed_parts_corpus.sql`
+  to its path filters and detect step. The new `titan-similarity-thresholds.test.ts` checks that
+  the GOO-880 eval's copy of the IFS archetype corpus matches that seed, so an edit to the seed
+  must run the worker suite. The thresholds themselves are backend-only and recorded in
+  `backend/context/evolution/changelog.md`.
+
 ## 2026-10-01 — Worker integration suite runs at both embedding widths; Scripts filters on the web width contract (GOO-874)
 
 - `.github/workflows/backend-worker-integration.yml` runs `npm run test:integration` a second time

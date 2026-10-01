@@ -1,5 +1,5 @@
 import { sql } from "./db.ts";
-import { embeddingColumns } from "./embedding-width.ts";
+import { BEDROCK_WIDTH, GATEWAY_WIDTH, embeddingColumns, type EmbeddingWidth } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm.ts";
 
 /**
@@ -20,7 +20,7 @@ import { toVectorLiteral } from "./llm.ts";
  */
 
 /**
- * Minimum cosine similarity for a match to be worth mentioning.
+ * Minimum cosine similarity for a match to be worth mentioning, on text-embedding-3-small (1536).
  *
  * Set from the measurement above rather than guessed. On this corpus the five genuine
  * matches — Inner Critic→Inner Critic 0.677, People-Pleaser→People Pleaser 0.645,
@@ -32,7 +32,36 @@ import { toVectorLiteral } from "./llm.ts";
  * nearest neighbour ALWAYS exists: without it every part gets its least-bad match, and a
  * part resembling nothing would be described to the model as resembling something.
  */
-export const ARCHETYPE_SIMILARITY_FLOOR = 0.55;
+export const ARCHETYPE_GATEWAY_SIMILARITY_FLOOR = 0.55;
+
+/**
+ * Titan V2's floor: 0.38, measured on 2026-10-01 by evals/titan-similarity-thresholds (synthetic,
+ * against the 22-row corpus; README.md there has the method). The probes that matter are shaped
+ * like what detect-rename-candidates actually grounds, parts passing isRenameCandidate: 22 generic
+ * names ("Part 4", "Manager", "Voice") described doing what one archetype does, and 20 resembling
+ * none (a bare "Protector" or "Exile", "Part 3" with a content-free or off-topic description).
+ * Titan's scale is low: a right nearest archetype sits at a median of 0.36. And a generic name
+ * resembling nothing still lands near an archetype sharing its role word: "Protector. A part that
+ * appeared in today's entry." finds Guarded Part at 0.349, bare "Protector" Angry Protector at
+ * 0.311. The 1536 rule above, reapplied: the floor sits 0.03 above that resembles-nothing band.
+ * At it, 8 of the 22 rename-shaped positives get the right hint and none gets a wrong one; 0.33,
+ * set first on distinct names alone, would have described a contentless "Protector" as resembling
+ * Guarded Part. Ported unchanged, 0.55 keeps none of the 22.
+ */
+export const ARCHETYPE_TITAN_SIMILARITY_FLOOR = 0.38;
+
+/**
+ * The floor per embedding model (GOO-880), as recallEvidence.ts keys its ceiling: a cosine floor
+ * belongs to the model whose similarities it was measured on, so each width carries its own and
+ * neither is ported from the other.
+ */
+export const ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH: Readonly<Record<EmbeddingWidth, number>> = Object.freeze({
+  [GATEWAY_WIDTH]: ARCHETYPE_GATEWAY_SIMILARITY_FLOOR,
+  [BEDROCK_WIDTH]: ARCHETYPE_TITAN_SIMILARITY_FLOOR,
+});
+
+/** The selected route's floor, fixed at boot with its width (embedding-width.ts). */
+export const ARCHETYPE_SIMILARITY_FLOOR = ARCHETYPE_SIMILARITY_FLOOR_BY_WIDTH[embeddingColumns.dimensions];
 
 export interface ArchetypeMatch {
   name: string;
@@ -41,9 +70,12 @@ export interface ArchetypeMatch {
   similarity: number;
 }
 
-/** Whether a candidate match is close enough to be evidence rather than noise. */
-export function passesFloor(similarity: number): boolean {
-  return Number.isFinite(similarity) && similarity >= ARCHETYPE_SIMILARITY_FLOOR;
+/**
+ * Whether a candidate match is close enough to be evidence rather than noise. `floor` defaults to
+ * the selected route's; tests pass a width's own to check its decisions.
+ */
+export function passesFloor(similarity: number, floor: number = ARCHETYPE_SIMILARITY_FLOOR): boolean {
+  return Number.isFinite(similarity) && similarity >= floor;
 }
 
 /**
