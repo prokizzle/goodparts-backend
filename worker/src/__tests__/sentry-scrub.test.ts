@@ -413,6 +413,109 @@ describe("scrubEvent", () => {
   });
 });
 
+describe("Simple Rituals and Firestore content (SIM-237)", () => {
+  const RITUAL = "Call Mum before her chemo appointment";
+
+  it.each(["ritual", "ritual_name", "ritualTitle", "n", "sub", "subtitle", "completion_note", "fields", "document", "stringValue", "customData"])(
+    "treats %s as content",
+    (key) => {
+      expect(isContentKey(key)).toBe(true);
+    },
+  );
+
+  it.each(["ritualId", "documentId", "uid", "timeKey"])("leaves %s alone", (key) => {
+    expect(isContentKey(key)).toBe(false);
+  });
+
+  it("filters a ritual, its name and subtitle wherever they sit", () => {
+    expect(scrubData({ ritual: { n: RITUAL }, morning: [{ id: "r", n: RITUAL, sub: RITUAL }] })).toEqual({
+      ritual: FILTERED,
+      morning: [{ id: "r", n: FILTERED, sub: FILTERED }],
+    });
+  });
+
+  it("strips the user id and document ids from a Firestore document path", () => {
+    expect(scrubText("No document to update: projects/p/databases/(default)/documents/users/u1/rituals/r1")).toBe(
+      `No document to update: projects/p/databases/(default)/documents/${FILTERED}`,
+    );
+    expect(scrubText("(found in field title in document users/u1/rituals/r1)")).toBe(
+      `(found in field title in document users/${FILTERED})`,
+    );
+  });
+
+  it("filters the values a Firestore REST document quotes", () => {
+    expect(scrubText(`{"fields":{"title":{"stringValue":"${RITUAL}"}}}`)).not.toContain(RITUAL);
+  });
+});
+
+describe("every Simple Rituals and Firestore key, one at a time (SIM-237)", () => {
+  const RITUAL = "Call Mum";
+
+  it.each([
+    "ritual",
+    "rituals",
+    "ritualname",
+    "ritualnames",
+    "ritualtitle",
+    "ritualtitles",
+    "n",
+    "sub",
+    "subtitle",
+    "subtitles",
+    "document",
+    "documents",
+    "documentdata",
+    "fields",
+    "stringvalue",
+    "referencevalue",
+    "customdata",
+    // No entry of their own: the `note`/`notes` suffixes catch them.
+    "completionnote",
+    "completionnotes",
+  ])("filters %s", (key) => {
+    expect(scrubData({ [key]: RITUAL })).toEqual({ [key]: FILTERED });
+  });
+});
+
+describe("Firestore and Postgres text outside the known fields (SIM-237)", () => {
+  const RITUAL = "Call Mum";
+
+  it.each([
+    `Function setDoc() called with invalid data. Data must be an object, but it was: "${RITUAL}"`,
+    `Function addDoc() called with invalid data. Unsupported field value: "${RITUAL}" (found in field title)`,
+    `new row violates check constraint. Failing row contains (r-1, uid, ${RITUAL}, sub).`,
+    `update rejected: title=${RITUAL}`,
+    `update rejected: ritual_name="${RITUAL}", code=1`,
+  ])("filters the value in %s", (text) => {
+    expect(scrubText(text)).not.toContain(RITUAL);
+  });
+
+  it("keeps the text before the value", () => {
+    expect(scrubText(`Data must be an object, but it was: "${RITUAL}"`)).toBe(
+      `Data must be an object, but it was: ${FILTERED}`,
+    );
+    expect(scrubText(`Unsupported field value: "${RITUAL}" (found in field title)`)).toBe(
+      `Unsupported field value: ${FILTERED} (found in field title)`,
+    );
+    expect(scrubText(`check failed. Failing row contains (r-1, ${RITUAL}).`)).toBe(
+      `check failed. Failing row contains (${FILTERED})`,
+    );
+    expect(scrubText(`rejected: title=${RITUAL}\nnext`)).toBe(`rejected: title=${FILTERED}\nnext`);
+  });
+
+  it("leaves an assignment to any other key alone", () => {
+    expect(scrubText("save failed code=23505 step=insert")).toBe("save failed code=23505 step=insert");
+  });
+
+  it("scans a long run of assignments in linear time", () => {
+    const hostile = "a_".repeat(8000);
+    const started = Date.now();
+    scrubText(hostile, Infinity);
+    scrubText(`${hostile}=x`, Infinity);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
 describe("the never-throwing wrappers", () => {
   const hostile = new Proxy(
     {},
@@ -429,6 +532,13 @@ describe("the never-throwing wrappers", () => {
 
     expect(scrubEventSafely(event)).toEqual({ extra: { text: FILTERED } });
     expect(scrubBreadcrumbSafely(crumb)).toEqual({ category: "x", data: { text: FILTERED } });
+  });
+
+  it("keeps debug_meta, so a fail-closed event still symbolicates", () => {
+    const debugMeta = { images: [{ type: "sourcemap" as const, code_file: "app:///main.jsbundle", debug_id: "d" }] };
+    const event: Event = { event_id: "e", debug_meta: debugMeta, extra: hostile };
+
+    expect(scrubEventSafely(event)?.debug_meta).toEqual(debugMeta);
   });
 
   it("drops a breadcrumb it cannot scrub", () => {

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-09-30 — Sentry scrubber gets a fourth copy, in Simple Rituals (SIM-237)
+
+- The content scrubber now has four copies: GoodParts' (`apps/goodparts/src/services/sentryScrub.ts`,
+  the authority), the worker's, BecomingOne's (shared with Shanks Awareness) and now Simple
+  Rituals' (`apps/simplerituals/src/observability/sentryScrub.ts`). Each copy's parity test keeps
+  it identical to the authority below the header, quote style aside. So a denylist key or pattern
+  change lands in all four in one PR, starting with the authority. This change adds the ritual and
+  Firestore keys, Firestore document-path and rejected-value redaction, and `<content key>=`
+  redaction, and keeps `debug_meta` on fail-closed events. Simple Rituals' `App.tsx` runs every
+  event, transaction and breadcrumb through it and turns replay off. Span descriptions are still
+  not scrubbed in any app. Adding span `url` and `http.query` to the Sentry project's server-side
+  Sensitive Fields is an owner step and has not been done yet.
+
 ## 2026-09-30 — Firebase Admin 14 initialization API
 
 - Updated deployed functions to use `firebase-admin/app`'s `getApps` and `initializeApp`, replacing

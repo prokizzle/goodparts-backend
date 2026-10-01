@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-09-30 — Scrubber denylist matches the app's (SIM-237)
+
+- `worker/src/sentry-scrub.ts` takes the same additions as the GoodParts app's copy (the Simple
+  Rituals and Firestore keys, and Firestore document paths stripped from error text), which its
+  parity test requires. No worker capture site sends those keys. Takes effect at the next worker
+  deploy.
+  It also filters Firestore's description of a rejected value (`but it was: …`, `Unsupported field
+  value: …`), a bare `Failing row contains (…)` and the value of any `<content key>=`, each to the
+  end of its line; completion notes are left to the `note` suffixes; and a fail-closed event keeps
+  `debug_meta`, so it still symbolicates.
+
 ## 2026-09-30 — Scrubber denylist matches the app's (BOI-25)
 
 - `worker/src/sentry-scrub.ts` takes the same denylist additions as the GoodParts app's copy

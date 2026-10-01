@@ -130,6 +130,29 @@ const CONTENT_KEYS: ReadonlySet<string> = new Set([
   "intentions",
   "dialogue",
   "dialogues",
+  // Simple Rituals (SIM-237): a ritual's name and subtitle (`title`/`subtitle` in Firestore and
+  // Supabase, `n`/`sub` on the in-memory ritual) and a whole ritual. Completion notes need no
+  // entry: the `note`/`notes` suffixes catch them. Firestore, which Simple Rituals, BecomingOne
+  // and GoodParts' legacy data share: a document's `fields` and the typed values its REST form
+  // quotes, and the `customData` a FirebaseError carries (an auth error's holds tokens and the
+  // account email).
+  "ritual",
+  "rituals",
+  "ritualname",
+  "ritualnames",
+  "ritualtitle",
+  "ritualtitles",
+  "n",
+  "sub",
+  "subtitle",
+  "subtitles",
+  "document",
+  "documents",
+  "documentdata",
+  "fields",
+  "stringvalue",
+  "referencevalue",
+  "customdata",
 ]);
 
 /**
@@ -240,6 +263,41 @@ function redactQuotedFields(text: string): string {
 const POSTGRES_FIELD_LINE = /\b(DETAIL|HINT|WHERE|QUERY):(?![ \t]*["'`])[^\n]*/g;
 const UNQUOTED_DETAIL = /\b(detail|details|hint)=(?![ \t]*["'`])[^\n]*/gi;
 
+/**
+ * Firestore's description of a value it rejected (`Data must be an object, but it was: "Call
+ * Mum"`, `Unsupported field value: …`), up to the ` (found in field …)` that names where it sat,
+ * or else to the end of its line; and a bare `Failing row contains (…)` outside a `DETAIL` line,
+ * to the end of its line. The lookahead is a fixed string, so the scan stays linear.
+ */
+const FIRESTORE_VALUE_DESCRIPTION = /\b(but it was|Unsupported field value):(?:(?! \(found in )[^\n])*/g;
+const FAILING_ROW = /\bFailing row contains \([^\n]*/g;
+
+/**
+ * Where an unquoted or quoted `key=value` starts. The key has no hyphen, so a match can only start
+ * at the beginning of a word and the scan stays linear.
+ */
+const ASSIGNMENT_START = /\b([A-Za-z_]\w*)=/g;
+
+/**
+ * Filter the value of every `<content key>=` to the end of its line (`title=Call Mum`), since
+ * nothing else marks where the value ends. An assignment to any other key is left as it is.
+ */
+function redactContentAssignments(text: string): string {
+  const pattern = new RegExp(ASSIGNMENT_START.source, "g");
+  let result = "";
+  let copied = 0;
+  for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
+    if (!isContentKey(match[1] as string)) continue;
+    const valueStart = match.index + match[0].length;
+    const lineEnd = text.indexOf("\n", valueStart);
+    const end = lineEnd === -1 ? text.length : lineEnd;
+    result += `${text.slice(copied, valueStart)}${FILTERED}`;
+    copied = end;
+    pattern.lastIndex = end;
+  }
+  return copied === 0 ? text : `${result}${text.slice(copied)}`;
+}
+
 /** V8's `Unexpected token 'x', "<source>"... is not valid JSON` quotes the text it was parsing. */
 const JSON_PARSE_TAIL = /"(?:\.\.\.)? is not valid JSON/g;
 
@@ -258,12 +316,23 @@ function redactJsonParseSource(text: string): string {
   return `${text.slice(0, open)}"${FILTERED}" is not valid JSON${text.slice(end)}`;
 }
 
+/**
+ * Firestore document paths, which Firestore errors quote (`No document to update: projects/…/
+ * documents/users/<uid>/rituals/<id>`, `… but users/<uid>/rituals has 3`). Everything after
+ * `documents/` or `users/` up to whitespace, a quote or a bracket goes, the user id with it.
+ * One character class and no nesting, so the scan is linear.
+ */
+const FIRESTORE_DOCUMENT_PATH = /\b(documents|users)\/[^\s'"`,;()[\]{}<>]+/g;
+
 /** Redact the content-bearing fragments error text is known to carry, then cap its length. */
 export function scrubText(text: string, maxChars: number = MAX_MESSAGE_CHARS): string {
   const scanned = text.length > MAX_SCAN_CHARS ? text.slice(0, MAX_SCAN_CHARS) : text;
-  const redacted = redactJsonParseSource(redactQuotedFields(redactPostgrestSuffix(scanned)))
+  const fields = redactJsonParseSource(redactQuotedFields(redactPostgrestSuffix(scanned)))
     .replace(POSTGRES_FIELD_LINE, `$1: ${FILTERED}`)
-    .replace(UNQUOTED_DETAIL, `$1=${FILTERED}`);
+    .replace(UNQUOTED_DETAIL, `$1=${FILTERED}`)
+    .replace(FIRESTORE_VALUE_DESCRIPTION, `$1: ${FILTERED}`)
+    .replace(FAILING_ROW, `Failing row contains (${FILTERED})`);
+  const redacted = redactContentAssignments(fields).replace(FIRESTORE_DOCUMENT_PATH, `$1/${FILTERED}`);
   if (redacted.length > maxChars) return `${redacted.slice(0, maxChars)}${TRUNCATED}`;
   return scanned === text ? redacted : `${redacted}${TRUNCATED}`;
 }
@@ -459,6 +528,7 @@ function failClosedEvent<E extends Event>(event: E): E {
     release: event.release,
     dist: event.dist,
     sdk: event.sdk,
+    debug_meta: event.debug_meta,
     message: event.message === undefined ? undefined : FILTERED,
     exception: values && { values },
   };
