@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-01 — Worker runs as a dedicated service account (GOO-875)
+
+- `service.yaml` sets `serviceAccountName` to `goodparts-worker@goodparts-prod.iam.gserviceaccount.com`
+  instead of the project's default compute account. The new account has no project roles: it holds
+  `roles/secretmanager.secretAccessor` on each of the twelve secrets the manifest references, and nothing else.
+  The worker calls no Google API besides the metadata server, which needs no role.
+- The default compute account is shared with the Simple Rituals Firebase function and holds
+  `firebase.admin`, among other roles. Anything running as it could mint the `goodparts-bedrock` ID token and assume the
+  AWS role. The AWS role `goodparts-worker-bedrock` now also trusts the new account's unique id
+  (102628979145433886636). After this deploys and an STS smoke passes as the new account, the old
+  subject (100527382805192522672) is removed from the trust policy.
+
 ## 2026-10-01 — RevenueCat erasure moves to the v2 API (GOO-883)
 
 - RevenueCat no longer issues v1 secret keys, and a v2 key is refused on v1 paths (403, code

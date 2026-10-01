@@ -101,7 +101,11 @@ spec:
         run.googleapis.com/startup-cpu-boost: 'true'
 
     spec:
-      serviceAccountName: 775330661162-compute@developer.gserviceaccount.com
+      # Dedicated runtime identity (GOO-875). It has no project roles: only per-secret
+      # secretAccessor on the secrets below, and it is the subject the AWS role
+      # goodparts-worker-bedrock trusts. Not the default compute account, which other
+      # services (the Simple Rituals Firebase function) share.
+      serviceAccountName: goodparts-worker@goodparts-prod.iam.gserviceaccount.com
 
       # Generous because the ceiling that matters is set by the poll loop, not by requests:
       # the two webhook handlers return quickly, and the LLM stages run outside any request.
