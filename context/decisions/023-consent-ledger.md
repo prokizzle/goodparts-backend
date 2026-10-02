@@ -96,6 +96,8 @@ flagged `carried`, so the export includes them; the app never restores from one.
   checked against the claim. Today it can only name a registered disclosure.
 - No gate requires an active consent row. Making the admit RPCs or the MCP connector do so is
   possible only after the backfill has run and a minimum supported app version is enforced.
-- The ChatGPT connector's OAuth consent page records nothing yet: its wording is not a single
-  versioned string, so no `sharing` disclosure is seeded. Recording it (before
-  `approveAuthorization`) is a follow-up.
+- The ChatGPT connector's OAuth consent page records its sharing grant (GOO-917): the web renders
+  the wording from a versioned constant, `20261002000005` seeds `('sharing', 'goodparts',
+  '2026-10-01')`, and the page calls `grant_consent(..., 'web_oauth_consent', <authorization id>,
+  ...)` before `approveAuthorization`. A refused record approves nothing, so a ledger outage
+  blocks new connections, and so does a server without `grant_consent`.

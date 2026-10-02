@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-02 — ChatGPT connector's sharing consent recorded in the consent ledger (GOO-917)
+
+- Web: the OAuth consent page renders its sharing disclosure from versioned paragraphs
+  (`SHARING_CONSENT_VERSION` `2026-10-01`) and calls `grant_consent('sharing', …,
+  'web_oauth_consent', <authorization id>)` before `approveAuthorization`. A refused or failed
+  record approves nothing, and so does a database without `grant_consent`.
+- Backend: `20261002000005` seeds the `sharing` disclosure in `consent_disclosures`; the manifest
+  and the app's generated copy carry the same row.
+- No app code change: the generated registry copy gains a row no app code reads.
+
 ## 2026-10-02 — ChatGPT connector refused on BecomingOne and Shanks history (GOO-834)
 
 - Backend: `20261002000004` adds a restrictive RLS policy on `reflections`,

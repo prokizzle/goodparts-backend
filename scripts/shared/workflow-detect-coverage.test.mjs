@@ -76,6 +76,7 @@ const KNOWN_INPUTS = [
   { workflow: 'goodparts-web.yml', file: 'apps/goodparts/src/data/appStance.ts', readBy: 'help-articles.test.ts (GOO-576)' },
   { workflow: 'goodparts-web.yml', file: 'apps/goodparts/app/_layout.tsx', readBy: 'help-articles.test.ts (GOO-576)' },
   { workflow: 'goodparts-web.yml', file: 'backend/supabase/migrations/20260917000003_mcp_entry_read_budget.sql', readBy: 'mcp-disclosure.test.ts' },
+  { workflow: 'goodparts-web.yml', file: 'backend/supabase/manifests/consent-disclosures.json', readBy: 'sharing-consent.test.ts (GOO-917)' },
   { workflow: 'backend-worker.yml', file: 'apps/goodparts/src/services/crisisSignal.ts', readBy: 'sync-crisis-signal.mjs --check' },
   { workflow: 'backend-worker-integration.yml', file: 'apps/goodparts/src/services/crisisSignal.ts', readBy: 'sync-crisis-signal.mjs --check' },
 ];

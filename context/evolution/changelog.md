@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-02 — The ChatGPT connector's sharing disclosure is registered (GOO-917)
+
+- `20261002000005_chatgpt_sharing_disclosure.sql` seeds `('sharing', 'goodparts', '2026-10-01',
+  a6f7a583…a718, '2026-10-01 23:59:42+00')` in `consent_disclosures`: the hash of the OAuth
+  consent page's sharing text, published at the commit that set it (63f95161, #765). One
+  idempotent insert.
+- `manifests/consent-disclosures.json` carries the row (held to the seed by
+  `scripts/consent-disclosures.test.mjs`); the app's generated copy is regenerated.
+- pgTAP `consents_sharing_disclosure_test.sql`: the seed, a grant on `web_oauth_consent` keyed by
+  the authorization id, its idempotent retry, and a mismatched hash refused.
+- Decision 023's follow-up note now records that the web records the grant.
+
 ## 2026-10-02 — Migration drift check reads production through the read-only endpoint (GOO-923)
 
 - `scripts/check-migration-drift.mjs` no longer runs `supabase migration list`. That command

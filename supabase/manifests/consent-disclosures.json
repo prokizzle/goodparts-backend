@@ -1,5 +1,5 @@
 {
-  "why": "Every consent disclosure a person could have been shown, by kind, app and version, with the sha256 of its exact UTF-8 text (GOO-893). public.consent_disclosures holds the same rows: backend/scripts/consent-disclosures.test.mjs requires each row here to be seeded by a migration with this hash and publishedAt. The GoodParts app reads a generated copy (apps/goodparts/src/services/consent-disclosures.json), and its cloudDisclosure test holds the hash to the shipped CLOUD_DISCLOSURE text, so text edited without a version bump fails CI instead of producing grants nobody can verify. publishedAt is the earliest moment the text could have been seen; grant_consent never records a grant before it. A new version is a new row here, a new seed in a migration, and retired_at on the row it replaces.",
+  "why": "Every consent disclosure a person could have been shown, by kind, app and version, with the sha256 of its exact UTF-8 text (GOO-893). public.consent_disclosures holds the same rows: backend/scripts/consent-disclosures.test.mjs requires each row here to be seeded by a migration with this hash and publishedAt. The GoodParts app reads a generated copy (apps/goodparts/src/services/consent-disclosures.json), and its cloudDisclosure test holds the hash to the shipped CLOUD_DISCLOSURE text, so text edited without a version bump fails CI instead of producing grants nobody can verify. The ChatGPT connector's sharing row is held to the OAuth consent page's rendered text the same way, by apps/goodparts-web/src/lib/sharing-consent.test.ts (GOO-917). publishedAt is the earliest moment the text could have been seen; grant_consent never records a grant before it. A new version is a new row here, a new seed in a migration, and retired_at on the row it replaces.",
   "disclosures": [
     {
       "kind": "collection",
@@ -7,6 +7,13 @@
       "version": "2026-10-01",
       "textSha256": "f5bb9ac42e7c6a790bbd950f11d149997dd3c86a40a94d9aeb1f64260b61be39",
       "publishedAt": "2026-10-02 00:53:59+00"
+    },
+    {
+      "kind": "sharing",
+      "app": "goodparts",
+      "version": "2026-10-01",
+      "textSha256": "a6f7a5837742bc0fe647f1241cef78038567b5cd721bc125ca282804e0cfa718",
+      "publishedAt": "2026-10-01 23:59:42+00"
     }
   ]
 }
