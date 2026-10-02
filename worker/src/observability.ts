@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sql } from "./db.ts";
+import { entryStillOwned } from "./stages/entry-alive-fence.ts";
 
 /** Ambient context for an LLM call, set by the pipeline runner around each stage
  * so chat() can attribute token usage + cost without every call site threading it. */
@@ -63,20 +64,37 @@ export function buildLlmCallRow(
 }
 
 /** Insert one telemetry row. Best-effort: observability must never break the
- * pipeline, so any failure (missing table, DB blip) is logged and swallowed. */
+ * pipeline, so any failure (missing table, DB blip) is logged and swallowed.
+ *
+ * A row that names both an entry and a user is per-user GoodParts data, which
+ * delete_app_data('goodparts') deletes while the account lives on (GOO-835). No foreign key
+ * stops a model call that was already in flight from writing it afterwards, so it is written
+ * under the account lock and only while the entry still exists under that user. */
 export async function recordLlmCall(row: LlmCallRow): Promise<void> {
   try {
-    await sql`
-      insert into public.llm_calls
-        (stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
-      values
-        (${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
-         ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.reasoning_tokens}, ${row.cost_usd}, ${row.latency_ms})
-    `;
+    if (row.entry_id && row.user_id) {
+      const { entry_id: entryId, user_id: userId } = row;
+      await sql.begin(async (tx) => {
+        if (!(await entryStillOwned(tx, entryId, userId))) return;
+        await insertLlmCall(tx, row);
+      });
+      return;
+    }
+    await insertLlmCall(sql, row);
   } catch (e) {
     console.warn(
       `recordLlmCall failed (non-fatal) stage=${row.stage} model=${row.model} entry=${row.entry_id ?? "-"}`,
       e,
     );
   }
+}
+
+async function insertLlmCall(db: any, row: LlmCallRow): Promise<void> {
+  await db`
+    insert into public.llm_calls
+      (stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
+    values
+      (${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
+       ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.reasoning_tokens}, ${row.cost_usd}, ${row.latency_ms})
+  `;
 }

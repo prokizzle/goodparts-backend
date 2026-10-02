@@ -3,6 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import type { Stage } from "./types.ts";
 import {
   CATEGORY_GAP_PRIORITY,
@@ -246,6 +247,8 @@ export const suggestPromptsStage: Stage = {
     // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a
     // mid-insert failure can't wipe the open set without replacing it.
     await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
       await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type in ('enrich', 'gap_fill')`;
       for (const r of resolved) {
         await tx`

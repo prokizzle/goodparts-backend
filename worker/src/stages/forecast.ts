@@ -3,6 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import type { Stage } from "./types.ts";
 
 const VALID_TRAJECTORIES = new Set(["improving", "stable", "declining"]);
@@ -100,27 +101,32 @@ export const forecastStage: Stage = {
 
     const forecast = parseForecast(raw);
 
-    await sql`
-      insert into public.forecasts
-        (user_id, mood_trajectory, predicted_mood, risk_factors, protective_factors, confidence, based_on_entries, updated_at)
-      values (
-        ${ctx.userId},
-        ${forecast.moodTrajectory},
-        ${forecast.predictedMood},
-        ${forecast.riskFactors},
-        ${forecast.protectiveFactors},
-        ${forecast.confidence},
-        ${rows.length},
-        now()
-      )
-      on conflict (user_id) do update
-        set mood_trajectory    = excluded.mood_trajectory,
-            predicted_mood     = excluded.predicted_mood,
-            risk_factors       = excluded.risk_factors,
-            protective_factors = excluded.protective_factors,
-            confidence         = excluded.confidence,
-            based_on_entries   = excluded.based_on_entries,
-            updated_at         = now()
-    `;
+    // GOO-835: under the account lock, and only while the entry this run was started for still
+    // exists — a per-app delete during the model call keeps the account, so no FK stops it.
+    await sql.begin(async (tx) => {
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      await tx`
+        insert into public.forecasts
+          (user_id, mood_trajectory, predicted_mood, risk_factors, protective_factors, confidence, based_on_entries, updated_at)
+        values (
+          ${ctx.userId},
+          ${forecast.moodTrajectory},
+          ${forecast.predictedMood},
+          ${forecast.riskFactors},
+          ${forecast.protectiveFactors},
+          ${forecast.confidence},
+          ${rows.length},
+          now()
+        )
+        on conflict (user_id) do update
+          set mood_trajectory    = excluded.mood_trajectory,
+              predicted_mood     = excluded.predicted_mood,
+              risk_factors       = excluded.risk_factors,
+              protective_factors = excluded.protective_factors,
+              confidence         = excluded.confidence,
+              based_on_entries   = excluded.based_on_entries,
+              updated_at         = now()
+      `;
+    });
   },
 };

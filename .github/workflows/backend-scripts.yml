@@ -41,9 +41,10 @@ name: Scripts
 #   - embed-query-width.test: embed-query's handler.ts (under backend/supabase/**), the web MCP
 #     route that checks the width of the vector it returns (GOO-873), and the web journal reads
 #     that pick the search RPC by that width (GOO-874)
-#   - account-deletion-scope.test: the deletion-scope manifest and two pgTAP files (all under
-#     backend/supabase/**), the four public pages that describe account deletion, and every
-#     app-owned migration directory, apps/*/supabase/migrations (GOO-849)
+#   - account-deletion-scope.test: the deletion-scope manifest, three pgTAP files and the
+#     migrations (all under backend/supabase/**; the third pgTAP file and the migrations since
+#     GOO-835), the four public pages that describe account deletion, and every app-owned
+#     migration directory, apps/*/supabase/migrations (GOO-849)
 #   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
 #     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868),
 #     and the worker's RevenueCat v2 erasure, config.ts and deploy-config.sh (GOO-883)

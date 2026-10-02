@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
@@ -273,6 +274,8 @@ export const detectPersonDuplicatesStage: Stage = {
     // Replace this stage's open slice atomically — person disambiguate prompts only,
     // keyed by target_kind so it never touches the parts' disambiguate set.
     await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
       await tx`
         delete from public.prompts
         where user_id = ${ctx.userId} and status = 'open'

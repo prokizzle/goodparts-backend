@@ -198,6 +198,9 @@ select set_eq(
        ('create_merge_claim()',                              'authenticated'),
        ('consume_mcp_entry_read()',                          'authenticated'),
        ('delete_account()',                                  'authenticated'),
+       -- GOO-835: one app's data, keyed on auth.uid(), pinned, under the account lock. Its four
+       -- per-app functions and the residue helper hold no client grant.
+       ('delete_app_data(text)',                             'authenticated'),
        -- Authorised by the claim token, not by ownership: the claim row records anon_user_id
        -- and nothing about its destination, so only the device knows which anonymous accounts
        -- were owed to the caller (GOO-580). Same authenticated-only reach as its sibling

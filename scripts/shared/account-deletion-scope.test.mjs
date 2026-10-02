@@ -14,6 +14,9 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
  *   GOO-827's lists == this manifest   this file
  *   app migrations == this manifest    this file: every apps/<app>/supabase/migrations FK
  *   manifest names == dialog copy      apps/goodparts deleteAccountCopy test
+ *   app keys == the app registry       this file: the consent_disclosures app CHECK
+ *   per-app assignment == this file    this file: delete_app_data_covers_every_account_table_test
+ *                                      (pgTAP) holds it to the schema and delete_app_data (GOO-835)
  *
  * A new app's table therefore fails pgTAP until it is in GOO-827's lists, then fails here until it
  * is placed under an app, and the app test then fails until the dialog names that app.
@@ -23,6 +26,8 @@ const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const scope = JSON.parse(read('../supabase/manifests/account-deletion-scope.json'));
 const COVERAGE = read('../supabase/tests/claim_covers_every_account_fk_test.sql');
 const CASCADE = read('../supabase/tests/delete_account_cascades_every_account_fk_test.sql');
+const PER_APP = read('../supabase/tests/delete_app_data_covers_every_account_table_test.sql');
+const MIGRATIONS = new URL('../supabase/migrations/', import.meta.url);
 
 const COLUMN = /'([a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+)'/g;
 
@@ -172,5 +177,84 @@ test('each page claims another app only for what was saved to this account', () 
     assert.ok(source.includes('saved to this account'), `${page} does not qualify the other apps`);
     assert.ok(source.includes('own storage'), `${page} does not carve out data an app keeps elsewhere`);
     assert.ok(source.includes('privacy@feelingmindful.com'), `${page} does not say how to delete it`);
+  }
+});
+
+// ---- delete_app_data (GOO-835, ADR 021 D2) ----------------------------------------------------
+
+/** The (column, app) pairs of `insert into _assigned values ... );` in the per-app guard. */
+export function assignedColumns(sql) {
+  const start = sql.indexOf('insert into _assigned values');
+  assert.notEqual(start, -1, 'no insert into _assigned');
+  const body = sql.slice(start, sql.indexOf(');\n', start) + 1);
+  return [...body.matchAll(/\('([a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+)',\s*'([a-z]+)'\)/g)]
+    .map(([, column, app]) => ({ column, app }));
+}
+
+const assigned = assignedColumns(PER_APP);
+const assignedTo = (app) => assigned.filter((row) => row.app === app).map((row) => row.column).sort();
+
+/**
+ * The literals of the consent_disclosures app CHECK, the one app registry the schema has, read
+ * from the NEWEST migration that defines the constraint, as latestDefinition reads functions: a
+ * later migration that adds an app must not leave this test holding the manifest to a stale list.
+ */
+function registryApps() {
+  const pattern = /constraint consent_disclosures_app_check\s+check \(app in \(([^)]*)\)\)/;
+  const files = readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql')).sort().reverse();
+  for (const file of files) {
+    const check = readFileSync(new URL(file, MIGRATIONS), 'utf8').match(pattern);
+    if (check) return [...check[1].matchAll(/'([a-z]+)'/g)].map((match) => match[1]);
+  }
+  return assert.fail('consent_disclosures_app_check not found');
+}
+
+/** The latest migration that defines `function public.<name>(`, newest file first. */
+function latestDefinition(name) {
+  const files = readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql')).sort().reverse();
+  for (const file of files) {
+    const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8');
+    const start = sql.search(new RegExp(`function public\\.${name}\\(`));
+    if (start !== -1) return sql.slice(start, sql.indexOf('\n$$;', start));
+  }
+  return assert.fail(`no migration defines public.${name}`);
+}
+
+test('the per-app guard parses into assignments', () => {
+  assert.ok(assigned.length > 30);
+  assert.ok(assigned.some(({ column, app }) => column === 'public.llm_calls.user_id' && app === 'goodparts'));
+});
+
+test('every app has a registry key, and the keys are exactly the registry', () => {
+  for (const app of scope.apps) assert.match(app.key ?? '', /^[a-z]+$/, `${app.app} has no key`);
+  assert.deepEqual(scope.apps.map((app) => app.key).sort(), registryApps().sort());
+});
+
+test('each app\'s per-app assignment is its columns plus its non-FK columns', () => {
+  for (const app of scope.apps) {
+    const expected = app.schemaInAppMigrations ? [] : [...app.columns, ...(app.nonFkColumns ?? [])];
+    assert.deepEqual(assignedTo(app.key), expected.sort(),
+      `${app.app}: delete_app_data_covers_every_account_table_test.sql's ${app.key} rows differ from `
+      + 'the manifest. Assign the column in both.');
+  }
+});
+
+test('the account and retained columns are what a per-app delete never touches', () => {
+  assert.deepEqual(assignedTo('account'),
+    [...scope.account.columns, ...scope.account.nonFkColumns].sort());
+  assert.deepEqual(assignedTo('retained'), scope.retained.map((entry) => entry.column).sort());
+  const apps = new Set([...scope.apps.map((app) => app.key), 'account', 'retained']);
+  for (const { column, app } of assigned) assert.ok(apps.has(app), `${column}: unknown app ${app}`);
+});
+
+test('an app whose schema is in its own migrations has a delete for each of its columns', () => {
+  // pgTAP cannot see app_simplerituals (GOO-848), so its function is read from the migration.
+  for (const app of inAppMigrations) {
+    const source = latestDefinition(`delete_app_data_${app.key}`);
+    for (const column of app.columns) {
+      const [schema, table, name] = column.split('.');
+      assert.match(source, new RegExp(`'delete from ${schema}\\.${table} where ${name} = \\$1'`),
+        `delete_app_data_${app.key} does not delete ${column}`);
+    }
   }
 });

@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import { canonicalize, resultsListBudget } from "../util.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
@@ -299,6 +300,8 @@ export const detectRenameCandidatesStage: Stage = {
     // types + answered/dismissed history untouched). A stale prompt whose part was
     // renamed/deleted is filtered client-side by its missing target.
     await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
       await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'rename'`;
       for (const c of confirmed) {
         const text = `Your part "${c.part.name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;

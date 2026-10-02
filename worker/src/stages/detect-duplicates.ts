@@ -2,6 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
@@ -354,6 +355,8 @@ export const detectDuplicatesStage: Stage = {
     // Replace this stage's open slice atomically (disambiguate only; leave other
     // prompt types and answered/dismissed history untouched).
     await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
       // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
       // set (detect-person-duplicates owns that slice, GOO-330).
       await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'`;

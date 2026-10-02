@@ -1,5 +1,63 @@
 # Changelog
 
+## 2026-10-02 — Per-app deletion: `delete_app_data(p_app)` (GOO-835)
+
+- `20261002000006_delete_app_data.sql`: `delete_app_data(p_app text) returns jsonb`, SECURITY
+  DEFINER, granted to `authenticated` only (anonymous sessions included). It refuses no user
+  (28000 `not_authenticated`), a connector token carrying `client_id` (42501
+  `oauth_client_refused`) and any app outside the registry (22023 `unknown_app`), asserts the
+  expected caller, takes `lock_account_for_write`, refuses an account claimed away while it waited
+  (`account_claimed`), and dispatches to one private function per app. Returns
+  `{"app", "rows": {"<table>": n}, "residue": n}`; a second call returns zero counts.
+- Never deletes `auth.users` or a shared row: profiles, rate limits, store events, withdrawals,
+  claimed analytics and RevenueCat ids, consents, security notice acks, rights records, the
+  erasure register and inbox, merge claims. Only `delete_account` removes those; it is unchanged
+  in scope, and its residue rows now also carry the `entry_id` anchor.
+- The shared profile's GoodParts-only markers, `prompts_seeded_at` and `last_forecast_notified`,
+  are reset by a GoodParts delete, so `seed_prompts` seeds a returning user again;
+  `trial_entries_used` is a quota and is kept. `residue` counts only GoodParts' own kinds
+  (`storage_object`, `assemblyai_transcript`, `assemblyai_upload`); the other apps return 0.
+- Worker: a post-enrichment run in flight when the delete commits no longer writes forecasts,
+  memory, insights, prompts or `llm_calls` for the deleted journal. `stages/entry-alive-fence.ts`
+  takes `lock_account_for_write` in each write's transaction and writes only while the run's entry
+  still exists under the user; forecast, synthesize-memory, suggest-prompts, the three duplicate
+  and rename detectors, and `recordLlmCall` use it. Takes effect with the next worker deploy.
+  An in-flight `seed_prompts` run is not fenced (onboarding answers, not journal data).
+- GoodParts: registers leftover `entry-audio` objects and AssemblyAI transcripts in
+  `deletion_register` (now with `entry_id`), purges the pgmq queues for the user before deleting
+  entries, then deletes children before parents across all 22 GoodParts tables plus `llm_calls`.
+  The residue inserts moved into `register_goodparts_residue(uid)`, which `delete_account` now
+  calls; production's `delete_account` source was checked equal to `20260920000002` first.
+- Vendors: PostHog and RevenueCat are not erased by a per-app delete and go with
+  `delete_account`. The app caches the analytics id for the session and PostHog's SDK keeps the
+  identified id, so an erased person would be recreated; the RevenueCat subscriber is the
+  account's purchase history and entitlement.
+- BecomingOne (`reflections`, `meditation_sessions`) and Shanks (`shanks_*`): their two tables
+  each. Simple Rituals: `app_simplerituals.*` when that schema exists (production only until
+  GOO-848), zeros otherwise. Firebase data is not reached (BOI-22, SAT-118, SIM-232).
+- `manifests/account-deletion-scope.json`: each app gains `key` (the consent registry's
+  vocabulary); GoodParts gains `nonFkColumns` (`llm_calls`), the account gains `nonFkColumns`
+  (the six FK-less records). The app copy is regenerated; the dialog copy is unchanged.
+- `tests/delete_app_data_covers_every_account_table_test.sql` (10): every FK column to
+  `auth.users` and every table column named like a user key (`user_id`, `uid`, `account_uid`,
+  `user`, as a word) outside the platform schemas is assigned once
+  (`claimed_revenuecat_customers.app_user_id` joins the account); each app's function deletes its
+  columns and no shared, retained or other app's table; one function per registry key;
+  self-tests for a new FK, a new soft reference and one under another name and schema.
+  `tests/delete_app_data_test.sql` (54): per-app isolation, owner isolation, residue (GoodParts'
+  kinds only), queues, no vendor rows, counts, idempotence, the profile markers reset and reseeding,
+  Simple Rituals with and without its schema, every refusal, anonymous sessions, a claimed-away
+  account, and `delete_account` unchanged. The lock is checked there only structurally; the
+  worker integration suite (`delete-app-data-race.integration.test.ts`) proves it in two real
+  sessions: the delete waits on a held account lock, refuses `account_claimed` when a claim of the
+  anonymous account commits while it waits, and deletes the rows a claim moves into the
+  destination while the destination's delete waits. The same file runs forecast, memory and
+  prompt stages with the delete committing during the model call.
+  `client_grant_surface_test.sql` lists `delete_app_data(text)`.
+- `scripts/account-deletion-scope.test.mjs`: the manifest keys equal the
+  `consent_disclosures_app_check` literals (read from the newest migration that defines it), the
+  pgTAP assignment equals the manifest, and Simple Rituals' function deletes each of its columns.
+
 ## 2026-10-02 — The ChatGPT connector's sharing disclosure is registered (GOO-917)
 
 - `20261002000005_chatgpt_sharing_disclosure.sql` seeds `('sharing', 'goodparts', '2026-10-01',

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-02 — Per-app data deletion RPC (GOO-835)
+
+- Backend: `20261002000006` adds `delete_app_data(p_app)`, which deletes one app's rows (GoodParts,
+  BecomingOne, Shanks or Simple Rituals) and keeps the account and every shared record (ADR 021
+  D2). `delete_account` stays the global delete. PostHog and RevenueCat records go only with the
+  whole account. pgTAP holds every per-user table to an app or to the account. The worker fences
+  its post-enrichment writes on the run's entry under the account lock, so work in flight cannot
+  write back derived data after the delete (effective from the next worker deploy).
+- `account-deletion-scope.json` gains app keys and non-FK columns; the GoodParts app's generated
+  copy under `src/data/` follows. No app code or copy change, no UI: per-app delete screens are
+  BOI-22, SAT-118 and SIM-232. Fingerprint unchanged.
+
 ## 2026-10-02 — ChatGPT connector's sharing consent recorded in the consent ledger (GOO-917)
 
 - Web: the OAuth consent page renders its sharing disclosure from versioned paragraphs

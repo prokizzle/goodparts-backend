@@ -128,8 +128,11 @@ select ok(
   (select src ~ 'assert_expected_caller' from delete_account_body),
   'delete_account pins the expected caller, like every other account-scoped RPC'
 );
+-- The residue queries live in register_goodparts_residue since GOO-835, shared with
+-- delete_app_data('goodparts'), which also calls it only after taking the lock.
 select ok(
-  (select strpos(src, 'lock_account_for_write') < strpos(src, 'insert into public.deletion_register')
+  (select strpos(src, 'register_goodparts_residue') > 0
+      and strpos(src, 'lock_account_for_write') < strpos(src, 'register_goodparts_residue')
      from delete_account_body),
   'the account lock precedes the residue queries it protects'
 );

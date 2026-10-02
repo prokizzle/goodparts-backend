@@ -1,8 +1,9 @@
 {
-  "why": "What delete_account() erases, by app (GOO-849). delete_account deletes the auth.users row, and every column with a foreign key to auth.users cascades with it, so one delete erases every app's rows saved to that account, not only GoodParts'. An app flagged onlyWhatWasSavedToThisAccount can keep data elsewhere (keepsDataElsewhere says where), so the copy may claim only what was saved to this account. The GoodParts delete dialog is generated from this list and must name every app and what it holds. backend/scripts/account-deletion-scope.test.mjs requires the columns here to be exactly the foreign-key columns in GOO-827's coverage lists (backend/supabase/tests/claim_covers_every_account_fk_test.sql), which pgTAP holds equal to the live schema, so a new app's table fails there until it is placed here and the copy names it. Columns created by an app's own migrations (apps/<app>/supabase/migrations) are outside pgTAP; the same test parses those directories and holds them equal to the apps marked schemaInAppMigrations. delete_account_cascades_every_account_fk_test.sql holds the cascade half: every such column is ON DELETE CASCADE except those under retained. Not foreign-keyed and so outside this list: public.llm_calls, which delete_account purges explicitly, public.deletion_register, the record of residue still to erase, which outlives the account until the drain clears it, and four privacy-rights records that outlive it on purpose (GOO-668): public.rights_requests, the operator's record of every rights request, which keeps the account's uid, public.rights_request_withdrawal_history, a copy of the account's withdrawals of consent (scope and timestamps, never the note) taken just before the cascade, and public.consents, the ledger of the account's consent grants (GOO-893), whose rows a BEFORE DELETE trigger stamps revoked as account_deleted, with SMS verification evidence nulled, and public.security_notice_acks, the record that an account acknowledged an in-app security notice (GOO-913), whose rows a BEFORE DELETE trigger stamps account_deleted_at (or links to the claiming account on an anonymous-to-signed-in claim). None has a retention period yet; the delete copy and privacy policy do not mention them until the owner sets one.",
+  "why": "What delete_account() erases, by app (GOO-849). delete_account deletes the auth.users row, and every column with a foreign key to auth.users cascades with it, so one delete erases every app's rows saved to that account, not only GoodParts'. An app flagged onlyWhatWasSavedToThisAccount can keep data elsewhere (keepsDataElsewhere says where), so the copy may claim only what was saved to this account. The GoodParts delete dialog is generated from this list and must name every app and what it holds. backend/scripts/account-deletion-scope.test.mjs requires the columns here to be exactly the foreign-key columns in GOO-827's coverage lists (backend/supabase/tests/claim_covers_every_account_fk_test.sql), which pgTAP holds equal to the live schema, so a new app's table fails there until it is placed here and the copy names it. Columns created by an app's own migrations (apps/<app>/supabase/migrations) are outside pgTAP; the same test parses those directories and holds them equal to the apps marked schemaInAppMigrations. delete_account_cascades_every_account_fk_test.sql holds the cascade half: every such column is ON DELETE CASCADE except those under retained. Not foreign-keyed and so outside this list: public.llm_calls, which delete_account purges explicitly, public.deletion_register, the record of residue still to erase, which outlives the account until the drain clears it, and four privacy-rights records that outlive it on purpose (GOO-668): public.rights_requests, the operator's record of every rights request, which keeps the account's uid, public.rights_request_withdrawal_history, a copy of the account's withdrawals of consent (scope and timestamps, never the note) taken just before the cascade, and public.consents, the ledger of the account's consent grants (GOO-893), whose rows a BEFORE DELETE trigger stamps revoked as account_deleted, with SMS verification evidence nulled, and public.security_notice_acks, the record that an account acknowledged an in-app security notice (GOO-913), whose rows a BEFORE DELETE trigger stamps account_deleted_at (or links to the claiming account on an anonymous-to-signed-in claim). None has a retention period yet; the delete copy and privacy policy do not mention them until the owner sets one. delete_app_data(p_app) (GOO-835, ADR 021 D2) deletes one app's rows and keeps the account: each app's key is the vocabulary of the consent_disclosures app CHECK, its columns plus nonFkColumns are what delete_app_data_<key> deletes, and the account's columns plus nonFkColumns and the retained columns are what it never touches. delete_app_data_covers_every_account_table_test.sql holds the live schema to that assignment and account-deletion-scope.test.mjs holds it to this file.",
   "apps": [
     {
       "app": "GoodParts",
+      "key": "goodparts",
       "holds": ["entries", "parts", "the people you have mentioned", "insights"],
       "columns": [
         "public.entries.user_id",
@@ -27,10 +28,12 @@
         "public.pipeline_jobs.user_id",
         "public.prompts.user_id",
         "public.push_tokens.user_id"
-      ]
+      ],
+      "nonFkColumns": ["public.llm_calls.user_id"]
     },
     {
       "app": "BecomingOne",
+      "key": "becomingone",
       "onlyWhatWasSavedToThisAccount": true,
       "keepsDataElsewhere": "The shipped build keeps reflections and meditation history in Firebase goodparts-prod (eas.json sets EXPO_PUBLIC_USE_SUPABASE false), which delete_account never reaches. Only rows saved to this Supabase account cascade.",
       "holds": ["reflections", "meditation history"],
@@ -38,12 +41,14 @@
     },
     {
       "app": "Shanks Awareness Training",
+      "key": "shanks",
       "onlyWhatWasSavedToThisAccount": true,
       "holds": ["reflections", "meditation history"],
       "columns": ["public.shanks_meditation_sessions.user_id", "public.shanks_reflections.user_id"]
     },
     {
       "app": "Simple Rituals",
+      "key": "simplerituals",
       "holds": ["rituals", "completion history"],
       "onlyWhatWasSavedToThisAccount": true,
       "keepsDataElsewhere": "Release bundles run on Firebase goodparts-prod (src/backend/flags.ts requires NODE_ENV !== 'production' for Supabase), which delete_account never reaches. Only rows saved to this Supabase account cascade.",
@@ -56,7 +61,7 @@
     }
   ],
   "account": {
-    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the record of a withdrawal of consent (whose history is copied to public.rights_request_withdrawal_history before the cascade), and the analytics ids and RevenueCat customer ids of anonymous journals claimed into the account (GOO-867, GOO-881). Deleted with the account; the dialog covers them by saying the whole account goes.",
+    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the record of a withdrawal of consent (whose history is copied to public.rights_request_withdrawal_history before the cascade), and the analytics ids and RevenueCat customer ids of anonymous journals claimed into the account (GOO-867, GOO-881). Deleted with the account; the dialog covers them by saying the whole account goes. nonFkColumns are the per-user columns with no foreign key that a per-app delete (delete_app_data) also leaves alone: the consent ledger, the erasure register and inbox, the rights records and security notice acknowledgements, all of which outlive even delete_account by design, and the RevenueCat app user id of a claimed customer, which goes with its row when the account does.",
     "columns": [
       "public.claimed_analytics_ids.destination_user_id",
       "public.claimed_revenuecat_customers.destination_user_id",
@@ -64,6 +69,15 @@
       "public.profiles.user_id",
       "public.rate_limits.user_id",
       "public.rc_webhook_events.user_id"
+    ],
+    "nonFkColumns": [
+      "public.claimed_revenuecat_customers.app_user_id",
+      "public.consents.user_id",
+      "public.deletion_register.user_id",
+      "public.rights_request_withdrawal_history.account_uid",
+      "public.rights_requests.account_uid",
+      "public.security_notice_acks.user_id",
+      "public.vendor_erasure_inbox.user_id"
     ]
   },
   "retained": [

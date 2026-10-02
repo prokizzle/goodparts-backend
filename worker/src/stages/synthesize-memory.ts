@@ -3,6 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { entryStillOwned } from "./entry-alive-fence.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
@@ -432,6 +433,8 @@ export const synthesizeMemoryStage: Stage = {
     // the two stay consistent. Insights are only replaced when this synthesis
     // produced some (an LLM that omits them doesn't wipe the existing set).
     await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
       await tx`
         insert into public.memory
           (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
