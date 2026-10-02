@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseForecast } from "../stages/forecast.ts";
+import { FORECAST_SYSTEM, moodHistoryLine, parseForecast } from "../stages/forecast.ts";
 
 describe("parseForecast", () => {
   it("parses a full payload", () => {
@@ -51,5 +51,20 @@ describe("parseForecast", () => {
     );
     expect(r.riskFactors).toEqual([]);
     expect(r.protectiveFactors).toEqual(["ok"]);
+  });
+});
+
+// GOO-930: the history tells the model what the score means, on the scale analyze now defines.
+describe("moodHistoryLine", () => {
+  it("shows the score out of 10 and N/A when there is none", () => {
+    const at = new Date("2026-10-02T14:00:00Z");
+    expect(moodHistoryLine({ mood_primary: "content", mood_score: 8, themes: ["rest"], created_at: at }))
+      .toBe("2026-10-02: content (score: 8/10) — themes: rest");
+    expect(moodHistoryLine({ mood_primary: null, mood_score: null, themes: null, created_at: at }))
+      .toBe("2026-10-02: unknown (score: N/A) — themes: none");
+  });
+
+  it("is explained in the system prompt as 1 very low to 10 very good", () => {
+    expect(FORECAST_SYSTEM).toContain("1 (very low mood) to 10 (very good mood)");
   });
 });

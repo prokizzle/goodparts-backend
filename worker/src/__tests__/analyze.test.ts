@@ -1,5 +1,16 @@
 import { describe, it, expect } from "vitest";
-import { ROLE_CATEGORY_GUIDE, STANCE_GUIDE, SYSTEM, parseAnalysis, clampTitle, buildAnalyzeUser, formatPromptContext } from "../stages/analyze.ts";
+import {
+  ROLE_CATEGORY_GUIDE,
+  STANCE_GUIDE,
+  MOOD_SCALE_GUIDE,
+  SYSTEM,
+  parseAnalysis,
+  parseMoodScore,
+  normalizeMoodLabel,
+  clampTitle,
+  buildAnalyzeUser,
+  formatPromptContext,
+} from "../stages/analyze.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { coerceRole, coerceStance } from "../stages/types.ts";
 
@@ -86,7 +97,8 @@ describe("parseAnalysis", () => {
     const r = parseAnalysis("{}");
     expect(r.title).toBeNull();
     expect(r.mood.primary).toBe("unknown");
-    expect(r.mood.score).toBe(5);
+    // GOO-930: a missing score is unknown, not an invented neutral 5.
+    expect(r.mood.score).toBeNull();
     expect(r.summary).toBe("");
     expect(r.themes).toEqual([]);
     expect(r.parts).toEqual([]);
@@ -333,5 +345,74 @@ describe("ROLE_CATEGORY_GUIDE", () => {
     for (const category of ["MANAGER", "FIREFIGHTER", "EXILE", "PROTECTOR"]) {
       expect(ROLE_CATEGORY_GUIDE).toContain(category);
     }
+  });
+});
+
+// GOO-930: the score had no defined meaning, so one model read it as intensity and the next as
+// how good the mood is. The prompt now defines it, and the parser holds the model to it.
+describe("mood scale", () => {
+  it("states the scale in the prompt: 1 very low to 10 very good, valence not intensity", () => {
+    expect(SYSTEM).toContain(MOOD_SCALE_GUIDE);
+    expect(MOOD_SCALE_GUIDE).toContain("1 (very low");
+    expect(MOOD_SCALE_GUIDE).toContain("10 (very good");
+    expect(MOOD_SCALE_GUIDE).toContain("not how intense");
+  });
+
+  it("keeps an in-range score, rounded to a whole number", () => {
+    expect(parseMoodScore(7)).toBe(7);
+    expect(parseMoodScore("4")).toBe(4);
+    expect(parseMoodScore(7.6)).toBe(8);
+    expect(parseMoodScore(1)).toBe(1);
+    expect(parseMoodScore(10)).toBe(10);
+  });
+
+  it("rejects a score outside 1-10, which is another scale, rather than clamping it", () => {
+    expect(parseMoodScore(0)).toBeNull();
+    expect(parseMoodScore(11)).toBeNull();
+    expect(parseMoodScore(85)).toBeNull();
+    expect(parseMoodScore(-3)).toBeNull();
+    expect(parseMoodScore(0.4)).toBeNull();
+  });
+
+  it("rejects a score that is not a number", () => {
+    expect(parseMoodScore("high")).toBeNull();
+    expect(parseMoodScore(null)).toBeNull();
+    expect(parseMoodScore(undefined)).toBeNull();
+    expect(parseMoodScore(Number.NaN)).toBeNull();
+    expect(parseMoodScore("")).toBeNull();
+  });
+
+  it("parses the score through parseAnalysis", () => {
+    expect(parseAnalysis('{"mood":{"primary":"calm","score":12}}').mood.score).toBeNull();
+    expect(parseAnalysis('{"mood":{"primary":"calm","score":6}}').mood.score).toBe(6);
+  });
+});
+
+describe("mood label", () => {
+  it("lowercases and trims, so labels group regardless of case", () => {
+    expect(normalizeMoodLabel("Reflective")).toBe("reflective");
+    expect(normalizeMoodLabel("  Exhausted ")).toBe("exhausted");
+    expect(normalizeMoodLabel("Quietly   Hopeful")).toBe("quietly hopeful");
+  });
+
+  it("drops quotes and trailing punctuation", () => {
+    expect(normalizeMoodLabel('"Anxious."')).toBe("anxious");
+  });
+
+  it("caps a runaway label at 40 characters on a word boundary", () => {
+    const label = normalizeMoodLabel("Tired but also somewhat hopeful about the coming week ahead");
+    expect(label.length).toBeLessThanOrEqual(40);
+    expect(label).toBe("tired but also somewhat hopeful about");
+  });
+
+  it("falls back to unknown for an empty or non-string label", () => {
+    expect(normalizeMoodLabel("")).toBe("unknown");
+    expect(normalizeMoodLabel("   ")).toBe("unknown");
+    expect(normalizeMoodLabel(undefined)).toBe("unknown");
+    expect(normalizeMoodLabel(42)).toBe("unknown");
+  });
+
+  it("is applied by parseAnalysis", () => {
+    expect(parseAnalysis('{"mood":{"primary":"Content","score":8}}').mood).toEqual({ primary: "content", score: 8 });
   });
 });

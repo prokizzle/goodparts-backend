@@ -71,7 +71,8 @@ export interface DetectedPart {
 
 export interface AnalysisResult {
   title: string | null;
-  mood: { primary: string; score: number };
+  /** score: 1 (very low) to 10 (very good), or null when the model gave none on that scale (GOO-930). */
+  mood: { primary: string; score: number | null };
   themes: string[];
   summary: string;
   parts: DetectedPart[];

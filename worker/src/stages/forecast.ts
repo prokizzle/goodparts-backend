@@ -23,8 +23,8 @@ interface MoodHistoryRow {
   created_at: Date;
 }
 
-const SYSTEM = `Based on recent journaling history (most recent first), summarize emotional
-patterns and direction for reflection. Do not diagnose, assess clinical risk, or make
+export const FORECAST_SYSTEM = `Based on recent journaling history (most recent first), summarize emotional
+patterns and direction for reflection. Each score is how the user felt overall, from 1 (very low mood) to 10 (very good mood); N/A means none was given. Do not diagnose, assess clinical risk, or make
 treatment recommendations. Describe only reflective trends grounded in the entries provided.
 
 ${SECOND_PERSON}
@@ -66,6 +66,15 @@ export function parseForecast(raw: string): ForecastResult {
   };
 }
 
+/** One entry in the mood history, its score on analyze's 1-10 scale (GOO-930). */
+export function moodHistoryLine(r: MoodHistoryRow): string {
+  const date = r.created_at instanceof Date ? r.created_at.toISOString().slice(0, 10) : "unknown";
+  const mood = r.mood_primary ?? "unknown";
+  const score = r.mood_score == null ? "N/A" : `${r.mood_score}/10`;
+  const themes = Array.isArray(r.themes) ? r.themes : [];
+  return `${date}: ${mood} (score: ${score}) — themes: ${themes.join(", ") || "none"}`;
+}
+
 export const forecastStage: Stage = {
   name: "forecasting",
   async run(ctx) {
@@ -82,17 +91,11 @@ export const forecastStage: Stage = {
     // Fewer than 5 enriched entries → not enough signal; skip the forecast.
     if (rows.length < 5) return;
 
-    const moodHistory = rows.map((r) => {
-      const date = r.created_at instanceof Date ? r.created_at.toISOString().slice(0, 10) : "unknown";
-      const mood = r.mood_primary ?? "unknown";
-      const score = r.mood_score ?? null;
-      const themes = Array.isArray(r.themes) ? r.themes : [];
-      return `${date}: ${mood} (score: ${score ?? "N/A"}) — themes: ${themes.join(", ") || "none"}`;
-    });
+    const moodHistory = rows.map(moodHistoryLine);
 
     const raw = await chat({
       model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
+      system: await withPartsRoster(FORECAST_SYSTEM, ctx.userId),
       user: `MOOD HISTORY:\n${moodHistory.join("\n")}`,
       temperature: 0.3,
       maxTokens: 512,

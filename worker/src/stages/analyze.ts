@@ -43,6 +43,46 @@ OMIT "stance" entirely when the entry does not show how the user was relating to
 A guessed stance is worse than a missing one. Never infer it from the part's role, from the
 mood, or from how the entry sounds overall — only from what the user says about this part.`;
 
+/**
+ * What mood.score means (GOO-930). Undefined, the models disagreed: DeepSeek V4 scored intensity
+ * ("Exhausted 8"), Bedrock DeepSeek V3.2 scored how good the mood was ("Content 8"), so every
+ * trend across the switch was wrong. It is now valence, and parseMoodScore holds the range.
+ */
+export const MOOD_SCALE_GUIDE = `mood.primary is one or two lowercase words naming the main feeling ("anxious", "quietly hopeful").
+mood.score is how the user feels overall, from 1 (very low: distressed, hopeless, overwhelmed) to
+10 (very good: calm, content, joyful), with 5 for neutral or mixed. It measures how good or bad the
+mood is, not how intense the feeling is: strong anxiety is a low score, deep calm a high one. Use a
+whole number.`;
+
+/** Mood labels longer than this are a sentence, not a label. */
+const MOOD_LABEL_MAX = 40;
+
+/**
+ * mood.score on the defined 1-10 scale, or null. A value outside it is not clamped: 0-1, 0-100
+ * or -1..1 is another scale, and clamping would turn it into a confident wrong number.
+ */
+export function parseMoodScore(value: unknown): number | null {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : Number.NaN;
+  if (!Number.isFinite(n)) return null;
+  const score = Math.round(n);
+  return score >= 1 && score <= 10 ? score : null;
+}
+
+/** mood.primary lowercased and trimmed, so "Reflective" and "reflective" group (GOO-930). */
+export function normalizeMoodLabel(value: unknown): string {
+  if (typeof value !== "string") return "unknown";
+  let label = value
+    .replace(/^[\s"'“”‘’]+|[\s"'“”‘’.,;:!?…]+$/gu, "")
+    .replace(/\s+/g, " ")
+    .toLowerCase();
+  if (label.length > MOOD_LABEL_MAX) {
+    const clipped = label.slice(0, MOOD_LABEL_MAX + 1);
+    const lastSpace = clipped.lastIndexOf(" ");
+    label = (lastSpace > 0 ? clipped.slice(0, lastSpace) : label.slice(0, MOOD_LABEL_MAX)).trim();
+  }
+  return label || "unknown";
+}
+
 // Exported so worker/src/__tests__/analyze-prompt-sync.test.ts can hold the eval
 // mirror (worker/evals/analyze.prompt.js) to exact equality with this string.
 export const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
@@ -57,6 +97,8 @@ ${ROLE_CATEGORY_GUIDE}
 ${STANCE_GUIDE}
 
 ${CRISIS_ANALYSIS_GUIDANCE}
+
+${MOOD_SCALE_GUIDE}
 
 Return ONLY JSON of this shape:
 {
@@ -270,8 +312,8 @@ export function parseAnalysis(raw: string): AnalysisResult {
   return {
     title: title || null,
     mood: {
-      primary: String(mood.primary ?? "unknown"),
-      score: Number(mood.score ?? 5),
+      primary: normalizeMoodLabel(mood.primary),
+      score: parseMoodScore(mood.score),
     },
     themes: Array.isArray(obj.themes) ? (obj.themes as unknown[]).map(String) : [],
     summary: String(obj.summary ?? ""),

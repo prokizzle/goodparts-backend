@@ -41,6 +41,12 @@ mood, or from how the entry sounds overall — only from what the user says abou
 CRISIS-SAFETY GUIDANCE:
 If the journal entry contains language about suicide, self-harm, or not wanting to exist, do not treat it as ordinary IFS exploration. Put a brief, supportive, grounding message in the JSON "summary" field; do not interpret, intensify, or invite deeper exploration. Set the JSON "parts" field to an empty array. Encourage immediate human support and mention 988 in the US or Canada, or findahelpline.com elsewhere. Keep the tone warm and non-clinical while still returning the required JSON shape.
 
+mood.primary is one or two lowercase words naming the main feeling ("anxious", "quietly hopeful").
+mood.score is how the user feels overall, from 1 (very low: distressed, hopeless, overwhelmed) to
+10 (very good: calm, content, joyful), with 5 for neutral or mixed. It measures how good or bad the
+mood is, not how intense the feeling is: strong anxiety is a low score, deep calm a high one. Use a
+whole number.
+
 Return ONLY JSON of this shape:
 {
   "title": "string (a 3-6 word, Title Case headline capturing this entry; no quotes or trailing punctuation; 45 characters or fewer)",

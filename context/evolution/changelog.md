@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-02 — Mood score has a defined scale; mood labels are lowercase (GOO-930)
+
+- `mood.score` had no definition, so the models disagreed: DeepSeek V4 scored intensity
+  ("exhausted 8") and Bedrock DeepSeek V3.2 scored how good the mood was ("content 8"). Every trend
+  across the 2026-09-26 switch was wrong.
+- `analyze.ts`: `MOOD_SCALE_GUIDE` in SYSTEM defines the score as valence, 1 (very low) to 10 (very
+  good), 5 neutral or mixed, not intensity. `parseMoodScore` keeps a whole number in 1-10 and
+  rejects anything else to null (no longer a default 5): another scale clamped would be a confident
+  wrong number. `normalizeMoodLabel` lowercases, trims and caps `mood_primary` at 40 characters.
+- `forecast.ts` tells its model the scale and shows scores as `N/10`.
+- The eval mirror `evals/analyze.prompt.js` carries the guide (held by the sync test).
+- Backfill: Nick approved option A on 2026-10-02 (null the legacy scores, lowercase the existing
+  labels). It ships as a second PR AFTER this worker is deployed, with an explicit cutoff, so rows
+  the old worker writes between merge and deploy are not left on the old scale.
+
 ## 2026-10-02 — Analyze keeps a part the user names in their own words (GOO-928)
 
 - The bug: a part the user named themselves was merged into an existing part with a different
