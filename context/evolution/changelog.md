@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-10-02 — Account export read from the server: export_account_data() (GOO-892, GOO-668 C4)
+
+- `20261002000009_export_account_data.sql`: `export_account_data()`, SECURITY DEFINER, STABLE,
+  `search_path = ''`, `statement_timeout = 30s`, EXECUTE for `authenticated` only (an anonymous
+  session included; `anon` and PUBLIC hold nothing). It returns one jsonb document for
+  `auth.uid()`: format name and version, the account (id, created_at, is_anonymous, email,
+  phone), the profile with its subscription state, and every row of entries, entry_imports,
+  entry_parts, entry_persons, parts, persons, part_relationships, part_merge_history,
+  part_depth_consents, part_visits, part_suggestions, insights, insight_entries, insight_parts,
+  prompts, forecasts, memory, the account's own parts_knowledge_base rows, reflections,
+  meditation_sessions, shanks_reflections, shanks_meditation_sessions, processing_withdrawals,
+  rights_requests, security_notice_acks and consents, plus Simple Rituals' rituals, completions and
+  profile (below). It asserts the expected caller, refuses a
+  ChatGPT connector token (`export_refused_for_connector`, 42501) and a session whose account is
+  gone (`account_claimed`).
+- Left out of each row: the embedding columns (also inside merge snapshots), `profiles.fcm_token`,
+  the operator's `processing_withdrawals.note`, and the consent ledger's evidence, client key and
+  account ids. A privacy request carries exactly the fields `my_rights_requests()` returns (no
+  note, reasons, `handled_by`, `auth_method` or account id, and no 50-row cap); a security notice
+  ack carries the notice id (its version: published text is never edited), app, title and
+  `acked_at`, with acks carried from a claimed anonymous journal flagged `carried`. The consent
+  history is read whole, own rows and rows carried from claimed anonymous journals (flagged
+  `carried`), with no cap: `my_consents()` stops at 100 rows (decision 023, the
+  item carried over from GOO-893).
+- Simple Rituals: `export_account_data_simplerituals(p_uid)` (no client grant) reads
+  `app_simplerituals.rituals`, `completions` and `profile`, which only production has
+  (apps/simplerituals/supabase/migrations, GOO-848), the way `delete_app_data_simplerituals`
+  deletes them: only when `to_regclass` finds all three, with fixed EXECUTE statements and the uid
+  as a parameter. Without the schema the `simplerituals` section is empty lists and a null profile.
+- `tests/export_covers_every_account_table_test.sql` (7): every table with a foreign key to
+  auth.users, or a uuid `user_id` / `*_user_id` / `account_uid` column, is exported or excluded
+  with a reason; the function reads every exported table outside comments; every vector column on
+  an exported table is dropped by name; a new account table fails the guard. It creates
+  `app_simplerituals` in its transaction, so the three tables are checked like any other.
+- `scripts/account-export-scope.test.mjs` (4): every table an `apps/*/supabase/migrations` file
+  creates with a key to auth.users is read by the newest `export_account_data_<app>` by that key,
+  called from `export_account_data`, and listed in the pgTAP guard's `_exported`.
+- `tests/export_account_data_test.sql` (34): two accounts with a row in every exported table;
+  neither's export contains any id, uid or text of the other's; 106 consent rows exported past the
+  100-row cap; the privacy request and notice ack fields, with operator fields never exported;
+  Simple Rituals empty without its schema, and with it the caller's rows only; what is dropped;
+  the refusals and grants. `client_grant_surface_test.sql` lists
+  the function.
+- GOO-544 fixed the app export's copy and uid; this is the completeness half it left open.
+
 ## 2026-10-02 — Withdrawals of consent are per app (GOO-836, ADR 021 D3)
 
 - `20261002000008_withdrawals_by_app.sql`: `processing_withdrawals.app` (NOT NULL DEFAULT
@@ -64,7 +109,6 @@
   and confirm it with `eas workflow:runs`.
 - Ordering: this lands before GOO-892, which was renumbered to `20261002000009` so it sorts after
   `20261002000008`. No migration uses `20261002000007`.
-
 ## 2026-10-02 — Per-app deletion: `delete_app_data(p_app)` (GOO-835)
 
 - `20261002000006_delete_app_data.sql`: `delete_app_data(p_app text) returns jsonb`, SECURITY
@@ -420,6 +464,7 @@
   Its case 7 now really runs without a JWT: Gus's claims had leaked into it. New
   `posthog_orphan_admit_test.sql` (17) covers ownership, admit-by-kind, `settled_as` and
   grants. Worker unit and integration tests cover the drain and the SQL helpers.
+
 ## 2026-10-01 — Disclosure tests follow the connector shutdown and the PostHog entry (GOO-862)
 
 - `disclosure-claims.test.mjs` adds four checks:
@@ -627,6 +672,7 @@
   `deletion_register` and skips an unconfigured kind in SQL until a configured revision
   serves, and `deploy-config.sh` refuses to apply while either secret is missing. Wiring the
   references ahead of the values is safe for the same reason.
+
 ## 2026-10-01 — Worker scrubber filters `uid`
 
 - `worker/src/sentry-scrub.ts` adds `uid` to `CONTENT_KEYS`, taking the GoodParts copy's change
@@ -719,6 +765,7 @@
   the claim now mirrors the carry instead of deleting the anonymous withdrawals.
 - **Verified**: local `supabase db reset` + `supabase test db`; migration hygiene; backend script
   tests. Nothing was deployed.
+
 ## 2026-10-01 — Account deletion reaches PostHog and RevenueCat (GOO-867)
 
 - Migration `20261001000004_vendor_erasure_on_account_delete.sql`:
@@ -844,6 +891,7 @@
   app's copy. Both hooks fail closed rather than throw.
 - `stackFrameVariables: false` in `WORKER_DATA_COLLECTION`, the one deliberate change from the
   GOO-802 baseline, and `includeLocalVariables: false` explicitly. Needs a worker redeploy.
+
 ## 2026-10-01 — Embeddings get 1024-wide Titan columns beside the 1536 ones (GOO-874)
 
 - **Expand only.** Migration `20261001000002_embedding_1024_expand.sql` adds `embedding_1024`
@@ -1007,6 +1055,7 @@
   exists under the lock. pgTAP `pgmq_retention_test.sql` covers the purge, the hand-off, both
   retention sweeps, grants, and account deletion when immediate purge times out.
 - Needs a worker redeploy after merge (`worker/deploy.sh`).
+
 ## 2026-09-30 — The AI Gateway is the only LLM route; OpenRouter removed (GOO-864)
 
 - **Finding** (GOO-666 E2): the OpenRouter rollback path was still live. One `LLM_PROVIDER` edit in
@@ -1189,6 +1238,7 @@
   counts that part as present, so it is reflected even when enrichment tagged no part. With no
   letter, the prompt is byte-identical. This takes effect only when the worker is redeployed.
 - A letter is private and never sent: nothing adds a send or share column or API. Decision 019.
+
 ## 2026-09-30 — A journal export suggests parts; the user confirms them (GOO-785)
 
 - Decision [020](../decisions/020-suggest-only-import-sources.md) amends 017 §4 for one class. An
@@ -1402,6 +1452,7 @@
   - A purchase whose webhook has not landed when the claim runs has nothing to carry, and its late
     grant fails on the deleted A; Restore is the manual recovery. That is unlikely, since delivery
     takes seconds, but it is the reviewer's fast path.
+
 ## 2026-09-26 — simpleRitualsAppleRevoke 5xx alert source and junk-token demotion (SIM-215)
 
 - `simpleRitualsAppleRevoke` no longer treats invalid, revoked or already-deleted Firebase ID

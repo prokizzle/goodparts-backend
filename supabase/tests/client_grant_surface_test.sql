@@ -248,6 +248,9 @@ select set_eq(
        ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
+       -- GOO-892: the account export. Reads by auth.uid() alone, asserts the expected caller and
+       -- refuses a connector token; it writes nothing.
+       ('export_account_data()',                             'authenticated'),
        -- GOO-913: the in-app security notice's two doors. Both take the account from auth.uid()
        -- and assert the expected caller; both tables and the operator RPCs stay closed.
        ('ack_security_notice(bigint)',                       'authenticated'),
