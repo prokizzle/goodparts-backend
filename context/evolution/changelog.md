@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-10-02 — Retention sweep for orphaned anonymous accounts and holds (GOO-898, GOO-890)
+
+- **Acts on merge (GOO-890):** `register_vendor_erasure_on_user_delete` now registers
+  `posthog_person_if_orphan` for an anonymous account whose merge claim expired unconsumed (an
+  abandoned sign-in); only a consumed claim or one still inside `merge_claim_ttl()` blocks it.
+  Unlike the sweep, this needs no operator step: from the moment the migration applies, any
+  no-JWT deletion of such an account (dashboard, `operator_delete_account`) enqueues the PostHog
+  row, which the drain deletes or settles as covered by `analytics_ids_owned`.
+- Migration `20261002000013` (`20261002000012` belongs to GOO-930).
+  `sweep_orphaned_anonymous_accounts(p_dry_run default true, p_limit default 25, max 100)` deletes
+  anonymous accounts with no email, phone or identity, unused for
+  `anonymous_account_retention_window()` (12 months: Nick's decision, recorded on GOO-898 on
+  2026-10-02), through `delete_account_core`, oldest first. Each live account: try-lock (skip if held), lock the `auth.users` row `FOR UPDATE` (so GoTrue and every
+  insert referencing the account either committed before the re-check or wait), re-check, delete
+  in its own subtransaction (a failure is logged by SQLSTATE and the batch goes on). A dry run
+  takes no lock and does not re-check.
+- Never swept: a retention hold, a consumed claim (anomaly), a claim inside the TTL plus one hour,
+  an open rights request or appeal, a live subscription, or any use inside the window
+  (`account_last_seen_at` across auth, entries, profile, consents, withdrawals, rights requests,
+  both meditation apps and notice acks). pgTAP has a one-signal twin for every signal, pins the
+  window's edge as recent, and requires every table with a foreign key to `auth.users` to be a
+  signal or listed with its reason (and listed tables to have no direct client writes).
+- `account_retention_holds` (service_role insert/delete, RLS on, no client grants) with every
+  change audited in `account_retention_hold_events`. No uid is seeded.
+- Logs: `account_retention_sweep_runs` (counts) and `account_retention_sweep_accounts` (uid,
+  last seen, outcome, SQLSTATE; no content). `report_orphaned_anonymous_accounts()` gives
+  aggregates only to service_role.
+- No purge. Deleting `rights_requests`, withdrawal history, `consents`, and the sweep's logs and
+  hold events when their retention ends (periods still to be decided) is GOO-933; until it lands
+  nothing deletes them.
+- `account_merge_claims_anon_user` index: the sweep probes claims per account on every run.
+- **Nothing is scheduled.** The sweep is postgres only and defaults to a dry run; the schedule,
+  the demo hold and the preconditions (N published on /privacy and in-app for 30 days first) are
+  an operator step in `GOO-654-LAUNCH.md`.
+- The new user columns are classified in the claim, per-app delete and export guards and in
+  `account-deletion-scope.json` (app copy regenerated).
+
 ## 2026-10-02 — Retire the undefined-scale mood scores; lowercase mood labels (GOO-930 part 2)
 
 - `20261002000012_backfill_mood_scale.sql` runs `backfill_mood_scale('2026-10-02T20:36:00Z')`:

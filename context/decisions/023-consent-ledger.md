@@ -74,7 +74,7 @@ operator RPCs are deferred, and the table already supports them.
 row of a deleted account, and every row carried to it, `revoked_by = 'account_deleted'` (live ones)
 with `account_deleted_at`, and nulls `evidence` for `sms_verification`, which GOO-852 says goes with
 the account. Only service_role can read them afterwards. No retention period is set yet, the same
-open item as C2's records.
+open item as C2's records; the purge is pending GOO-933.
 
 **Claims.** A claim's handoff (a consumed claim naming the deleted account, `auth.uid()` the
 destination) leaves the anonymous rows under their uid, sets `carried_to`, and hands on rows an

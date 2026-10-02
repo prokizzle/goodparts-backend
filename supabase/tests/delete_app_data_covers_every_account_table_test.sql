@@ -64,6 +64,11 @@ insert into _assigned values
   ('public.rights_requests.account_uid', 'account'),
   ('public.security_notice_acks.user_id', 'account'),
   ('public.vendor_erasure_inbox.user_id', 'account'),
+  -- The retention sweep's operator records (GOO-898): a hold is on the whole account, and the
+  -- hold events and sweep log name accounts the sweep deleted.
+  ('public.account_retention_holds.user_id', 'account'),
+  ('public.account_retention_hold_events.user_id', 'account'),
+  ('public.account_retention_sweep_accounts.user_id', 'account'),
   -- Retained even by delete_account
   ('public.account_merge_claims.anon_user_id', 'retained');
 
