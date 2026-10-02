@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-02 — entry_parts drops six never-written columns (GOO-929)
+
+- Backend and goodparts-web: `20261002000011` drops `entry_parts.confidence`, `intensity`,
+  `emotions`, `behaviors`, `strategies` and `sensations`, which no code path ever wrote (all 194
+  production rows null or empty). The ChatGPT connector's reads, output schemas and `/chatgpt`
+  field list stop naming them in the same change; no app build ever selected them. Detail in
+  `backend/context/evolution/changelog.md` and `apps/goodparts-web/context/evolution/changelog.md`.
+
 ## 2026-10-02 — Operator deletion on a rights request (GOO-895)
 
 - Backend: `20261002000010` adds `operator_delete_account`, the operator's way to delete an

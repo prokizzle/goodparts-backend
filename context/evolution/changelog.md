@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-02 — Drop the entry_parts columns nothing ever wrote (GOO-929)
+
+- `entry_parts.confidence`, `intensity`, `emotions`, `behaviors`, `strategies` and `sensations`
+  came with the initial schema and were never written: all 194 production rows (2026-06-24 to
+  2026-10-02, both model eras) had them null or empty, while `sentiment`, `quote` and `stance` were
+  filled. No function or view referenced them.
+- `20261002000011_drop_unwritten_entry_parts_columns.sql` drops them, and the pgTAP test
+  `entry_parts_unwritten_columns_test.sql` pins it. Dropped rather than populated: no feature reads
+  them, filling them means asking the model for more derived emotional data and storing it (data
+  minimisation, GOO-831), and an always-empty column misleads every reader.
+- Readers updated: the ChatGPT connector's selects, output schemas and `/chatgpt` field disclosure
+  (`apps/goodparts-web`; the connector is off, GOO-862). The account export serialises whole rows,
+  so it stops carrying the empty keys. `sharing-consent.ts`'s consent text still names emotions,
+  behaviours, strategies and sensations: it now over-discloses, and is left for a consent-text
+  revision rather than edited in place.
+
 ## 2026-10-02 — Mood score has a defined scale; mood labels are lowercase (GOO-930)
 
 - `mood.score` had no definition, so the models disagreed: DeepSeek V4 scored intensity
