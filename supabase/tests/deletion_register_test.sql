@@ -129,11 +129,19 @@ select ok(
   'delete_account pins the expected caller, like every other account-scoped RPC'
 );
 -- The residue queries live in register_goodparts_residue since GOO-835, shared with
--- delete_app_data('goodparts'), which also calls it only after taking the lock.
+-- delete_app_data('goodparts'), which also calls it only after taking the lock. Since GOO-895
+-- delete_account reaches it through delete_account_core (shared with operator_delete_account):
+-- delete_account locks before calling the core, and the core locks again before the residue.
+create temp table delete_account_core_body on commit drop as
+  select regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g') as src
+    from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and p.proname = 'delete_account_core';
 select ok(
-  (select strpos(src, 'register_goodparts_residue') > 0
-      and strpos(src, 'lock_account_for_write') < strpos(src, 'register_goodparts_residue')
-     from delete_account_body),
+  (select strpos(d.src, 'delete_account_core') > 0
+      and strpos(d.src, 'lock_account_for_write') < strpos(d.src, 'delete_account_core')
+      and strpos(c.src, 'register_goodparts_residue') > 0
+      and strpos(c.src, 'lock_account_for_write') < strpos(c.src, 'register_goodparts_residue')
+     from delete_account_body d, delete_account_core_body c),
   'the account lock precedes the residue queries it protects'
 );
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-02 — Operator deletion on a rights request (GOO-895)
+
+- Backend: `20261002000010` adds `operator_delete_account`, the operator's way to delete an
+  account on a rights request (service_role only). It shares `delete_account_core` with
+  `delete_account`, so audio and transcript residue is registered and `llm_calls` purged, and it
+  records `deletion_executed_at` on the request in the same transaction, never the outcome: the
+  request is answered after the vendor check. Both functions refuse the anon key and user or
+  connector tokens in their bodies, whatever the grants say. A recorded request must already name
+  the account, and an `email_match` must prove the uid against the sender's address.
+- Web: the GOO-654 runbook's deletion step now uses the function and forbids the dashboard's
+  Delete user. No app code or copy change; fingerprint unchanged.
+
 ## 2026-10-02 — Per-app data deletion RPC (GOO-835)
 
 - Backend: `20261002000006` adds `delete_app_data(p_app)`, which deletes one app's rows (GoodParts,

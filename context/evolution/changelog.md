@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-10-02 — Operator deletion on a rights request: operator_delete_account (GOO-895, GOO-668 C7)
+
+- The gap: a deletion done from the dashboard (Delete user, `auth.admin.deleteUser`) is a plain
+  `delete from auth.users`. Its triggers fire (vendor erasure, queue purge, withdrawal and consent
+  history), but `register_goodparts_residue` never runs, so leftover audio and AssemblyAI
+  transcripts go unrecorded, `llm_calls` is orphaned, and nothing ties the deletion to the request.
+  `operator_delete_account_test.sql` part A pins this.
+- `20261002000010_operator_delete_account.sql`:
+  - `delete_account_core(uid)`: `delete_account`'s destructive steps, unchanged and in the same
+    order (lock, `register_goodparts_residue`, `llm_calls` purge, residue count, `auth.users`
+    delete), behind its own `operator_only` guard: a caller other than the operator may only name
+    their own uid, whatever the grants say. No API role may execute it, service_role included,
+    and its revoke follows its create directly. `delete_account()` keeps its
+    caller checks (uid, `assert_expected_caller`, lock) and returns the core's count; its ACL and
+    return value are unchanged.
+  - `rights_requests.deletion_executed_at`, with a NOT VALID CHECK (delete requests only, not
+    before receipt).
+  - `operator_delete_account(p_uid, p_received_at, p_note, p_handled_by, p_ref, p_channel,
+    p_auth_method, p_authenticated_at, p_requester_email)`, SECURITY DEFINER, 60s, EXECUTE for
+    service_role only, and `operator_only` (42501) for any caller with an `auth.uid()`, a JWT role
+    other than service_role, or the anon or authenticated database role. `auth.uid()` alone missed
+    the anon key, which carries no sub. With `p_ref` it executes a recorded `delete` request
+    (authenticated, unanswered, already bound to this account, same receipt): an unbound request
+    is refused (`rights_request_account_unbound`), never bound to the typed uid, and the note is
+    appended to the recorded one. Without `p_ref`, it records one through
+    `operator_record_rights_request` (channel `email`/`web`, `in_app_code` or `email_match`,
+    explicit receipt, authentication not before receipt); `email_match` needs `p_requester_email`
+    equal to the account's email, so a mistyped uid is refused and an account with no email
+    cannot be matched. It then runs the core and sets `deletion_executed_at`, in one
+    transaction. A repeat on an executed reference returns the first run (`already_executed`).
+    Missing accounts: `account_already_deleted` when its own RevenueCat erasure row exists,
+    otherwise `account_not_found`.
+- Decisions: the issue says `kind='deletion'`; the CHECK's value is `delete`. "Outcome" is
+  recorded as `deletion_executed_at`, never `outcome='fulfilled'`: the runbook answers a delete
+  request only after the vendor check, at least 15 minutes later. Recorded in ADR 021 D2.
+- `tests/operator_delete_account_test.sql` (81): the gap; parity with `delete_account` (register,
+  inbox kinds, `llm_calls`, residue, withdrawal-history path, bystander); the record in both modes
+  and the repeat; every refusal, with nothing written (an unbound request, an email that does not
+  prove the uid, an account with no email, an executed reference repeated with another uid);
+  grants (anon, app session, connector token, the core closed to service_role); `operator_only`
+  under an accidental grant to authenticated, a connector token or anon, for the wrapper and the
+  core; the appended note; one shared core. Mutants that drop either guard, the unbound check or
+  the email comparison each fail it.
+  `deletion_register_test.sql` now reads the residue order through the core.
+  `client_grant_surface_test.sql` needs no new rows: neither function has a client grant.
+- `apps/goodparts-web/GOO-654-LAUNCH.md`: step 5 and the in-app section name the function, and
+  step 5 leaves the audio and transcript erasure to the drain; new "Deleting an account on a
+  request" with linking the request first, both call forms, the vendor wait, a re-run on a
+  `40P01` deadlock (an anonymous claim source being claimed concurrently, a cycle
+  `delete_account` and the dashboard path share), what is not reached (Firebase, unclaimed
+  anonymous journals, processors, backups) and the error table.
+- Not changed: service_role still holds EXECUTE on `register_goodparts_residue`
+  (`20261002000006` revoked only the client roles). It only inserts register rows; a follow-up
+  can close it.
+
 ## 2026-10-02 — Account export read from the server: export_account_data() (GOO-892, GOO-668 C4)
 
 - `20261002000009_export_account_data.sql`: `export_account_data()`, SECURITY DEFINER, STABLE,
