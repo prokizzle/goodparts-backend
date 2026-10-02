@@ -31,8 +31,24 @@ contains — real, and worth failing on. The daily check is the one that reads i
 
 ## Setup — the one thing this needs
 
-`backend-migration-drift.yml` needs a Supabase personal access token. It is used only for
-`supabase migration list`, which reads; CI is never given permission to apply DDL.
+`backend-migration-drift.yml` needs a Supabase personal access token. A **read-only** token
+is enough, and is what the secret should hold: every check in the job reads, and CI is never
+given permission to apply DDL.
+
+`check-migration-drift.mjs` selects `version` from `supabase_migrations.schema_migrations`
+through the Management API's read-only query endpoint
+(`POST /v1/projects/{ref}/database/query/read-only`), the same call and helper as the grant drift
+check below. It runs as `supabase_read_only_user` inside a read-only transaction. It does not use
+the Supabase CLI and needs no linked project (GOO-923). It used to run `supabase migration list`,
+which first creates a temporary login role through the Management API, a write. A read-only token
+refuses that, and the step failed with `Could not list migrations — the schema was NOT verified.
+Initialising login role...`. The token is sent in one `Authorization` header and never printed.
+
+Run it by hand from `backend/`:
+
+```bash
+SUPABASE_ACCESS_TOKEN=... node scripts/check-migration-drift.mjs --project-ref leedktubqleobkmejral
+```
 
 ```bash
 # 1. Create a token at https://supabase.com/dashboard/account/tokens
@@ -43,7 +59,9 @@ gh workflow run backend-migration-drift.yml
 ```
 
 Until the secret exists the scheduled run fails with `SUPABASE_ACCESS_TOKEN is not set —
-the schema was NOT verified.` That is deliberate. The alternative — skipping quietly when
+the schema was NOT verified.` If the token cannot read production (expired, revoked, wrong
+project) it fails with `Could not read applied migrations — the schema was NOT verified.` and
+the HTTP status. That is deliberate. The alternative — skipping quietly when
 unconfigured — is a check that reports success having verified nothing, which is the
 exact shape of the failure this whole family of scripts is written to prevent.
 

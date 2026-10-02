@@ -41,8 +41,8 @@ import { pathToFileURL } from 'node:url';
  * also meant `worker/deploy.sh` could not complete a deploy at all, and the failure
  * read like a broken CLI rather than a missing flag.
  *
- * Exported and shared with check-migration-drift.mjs so there is ONE definition of how
- * this command is invoked, and a test that asserts the flag is here covers both.
+ * Exported so its test can assert the flag. check-migration-drift.mjs no longer shares it:
+ * it reads schema_migrations through the read-only endpoint instead (GOO-923).
  */
 export const MIGRATION_LIST_ARGS = ['migration', 'list', '--linked', '--output-format', 'json'];
 

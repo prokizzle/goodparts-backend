@@ -18,8 +18,9 @@ name: Migration Drift
 # deploys it, so failing on push would flag the normal state and train everyone to
 # ignore it. A day is longer than any healthy gap and far shorter than five.
 #
-# Read-only by construction: the scripts run `supabase migration list`, read-only SQL, and GETs
-# of the Management API, and nothing else.
+# Read-only by construction: the scripts run SQL through the Management API's read-only query
+# endpoint and GETs of the Management API, and nothing else. No step runs the Supabase CLI
+# (GOO-923: `supabase migration list` creates a login role first, which is a write).
 # CI is never given permission to apply DDL to production — that decision stays with a
 # person running ./worker/deploy.sh.
 on:
@@ -57,29 +58,15 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - name: Setup Supabase CLI
-        uses: supabase/setup-cli@v1
-        with:
-          # Matches the version pgtap.yml pins, so both workflows read the same CLI's
-          # output format. `migration list --json` is what the script parses.
-          version: 2.113.0
-
-      # Link before listing: `migration list --linked` resolves the project from the
-      # local link, which a fresh checkout does not have. The ref is not a secret (it is
-      # in every client URL); the access token is.
-      - name: Link project
-        env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: supabase link --project-ref leedktubqleobkmejral
-
       # Fails when the two sides disagree in EITHER direction, and fails when it could
       # not reach the database at all — an unverifiable schema must never read as a
       # verified one. See docs/ci-migration-drift.md for the credential setup and for
-      # what to do about each direction.
+      # what to do about each direction. Reads supabase_migrations.schema_migrations through
+      # the read-only endpoint (GOO-923), so it needs neither the CLI nor a linked project.
       - name: Check drift
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-        run: node scripts/check-migration-drift.mjs
+        run: node scripts/check-migration-drift.mjs --project-ref leedktubqleobkmejral
 
       # GOO-658. The step above compares the LIST of applied migrations, which could not see the
       # four owner policies GOO-656 found in production and in no migration. This compares the

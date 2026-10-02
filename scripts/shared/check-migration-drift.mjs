@@ -22,22 +22,29 @@
  * So: same underlying question, different vantage point. That one asks "is it safe to
  * deploy right now?"; this one asks "did anything drift while nobody was deploying?"
  *
- * Credentials: needs SUPABASE_ACCESS_TOKEN (a personal access token) and a linked
- * project. Read-only — it runs `supabase migration list`, never `db push`. CI is never
- * given permission to change production schema.
+ * HOW IT READS PRODUCTION (GOO-923). It selects the applied versions from
+ * supabase_migrations.schema_migrations through the Management API's read-only query
+ * endpoint, the same call check-grant-drift.mjs makes. It used to run `supabase migration
+ * list`, which first creates a temporary login role through the Management API: a write.
+ * A read-only token rightly refuses that, so the check failed having verified nothing. The
+ * read-only endpoint runs as supabase_read_only_user inside a read-only transaction, so
+ * this cannot change production even if the script were wrong. It spawns no CLI and needs
+ * no linked project.
+ *
+ * Credentials: SUPABASE_ACCESS_TOKEN (a personal access token; read-only is enough) and
+ * --project-ref. The token goes in one Authorization header and is never printed.
  *
  * Usage:
- *   node scripts/check-migration-drift.mjs
+ *   node scripts/check-migration-drift.mjs --project-ref <ref>
  *
  * Exit codes: 0 in sync, 1 drift or the check could not run. There is no third state:
  * a check that could not reach the database has not verified anything, and reporting
  * that as success is the failure mode this whole family of scripts exists to prevent.
  */
 
-import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { extractJson, hasMigrationList, MIGRATION_LIST_ARGS } from './check-migrations-applied.mjs';
+import { readOnlyQuery } from './check-grant-drift.mjs';
 
 const MIGRATIONS_DIR = 'supabase/migrations';
 
@@ -59,18 +66,30 @@ export function repoVersions(filenames) {
   return [...new Set(versions)].sort();
 }
 
+/** What production has recorded as applied. One column, nothing else. */
+export const APPLIED_VERSIONS_QUERY = 'select version from supabase_migrations.schema_migrations order by version';
+
 /**
- * Versions the database reports as applied.
+ * Versions the database reports as applied, from APPLIED_VERSIONS_QUERY's rows.
  *
- * `supabase migration list` returns a row per version with `local` and `remote`
- * fields; a non-empty `remote` is the database's own record that it ran.
+ * Throws on anything it cannot read rather than skipping it: a skipped row would either
+ * invent a pending migration or hide one production has, and both are unverified.
  */
-export function remoteVersions(payload) {
-  const rows = payload?.migrations ?? [];
-  return rows
-    .filter((m) => typeof m.remote === 'string' && m.remote.length > 0)
-    .map((m) => m.remote)
-    .sort();
+export function remoteVersions(rows) {
+  if (!Array.isArray(rows)) throw new Error('schema_migrations answer is not a list of rows');
+  const versions = rows.map((row) => {
+    const version = row?.version;
+    if (typeof version !== 'string' || !/^\d{14}$/.test(version)) {
+      throw new Error(`unexpected row from schema_migrations: ${JSON.stringify(row).slice(0, 120)}`);
+    }
+    return version;
+  });
+  return [...new Set(versions)].sort();
+}
+
+/** Production's applied versions, through the read-only endpoint only. */
+export async function fetchRemoteVersions(ref, token, fetchImpl = fetch) {
+  return remoteVersions(await readOnlyQuery(ref, token, APPLIED_VERSIONS_QUERY, fetchImpl));
 }
 
 /**
@@ -97,76 +116,98 @@ export function isInSync(diff) {
   return diff.missingFromDatabase.length === 0 && diff.missingFromRepo.length === 0;
 }
 
-function fail(headline, detail) {
-  console.error(headline);
-  if (detail) console.error(String(detail).trim().split('\n').slice(0, 6).join('\n'));
-  process.exit(1);
+/** The first lines of an error's detail, for a log that stays readable. */
+function excerpt(detail) {
+  return String(detail).trim().split('\n').slice(0, 6).join('\n');
 }
 
-function main() {
-  if (!process.env.SUPABASE_ACCESS_TOKEN) {
-    fail(
-      'SUPABASE_ACCESS_TOKEN is not set — the schema was NOT verified.\n' +
-        'This check reads production and cannot run without it. See docs/ci-migration-drift.md.',
-    );
-  }
-
-  let filenames;
-  try {
-    filenames = readdirSync(MIGRATIONS_DIR);
-  } catch (err) {
-    fail(`Could not read ${MIGRATIONS_DIR} — the schema was NOT verified.`, err.message ?? err);
-  }
-
-  let stdout;
-  try {
-    stdout = execFileSync('supabase', MIGRATION_LIST_ARGS, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch (err) {
-    fail(
-      'Could not list migrations — the schema was NOT verified.',
-      (err.stderr || err.stdout || err.message || '').toString(),
-    );
-  }
-
-  const payload = extractJson(stdout);
-  if (!payload || !hasMigrationList(payload)) {
-    fail('`supabase migration list` returned nothing usable — the schema was NOT verified.', stdout);
-  }
-
-  const repo = repoVersions(filenames);
-  const remote = remoteVersions(payload);
-  const diff = diffVersions(repo, remote);
-
-  if (isInSync(diff)) {
-    console.log(`Repo and production agree — ${repo.length} migration(s) applied.`);
-    return;
-  }
-
-  console.error('\nMigration drift between this checkout and production.\n');
+function reportDrift(diff, error) {
+  error('\nMigration drift between this checkout and production.\n');
 
   if (diff.missingFromDatabase.length > 0) {
-    console.error(`Production is MISSING ${diff.missingFromDatabase.length} migration(s) the repo has:`);
-    for (const v of diff.missingFromDatabase) console.error(`  - ${v}`);
-    console.error('\n  Code merged against a schema that was never migrated — GOO-343/344 exactly.');
-    console.error('  Apply them:  supabase db push --linked');
-    console.error('  If that reports LegacyDbPushMissingRemoteError, one of them predates the');
-    console.error('  remote tip and NOTHING was applied. That is GOO-347; see docs/ci-migration-drift.md.\n');
+    error(`Production is MISSING ${diff.missingFromDatabase.length} migration(s) the repo has:`);
+    for (const v of diff.missingFromDatabase) error(`  - ${v}`);
+    error('\n  Code merged against a schema that was never migrated — GOO-343/344 exactly.');
+    error('  Apply them:  supabase db push --linked');
+    error('  If that reports LegacyDbPushMissingRemoteError, one of them predates the');
+    error('  remote tip and NOTHING was applied. That is GOO-347; see docs/ci-migration-drift.md.\n');
   }
 
   if (diff.missingFromRepo.length > 0) {
-    console.error(`Production HAS ${diff.missingFromRepo.length} migration(s) no file in this repo defines:`);
-    for (const v of diff.missingFromRepo) console.error(`  - ${v}`);
-    console.error('\n  Applied by hand (dashboard, MCP apply_migration) and never committed.');
-    console.error('  Production works; rebuilding from this repo would silently lack it.');
-    console.error('  Recover the SQL and commit it — do NOT drop it from production to match.\n');
+    error(`Production HAS ${diff.missingFromRepo.length} migration(s) no file in this repo defines:`);
+    for (const v of diff.missingFromRepo) error(`  - ${v}`);
+    error('\n  Applied by hand (dashboard, MCP apply_migration) and never committed.');
+    error('  Production works; rebuilding from this repo would silently lack it.');
+    error('  Recover the SQL and commit it — do NOT drop it from production to match.\n');
+  }
+}
+
+/**
+ * The whole check, with its inputs passed in so a test can run it on fixtures.
+ * `filenames` is the migrations directory listing, or the Error reading it threw.
+ * Returns the exit code.
+ */
+export async function runDriftCheck({ ref, token, filenames, fetchImpl = fetch, log = console.log, error = console.error }) {
+  if (!token) {
+    error(
+      'SUPABASE_ACCESS_TOKEN is not set — the schema was NOT verified.\n' +
+        'This check reads production and cannot run without it. See docs/ci-migration-drift.md.',
+    );
+    return 1;
+  }
+  if (!ref) {
+    error('--project-ref is not set — the schema was NOT verified.\n' + 'usage: check-migration-drift.mjs --project-ref <ref>');
+    return 1;
+  }
+  if (filenames instanceof Error) {
+    error(`Could not read ${MIGRATIONS_DIR} — the schema was NOT verified.`);
+    error(excerpt(filenames.message ?? filenames));
+    return 1;
   }
 
-  process.exit(1);
+  let remote;
+  try {
+    remote = await fetchRemoteVersions(ref, token, fetchImpl);
+  } catch (err) {
+    error('Could not read applied migrations — the schema was NOT verified.');
+    error(excerpt(err.message ?? err));
+    return 1;
+  }
+
+  const repo = repoVersions(filenames);
+  const diff = diffVersions(repo, remote);
+  if (isInSync(diff)) {
+    log(`Repo and production agree — ${repo.length} migration(s) applied.`);
+    return 0;
+  }
+  reportDrift(diff, error);
+  return 1;
+}
+
+function arg(argv, name) {
+  const i = argv.indexOf(`--${name}`);
+  return i >= 0 ? argv[i + 1] : undefined;
+}
+
+function listMigrations() {
+  try {
+    return readdirSync(MIGRATIONS_DIR);
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+}
+
+async function main(argv) {
+  const code = await runDriftCheck({
+    ref: arg(argv, 'project-ref'),
+    token: process.env.SUPABASE_ACCESS_TOKEN,
+    filenames: listMigrations(),
+  });
+  process.exit(code);
 }
 
 // Direct-invocation guard: see the same note in check-migrations-applied.mjs. A gate
 // that silently exits 0 because a path comparison failed is the failure these prevent.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2));
+}

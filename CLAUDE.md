@@ -57,7 +57,7 @@ Seed script and evals:
 node --test 'scripts/*.test.mjs'                     # what backend-scripts.yml runs
 node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
 node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
-node scripts/check-migration-drift.mjs               # needs SUPABASE_ACCESS_TOKEN; read-only
+node scripts/check-migration-drift.mjs --project-ref leedktubqleobkmejral  # needs SUPABASE_ACCESS_TOKEN; read-only endpoint
 node scripts/check-auth-drift.mjs                    # needs SUPABASE_ACCESS_TOKEN; GET only (GOO-922)
 node scripts/check-supabase-js-pins.mjs              # worker + app + every edge function pin the same supabase-js
 

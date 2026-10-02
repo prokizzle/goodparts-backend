@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-02 — Migration drift check reads production through the read-only endpoint (GOO-923)
+
+- `scripts/check-migration-drift.mjs` no longer runs `supabase migration list`. That command
+  creates a temporary login role through the Management API before it lists anything, which is a
+  write; the new read-only `SUPABASE_ACCESS_TOKEN` refused it and run 37026334620's "Check drift"
+  step failed with `Could not list migrations — the schema was NOT verified. Initialising login
+  role...`. It now selects `version` from `supabase_migrations.schema_migrations` through
+  `POST /v1/projects/{ref}/database/query/read-only`, reusing `readOnlyQuery` from
+  `check-grant-drift.mjs`, and takes `--project-ref`. The diff, its messages and exit codes are
+  unchanged (local-only = pending apply, remote-only = applied by hand, 1 on either or when
+  production cannot be read). A row without a 14-digit `version` fails the check rather than
+  being skipped.
+- `scripts/check-migration-drift.test.mjs`: fixtures for in sync, both directions, no token or
+  ref, HTTP failure and an unreadable migrations directory; asserts the only request is one POST
+  to the read-only endpoint, that the source spawns no CLI and holds no URL or method of its own,
+  and that the token appears in no output or error.
+- `backend-migration-drift.yml`: the Check drift step passes `--project-ref`. The Setup Supabase
+  CLI and Link project steps are removed; no step used them after this change. Verified by hand
+  against production with a read-only path: `Repo and production agree — 146 migration(s) applied.`
+- `docs/ci-migration-drift.md`, `CLAUDE.md`: how the check reads production, that a read-only
+  token is enough, and the new invocation.
+
 ## 2026-10-02 — ChatGPT connector tokens refused on BecomingOne and Shanks history (GOO-834)
 
 - `20261002000004_connector_tokens_refused_on_meditation_tables.sql`: a RESTRICTIVE policy
