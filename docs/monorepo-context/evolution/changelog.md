@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-10-01 — In-app privacy copy and consent text name Supabase, Google Cloud and Amazon Bedrock
+
+- App: `app/settings/privacy.tsx` and the cloud consent disclosure (`src/services/cloudDisclosure.ts`) now say journal text is stored by Supabase, processed by our worker on Google Cloud, and analysed on Amazon Bedrock in us-east-1. The Bedrock part uses the web subprocessor list's wording (retention mode none, logging off). It replaces the retired Vercel AI Gateway wording. `CLOUD_CONSENT_VERSION` stays `2026-10-01`, since no binary can load that version yet (decision 003). It first reaches users in build 100.
+- Web: `GOO-654-LAUNCH.md` names Bedrock in the processor table and in the App Review notes, matching `docs/app-store/review-notes.txt`.
+
 ## 2026-10-01 — Operator sweeps erase an anonymous account's orphaned PostHog person (GOO-882)
 
 - Backend: `backend/supabase/migrations/20261001000006_posthog_orphan_person_on_sweep.sql`
