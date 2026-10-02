@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-02 — ChatGPT connector refused on BecomingOne and Shanks history (GOO-834)
+
+- Backend: `20261002000004` adds a restrictive RLS policy on `reflections`,
+  `meditation_sessions`, `shanks_reflections` and `shanks_meditation_sessions` that refuses any
+  token carrying `client_id`, which only the Supabase OAuth server (the ChatGPT connector) mints.
+  Measured: before, the connector could read and write all four for the user's own uid; after,
+  it can do neither, and app sessions are unchanged (ADR 021 D4).
+- No app change: every app signs in with sessions that carry no `client_id`.
+
 ## 2026-10-02 — Auth config sync guard and local-vs-prod auth drift check (GOO-922)
 
 - Backend: the required `ci` check now fails if `backend/supabase/config.toml` declares any

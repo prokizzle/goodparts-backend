@@ -317,7 +317,8 @@ select is_empty(
 --     table, command, roles and permissiveness -- not by predicate text, which renders
 --     differently across PostgreSQL versions. scripts/check-grant-drift.mjs runs this same query
 --     against production daily and diffs it against these rows, so a policy created out of
---     band is caught within a day rather than in the next audit.
+--     band is caught within a day rather than in the next audit. The four RESTRICTIVE rows are
+--     GOO-834's: they AND onto owner_all and refuse the ChatGPT connector's token (client_id).
 -- ---------------------------------------------------------------------------
 select set_eq(
   $$ select tablename::text, policyname::text, cmd::text, array_to_string(roles, ',')::text, permissive::text
@@ -335,6 +336,7 @@ select set_eq(
        ('insights',                   'insights_select_own',                  'SELECT', 'authenticated', 'PERMISSIVE'),
        ('insights',                   'insights_update_isread',               'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('meditation_sessions',        'meditation_sessions_owner_all',        'ALL', 'authenticated', 'PERMISSIVE'),
+       ('meditation_sessions',        'meditation_sessions_no_oauth_client',  'ALL', 'authenticated', 'RESTRICTIVE'),
        ('meditations',                'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
        ('memory',                     'memory_owner_all',                     'ALL', 'authenticated', 'PERMISSIVE'),
        ('part_merge_history',         'part_merge_history_owner',             'ALL', 'public', 'PERMISSIVE'),
@@ -349,11 +351,14 @@ select set_eq(
        ('profiles',                   'profiles_update_own',                  'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('prompts',                    'prompts_select_own',                   'SELECT', 'authenticated', 'PERMISSIVE'),
        ('reflections',                'reflections_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
+       ('reflections',                'reflections_no_oauth_client',          'ALL', 'authenticated', 'RESTRICTIVE'),
        ('shanks_chunks',              'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
        ('shanks_courses',             'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
        ('shanks_meditation_sessions', 'shanks_meditation_sessions_owner_all', 'ALL', 'authenticated', 'PERMISSIVE'),
+       ('shanks_meditation_sessions', 'shanks_meditation_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('shanks_meditations',         'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_reflections',         'shanks_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE')
+       ('shanks_reflections',         'shanks_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
+       ('shanks_reflections',         'shanks_reflections_no_oauth_client',   'ALL', 'authenticated', 'RESTRICTIVE')
   $$,
   'public carries exactly the policies the migrations create, and no others'
 );

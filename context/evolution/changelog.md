@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-10-02 — ChatGPT connector tokens refused on BecomingOne and Shanks history (GOO-834)
+
+- `20261002000004_connector_tokens_refused_on_meditation_tables.sql`: a RESTRICTIVE policy
+  `<table>_no_oauth_client`, FOR ALL TO authenticated, USING and WITH CHECK
+  `(select auth.jwt() ->> 'client_id') is null`, on `reflections`, `meditation_sessions`,
+  `shanks_reflections` and `shanks_meditation_sessions` (ADR 021 D4). The first restrictive
+  policies in the repo; the migration header sets the pattern (naming, FOR ALL, both clauses,
+  scalar subselect, why restrictive rather than editing owner_all).
+- Measured before the fix on a scratch stack with a connector token minted through the real
+  authorize, consent and `/oauth/token` flow: select, insert, update and delete all succeeded on
+  all four tables for the user's own uid. After: select and update/delete touch 0 rows, insert is
+  42501. Password and anonymous sessions carry no `client_id` and are unchanged. A connector
+  refresh token keeps `client_id` through `/oauth/token` and is refused (`invalid_client`) by
+  `/auth/v1/token`, so it cannot be traded for a session-shaped token.
+- `tests/connector_tokens_refused_on_meditation_tables_test.sql` (46): every operation on every
+  table with and without `client_id`, a JSON-null `client_id`, and the owner policy still
+  enforced for the session. A bare UPDATE and DELETE per table (no WHERE, no RETURNING, so no
+  SELECT policy applies) pins the UPDATE and DELETE clauses: a SELECT+INSERT-only restrictive
+  mutant passed the 38-test version and fails this one. `client_grant_surface_test.sql` lists the four restrictive policies.
+- Not changed, reported: `claim_anonymous_data` is the one SECURITY DEFINER function touching
+  these tables and has no `client_id` check (it needs a merge-claim token and reads nothing
+  back); ADR 022's RPC guards (GOO-857) cover it. Several client-callable definer RPCs on rights,
+  consent and deletion (`delete_account`, `withdraw_account_processing`, `grant_consent`,
+  `revoke_consent`, `submit_rights_request`, `ack_security_notice`) also accept a connector token; same follow-up.
+
 ## 2026-10-02 — Guard against prod Auth config sync, track local-vs-prod auth drift (GOO-922)
 
 - `scripts/check-no-remotes.mjs` (+ `.test.mjs`): fails if `supabase/config.toml` declares any

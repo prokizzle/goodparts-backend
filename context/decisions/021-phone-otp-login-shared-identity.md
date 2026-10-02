@@ -112,11 +112,13 @@ Before phone login makes shared uids common, the changes below, plus a brand-neu
     - add `delete_app_data(p_app)`
     - keep a global "delete my whole account" option that names every app; an unscoped request means everything, including backups, auth logs and processors such as Twilio
     - give BecomingOne and Shanks in-app deletion (Guideline 5.1.1(v)); neither calls any delete RPC today (BOI-22, SAT-118)
-- **ChatGPT connector tokens are refused outside the GoodParts journal** (D4, GOO-834). This is inferred from code, not measured.
+- **ChatGPT connector tokens are refused outside the GoodParts journal** (D4, GOO-834). Inferred from code when this ADR was written; measured and fixed since (2026-10-02, `20261002000004`).
   - The connector's credential is an ordinary `authenticated` JWT carrying `client_id` (`20260918000001_oauth_clients_never_readmit.sql:16-21,79`).
-  - The BecomingOne and Shanks per-user tables have owner-all RLS, and no policy anywhere is restrictive.
+  - The BecomingOne and Shanks per-user tables have owner-all RLS, and no policy anywhere was restrictive.
   - For a shared uid, a GoodParts connector token could therefore read and write that user's BecomingOne and Shanks rows. The MCP consent never covered that.
-  - Fix: a restrictive policy `(select auth.jwt() ->> 'client_id') is null` on those four tables. 022's option (a) closes D4 in the same change.
+  - Measured on a scratch stack with a token minted through the real authorize, consent and `/oauth/token` flow: select, insert, update and delete all succeeded on all four tables. Password and anonymous sessions carry no `client_id`; the connector's access token does, keeps it on refresh, and its refresh token is refused by `/auth/v1/token`, so it cannot be exchanged for a session-shaped token.
+  - Fix (GOO-834): a RESTRICTIVE policy `<table>_no_oauth_client`, FOR ALL TO authenticated, USING and WITH CHECK `(select auth.jwt() ->> 'client_id') is null`, on `reflections`, `meditation_sessions`, `shanks_reflections` and `shanks_meditation_sessions`. After it, the connector reads and changes 0 rows and its inserts fail 42501; app sessions are unchanged. pgTAP: `connector_tokens_refused_on_meditation_tables_test.sql`.
+  - Not closed by RLS: SECURITY DEFINER functions. `claim_anonymous_data` is the only one that touches these tables (it needs a merge-claim token and returns nothing from them). Client-callable definer RPCs over deletion, consent and rights (`delete_account`, `withdraw_account_processing`, `grant_consent`, `revoke_consent`, `submit_rights_request`, `ack_security_notice`) also accept a connector token today. 022's RPC guards (GOO-857) are where those close.
 - **Consent and withdrawal get an app dimension** (D3, GOO-836).
   - `processing_withdrawals` is keyed by uid, with only the scopes `collection` and `optional_sharing` (`20260920000020_processing_withdrawals.sql:57`). Only GoodParts' admit paths enforce it.
   - Cloud consent is keyed by uid (`apps/goodparts/context/decisions/003-cloud-transcription.md:157`).
@@ -746,7 +748,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **GOO-832** Local phone-OTP test setup and integration tests.
 - **GOO-833** Owner-run `twilio_verify` end-to-end check in a non-production project (response shapes, which OTP expiry governs).
 - **GOO-830** Confirm Twilio Verify's sender route needs no customer A2P registration (register only for a custom sender). Rescoped, Medium.
-- **GOO-834** Refuse ChatGPT connector tokens on BecomingOne and Shanks tables.
+- **GOO-834** Refuse ChatGPT connector tokens on BecomingOne and Shanks tables. Done (`20261002000004`).
 - **GOO-827** `claim_anonymous_data` carries `shanks_*` rows, with a table-coverage test. Done (#722).
 - **GOO-829** `claim_anonymous_data` carries the anonymous account's `processing_withdrawals` rows.
 - **GOO-835** Per-app deletion: `delete_app_data(p_app)`, global deletion across Supabase and Firebase, processors and backups.
