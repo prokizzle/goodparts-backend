@@ -15,7 +15,8 @@ name: Scripts
 # The list is what these scripts and their tests READ, not the directory they live in, and it is
 # wider than the old push filter:
 #   - check-migration-hygiene: supabase/migrations, backfilled-versions.txt, manifests/
-#   - check-supabase-config.test: supabase/config.toml
+#   - check-supabase-config.test, check-auth-config.test: supabase/config.toml (the second fails
+#     unless [auth.sms] enable_confirmations = true, GOO-828)
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
 #     worker/package{,-lock}.json, the package{,-lock}.json of apps/goodparts,
 #     apps/goodparts-web (web since GOO-793), the meditation apps and apps/simplerituals (in

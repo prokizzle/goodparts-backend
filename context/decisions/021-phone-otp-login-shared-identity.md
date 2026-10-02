@@ -58,7 +58,7 @@ Backend state:
   - locally, `enable_anonymous_sign_ins` and `enable_manual_linking` are both false
 - **Production is different.** Nick read the hosted auth settings on 2026-09-30 (D14e):
   - `external_phone_enabled = false`, and no Twilio SIDs are set
-  - `sms_autoconfirm = false`, so SMS confirmations are effectively **on** in production, while the repo's `config.toml` says `enable_confirmations = false` (GOO-828 adds the guard)
+  - `sms_autoconfirm = false`, so SMS confirmations are effectively **on** in production. The repo's `config.toml` said `enable_confirmations = false` until GOO-828 set it to `true` and added the guard
   - `rate_limit_sms_sent` 30 an hour, `sms_max_frequency` 5 s, `sms_otp_exp` 60 s, `sms_otp_length` 6
   - CAPTCHA (Turnstile) off; manual linking on; anonymous sign-ins limited to 30 an hour
 - One Supabase project serves GoodParts, BecomingOne and Shanks. Per-app data is separated by **table**, not by an app column: BecomingOne has `reflections` and `meditation_sessions`, and Shanks has the `shanks_*` copies ([014](014-separate-meditation-catalogs.md)).
@@ -155,7 +155,9 @@ The spike found three gaps:
 - The real owner's later OTP sign-in then lands in that account.
 - A number claimable in production without an OTP is launch-gate auto-reject criterion 3.
 
-**Confirmations must be on, locally and in production, before any SMS provider is enabled.** Production has `sms_autoconfirm = false`, which means confirmations are on (D14e). The repo does not match, and GOO-828 adds a CI guard that fails if SMS signup or a provider is on while confirmations are off.
+**Confirmations must be on, locally and in production, before any SMS provider is enabled.** Production has `sms_autoconfirm = false`, which means confirmations are on (D14e, re-read 2026-10-02). GOO-828 set `[auth.sms] enable_confirmations = true` in `config.toml`, and `backend/scripts/check-auth-config.mjs` fails CI whenever it is anything else, whether or not SMS signup or a provider is on (compliance req 20 tightened the original "only while SMS is on").
+
+- The two are set separately. Merging `config.toml` does not change production's auth settings: the Supabase GitHub integration deploys migrations, functions and Storage buckets to production and ignores the `[auth]` tables, and this file has no `[remotes]` block. Production's auth values (site URL, Apple, OAuth server, manual linking, anonymous sign-ins) differ from the file in twelve places (2026-10-02), which a sync from this file would have overwritten. So the guard holds the repo and local stacks; production's value is checked by reading `GET /v1/projects/{ref}/config/auth` (`sms_autoconfirm` must be `false`), which GOO-838 owns.
 
 ### 3. Provider and cost
 
@@ -570,7 +572,7 @@ D1–D17 are accepted by the owner. D1 is held by the SMS launch gate (GOO-831):
 | 17 | Counsel decision → replaced by owner risk acceptance + Q1–Q7 + goodparts-4b gate | **closed** by the Q1–Q7 adoption and risk acceptance (742c9d3b) | GOO-831 |
 | 18 | Per-app token scoping: another app's session can read AND write the GoodParts journal today | none → **new GOO-853** (decided in 022; build GOO-854–GOO-858, BOI-24, SAT-121, SIM-236) | GOO-853 (related GOO-834, prior art FMA-75 canceled) |
 | 19 | Identical responses whether a number is registered, incl. GoTrue native endpoints | partial | GOO-841, GOO-833, GOO-843, GOO-844 |
-| 20 | SMS confirmations on in `config.toml` (main, now) and production | partial (on in production per D14e) | GOO-828, GOO-838 |
+| 20 | SMS confirmations on in `config.toml` (main, now) and production | partial: on in `config.toml` with a CI guard (GOO-828); on in production per D14e, re-read 2026-10-02 | GOO-828, GOO-838 |
 
 ## Decisions (accepted by Nick, 2026-09-30)
 
@@ -740,7 +742,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 
 ### GOO (backend and GoodParts)
 
-- **GOO-828** CI guard: SMS signup or a provider must not be enabled while SMS confirmations are off.
+- **GOO-828** `[auth.sms] enable_confirmations = true` in `config.toml`, and a CI guard that fails whenever it is not (and names SMS signup or a provider if either is on).
 - **GOO-832** Local phone-OTP test setup and integration tests.
 - **GOO-833** Owner-run `twilio_verify` end-to-end check in a non-production project (response shapes, which OTP expiry governs).
 - **GOO-830** Confirm Twilio Verify's sender route needs no customer A2P registration (register only for a custom sender). Rescoped, Medium.

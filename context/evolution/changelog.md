@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-02 — SMS confirmations on in config.toml, with a CI guard (GOO-828)
+
+- `supabase/config.toml`: `[auth.sms] enable_confirmations = true`. With it off,
+  `updateUser({ phone })` sets `phone_confirmed_at` without an OTP, so any session could claim a
+  number (ADR 021). Production already has `sms_autoconfirm = false` (D14e, re-read 2026-10-02),
+  so this brings the repo in line with production.
+- `scripts/check-auth-config.mjs` (+ `.test.mjs`): fails unless that key is `true`, whatever the
+  SMS signup and provider settings; when it is off it also names SMS signup and any enabled
+  `[auth.sms.<provider>]`. Missing, non-boolean or duplicate values fail closed, and a line
+  inside a multi-line string or array is never read as an assignment. The test runs
+  the real tree and a flipped copy through the CLI. The required `ci` job runs it unguarded, so
+  a flip cannot merge while only the optional Scripts check is red; backend-scripts.yml runs it
+  too. A `[remotes.<name>.auth.sms] enable_confirmations` override other than `true` also
+  fails, since `[remotes]` is the spelling the integration applies to a remote.
+- The TOML reader honours `\"` escapes inside basic strings, so a `#` or `[` after one is not
+  misread.
+- The TOML reader from `check-supabase-config.test.mjs` moved to `scripts/toml-config.mjs` so
+  both checks read the file the same way.
+- Prod impact of merging: none on auth. The Supabase GitHub integration deploys migrations,
+  functions and Storage buckets on merge and ignores `[auth]`; there is no `[remotes]` block.
+- Local: a scratch stack starts with confirmations on and SMS off; `PUT /user {phone}` is
+  refused ("Unable to get SMS provider") instead of confirming the number.
+
 ## 2026-10-02 — In-app security notice channel (GOO-913)
 
 - `20261002000003_security_notices.sql` (breach runbook Gap 1, GOO-903):

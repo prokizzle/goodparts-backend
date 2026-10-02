@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { parseToml } from './toml-config.mjs';
 
 const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
 
@@ -16,107 +17,6 @@ const MIGRATION_BYTE_CAP = 60 * 1024 * 1024; // 62,914,560
 
 /** Decimal multipliers, matching the units the storage API's own hint names: 20GB / 20MB / 30KB / 3B. */
 const DECIMAL_UNITS = { B: 1, KB: 1e3, MB: 1e6, GB: 1e9 };
-
-/**
- * A minimal TOML section reader: enough of the grammar to answer "which assignments and
- * table headers are ACTIVE in this file", and nothing more.
- *
- * Two hand-rolled line regexes used to do this — one for `file_size_limit`, one for
- * `[storage.buckets.<name>]` — and both only recognised the bare-key spelling. TOML also
- * allows quoted key segments and a trailing inline comment, so
- * `[storage.buckets."entry-audio"]` or `[storage.buckets.entry-audio] # live bucket`
- * redeclares the bucket while a guard keyed on the bare spelling still passes. A guard that
- * a valid rewrite of the same config walks straight past is worse than no guard: it reports
- * green for a file it never actually read.
- *
- * Parsing the whole of TOML would mean a dependency; these scripts deliberately run on bare
- * `node:test` with none. This covers the shape config.toml is actually written in: line
- * comments, table headers, and single-line key/value assignments.
- */
-
-/**
- * Drops an inline `#` comment, ignoring a `#` that sits inside a quoted string.
- *
- * `allowed_mime_types = ["audio/wav"]` has no `#`, but a value legitimately can, and cutting
- * at the first one regardless would silently truncate the line rather than fail loudly.
- */
-function stripComment(line) {
-  let quote = null;
-  for (let i = 0; i < line.length; i += 1) {
-    const ch = line[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#') {
-      return line.slice(0, i);
-    }
-  }
-  return line;
-}
-
-/**
- * Splits a dotted TOML key into its segments, unquoting each one.
- *
- * `storage.buckets."entry-audio"` and `storage . buckets . entry-audio` are the same key as
- * `storage.buckets.entry-audio`, so all three must normalise to the same segments.
- */
-function splitDottedKey(key) {
-  const segments = [];
-  let current = '';
-  let quote = null;
-  for (let i = 0; i < key.length; i += 1) {
-    const ch = key[i];
-    if (quote) {
-      if (ch === quote) quote = null;
-      else current += ch;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '.') {
-      segments.push(current.trim());
-      current = '';
-    } else {
-      current += ch;
-    }
-  }
-  segments.push(current.trim());
-  return segments;
-}
-
-/**
- * Active table headers and assignments, in file order.
- *
- * Returns `{ tables, assignments }`: `tables` is one entry per `[header]` with its normalised
- * key segments, `assignments` one per `key = value` with the segments of its full path and
- * the inner text of a quoted value (`''` when the value is not a quoted string).
- */
-function parseToml(text) {
-  const tables = [];
-  const assignments = [];
-  let currentTable = [];
-
-  text.split('\n').forEach((raw, index) => {
-    const line = stripComment(raw).trim();
-    if (line === '') return;
-
-    const header = /^\[\[?([^\]]+)\]\]?$/.exec(line);
-    if (header) {
-      currentTable = splitDottedKey(header[1]);
-      tables.push({ line: index + 1, segments: currentTable });
-      return;
-    }
-
-    const assignment = /^(.+?)\s*=\s*(.*)$/.exec(line);
-    if (!assignment) return;
-    assignments.push({
-      line: index + 1,
-      segments: [...currentTable, ...splitDottedKey(assignment[1])],
-      value: assignment[2].match(/^"([^"]*)"/)?.[1] ?? '',
-    });
-  });
-
-  return { tables, assignments };
-}
 
 /**
  * Active (uncommented) `file_size_limit` assignments, with their line numbers.

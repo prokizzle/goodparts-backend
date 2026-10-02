@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-02 — SMS confirmations on in config.toml, with a CI guard (GOO-828)
+
+- Backend: `[auth.sms] enable_confirmations = true` in `supabase/config.toml`, matching
+  production (`sms_autoconfirm = false`). `backend/scripts/check-auth-config.mjs` fails
+  the required `ci` check (and backend-scripts) whenever it, or a `[remotes]` override, is not `true`, independent of SMS signup or provider settings.
+  Merging changes no production auth setting: the GitHub integration ignores `[auth]`.
+- No app change.
+
 ## 2026-10-02 — In-app security notice channel (GOO-913)
 
 - Backend: `20261002000003_security_notices.sql` adds `public.security_notices` (operator-written,

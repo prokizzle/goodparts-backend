@@ -43,6 +43,7 @@ const KNOWN_INPUTS = [
   { workflow: 'simplerituals.yml', file: 'biome.json', readBy: 'npm run lint (root Biome config)' },
   { workflow: 'simplerituals.yml', file: '.gitignore', readBy: 'npm run lint (biome.json vcs.useIgnoreFile)' },
   { workflow: 'backend-scripts.yml', file: '.github/dependabot.yml', readBy: 'check-supabase-js-pins' },
+  { workflow: 'backend-scripts.yml', file: 'backend/supabase/config.toml', readBy: 'check-auth-config.test (GOO-828)' },
   { workflow: 'backend-scripts.yml', file: '.github/workflows/ci.yml', readBy: 'check-supabase-js-pins.test' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/admit-rejection-codes.json', readBy: 'admit-manifest-copy.test' },
   { workflow: 'backend-scripts.yml', file: 'backend/worker/src/posthog-erasure.ts', readBy: 'disclosure-claims.test (GOO-862)' },
