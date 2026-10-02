@@ -13,9 +13,11 @@
 --   * operator_rights_requests_due lists open requests with days remaining and flags overdue;
 --   * deleting an account copies its processing_withdrawals history (scope, who asked, and
 --     timestamps; never the note) into rights_request_withdrawal_history, by every deletion
---     path except the claim handoff, and never blocks the deletion.
+--     path except the claim handoff, and never blocks the deletion;
+--   * an episode still in force and unverified when its account is deleted keeps effective_at
+--     null and is marked superseded_by_deletion (GOO-912).
 begin;
-select plan(121);
+select plan(128);
 
 -- ---------------------------------------------------------------------------
 -- 1. The surface: restricted tables, service_role-only functions.
@@ -585,6 +587,10 @@ values
    'authenticated', 'authenticated', 'dex668@test.dev', now(), now(), false),
   -- Lef: anonymous, its claim consumed, a withdrawal row left behind anyway.
   ('a6680000-0000-0000-0000-0000000000da', '00000000-0000-0000-0000-000000000000',
+   'authenticated', 'authenticated', null, now(), now(), true),
+  -- Reh: the 2026-10-02 rehearsal (GOO-912). Anonymous; an operator records a withdrawal, then
+  -- the account deletes itself before the drain verifies it.
+  ('a6680000-0000-0000-0000-0000000000eb', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', null, now(), now(), true);
 
 insert into public.processing_withdrawals
@@ -597,6 +603,9 @@ values
    'account_holder', null, '2026-09-01 09:00+00', '2026-09-05 08:00+00'),
   (668003, 'a6680000-0000-0000-0000-0000000000b2', 'collection', '2026-09-12 08:00+00',
    'operator', 'ticket RR-ABCDE-FGHJK', null, null),
+  -- Lifted before the drain verified it: effective_at null, but not in force at deletion.
+  (668009, 'a6680000-0000-0000-0000-0000000000b2', 'optional_sharing', '2026-09-13 08:00+00',
+   'account_holder', null, null, '2026-09-13 10:00+00'),
   (668004, 'a6680000-0000-0000-0000-0000000000c3', 'collection', '2026-09-15 08:00+00',
    'operator', 'ticket', null, null),
   (668005, 'a6680000-0000-0000-0000-0000000000e5', 'collection', '2026-09-16 08:00+00',
@@ -638,8 +647,19 @@ select results_eq(
        from public.rights_request_withdrawal_history
       where account_uid = 'a6680000-0000-0000-0000-0000000000b2' order by withdrawal_id $$,
   $$ values (668002::bigint, 'optional_sharing'::text, '2026-09-05 08:00+00'::timestamptz, 'self'::text),
-            (668003::bigint, 'collection'::text, null::timestamptz, 'self'::text) $$,
-  'a permanent self-delete retains every episode, the lifted one included');
+            (668003::bigint, 'collection'::text, null::timestamptz, 'self'::text),
+            (668009::bigint, 'optional_sharing'::text, '2026-09-13 10:00+00'::timestamptz, 'self'::text) $$,
+  'a permanent self-delete retains every episode, the lifted ones included');
+select results_eq(
+  $$ select withdrawal_id, effective_at is null, superseded_by_deletion
+       from public.rights_request_withdrawal_history
+      where account_uid in ('a6680000-0000-0000-0000-0000000000a1',
+                            'a6680000-0000-0000-0000-0000000000b2')
+      order by withdrawal_id $$,
+  $$ values (668001::bigint, false, false), (668002::bigint, false, false),
+            (668003::bigint, true, true), (668009::bigint, true, false) $$,
+  'superseded_by_deletion marks only the episode still in force and unverified at deletion: '
+  'not a verified one, not one lifted before the drain verified it');
 select hasnt_column('public', 'rights_request_withdrawal_history', 'note',
   'the operator note is never copied: there is no column to hold it');
 
@@ -649,6 +669,9 @@ delete from auth.users where id = 'a6680000-0000-0000-0000-0000000000c3';
 select is((select deletion_path || ' ' || withdrawal_id from public.rights_request_withdrawal_history
             where account_uid = 'a6680000-0000-0000-0000-0000000000c3'),
           'operator 668004', 'an operator removal retains the history, marked operator');
+select is((select superseded_by_deletion from public.rights_request_withdrawal_history
+            where account_uid = 'a6680000-0000-0000-0000-0000000000c3'),
+          true, 'an unverified episode removed by an operator is marked superseded too');
 select is((select count(*)::int from public.vendor_erasure_inbox
             where user_id = 'a6680000-0000-0000-0000-0000000000c3'
               and artifact_kind = 'revenuecat_subscriber'),
@@ -712,6 +735,39 @@ delete from auth.users where id = 'a6680000-0000-0000-0000-0000000000da';
 select is((select count(*)::int from public.rights_request_withdrawal_history
             where account_uid = 'a6680000-0000-0000-0000-0000000000da'),
           0, 'the source of a consumed claim retains nothing');
+
+-- GOO-912: the rehearsal's exact sequence. operator_withdraw_account_processing, then
+-- delete_account before record_withdrawal_effective ran.
+select ok(
+  public.operator_withdraw_account_processing(
+    'a6680000-0000-0000-0000-0000000000eb', 'collection', 'rehearsal') is not null,
+  'the operator records Reh''s withdrawal');
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a6680000-0000-0000-0000-0000000000eb","role":"authenticated","is_anonymous":true}';
+select lives_ok($$ select public.delete_account() $$, 'Reh deletes her account before enforcement is verified');
+reset role;
+select results_eq(
+  $$ select requested_by, deletion_path, effective_at, superseded_by_deletion,
+            account_deleted_at >= requested_at
+       from public.rights_request_withdrawal_history
+      where account_uid = 'a6680000-0000-0000-0000-0000000000eb' $$,
+  $$ values ('operator'::text, 'self'::text, null::timestamptz, true, true) $$,
+  'effective_at stays null (nothing verified it) and the row records that deletion superseded it');
+
+-- The flag cannot contradict the timestamps.
+select throws_ok(
+  $$ insert into public.rights_request_withdrawal_history
+       (account_uid, withdrawal_id, scope, requested_by, requested_at, effective_at,
+        deletion_path, superseded_by_deletion)
+     values ('a6680000-0000-0000-0000-0000000000eb', 668099, 'collection', 'operator',
+             now(), now(), 'operator', true) $$,
+  '23514', null, 'a verified episode cannot be marked superseded');
+select throws_ok(
+  $$ insert into public.rights_request_withdrawal_history
+       (account_uid, withdrawal_id, scope, requested_by, requested_at, deletion_path)
+     values ('a6680000-0000-0000-0000-0000000000eb', 668098, 'collection', 'operator',
+             now(), 'operator') $$,
+  '23514', null, 'an unverified, unlifted episode cannot be left unmarked');
 
 -- Retention never blocks a deletion.
 alter table public.rights_request_withdrawal_history

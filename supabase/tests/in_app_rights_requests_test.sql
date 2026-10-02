@@ -12,10 +12,12 @@
 --   * a submit takes lock_account_for_write, the key claim_anonymous_data takes, so its
 --     rate-limit write cannot interleave with a claim moving the bucket; a submit that arrives
 --     after the claim deleted the account is refused as account_claimed and stores nothing;
+--   * a submit under a DELETED account's still-valid JWT is refused as account_deleted
+--     (GOO-912), told apart from a claim by the account's own vendor-erasure registration;
 --   * my_rights_requests returns the caller's own requests, whatever channel recorded them, and
 --     never the operator's note, reasons, operator name or account id.
 begin;
-select plan(53);
+select plan(64);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -287,11 +289,17 @@ select ok(
   pg_get_functiondef('public.submit_rights_request(text)'::regprocedure) like '%lock_account_for_write(v_uid)%',
   'submit_rights_request takes the same account lock the claim takes');
 
--- Cal: an anonymous journal claimed into another account (and so deleted) while his screen was open.
+-- Cal: an anonymous journal claimed into Ben's account (and so deleted) while his screen was
+-- open. The handoff as the vendor trigger sees it: a consumed claim, deleted under the
+-- destination's JWT.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values ('c3000000-0000-0000-0000-0000000000c3', '00000000-0000-0000-0000-000000000000',
         'authenticated', 'authenticated', null, now(), now(), true);
+insert into public.account_merge_claims (anon_user_id, consumed_at)
+values ('c3000000-0000-0000-0000-0000000000c3', now());
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000b2","role":"authenticated"}';
 delete from auth.users where id = 'c3000000-0000-0000-0000-0000000000c3';
+set local "request.jwt.claims" = '';
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000c3","role":"authenticated","is_anonymous":true}';
@@ -307,6 +315,80 @@ select is(
 select is(
   (select count(*)::int from public.rate_limits where user_id = 'c3000000-0000-0000-0000-0000000000c3'),
   0, 'nor counted');
+
+-- ---------------------------------------------------------------------------
+-- 8. A deleted account's still-valid JWT (GOO-912).
+-- ---------------------------------------------------------------------------
+-- Dot deletes her anonymous journal and her session token is used again before it expires.
+insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
+values ('c3000000-0000-0000-0000-0000000000d4', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', null, now(), now(), true),
+       ('c3000000-0000-0000-0000-0000000000e5', '00000000-0000-0000-0000-000000000000',
+        'authenticated', 'authenticated', null, now(), now(), true);
+
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000d4","role":"authenticated","is_anonymous":true}';
+select lives_ok($$ select public.delete_account() $$, 'Dot deletes her account');
+select throws_ok(
+  $$ select public.submit_rights_request('access') $$,
+  '28000', 'account_deleted',
+  'a submit with a deleted account''s live JWT is refused as account_deleted, not account_claimed');
+reset role;
+select is(
+  (select count(*)::int from public.rights_requests where account_uid = 'c3000000-0000-0000-0000-0000000000d4'),
+  0, 'and stores nothing');
+
+-- Eve is removed by an operator, and the inbox row has already been admitted to the register
+-- when her token comes back.
+set local "request.jwt.claims" = '';
+delete from auth.users where id = 'c3000000-0000-0000-0000-0000000000e5';
+select ok(public.admit_vendor_erasures() >= 1, 'the vendor rows move into deletion_register');
+select is(
+  (select count(*)::int from public.vendor_erasure_inbox
+    where user_id = 'c3000000-0000-0000-0000-0000000000e5'),
+  0, 'nothing of Eve''s is left in the inbox');
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000e5","role":"authenticated","is_anonymous":true}';
+select throws_ok(
+  $$ select public.submit_rights_request('delete') $$,
+  '28000', 'account_deleted',
+  'an operator-deleted account is account_deleted once its row is in deletion_register too');
+reset role;
+
+-- A claim source whose destination was deleted later is registered under the destination's
+-- uid, so it still reads as claimed.
+set local "request.jwt.claims" = '';
+delete from auth.users where id = 'c3000000-0000-0000-0000-0000000000b2';
+select is(
+  (select user_id::text from public.vendor_erasure_inbox
+    where artifact_kind = 'revenuecat_subscriber'
+      and artifact_ref = 'c3000000-0000-0000-0000-0000000000c3'),
+  'c3000000-0000-0000-0000-0000000000b2',
+  'Ben''s deletion registers Cal''s claimed customer under Ben''s uid');
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000c3","role":"authenticated","is_anonymous":true}';
+select throws_ok(
+  $$ select public.submit_rights_request('access') $$,
+  '28000', 'account_claimed',
+  'a claimed source stays account_claimed after its destination is deleted');
+reset role;
+
+-- Ben's own token, after the worker admitted his rows: Ben is the deleted account, Cal the
+-- claimed one, and the register keeps them apart.
+set local "request.jwt.claims" = '';
+select ok(public.admit_vendor_erasures() >= 1, 'Ben''s vendor rows move into deletion_register');
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000b2","role":"authenticated"}';
+select throws_ok(
+  $$ select public.submit_rights_request('access') $$,
+  '28000', 'account_deleted',
+  'the deleted destination''s own JWT is account_deleted');
+set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000c3","role":"authenticated","is_anonymous":true}';
+select throws_ok(
+  $$ select public.submit_rights_request('access') $$,
+  '28000', 'account_claimed',
+  'the claimed source stays account_claimed once the destination''s rows are in deletion_register');
+reset role;
 
 select * from finish();
 rollback;

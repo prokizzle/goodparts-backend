@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-02 — Rights-request rehearsal fixes (GOO-912)
+
+- Backend: `20261002000002_rights_rehearsal_fixes.sql`. `submit_rights_request` refuses a deleted
+  account's still-valid JWT with 28000 `account_deleted` instead of `account_claimed`.
+  `rights_request_withdrawal_history` gains `superseded_by_deletion`, which marks an episode
+  that was still in force and unverified when its account was deleted. `effective_at` stays null
+  because nothing verified it. Both have pgTAP tests.
+- App (OTA-safe, `src/` only, fingerprint `fa6ad6bd` unchanged, 286 sources): the privacy
+  request service maps `account_deleted` to the same "Your account changed" outcome as
+  `account_claimed`. The email fallback is unchanged.
+- Web: `GOO-654-LAUNCH.md` says in-app requests arrive authenticated and acknowledged, lists the
+  `auth_method` values, and adds the vendor-erasure check to run before closing a `delete`
+  request as `fulfilled`.
+
 ## 2026-10-02 — A server consent ledger for cloud grants (GOO-893)
 
 - Backend: `20261002000001_consent_ledger.sql` adds `public.consents`, the evidence ledger of

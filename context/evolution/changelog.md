@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-02 — Rights-request rehearsal fixes (GOO-912)
+
+- `20261002000002_rights_rehearsal_fixes.sql`, from the 2026-10-02 production rehearsal (GOO-668):
+  - `submit_rights_request` refuses a caller whose `auth.users` row is gone with 28000
+    `account_deleted` when the account was deleted, and `account_claimed` when it was claimed.
+    A deletion always registers the account's own RevenueCat customer under its own uid
+    (`vendor_erasure_inbox`, then `deletion_register`). The claim handoff never does, and a
+    claimed source whose destination is deleted later is registered under the destination's
+    uid. If neither row is there it falls back to `account_claimed`. The function is restated
+    from production with only this change. The other write RPCs keep `account_claimed`.
+  - `rights_request_withdrawal_history.superseded_by_deletion` (boolean, default false) is set
+    by `retain_withdrawal_history_on_user_delete` when the episode was still in force
+    (`reinstated_at` null) and unverified (`effective_at` null) at deletion, for example
+    `operator_withdraw_account_processing` followed by deletion before the drain stamped it.
+    `effective_at` is not stamped, because it means verified enforcement and nothing verified
+    it. A NOT VALID CHECK keeps the flag consistent with the timestamps. Existing rows are
+    backfilled; production has one, from the rehearsal.
+- pgTAP: `in_app_rights_requests_test.sql` (61) now tests a real claim handoff for
+  `account_claimed`. It adds a self-delete and an operator removal (after admission to the
+  register) for `account_deleted`, and a claimed source whose destination is deleted later.
+  `rights_requests_test.sql` (128) adds the flag on every deletion path, the rehearsal's exact
+  sequence, and the CHECK.
+
 ## 2026-10-02 — The consent ledger (GOO-893, GOO-668 C5)
 
 - `20261002000001_consent_ledger.sql` adds `public.consent_disclosures` (every disclosure by kind,
