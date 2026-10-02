@@ -10,7 +10,8 @@
 // go-deeper consent). The model never chooses its own depth.
 //
 // Vars: entry (the user's words), parts (analyze's parts for this entry, JSON), depth, echoes (earlier
-// entries as the stage lists them, "YYYY-MM-DD: summary", or empty), and for an unsent letter
+// entries as the stage lists them, "YYYY-MM-DD: summary", or empty), written_on (this entry's
+// "YYYY-MM-DD", or empty for an undated import; GOO-927), and for an unsent letter
 // (GOO-786) letter_kind and letter_name. LETTER mirrors letterMode.ts's letterReflectionInstruction.
 //
 // What the stage enforces in CODE, because this eval showed the prompt alone does not hold it:
@@ -44,7 +45,9 @@ see from inside:
   protect or get for them;
 - where two parts seem to pull against each other, if the entry shows that;
 - a link to an EARLIER ENTRY when one is listed below: it was retrieved because it echoes this one,
-  so name the possible pattern, tentatively.
+  so name the possible pattern, tentatively. Refer to it as "an earlier entry" or by its date,
+  never with relative time such as "yesterday" or "last week" unless its date and this entry's
+  date make that exactly true: an earlier entry can be from the same day.
 Then end with exactly ONE open question they could take into their next entry.
 
 Ground every observation in the user's own words, quoting a short phrase where it helps. Hold
@@ -109,11 +112,17 @@ export function reflectionParts(partsJson, depth) {
   return depth === "exile_forward" ? parts : parts.filter((p) => p.roleCategory !== "EXILE");
 }
 
+// reflect-entry.ts's UNDATED_ENTRY, verbatim: an undated import's prompt says this instead of a date.
+export const UNDATED = "no date (an imported entry the user did not date)";
+
 export function userTurn(vars) {
   const echoes = vars.echoes && vars.echoes.trim() ? vars.echoes.trim() : "none";
   const instruction = vars.letter_kind ? letterInstruction(vars.letter_kind, vars.letter_name || null) : null;
   const letter = instruction ? `\n\nLETTER:\n${instruction}` : "";
-  return `ENTRY (the user's own words):
+  return `THIS ENTRY WAS WRITTEN ON:
+${vars.written_on || UNDATED}
+
+ENTRY (the user's own words):
 ${vars.entry}
 
 PARTS FOUND IN THIS ENTRY:

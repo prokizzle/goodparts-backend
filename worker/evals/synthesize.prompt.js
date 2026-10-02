@@ -12,8 +12,8 @@
 // Vars (all SYNTHETIC; JSON strings):
 //   memory:  "" for no prior memory, else { summary, key_insights, recurring_themes, trigger_patterns }
 //   parts:   [{ id, name, role_category, frequency }]   (numbered [part N] in order)
-//   recent:  [{ id, summary, themes }]                   (newest first)
-//   latest:  { id, summary, themes }
+//   recent:  [{ id, summary, themes, created_at? }]      (newest first; dated when created_at is set)
+//   latest:  { id, summary, themes, created_at? }        (created_at: written date; absent = undated)
 //   echoes:  [{ id, summary, themes, created_at }]        (optional)
 //   depth:   a depthGate verdict: self_led | blended | exile_forward | crisis
 export const SECOND_PERSON = `Write directly TO the user as "you" — this text is shown to them inside their own journal. Never refer to them as "the speaker", "the user", "the journaler", "the author", or in the third person.`;
@@ -63,7 +63,11 @@ Return ONLY valid JSON of this shape:
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
 drew on. When body or detail references a specific entry inline, cite it as (entry N) with
 the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.`;
+rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.
+
+Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
+entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
+screen for days, and two entries can be from the same day.`;
 
 export function buildInsightSourceEntries(latest, recent, echoes) {
   const seen = new Set();
@@ -78,10 +82,21 @@ function themesSuffix(themes) {
   return themes && themes.length > 0 ? ` [themes: ${themes.join(", ")}]` : "";
 }
 
+// writtenDate.ts's writtenDate and UNDATED_ENTRY, verbatim (GOO-927).
+export const UNDATED = "no date (an imported entry the user did not date)";
+
+function writtenDate(when) {
+  if (when instanceof Date) return when.toISOString().slice(0, 10);
+  return typeof when === "string" && when.length >= 10 ? when.slice(0, 10) : null;
+}
+
 function echoDate(createdAt) {
-  if (createdAt instanceof Date) return createdAt.toISOString().slice(0, 10);
-  if (typeof createdAt === "string") return createdAt.slice(0, 10);
-  return "unknown date";
+  return writtenDate(createdAt) ?? "unknown date";
+}
+
+function recentDate(createdAt) {
+  const date = writtenDate(createdAt);
+  return date ? `(${date}) ` : "";
 }
 
 export function buildPrompt(current, parts, recent, latest, echoes = [], personsRoster = null, depth = DEPTH.self_led) {
@@ -104,7 +119,7 @@ export function buildPrompt(current, parts, recent, latest, echoes = [], persons
 
   const recentSummaries =
     recent.length > 0
-      ? recent.map((e) => `[entry ${sourceNumber.get(e.id)}] ${e.summary ?? "(no summary)"}${themesSuffix(e.themes)}`).join("\n")
+      ? recent.map((e) => `[entry ${sourceNumber.get(e.id)}] ${recentDate(e.created_at)}${e.summary ?? "(no summary)"}${themesSuffix(e.themes)}`).join("\n")
       : "none yet";
 
   const latestThemes = latest.themes && latest.themes.length > 0 ? latest.themes.join(", ") : "none";
@@ -131,6 +146,7 @@ ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
 - [entry ${sourceNumber.get(latest.id)}] Summary: ${latest.summary ?? "(no summary)"}
+- Written: ${writtenDate(latest.created_at) ?? UNDATED}
 - Themes: ${latestThemes}${rosterSection}
 
 REFLECTION MODE:

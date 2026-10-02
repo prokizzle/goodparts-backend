@@ -8,6 +8,7 @@ import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { letterReflectionInstruction, normalizeLetter, type Letter, type LetterRow } from "./letterMode.ts";
 import type { Stage } from "./types.ts";
 import { SECOND_PERSON } from "./voice.ts";
+import { UNDATED_ENTRY, writtenDate } from "./writtenDate.ts";
 
 /**
  * The entry's own reflection (GOO-763): what an IFS reading can offer that the user cannot see by
@@ -36,7 +37,9 @@ see from inside:
   protect or get for them;
 - where two parts seem to pull against each other, if the entry shows that;
 - a link to an EARLIER ENTRY when one is listed below: it was retrieved because it echoes this one,
-  so name the possible pattern, tentatively.
+  so name the possible pattern, tentatively. Refer to it as "an earlier entry" or by its date,
+  never with relative time such as "yesterday" or "last week" unless its date and this entry's
+  date make that exactly true: an earlier entry can be from the same day.
 Then end with exactly ONE open question they could take into their next entry.
 
 Ground every observation in the user's own words, quoting a short phrase where it helps. Hold
@@ -95,6 +98,12 @@ export function reflectionParts(parts: readonly ReflectPart[], verdict: DepthVer
 
 export function buildReflectUser(input: {
   readonly text: string;
+  /**
+   * This entry's written date (writtenDate.ts), or null for an undated import. The echoes carry
+   * their dates, so without this one the model had no anchor and guessed: an entry from three
+   * minutes earlier became "your entry from yesterday" (GOO-927).
+   */
+  readonly writtenOn: string | null;
   readonly parts: readonly ReflectPart[];
   readonly echoLines: readonly string[];
   readonly verdict: DepthVerdict;
@@ -103,7 +112,10 @@ export function buildReflectUser(input: {
 }): string {
   const echoes = input.echoLines.length > 0 ? input.echoLines.join("\n") : "none";
   const letter = input.letter ? `\n\nLETTER:\n${input.letter}` : "";
-  return `ENTRY (the user's own words):
+  return `THIS ENTRY WAS WRITTEN ON:
+${input.writtenOn ?? UNDATED_ENTRY}
+
+ENTRY (the user's own words):
 ${input.text}
 
 PARTS FOUND IN THIS ENTRY:
@@ -123,10 +135,7 @@ ${depthReflectionInstruction(input.verdict)}${letter}`;
  */
 export function echoLine(row: SimilarEntryRow): string | null {
   if (!row.summary) return null;
-  const when = row.created_at;
-  const date = when instanceof Date
-    ? when.toISOString().slice(0, 10)
-    : typeof when === "string" && when.length >= 10 ? when.slice(0, 10) : null;
+  const date = writtenDate(row.created_at);
   return date ? `${date}: ${row.summary}` : row.summary;
 }
 
@@ -455,6 +464,7 @@ export const reflectEntryStage: Stage = {
         parts,
         echoLines: echoes.map(echoLine).filter((line): line is string => line !== null),
         verdict,
+        writtenOn: writtenDate(writtenAt),
         letter: letterReflectionInstruction(loaded?.letter ?? null, { nameWithheld }),
       }),
       temperature: 0.5,

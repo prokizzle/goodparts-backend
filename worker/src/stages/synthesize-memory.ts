@@ -9,6 +9,7 @@ import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
+import { UNDATED_ENTRY, writtenDate } from "./writtenDate.ts";
 
 export const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -38,7 +39,11 @@ Return ONLY valid JSON of this shape:
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
 drew on. When body or detail references a specific entry inline, cite it as (entry N) with
 the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.`;
+rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.
+
+Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
+entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
+screen for days, and two entries can be from the same day.`;
 
 export interface GeneratedInsight {
   type: string;
@@ -260,7 +265,8 @@ export function buildPrompt(
       ? recent
           .map((e) => {
             const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
-            return `[entry ${sourceNumber.get(e.id)}] ${e.summary ?? "(no summary)"}${themes}`;
+            const date = writtenDate(e.created_at);
+            return `[entry ${sourceNumber.get(e.id)}] ${date ? `(${date}) ` : ""}${e.summary ?? "(no summary)"}${themes}`;
           })
           .join("\n")
       : "none yet";
@@ -274,12 +280,7 @@ export function buildPrompt(
   // Numbered in the shared entry list so an insight can cite any supplied entry.
   const echoLines = echoes
     .map((e) => {
-      const date =
-        e.created_at instanceof Date
-          ? e.created_at.toISOString().slice(0, 10)
-          : typeof e.created_at === "string"
-            ? e.created_at.slice(0, 10)
-            : "unknown date";
+      const date = writtenDate(e.created_at) ?? "unknown date";
       const themes = e.themes && e.themes.length > 0 ? ` [themes: ${e.themes.join(", ")}]` : "";
       return `[entry ${sourceNumber.get(e.id)}] (${date}) ${e.summary ?? "(no summary)"}${themes}`;
     })
@@ -305,6 +306,7 @@ ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
 - [entry ${sourceNumber.get(latest.id)}] Summary: ${latest.summary ?? "(no summary)"}
+- Written: ${writtenDate(latest.created_at) ?? UNDATED_ENTRY}
 - Themes: ${latestThemes}${rosterSection}
 
 REFLECTION MODE:
@@ -371,8 +373,8 @@ export const synthesizeMemoryStage: Stage = {
       crisisDetected,
     });
 
-    // GOO-620: takes only. These lines carry no dates, so an import here would be presented as
-    // recent writing (017:28-30); imports reach memory through the dated echoes below instead.
+    // GOO-620: takes only. Recency is by created_at, so an import here would be presented as recent
+    // writing (017:28-30); imports reach memory through the dated echoes below instead.
     const recent = await sql<InsightSourceEntry[]>`
       select id, summary, themes, created_at
       from public.entries
@@ -396,11 +398,18 @@ export const synthesizeMemoryStage: Stage = {
         )
       : [];
 
+    // GOO-927: this entry's own written date, by retrieval.ts's expression, so the model dates it
+    // as it dates the echoes. An undated import stays undated.
+    const [written] = await sql<{ written_at: Date | string | null }[]>`
+      select case when source = 'import' and occurred_at is null then null
+                  else coalesce(occurred_at, created_at) end as written_at
+      from public.entries where id = ${ctx.entryId}
+    `;
     const latest = {
       id: ctx.entryId,
       summary: ctx.analysis?.summary ?? null,
       themes: ctx.analysis?.themes ?? [],
-      created_at: null,
+      created_at: written?.written_at ?? null,
     };
     const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
 

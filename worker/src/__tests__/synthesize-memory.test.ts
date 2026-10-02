@@ -7,7 +7,9 @@ import {
   buildInsightSourceEntries,
   resolveSourceEntryIds,
   resolveSourcePartIds,
+  SYSTEM,
 } from "../stages/synthesize-memory.ts";
+import { UNDATED_ENTRY } from "../stages/writtenDate.ts";
 
 describe("clampPriority", () => {
   it("keeps valid priorities, rounding", () => {
@@ -150,6 +152,32 @@ describe("parseMemory", () => {
     );
     expect(blank.insights[0].detailBody).toBeNull();
     expect(nonString.insights[0].detailBody).toBeNull();
+  });
+});
+
+// GOO-927: echoes were dated but this entry and the recent ones were not, so the model had no anchor
+// for "yesterday". Insights stay on screen for days, so relative time also goes stale.
+describe("buildPrompt — written dates", () => {
+  const parts = [{ id: "p1", name: "The Critic", role_category: "PROTECTOR", frequency: 4 }];
+  const recent = [{ id: "r1", summary: "rewrote the email", themes: null, created_at: new Date("2026-10-02T13:58:00Z") }];
+  const echo = { id: "o1", summary: "older", themes: null, created_at: "2026-09-01T09:00:00Z" };
+
+  it("dates this entry and the recent entries, beside the dated echoes", () => {
+    const latest = { id: "latest", summary: "feedback from Dana", themes: null, created_at: "2026-10-02T14:02:00Z" };
+    const prompt = buildPrompt(null, parts, recent, latest, [echo]);
+    expect(prompt).toContain("- Written: 2026-10-02");
+    expect(prompt).toContain("[entry 2] (2026-10-02) rewrote the email");
+    expect(prompt).toContain("(2026-09-01) older");
+  });
+
+  it("says this entry has no date, rather than inventing one, for an undated import", () => {
+    const latest = { id: "latest", summary: "an old page", themes: null, created_at: null };
+    expect(buildPrompt(null, parts, [], latest)).toContain(`- Written: ${UNDATED_ENTRY}`);
+  });
+
+  it("tells the model to name entries by date, never with relative time", () => {
+    expect(SYSTEM).toContain('never with relative time such as "yesterday", "today" or "last week"');
+    expect(SYSTEM).toContain("can be from the same day");
   });
 });
 
@@ -368,7 +396,7 @@ describe("buildPrompt — source numbering", () => {
     );
     expect(prompt).toContain("[part 1] The Critic");
     expect(prompt).toContain("[entry 1] Summary: now");
-    expect(prompt).toContain("[entry 2] recent");
+    expect(prompt).toContain("[entry 2] (2026-08-01) recent");
     expect(prompt).toContain("[entry 3] (2026-03-04) echo");
   });
 });

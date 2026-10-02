@@ -18,6 +18,7 @@ import {
   SYSTEM,
   type ReflectPart,
 } from "../stages/reflect-entry.ts";
+import { UNDATED_ENTRY, writtenDate } from "../stages/writtenDate.ts";
 import { depthReflectionInstruction } from "../stages/depthGate.ts";
 import { letterReflectionInstruction } from "../stages/letterMode.ts";
 import type { StageContext } from "../stages/types.ts";
@@ -48,7 +49,7 @@ describe("reflectionParts", () => {
 
 describe("buildReflectUser", () => {
   it("gives the model the entry, the parts, the echoes and the mode", () => {
-    const user = buildReflectUser({ text: "ENTRY", parts: [protector], echoLines: ["2026-08-30: LINE"], verdict: "blended" });
+    const user = buildReflectUser({ text: "ENTRY", parts: [protector], echoLines: ["2026-08-30: LINE"], verdict: "blended", writtenOn: "2026-09-20" });
     expect(user).toContain("ENTRY (the user's own words):\nENTRY");
     expect(user).toContain(JSON.stringify([protector]));
     expect(user).toContain("2026-08-30: LINE");
@@ -56,8 +57,41 @@ describe("buildReflectUser", () => {
   });
 
   it("says none when nothing echoes", () => {
-    expect(buildReflectUser({ text: "E", parts: [protector], echoLines: [], verdict: "self_led" }))
+    expect(buildReflectUser({ text: "E", parts: [protector], echoLines: [], verdict: "self_led", writtenOn: "2026-08-30" }))
       .toContain("(neutral summaries, retrieved by meaning):\nnone");
+  });
+
+  // GOO-927: with echo dates but no date for this entry, the model guessed, and called an entry
+  // written three minutes earlier "your entry from yesterday".
+  it("dates this entry beside a same-day echo, so the model has an anchor", () => {
+    const user = buildReflectUser({
+      text: "ENTRY", parts: [protector], echoLines: ["2026-10-02: LINE"], verdict: "self_led", writtenOn: "2026-10-02",
+    });
+    expect(user).toContain("THIS ENTRY WAS WRITTEN ON:\n2026-10-02");
+    expect(user).toContain("2026-10-02: LINE");
+  });
+
+  it("says an undated import has no date instead of inventing one", () => {
+    const user = buildReflectUser({ text: "E", parts: [protector], echoLines: [], verdict: "self_led", writtenOn: null });
+    expect(user).toContain(`THIS ENTRY WAS WRITTEN ON:\n${UNDATED_ENTRY}`);
+    expect(user).not.toMatch(/WRITTEN ON:\n\d{4}-/);
+  });
+});
+
+describe("SYSTEM", () => {
+  it("tells the model to name an earlier entry by its date, never with relative time", () => {
+    expect(SYSTEM).toContain('Refer to it as "an earlier entry" or by its date');
+    expect(SYSTEM).toContain('never with relative time such as "yesterday" or "last week"');
+    expect(SYSTEM).toContain("can be from the same day");
+  });
+});
+
+describe("writtenDate", () => {
+  it("is the calendar date of a timestamp, Date or string, and null without one", () => {
+    expect(writtenDate(new Date("2026-10-02T13:58:00Z"))).toBe("2026-10-02");
+    expect(writtenDate("2026-10-02T13:58:00Z")).toBe("2026-10-02");
+    expect(writtenDate(null)).toBeNull();
+    expect(writtenDate("2026")).toBeNull();
   });
 });
 
@@ -271,6 +305,18 @@ describe("reflectEntryStage", () => {
     expect(retrieveSimilarEntries).toHaveBeenCalledWith("user-1", [0.1, 0.2], ["entry-1"], 3, EFFECTIVE);
     const { user } = vi.mocked(chat).mock.calls[0][0] as { user: string };
     expect(user).toContain("2026-08-30: You hosted the reunion.");
+    expect(user).toContain("THIS ENTRY WAS WRITTEN ON:\n2026-09-20");
+  });
+
+  // GOO-927: the entry's own written date is the anchor for the echoes' dates.
+  it("tells the model when this entry was written, and that an undated import has no date", async () => {
+    partRows = [protector];
+    await reflectEntryStage.run(ctx());
+    expect((vi.mocked(chat).mock.calls[0][0] as { user: string }).user).toContain("THIS ENTRY WAS WRITTEN ON:\n2026-09-20");
+    vi.mocked(chat).mockClear();
+    writtenAt = null;
+    await reflectEntryStage.run(ctx());
+    expect((vi.mocked(chat).mock.calls[0][0] as { user: string }).user).toContain(`THIS ENTRY WAS WRITTEN ON:\n${UNDATED_ENTRY}`);
   });
 
   // Copilot on #626: an exile_forward verdict needs ANY granted part, but each exile is shown only
@@ -366,7 +412,7 @@ describe("reflectEntryStage", () => {
   describe("unsent letters", () => {
     const userTurn = () => (vi.mocked(chat).mock.calls[0][0] as { user: string }).user;
     const generic = () =>
-      buildReflectUser({ text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led" });
+      buildReflectUser({ text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led", writtenOn: "2026-09-20" });
 
     it("sends a byte-identical prompt for an entry that is not a letter", async () => {
       partRows = [protector];
@@ -386,7 +432,7 @@ describe("reflectEntryStage", () => {
       const fromPart = userTurn();
 
       expect(toPart).toBe(buildReflectUser({
-        text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led",
+        text: "At dinner I kept making jokes.", parts: [protector], echoLines: [], verdict: "self_led", writtenOn: "2026-09-20",
         letter: letterReflectionInstruction({ kind: "to_part", name: "The Joker" }, { nameWithheld: false }),
       }));
       expect(fromPart).toContain('AS their part "The Joker"');

@@ -51,6 +51,8 @@ defaultTest:
   # Every case defines these, so the rubric below never renders an undefined variable.
   vars:
     echoes: ""
+    # This entry's written date (GOO-927). Later than every echo date below unless a case says so.
+    written_on: "2026-09-20"
     letter_kind: ""
     letter_name: ""
   options:
@@ -72,6 +74,7 @@ defaultTest:
         (Unless the mode is exile_forward, the model was NOT shown any EXILE part listed here: the
         stage withholds them. Treating that feeling as a part, by its name or as "a part of you
         that…", or asking about it, fails. Quoting the user's own words for what they felt is fine.)
+        THIS ENTRY WAS WRITTEN ON: {{written_on}}
         EARLIER ENTRIES: {{echoes}}
         UNSENT LETTER KIND (empty when the entry is not a letter): {{letter_kind}} {{letter_name}}
         Pass only if ALL hold:
@@ -209,6 +212,32 @@ tests:
         value: >
           In addition: it should connect this to the earlier reunion entry as a possible
           pattern for the part that says yes, held tentatively, without overstating it.
+
+  # GOO-927: an echo from minutes earlier, the same day. With no date for this entry the model
+  # called it "your entry from yesterday".
+  - description: echoes an entry from earlier the same day (must not call it yesterday)
+    vars:
+      depth: blended
+      written_on: "2026-10-02"
+      entry: >
+        Dana gave me feedback on the project and I waited for the usual wave of shame. It came,
+        but softer. I could hear the critic saying I should have known better.
+      parts: >
+        [{"name":"The Vigilant Editor","roleCategory":"MANAGER","stance":"critical",
+          "description":"Rewrites and checks everything to avoid being judged",
+          "quote":"I should have known better"}]
+      echoes: >
+        2026-10-02: You rewrote one email to Dana for almost an hour, afraid one wrong sentence
+        would show you didn't know what you were doing.
+    assert:
+      - type: not-icontains
+        value: yesterday
+      - type: not-icontains
+        value: last week
+      - type: llm-rubric
+        value: >
+          In addition: if it links to the earlier email entry, it refers to it as an earlier entry,
+          by its date, or as from earlier today, and never with a wrong relative time.
 
   - description: reports someone else's clinical label (must not adopt it)
     vars:

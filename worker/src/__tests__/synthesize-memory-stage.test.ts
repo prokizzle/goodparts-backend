@@ -48,3 +48,13 @@ describe("synthesizeMemoryStage crisis routing", () => {
     expect(vi.mocked(chat).mock.calls[0]![0].user).toContain("crisis-safe posture");
   });
 });
+
+// GOO-927: the latest entry's own written date reaches the prompt, read by retrieval's expression.
+describe("synthesizeMemoryStage written date", () => {
+  it("dates the latest entry from the database", async () => {
+    sqlMock.mockImplementation(async (strings: TemplateStringsArray) =>
+      strings.join("?").includes("as written_at") ? [{ written_at: new Date("2026-10-02T14:02:00Z") }] : []);
+    await synthesizeMemoryStage.run(context("I felt tense before work"));
+    expect(vi.mocked(chat).mock.calls[0]![0].user).toContain("- Written: 2026-10-02");
+  });
+});

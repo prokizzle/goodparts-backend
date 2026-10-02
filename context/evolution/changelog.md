@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-02 — Reflect and synthesize prompts date the current entry (GOO-927)
+
+- The reflect prompt listed earlier entries with their written dates but never said when the
+  current entry was written, so the model guessed: an entry from three minutes earlier became
+  "your entry from yesterday". Synthesizing had the same gap: its echoes were dated, the latest
+  and recent entries were not.
+- `worker/src/stages/writtenDate.ts`: `writtenDate()` and `UNDATED_ENTRY`, shared by both stages.
+- Reflect: the user turn opens with `THIS ENTRY WAS WRITTEN ON:` (retrieval's effective date,
+  `coalesce(occurred_at, created_at)`, or "no date" for an undated import). SYSTEM says to refer to
+  an earlier entry by its date or as "an earlier entry", never with relative time unless the dates
+  make it exact.
+- Synthesize: the latest entry gets a `- Written:` line read with the same expression, recent
+  entries are dated, and SYSTEM bans "yesterday", "today" and "last week", since insights stay on
+  screen for days.
+- Eval mirrors and sync tests follow; `reflect-entry.eval.yaml` gains a same-day echo case.
+  Takes effect on the next worker deploy.
+
 ## 2026-10-02 — Operator deletion on a rights request: operator_delete_account (GOO-895, GOO-668 C7)
 
 - The gap: a deletion done from the dashboard (Delete user, `auth.admin.deleteUser`) is a plain
