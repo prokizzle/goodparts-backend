@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-02 — The anonymous-account retention period is published (GOO-934)
+
+- goodparts-web `/privacy` and `/consumer-health-privacy`, and the GoodParts app (Settings and
+  Privacy & data, JS only), now state that an anonymous account unused for 12 months is deleted
+  with its journal, like an account deletion, and that signing in or using the app keeps it. This
+  is the notice GOO-898's sweep requires 30 days before its first live run.
+
 ## 2026-10-02 — entry_parts drops six never-written columns (GOO-929)
 
 - Backend and goodparts-web: `20261002000011` drops `entry_parts.confidence`, `intensity`,
