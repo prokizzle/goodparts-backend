@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-10-01 — Breach runbook: five more states, evidence export and key-compromise procedure (GOO-903)
+
+- Compliance: `breach-runbook.md` now pre-loads New York, Vermont, Texas, Florida and Colorado
+  next to NV, CT, WA and CA, each with a decision tree, deadline rows, a recipient row and a
+  template. New York (GBL 899-aa) and Texas (521.002(a)(2)(B)) need no name: an identifier plus
+  health information is enough, so the 60 anonymous accounts in the tabletop's Scenario A are
+  reportable there, and New York's Attorney General, Department of State and State Police get
+  notice at any count. Vermont's Attorney General preliminary notice (14 business days,
+  9 V.S.A. 2435(b)(3)(B)) is now the first clock, with a house deadline of day 10. Every other
+  jurisdiction runs on a catch-all rule (regulator preliminary notice by day 10, individuals by
+  day 30) until it is researched; the owner signs that decision before launch. Not legal advice.
+- Compliance: new `breach-containment-recipes.md` holds the day-0 Supabase log export (7 daily
+  pulls of `edge_logs`, `auth_logs`, `auth_audit_logs`, `postgres_logs`, `function_edge_logs`
+  and `storage_logs` through the Management API or MCP), every project id, region and account,
+  and a key-compromise procedure that revokes an `sb_secret_` key on its own and spells out what
+  turning off the legacy keys breaks. The tabletop script moved to `breach-tabletop.md`.
+- Gaps recorded, not filed: research for the remaining jurisdictions, and moving the apps and
+  three Edge Functions off the legacy `anon` and `service_role` keys.
+
+## 2026-10-01 — Breach-notification runbook (GOO-903)
+
+- Compliance: new `context/compliance/` holds `breach-runbook.md`, `incident-record-template.md`
+  and `breach-notice-templates.md`. The runbook covers all four apps under the FTC Health Breach
+  Notification Rule (16 CFR Part 318) and NRS 603A.220, CGS 36a-701b, RCW 19.255 and Cal. Civ.
+  Code 1798.82, read strictly. It sets a house deadline of day 30 for every individual notice,
+  because California (SB 446, in force 2026-01-01) and Washington cap notice at 30 days. It
+  includes a decision tree for each regime, a cited deadline table and a tabletop script. It is
+  not legal advice. It supersedes the HBNR incident procedure in
+  `apps/goodparts-web/GOO-654-LAUNCH.md`, except for that file's session-revocation steps.
+- Gaps recorded for filing, not filed: an in-app security notice channel (none exists), a
+  primary-contact and E-SIGN consent capture, a toll-free breach line, log retention past 7
+  days, and the backup owner (still a placeholder).
+
 ## 2026-10-01 — In-app privacy requests with a reference on the spot (GOO-668)
 
 - Backend: `backend/supabase/migrations/20261001000008_in_app_rights_requests.sql` adds
