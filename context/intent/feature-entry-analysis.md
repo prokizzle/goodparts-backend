@@ -12,8 +12,11 @@ Analysis produces, for each entry:
   about, short enough to fit on one line of an entry card, with no wrapping quotes
   or trailing punctuation. Entries recorded before titles existed simply have none
   and fall back to a snippet of their text.
-- **A primary mood with an intensity** — one named feeling that dominated the
-  entry, plus how strong it was on a fixed scale, so moods can be compared and
+- **A primary mood with a score** — one named feeling that dominated the entry
+  (stored lowercase), plus how good or bad the user felt overall on a fixed scale:
+  1 (very low) to 10 (very good), 5 neutral or mixed. The score is valence, not
+  intensity (GOO-930): strong anxiety scores low, deep calm high. A score off that
+  scale is stored as none rather than forced into it, so moods can be compared and
   tracked across entries rather than read one at a time.
 - **Themes** — the recurring subjects the entry touched on.
 - **A summary** — a short, warm, non-clinical restatement of what the user said.
@@ -63,8 +66,9 @@ notice themselves in.
 
 Each output earns its place. The title makes a list of entries scannable — without
 it, a journal is a column of indistinguishable timestamps. Mood as a named feeling
-plus an intensity is what makes trends possible at all; a mood with no scale can
-be read but not compared. Themes and summary let a user recall an entry without
+plus a score on one defined scale is what makes trends possible at all; a mood with
+no scale, or a score whose meaning changed between models, can be read but not
+compared. Scores written before the scale was defined were cleared (GOO-930). Themes and summary let a user recall an entry without
 rereading it. And the parts are the whole point of the product's IFS framing —
 they are how a user starts to see "the one that panics about money" as a
 recognizable, recurring, workable character rather than an undifferentiated bad
@@ -93,7 +97,7 @@ work. A stated failure plus a retry keeps the user in control of their own journ
 - [x] An analyzed entry has a short headline title that fits one line on an entry
       card, free of wrapping quotes and trailing punctuation.
 - [x] Entries that predate titles have none and fall back to a snippet of their text.
-- [x] An analyzed entry has one primary mood plus an intensity on a fixed scale.
+- [x] An analyzed entry has one lowercase primary mood plus a score from 1 (very low) to 10 (very good), or no score when the model gave none on that scale.
 - [x] An analyzed entry has a list of themes.
 - [x] An analyzed entry has a short, warm, non-clinical summary.
 - [x] An analyzed entry lists the IFS parts that showed up in it, each with a role

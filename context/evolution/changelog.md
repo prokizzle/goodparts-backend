@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-02 — Retire the undefined-scale mood scores; lowercase mood labels (GOO-930 part 2)
+
+- `20261002000012_backfill_mood_scale.sql` runs `backfill_mood_scale('2026-10-02T20:36:00Z')`:
+  every `mood_score` whose entry has no `'analyzing'` llm_calls row at or after the cutoff is set
+  to null, and every `mood_primary` is lowercased and trimmed. Nick approved option A on
+  2026-10-02. The cutoff is the #798 worker deploy (100% traffic 20:20:34Z) plus 15 minutes.
+  The score is keyed on the latest analyzing run, not `entries.updated_at`, which later edits bump.
+- Production aggregate before writing it (20:21:57Z): 84 scores to clear (14 with no analyzing
+  row), none on the new scale yet, 39 labels to normalise (48 distinct become 39).
+  Re-run at 21:01:08Z after the window closed: unchanged, 0 analyses after the cutoff.
+- `context/intent/feature-entry-analysis.md` now defines the score as valence, not intensity.
+- The function stays, revoked from every client role; `backfill_mood_scale_test.sql` holds its
+  rule on both sides of the cutoff.
+
 ## 2026-10-02 — Drop the entry_parts columns nothing ever wrote (GOO-929)
 
 - `entry_parts.confidence`, `intensity`, `emotions`, `behaviors`, `strategies` and `sensations`
@@ -15,7 +29,6 @@
   so it stops carrying the empty keys. `sharing-consent.ts`'s consent text still names emotions,
   behaviours, strategies and sensations: it now over-discloses, and is left for a consent-text
   revision rather than edited in place.
-
 ## 2026-10-02 — Mood score has a defined scale; mood labels are lowercase (GOO-930)
 
 - `mood.score` had no definition, so the models disagreed: DeepSeek V4 scored intensity
