@@ -1,5 +1,70 @@
 # Changelog
 
+## 2026-10-02 — Withdrawals of consent are per app (GOO-836, ADR 021 D3)
+
+- `20261002000008_withdrawals_by_app.sql`: `processing_withdrawals.app` (NOT NULL DEFAULT
+  `goodparts`, CHECK on the four registry keys, validated) and
+  `rights_request_withdrawal_history.app` (the same). The unique active index is now
+  `processing_withdrawals_active_app_scope (user_id, app, scope) where reinstated_at is null`;
+  `processing_withdrawals_active_scope` is dropped last in the file, after every body that
+  inferred it is replaced. Production held no withdrawal rows, so the default is the backfill.
+- The old signatures mean GoodParts and keep their grants: `has_withdrawn_processing(uuid, text)`
+  (about twenty SQL gates and recall-answer), `withdraw_account_processing(text)`,
+  `reinstate_account_processing(text)`, `current_processing_withdrawals()` and
+  `active_processing_withdrawals(uuid)`. Shipped app bundles and the web connector need no change.
+- New, for `authenticated`: `withdraw_account_processing(text, text)`,
+  `reinstate_account_processing(text, text)` (replays GoodParts' queues only for a GoodParts
+  collection reinstatement), `current_processing_withdrawals(text)` and
+  `active_processing_withdrawals(uuid, text)` (both add `app`), `withdraw_processing_all_apps(text)`
+  (one row per app) and `processing_withdrawn_for_me(text, text)`. Internal:
+  `has_withdrawn_processing(uuid, text, text)`. Each refuses an unknown app with 22023
+  `unknown_withdrawal_app`.
+- `operator_withdraw_account_processing` gains a required `p_app` (a registry key or `all`) and the
+  four-argument form is dropped; `GOO-654-LAUNCH.md` has the call. An unscoped emailed request is
+  `all`.
+- BecomingOne and Shanks: restrictive `<table>_insert_collection_withdrawn` and
+  `<table>_update_collection_withdrawn` on `reflections`, `meditation_sessions`,
+  `shanks_reflections` and `shanks_meditation_sessions` refuse (42501) a new row or an edit while
+  the caller has withdrawn collection in that app. SELECT and DELETE stay open.
+- Consent ledger: `stamp_consents_on_withdrawal` stamps only the withdrawal's app; `grant_consent`
+  refuses, and checks for a superseding withdrawal, in its own app only; `revoke_consent` withdraws
+  the app it names; a claim stamps a carried grant only for a destination withdrawal of its app.
+- `claim_anonymous_data` matches and re-creates withdrawals on `(app, scope)`, restated from
+  `20261001000003` with only those lines changed; `retain_withdrawal_history_on_user_delete`
+  copies `app`.
+- `delete_app_data(p_app)` is unchanged and deletes no consent or withdrawal row: deleting a
+  withdrawal would lift that app's gate. pgTAP proves both apps' rows survive and each gate still
+  refuses.
+- Worker: every read of `processing_withdrawals` names `app = 'goodparts'`
+  (`withdrawalGate.ts`, `db.ts`, `recallEvidence.ts`), held by
+  `withdrawal-reads-are-goodparts.test.ts`, so another app's withdrawal neither stops a GoodParts
+  entry nor is stamped `effective_at` by the confirming pass. Deploy only after the migration is
+  live; until then the old revision over-refuses (safe) but its confirming pass would stamp
+  non-GoodParts episodes, so record none until the new revision serves.
+- Tests: `withdrawals_by_app_test.sql` (110); `client_grant_surface_test.sql` gains the six doors
+  and eight policies; the operator calls in three suites pass `p_app`. Review mutants are covered:
+  a Shanks-only withdrawal refuses Shanks inserts and edits and admits BecomingOne's and
+  GoodParts', each policy's `WITH CHECK` is held to its own app, and a claim with BecomingOne
+  active on both sides (and claim 7's dates) proves an anonymous episode is absorbed only into the
+  destination's episode of the same app, never back-dating another app's.
+- `rights_request_withdrawal_history.superseded_by_deletion`'s comment says the flag separates
+  verified from unverified for GoodParts rows only; other apps' active episodes are always
+  flagged, though BecomingOne's and Shanks' RLS gates applied synchronously.
+- Not closed: Simple Rituals has no Supabase gate (data in Firebase), and the shipped BecomingOne
+  build's Firestore reflection sync is outside the new policies, so a `simplerituals`,
+  `becomingone` or `all` withdrawal needs a hand-stop in Firebase (`GOO-654-LAUNCH.md`). For the
+  same reason `withdraw_processing_all_apps` and `withdraw_account_processing(scope,
+  'simplerituals')` are not to be offered by a client yet (their comments say so). Other apps'
+  `effective_at` stays null; BecomingOne and Shanks clients see a raw 42501; `p_app` is
+  client-supplied until GOO-857.
+- Shipped GoodParts bundles labelled their privacy controls "Account-wide"; once this applies,
+  their `withdraw_account_processing(scope)` withdraws GoodParts only. Enforcement is unchanged
+  (every gate already read GoodParts), but the ledger no longer stamps other apps' grants. The
+  OTA with the "GoodParts controls" copy ships with this change: publish it promptly after merge
+  and confirm it with `eas workflow:runs`.
+- Ordering: this lands before GOO-892, which was renumbered to `20261002000009` so it sorts after
+  `20261002000008`. No migration uses `20261002000007`.
+
 ## 2026-10-02 — Per-app deletion: `delete_app_data(p_app)` (GOO-835)
 
 - `20261002000006_delete_app_data.sql`: `delete_app_data(p_app text) returns jsonb`, SECURITY

@@ -203,7 +203,7 @@ select throws_ok(
 -- shape GOO-657 closed.
 select throws_ok(
   $$ select public.operator_withdraw_account_processing(
-       'b2222222-2222-2222-2222-222222222222', 'collection') $$,
+       'b2222222-2222-2222-2222-222222222222', 'collection', null, null, 'goodparts') $$,
   '42501', null, 'an authenticated user cannot withdraw on behalf of another account'
 );
 
@@ -215,7 +215,7 @@ set local role postgres;
 select is(
   (select public.operator_withdraw_account_processing(
      'b2222222-2222-2222-2222-222222222222', 'collection', 'ticket 41',
-     now() - interval '3 days'))::date,
+     now() - interval '3 days', 'goodparts'))::date,
   (now() - interval '3 days')::date,
   'an operator-recorded withdrawal keeps the receipt time, not the processing time'
 );
@@ -223,7 +223,7 @@ select is(
 select throws_ok(
   $$ select public.operator_withdraw_account_processing(
        'a1111111-1111-1111-1111-111111111111', 'optional_sharing', null,
-       now() + interval '1 day') $$,
+       now() + interval '1 day', 'goodparts') $$,
   '22023', null, 'a receipt time in the future is rejected rather than clamped'
 );
 
@@ -283,7 +283,7 @@ select is(
 -- lifts before the drain finishes is exactly the one a late drain must not stamp.
 set local role postgres;
 select public.operator_withdraw_account_processing(
-  'b2222222-2222-2222-2222-222222222222', 'optional_sharing', 'ticket 42');
+  'b2222222-2222-2222-2222-222222222222', 'optional_sharing', 'ticket 42', null, 'goodparts');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
@@ -335,7 +335,8 @@ select throws_ok(
 -- owed.
 set local role postgres;
 select public.operator_withdraw_account_processing(
-  'b2222222-2222-2222-2222-222222222222', 'collection', 'ticket 43', now() - interval '9 days');
+  'b2222222-2222-2222-2222-222222222222', 'collection', 'ticket 43', now() - interval '9 days',
+  'goodparts');
 select is(
   (select requested_at from public.processing_withdrawals
     where user_id = 'b2222222-2222-2222-2222-222222222222'
@@ -346,7 +347,7 @@ select is(
 
 -- And not the other way. A later receipt must never shorten the window.
 select public.operator_withdraw_account_processing(
-  'b2222222-2222-2222-2222-222222222222', 'collection', 'ticket 44', now());
+  'b2222222-2222-2222-2222-222222222222', 'collection', 'ticket 44', now(), 'goodparts');
 select is(
   (select requested_at from public.processing_withdrawals
     where user_id = 'b2222222-2222-2222-2222-222222222222'

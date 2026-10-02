@@ -226,6 +226,17 @@ select set_eq(
        ('active_processing_withdrawals()',                    'authenticated'),
        ('reinstate_account_processing(text)',                'authenticated'),
        ('withdraw_account_processing(text)',                 'authenticated'),
+       -- GOO-836: the same doors per app. The one-argument forms above are GoodParts'. Each takes
+       -- the account from auth.uid(); the three-argument has_withdrawn_processing and the
+       -- five-argument operator path take a uid and hold no client grant.
+       ('active_processing_withdrawals(uuid,text)',          'authenticated'),
+       ('current_processing_withdrawals(text)',              'authenticated'),
+       ('reinstate_account_processing(text,text)',           'authenticated'),
+       ('withdraw_account_processing(text,text)',            'authenticated'),
+       ('withdraw_processing_all_apps(text)',                'authenticated'),
+       -- The predicate of the BecomingOne and Shanks *_collection_withdrawn policies. It answers
+       -- only about auth.uid(), so a client can ask only about itself.
+       ('processing_withdrawn_for_me(text,text)',            'authenticated'),
        -- GOO-668 C3: the requester's own door to the rights record. Both take the account from
        -- auth.uid() and assert the expected caller; the table and the operator RPCs stay closed.
        ('my_rights_requests()',                              'authenticated'),
@@ -320,8 +331,10 @@ select is_empty(
 --     table, command, roles and permissiveness -- not by predicate text, which renders
 --     differently across PostgreSQL versions. scripts/check-grant-drift.mjs runs this same query
 --     against production daily and diffs it against these rows, so a policy created out of
---     band is caught within a day rather than in the next audit. The four RESTRICTIVE rows are
---     GOO-834's: they AND onto owner_all and refuse the ChatGPT connector's token (client_id).
+--     band is caught within a day rather than in the next audit. The four RESTRICTIVE ALL rows are
+--     GOO-834's: they AND onto owner_all and refuse the ChatGPT connector's token (client_id). The
+--     eight RESTRICTIVE INSERT/UPDATE rows are GOO-836's: they refuse new BecomingOne and Shanks
+--     records while the caller has withdrawn collection in that app.
 -- ---------------------------------------------------------------------------
 select set_eq(
   $$ select tablename::text, policyname::text, cmd::text, array_to_string(roles, ',')::text, permissive::text
@@ -340,6 +353,8 @@ select set_eq(
        ('insights',                   'insights_update_isread',               'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('meditation_sessions',        'meditation_sessions_owner_all',        'ALL', 'authenticated', 'PERMISSIVE'),
        ('meditation_sessions',        'meditation_sessions_no_oauth_client',  'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_sessions',        'meditation_sessions_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_sessions',        'meditation_sessions_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
        ('meditations',                'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
        ('memory',                     'memory_owner_all',                     'ALL', 'authenticated', 'PERMISSIVE'),
        ('part_merge_history',         'part_merge_history_owner',             'ALL', 'public', 'PERMISSIVE'),
@@ -355,13 +370,19 @@ select set_eq(
        ('prompts',                    'prompts_select_own',                   'SELECT', 'authenticated', 'PERMISSIVE'),
        ('reflections',                'reflections_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
        ('reflections',                'reflections_no_oauth_client',          'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('reflections',                'reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('reflections',                'reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
        ('shanks_chunks',              'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
        ('shanks_courses',             'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
        ('shanks_meditation_sessions', 'shanks_meditation_sessions_owner_all', 'ALL', 'authenticated', 'PERMISSIVE'),
        ('shanks_meditation_sessions', 'shanks_meditation_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('shanks_meditation_sessions', 'shanks_meditation_sessions_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('shanks_meditation_sessions', 'shanks_meditation_sessions_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
        ('shanks_meditations',         'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
        ('shanks_reflections',         'shanks_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
-       ('shanks_reflections',         'shanks_reflections_no_oauth_client',   'ALL', 'authenticated', 'RESTRICTIVE')
+       ('shanks_reflections',         'shanks_reflections_no_oauth_client',   'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('shanks_reflections',         'shanks_reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('shanks_reflections',         'shanks_reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE')
   $$,
   'public carries exactly the policies the migrations create, and no others'
 );

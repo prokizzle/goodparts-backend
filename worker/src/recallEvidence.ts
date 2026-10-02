@@ -162,6 +162,7 @@ export async function readRecallEvidence(
         select user_id
           from public.processing_withdrawals
          where user_id = ${userId}
+           and app = 'goodparts'
            and scope = 'collection'
            and reinstated_at is null
          limit 1

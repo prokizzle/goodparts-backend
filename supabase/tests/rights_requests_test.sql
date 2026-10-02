@@ -740,7 +740,7 @@ select is((select count(*)::int from public.rights_request_withdrawal_history
 -- delete_account before record_withdrawal_effective ran.
 select ok(
   public.operator_withdraw_account_processing(
-    'a6680000-0000-0000-0000-0000000000eb', 'collection', 'rehearsal') is not null,
+    'a6680000-0000-0000-0000-0000000000eb', 'collection', 'rehearsal', null, 'goodparts') is not null,
   'the operator records Reh''s withdrawal');
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a6680000-0000-0000-0000-0000000000eb","role":"authenticated","is_anonymous":true}';

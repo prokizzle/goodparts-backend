@@ -34,8 +34,10 @@ Folding withdrawals into consent rows would restate every gate for no benefit.
   older than any withdrawal of its scope, reinstated or not (`requested_at > granted_at`), is
   refused with the same `processing_withdrawn`, so a grant given offline or held unsent by an
   older bundle cannot come back live past a withdrawal.
-- **Until GOO-836** the trigger stamps the matching kind for every app (the safe over-revoke).
-  GOO-836 narrows it to the withdrawal's app.
+- **Per app since GOO-836** (`20261002000008`): the trigger stamps only the withdrawal's app,
+  `grant_consent` refuses only while its own app is withdrawn (and only for a grant older than a
+  withdrawal of that app), and a claim stamps a carried row only for a destination withdrawal of
+  that row's app. Before it the trigger stamped every app (the safe over-revoke).
 
 **The registry.** `public.consent_disclosures (kind, app, version, text_sha256, published_at,
 retired_at)` lists every text a person could have been shown. `consents` references it by
@@ -58,10 +60,10 @@ method; never returned to a client). One live row per account, kind, app and ver
 (anonymous sessions included). `grant_consent` takes the account lock and checks the account still
 exists, like `submit_rights_request`; new records are limited to 30 a day (`rate_limits` bucket
 `consents`), idempotent hits are free. `revoke_consent` for collection or sharing delegates to
-`withdraw_account_processing`, so the withdrawal is the revoke: `revoke_consent('collection', app)`
-stops ALL journaling for the account in every app, not only cloud transcription, and `p_app` is
-ignored for those two kinds. Nothing calls it today; GOO-836 (and GOO-852 for its SMS kind) must
-not read it as an app-scoped or cloud-only revoke. Owner read is `my_consents()`, not
+`withdraw_account_processing(scope, p_app)`, so the withdrawal is the revoke:
+`revoke_consent('collection', app)` stops ALL collection in that app, not only cloud
+transcription (GOO-836 made it per app; before, it withdrew every app and ignored `p_app`).
+Nothing calls it today; GOO-852 must not read it as a cloud-only revoke. Owner read is `my_consents()`, not
 an RLS SELECT policy, so `evidence` and the client key stay unreadable; the table holds no client
 privilege and service_role holds SELECT only (the `rights_requests` lockdown). `sms_verification`
 and the operator channel are service-only; their writer (`record_consent_service`, GOO-852) and

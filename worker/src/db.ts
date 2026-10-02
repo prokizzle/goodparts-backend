@@ -267,7 +267,8 @@ export async function parkWithdrawnMessage(
     }
     const active = await tx<{ active: boolean }[]>`
       select exists (select 1 from public.processing_withdrawals
-        where user_id = ${userId} and scope = 'collection' and reinstated_at is null) as active
+        where user_id = ${userId} and app = 'goodparts' and scope = 'collection'
+          and reinstated_at is null) as active
     `;
     // Scoped by OWNER as well as by entry, matching the entries update below. The owner
     // re-read above is what proves the entry has not moved, but this statement is the one
@@ -1287,6 +1288,7 @@ export async function finishStrandedCompletion(
             select 1
               from public.processing_withdrawals
              where user_id = ${userId}
+               and app = 'goodparts'
                and scope = 'collection'
                and reinstated_at is null
           ) as active

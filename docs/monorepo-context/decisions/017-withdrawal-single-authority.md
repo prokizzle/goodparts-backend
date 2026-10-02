@@ -42,6 +42,11 @@ keeping its own.
 The two scopes stay distinct at every gate: withdrawing optional sharing does not stop a plain
 entry submit, and no read path is gated.
 
+Since GOO-836 (ADR 021 D3) the record is keyed by app as well: each row carries `app`, and each
+app's gates read only their own rows. The signatures above are GoodParts'; BecomingOne and
+Shanks refuse new records through restrictive RLS on their own tables, and a company-wide
+withdrawal writes one row per app (`withdraw_processing_all_apps`).
+
 ## Rationale
 
 The base migration records it: "Landing the record first means each of those has one

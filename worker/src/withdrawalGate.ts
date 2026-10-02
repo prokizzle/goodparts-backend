@@ -5,6 +5,12 @@ import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 // rows has_withdrawn_processing does — an active collection withdrawal, in force
 // from requested_at — and the confirming pass is the only writer of effective_at,
 // through record_withdrawal_effective so a reinstated episode cannot be stamped.
+//
+// Every read names app = 'goodparts' (GOO-836): withdrawals are per app, and the
+// queues, entries and vendor transcripts this worker drains are GoodParts' alone.
+// Another app's withdrawal neither stops a GoodParts entry nor is confirmed here —
+// nothing in this worker measures that app's enforcement, so its effective_at stays
+// null. Deploy only after migration 20261002000008 is live: the column is new.
 
 export type CollectionGate = "proceed" | "stop" | "unknown";
 
@@ -20,6 +26,7 @@ export async function collectionGate(userId: string): Promise<CollectionGate> {
       select user_id
         from public.processing_withdrawals
        where user_id = ${userId}
+         and app = 'goodparts'
          and scope = 'collection'
          and reinstated_at is null
        limit 1
@@ -390,6 +397,7 @@ export async function enqueueUnlessWithdrawn(
         select 1
           from public.processing_withdrawals
          where user_id = ${userId}
+           and app = 'goodparts'
            and scope = 'collection'
            and reinstated_at is null
       ) as withdrawn
@@ -474,6 +482,7 @@ export async function reserveTranscriptionSubmission(
           select 1
             from public.processing_withdrawals
            where user_id = ${userId}
+             and app = 'goodparts'
              and scope = 'collection'
              and reinstated_at is null
         ) as withdrawn
@@ -568,6 +577,7 @@ export async function withholdCompletedTranscription(
         select 1
           from public.processing_withdrawals
          where user_id = ${userId}
+           and app = 'goodparts'
            and scope = 'collection'
            and reinstated_at is null
       ) as withdrawn
@@ -661,7 +671,8 @@ export async function confirmEnforcedCollectionWithdrawals(): Promise<number> {
   const episodes = await sql<{ id: string; user_id: string }[]>`
     select w.id, w.user_id
       from public.processing_withdrawals w
-     where w.scope = 'collection'
+     where w.app = 'goodparts'
+       and w.scope = 'collection'
        and w.reinstated_at is null
      order by w.requested_at
   `;
@@ -685,6 +696,7 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
       select w.effective_at
         from public.processing_withdrawals w
        where w.id = ${id}::bigint
+         and w.app = 'goodparts'
          and w.scope = 'collection'
          and w.reinstated_at is null
     `;
@@ -722,6 +734,7 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
       select w.id
         from public.processing_withdrawals w
        where w.id = ${id}::bigint
+         and w.app = 'goodparts'
          and w.reinstated_at is null
          and w.effective_at is null
          and not exists (

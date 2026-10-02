@@ -287,7 +287,7 @@ select ok(
 reset role;
 select lives_ok(
   $$ select public.operator_withdraw_account_processing(
-       'c8930000-0000-0000-0000-0000000000b2', 'collection', 'ticket 893') $$,
+       'c8930000-0000-0000-0000-0000000000b2', 'collection', 'ticket 893', null, 'goodparts') $$,
   'an operator records a withdrawal for Ben');
 select is(
   (select revoked_by from public.consents where id = (select (r->>'id')::bigint from _ben2)),
