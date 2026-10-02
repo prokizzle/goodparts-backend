@@ -1,0 +1,376 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import {
+  FIELD_MAP,
+  PASSWORD_SETS,
+  checkDefaultBranch,
+  diffAuth,
+  fetchJson,
+  localAuthValues,
+  missingApiFields,
+  prodInTomlTerms,
+  redactValue,
+  runDriftCheck,
+  validateManifest,
+} from './check-auth-drift.mjs';
+
+const SCRIPT_URL = new URL('./check-auth-drift.mjs', import.meta.url);
+const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
+const MANIFEST_URL = new URL('../supabase/manifests/auth-config-drift.json', import.meta.url);
+const REF = 'leedktubqleobkmejral';
+
+const TOML = [
+  '[auth]',
+  'enabled = true',
+  'site_url = "http://127.0.0.1:3000"',
+  'additional_redirect_urls = ["https://127.0.0.1:3000"]',
+  'enable_signup = true',
+  '',
+  '[auth.email]',
+  'enable_confirmations = false',
+  'max_frequency = "1s"',
+  '',
+  '[auth.sms]',
+  'template = "Your code is {{ `{{ .Code }}` }}"',
+  '',
+  '[auth.sms.twilio]',
+  'auth_token = "env(SUPABASE_AUTH_SMS_TWILIO_AUTH_TOKEN)"',
+  '',
+  '[auth.external.apple]',
+  'secret = "env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET)"',
+].join('\n');
+
+/** Production as the fixture TOML would push it: no drift at all. */
+const PROD_MATCHING = {
+  site_url: 'http://127.0.0.1:3000',
+  uri_allow_list: 'https://127.0.0.1:3000',
+  disable_signup: false,
+  mailer_autoconfirm: true,
+  smtp_max_frequency: 1,
+  sms_template: 'Your code is {{ .Code }}',
+  external_apple_secret: 'super-secret-apple-key',
+  sms_twilio_auth_token: 'super-secret-twilio-token',
+};
+
+const SITE_URL_ENTRY = {
+  toml_key: 'auth.site_url',
+  api_field: 'site_url',
+  local: 'http://127.0.0.1:3000',
+  prod: 'https://app.example.com',
+  reason: 'local dev serves on 127.0.0.1',
+};
+
+/** The fixture with an (empty) Twilio account SID, a secret-named field. */
+const WITH_SID = TOML.replace('auth_token = ', 'account_sid = ""\nauth_token = ');
+
+const manifest = (differences = []) => ({ project_ref: REF, differences });
+
+test('localAuthValues reads config.toml values in comparable form', () => {
+  const values = localAuthValues(TOML);
+  assert.equal(values.get('auth.site_url'), 'http://127.0.0.1:3000');
+  assert.deepEqual(values.get('auth.additional_redirect_urls'), ['https://127.0.0.1:3000']);
+  assert.equal(values.get('auth.email.max_frequency'), 1, 'durations become seconds');
+  assert.equal(values.get('auth.sms.template'), 'Your code is {{ .Code }}', 'Go template escape removed');
+  assert.equal(values.get('auth.email.enable_confirmations'), false);
+  assert.ok(!values.has('auth.external.apple.secret'), 'env() secrets are never read as values');
+});
+
+test('localAuthValues fails closed on a duplicate or an unknown [auth] key', () => {
+  assert.throws(() => localAuthValues(`${TOML}\n[auth]\nsite_url = "x"`), /set 2 times/);
+  assert.throws(() => localAuthValues(`${TOML}\n[auth]\nbrand_new_setting = true`), /auth\.brand_new_setting/);
+});
+
+test('localAuthValues never reads a single-quoted env() secret as a value', () => {
+  const text = `${TOML}\n[auth.sms.twilio]\naccount_sid = 'env(TWILIO_SID)'`;
+  assert.throws(() => localAuthValues(text), /holds a secret/);
+});
+
+test('localAuthValues sees a table whose name is spelled with escapes', () => {
+  // "\u0061uth" is `auth` to the CLI; a reader that kept `u0061uth` would drop the table and
+  // compare less than it claims (Copilot on #785).
+  const values = localAuthValues(`${TOML}\n["\\u0061uth".rate_limit]\nemail_sent = 2`);
+  assert.equal(values.get('auth.rate_limit.email_sent'), 2);
+});
+
+test('localAuthValues ignores keys outside [auth]', () => {
+  assert.ok(!localAuthValues(`${TOML}\n[storage]\nfile_size_limit = "50MiB"`).has('storage.file_size_limit'));
+});
+
+test('prodInTomlTerms inverts, splits and maps fields back to TOML keys', () => {
+  const prod = prodInTomlTerms(PROD_MATCHING);
+  assert.equal(prod.get('auth.enable_signup'), true, 'disable_signup is inverted');
+  assert.equal(prod.get('auth.email.enable_confirmations'), false, 'mailer_autoconfirm is inverted');
+  assert.deepEqual(prod.get('auth.additional_redirect_urls'), ['https://127.0.0.1:3000']);
+  assert.deepEqual(prodInTomlTerms({ uri_allow_list: '' }).get('auth.additional_redirect_urls'), []);
+  assert.equal(prodInTomlTerms({ site_url: null }).get('auth.site_url'), '', 'null string is empty');
+});
+
+test('password_requirements maps every CLI value both ways, symbols included', () => {
+  // The symbols set as the Management API's OpenAPI enum spells it (two backslashes).
+  const symbols =
+    'abcdefghijklmnopqrstuvwxyz:ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789:!@#$%^&*()_+-=[]{};\'\\\\:"|<>?,./`~';
+  assert.equal(PASSWORD_SETS.get('lower_upper_letters_digits_symbols'), symbols);
+  for (const [name, chars] of PASSWORD_SETS) {
+    assert.equal(prodInTomlTerms({ password_required_characters: chars }).get('auth.password_requirements'), name);
+    const text = `${TOML}\n[auth]\npassword_requirements = "${name}"`;
+    assert.equal(localAuthValues(text).get('auth.password_requirements'), name);
+  }
+  assert.throws(
+    () => localAuthValues(`${TOML}\n[auth]\npassword_requirements = "digits_only"`),
+    /not one of/,
+  );
+});
+
+test('no drift and an empty manifest passes', () => {
+  const result = diffAuth({ local: localAuthValues(TOML), prod: prodInTomlTerms(PROD_MATCHING), manifest: manifest() });
+  assert.deepEqual(result.failures, []);
+  assert.ok(result.compared >= 5);
+});
+
+test('an undocumented difference fails and names both sides', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://app.example.com' });
+  const { failures } = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest() });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /undocumented drift: auth\.site_url \(site_url\)/);
+  assert.match(failures[0], /http:\/\/127\.0\.0\.1:3000/);
+  assert.match(failures[0], /https:\/\/app\.example\.com/);
+});
+
+test('a documented difference passes', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://app.example.com' });
+  const result = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest([SITE_URL_ENTRY]) });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.documented.length, 1);
+});
+
+test('a manifest entry whose prod value moved fails as stale', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://elsewhere.example.com' });
+  const { failures } = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest([SITE_URL_ENTRY]) });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /stale manifest entry: auth\.site_url.*prod is now "https:\/\/elsewhere/);
+});
+
+test('a manifest entry whose local value moved fails as stale', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://app.example.com' });
+  const local = localAuthValues(TOML.replace('http://127.0.0.1:3000"', 'http://localhost:3000"'));
+  const { failures } = diffAuth({ local, prod, manifest: manifest([SITE_URL_ENTRY]) });
+  assert.match(failures[0], /stale manifest entry: auth\.site_url.*local is now "http:\/\/localhost:3000"/);
+});
+
+test('a manifest entry for a difference that no longer exists fails as stale', () => {
+  const { failures } = diffAuth({
+    local: localAuthValues(TOML),
+    prod: prodInTomlTerms(PROD_MATCHING),
+    manifest: manifest([SITE_URL_ENTRY]),
+  });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /stale manifest entry: auth\.site_url.*no longer differ/);
+});
+
+test('validateManifest rejects malformed entries', () => {
+  assert.deepEqual(validateManifest(manifest([SITE_URL_ENTRY])), []);
+  const cases = [
+    [{ ...SITE_URL_ENTRY, reason: '' }, /reason/],
+    [{ ...SITE_URL_ENTRY, api_field: 'uri_allow_list' }, /api_field/],
+    [{ ...SITE_URL_ENTRY, toml_key: 'auth.nope' }, /not a compared key/],
+  ];
+  for (const [entry, pattern] of cases) {
+    assert.match(validateManifest(manifest([entry])).join('\n'), pattern);
+  }
+  assert.match(
+    validateManifest(manifest([SITE_URL_ENTRY, SITE_URL_ENTRY])).join('\n'),
+    /listed 2 times/,
+  );
+  assert.match(validateManifest({ differences: [] }).join('\n'), /project_ref/);
+  // The sentinel matches any non-empty value, so it must not hide drift on an ordinary field.
+  assert.match(
+    validateManifest(manifest([{ ...SITE_URL_ENTRY, prod: 'secret/omitted' }])).join('\n'),
+    /only for secret-named fields/,
+  );
+});
+
+test('a "secret/omitted" prod value matches any non-empty secret without printing it', () => {
+  const entry = {
+    toml_key: 'auth.sms.twilio.account_sid',
+    api_field: 'sms_twilio_account_sid',
+    local: '',
+    prod: 'secret/omitted',
+    reason: 'fixture',
+  };
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, sms_twilio_account_sid: 'AC-real-sid' });
+  const local = localAuthValues(WITH_SID);
+  const result = diffAuth({ local, prod, manifest: manifest([entry]) });
+  assert.deepEqual(result.failures, []);
+  assert.ok(!JSON.stringify(result).includes('AC-real-sid'));
+});
+
+test('redactValue hides secret-named fields and keeps the rest', () => {
+  assert.equal(redactValue('external_apple_secret', 'abc'), '<redacted>');
+  assert.equal(redactValue('sms_twilio_auth_token', 'abc'), '<redacted>');
+  assert.equal(redactValue('sms_twilio_account_sid', 'AC1'), '<redacted>');
+  assert.equal(redactValue('external_apple_secret', ''), '""', 'empty is safe to show');
+  assert.equal(redactValue('site_url', 'https://x'), '"https://x"');
+});
+
+test('undocumented drift in a secret-named field never prints the value', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, sms_twilio_account_sid: 'AC-real-sid' });
+  const { failures } = diffAuth({ local: localAuthValues(WITH_SID), prod, manifest: manifest() });
+  assert.equal(failures.length, 1);
+  assert.doesNotMatch(failures.join('\n'), /AC-real-sid/);
+  assert.match(failures[0], /<redacted>/);
+});
+
+test('checkDefaultBranch passes when production follows the expected git branch', () => {
+  const branches = [
+    { name: 'feature', is_default: false, project_ref: 'other', git_branch: 'feature' },
+    { name: 'master', is_default: true, project_ref: REF, git_branch: 'main', persistent: false },
+  ];
+  assert.deepEqual(checkDefaultBranch(branches, { projectRef: REF, gitBranch: 'main' }), []);
+  assert.match(
+    checkDefaultBranch(branches, { projectRef: REF, gitBranch: 'release' }).join('\n'),
+    /follows git branch "main", expected "release"/,
+  );
+  assert.match(checkDefaultBranch([], { projectRef: REF, gitBranch: 'main' }).join('\n'), /no default branch/);
+});
+
+test('fetchJson only ever issues GET and sends the token as a bearer header', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, init });
+    return { ok: true, status: 200, json: async () => ({ ok: 1 }) };
+  };
+  assert.deepEqual(await fetchJson('/v1/projects/x/config/auth', 'tok', fakeFetch), { ok: 1 });
+  assert.equal(calls[0].init.method, 'GET');
+  assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
+  assert.equal(calls[0].url, 'https://api.supabase.com/v1/projects/x/config/auth');
+});
+
+test('fetchJson failure reports the status but never the token', async () => {
+  const fakeFetch = async () => ({ ok: false, status: 401, json: async () => ({ message: 'nope' }) });
+  await assert.rejects(fetchJson('/v1/x', 'tok-SECRET', fakeFetch), (error) => {
+    assert.match(error.message, /401/);
+    assert.doesNotMatch(error.message, /tok-SECRET/);
+    return true;
+  });
+});
+
+test('the script has no write path: no non-GET method appears anywhere in its source', () => {
+  const source = readFileSync(SCRIPT_URL, 'utf8');
+  assert.doesNotMatch(source, /\b(PATCH|POST|PUT|DELETE)\b/, 'no write verb in the source');
+  const methods = [...source.matchAll(/method:\s*['"`]?([A-Za-z]+)/g)].map((m) => m[1]);
+  assert.deepEqual([...new Set(methods)], ['GET']);
+  // One network call site, and it is fetchJson's.
+  assert.equal(source.match(/fetchImpl\(/g)?.length, 1);
+});
+
+test('runDriftCheck end to end against fixtures: output redacts secrets and the token', async () => {
+  const lines = [];
+  const fakeFetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.endsWith('/branches')
+        ? [{ is_default: true, project_ref: REF, git_branch: 'main' }]
+        : { ...PROD_MATCHING, site_url: 'https://app.example.com' },
+  });
+  const code = await runDriftCheck({
+    configText: TOML,
+    manifest: { ...manifest([SITE_URL_ENTRY]), integration: { default_git_branch: 'main' } },
+    projectRef: REF,
+    token: 'tok-SECRET',
+    fetchImpl: fakeFetch,
+    log: (line) => lines.push(line),
+  });
+  assert.equal(code, 0, lines.join('\n'));
+  const out = lines.join('\n');
+  assert.match(out, /follows git "main"/);
+  assert.doesNotMatch(out, /tok-SECRET|super-secret/);
+  assert.match(out, /documented: auth\.site_url/);
+});
+
+test('runDriftCheck does not claim production follows main when the branch check failed', async () => {
+  const lines = [];
+  const fakeFetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.endsWith('/branches') ? [{ is_default: true, project_ref: REF, git_branch: 'release' }] : PROD_MATCHING,
+  });
+  const code = await runDriftCheck({
+    configText: TOML,
+    manifest: manifest(),
+    projectRef: REF,
+    token: 'tok',
+    fetchImpl: fakeFetch,
+    log: (line) => lines.push(line),
+  });
+  assert.equal(code, 1);
+  const out = lines.join('\n');
+  assert.match(out, /FAIL production follows git branch "release"/);
+  assert.doesNotMatch(out, /follows git "main"/);
+});
+
+test('missingApiFields names a compared key whose API field production no longer returns', () => {
+  const local = localAuthValues(WITH_SID);
+  assert.deepEqual(missingApiFields(local, { ...PROD_MATCHING, sms_twilio_account_sid: '' }), []);
+  assert.deepEqual(missingApiFields(local, PROD_MATCHING), [
+    'API field sms_twilio_account_sid (auth.sms.twilio.account_sid) is missing from config/auth',
+  ]);
+});
+
+test('runDriftCheck fails when a compared API field is missing, even though the empty values match', async () => {
+  const lines = [];
+  const fakeFetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.endsWith('/branches') ? [{ is_default: true, project_ref: REF, git_branch: 'main' }] : PROD_MATCHING,
+  });
+  const code = await runDriftCheck({
+    configText: WITH_SID,
+    manifest: manifest(),
+    projectRef: REF,
+    token: 'tok',
+    fetchImpl: fakeFetch,
+    log: (line) => lines.push(line),
+  });
+  assert.equal(code, 1);
+  assert.match(lines.join('\n'), /FAIL API field sms_twilio_account_sid \(auth\.sms\.twilio\.account_sid\) is missing/);
+});
+
+test('runDriftCheck fails without a token rather than reporting green', async () => {
+  const lines = [];
+  const code = await runDriftCheck({
+    configText: TOML,
+    manifest: manifest(),
+    projectRef: REF,
+    token: '',
+    fetchImpl: async () => assert.fail('must not fetch without a token'),
+    log: (line) => lines.push(line),
+  });
+  assert.equal(code, 1);
+  assert.match(lines.join('\n'), /SUPABASE_ACCESS_TOKEN/);
+});
+
+test('the committed manifest is well formed and every entry is a compared key', () => {
+  const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
+  assert.deepEqual(validateManifest(committed), []);
+  assert.equal(committed.project_ref, REF);
+});
+
+test('the committed manifest agrees with the committed config.toml on every local value', () => {
+  // The prod half needs the network (the scheduled workflow); the local half does not, so a PR
+  // that changes a documented config.toml value without the manifest fails here, in CI.
+  const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
+  const local = localAuthValues(readFileSync(CONFIG_URL, 'utf8'));
+  for (const entry of committed.differences) {
+    assert.deepEqual(local.get(entry.toml_key), entry.local, entry.toml_key);
+  }
+});
+
+test('every active [auth] key in the committed config.toml is either compared or listed', () => {
+  // localAuthValues throws on an unknown key; this keeps a new key from being silently skipped.
+  assert.doesNotThrow(() => localAuthValues(readFileSync(CONFIG_URL, 'utf8')));
+  assert.ok(FIELD_MAP.length >= 30);
+});

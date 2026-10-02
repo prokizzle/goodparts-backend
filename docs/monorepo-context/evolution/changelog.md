@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-02 — Auth config sync guard and local-vs-prod auth drift check (GOO-922)
+
+- Backend: the required `ci` check now fails if `backend/supabase/config.toml` declares any
+  `[remotes]` block, so the GitHub integration can never push the local `[auth]` to production.
+  A daily read-only check (`backend-migration-drift.yml`) compares production Auth config with
+  config.toml and `backend/supabase/manifests/auth-config-drift.json`, which records the 13
+  intentional differences and why.
+- No app change, no production change.
+
 ## 2026-10-02 — SMS confirmations on in config.toml, with a CI guard (GOO-828)
 
 - Backend: `[auth.sms] enable_confirmations = true` in `supabase/config.toml`, matching

@@ -105,6 +105,31 @@ while the statements on either side of it are present to the millisecond. So a l
 confirm a creation it finds, and cannot rule out one it does not. This check exists because
 the logs are not a record.
 
+### "FAIL undocumented drift" / "FAIL stale manifest entry" (auth config drift, GOO-922)
+
+`scripts/check-auth-drift.mjs` reads production's Auth config (GET only) and compares it with
+`supabase/config.toml` `[auth]` plus `supabase/manifests/auth-config-drift.json`, which lists
+every intentional local-vs-prod difference with its reason. Each line names the TOML key, the
+API field and both values (secret-named fields print as `<redacted>`).
+
+- **undocumented drift**: production and config.toml differ on a key the manifest does not
+  list. Someone changed production auth in the dashboard, or a PR changed config.toml. Find
+  out which and whether it was meant. If it was, add an entry with the local value, the prod
+  value and a reason you can point to (code, an ADR, an issue; write "unknown — confirm with
+  owner" rather than guess). If it was not, revert the side that moved. In production that
+  is a dashboard change made by a person; never by CI and never with `supabase config push`.
+- **stale manifest entry**: an entry no longer describes reality: its prod or local value moved,
+  or the two now agree. Update or delete the entry in the same PR as the decision. An entry
+  whose prod value moved is a production change to explain first, as above.
+- **production follows git branch "x"** / **default branch is project "x"**: the GitHub
+  integration has been repointed. That decides what deploys to production on merge, so treat it
+  as a production change: confirm it in Project Settings → Integrations before anything merges.
+
+Never fix this by adding a `[remotes]` block to config.toml. That is what would make the
+integration push config.toml's local `[auth]` to production, and `check-no-remotes.mjs` fails the
+required `ci` check on any. Run the check by hand from `backend/` with
+`SUPABASE_ACCESS_TOKEN=... node scripts/check-auth-drift.mjs`.
+
 ### "Migrations added out of order"
 
 The remedy depends on whether the database has already recorded that version, which the

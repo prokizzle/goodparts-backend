@@ -15,8 +15,11 @@ name: Scripts
 # The list is what these scripts and their tests READ, not the directory they live in, and it is
 # wider than the old push filter:
 #   - check-migration-hygiene: supabase/migrations, backfilled-versions.txt, manifests/
-#   - check-supabase-config.test, check-auth-config.test: supabase/config.toml (the second fails
-#     unless [auth.sms] enable_confirmations = true, GOO-828)
+#   - check-supabase-config.test, check-auth-config.test, check-no-remotes.test,
+#     check-auth-drift.test: supabase/config.toml (check-auth-config fails unless [auth.sms]
+#     enable_confirmations = true, GOO-828; check-no-remotes fails on any [remotes], GOO-922);
+#     check-auth-drift.test also reads manifests/auth-config-drift.json and runs on fixtures only
+#     (the live read is backend-migration-drift.yml's)
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
 #     worker/package{,-lock}.json, the package{,-lock}.json of apps/goodparts,
 #     apps/goodparts-web (web since GOO-793), the meditation apps and apps/simplerituals (in

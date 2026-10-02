@@ -1,0 +1,105 @@
+{
+  "$comment": "GOO-922. Every intentional difference between supabase/config.toml [auth] (the local stack) and production's Auth config (GET /v1/projects/{ref}/config/auth). scripts/check-auth-drift.mjs fails on a difference missing from this list and on an entry here that no longer matches. Values are in config.toml terms: inverted API booleans flipped back, comma lists as arrays, durations in seconds. 'secret/omitted' as a prod value matches any non-empty secret. Local values that blame to 0292418b are the `supabase init` template (checked against CLI 2.119.0), unchanged since the backend import. Prod values verified by a read-only GET on verified_at.",
+  "project_ref": "leedktubqleobkmejral",
+  "verified_at": "2026-10-02",
+  "integration": {
+    "$comment": "GET /v1/projects/{ref}/branches: production is the default branch and follows this git branch. The integration's deploy/config-sync settings are not exposed by the Management API (GOO-922).",
+    "default_git_branch": "main"
+  },
+  "differences": [
+    {
+      "toml_key": "auth.site_url",
+      "api_field": "site_url",
+      "local": "http://127.0.0.1:3000",
+      "prod": "https://app.feelingmindful.com",
+      "reason": "Local is the supabase init template value for a local stack. Production points at the deployed web app, as apps/goodparts-web/README.md (setup step 3) says to set the Site URL to the deployment origin."
+    },
+    {
+      "toml_key": "auth.additional_redirect_urls",
+      "api_field": "uri_allow_list",
+      "local": ["https://127.0.0.1:3000"],
+      "prod": [
+        "https://app.feelingmindful.com/auth/callback",
+        "https://goodparts-web.vercel.app/auth/callback"
+      ],
+      "reason": "Local is the supabase init template value. Production allows the web app's /auth/callback on its custom domain and its Vercel domain; goodparts-web redirects to `${location.origin}/auth/callback` (upgrade/page.tsx, oauth/consent/consent-form.tsx) and README step 3 says to add it."
+    },
+    {
+      "toml_key": "auth.enable_anonymous_sign_ins",
+      "api_field": "external_anonymous_users_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "The GoodParts app starts every install on an anonymous session (apps/goodparts/src/supabase/config.ts calls supabase.auth.signInAnonymously). Local is the supabase init template value; ADR 021 (backend) records the local/prod split."
+    },
+    {
+      "toml_key": "auth.enable_manual_linking",
+      "api_field": "security_manual_linking_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "The app upgrades an anonymous user in place with linkIdentity (apps/goodparts/src/supabase/auth.ts), which requires manual linking (apps/goodparts/docs/plans/2026-07-03-parts-management-and-auth-design.md). Local is the supabase init template value; ADR 021 records the split."
+    },
+    {
+      "toml_key": "auth.email.enable_confirmations",
+      "api_field": "mailer_autoconfirm",
+      "local": false,
+      "prod": true,
+      "reason": "Production requires email confirmation (mailer_autoconfirm = false). Local is the supabase init template value, so local email sign-ups need no inbox. Not in #783's list of 12. Why production was set this way: unknown — confirm with owner."
+    },
+    {
+      "toml_key": "auth.email.max_frequency",
+      "api_field": "smtp_max_frequency",
+      "local": 1,
+      "prod": 60,
+      "reason": "Local \"1s\" is the supabase init template value. Production's 60 s per-address email cooldown: unknown whether set deliberately or left at the hosted default — confirm with owner."
+    },
+    {
+      "toml_key": "auth.email.otp_length",
+      "api_field": "mailer_otp_length",
+      "local": 6,
+      "prod": 8,
+      "reason": "Local is the supabase init template value. No client code in this repo reads the email OTP length. Why production uses 8 digits: unknown — confirm with owner."
+    },
+    {
+      "toml_key": "auth.mfa.totp.enroll_enabled",
+      "api_field": "mfa_totp_enroll_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "Local is the supabase init template value. No client code in this repo calls supabase.auth.mfa. Why TOTP enrollment is on in production: unknown — confirm with owner."
+    },
+    {
+      "toml_key": "auth.mfa.totp.verify_enabled",
+      "api_field": "mfa_totp_verify_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "Pairs with auth.mfa.totp.enroll_enabled. Local is the supabase init template value. Why it is on in production: unknown — confirm with owner."
+    },
+    {
+      "toml_key": "auth.external.apple.enabled",
+      "api_field": "external_apple_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "Sign in with Apple is live (apps/goodparts/src/supabase/auth.ts uses linkIdentity / signInWithIdToken with Apple ID tokens). Local has no Apple credentials: secret is env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET) and enabled is the supabase init template value."
+    },
+    {
+      "toml_key": "auth.external.apple.client_id",
+      "api_field": "external_apple_client_id",
+      "local": "",
+      "prod": "com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts",
+      "reason": "Production lists GoodParts' two Apple client IDs, as ADR 021 D14d records; other apps' IDs are added when their stage lands. Client IDs are not secret. Local has none because Apple is disabled locally."
+    },
+    {
+      "toml_key": "auth.oauth_server.enabled",
+      "api_field": "oauth_server_enabled",
+      "local": false,
+      "prod": true,
+      "reason": "The Good Parts MCP server for ChatGPT authenticates through the Supabase OAuth 2.1 server (apps/goodparts-web/README.md; consent page at /oauth/consent). Whether the connector answers is gated separately by MCP_CONNECTOR_ENABLED (goodparts-web decision 014). Local is the supabase init template value."
+    },
+    {
+      "toml_key": "auth.oauth_server.allow_dynamic_registration",
+      "api_field": "oauth_server_allow_dynamic_registration",
+      "local": false,
+      "prod": true,
+      "reason": "ChatGPT registers its own callback through dynamic client registration (apps/goodparts-web/README.md setup step 4). Local is the supabase init template value."
+    }
+  ]
+}

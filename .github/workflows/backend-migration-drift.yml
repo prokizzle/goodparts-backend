@@ -18,7 +18,8 @@ name: Migration Drift
 # deploys it, so failing on push would flag the normal state and train everyone to
 # ignore it. A day is longer than any healthy gap and far shorter than five.
 #
-# Read-only by construction: the script runs `supabase migration list` and nothing else.
+# Read-only by construction: the scripts run `supabase migration list`, read-only SQL, and GETs
+# of the Management API, and nothing else.
 # CI is never given permission to apply DDL to production — that decision stays with a
 # person running ./worker/deploy.sh.
 on:
@@ -93,3 +94,15 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
         run: node scripts/check-grant-drift.mjs --project-ref leedktubqleobkmejral
+
+      # GOO-922. Production's Auth config against config.toml [auth], with every intentional
+      # difference listed in supabase/manifests/auth-config-drift.json. Fails on a difference the
+      # manifest does not list, on a manifest entry that no longer matches, and when production is
+      # no longer the integration's default branch on `main`. GET only: the script has no write
+      # path (its test asserts that) and prints secret-named fields as <redacted>.
+      # docs/ci-migration-drift.md says what to do with a failure.
+      - name: Check auth config drift
+        if: ${{ !cancelled() }}
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/check-auth-drift.mjs --project-ref leedktubqleobkmejral

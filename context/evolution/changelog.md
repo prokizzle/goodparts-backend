@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-02 — Guard against prod Auth config sync, track local-vs-prod auth drift (GOO-922)
+
+- `scripts/check-no-remotes.mjs` (+ `.test.mjs`): fails if `supabase/config.toml` declares any
+  `[remotes]` table, `[remotes.*]` table or `remotes` key, in any TOML spelling. A remote is what
+  makes the GitHub integration apply config.toml's local `[auth]` to that project on merge; for
+  production that would turn off Apple sign-in, anonymous sign-in and the OAuth server. Runs
+  unguarded in the required `ci` job next to check-auth-config, and in backend-scripts.yml.
+- `supabase/manifests/auth-config-drift.json`: the 13 intentional `[auth]` differences between
+  config.toml and production, each with its TOML key, API field, both values and a reason
+  (verified by a read-only GET on 2026-10-02). #783 listed 12; the 13th is
+  `auth.email.enable_confirmations` (local off, production on). Five reasons read "unknown —
+  confirm with owner": email OTP length, email cooldown, TOTP MFA enroll and verify (two
+  entries) and email confirmations.
+- `scripts/check-auth-drift.mjs` (+ `.test.mjs`): reads production's `config/auth` and
+  `branches` (GET only, no write path, asserted by its test), maps 45 config.toml `[auth]` keys
+  to API fields, and fails on undocumented drift, a stale manifest entry, an unknown `[auth]`
+  key, a compared API field missing from the response (else it would read as an empty value
+  and compare equal), or production no longer being the default branch on `main`. Secret-named fields print as
+  `<redacted>`; `env()` values are never read. Runs daily in `backend-migration-drift.yml` with
+  the existing `SUPABASE_ACCESS_TOKEN`; its fixture tests run in backend-scripts.yml.
+- The GitHub integration's own settings (deploy to production, branching, config sync) are not
+  readable through the Management API with a token; GOO-922 records what was tried.
+- `scripts/toml-config.mjs` decodes basic-string escapes in quoted keys (`"\u0072emotes"` is
+  `remotes`), so neither guard can be walked past by an escaped spelling.
+- `docs/ci-migration-drift.md`: what to do when the auth drift check fires.
+- No production change.
+
 ## 2026-10-02 — SMS confirmations on in config.toml, with a CI guard (GOO-828)
 
 - `supabase/config.toml`: `[auth.sms] enable_confirmations = true`. With it off,

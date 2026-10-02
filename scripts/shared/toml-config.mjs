@@ -44,6 +44,25 @@ function stripComment(line) {
   return line;
 }
 
+const SIMPLE_ESCAPES = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' };
+
+/**
+ * Decodes the basic-string escape whose letter is at `key[start]`, returning the text and how
+ * many characters after the backslash it used. `\u0072emotes` is the key `remotes` to the CLI,
+ * so a guard that kept `u0072emotes` would walk past it (Copilot on #785).
+ */
+function decodeEscape(key, start) {
+  const letter = key[start];
+  const width = { u: 4, U: 8 }[letter];
+  if (width) {
+    const hex = key.slice(start + 1, start + 1 + width);
+    if (/^[0-9a-fA-F]+$/.test(hex) && hex.length === width) {
+      return { text: String.fromCodePoint(Number.parseInt(hex, 16)), length: width + 1 };
+    }
+  }
+  return { text: SIMPLE_ESCAPES[letter] ?? letter, length: 1 };
+}
+
 /**
  * Splits a dotted TOML key into its segments, unquoting each one.
  *
@@ -58,8 +77,9 @@ function splitDottedKey(key) {
     const ch = key[i];
     if (quote) {
       if (ch === '\\' && quote === '"' && i + 1 < key.length) {
-        i += 1;
-        current += key[i];
+        const { text, length } = decodeEscape(key, i + 1);
+        current += text;
+        i += length;
       } else if (ch === quote) quote = null;
       else current += ch;
     } else if (ch === '"' || ch === "'") {
