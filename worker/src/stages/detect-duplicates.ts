@@ -7,7 +7,7 @@ import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embeddi
 import { captureError } from "../sentry.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
-import type { Stage } from "./types.ts";
+import { ANALYZE_USER_LABEL_SOURCE, type Stage } from "./types.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
 // parts that look like the SAME part named two ways, and write `disambiguate`
@@ -247,6 +247,43 @@ export function parseDuplicateResults(raw: string): RawResult[] {
     .filter((r) => Number.isInteger(r.pair));
 }
 
+/** Replace this stage's open slice of part disambiguate prompts with fresh confirmations. */
+export async function replaceOpenPartDisambiguations(
+  tx: any,
+  userId: string,
+  confirmed: ConfirmedPair[],
+): Promise<void> {
+  // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
+  // set (detect-person-duplicates owns that slice, GOO-330). Analyze's question about a part the
+  // user named themselves (source 'analyze_user_label', GOO-928) is not this stage's to replace:
+  // analyze runs earlier in the same pipeline, so deleting it would undo "ask instead of merge".
+  await tx`
+    delete from public.prompts
+    where user_id = ${userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+      and coalesce(payload->>'source', '') <> ${ANALYZE_USER_LABEL_SOURCE}
+  `;
+  for (const c of confirmed) {
+    const text = `"${c.a.name}" and "${c.b.name}" seem like the same part. Merge them?`;
+    const payload = JSON.stringify({
+      suggestedName: c.suggestedName,
+      confidence: c.confidence,
+      reason: c.reason,
+    });
+    // A pair analyze already asked about (in either order) stays a single question.
+    await tx`
+      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
+      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::jsonb, 4
+      where not exists (
+        select 1 from public.prompts
+        where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+          and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
+            or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
+      )
+    `;
+  }
+}
+
+
 /** Keep confirmed duplicates (conf >= threshold), highest-confidence first, capped. */
 export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): ConfirmedPair[] {
   const out: ConfirmedPair[] = [];
@@ -357,21 +394,7 @@ export const detectDuplicatesStage: Stage = {
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
-      // set (detect-person-duplicates owns that slice, GOO-330).
-      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'`;
-      for (const c of confirmed) {
-        const text = `"${c.a.name}" and "${c.b.name}" seem like the same part. Merge them?`;
-        const payload = JSON.stringify({
-          suggestedName: c.suggestedName,
-          confidence: c.confidence,
-          reason: c.reason,
-        });
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-          values (${ctx.userId}, 'disambiguate', ${text}, 'part', ${c.a.id}, ${c.b.id}, ${payload}::jsonb, 4)
-        `;
-      }
+      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed);
     });
   },
 };

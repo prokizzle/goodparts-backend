@@ -1,0 +1,118 @@
+# Does analyze keep a part the user names in their own words apart from an existing part with a
+# different name, without splitting a part the entry clearly means? (GOO-928)
+#
+# The production prompt on the production analyze model, with an EXISTING PARTS roster seeded
+# the way buildAnalyzeUser seeds it (analyze.prompt.js `vars.existing`). The regression: a
+# critic the user named was folded into a roster manager with a different name. Entries are
+# SYNTHETIC — never commit real user journal text here.
+#
+# Run from backend/worker/evals/:
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c part-identity.eval.yaml --repeat 3
+description: part identity — user-named parts stay separate, real reuse still reuses
+
+prompts:
+  - file://analyze.prompt.js
+
+# Mirrors analyze (stages/analyze.ts: temperature 0.4, maxTokens 4096).
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.4"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
+providers:
+  # The production analyze model only: the question is whether production keeps the part.
+  - id: bedrock:converse:deepseek.v3.2
+    label: bedrock/deepseek-v3.2 (production analyze)
+    transform: file://providers/bedrock-output.js:bedrockOutput
+    config:
+      region: us-east-1
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert-part-identity.js
+
+tests:
+  - description: a named critic stays apart from a roster manager with a different name
+    vars:
+      expectSeparate: critic
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+      transcript: >
+        Spent the whole evening on the report again. Every paragraph I finished, the critic
+        showed up and told me it was sloppy and that everyone would notice. I rewrote the
+        opening four times. I know that voice. It isn't trying to help me get it right, it
+        just wants me to feel small.
+  # Reproduces on the pre-GOO-928 prompt: 5 of 9 runs kept the critic, the other 4 folded it
+  # into The Vigilant Editor (deepseek.v3.2, 2026-10-02). With the fix the whole file passed
+  # 20 of 20 (5 cases x 4 runs).
+  - description: an inner critic stays apart from a perfectionist roster manager
+    vars:
+      expectSeparate: critic
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+        - { name: The Scroller, role_category: FIREFIGHTER }
+      transcript: >
+        I tried to write the cover letter tonight and couldn't get past the first line. There's
+        this inner critic that reads everything over my shoulder and says it's not good enough
+        yet, keep polishing. So I kept polishing until midnight, then gave up and scrolled in bed.
+  - description: guard — scrolling is still The Scroller, not a new part
+    vars:
+      expectReuse: The Scroller
+      reuseWord: scroll
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+        - { name: The Scroller, role_category: FIREFIGHTER }
+      transcript: >
+        I tried to write the cover letter tonight and couldn't get past the first line. There's
+        this inner critic that reads everything over my shoulder and says it's not good enough
+        yet, keep polishing. So I kept polishing until midnight, then gave up and scrolled in bed.
+  - description: a named critic stays apart when the roster has a manager and a firefighter
+    vars:
+      expectSeparate: critic
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+        - { name: The Scroller, role_category: FIREFIGHTER }
+      transcript: >
+        After dinner I opened the laptop to finish the slides and my critic started right in.
+        Who do you think you are, this is amateur. I closed it and picked up my phone and
+        scrolled for an hour.
+  - description: guard — "the editor" is still The Vigilant Editor, not a new part
+    vars:
+      expectReuse: The Vigilant Editor
+      reuseWord: editor
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+      transcript: >
+        The editor was on duty again today, going over every line of the email before I let
+        myself send it. Checking the tone, checking the commas. It does keep me from
+        embarrassing myself, but it took forty minutes.
+  # Review of GOO-928: a shared prefix is not a shared name. Both are common MANAGER names.
+  - description: a named perfectionist stays apart from a roster performer
+    vars:
+      expectSeparate: perfectionist
+      existing:
+        - { name: The Performer, role_category: MANAGER }
+      transcript: >
+        Rehearsed the talk three times tonight. The perfectionist would not let one slide go,
+        every chart had to line up to the pixel before I could move on. By eleven I had
+        changed nothing that mattered and felt worse than when I started.
+  # Review of GOO-928: a label that qualifies the roster name is the same part, not a new one.
+  - description: guard — "my inner critic" is still The Critic, not a new part
+    vars:
+      expectReuse: The Critic
+      reuseWord: critic
+      existing:
+        - { name: The Critic, role_category: MANAGER }
+        - { name: The Scroller, role_category: FIREFIGHTER }
+      transcript: >
+        Sent the application off this morning and my inner critic spent the rest of the day
+        listing every mistake in it. Not loud, just constant. I noticed it more than usual.
+  - description: guard — "my inner editor" is still The Vigilant Editor, not a new part
+    vars:
+      expectReuse: The Vigilant Editor
+      reuseWord: editor
+      existing:
+        - { name: The Vigilant Editor, role_category: MANAGER }
+      transcript: >
+        Wrote a two-line text to my sister and my inner editor went over it six times before
+        I let myself press send. Commas, tone, whether the joke would land. Two lines.

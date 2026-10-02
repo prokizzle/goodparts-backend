@@ -7,7 +7,7 @@ import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { isSuggestOnlySource } from "../part-suggestions/types.ts";
 import { canonicalize, stripRoleSuffix } from "../util.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
-import { coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
+import { ANALYZE_USER_LABEL_SOURCE, coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 import { CRISIS_ANALYSIS_GUIDANCE, CRISIS_SAFE_SUMMARY, detectCrisisSignal } from "../crisisSignal.ts";
 import { OWN_EXPERIENCE_GUIDE, ROLE_CATEGORY_GUIDE } from "./ifs-guides.ts";
 
@@ -65,14 +65,24 @@ Return ONLY JSON of this shape:
   "themes": ["string", ...],
   "summary": "string",
   "parts": [
-    { "name": "string", "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
+    { "name": "string", "userLabel": "string (OPTIONAL — the name the user calls this part, e.g. \"my critic\"; omit when they gave it no name)",
+      "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
       "description": "string", "quote": "string", "sentiment": -1.0 to 1.0,
       "stance": "blended|critical|observing|curious|compassionate (OPTIONAL — omit when the entry does not show it)" }
   ]
 }
 When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT
-name when this entry refers to that same part, instead of inventing a near-duplicate
-(e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).
+name only when this entry clearly identifies that same part: by that name, or by a
+description that could only be that part. When the user gives a part a name of their
+own that matches no existing name, keep it as a NEW part under the user's name, even
+when its role or roleCategory matches an existing part: a shared role does not make two
+parts the same. Reuse: the entry says "my critic was loud again" and "The Critic" exists.
+Keep separate: the entry calls a voice "the perfectionist" and only "The Taskmaster"
+exists, even though both are MANAGERs. A part the user does NOT name is not a new name:
+reuse the existing part it plainly is (doom-scrolling to escape is "The Scroller" when
+that exists) rather than inventing one. Whenever the user names a part themselves, put
+the name they used in "userLabel", even when you reuse an existing name. A name only:
+never a verb, an action, or a description of what the part did.
 When a REFERENCE ARCHETYPES list is provided, use it ONLY to choose roleCategory
 consistently — find the archetype closest to the part you detected and take its
 category. Never use an archetype's name as the part's name, and never bend the part
@@ -115,7 +125,7 @@ export function buildAnalyzeUser(
   if (personsRoster) sections.push(personsRoster);
   if (existing.length > 0) {
     const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
-    sections.push(`EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}`);
+    sections.push(`EXISTING PARTS (reuse an exact name only when this entry clearly means that part; a part the user names differently is a new part):\n${list}`);
   }
   if (archetypes.length > 0) {
     // Names + category only, not descriptions. What the model gets wrong is the MAPPING
@@ -164,16 +174,19 @@ async function loadRosterSafe(userId: string): Promise<string | null> {
  * with the previous run's non-crisis title, summary and parts still standing (GOO-664).
  *
  * An ordinary entry keeps failing on it. Dupe prevention is real work for that entry, and
- * silently analysing without it — inventing an "Inner Judge" beside the user's existing
- * "The Critic" — is a worse outcome than a visible stage failure that retries.
+ * silently analysing without it — inventing a second name for a part the user already has
+ * — is a worse outcome than a visible stage failure that retries.
+ *
+ * The id rides along for upsertParts' label check (GOO-928); the prompt sees names and
+ * categories only.
  */
 async function loadExistingParts(
   userId: string,
   crisisDetected: boolean,
-): Promise<{ name: string; role_category: string }[]> {
+): Promise<RosterPart[]> {
   try {
-    return await sql<{ name: string; role_category: string }[]>`
-      select name, role_category from public.parts
+    return await sql<RosterPart[]>`
+      select id, name, role_category, name_aliases from public.parts
       where user_id = ${userId}
       order by frequency desc, last_seen desc nulls last
       limit 40
@@ -250,6 +263,7 @@ export function parseAnalysis(raw: string): AnalysisResult {
       // Absent, empty or unrecognised all become null — coerceStance has no default to fall
       // back on, unlike coerceRole on the line above. See types.ts for why they differ.
       stance: coerceStance(p.stance),
+      userLabel: typeof p.userLabel === "string" && p.userLabel.trim() ? p.userLabel.trim() : undefined,
     }))
     .filter((p) => p.name.length > 0);
 
@@ -295,13 +309,207 @@ function crisisSafeAnalysis(raw: string | null): AnalysisResult {
   return { ...parsed, summary: CRISIS_SAFE_SUMMARY, parts: [], crisisDetected: true };
 }
 
-async function upsertParts(tx: any, userId: string, entryId: string, parts: DetectedPart[]): Promise<void> {
+type RosterPart = { id: string; name: string; role_category: string; name_aliases?: string[] | null };
+
+/** Every name reconcile_part would match a roster part on: its name and its old names. */
+const namesOf = (r: RosterPart): string[] => [r.name, ...(r.name_aliases ?? [])];
+
+/** Possessives and determiners people put before a part's name ("my critic", "that one"). */
+const LEADING_DETERMINERS = new Set([
+  "the", "a", "an", "my", "our", "your", "this", "that", "his", "her", "their",
+]);
+
+/**
+ * Words that do not tell two part names apart: the determiners above, the generic nouns people
+ * put around a name ("the editor voice", "that anxious part of me"), and the IFS modifiers that
+ * qualify any part ("my inner critic" is "The Critic").
+ */
+const LABEL_FILLER = new Set([
+  ...LEADING_DETERMINERS,
+  "part", "parts", "voice", "side", "one", "of", "me", "inner", "internal",
+]);
+
+/** Trailing generic nouns dropped when a label becomes a part name ("my critic voice"). */
+const TRAILING_GENERIC = new Set(["part", "parts", "voice", "side"]);
+
+/**
+ * Words that make a label a clause, not a name ("the voice that kept nagging", "it was
+ * scared"). The model fills userLabel unreliably, so a label carrying one never overrides.
+ * "that" opening a label is a determiner ("that critic"), so position 0 is exempt for those.
+ */
+const CLAUSE_WORDS = new Set([
+  "who", "which", "that", "when", "where", "while", "because", "if",
+  "is", "was", "were", "are", "am", "be", "been", "being", "it", "i", "you", "we", "they",
+  "keep", "keeps", "kept", "get", "gets", "got", "make", "makes", "made",
+  "want", "wants", "wanted", "say", "says", "said", "tell", "tells", "told",
+]);
+
+/** More distinguishing words than a part name has: a description, not a name. */
+const MAX_NAME_WORDS = 3;
+
+function nameWords(name: string): string[] {
+  return canonicalize(name)
+    .split("_")
+    .filter((w) => w.length > 0 && !LABEL_FILLER.has(w));
+}
+
+/** Could this label be a name at all, or is it a clause or a description the model wrote? */
+function isNameLike(label: string): boolean {
+  const tokens = canonicalize(label).split("_").filter((w) => w.length > 0);
+  const clause = tokens.some((t, i) => CLAUSE_WORDS.has(t) && !(i === 0 && LEADING_DETERMINERS.has(t)));
+  return !clause && nameWords(label).length <= MAX_NAME_WORDS;
+}
+
+/**
+ * Derivational and inflectional endings, longest first. A word's stem is the word with one
+ * plural "s" and then one of these removed, keeping at least STEM_MIN letters, and a doubled
+ * final consonant collapsed: critic/critical → crit, scrolled/scroller → scrol, editor → edit,
+ * perfectionist → perfection, performer → perform. Equal stems are the same word; a shared
+ * prefix alone is not (perfectionist/performer, controller/contrarian stay apart).
+ */
+const SUFFIXES = ["ical", "ists", "isms", "ness", "ings", "ers", "ors", "ing", "ist", "ism", "ic", "al", "er", "or", "ed", "ly"];
+const STEM_MIN = 3;
+
+function stem(word: string): string {
+  let w = word;
+  if (w.length > STEM_MIN + 1 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
+  const suffix = SUFFIXES.find((s) => w.endsWith(s) && w.length - s.length >= STEM_MIN);
+  if (suffix) w = w.slice(0, -suffix.length);
+  const last = w.length - 1;
+  if (last > STEM_MIN && w[last] === w[last - 1] && !"aeiou".includes(w[last]!)) w = w.slice(0, -1);
+  return w;
+}
+
+const sameWord = (a: string, b: string): boolean => a === b || stem(a) === stem(b);
+const within = (inner: readonly string[], outer: readonly string[]): boolean =>
+  inner.every((w) => outer.some((o) => sameWord(w, o)));
+
+/**
+ * Do two sets of distinguishing words name the same part? Yes when either contains the other
+ * ("my inner critic" ⊇ "The Critic", "the editor" ⊆ "The Vigilant Editor") or when they share
+ * the head noun, the last word ("the people pleaser" is "The Pleaser"). A name with no
+ * distinguishing word cannot be told apart from anything, so it matches.
+ */
+function sameNameWords(label: readonly string[], name: readonly string[]): boolean {
+  if (label.length === 0 || name.length === 0) return true;
+  if (within(label, name) || within(name, label)) return true;
+  return sameWord(label[label.length - 1]!, name[name.length - 1]!);
+}
+
+/**
+ * Did the model fold a part the user named in their own words into a roster part with a
+ * different name (GOO-928)?
+ *
+ * True only when `name` is one of the user's existing part names (or aliases) AND the user's
+ * label is a name that does not name the same part (`sameNameWords`): "the critic" against
+ * "The Vigilant Editor", "the perfectionist" against "The Performer". A label that only
+ * qualifies the name ("my inner critic", "the harsh critic") is the same part. A label with no
+ * distinguishing word ("that part of me"), or a clause or description rather than a name
+ * ("the voice that kept nagging"), never overrides: the model's choice stands.
+ */
+export function labelOverridesRosterName(
+  name: string,
+  userLabel: string | undefined,
+  rosterNames: readonly string[],
+): boolean {
+  if (!userLabel || !isNameLike(userLabel)) return false;
+  const cn = canonicalize(name);
+  if (!cn || !rosterNames.some((r) => canonicalize(r) === cn)) return false;
+  const labelWords = nameWords(userLabel);
+  if (labelWords.length === 0) return false;
+  return !sameNameWords(labelWords, nameWords(name));
+}
+
+/**
+ * The user's label as a part name: role suffix stripped, leading possessives and determiners
+ * and a trailing generic noun dropped, then "The" and each word capitalised the way the
+ * model's own names are ("my critic" → "The Critic", "our inner editor" → "The Inner Editor").
+ */
+export function labelAsPartName(label: string): string {
+  const words = stripRoleSuffix(label).trim().split(/\s+/).filter((w) => w.length > 0);
+  const lower = (w: string) => canonicalize(w);
+  let from = 0;
+  while (from < words.length - 1 && LEADING_DETERMINERS.has(lower(words[from]!))) from++;
+  let to = words.length;
+  while (to - 1 > from && TRAILING_GENERIC.has(lower(words[to - 1]!))) to--;
+  const core = words.slice(from, to);
+  if (core.length === 0) return "";
+  return ["The", ...core]
+    .join(" ")
+    .replace(/(^|\s)(\p{Ll})/gu, (_m, sp: string, ch: string) => sp + ch.toUpperCase());
+}
+
+/**
+ * The name to reconcile an overriding label under: the roster part the label names, when one
+ * does (by its name or an alias; "my critic" is "The Critic" when that exists), so the label
+ * never creates a copy of a part the user already has. Otherwise the label as a new name.
+ * The part the model folded into is excluded: the label already failed to match it.
+ */
+function resolveLabelName(label: string, roster: readonly RosterPart[], folded: string): string {
+  const labelWords = nameWords(label);
+  const candidates = roster.filter((r) => canonicalize(r.name) !== canonicalize(folded));
+  const exact = candidates.find((r) =>
+    namesOf(r).some((n) => {
+      const w = nameWords(n);
+      return within(labelWords, w) && within(w, labelWords);
+    }),
+  );
+  const hit = exact ?? candidates.find((r) => namesOf(r).some((n) => sameNameWords(labelWords, nameWords(n))));
+  return hit ? hit.name : labelAsPartName(label) || folded;
+}
+
+/**
+ * Queue the merge question for a part kept apart from a roster part (GOO-928), in the shape
+ * detect-duplicates writes, so the app's merge banner offers it. Skipped when the same pair
+ * is already open, so a re-run of the entry does not stack copies. detect-duplicates owns
+ * the open part slice and may replace it on its next confirmed pass; by then the new part
+ * exists, so it can judge the pair itself.
+ *
+ * `::text::jsonb`, never a bare `::jsonb`: postgres.js binds a string to a bare jsonb cast as
+ * a JSON string scalar, which the app's payload reader drops (db.ts's enqueue has the detail).
+ */
+async function queueLabelDisambiguation(
+  tx: any,
+  userId: string,
+  roster: RosterPart,
+  kept: { id: string; name: string },
+): Promise<void> {
+  const text = `"${kept.name}" and "${roster.name}" might be the same part. Merge them?`;
+  const payload = JSON.stringify({
+    reason: "You named this part yourself, so it was kept apart from an existing part with a different name.",
+    source: ANALYZE_USER_LABEL_SOURCE,
+  });
+  await tx`
+    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
+    select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${roster.id}::uuid, ${kept.id}::uuid, ${payload}::text::jsonb, 4
+    where not exists (
+      select 1 from public.prompts
+      where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+        and ((target_id = ${roster.id}::uuid and target_id_2 = ${kept.id}::uuid)
+          or (target_id = ${kept.id}::uuid and target_id_2 = ${roster.id}::uuid))
+    )
+  `;
+}
+
+async function upsertParts(
+  tx: any,
+  userId: string,
+  entryId: string,
+  parts: DetectedPart[],
+  roster: readonly RosterPart[],
+): Promise<void> {
+  const rosterNames = roster.flatMap(namesOf);
   for (const p of parts) {
-    const name = stripRoleSuffix(p.name.trim());
+    const modelName = stripRoleSuffix(p.name.trim());
+    // GOO-928: the user's own name for a part beats a roster name the model folded it into.
+    // reconcile_part matches on the exact canonical name, so passing the roster name here is
+    // what merged the two; passing the label creates (or finds) the part the user meant.
+    const overridden = labelOverridesRosterName(modelName, p.userLabel, rosterNames);
+    const name = overridden ? resolveLabelName(p.userLabel!, roster, modelName) : modelName;
     const cn = canonicalize(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
-    const rows = await tx<{ name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
+    const rows = await tx<{ part_id: string; name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
       select * from public.reconcile_part(
         ${userId}::uuid, ${entryId}::uuid, ${name}, ${p.roleCategory}::public.role_category,
         ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance}
@@ -309,10 +517,18 @@ async function upsertParts(tx: any, userId: string, entryId: string, parts: Dete
     `;
     // Later stages use the actual persisted identity/overrides, never the model's alias.
     const stored = rows[0];
-    if (stored) {
-      p.name = stored.name;
-      p.roleCategory = stored.role_category;
-      p.description = stored.description ?? undefined;
+    if (!stored) continue;
+    p.name = stored.name;
+    p.roleCategory = stored.role_category;
+    p.description = stored.description ?? undefined;
+
+    if (!overridden) continue;
+    // Never a silent cross-name merge, and never a silent split either: ask the user. Not
+    // asked when the label is itself one of their part names, which already identified it.
+    const labelIsRosterName = roster.some((r) => namesOf(r).some((n) => canonicalize(n) === cn));
+    const folded = roster.find((r) => namesOf(r).some((n) => canonicalize(n) === canonicalize(modelName)));
+    if (folded && !labelIsRosterName && stored.part_id && stored.part_id !== folded.id) {
+      await queueLabelDisambiguation(tx, userId, folded, { id: stored.part_id, name: stored.name });
     }
   }
 }
@@ -447,7 +663,7 @@ export const analyzeStage: Stage = {
           where entry_id = ${ctx.entryId}::uuid and user_id = ${owner}::uuid
         `;
       } else if (!isSuggestOnlySource(ctx.importSourceKind)) {
-        await upsertParts(tx, owner, ctx.entryId, analysis.parts);
+        await upsertParts(tx, owner, ctx.entryId, analysis.parts, existing);
       }
       // A suggest-only import (a journal export) writes no part here (GOO-785, decision 020,
       // amending 017 §4 for that class). reconcile_part would put parts on the user's map

@@ -47,6 +47,13 @@ export interface Stage {
 
 export interface DetectedPart {
   name: string;
+  /**
+   * The user's own words for this part, when they named it themselves (GOO-928). Absent when
+   * they did not. Checked against `name` in analyze's upsertParts: a model that answers with
+   * an existing roster name the label does not match has merged two parts the user told
+   * apart, and the label wins.
+   */
+  userLabel?: string;
   roleCategory: "PROTECTOR" | "EXILE" | "FIREFIGHTER" | "MANAGER" | "UNKNOWN";
   description?: string;
   quote?: string;
@@ -129,3 +136,6 @@ export function coerceStance(value: unknown): DetectedPart["stance"] {
   const v = value.trim().toLowerCase();
   return (VALID_STANCES.has(v) ? v : null) as DetectedPart["stance"];
 }
+
+/** The payload source analyze stamps on its user-label disambiguate prompts (GOO-928). */
+export const ANALYZE_USER_LABEL_SOURCE = "analyze_user_label";

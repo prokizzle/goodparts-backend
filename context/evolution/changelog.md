@@ -1,5 +1,61 @@
 # Changelog
 
+## 2026-10-02 — Analyze keeps a part the user names in their own words (GOO-928)
+
+- The bug: a part the user named themselves was merged into an existing part with a different
+  name. The analyze prompt told the model to reuse an existing part's exact name "when this
+  entry refers to that same part", and its only example taught folding a differently named
+  judging voice into a roster name. The model answered with the roster name, `reconcile_part`
+  matched it exactly, and the entry was linked to the old part. No second part ever existed,
+  so detect-duplicates and detect-rename-candidates had nothing to flag.
+- Prompt (`stages/analyze.ts` SYSTEM, mirrored byte for byte in `evals/analyze.prompt.js`):
+  reuse a roster name only when the entry clearly identifies that part; a part the user names
+  differently is a new part, and a shared role does not make two parts the same. One example
+  to reuse and one to keep separate replace the old one-sided example. A part the user does
+  not name still reuses the existing part it plainly is. The EXISTING PARTS header says the
+  same. New optional `userLabel`: the name the user called the part, never a verb or a
+  description.
+- Guard (`upsertParts`): when the model returns a roster name (or alias) and `userLabel` names
+  a different part (`labelOverridesRosterName`), the part is reconciled under the user's
+  label. Two names are the same part when either one's distinguishing words contain the
+  other's or they share the head noun, after dropping determiners, possessives, "part",
+  "voice", "inner" and "internal", and comparing suffix-stripped stems: "my inner critic",
+  "the harsh critic" and "the people pleaser" reuse "The Critic" and "The Pleaser", while
+  "the perfectionist" does not become "The Performer" (a shared prefix is not a shared word).
+  A label that reads as a clause or runs past three distinguishing words ("the voice that
+  kept nagging") is not a name and never overrides. An overriding label resolves first to a
+  roster part it names, by name or alias ("my critic" is "The Critic" when that exists),
+  and otherwise becomes "The <label>" without its possessive. When that creates a new part,
+  analyze queues a part `disambiguate` prompt in detect-duplicates' shape (roster part
+  first, no `suggestedName`, `payload.source = 'analyze_user_label'`), skipped when the
+  pair is already open.
+- Tests: `analyze-user-label.test.ts` (the regression plus no-over-correction guards),
+  `analyze-user-label.integration.test.ts` (real `reconcile_part`, the prompt insert, re-run
+  idempotence), and `analyze-prompt-sync.test.ts` (the new rule, the roster user turn).
+- Eval: `part-identity.eval.yaml` on deepseek.v3.2. The pre-fix prompt folded the inner-critic
+  case in 4 of 9 runs. With the fix, all 5 cases passed in 4 of 4 runs, including two guards
+  that an unnamed or shortened mention still reuses. After review, three more cases (a
+  perfectionist beside The Performer; "my inner critic" and "my inner editor" as reuse
+  guards) and the whole file passed 16 of 16 (8 cases x 2 runs).
+- Found on the way, not fixed here: detect-duplicates, detect-person-duplicates,
+  detect-rename-candidates and suggest-prompts bind `payload` with a bare `::jsonb`, which
+  stores a JSON string scalar. Every payload-bearing prompt in prod is a string (read-only
+  count), so the app's `toPayload` drops `suggestedName`. The new insert uses `::text::jsonb`.
+- Not fixed here: the suggest-parts prompt (`part-suggestions/prompt.ts`) and detect-persons
+  still tell the model to reuse an existing EXACT name, with no label check. The impact is
+  lower (the user reviews every suggestion before it lands); it needs its own issue.
+- detect-duplicates no longer deletes analyze's question. Its replace of the open part
+  `disambiguate` slice (now `replaceOpenPartDisambiguations`) keeps rows whose
+  `payload->>'source'` is `analyze_user_label`, and it skips inserting a pair that is already
+  open in either order, so a pair both stages flag stays one question. Before this, a
+  detect-duplicates confirmation later in the same pipeline run wiped analyze's prompt and
+  silently undid "ask instead of merge". Covered by
+  `detect-duplicates-keeps-label-prompts.integration.test.ts` (failed before the change).
+- Existing data is not repaired. A re-run of an entry does not remove its old `entry_parts`
+  row, so deploying this does not undo a fold that already happened. The one known case is on
+  the owner's scripted test account (one `entry_parts` row and one frequency count on the
+  roster part); repairing it is an operator action, if wanted.
+
 ## 2026-10-02 — Synthesize reads the written date under its own owner (GOO-927 follow-up)
 
 - The written-date read #795 added to `synthesize-memory.ts` is now owner-scoped
@@ -25,7 +81,6 @@
   screen for days.
 - Eval mirrors and sync tests follow; `reflect-entry.eval.yaml` gains a same-day echo case.
   Takes effect on the next worker deploy.
-
 ## 2026-10-02 — Operator deletion on a rights request: operator_delete_account (GOO-895, GOO-668 C7)
 
 - The gap: a deletion done from the dashboard (Delete user, `auth.admin.deleteUser`) is a plain

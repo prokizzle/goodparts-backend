@@ -11,7 +11,9 @@
 //
 // The eval feeds the raw transcript as the user turn (buildAnalyzeUser with no
 // existing parts, prompt context, or archetypes == the bare transcript — also
-// pinned by the same test).
+// pinned by the same test). A test may set `vars.existing` to a roster of
+// { name, role_category } (part-identity.eval.yaml, GOO-928); the user turn is
+// then the EXISTING PARTS block buildAnalyzeUser writes, pinned by the same test.
 const SYSTEM = `You are an Internal Family Systems (IFS) journaling analyst. Given a journal
 entry, write a short title, then identify the IFS "parts" present, the overall mood,
 recurring themes, and a short warm, non-clinical summary. Each part has a roleCategory of
@@ -46,14 +48,24 @@ Return ONLY JSON of this shape:
   "themes": ["string", ...],
   "summary": "string",
   "parts": [
-    { "name": "string", "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
+    { "name": "string", "userLabel": "string (OPTIONAL — the name the user calls this part, e.g. \"my critic\"; omit when they gave it no name)",
+      "roleCategory": "PROTECTOR|EXILE|FIREFIGHTER|MANAGER",
       "description": "string", "quote": "string", "sentiment": -1.0 to 1.0,
       "stance": "blended|critical|observing|curious|compassionate (OPTIONAL — omit when the entry does not show it)" }
   ]
 }
 When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT
-name when this entry refers to that same part, instead of inventing a near-duplicate
-(e.g. don't add "Inner Judge" when "The Critic" already exists for the same part).
+name only when this entry clearly identifies that same part: by that name, or by a
+description that could only be that part. When the user gives a part a name of their
+own that matches no existing name, keep it as a NEW part under the user's name, even
+when its role or roleCategory matches an existing part: a shared role does not make two
+parts the same. Reuse: the entry says "my critic was loud again" and "The Critic" exists.
+Keep separate: the entry calls a voice "the perfectionist" and only "The Taskmaster"
+exists, even though both are MANAGERs. A part the user does NOT name is not a new name:
+reuse the existing part it plainly is (doom-scrolling to escape is "The Scroller" when
+that exists) rather than inventing one. Whenever the user names a part themselves, put
+the name they used in "userLabel", even when you reuse an existing name. A name only:
+never a verb, an action, or a description of what the part did.
 When a REFERENCE ARCHETYPES list is provided, use it ONLY to choose roleCategory
 consistently — find the archetype closest to the part you detected and take its
 category. Never use an archetype's name as the part's name, and never bend the part
@@ -66,7 +78,17 @@ else. Never take a part from someone else's words: an AI assistant's reply, a th
 anyone's label the user reports, or a quoted author. When the entry mixes the user's words with
 someone else's, use only the user's.`;
 
+// Mirrors buildAnalyzeUser's existing-parts block (stages/analyze.ts) byte for byte.
+const EXISTING_HEADER =
+  "EXISTING PARTS (reuse an exact name only when this entry clearly means that part; a part the user names differently is a new part):";
+
+function userTurn(transcript, existing) {
+  if (!Array.isArray(existing) || existing.length === 0) return transcript;
+  const list = existing.map((p) => `- ${p.name} (${p.role_category})`).join("\n");
+  return `${EXISTING_HEADER}\n${list}\n\nJOURNAL ENTRY:\n${transcript}`;
+}
+
 export default ({ vars }) => [
   { role: "system", content: SYSTEM },
-  { role: "user", content: vars.transcript },
+  { role: "user", content: userTurn(vars.transcript, vars.existing) },
 ];

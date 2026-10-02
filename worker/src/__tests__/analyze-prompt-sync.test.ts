@@ -11,7 +11,8 @@ import { describe, expect, test } from "vitest";
 import { buildAnalyzeUser, SYSTEM } from "../stages/analyze.ts";
 
 type PromptMessage = { role: string; content: string };
-type PromptFn = (args: { vars: { transcript: string } }) => PromptMessage[];
+type EvalVars = { transcript: string; existing?: { name: string; role_category: string }[] };
+type PromptFn = (args: { vars: EvalVars }) => PromptMessage[];
 
 async function loadEvalPrompt(): Promise<PromptFn> {
   const mod = (await import(
@@ -36,6 +37,35 @@ describe("analyze eval prompt mirrors production", () => {
     const messages = prompt({ vars: { transcript: "PROBE" } });
     expect(messages[1]).toEqual({ role: "user", content: "PROBE" });
     expect(buildAnalyzeUser("PROBE", [], null, [])).toBe("PROBE");
+  });
+
+  test("user turn with an existing-parts roster matches buildAnalyzeUser (GOO-928)", async () => {
+    // The part-identity eval seeds a roster, so the eval's user turn must be the one
+    // production builds from the same roster, header and all.
+    const prompt = await loadEvalPrompt();
+    const existing = [
+      { name: "The Vigilant Editor", role_category: "MANAGER" },
+      { name: "The Scroller", role_category: "FIREFIGHTER" },
+    ];
+    const messages = prompt({ vars: { transcript: "PROBE", existing } });
+    expect(messages[1]).toEqual({ role: "user", content: buildAnalyzeUser("PROBE", existing, null, []) });
+  });
+});
+
+describe("user-named parts stay separate (GOO-928)", () => {
+  test("SYSTEM keeps a part the user names in their own words", () => {
+    expect(SYSTEM).toMatch(/name of their\s+own that matches no existing name, keep it as a NEW part/);
+    expect(SYSTEM).toMatch(/a shared role does not make two\s+parts the same/);
+    expect(SYSTEM).toContain('"userLabel"');
+  });
+
+  test("the one-sided fold-into-the-roster example is gone", () => {
+    expect(SYSTEM).not.toContain(`don't add "Inner Judge" when "The Critic" already exists`);
+  });
+
+  test("the EXISTING PARTS header no longer says to reuse on a loose match", () => {
+    const u = buildAnalyzeUser("x", [{ name: "The Critic", role_category: "MANAGER" }]);
+    expect(u).toContain("EXISTING PARTS (reuse an exact name only when this entry clearly means that part");
   });
 });
 

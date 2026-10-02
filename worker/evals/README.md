@@ -335,3 +335,31 @@ gateway): all three configs ran, parsed and graded. The cleaning case passed on 
 production model's part summary failed the rubric for "sometimes exhausting", which no quote says;
 Haiku's synthesis returned one insight where 2-4 are asked. glm-5 passed all three, and wrote
 2,869 tokens on the long cleaning take without truncating. One case per model decides nothing.
+
+---
+
+# Part identity eval (GOO-928)
+
+`part-identity.eval.yaml` asks whether analyze keeps a part the user names in their own words
+apart from an existing part with a different name, without splitting a part the entry plainly
+means. It seeds an EXISTING PARTS roster through `vars.existing`, which `analyze.prompt.js` turns
+into the same block `buildAnalyzeUser` writes (pinned by `analyze-prompt-sync.test.ts`), and runs
+the production model only.
+
+`assert-part-identity.js` grades the name the worker would store, not the raw `name`: it ports
+`labelOverridesRosterName`, so an answer that keeps the roster name but reports the user's
+`userLabel` passes, as production would split it. Four cases are guards against over-correction:
+"the editor" and "my inner editor" must stay The Vigilant Editor, "my inner critic" must stay
+The Critic, and scrolling must stay The Scroller.
+
+```bash
+cd backend/worker/evals
+AWS_PROFILE=bedrock npx promptfoo@latest eval -c part-identity.eval.yaml --repeat 4
+```
+
+2026-10-02, deepseek.v3.2: the pre-fix prompt folded the inner-critic case into The Vigilant
+Editor in 4 of 9 runs; the fixed prompt passed all 5 cases in 4 of 4 runs.
+
+After review, three cases were added: a perfectionist beside a roster Performer (a shared prefix
+is not a shared name), and "my inner critic" and "my inner editor" as guards that a label which
+only qualifies a roster name still reuses it. 2026-10-02, deepseek.v3.2: 16 of 16 (8 cases x 2).
