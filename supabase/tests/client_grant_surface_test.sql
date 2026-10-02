@@ -223,6 +223,10 @@ select set_eq(
        ('active_processing_withdrawals()',                    'authenticated'),
        ('reinstate_account_processing(text)',                'authenticated'),
        ('withdraw_account_processing(text)',                 'authenticated'),
+       -- GOO-668 C3: the requester's own door to the rights record. Both take the account from
+       -- auth.uid() and assert the expected caller; the table and the operator RPCs stay closed.
+       ('my_rights_requests()',                              'authenticated'),
+       ('submit_rights_request(text)',                       'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),

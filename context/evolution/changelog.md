@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-01 — Requesters file and read their own rights requests in the app (GOO-668 C3)
+
+- `20261001000008_in_app_rights_requests.sql` adds `submit_rights_request(p_kind)`. It files a
+  request for `auth.uid()` (null refused with `not_authenticated`; a stated expected caller that
+  disagrees is refused with `session_mismatch`) through `operator_record_rights_request`, as
+  channel `in_app`, auth method `session`, authenticated at receipt. It then stamps
+  `acknowledged_at = received_at`, because the app's receipt screen is the acknowledgement, so
+  the deadline report no longer lists it under `acknowledge`. It returns `{ref, kind,
+  received_at, acknowledged_at, ack_due_at, due_at}`. Kinds are access, export, delete, correct,
+  withdraw and appeal; `other` stays operator-only.
+- Five a day per account in `rate_limits` (bucket `rights_requests`). The sixth raises
+  `rights_request_rate_limited` (P0001), which rolls back its own increment and stores nothing.
+- The submit takes `lock_account_for_write(v_uid)`, the key `claim_anonymous_data` takes, so
+  its rate-limit write cannot land between the claim moving the bucket and deleting it. A
+  submit after the claim deleted the account raises `account_claimed` (28000) and stores
+  nothing; the app reads it as the account having changed.
+- `my_rights_requests()` returns the caller's newest 50 requests from any channel: reference,
+  kind, channel, receipt, acknowledgement, the effective due date (the extended one once
+  extended), `extended`, and the response and appeal times and outcomes. It never returns the
+  note, the reasons, `handled_by`, `account_uid` or `auth_method`.
+- Both are `search_path = ''` and EXECUTE for `authenticated` only. An anonymous session is
+  `authenticated`; the `anon` role (no JWT) gets nothing. `client_grant_surface_test.sql` lists
+  both.
+- Not covered: a request filed from an anonymous journal that is later claimed stays under the
+  anonymous uid, so the new account's list does not show it. The reference still finds it.
+- pgTAP: `in_app_rights_requests_test.sql` (53).
+
 ## 2026-10-01 — Rights requests get a restricted record, deadlines and an overdue report; withdrawal history outlives the account (GOO-668)
 
 - `20261001000007_rights_requests.sql` adds `public.rights_requests`, which is service_role only

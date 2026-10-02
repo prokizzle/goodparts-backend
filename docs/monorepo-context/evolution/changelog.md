@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-01 — In-app privacy requests with a reference on the spot (GOO-668)
+
+- Backend: `backend/supabase/migrations/20261001000008_in_app_rights_requests.sql` adds
+  `submit_rights_request(p_kind)` and `my_rights_requests()`, the requester's own door to the
+  C2 record. Both are SECURITY DEFINER, keyed on `auth.uid()` (anonymous sessions included),
+  check the expected caller, and are granted to `authenticated` only. Five requests a day per
+  account; an in-app request is acknowledged at receipt.
+- App: Settings, Privacy & data links to the new `app/settings/privacy-request.tsx`, which files
+  the request and shows its reference, receipt time and 45-day deadline, plus the account's past
+  requests. A server without the RPCs gets the email route. `src/` and `app/` only; Expo
+  fingerprint unchanged. Build 100 may already be cut from `013e9d71`, so its users get this by a
+  later OTA. Anonymous journals are told a copy can't be emailed to them, and the runbook says
+  the same; the receipt replaces the form and is announced; a double tap files one request.
+- Web: `apps/goodparts-web/GOO-654-LAUNCH.md` adds the operator's procedure for in-app requests.
+
 ## 2026-10-01 — Rights requests are recorded in the database with computed deadlines (GOO-668)
 
 - Backend: `backend/supabase/migrations/20261001000007_rights_requests.sql` adds the restricted
