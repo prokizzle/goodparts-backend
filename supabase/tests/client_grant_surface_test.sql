@@ -234,6 +234,10 @@ select set_eq(
        ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
+       -- GOO-913: the in-app security notice's two doors. Both take the account from auth.uid()
+       -- and assert the expected caller; both tables and the operator RPCs stay closed.
+       ('ack_security_notice(bigint)',                       'authenticated'),
+       ('current_security_notice(text)',                     'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),

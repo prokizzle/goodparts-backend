@@ -27,7 +27,10 @@
 -- (rights_requests.account_uid, rights_request_withdrawal_history.account_uid), and
 -- public.consents.user_id (GOO-893): a claim leaves the anonymous journal's consent rows under its
 -- uid and links them to the destination in retain_consents_on_user_delete, never re-owning them,
--- because decision 003 keeps that grant as consent for the anonymous journal's own takes only.
+-- because decision 003 keeps that grant as consent for the anonymous journal's own takes only;
+-- and public.security_notice_acks.user_id (GOO-913), linked to the destination the same way
+-- (retain_security_notice_acks_on_user_delete, carried_to) and never re-owned, because an ack is
+-- evidence of what that account read.
 begin;
 select plan(6);
 

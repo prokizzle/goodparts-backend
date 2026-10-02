@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-10-02 — In-app security notice channel (GOO-913)
+
+- `20261002000003_security_notices.sql` (breach runbook Gap 1, GOO-903):
+  - `public.security_notices`: title, body, severity, an optional link restricted to
+    `goodparts.ai` and `feelingmindful.com`, a start and end window, and created, published and
+    retired stamps. A partial unique index allows one live (published, not retired) notice per
+    app. Published text is never edited; a correction is a retire and a new notice.
+  - `public.security_notice_acks`: `(notice_id, user_id)` unique, `was_anonymous` at ack time,
+    `carried_to` and `account_deleted_at`. No FK to `auth.users` (the `consents` reason): the
+    BEFORE DELETE trigger `retain_security_notice_acks_on_user_delete` links a claimed anonymous
+    journal's acks to the claiming account, and stamps any other deletion.
+  - Both tables are RLS on with no client privilege; service_role has SELECT only.
+  - `current_security_notice(p_app)` and `ack_security_notice(p_notice_id)` for authenticated
+    (anonymous sessions included): the account is `auth.uid()`, and both assert the expected
+    caller. `ack_security_notice` refuses a notice whose `starts_at` is still ahead, so no ack
+    predates delivery; a retired or ended notice still accepts a late offline ack.
+    `operator_create/publish/retire_security_notice` for service_role, each revoked from clients
+    right after it is created. Publishing refuses a notice whose `ends_at` has passed.
+  - `security_notices_guard_published` (BEFORE UPDATE): a published notice's text and window are
+    fixed even for the table owner, and a retirement cannot be rewritten.
+  - Ack rows have no owner-set retention yet; the runbook's six years is the incident record's
+    period, and the runbook says when ack rows may be purged.
+  - Push is not here: it needs a worker deploy (GOO-920).
+- pgTAP: `security_notices_test.sql` (69). `client_grant_surface_test.sql` lists the two client
+  RPCs, `rights_requests_test.sql` lists the new auth.users delete trigger, and
+  `claim_covers_every_account_fk_test.sql` names the unkeyed `security_notice_acks.user_id`.
+- `manifests/account-deletion-scope.json`: `why` names `security_notice_acks` among the records
+  that outlive the account; the app's copy is regenerated.
+
 ## 2026-10-02 — Rights-request rehearsal fixes (GOO-912)
 
 - `20261002000002_rights_rehearsal_fixes.sql`, from the 2026-10-02 production rehearsal (GOO-668):

@@ -124,27 +124,49 @@ condition: journal entries"), not a summary.
 
 ## 2. In-app notice
 
-Shown as a full sheet on the first foreground after publication, with accessibility focus on the
-heading, and a link back to it from Settings until 90 days pass. Do not stack it with other
-banners or sheets (clear and conspicuous, § 318.2). Record the acknowledgment as delivery
-evidence. Depends on the in-app notice channel (runbook Gaps 1).
+Shown as a banner at the top of every screen, at launch and on every return to the app, until the
+person taps "I’ve read this". It cannot be dismissed any other way, and it covers no control: the
+screens move down below it. A fixed "Security notice" label and an error-toned leading edge mark
+it as an alert. Accessibility focus moves to the title (held while a recording is live). Do not
+publish it alongside other banners or sheets (clear and conspicuous, § 318.2); the app's own
+short toasts may still appear beneath it, never over it. The acknowledgement is recorded per
+account as delivery evidence. How to publish, count and retire it: runbook,
+[In-app security notice](breach-runbook.md#in-app-security-notice).
 
-> **Important: a security problem affected your account**
->
+It is plain text: no bold, no links in the body. "Read the full notice" appears below the body
+only when the notice has a URL set (https on goodparts.ai or feelingmindful.com). A link back to
+the notice from Settings for 90 days is a follow-up.
+
+The notice is shown to **every** user of the app: there is no per-user targeting. The title
+below says the reader's account was affected, so use it only when every account was. For an
+incident that touched some accounts, use the neutral variant.
+
+Title (at most 120 characters):
+
+> Important: a security problem affected your account
+
+Neutral title, when not every account was affected (for Nick's review):
+
+> Important: a security problem at GoodParts
+
+and open the body with "It may have affected your account." before the first sentence.
+
+Body (at most 4,000 characters):
+
 > On [DATE OF DISCOVERY] we learned that [ONE-SENTENCE DESCRIPTION]. It may have exposed
-> **[DATA TYPES]** between [START DATE] and [END DATE].
+> [DATA TYPES] between [START DATE] and [END DATE].
 >
-> **What we did:** [ONE SENTENCE].
+> What we did: [ONE SENTENCE].
 >
-> **What you can do:** [ONE OR TWO SENTENCES].
+> What you can do: [ONE OR TWO SENTENCES].
 >
-> **Questions:** call **[TOLL-FREE NUMBER]** or email **privacy@feelingmindful.com**.
+> Questions: call [TOLL-FREE NUMBER] or email privacy@feelingmindful.com.
 >
-> **Help from government agencies:** FTC, IdentityTheft.gov, 1-877-438-4338; New York Attorney
+> Help from government agencies: FTC, IdentityTheft.gov, 1-877-438-4338; New York Attorney
 > General, ag.ny.gov, 1-800-771-7755; New York Department of State, dos.ny.gov/consumer-protection,
 > 1-800-697-1220.
->
-> [Read the full notice] [I've read this]
+
+Actions: [Read the full notice] (only with a URL) [I’ve read this]
 
 The agency line stays in because New York's content rule applies "regardless of the method by
 which notice is provided" (GBL 899-aa(7)).

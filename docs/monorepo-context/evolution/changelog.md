@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-02 — In-app security notice channel (GOO-913)
+
+- Backend: `20261002000003_security_notices.sql` adds `public.security_notices` (operator-written,
+  at most one live notice per app) and `public.security_notice_acks` (one row per notice and
+  account, the delivery evidence for the breach runbook). Clients read through
+  `current_security_notice()` and acknowledge through `ack_security_notice()`; three
+  `operator_*_security_notice` functions are service_role's only. Acks have no FK to
+  `auth.users`: a claim links them to the claiming account and a deletion stamps them.
+- App (OTA-safe, `src/` and `app/` only, fingerprint `fa6ad6bd` unchanged, 286 sources): a banner
+  above every screen shows the live notice until the account taps "I’ve read this", and survives
+  an offline restart. Modals get the window's real top inset back. An old server shows nothing.
+  An ack is refused before the notice's `starts_at`.
+- Compliance: the breach runbook says how to publish, count acknowledgements and retire a notice;
+  Gap 1 is closed except for push, which needs a worker deploy (GOO-920). Template 2 describes
+  the banner, says it reaches every user, and offers a neutral title for partial-scope incidents;
+  the runbook adds the delivery denominator and when ack rows may be purged.
+
 ## 2026-10-02 — Rights-request rehearsal fixes (GOO-912)
 
 - Backend: `20261002000002_rights_rehearsal_fixes.sql`. `submit_rights_request` refuses a deleted

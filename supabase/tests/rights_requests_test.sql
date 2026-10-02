@@ -792,10 +792,13 @@ select set_eq(
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal
         and (t.tgtype & 8) = 8 $$,
   -- GOO-893 added retain_consents_on_user_delete, which reads account_merge_claims and writes
-  -- only public.consents, so it is independent of this one too.
+  -- only public.consents, so it is independent of this one too. GOO-913 added
+  -- retain_security_notice_acks_on_user_delete, which reads account_merge_claims and writes only
+  -- public.security_notice_acks.
   array['purge_pgmq_on_user_delete', 'register_vendor_erasure_on_user_delete',
-        'retain_consents_on_user_delete', 'retain_withdrawal_history_on_user_delete'],
-  'it sits beside the pgmq purge, vendor erasure and consent triggers, each independent of the others');
+        'retain_consents_on_user_delete', 'retain_security_notice_acks_on_user_delete',
+        'retain_withdrawal_history_on_user_delete'],
+  'it sits beside the pgmq purge, vendor erasure, consent and security-notice triggers, each independent of the others');
 
 select * from finish();
 rollback;

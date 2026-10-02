@@ -603,6 +603,92 @@ Practical consequence today: **every GoodParts breach of any size will need subs
 that is sufficient under the strictest reading. Send the direct notices as well; they are the
 notices people will actually read.
 
+## In-app security notice
+
+The in-app channel (GOO-913) is a banner at the top of every GoodParts screen, shown at launch and
+on every return to the app until the person taps "I’ve read this". It reaches every user type,
+including anonymous users with no other channel. Each acknowledgement is recorded per account in
+`public.security_notice_acks` as delivery evidence. Text is in `breach-notice-templates.md`,
+section 2.
+
+The notice is global: one live notice per app, shown to **every** user of that app, including
+anonymous users who never synced the affected data. There is no per-user targeting. Use the
+template's "affected your account" title only when the affected set is every account; for an
+incident that touched some accounts, publish the neutral variant in template 2, or use the
+direct channels for the known set. Notices are kept on the device, so a launch with no network
+still shows one, and an acknowledgement tapped offline is sent once the device reconnects.
+
+1. **Publish.** Run as `postgres` in the Supabase SQL editor, or from a service-role session.
+   Never test on prod: every user sees a published notice. Rehearse on a local stack first.
+   The block below is deliberately not indented: the `$n$` body is published byte for byte
+   (only its ends are trimmed), so copy it from here and keep its lines flush left.
+
+```sql
+select public.operator_create_security_notice(
+  p_title => 'Important: a security problem affected your account',
+  p_body => $n$On [DATE OF DISCOVERY] we learned that [ONE-SENTENCE DESCRIPTION]. It may have exposed [DATA TYPES] between [START DATE] and [END DATE].
+
+What we did: [ONE SENTENCE].
+
+What you can do: [ONE OR TWO SENTENCES].
+
+Questions: call [TOLL-FREE NUMBER] or email privacy@feelingmindful.com.
+
+Help from government agencies: FTC, IdentityTheft.gov, 1-877-438-4338; New York Attorney General, ag.ny.gov, 1-800-771-7755; New York Department of State, dos.ny.gov/consumer-protection, 1-800-697-1220.$n$,
+  p_created_by => 'nick',
+  p_url => null);  -- the website notice URL once Gap 3's page exists
+-- Nick signs off this exact text in the incident record:
+select id, title, body, url, starts_at from public.security_notices where id = <id>;
+select public.operator_publish_security_notice(<id>, 'nick');
+```
+
+   The notice is a draft until it is published, and shows from `starts_at` (default: now). An
+   acknowledgement is refused before `starts_at`, so none predates delivery. The link, if any,
+   must be https on `goodparts.ai` or `feelingmindful.com`. Only one notice per app can be live;
+   publishing a second is refused until the first is retired. A notice whose `ends_at` has
+   passed cannot be published.
+2. **Read acknowledgement counts.** This is the evidence for Phase 5 step 7. It is read-only, so
+   it is safe through the Supabase MCP. The numerator:
+
+   ```sql
+   select n.id, n.published_at, count(a.id) acked,
+          count(a.id) filter (where a.was_anonymous) acked_anonymous,
+          count(a.id) filter (where not a.was_anonymous) acked_signed_in,
+          count(a.id) filter (where a.carried_to is not null) carried_by_claim,
+          count(a.id) filter (where a.account_deleted_at is not null) account_since_deleted,
+          min(a.acked_at) first_ack, max(a.acked_at) last_ack
+     from public.security_notices n
+     left join public.security_notice_acks a on a.notice_id = n.id
+    where n.id = <id> group by n.id;
+   ```
+
+   The denominator is the accounts that could have seen it: those that existed when it was
+   published and have not been deleted since. Report the delivery figure as acked / eligible,
+   with both numbers, in the incident record. (`auth.users` holds every app's accounts; until
+   accounts carry an app marker, this is the GoodParts figure because only GoodParts shows the
+   banner.)
+
+   ```sql
+   select count(*) filter (where u.is_anonymous) eligible_anonymous,
+          count(*) filter (where not u.is_anonymous) eligible_signed_in,
+          count(*) eligible
+     from auth.users u, public.security_notices n
+    where n.id = <id> and u.created_at <= n.published_at and u.deleted_at is null;
+   ```
+
+3. **Retire.** Not before 90 days, matching the substitute-notice window:
+   `select public.operator_retire_security_notice(<id>, 'nick');`. Acknowledgements stay.
+4. **Correct.** A published notice's text and window cannot be edited, even as `postgres` (a
+   trigger refuses it): an acknowledgement is evidence of reading that exact text. Retire it and publish a new one; everyone acknowledges again. Record
+   both ids in the incident record.
+5. **Old builds.** Installs whose bundle predates GOO-913 show nothing, so the other channels in
+   the table above still go out.
+6. **Retention.** Acknowledgement rows keep `user_id` and outlive the account: they are part of
+   the incident record. They have no owner-set retention period yet (like the other retained
+   privacy records in the account-deletion-scope manifest); the six years in Phase 6 is the
+   incident record's period. Purge a notice's acknowledgements only after its incident record's
+   retention has ended, and only once the owner has set the period.
+
 ## Processor-originated breaches
 
 Most of our data sits with processors. A breach at a processor is our breach to notify: we own or
@@ -706,7 +792,8 @@ region and account are in `breach-containment-recipes.md` § 1.
    notices still go out by day 30 on their own, with what is known; supplement later (Fla. Stat.
    501.171(3)(d) allows supplemental information at any time).
 7. Record each send with UTC time, channel, count delivered, count bounced and the evidence
-   (message ids, push receipts, in-app acknowledgments, form confirmation numbers).
+   (message ids, push receipts, in-app acknowledgments from the count query in
+   [In-app security notice](#in-app-security-notice), form confirmation numbers).
 8. Bounced or undeliverable people move to the substitute-notice count.
 
 ## Phase 6: Record
@@ -741,15 +828,17 @@ scenarios, the expected answers and the rehearsal record.
 Each gap names the ticket to file or the existing ticket that covers it. None of these were filed
 by this change.
 
-1. **No in-app notice mechanism.** The app has no server-driven banner, announcement table,
-   remote config or notice push type; Expo push has fixed copy and reaches about 28 of 73
-   accounts. **Ticket to file** (under GOO-903): "In-app security notice channel: server-held
-   notice plus push". Scope: a `public.user_notices` table (per-user or global, RLS read-only to
-   the user, service-role writes through an operator function), a `user_notice_acks` table written
-   by an `ack_notice` RPC as delivery evidence, carry-over on the anonymous-to-signed-in claim,
-   an app sheet shown on foreground (pure JS, OTA-safe, 100% test gate), and a neutral
-   `PUSH_COPY.notice` with no health content. Repeat the pattern for Simple Rituals, BecomingOne
-   and Shanks later (decision 021 Q4).
+1. **In-app notice: done by GOO-913, except push.** `public.security_notices` holds one live
+   notice per app, written by service-role operator functions; `public.security_notice_acks`
+   records each account's acknowledgement through `ack_security_notice` as delivery evidence,
+   linked to the claiming account on an anonymous-to-signed-in claim and kept after deletion. The
+   GoodParts app shows it as a banner until acknowledged (pure JS, OTA-safe). See
+   [In-app security notice](#in-app-security-notice). **Still open:** a neutral
+   `PUSH_COPY.notice` with no health content plus its sender, which needs a worker deploy
+   (GOO-920); a link back to the notice from Settings for 90 days; and the
+   same banner in Simple Rituals, BecomingOne and Shanks (decision 021 Q4; the table's `app`
+   column is ready for them); and per-user targeting, if an incident ever touches only a known
+   set of accounts.
 2. **No primary-contact preference and no E-SIGN consent for legal notices.** Without them email is
    not a sufficient channel under HBNR § 318.5(a)(1) or the states' E-SIGN wording. **Ticket to
    file:** "Collect primary contact method and E-SIGN consent for legal notices".
