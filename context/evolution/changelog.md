@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-10-02 — Refuse a disconnected ChatGPT connector's token in RLS before it expires (GOO-935)
+
+- **Scope: tables and storage objects, not definer RPCs.** SECURITY DEFINER RPCs bypass RLS, so a
+  disconnected connector token can still call them through PostgREST until `exp` (up to 3600 s).
+  That gap is GOO-937, which gates re-enabling the connector (disabled today, GOO-862).
+  `connector_session_liveness_test.sql` pins it: a revoked connector still runs
+  `current_processing_withdrawals()`.
+- **Acts on merge.** `20261002000015_connector_session_liveness.sql` adds
+  `connector_session_live()`: plpgsql, STABLE, SECURITY DEFINER, empty search_path, authenticated
+  only. True for a token with no `client_id` (every app session); for a connector token, true only
+  while `auth.sessions` holds the row its `session_id` names for the same uid and OAuth client,
+  inside `not_after`. A missing or malformed `session_id` fails closed. A disconnect (GOO-901)
+  deletes that row, as do sign-out, client delete and user delete.
+- A RESTRICTIVE `<table>_connector_session_live` policy (FOR ALL TO authenticated, USING and WITH
+  CHECK) on the seventeen per-user tables a connector reached through a permissive policy, and on
+  `storage.objects`. The four GOO-834 tables already refuse every connector token and are
+  unchanged; catalog tables are not covered.
+- **Drift coverage.** `client_grant_surface_test.sql` now also lists every `storage` policy
+  exactly, so the daily grant-drift check (GOO-658) reports a dropped storage policy.
+- Cost (scratch, ~20k sessions, ~42k entries, 2000 for the user, steady state): app tokens pay no
+  session lookup (the helper's InitPlan is "never executed"); the inline filter costs either token
+  about 0.01 to 0.05 ms per statement; a live connector's one `sessions_pkey` probe (3 buffers) is
+  inside that range and constant in the session count.
+- pgTAP `connector_session_liveness_test.sql` (75 tests; its no-unguarded-table guard spans every
+  client-reachable schema, storage included, and it pins `auth.sessions`' two cascading foreign
+  keys); `client_grant_surface_test.sql` lists the helper, the seventeen policies and the storage
+  policies; `oauth_client_readmit_test.sql` gives its connector a live session. Decisions 021 (D4)
+  and 023 (residual window) updated.
+
 ## 2026-10-02 — Record an in-app ChatGPT disconnect in the consent ledger (GOO-901)
 
 - `20261002000014_revoke_connector_sharing.sql` adds

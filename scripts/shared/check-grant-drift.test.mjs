@@ -17,7 +17,7 @@ import {
 const surfaceSql = readFileSync(SURFACE_TEST, 'utf8');
 
 describe('extractSurfaceChecks', () => {
-  it('reads all four surfaces out of the real pgTAP file, each with its expected rows', () => {
+  it('reads all five surfaces out of the real pgTAP file, each with its expected rows', () => {
     // Pinned so a reshaped test file fails HERE, loudly, rather than the daily check quietly
     // comparing production against fewer surfaces than it thinks it is.
     const checks = extractSurfaceChecks(surfaceSql);
@@ -27,6 +27,7 @@ describe('extractSurfaceChecks', () => {
         [3, true],
         [4, true],
         [2, true],
+        [5, true],
         [5, true],
       ],
     );

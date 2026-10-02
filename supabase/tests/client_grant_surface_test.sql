@@ -29,7 +29,7 @@
 -- Extension-owned objects are excluded by pg_depend, not by name: the test runner installs
 -- pgTAP into public, and its views arrive carrying the same default grants.
 begin;
-select plan(14);
+select plan(15);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -255,6 +255,9 @@ select set_eq(
        -- GOO-892: the account export. Reads by auth.uid() alone, asserts the expected caller and
        -- refuses a connector token; it writes nothing.
        ('export_account_data()',                             'authenticated'),
+       -- GOO-935: the liveness predicate the *_connector_session_live policies call. It answers
+       -- only about the caller's own token (auth.jwt(), auth.uid()) and returns a boolean.
+       ('connector_session_live()',                          'authenticated'),
        -- GOO-913: the in-app security notice's two doors. Both take the account from auth.uid()
        -- and assert the expected caller; both tables and the operator RPCs stay closed.
        ('ack_security_notice(bigint)',                       'authenticated'),
@@ -340,6 +343,8 @@ select is_empty(
 --     against production daily and diffs it against these rows, so a policy created out of
 --     band is caught within a day rather than in the next audit. The four RESTRICTIVE ALL rows are
 --     GOO-834's: they AND onto owner_all and refuse the ChatGPT connector's token (client_id). The
+--     seventeen RESTRICTIVE ALL *_connector_session_live rows are GOO-935's: they refuse a connector
+--     token whose OAuth session is gone (connector_session_liveness_test.sql). The
 --     eight RESTRICTIVE INSERT/UPDATE rows are GOO-836's: they refuse new BecomingOne and Shanks
 --     records while the caller has withdrawn collection in that app.
 -- ---------------------------------------------------------------------------
@@ -351,30 +356,47 @@ select set_eq(
        ('chunks',                     'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
        ('courses',                    'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
        ('entries',                    'entries_owner_all',                    'ALL', 'authenticated', 'PERMISSIVE'),
+       ('entries',                    'entries_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('entry_parts',                'entry_parts_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
+       ('entry_parts',                'entry_parts_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('entry_persons',              'entry_persons_owner_all',              'ALL', 'authenticated', 'PERMISSIVE'),
+       ('entry_persons',              'entry_persons_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('forecasts',                  'forecasts_owner_all',                  'ALL', 'authenticated', 'PERMISSIVE'),
+       ('forecasts',                  'forecasts_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('insight_entries',            'insight_entries_select_own',           'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('insight_entries',            'insight_entries_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('insight_parts',              'insight_parts_select_own',             'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('insight_parts',              'insight_parts_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('insights',                   'insights_select_own',                  'SELECT', 'authenticated', 'PERMISSIVE'),
        ('insights',                   'insights_update_isread',               'UPDATE', 'authenticated', 'PERMISSIVE'),
+       ('insights',                   'insights_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('meditation_sessions',        'meditation_sessions_owner_all',        'ALL', 'authenticated', 'PERMISSIVE'),
        ('meditation_sessions',        'meditation_sessions_no_oauth_client',  'ALL', 'authenticated', 'RESTRICTIVE'),
        ('meditation_sessions',        'meditation_sessions_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
        ('meditation_sessions',        'meditation_sessions_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
        ('meditations',                'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
        ('memory',                     'memory_owner_all',                     'ALL', 'authenticated', 'PERMISSIVE'),
+       ('memory',                     'memory_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('part_merge_history',         'part_merge_history_owner',             'ALL', 'public', 'PERMISSIVE'),
+       ('part_merge_history',         'part_merge_history_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('part_suggestion_run_entries', 'part_suggestion_run_entries_select_own', 'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('part_suggestion_run_entries', 'part_suggestion_run_entries_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('part_suggestion_runs',       'part_suggestion_runs_select_own',      'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('part_suggestion_runs',       'part_suggestion_runs_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('part_suggestions',           'part_suggestions_select_own',          'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('part_suggestions',           'part_suggestions_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('part_relationships',         'part_relationships_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
+       ('part_relationships',         'part_relationships_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('parts',                      'parts_owner_all',                      'ALL', 'authenticated', 'PERMISSIVE'),
+       ('parts',                      'parts_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('persons',                    'persons_owner_all',                    'ALL', 'authenticated', 'PERMISSIVE'),
+       ('persons',                    'persons_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('profiles',                   'profiles_insert_own',                  'INSERT', 'authenticated', 'PERMISSIVE'),
        ('profiles',                   'profiles_select_own',                  'SELECT', 'authenticated', 'PERMISSIVE'),
        ('profiles',                   'profiles_update_own',                  'UPDATE', 'authenticated', 'PERMISSIVE'),
+       ('profiles',                   'profiles_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('prompts',                    'prompts_select_own',                   'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('prompts',                    'prompts_connector_session_live', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('reflections',                'reflections_owner_all',                'ALL', 'authenticated', 'PERMISSIVE'),
        ('reflections',                'reflections_no_oauth_client',          'ALL', 'authenticated', 'RESTRICTIVE'),
        ('reflections',                'reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
@@ -392,6 +414,25 @@ select set_eq(
        ('shanks_reflections',         'shanks_reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE')
   $$,
   'public carries exactly the policies the migrations create, and no others'
+);
+
+-- ---------------------------------------------------------------------------
+-- 4c. Every policy on storage, exactly (GOO-935). The four entry-audio rows scope a client to its
+--     own folder; the RESTRICTIVE row refuses a ChatGPT connector token whose OAuth session is
+--     gone. Kept out of 4b's query so its rows stay one schema; the daily drift check runs both.
+-- ---------------------------------------------------------------------------
+select set_eq(
+  $$ select tablename::text, policyname::text, cmd::text, array_to_string(roles, ',')::text, permissive::text
+       from pg_policies
+      where schemaname = 'storage' $$,
+  $$ values
+       ('objects', 'entry-audio: insert own prefix', 'INSERT', 'authenticated', 'PERMISSIVE'),
+       ('objects', 'entry-audio: read own prefix',   'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('objects', 'entry-audio: update own prefix', 'UPDATE', 'authenticated', 'PERMISSIVE'),
+       ('objects', 'entry-audio: delete own prefix', 'DELETE', 'authenticated', 'PERMISSIVE'),
+       ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE')
+  $$,
+  'storage carries exactly the policies the migrations create, and no others'
 );
 
 -- ---------------------------------------------------------------------------

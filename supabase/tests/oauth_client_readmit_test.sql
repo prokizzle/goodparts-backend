@@ -25,6 +25,19 @@ values
   ('0a510000-0000-0000-0000-0000000000a4', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'session-audio@test.dev', now(), now());
 
+-- GOO-935: a connector token reads through RLS only while its OAuth session is live, so the
+-- connector's client and one live session per connector user exist, and its claims name them.
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_type,
+                                token_endpoint_auth_method)
+values ('9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d', 'dynamic', 'https://chatgpt.com/cb',
+        'authorization_code,refresh_token', 'public', 'none');
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id)
+values
+  ('0a510000-0000-0000-0000-0000000005a1', '0a510000-0000-0000-0000-0000000000a1', now(), now(),
+   '9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d'),
+  ('0a510000-0000-0000-0000-0000000005a2', '0a510000-0000-0000-0000-0000000000a2', now(), now(),
+   '9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d');
+
 -- ---------------------------------------------------------------------------
 -- 1. Text. The phone admits an entry, it fails, and the connector's token replays the
 --    phone's key. This is the exact request in the GOO-651 report.
@@ -42,7 +55,7 @@ update public.entries set status = 'failed', analysis_error = 'analysis failed'
  where user_id = '0a510000-0000-0000-0000-0000000000a1' and client_submit_key = '7-1700000000001';
 
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
+set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a510000-0000-0000-0000-0000000005a1","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
 
 select is(
   (select public.submit_entry('words the phone never recorded', null, null, '7-1700000000001')),
@@ -84,7 +97,7 @@ update public.entries
    and audio_object_key = '0a510000-0000-0000-0000-0000000000a2/j1.wav';
 
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a2","role":"authenticated","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
+set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a510000-0000-0000-0000-0000000005a2","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
 
 select is(
   (select public.submit_audio_entry('0a510000-0000-0000-0000-0000000000a2/j1.wav', 90)),
@@ -181,7 +194,7 @@ select is(
 --    The guard refuses re-admission, not admission.
 -- ---------------------------------------------------------------------------
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
+set local "request.jwt.claims" = '{"sub":"0a510000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a510000-0000-0000-0000-0000000005a1","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
 
 select lives_ok(
   $$ select public.submit_entry('a reflection approved in ChatGPT', null, null,

@@ -12,11 +12,11 @@
  *
  * ONE SOURCE OF TRUTH. The expected state is not restated here. It is read out of
  * supabase/tests/client_grant_surface_test.sql, which already asserts the exact client
- * surface -- table, column and SECURITY DEFINER function privileges, and every policy -- on a
- * stack built from migrations. For each of that file's set_eq assertions this extracts BOTH
- * halves: the query, which it runs against production, and the expected rows, which it diffs
- * the result against. So "what production should look like" and "what CI proves the
- * migrations produce" cannot come apart: they are the same text.
+ * surface -- table, column and SECURITY DEFINER function privileges, and every policy in public
+ * and (since GOO-935) storage -- on a stack built from migrations. For each of that file's
+ * set_eq assertions this extracts BOTH halves: the query, which it runs against production,
+ * and the expected rows, which it diffs the result against. So "what production should look
+ * like" and "what CI proves the migrations produce" cannot come apart: they are the same text.
  *
  * READ-ONLY BY CONSTRUCTION. Queries go to the Management API's read-only endpoint, which runs
  * them as supabase_read_only_user inside a read-only transaction; a write is refused with
