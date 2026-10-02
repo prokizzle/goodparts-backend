@@ -103,3 +103,27 @@ flagged `carried`, so the export includes them; the app never restores from one.
   '2026-10-01')`, and the page calls `grant_consent(..., 'web_oauth_consent', <authorization id>,
   ...)` before `approveAuthorization`. A refused record approves nothing, so a ledger outage
   blocks new connections, and so does a server without `grant_consent`.
+- An in-app ChatGPT disconnect (GOO-901) is a second door that closes a sharing row, and it is not
+  a withdrawal. The app revokes the OAuth grant through Supabase Auth's user endpoint, then calls
+  `revoke_connector_sharing(p_app)` (`20261002000014`), which stamps the caller's own
+  live `web_oauth_consent` sharing rows `revoked_by = 'account_holder'` and writes no
+  `processing_withdrawals` row. Never record a disconnect with `revoke_consent('sharing', ...)`:
+  that delegates to `withdraw_account_processing('optional_sharing', ...)`, a GoodParts-wide
+  withdrawal of optional sharing.
+  - The cutoff is Auth's, never the device's: nothing is stamped while any grant on the account is
+    live in `auth.oauth_consents`, and otherwise only rows recorded at or before the account's
+    latest Auth `revoked_at`. The consent page records before it approves, so every row behind a
+    revoked grant precedes the revoke. A slow device clock cannot leave a row live, and a retry
+    cannot close a reconnect.
+  - Rule: the app must never record a `goodparts` sharing row at the web consent page's version.
+    `grant_consent` reuses a live row whatever its channel, so the page would reuse the app's row
+    and a disconnect, which stamps only `web_oauth_consent`, would close nothing.
+  - Residual window: the disconnect is immediate at the MCP server, which asks Auth for the token's
+    session on every request (goodparts-web `session-gate.ts`). The connector's access token is an
+    ordinary Supabase JWT, so used directly against PostgREST or an edge function it still works
+    until `exp`, up to 3600 s after the disconnect. Accepted for GOO-901; the follow-up is a
+    security-definer session-liveness check (`auth.sessions` row for the JWT's `session_id`) in the
+    GOO-834 connector-restrictive policies.
+  - The session check fails closed: during an Auth outage the MCP server answers every connector
+    call with a 401, and ChatGPT may ask the person to reconnect a healthy connection, as the
+    withdrawal gate already can.

@@ -248,6 +248,10 @@ select set_eq(
        ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
+       -- GOO-901: records an in-app ChatGPT disconnect. Stamps only the caller's own
+       -- web_oauth_consent sharing rows, asserts the expected caller and refuses a connector
+       -- token; it is not a withdrawal door.
+       ('revoke_connector_sharing(text)',                  'authenticated'),
        -- GOO-892: the account export. Reads by auth.uid() alone, asserts the expected caller and
        -- refuses a connector token; it writes nothing.
        ('export_account_data()',                             'authenticated'),

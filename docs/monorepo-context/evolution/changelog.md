@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-02 — Disconnect ChatGPT from Settings (GOO-901)
+
+- App: Settings → Privacy & data shows a ChatGPT card only to an account Auth lists a ChatGPT
+  grant for; while it checks, if the check fails, or with no grant, it renders nothing, since the
+  connector is off (GOO-862). Disconnect revokes every ChatGPT OAuth grant through Supabase Auth's
+  user endpoint with the person's own session, which deletes the connector's sessions and refresh
+  tokens. OTA-safe; fingerprint unchanged.
+- Backend: `revoke_connector_sharing` (migration `20261002000014`) records the
+  disconnect in the consent ledger, `revoked_by = 'account_holder'`, without a withdrawal. Its
+  cutoff is Auth's own revoke time, never the device clock.
+- Web: the connector asks Auth whether the token's session still exists on every request, so a
+  disconnected connection is refused on its next call rather than at token expiry. Detail in each
+  surface's changelog.
+
 ## 2026-10-02 — The anonymous-account retention period is published (GOO-934)
 
 - goodparts-web `/privacy` and `/consumer-health-privacy`, and the GoodParts app (Settings and

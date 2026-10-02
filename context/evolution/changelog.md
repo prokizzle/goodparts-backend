@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-02 — Record an in-app ChatGPT disconnect in the consent ledger (GOO-901)
+
+- `20261002000014_revoke_connector_sharing.sql` adds
+  `revoke_connector_sharing(p_app)`: SECURITY DEFINER, empty search_path, authenticated only. It
+  stamps the caller's own live `web_oauth_consent` sharing rows for the app
+  `revoked_by = 'account_holder'` and returns the count. The cutoff comes from Auth, not the app:
+  nothing is stamped while any grant on the account is live in `auth.oauth_consents` (a grant
+  authorized after the app listed them, or a reconnect before a retry), and otherwise only rows
+  recorded at or before the account's latest Auth `revoked_at`, so a device clock running slow or
+  fast cannot leave a row live or close a later one. Not a withdrawal: no `processing_withdrawals` row, collection rows and rows
+  carried by a claim untouched. It refuses a connector token (`client_id` claim) and an
+  expected-caller mismatch. Decision 023 records why it is not `revoke_consent('sharing')`.
+- The revoke itself is Supabase Auth's (`DELETE /auth/v1/user/oauth/grants`), called by the app.
+  Measured on a scratch stack: 204, then refresh fails (`refresh_token_not_found`), `GET /user`
+  with the old access token answers 403 `session_not_found`, PostgREST still accepts that token
+  until it expires, a second revoke answers 404 `oauth_consent_not_found`, a reconnect shows the
+  consent page again, and a connector token cannot revoke a grant (403).
+- pgTAP `revoke_connector_sharing_test.sql` (20 tests, including no revoke on record, a live
+  grant, and a row recorded after the latest revoke); `client_grant_surface_test.sql` lists the new
+  door. Decision 023 records the cutoff rule, that the app must never record goodparts sharing at the
+  web consent version, and the residual window: the connector's access token still works straight
+  against PostgREST until `exp` (up to 3600 s), with a session-liveness policy as the follow-up.
+
 ## 2026-10-02 — Retention sweep for orphaned anonymous accounts and holds (GOO-898, GOO-890)
 
 - **Acts on merge (GOO-890):** `register_vendor_erasure_on_user_delete` now registers
