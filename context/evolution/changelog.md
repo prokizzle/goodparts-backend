@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-02 — Synthesize reads the written date under its own owner (GOO-927 follow-up)
+
+- The written-date read #795 added to `synthesize-memory.ts` is now owner-scoped
+  (`and user_id = ctx.userId`) like the summary and recent reads beside it, so an entry a claim has
+  moved to another account yields no date instead of crossing owner scopes (Copilot on #795).
+- `synthesize.eval.yaml` fixtures carry `created_at` for the latest and recent entries, as production
+  sends them, so the eval no longer labels every latest entry an undated import; the prompt-sync
+  fixture holds both the dated and the undated branch.
+
 ## 2026-10-02 — Reflect and synthesize prompts date the current entry (GOO-927)
 
 - The reflect prompt listed earlier entries with their written dates but never said when the

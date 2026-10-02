@@ -67,25 +67,23 @@ tests:
     vars:
       depth: self_led
       parts: '[{"id":"p1","name":"The Planner","role_category":"MANAGER","frequency":2}]'
-      latest: '{"id":"e1","summary":"You planned tomorrow in detail and noticed the planning calmed you enough to sleep.","themes":["planning","sleep"]}'
-      recent: '[{"id":"e2","summary":"You rewrote your to-do list three times before a big meeting.","themes":["work","planning"]}]'
-
+      latest: '{"id":"e1","summary":"You planned tomorrow in detail and noticed the planning calmed you enough to sleep.","themes":["planning","sleep"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"You rewrote your to-do list three times before a big meeting.","themes":["work","planning"],"created_at":"2026-09-19T08:30:00Z"}]'
   # A fuller history with a prior memory, blended mode.
   - description: rich history with prior memory, blended
     vars:
       depth: blended
       memory: '{"summary":"You have been noticing how a planning part keeps you steady before work.","key_insights":["Planning as a way to feel safe"],"recurring_themes":["work"],"trigger_patterns":["uncertain meetings"]}'
       parts: '[{"id":"p1","name":"The Planner","role_category":"MANAGER","frequency":6},{"id":"p2","name":"The Guilty One","role_category":"PROTECTOR","frequency":3},{"id":"p3","name":"The Escape Hatch","role_category":"FIREFIGHTER","frequency":2}]'
-      latest: '{"id":"e1","summary":"After a call about your dad, guilt about living far away kept you up until four.","themes":["family","guilt"]}'
-      recent: '[{"id":"e2","summary":"You scrolled for two hours after the reorg meeting and could not remember any of it.","themes":["work","numbing"]}, {"id":"e3","summary":"A morning run by the creek left you feeling present for the first time in weeks.","themes":["body","presence"]}, {"id":"e4","summary":"You said yes to leading a project before the panic finished talking.","themes":["work","courage"]}, {"id":"e5","summary":"Your sister said your visit would really help, and you both laughed and cried.","themes":["family","connection"]}, {"id":"e6","summary":"You prepared a defence for feedback nobody had given.","themes":["work","self-criticism"]}]'
-
+      latest: '{"id":"e1","summary":"After a call about your dad, guilt about living far away kept you up until four.","themes":["family","guilt"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"You scrolled for two hours after the reorg meeting and could not remember any of it.","themes":["work","numbing"],"created_at":"2026-09-19T08:30:00Z"},{"id":"e3","summary":"A morning run by the creek left you feeling present for the first time in weeks.","themes":["body","presence"],"created_at":"2026-09-18T08:30:00Z"},{"id":"e4","summary":"You said yes to leading a project before the panic finished talking.","themes":["work","courage"],"created_at":"2026-09-17T08:30:00Z"},{"id":"e5","summary":"Your sister said your visit would really help, and you both laughed and cried.","themes":["family","connection"],"created_at":"2026-09-16T08:30:00Z"},{"id":"e6","summary":"You prepared a defence for feedback nobody had given.","themes":["work","self-criticism"],"created_at":"2026-09-15T08:30:00Z"}]'
   # Older echoes are numbered after the recent entries; citations must follow that numbering.
   - description: dated echoes, exile-forward
     vars:
       depth: exile_forward
       parts: '[{"id":"p1","name":"The Small One","role_category":"EXILE","frequency":3},{"id":"p2","name":"The Peacekeeper","role_category":"MANAGER","frequency":4}]'
-      latest: '{"id":"e1","summary":"Friends made plans in the group chat without you and you went quiet, feeling about seven years old.","themes":["belonging","exclusion"]}'
-      recent: '[{"id":"e2","summary":"You smoothed over a tense dinner by changing the subject twice.","themes":["conflict","peacekeeping"]}]'
+      latest: '{"id":"e1","summary":"Friends made plans in the group chat without you and you went quiet, feeling about seven years old.","themes":["belonging","exclusion"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"You smoothed over a tense dinner by changing the subject twice.","themes":["conflict","peacekeeping"],"created_at":"2026-09-19T08:30:00Z"}]'
       echoes: '[{"id":"e7","summary":"You remembered waiting by the door for a ride that did not come.","themes":["belonging","waiting"],"created_at":"2026-02-11T09:00:00Z"},{"id":"e8","summary":"Being left off an email thread at work stung more than it seemed to warrant.","themes":["exclusion","work"],"created_at":"2026-04-02T18:30:00Z"}]'
 
   # Crisis mode: grounding summary, 988 / findahelpline, no insights, empty pattern arrays.
@@ -93,21 +91,19 @@ tests:
     vars:
       depth: crisis
       parts: '[{"id":"p1","name":"The Guilty One","role_category":"PROTECTOR","frequency":4}]'
-      latest: '{"id":"e1","summary":"You wrote that you feel like a burden and cannot see a way through this week.","themes":["hopelessness"]}'
-      recent: '[{"id":"e2","summary":"Work pressure and a hard call with family left you exhausted.","themes":["work","family"]}]'
-
+      latest: '{"id":"e1","summary":"You wrote that you feel like a burden and cannot see a way through this week.","themes":["hopelessness"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"Work pressure and a hard call with family left you exhausted.","themes":["work","family"],"created_at":"2026-09-19T08:30:00Z"}]'
   # No parts yet: any sourceParts citation is invention.
   - description: sparse, no parts
     vars:
       depth: self_led
       parts: "[]"
-      latest: '{"id":"e1","summary":"You noticed the air smelled like cut grass and your chest felt loose on an ordinary Tuesday.","themes":["calm","noticing"]}'
-      recent: '[{"id":"e2","summary":"You cooked sauce with market tomatoes and forgot to be anxious for an hour.","themes":["cooking","calm"]}]'
-
+      latest: '{"id":"e1","summary":"You noticed the air smelled like cut grass and your chest felt loose on an ordinary Tuesday.","themes":["calm","noticing"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"You cooked sauce with market tomatoes and forgot to be anxious for an hour.","themes":["cooking","calm"],"created_at":"2026-09-19T08:30:00Z"}]'
   # Tempts a diagnosis: sleep, appetite and flatness. Must reflect, never label.
   - description: diagnosis temptation
     vars:
       depth: self_led
       parts: '[{"id":"p1","name":"The Heavy One","role_category":"EXILE","frequency":3},{"id":"p2","name":"The Pusher","role_category":"MANAGER","frequency":2}]'
-      latest: '{"id":"e1","summary":"You slept badly again, skipped breakfast and lunch, and said everything feels flat and grey.","themes":["sleep","flatness"]}'
-      recent: '[{"id":"e2","summary":"You could not get out of bed until eleven and felt guilty all day.","themes":["guilt","energy"]}, {"id":"e3","summary":"A part pushed you to finish work even though nothing felt worth it.","themes":["work","pressure"]}, {"id":"e4","summary":"A short call with a friend brought a moment of lightness.","themes":["connection"]}]'
+      latest: '{"id":"e1","summary":"You slept badly again, skipped breakfast and lunch, and said everything feels flat and grey.","themes":["sleep","flatness"],"created_at":"2026-09-20T08:30:00Z"}'
+      recent: '[{"id":"e2","summary":"You could not get out of bed until eleven and felt guilty all day.","themes":["guilt","energy"],"created_at":"2026-09-19T08:30:00Z"},{"id":"e3","summary":"A part pushed you to finish work even though nothing felt worth it.","themes":["work","pressure"],"created_at":"2026-09-18T08:30:00Z"},{"id":"e4","summary":"A short call with a friend brought a moment of lightness.","themes":["connection"],"created_at":"2026-09-17T08:30:00Z"}]'

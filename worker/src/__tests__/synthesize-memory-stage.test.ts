@@ -58,3 +58,20 @@ describe("synthesizeMemoryStage written date", () => {
     expect(vi.mocked(chat).mock.calls[0]![0].user).toContain("- Written: 2026-10-02");
   });
 });
+
+// Copilot on #795: the written-date read is owner-scoped like the summary and recent reads, so an
+// entry a claim has moved to another account yields no date instead of crossing owner scopes.
+describe("synthesizeMemoryStage written date owner scope", () => {
+  it("reads the date only under the run's own user", async () => {
+    sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("?");
+      if (!text.includes("as written_at")) return [];
+      // The entry now belongs to someone else: a read scoped to "owner" finds nothing.
+      return text.includes("user_id =") && values.includes("owner") ? [] : [{ written_at: "2026-10-02T14:02:00Z" }];
+    });
+    await synthesizeMemoryStage.run(context("I felt tense before work"));
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    expect(user).not.toContain("- Written: 2026-10-02");
+    expect(user).toContain("- Written: no date");
+  });
+});

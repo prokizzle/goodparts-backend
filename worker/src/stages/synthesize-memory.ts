@@ -399,11 +399,13 @@ export const synthesizeMemoryStage: Stage = {
       : [];
 
     // GOO-927: this entry's own written date, by retrieval.ts's expression, so the model dates it
-    // as it dates the echoes. An undated import stays undated.
+    // as it dates the echoes. An undated import stays undated. Owner-scoped like the reads around
+    // it: an entry a claim has moved to another account yields no date rather than crossing owner
+    // scopes into this user's prompt (Copilot on #795).
     const [written] = await sql<{ written_at: Date | string | null }[]>`
       select case when source = 'import' and occurred_at is null then null
                   else coalesce(occurred_at, created_at) end as written_at
-      from public.entries where id = ${ctx.entryId}
+      from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
     `;
     const latest = {
       id: ctx.entryId,

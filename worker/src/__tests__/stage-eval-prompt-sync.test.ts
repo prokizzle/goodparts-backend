@@ -7,6 +7,7 @@ import { DEPTH_VERDICTS, depthReflectionInstruction } from "../stages/depthGate.
 import { buildPartSummaryPrompt, SYSTEM as PART_SYSTEM, type PartSummaryInput } from "../stages/summarize-parts.ts";
 import { buildSummaryPrompt, buildSummarySystem, type SummaryPromptInput } from "../stages/summarize-persons.ts";
 import { buildPrompt, SYSTEM as SYNTH_SYSTEM, type InsightSourceEntry } from "../stages/synthesize-memory.ts";
+import { UNDATED_ENTRY as UNDATED } from "../stages/writtenDate.ts";
 
 type Message = { role: string; content: string };
 type PromptFn = (args: { vars: Record<string, string> }) => Message[];
@@ -72,10 +73,12 @@ describe("synthesize eval prompt mirrors stages/synthesize-memory.ts", () => {
     { id: "p2", name: "The Quiet One", role_category: "EXILE", frequency: 1 },
   ];
   const recent: InsightSourceEntry[] = [
-    { id: "e2", summary: "Recent one", themes: ["work"], created_at: null },
+    // Dated as production sends them, plus one undated row, so both of the copy's date branches are
+    // held (Copilot on #795).
+    { id: "e2", summary: "Recent one", themes: ["work"], created_at: "2026-09-19T08:30:00Z" },
     { id: "e3", summary: null, themes: null, created_at: null },
   ];
-  const latest: InsightSourceEntry = { id: "e1", summary: "Latest", themes: ["rest", "work"], created_at: null };
+  const latest: InsightSourceEntry = { id: "e1", summary: "Latest", themes: ["rest", "work"], created_at: "2026-09-20T08:30:00Z" };
   const echoes: InsightSourceEntry[] = [{ id: "e9", summary: "Older echo", themes: ["family"], created_at: "2026-03-04T10:00:00Z" }];
   const memory = { summary: "Before", key_insights: ["a"], recurring_themes: ["b"], trigger_patterns: ["c"] };
 
@@ -100,6 +103,19 @@ describe("synthesize eval prompt mirrors stages/synthesize-memory.ts", () => {
     expect(messages[1].content).toBe(
       buildPrompt(memory, parts, recent, latest, echoes, null, depthReflectionInstruction(depth)),
     );
+  });
+
+  test("an undated latest entry matches buildPrompt", async () => {
+    const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
+    const undated = { ...latest, created_at: null };
+    const messages = prompt({ vars: { memory: "", parts: "[]", recent: "[]", latest: JSON.stringify(undated), depth: "" } });
+    expect(messages[1].content).toBe(buildPrompt(null, [], [], undated, [], null, depthReflectionInstruction("")));
+    expect(messages[1].content).toContain(`- Written: ${UNDATED}`);
+  });
+
+  test("the undated wording is writtenDate.ts's, verbatim", async () => {
+    const { UNDATED: copy } = await load<{ UNDATED: string }>("synthesize.prompt.js");
+    expect(copy).toBe(UNDATED);
   });
 
   test("an empty history matches buildPrompt", async () => {
