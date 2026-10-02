@@ -18,6 +18,7 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const recallApp = 'apps/goodparts/src/services/recall-contract.json';
   const recallFunction = 'backend/supabase/functions/recall-answer/recall-contract.json';
   const deletionScope = 'apps/goodparts/src/data/account-deletion-scope.json';
+  const consentDisclosures = 'apps/goodparts/src/services/consent-disclosures.json';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
@@ -26,7 +27,8 @@ test('generation refreshes both contracts; check detects drift without rewriting
       'backend/supabase/manifests/unblending-prompts.json',
       'backend/supabase/manifests/recall-contract.json',
       'backend/supabase/manifests/account-deletion-scope.json',
-      manifest, stages, prompts, recallApp, recallFunction, deletionScope,
+      'backend/supabase/manifests/consent-disclosures.json',
+      manifest, stages, prompts, recallApp, recallFunction, deletionScope, consentDisclosures,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -78,6 +80,14 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.notEqual(run('--check').status, 0);
     assert.equal(run().status, 0);
     assert.equal(readFileSync(join(root, deletionScope), 'utf8'), readFileSync(scope, 'utf8'));
+    assert.equal(run('--check').status, 0);
+
+    // The consent-disclosure registry (GOO-893) is copied byte-for-byte; the app's hash test reads it.
+    const disclosures = join(root, 'backend/supabase/manifests/consent-disclosures.json');
+    writeFileSync(disclosures, '{"disclosures":[]}\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, consentDisclosures), 'utf8'), readFileSync(disclosures, 'utf8'));
     assert.equal(run('--check').status, 0);
     assert.notEqual(run('--chek').status, 0);
   } finally {

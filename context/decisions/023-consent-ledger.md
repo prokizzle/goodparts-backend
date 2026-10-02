@@ -1,0 +1,101 @@
+# 023 — Consent ledger: evidence of grants beside the withdrawal authority
+
+**Status: Accepted 2026-10-02** (GOO-893, under GOO-668 C5). Migration
+`20261002000001_consent_ledger.sql`. Coordinates with GOO-836 (an app dimension for cloud consent
+and withdrawals) and GOO-852 (stored SMS consent records), so there is one ledger, not three.
+
+## Context
+
+Washington's My Health My Data Act asks for consent to collection and consent to sharing that are
+separate and that can be evidenced. The GoodParts cloud grant (`CLOUD_DISCLOSURE`, version
+`2026-10-01`) lived on the device only: no server record, lost on reinstall. The server already
+had `processing_withdrawals` (20260920000020), the account-level withdrawal record that about
+thirteen admit and recovery migrations, the worker (`withdrawalGate.ts`) and the web connector
+(`refuseWithdrawnAccount`) read through `has_withdrawn_processing`.
+
+## Decision
+
+**Two tables, one authority.** `processing_withdrawals` stays the only enforcement authority; no
+gate changes. `public.consents` is the evidence ledger of affirmative grants and no gate reads it.
+Folding withdrawals into consent rows would restate every gate for no benefit.
+
+- **Invariant:** no live consent row coexists with an active withdrawal of the matching scope
+  (kind `collection` ↔ scope `collection`, kind `sharing` ↔ scope `optional_sharing`), whether
+  the row is the account's own or carried to it by a claim.
+  `grant_consent` refuses while withdrawn (`processing_withdrawn`, P0001), and the AFTER INSERT
+  trigger `stamp_consents_on_withdrawal` on `processing_withdrawals` stamps the matching live rows,
+  own and carried, `revoked_by = 'withdrawal'` with the episode's id. A claim into an account
+  that has withdrawn a scope stamps the carried rows of that kind as it links them. That one trigger covers every door: the
+  account holder's RPC, the operator's, and the claim carry (20261001000003), which re-creates the
+  anonymous side's active episodes as new rows. It is best-effort (a withdrawal never fails on
+  bookkeeping); `consents_test.sql` asserts the invariant.
+- **Precedence:** active withdrawal > server revoke > server grant > device grant.
+- **Reinstating does not re-grant.** The revoked row stays revoked; the app asks again. A grant
+  older than any withdrawal of its scope, reinstated or not (`requested_at > granted_at`), is
+  refused with the same `processing_withdrawn`, so a grant given offline or held unsent by an
+  older bundle cannot come back live past a withdrawal.
+- **Until GOO-836** the trigger stamps the matching kind for every app (the safe over-revoke).
+  GOO-836 narrows it to the withdrawal's app.
+
+**The registry.** `public.consent_disclosures (kind, app, version, text_sha256, published_at,
+retired_at)` lists every text a person could have been shown. `consents` references it by
+foreign key. `grant_consent` refuses an unknown triple, a retired version, and a hash that differs
+from the registered one, a version whose `published_at` is still ahead
+(`consent_disclosure_not_published`), and clamps `granted_at` to `[published_at, now()]`, so a backfill keeps a
+real grant time but cannot invent one. `backend/supabase/manifests/consent-disclosures.json` holds
+the same rows; `scripts/consent-disclosures.test.mjs` requires a migration seed for each, and the
+app's generated copy holds its hash to the shipped text.
+
+**The ledger row.** `kind` (`collection`, `sharing`, `sms_verification`; a new kind replaces the
+check), `app` (default `goodparts`), `version`, `disclosure_sha256`, `channel`, `client_key`
+(idempotency, unique per account), `granted_at` (client-claimed, clamped), `recorded_at` (server),
+`revoked_at`/`revoked_by`/`revoke_withdrawal_id`, `carried_to`/`carried_at` (the claim link),
+`account_deleted_at`, and `evidence` (kind-specific proof such as GOO-852's phone hash, IP and
+method; never returned to a client). One live row per account, kind, app and version.
+
+**Doors.** `grant_consent`, `revoke_consent` and `my_consents` are SECURITY DEFINER,
+`search_path = ''`, `auth.uid()`-keyed, expected-caller-pinned, EXECUTE for `authenticated`
+(anonymous sessions included). `grant_consent` takes the account lock and checks the account still
+exists, like `submit_rights_request`; new records are limited to 30 a day (`rate_limits` bucket
+`consents`), idempotent hits are free. `revoke_consent` for collection or sharing delegates to
+`withdraw_account_processing`, so the withdrawal is the revoke: `revoke_consent('collection', app)`
+stops ALL journaling for the account in every app, not only cloud transcription, and `p_app` is
+ignored for those two kinds. Nothing calls it today; GOO-836 (and GOO-852 for its SMS kind) must
+not read it as an app-scoped or cloud-only revoke. Owner read is `my_consents()`, not
+an RLS SELECT policy, so `evidence` and the client key stay unreadable; the table holds no client
+privilege and service_role holds SELECT only (the `rights_requests` lockdown). `sms_verification`
+and the operator channel are service-only; their writer (`record_consent_service`, GOO-852) and
+operator RPCs are deferred, and the table already supports them.
+
+**Retention.** No foreign key to `auth.users`: rows are evidence that outlives the account, like
+`rights_requests`. `retain_consents_on_user_delete` (BEFORE DELETE on `auth.users`) stamps every
+row of a deleted account, and every row carried to it, `revoked_by = 'account_deleted'` (live ones)
+with `account_deleted_at`, and nulls `evidence` for `sms_verification`, which GOO-852 says goes with
+the account. Only service_role can read them afterwards. No retention period is set yet, the same
+open item as C2's records.
+
+**Claims.** A claim's handoff (a consumed claim naming the deleted account, `auth.uid()` the
+destination) leaves the anonymous rows under their uid, sets `carried_to`, and hands on rows an
+earlier claim carried to it. A consumed claim with no destination session (an operator deleting
+an already-claimed journal) has nothing to link to and is stamped like any deletion. Carried rows
+are not revoked unless the destination has withdrawn their scope, and not copied: decision 003 (app) keeps the
+anonymous grant as consent for that journal's own takes only. `my_consents()` shows carried rows,
+flagged `carried`, so the export includes them; the app never restores from one.
+
+## Consequences
+
+- The account export (GOO-892, C4, not yet built) must include the account's full consent
+  history; that acceptance item of GOO-893 is tracked on GOO-892. `my_consents()` is capped at
+  100 rows (live first, so the app's restore is safe), so the export must page or read through a
+  service-side reader without the cap, or history is silently cut.
+- Known gap: an anonymous journal's grant still unacknowledged when a claim deletes that account
+  is never recorded (`grant_consent` raises `account_claimed` for the gone uid, and the app sends
+  only for the signed-in account). The merged takes still upload on it. Closing it means flushing
+  the anonymous outbox before the merge claim is minted (app `supabase/auth.ts`).
+- `p_app` is client-supplied until 022 / GOO-857 puts an app claim in the JWT; it must then be
+  checked against the claim. Today it can only name a registered disclosure.
+- No gate requires an active consent row. Making the admit RPCs or the MCP connector do so is
+  possible only after the backfill has run and a minimum supported app version is enforced.
+- The ChatGPT connector's OAuth consent page records nothing yet: its wording is not a single
+  versioned string, so no `sharing` disclosure is seeded. Recording it (before
+  `approveAuthorization`) is a follow-up.

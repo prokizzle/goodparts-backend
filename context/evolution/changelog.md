@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-10-02 — The consent ledger (GOO-893, GOO-668 C5)
+
+- `20261002000001_consent_ledger.sql` adds `public.consent_disclosures` (every disclosure by kind,
+  app and version, with the sha256 of its text and when it was published; seeded with the
+  GoodParts cloud disclosure `2026-10-01`) and `public.consents` (one row per grant). Both are RLS
+  on with no client privilege; service_role holds SELECT only. `consents` has no foreign key to
+  `auth.users`.
+- `grant_consent(kind, app, version, sha256, channel, client_key, granted_at)`: `auth.uid()`,
+  expected caller, account lock, account still there; refuses an unknown or retired disclosure, a
+  hash mismatch (`disclosure_mismatch`), a version not yet published
+  (`consent_disclosure_not_published`), a service-only kind or channel, and a grant while the
+  matching scope is withdrawn or older than any withdrawal of it, reinstated or not
+  (`processing_withdrawn`). Idempotent on the client key; an existing
+  live grant of the same disclosure is returned with its earlier time. `granted_at` is clamped to
+  `[published_at, now()]`. Thirty new records a day (`rate_limits` bucket `consents`).
+- `revoke_consent(kind, app)`: collection and sharing delegate to `withdraw_account_processing`
+  (revoking collection withdraws all processing in every app; its comment says so); other kinds
+  are stamped directly. `my_consents(p_expected_uid)`: the caller's rows, live first,
+  newest 100, including rows carried from claimed anonymous journals (`carried`), never evidence
+  or the client key. The cap is why the GOO-892 export must page or read service-side.
+- `stamp_consents_on_withdrawal` (AFTER INSERT on `processing_withdrawals`) revokes the matching
+  live rows, the account's own and those carried to it, for every app until GOO-836 adds an app to
+  withdrawals. `retain_consents_on_user_delete` (BEFORE DELETE on `auth.users`) links a claimed
+  journal's rows to the destination (revoked at once if the destination has withdrawn their scope),
+  or stamps a deleted account's rows `account_deleted` and nulls SMS evidence, including a claimed
+  journal deleted with no destination session. Both best-effort.
+- `manifests/consent-disclosures.json` and `scripts/consent-disclosures.test.mjs`; the manifest is
+  copied to the app by `scripts/generate-app-contracts.mjs`. `account-deletion-scope.json` names
+  `public.consents` among the records that outlive the account.
+- pgTAP: `consents_test.sql` (72); `client_grant_surface_test.sql` lists the three RPCs;
+  `rights_requests_test.sql` knows the new auth.users trigger; the FK guard's header names the
+  table. Decision 023.
+
 ## 2026-10-01 — Requesters file and read their own rights requests in the app (GOO-668 C3)
 
 - `20261001000008_in_app_rights_requests.sql` adds `submit_rights_request(p_kind)`. It files a

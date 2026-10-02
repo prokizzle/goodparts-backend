@@ -23,6 +23,10 @@ export function generateAppContracts(check = false) {
     // What delete_account erases, by app (GOO-849): the delete dialog must name every app in it.
     ['apps/goodparts/src/data/account-deletion-scope.json',
       readFileSync(new URL('../backend/supabase/manifests/account-deletion-scope.json', import.meta.url), 'utf8')],
+    // The consent-disclosure registry (GOO-893): the app's hash of the text it shows must be the
+    // one grant_consent checks, so its test reads this copy.
+    ['apps/goodparts/src/services/consent-disclosures.json',
+      readFileSync(new URL('../backend/supabase/manifests/consent-disclosures.json', import.meta.url), 'utf8')],
   ];
   for (const [path, content] of outputs) {
     const file = new URL(`../${path}`, import.meta.url);

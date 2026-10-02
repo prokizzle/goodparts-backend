@@ -227,6 +227,13 @@ select set_eq(
        -- auth.uid() and assert the expected caller; the table and the operator RPCs stay closed.
        ('my_rights_requests()',                              'authenticated'),
        ('submit_rights_request(text)',                       'authenticated'),
+       -- GOO-893: the consent ledger's three doors. Each takes the account from auth.uid() and
+       -- asserts the expected caller; the tables, the registry and both trigger functions stay
+       -- closed. revoke_consent's collection and sharing kinds go through
+       -- withdraw_account_processing, so it opens no second withdrawal door.
+       ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
+       ('my_consents(uuid)',                                 'authenticated'),
+       ('revoke_consent(text,text)',                         'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),

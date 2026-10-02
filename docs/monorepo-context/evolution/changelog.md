@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-02 — A server consent ledger for cloud grants (GOO-893)
+
+- Backend: `20261002000001_consent_ledger.sql` adds `public.consents`, the evidence ledger of
+  consent grants by kind (collection, sharing, SMS verification), app, disclosure version and
+  text hash, channel and time, with the registry `public.consent_disclosures`, three client RPCs
+  (`grant_consent`, `revoke_consent`, `my_consents`) and two triggers: a withdrawal revokes the
+  matching live grants (its own and those a claim carried to it), and an account deletion stamps
+  its rows instead of erasing them. A grant older than any withdrawal of its scope is refused even
+  after a reinstate.
+  `processing_withdrawals` stays the only enforcement authority; no gate reads the ledger.
+  Backend decision 023.
+- App (OTA-safe, `src/` only, fingerprint unchanged): each cloud grant records its surface and is
+  sent to the ledger when possible, from the stored grant itself; a reinstall or sign-in restores
+  a live grant only for the exact current disclosure, and the restore runs again on every return
+  to the foreground; withdrawing collection forgets the device grant. Recording and uploads never wait on the ledger. Decision 003 amendment.
+- Cross-surface contract: `backend/supabase/manifests/consent-disclosures.json` is generated into
+  `apps/goodparts/src/services/consent-disclosures.json`. The app's test holds the hash to the
+  shipped text; `backend/scripts/consent-disclosures.test.mjs` holds the manifest to the
+  migration seed.
+- Web: `GOO-654-LAUNCH.md` gains a "Consent ledger" section. The ChatGPT connector's consent page
+  does not record a sharing grant yet (follow-up).
+
 ## 2026-10-01 — Breach runbook: five more states, evidence export and key-compromise procedure (GOO-903)
 
 - Compliance: `breach-runbook.md` now pre-loads New York, Vermont, Texas, Florida and Colorado

@@ -735,9 +735,11 @@ select set_eq(
   $$ select t.tgname::text from pg_trigger t
       where t.tgrelid = 'auth.users'::regclass and not t.tgisinternal
         and (t.tgtype & 8) = 8 $$,
+  -- GOO-893 added retain_consents_on_user_delete, which reads account_merge_claims and writes
+  -- only public.consents, so it is independent of this one too.
   array['purge_pgmq_on_user_delete', 'register_vendor_erasure_on_user_delete',
-        'retain_withdrawal_history_on_user_delete'],
-  'it sits beside the pgmq purge and vendor erasure triggers, each independent of the others');
+        'retain_consents_on_user_delete', 'retain_withdrawal_history_on_user_delete'],
+  'it sits beside the pgmq purge, vendor erasure and consent triggers, each independent of the others');
 
 select * from finish();
 rollback;

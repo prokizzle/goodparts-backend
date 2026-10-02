@@ -22,8 +22,12 @@
 -- per-table claim tests (claim_carries_*_test.sql, claim_moves_every_moved_table_test.sql).
 --
 -- Not visible to this guard: per-user tables with no foreign key at all. Today that is
--- public.llm_calls.user_id (moved by the function) and public.deletion_register.user_id (a
--- record of deleted accounts, never carried).
+-- public.llm_calls.user_id (moved by the function), public.deletion_register.user_id (a
+-- record of deleted accounts, never carried), the two GOO-668 rights records
+-- (rights_requests.account_uid, rights_request_withdrawal_history.account_uid), and
+-- public.consents.user_id (GOO-893): a claim leaves the anonymous journal's consent rows under its
+-- uid and links them to the destination in retain_consents_on_user_delete, never re-owning them,
+-- because decision 003 keeps that grant as consent for the anonymous journal's own takes only.
 begin;
 select plan(6);
 
