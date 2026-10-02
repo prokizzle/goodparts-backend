@@ -1,5 +1,50 @@
 # Changelog
 
+## 2026-10-01 — Rights requests get a restricted record, deadlines and an overdue report; withdrawal history outlives the account (GOO-668)
+
+- `20261001000007_rights_requests.sql` adds `public.rights_requests`, which is service_role only
+  (RLS on, no policy, no client grant) and has no FK to `auth.users`. Each row carries an
+  `RR-XXXXX-XXXXX` reference (50 random bits, Crockford base-32), kind, channel, account uid,
+  authentication method and time, and the timestamps for acknowledgement, extension, response
+  and appeal. Its deadlines are generated columns on the Pacific calendar: `ack_due_at` (10
+  business days, weekends skipped, holidays not modelled), `due_at` (45 days), `extended_due_at`
+  (90 days once extended) and `appeal_due_at` (45 days, MHMD's, stricter than CTDPA's 60). Check
+  constraints hold an extension to a reason and to notice given by `due_at`, a refused or
+  unverifiable outcome to a reason, and an appeal decision to its written reason. `handled_by`
+  names the operator (at most 64 characters), and the note and the three reasons
+  (`extension_reason`, `response_reason`, `appeal_reason`) are capped at 500 characters, so a
+  pasted thread or journal excerpt is refused. A `withdraw` request is acted on at once through
+  `operator_withdraw_account_processing`; its 45-day `due_at` bounds only the response.
+- Both tables are locked down straight after `create table`. service_role keeps SELECT only:
+  Supabase's default privileges gave it every verb, so the service key could have inserted
+  around the RPCs, moved a deadline or truncated the retained history. The identity sequences
+  are revoked from the client roles too. A correction is made as postgres from the SQL editor,
+  with the old value recorded in the note.
+- `operator_record_rights_request(...)` and `operator_update_rights_request(ref, action, ...)`
+  are SECURITY DEFINER with `search_path = ''` and service_role EXECUTE only. The update takes
+  one action (`authenticate`, `acknowledge`, `extend`, `respond`, `appeal`, `decide_appeal`,
+  `note`), refuses a time in the future or before receipt, and refuses any transition the
+  process does not allow. `operator_rights_requests_due(as_of)` lists every open request and
+  open appeal with Pacific days remaining per deadline, the next deadline and `overdue`.
+- `rights_request_withdrawal_history` (service_role only, no FK) and a BEFORE DELETE trigger on
+  `auth.users`, `retain_withdrawal_history_on_user_delete`, copy a departing account's
+  `processing_withdrawals` episodes: scope, who asked, the timestamps and the deletion path
+  (`self`, `operator`, `on_behalf`), never the note. The claim handoff is skipped, because the
+  withdrawals were carried to the destination (20261001000003). The trigger is independent of
+  the pgmq purge and vendor erasure triggers, swallows its own failure with a warning and always
+  returns `old`. Neither new table references `auth.users`, so GOO-827's FK lists and
+  `account-deletion-scope.json`'s columns are unchanged; its `why` prose now names both tables
+  among the records that outlive the account (app copy regenerated; Expo fingerprint unchanged,
+  `01c5b731…`, 286 sources).
+- pgTAP: `rights_requests_test.sql` (121) covers grants (service_role read-only included),
+  deadline math across weekends, a late Friday and the DST change, every transition and refusal,
+  the text caps, the due report, and retention on anonymous, permanent, operator and on-behalf
+  deletion, the claim and a consumed claim. It checks that vendor erasure still registers on the
+  same delete and that a refused write never blocks a deletion. The full suite has 105 files and
+  2089 tests (main: 104 and 1968).
+- `apps/goodparts-web/GOO-654-LAUNCH.md` gains the operator runbook. Open owner items: the
+  retention period for both tables, and naming them in the privacy policy and deletion copy.
+
 ## 2026-10-01 — An operator sweep of an anonymous account erases its PostHog person when nothing live owns it (GOO-882)
 
 - `20261001000006_posthog_orphan_person_on_sweep.sql` adds the kind `posthog_person_if_orphan`

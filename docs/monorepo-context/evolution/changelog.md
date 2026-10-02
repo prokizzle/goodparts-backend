@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-01 — Rights requests are recorded in the database with computed deadlines (GOO-668)
+
+- Backend: `backend/supabase/migrations/20261001000007_rights_requests.sql` adds the restricted
+  `rights_requests` record, service_role-only operator RPCs to record and advance a request, and
+  `operator_rights_requests_due()`, which reports overdue deadlines. A deleted account's
+  withdrawal history is now kept in `rights_request_withdrawal_history`, without notes or
+  content. service_role can read both tables but not write them directly.
+- Contracts: `account-deletion-scope.json`'s prose names both tables as records that outlive the
+  account; the app's generated copy follows. Columns unchanged; Expo fingerprint unchanged.
+- Web: `apps/goodparts-web/GOO-654-LAUNCH.md` documents how to record, update and report
+  requests. The retention period and the privacy-policy wording for both retained records are
+  still owner decisions.
+
 ## 2026-10-01 — In-app privacy copy and consent text name Supabase, Google Cloud and Amazon Bedrock
 
 - App: `app/settings/privacy.tsx` and the cloud consent disclosure (`src/services/cloudDisclosure.ts`) now say journal text is stored by Supabase, processed by our worker on Google Cloud, and analysed on Amazon Bedrock in us-east-1. The Bedrock part uses the web subprocessor list's wording (retention mode none, logging off). It replaces the retired Vercel AI Gateway wording. `CLOUD_CONSENT_VERSION` stays `2026-10-01`, since no binary can load that version yet (decision 003). It first reaches users in build 100.
