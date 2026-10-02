@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-02 — BecomingOne and Shanks Awareness state the 12-month anonymous-account rule (BOI-32)
+
+- The anonymous-account sweep (GOO-898) covers every anonymous account in the shared Supabase
+  project. Shanks always signs in anonymously there and BecomingOne does when
+  `EXPO_PUBLIC_USE_SUPABASE` is on, so both now state the rule where a user continues without
+  signing in (and in Shanks' Settings), from one module in `apps/becomingone/src/privacy/`. Neither
+  app is publicly released yet; this is their release gate. JS only, fingerprints unchanged.
+
 ## 2026-10-02 — Disconnect ChatGPT from Settings (GOO-901)
 
 - App: Settings → Privacy & data shows a ChatGPT card only to an account Auth lists a ChatGPT
