@@ -85,7 +85,7 @@ describe("settled pairs (GOO-939)", () => {
     expect(kept.map((p) => pairKey(p.a.id, p.b.id))).not.toContain(pairKey("p1", "p2"));
     expect(kept).toHaveLength(all.length - 1);
 
-    const people = [person("q1", "Rowan"), person("q2", "Ellison")];
+    const people = [person("q1", "Rafe"), person("q2", "Raphael")];
     expect(selectPersonPairs(people, [same, same], 0)).toHaveLength(1);
     expect(selectPersonPairs(people, [same, same], 0, undefined, new Set([pairKey("q2", "q1")]))).toEqual([]);
   });

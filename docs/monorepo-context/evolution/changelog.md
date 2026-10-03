@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-03 — Part merge suggestions stay within a role and skip crisis-adjacent parts (GOO-940)
+
+- The worker's part duplicate stage no longer suggests merging parts with different IFS roles, nor
+  any part tied to self-harm or suicide (decision 025), and withdraws open suggestions that break
+  the rule. Measured on the production model: same-role duplicates are still found; cross-role and
+  crisis-adjacent suggestions go to zero. Needs a worker deploy. Detail in
+  `backend/context/evolution/changelog.md`.
+
 ## 2026-10-03 — prompts.payload must be an object (GOO-939 follow-up)
 
 - Backend `20261003000003` makes a non-object `prompts.payload` a constraint violation, after the

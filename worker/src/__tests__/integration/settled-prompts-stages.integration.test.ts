@@ -61,8 +61,8 @@ describeDb("settled questions never reach the model (real database)", () => {
   });
 
   it("detect-duplicates does not send a dismissed pair to the model", async () => {
-    const numbing = await seedPart("Morgan Hale Price");
-    const shutdown = await seedPart("Quinn Avery Stone");
+    const numbing = await seedPart("The Fogger");
+    const shutdown = await seedPart("The Blank Wall");
     await settle("disambiguate", shutdown, numbing);
     // Identical embeddings: without the settled filter this pair clears the gate and is sent.
     vi.mocked(embed).mockResolvedValue(Array.from({ length: embeddingColumns.dimensions }, (_, i) => (i === 0 ? 1 : 0)));

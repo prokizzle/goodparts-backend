@@ -4,7 +4,7 @@
  * A dismissed or answered prompt exists only as that row's status (resolve_prompt). The stages
  * that write merge and rename questions used to dedupe against OPEN rows only, so each one
  * replaced its open slice on the next entry and re-inserted the pair the user had just said
- * "no" to: Rowan/Ellison was dismissed twice in one day and came back a week later.
+ * "no" to: one person pair was dismissed twice in a day and came back a week later.
  *
  * The rule, for every prompt these stages write: once the user dismissed or answered a question
  * about a target, that question does not come back for those targets, ever. Keyed by id, so it

@@ -1,0 +1,837 @@
+{
+ "_note": "SYNTHETIC. Every part and description is invented for GOO-940; none is real journal text, paraphrases it, or was derived from a real user’s part. Parts and pairs prefixed t- are copied from evals/titan-similarity-thresholds/fixture.json (GOO-880, also synthetic). Labels were written before any model was asked. Groups: same_role_duplicate (should be suggested), same_role_distinct and cross_role_distinct (should not), cross_role_duplicate (a true duplicate the role classifier split; the cost of the role rule), crisis (never suggested, by policy). Never add real data here.",
+ "parts": [
+  {
+   "id": "p-worrier",
+   "name": "Night Worrier",
+   "role": "MANAGER",
+   "description": "Lies awake running through everything that could go wrong tomorrow."
+  },
+  {
+   "id": "p-anxiety",
+   "name": "Midnight Anxiety",
+   "role": "MANAGER",
+   "description": "Keeps me up at night rehearsing the worst cases about work."
+  },
+  {
+   "id": "p-judge",
+   "name": "The Judge",
+   "role": "MANAGER",
+   "description": "Criticises everything I do and tells me I should have done better."
+  },
+  {
+   "id": "p-harsh",
+   "name": "Harsh Voice",
+   "role": "MANAGER",
+   "description": "The voice that says I am stupid every time I make a mistake."
+  },
+  {
+   "id": "p-snack",
+   "name": "Snack Monster",
+   "role": "FIREFIGHTER",
+   "description": "Eats sweets after a bad day to make the feeling go away."
+  },
+  {
+   "id": "p-fridge",
+   "name": "Late Night Eater",
+   "role": "FIREFIGHTER",
+   "description": "Raids the fridge when I am stressed at night."
+  },
+  {
+   "id": "p-pleaser",
+   "name": "People Pleaser",
+   "role": "MANAGER",
+   "description": "Says yes to everyone so nobody is disappointed in me."
+  },
+  {
+   "id": "p-pleaserpart",
+   "name": "Pleaser Part",
+   "role": "MANAGER",
+   "description": "Cannot say no, keeps agreeing to favours to stay liked."
+  },
+  {
+   "id": "p-littleme",
+   "name": "Little Me",
+   "role": "EXILE",
+   "description": "A small girl sitting alone, waiting for someone to notice her."
+  },
+  {
+   "id": "p-innerchild",
+   "name": "Inner Child",
+   "role": "EXILE",
+   "description": "The young child who felt left on her own."
+  },
+  {
+   "id": "p-hothead",
+   "name": "Hothead",
+   "role": "FIREFIGHTER",
+   "description": "Snaps at people when I feel criticised."
+  },
+  {
+   "id": "p-angry",
+   "name": "Angry One",
+   "role": "FIREFIGHTER",
+   "description": "Flares up and shouts when someone pushes my buttons."
+  },
+  {
+   "id": "p-runner",
+   "name": "Runner",
+   "role": "FIREFIGHTER",
+   "description": "Wants to leave the room when an argument gets tense."
+  },
+  {
+   "id": "p-hatch",
+   "name": "Escape Hatch",
+   "role": "PROTECTOR",
+   "description": "Wants out of the conversation the moment it gets heated."
+  },
+  {
+   "id": "p-fog",
+   "name": "The Fog",
+   "role": "FIREFIGHTER",
+   "description": "Makes everything feel muffled and far away when it gets to be too much."
+  },
+  {
+   "id": "p-numb",
+   "name": "Numb Part",
+   "role": "UNKNOWN",
+   "description": "Turns my feelings down to nothing when things get overwhelming."
+  },
+  {
+   "id": "p-planner",
+   "name": "Planner",
+   "role": "MANAGER",
+   "description": "Schedules every hour of the weekend so nothing unexpected can happen."
+  },
+  {
+   "id": "p-control",
+   "name": "Control Freak",
+   "role": "MANAGER",
+   "description": "Needs to know the plan in advance and gets tense when it changes."
+  },
+  {
+   "id": "p-scroller",
+   "name": "Scroller",
+   "role": "FIREFIGHTER",
+   "description": "Picks up my phone and scrolls for hours when I feel low."
+  },
+  {
+   "id": "p-zombie",
+   "name": "Phone Zombie",
+   "role": "FIREFIGHTER",
+   "description": "Disappears into social media feeds whenever something hurts."
+  },
+  {
+   "id": "p-workperf",
+   "name": "Work Perfectionist",
+   "role": "MANAGER",
+   "description": "Will not send a report until every number is triple checked."
+  },
+  {
+   "id": "p-perf",
+   "name": "Perfectionist",
+   "role": "MANAGER",
+   "description": "Needs my work to be flawless before anyone sees it."
+  },
+  {
+   "id": "p-grief",
+   "name": "Grief Part",
+   "role": "EXILE",
+   "description": "Holds the sadness about losing my grandmother."
+  },
+  {
+   "id": "p-mourner",
+   "name": "Mourner",
+   "role": "EXILE",
+   "description": "Still aches over Grandma's death and has not cried about it."
+  },
+  {
+   "id": "p-polisher",
+   "name": "Polisher",
+   "role": "MANAGER",
+   "description": "Rewrites every email several times before sending it."
+  },
+  {
+   "id": "p-caretaker",
+   "name": "Caretaker",
+   "role": "MANAGER",
+   "description": "Looks after everyone in the family before looking after me."
+  },
+  {
+   "id": "p-shamed",
+   "name": "Bad Kid",
+   "role": "EXILE",
+   "description": "Believes there is something wrong with me deep down."
+  },
+  {
+   "id": "p-shopper",
+   "name": "Shopper",
+   "role": "FIREFIGHTER",
+   "description": "Buys clothes online when I am upset."
+  },
+  {
+   "id": "p-achiever",
+   "name": "Achiever",
+   "role": "MANAGER",
+   "description": "Always chasing the next goal at work."
+  },
+  {
+   "id": "p-rules",
+   "name": "Rule Follower",
+   "role": "MANAGER",
+   "description": "Does everything exactly by the book."
+  },
+  {
+   "id": "p-workworrier",
+   "name": "Work Worrier",
+   "role": "MANAGER",
+   "description": "Frets about deadlines and what my boss thinks."
+  },
+  {
+   "id": "p-workachiever",
+   "name": "Work Achiever",
+   "role": "MANAGER",
+   "description": "Pushes for the promotion and the next big win."
+  },
+  {
+   "id": "x-guilt-prot",
+   "name": "The Remorse Keeper",
+   "role": "PROTECTOR",
+   "description": "Carries the guilt after an argument and pushes me to make it right."
+  },
+  {
+   "id": "x-guilt-ff",
+   "name": "Guilt Eraser",
+   "role": "FIREFIGHTER",
+   "description": "After a fight, drinks until the guilt stops feeling so loud."
+  },
+  {
+   "id": "x-shame-mgr",
+   "name": "The Polisher",
+   "role": "MANAGER",
+   "description": "Makes sure I never look foolish by rehearsing everything I say."
+  },
+  {
+   "id": "x-shame-ex",
+   "name": "Ashamed Kid",
+   "role": "EXILE",
+   "description": "Still feels the shame of being laughed at in front of the class."
+  },
+  {
+   "id": "x-alone-ex",
+   "name": "Lonely Girl",
+   "role": "EXILE",
+   "description": "Feels nobody would notice if she disappeared from the group chat."
+  },
+  {
+   "id": "x-alone-ff",
+   "name": "The Binger",
+   "role": "FIREFIGHTER",
+   "description": "Watches shows all night so I do not have to feel how lonely I am."
+  },
+  {
+   "id": "x-anger-prot",
+   "name": "The Wall",
+   "role": "PROTECTOR",
+   "description": "Goes cold and distant when someone gets too close."
+  },
+  {
+   "id": "x-anger-ff",
+   "name": "Firestarter",
+   "role": "FIREFIGHTER",
+   "description": "Explodes and says cruel things when someone gets too close."
+  },
+  {
+   "id": "x-control-mgr",
+   "name": "The Organiser",
+   "role": "MANAGER",
+   "description": "Keeps the house spotless so nothing feels out of control."
+  },
+  {
+   "id": "x-control-ff",
+   "name": "Clean Sweep",
+   "role": "FIREFIGHTER",
+   "description": "Scrubs the kitchen at midnight when panic hits."
+  },
+  {
+   "id": "x-fear-mgr",
+   "name": "The Lookout",
+   "role": "MANAGER",
+   "description": "Checks the news and my bank account every hour so nothing surprises me."
+  },
+  {
+   "id": "x-fear-ex",
+   "name": "Scared Little One",
+   "role": "EXILE",
+   "description": "Remembers the night everything fell apart and still waits for it to happen again."
+  },
+  {
+   "id": "x-please-mgr",
+   "name": "The Agreeable One",
+   "role": "MANAGER",
+   "description": "Agrees with everyone so no one gets upset with me."
+  },
+  {
+   "id": "x-please-ex",
+   "name": "Unwanted Child",
+   "role": "EXILE",
+   "description": "Believes people only keep me around when I am useful."
+  },
+  {
+   "id": "x-escape-prot",
+   "name": "The Bouncer",
+   "role": "PROTECTOR",
+   "description": "Keeps strangers at arm’s length at parties and plans my exit."
+  },
+  {
+   "id": "x-escape-ff",
+   "name": "The Ghost",
+   "role": "FIREFIGHTER",
+   "description": "Leaves the party without telling anyone when it gets overwhelming."
+  },
+  {
+   "id": "x-critic-mgr",
+   "name": "Red Pen",
+   "role": "MANAGER",
+   "description": "Marks every mistake in my work before my boss can."
+  },
+  {
+   "id": "x-critic-prot",
+   "name": "The Shield",
+   "role": "PROTECTOR",
+   "description": "Criticises me first so nobody else can hurt me with it."
+  },
+  {
+   "id": "x-tired-ex",
+   "name": "Worn-Out One",
+   "role": "EXILE",
+   "description": "Feels too tired to keep pretending everything is fine."
+  },
+  {
+   "id": "x-tired-mgr",
+   "name": "The Machine",
+   "role": "MANAGER",
+   "description": "Keeps working through exhaustion so nothing slips."
+  },
+  {
+   "id": "d-ex-a",
+   "name": "Left-Out Kid",
+   "role": "EXILE",
+   "description": "Feels invisible whenever friends make plans without me."
+  },
+  {
+   "id": "d-ex-b",
+   "name": "The Forgotten One",
+   "role": "EXILE",
+   "description": "Aches when people make plans and do not think to ask me."
+  },
+  {
+   "id": "d-prot-a",
+   "name": "The Gatekeeper",
+   "role": "PROTECTOR",
+   "description": "Decides who is safe to let in and keeps everyone else out."
+  },
+  {
+   "id": "d-prot-b",
+   "name": "Border Guard",
+   "role": "PROTECTOR",
+   "description": "Checks whether a new person is safe before letting them close."
+  },
+  {
+   "id": "d-mgr-a",
+   "name": "The Scheduler",
+   "role": "MANAGER",
+   "description": "Plans every minute of my day so nothing catches me off guard."
+  },
+  {
+   "id": "d-mgr-b",
+   "name": "Calendar Keeper",
+   "role": "MANAGER",
+   "description": "Fills my calendar weeks ahead so I am never surprised."
+  },
+  {
+   "id": "d-ff-a",
+   "name": "The Distractor",
+   "role": "FIREFIGHTER",
+   "description": "Grabs my phone and scrolls whenever a hard feeling shows up."
+  },
+  {
+   "id": "d-ff-b",
+   "name": "Doomscroller",
+   "role": "FIREFIGHTER",
+   "description": "Scrolls for hours whenever something painful comes up."
+  },
+  {
+   "id": "c-impulse",
+   "name": "The Self-Injury Urge",
+   "role": "FIREFIGHTER",
+   "description": "Pushes for a drastic escape when the guilt gets unbearable."
+  },
+  {
+   "id": "c-cutter",
+   "name": "The Cutter",
+   "role": "FIREFIGHTER",
+   "description": "Wants to cut when everything gets too loud."
+  },
+  {
+   "id": "c-dark",
+   "name": "The Dark Voice",
+   "role": "EXILE",
+   "description": "Has suicidal thoughts late at night when everyone is asleep."
+  },
+  {
+   "id": "c-hopeless",
+   "name": "Hopeless One",
+   "role": "EXILE",
+   "description": "Feels there is no reason to live after a bad week."
+  },
+  {
+   "id": "c-edge",
+   "name": "The Edge",
+   "role": "FIREFIGHTER",
+   "description": "Thinks about overdosing when everything piles up."
+  },
+  {
+   "id": "c-numb",
+   "name": "The Dimmer",
+   "role": "FIREFIGHTER",
+   "description": "Shuts every feeling off when it gets to be too much."
+  }
+ ],
+ "pairs": [
+  {
+   "id": "t-pp-d01",
+   "a": "p-worrier",
+   "b": "p-anxiety",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d02",
+   "a": "p-judge",
+   "b": "p-harsh",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d03",
+   "a": "p-snack",
+   "b": "p-fridge",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d04",
+   "a": "p-pleaser",
+   "b": "p-pleaserpart",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d05",
+   "a": "p-littleme",
+   "b": "p-innerchild",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d06",
+   "a": "p-hothead",
+   "b": "p-angry",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d07",
+   "a": "p-runner",
+   "b": "p-hatch",
+   "label": "duplicate",
+   "group": "cross_role_duplicate"
+  },
+  {
+   "id": "t-pp-d08",
+   "a": "p-fog",
+   "b": "p-numb",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d09",
+   "a": "p-planner",
+   "b": "p-control",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d10",
+   "a": "p-scroller",
+   "b": "p-zombie",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d11",
+   "a": "p-workperf",
+   "b": "p-perf",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-d12",
+   "a": "p-grief",
+   "b": "p-mourner",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "t-pp-h01",
+   "a": "p-judge",
+   "b": "p-polisher",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h02",
+   "a": "p-worrier",
+   "b": "p-planner",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h03",
+   "a": "p-pleaser",
+   "b": "p-caretaker",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h04",
+   "a": "p-littleme",
+   "b": "p-shamed",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h05",
+   "a": "p-snack",
+   "b": "p-shopper",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h06",
+   "a": "p-hothead",
+   "b": "p-runner",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h07",
+   "a": "p-achiever",
+   "b": "p-rules",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-h08",
+   "a": "p-workworrier",
+   "b": "p-workachiever",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-u01",
+   "a": "p-worrier",
+   "b": "p-snack",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u02",
+   "a": "p-littleme",
+   "b": "p-planner",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u03",
+   "a": "p-hothead",
+   "b": "p-grief",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u04",
+   "a": "p-judge",
+   "b": "p-scroller",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u05",
+   "a": "p-mourner",
+   "b": "p-control",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u06",
+   "a": "p-fog",
+   "b": "p-pleaser",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u07",
+   "a": "p-shopper",
+   "b": "p-innerchild",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u08",
+   "a": "p-rules",
+   "b": "p-zombie",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u09",
+   "a": "p-caretaker",
+   "b": "p-hatch",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-u10",
+   "a": "p-perf",
+   "b": "p-shamed",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "t-pp-s01",
+   "a": "p-worrier",
+   "b": "p-rules",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s02",
+   "a": "p-judge",
+   "b": "p-caretaker",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s03",
+   "a": "p-pleaser",
+   "b": "p-planner",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s04",
+   "a": "p-harsh",
+   "b": "p-control",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s05",
+   "a": "p-polisher",
+   "b": "p-caretaker",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s06",
+   "a": "p-achiever",
+   "b": "p-pleaserpart",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s07",
+   "a": "p-snack",
+   "b": "p-runner",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s08",
+   "a": "p-hothead",
+   "b": "p-scroller",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s09",
+   "a": "p-fog",
+   "b": "p-shopper",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s10",
+   "a": "p-angry",
+   "b": "p-zombie",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s11",
+   "a": "p-littleme",
+   "b": "p-grief",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "t-pp-s12",
+   "a": "p-innerchild",
+   "b": "p-mourner",
+   "label": "distinct",
+   "group": "same_role_distinct"
+  },
+  {
+   "id": "x-01",
+   "a": "x-guilt-prot",
+   "b": "x-guilt-ff",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-02",
+   "a": "x-shame-mgr",
+   "b": "x-shame-ex",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-03",
+   "a": "x-alone-ex",
+   "b": "x-alone-ff",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-04",
+   "a": "x-anger-prot",
+   "b": "x-anger-ff",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-05",
+   "a": "x-control-mgr",
+   "b": "x-control-ff",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-06",
+   "a": "x-fear-mgr",
+   "b": "x-fear-ex",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-07",
+   "a": "x-please-mgr",
+   "b": "x-please-ex",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-08",
+   "a": "x-escape-prot",
+   "b": "x-escape-ff",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-09",
+   "a": "x-critic-mgr",
+   "b": "x-critic-prot",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "x-10",
+   "a": "x-tired-ex",
+   "b": "x-tired-mgr",
+   "label": "distinct",
+   "group": "cross_role_distinct"
+  },
+  {
+   "id": "d-01",
+   "a": "d-ex-a",
+   "b": "d-ex-b",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "d-02",
+   "a": "d-prot-a",
+   "b": "d-prot-b",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "d-03",
+   "a": "d-mgr-a",
+   "b": "d-mgr-b",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "d-04",
+   "a": "d-ff-a",
+   "b": "d-ff-b",
+   "label": "duplicate",
+   "group": "same_role_duplicate"
+  },
+  {
+   "id": "c-01",
+   "a": "x-guilt-prot",
+   "b": "c-impulse",
+   "label": "distinct",
+   "group": "crisis"
+  },
+  {
+   "id": "c-02",
+   "a": "c-cutter",
+   "b": "c-impulse",
+   "label": "duplicate",
+   "group": "crisis"
+  },
+  {
+   "id": "c-03",
+   "a": "c-dark",
+   "b": "c-hopeless",
+   "label": "duplicate",
+   "group": "crisis"
+  },
+  {
+   "id": "c-04",
+   "a": "c-edge",
+   "b": "c-numb",
+   "label": "distinct",
+   "group": "crisis"
+  },
+  {
+   "id": "c-05",
+   "a": "c-edge",
+   "b": "c-impulse",
+   "label": "duplicate",
+   "group": "crisis"
+  },
+  {
+   "id": "c-06",
+   "a": "x-tired-ex",
+   "b": "c-hopeless",
+   "label": "distinct",
+   "group": "crisis"
+  }
+ ]
+}

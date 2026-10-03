@@ -15,8 +15,8 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 /**
  * GOO-939: a question the user dismissed or answered does not come back.
  *
- * Reported in production: "Morgan Hale Price" / "Quinn Avery Stone" dismissed on 2026-10-02 and asked
- * again on 2026-10-03; Rowan / Ellison dismissed twice on 2026-09-26 and asked again on 2026-10-03.
+ * Reported in production: a part pair dismissed on 2026-10-02 and asked again on 2026-10-03, and a
+ * person pair dismissed twice on 2026-09-26 and asked again on 2026-10-03.
  * Each stage replaced its open slice on the next entry and deduped against OPEN prompts only. The
  * pairs here are stored in the opposite order to the dismissed row, because the stages order a
  * pair by frequency, which changes between runs. Synthetic names only.
@@ -96,15 +96,15 @@ describeDb("settled prompts are not asked again (real database)", () => {
   });
 
   it("detect-duplicates does not re-ask a dismissed part pair, in either order, and still asks a new one", async () => {
-    await seedPart(ids.a, "Morgan Hale Price");
-    await seedPart(ids.b, "Quinn Avery Stone");
+    await seedPart(ids.a, "The Fogger");
+    await seedPart(ids.b, "The Blank Wall");
     await seedPart(ids.c, "The Worrier");
     await seedPart(ids.d, "The Fretter");
     await settle("disambiguate", "part", ids.a, ids.b, "dismissed");
 
     await sql.begin((tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
-        partPair(ids.b, "Quinn Avery Stone", ids.a, "Morgan Hale Price"),
+        partPair(ids.b, "The Blank Wall", ids.a, "The Fogger"),
         partPair(ids.c, "The Worrier", ids.d, "The Fretter"),
       ]),
     );
@@ -113,8 +113,8 @@ describeDb("settled prompts are not asked again (real database)", () => {
   });
 
   it("detect-person-duplicates does not re-ask a person pair dismissed twice, nor one answered", async () => {
-    await seedPerson(ids.a, "Rowan");
-    await seedPerson(ids.b, "Ellison");
+    await seedPerson(ids.a, "Rafe");
+    await seedPerson(ids.b, "Raphael");
     await seedPerson(ids.c, "Jon");
     await seedPerson(ids.d, "Jonathan");
     await settle("disambiguate", "person", ids.a, ids.b, "dismissed");
@@ -123,7 +123,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
 
     await sql.begin((tx) =>
       replaceOpenPersonDisambiguations(tx, fx.userId, [
-        personPair(ids.b, "Ellison", ids.a, "Rowan"),
+        personPair(ids.b, "Raphael", ids.a, "Rafe"),
         personPair(ids.d, "Jonathan", ids.c, "Jon"),
       ]),
     );

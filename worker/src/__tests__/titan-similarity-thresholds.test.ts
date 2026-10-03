@@ -32,6 +32,14 @@ import { isRenameCandidate } from "../stages/detect-rename-candidates.ts";
 import { canonicalize } from "../util.ts";
 
 /**
+ * The replay measures the embedding gate and blend weights (GOO-880) on their own. The parts
+ * stage's role and crisis rule (GOO-940) sits in the same function and would drop the fixture's
+ * one cross-role duplicate (Runner / Escape Hatch) before the gate is reached, so it is switched
+ * off here; part-merge-eligibility.test.ts covers it.
+ */
+const ALL_ELIGIBLE = () => true;
+
+/**
  * The per-width similarity cut-offs (GOO-880), and an offline replay of the labelled synthetic set
  * evals/titan-similarity-thresholds measured them on.
  *
@@ -142,8 +150,8 @@ describe("per-width thresholds (GOO-880)", () => {
     expect(passesFloor(0.37)).toBe(false);
     const a = { id: "a", name: "A", canonical_name: "a", role_category: "MANAGER", description: null, frequency: 1, embedding: null, embedding_hash: null };
     const b = { ...a, id: "b", name: "B", canonical_name: "b", role_category: "EXILE" };
-    expect(selectPartPairs([a, b], [unit(1), unit(0.4)])).toHaveLength(1);
-    expect(selectPartPairs([a, b], [unit(1), unit(0.4)], LEGACY_1536.partGate, LEGACY_1536.weights)).toHaveLength(0);
+    expect(selectPartPairs([a, b], [unit(1), unit(0.4)], undefined, undefined, undefined, ALL_ELIGIBLE)).toHaveLength(1);
+    expect(selectPartPairs([a, b], [unit(1), unit(0.4)], LEGACY_1536.partGate, LEGACY_1536.weights, undefined, ALL_ELIGIBLE)).toHaveLength(0);
   });
 });
 
@@ -332,7 +340,7 @@ describe.each([
     measured: results.partDuplicates,
     heuristic: (a: string, b: string) => partHeuristic(dupPart(a), dupPart(b)),
     sent: (a: string, b: string, cos: number, gate: number, w: typeof TITAN_WEIGHTS) =>
-      selectPartPairs([dupPart(a), dupPart(b)], [unit(1), unit(cos)], gate, w).length === 1,
+      selectPartPairs([dupPart(a), dupPart(b)], [unit(1), unit(cos)], gate, w, undefined, ALL_ELIGIBLE).length === 1,
   },
   {
     stage: "persons",
@@ -394,7 +402,7 @@ describe.each([
     measured: results.partDuplicates,
     titanGate: PART_DUPLICATE_GATE_BY_WIDTH[BEDROCK_WIDTH],
     select: (gate: number, w: typeof TITAN_WEIGHTS) =>
-      selectPartPairs(regression.partRoster.map((r) => dupPart(r.id)), regression.partRoster.map((r) => r.vector), gate, w),
+      selectPartPairs(regression.partRoster.map((r) => dupPart(r.id)), regression.partRoster.map((r) => r.vector), gate, w, undefined, ALL_ELIGIBLE),
   },
   {
     stage: "persons",

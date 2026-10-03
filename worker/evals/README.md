@@ -114,6 +114,13 @@ and the `BEDROCK_WIDTH` rows of `BLEND_WEIGHTS_BY_WIDTH`, `PART_DUPLICATE_GATE_B
 `PERSON_DUPLICATE_GATE_BY_WIDTH`. Its `README.md` has the method and the numbers. Same data
 rule: synthetic text only.
 
+## Part duplicates across roles (GOO-940)
+
+`part-duplicate-roles/` is a Node script too. It asks the production analyze model, with
+detect-duplicates' own prompt, whether synthetic part pairs are the same part. It compares the
+results before and after `mayBeMergeSuggested`, the same-role and no-crisis rule of decision 025.
+Its `README.md` has the method and the before and after rates. Same data rule: synthetic text only.
+
 ## What it checks
 
 Each synthetic entry is scored on three asserts (see `promptfooconfig.yaml`):

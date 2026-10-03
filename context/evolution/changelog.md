@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-03 — Part merge suggestions stay within a role and skip crisis-adjacent parts (GOO-940)
+
+- detect-duplicates asked whether a guilt-carrying PROTECTOR and a self-harm FIREFIGHTER were one
+  part, at confidence 0.8, although its prompt said different roles are not duplicates. Decision 025
+  moves the rule into code. `mayBeMergeSuggested` allows a pair only when both parts share a role
+  (or one is UNKNOWN; SELF never), and only when neither part is crisis-adjacent. That check runs
+  the shared crisis lexicon plus third-person and contracted part terms over a part's name, former
+  names, description, summary, beliefs and triggers. It runs in `selectCandidatePairs` before the model call.
+  Each run, `withdrawIneligibleOpenPrompts` deletes the stage's open merge questions the rule now
+  refuses. That covers the one live in production, which was the reported pair.
+- Eval on the production model (`evals/part-duplicate-roles`, synthetic, 3 repeats):
+
+  | Group | Before | After |
+  |---|---|---|
+  | same-role true duplicates found | 42/45 | 43/45 |
+  | cross-role non-duplicates suggested | 1/60 | 0 |
+  | crisis-adjacent suggested | 6/18 | 0 |
+  | the one cross-role true duplicate (FIREFIGHTER / PROTECTOR) | found | not suggested |
+
+  The last row is the accepted cost.
+- The GOO-880 gate replay (`titan-similarity-thresholds.test.ts`) passes an always-eligible
+  predicate, so it still measures the embedding gate on its own.
+- Settled-pair filtering (decision 024) is unchanged and runs alongside.
+- GOO-939's tests and docs no longer use real part or person names from production. Synthetic
+  stand-ins replace them.
+
 ## 2026-10-03 — prompts.payload must be an object (GOO-939 follow-up)
 
 - `20261003000003` re-runs the string-to-object repair and adds `prompts_payload_is_object`
@@ -35,8 +61,8 @@
   category-gap round trip and the repair on production-shaped rows.
   `no-bare-jsonb-bind.test.ts` bans a bare `}::jsonb` bind in worker source from the required
   unit suite; on main it flags exactly the four bug sites.
-- Dismissed merge questions came back: "Morgan Hale Price" / "Quinn Avery Stone" (dismissed 10-02,
-  asked 10-03) and Rowan / Ellison (dismissed twice 09-26, asked 10-03). Each stage deduped against
+- Dismissed merge questions came back: a part pair (dismissed 10-02, asked 10-03) and a person
+  pair (dismissed twice 09-26, asked 10-03). Each stage deduped against
   OPEN prompts only. Decision 024 makes settled final: a pair (either order) or a rename target the
   user dismissed or answered is filtered out before the model call and refused at insert. This
   covers detect-duplicates, detect-person-duplicates, analyze's user-label question and

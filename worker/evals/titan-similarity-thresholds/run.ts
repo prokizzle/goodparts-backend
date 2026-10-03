@@ -363,7 +363,9 @@ const roster = {
     rows: fixture.parts.map((p) => partRow(p.id)),
     vectors: fixture.parts.map((p) => vec(partText(p.id))),
     duplicates: new Set(fixture.partPairs.filter((p) => p.label === "duplicate").map((p) => pairKey(p.a, p.b))),
-    select: (gate: number, w: Weights) => dupParts.selectCandidatePairs(roster.parts.rows, roster.parts.vectors, gate, w),
+    // The embedding gate on its own: GOO-940's role and crisis rule is switched off, as in the test.
+    select: (gate: number, w: Weights) =>
+      dupParts.selectCandidatePairs(roster.parts.rows, roster.parts.vectors, gate, w, undefined, () => true),
   },
   persons: {
     rows: fixture.persons.map((p) => personRow(p.id)),

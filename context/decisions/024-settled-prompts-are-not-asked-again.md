@@ -11,9 +11,9 @@ same?" (detect-person-duplicates), and "does this part need a clearer name?"
 `resolve_prompt`. That status on the one row was the only record of the answer.
 
 Each stage replaced its open slice on every entry and checked only OPEN rows before inserting. So
-the next entry re-asked whatever the user had just declined. In production, "Morgan Hale Price" and
-"Quinn Avery Stone" were dismissed on 2026-10-02 and asked again on 2026-10-03; Rowan and Ellison
-were dismissed twice on 2026-09-26 and asked again on 2026-10-03. reconcile_person's relationship
+the next entry re-asked whatever the user had just declined. In production a part pair dismissed on
+2026-10-02 was asked again on 2026-10-03, and a person pair dismissed twice on 2026-09-26 was asked
+again on 2026-10-03. reconcile_person's relationship
 guard (GOO-938) already treated a dismissal as final; the worker stages did not.
 
 ## Decision
