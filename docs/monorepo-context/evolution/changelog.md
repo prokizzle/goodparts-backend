@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-03 — Prompt payloads are objects, and settled questions stay settled (GOO-939)
+
+- Worker prompt writers stored `prompts.payload` as a jsonb string (a postgres.js bare `::jsonb`
+  bind). They now write objects, and backend migration `20261003000002` repairs existing rows. As a
+  result, rename suggestions and suggested merge names now reach the app on existing bundles, with
+  no OTA, and category questions stop repeating.
+- A merge or rename question the user dismissed or answered is no longer asked again
+  (decision 024). Detail in `backend/context/evolution/changelog.md`. Needs a worker deploy after
+  merge.
+
 ## 2026-10-03 — ChatGPT sharing disclosure 2026-10-03 (GOO-932)
 
 - Web: the OAuth consent page's sharing disclosure is version `2026-10-03`. It drops the
@@ -13,7 +23,6 @@
   The manifest and the app's generated copy carry the new row.
 - No app code change: the generated registry copy gains a row no app code reads. Expo
   fingerprint unchanged (`fa6ad6bd…a45f`, 286 sources, before and after).
-
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - Backend `20261002000018` revokes `service_role` from 13 internal helpers that take a user id and only

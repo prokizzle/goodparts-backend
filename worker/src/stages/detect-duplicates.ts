@@ -5,9 +5,10 @@ import { sql } from "../db.ts";
 import { entryStillOwned } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
-import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
+import { canonicalize, clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { ANALYZE_USER_LABEL_SOURCE, type Stage } from "./types.ts";
+import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
 // parts that look like the SAME part named two ways, and write `disambiguate`
@@ -169,18 +170,24 @@ export function blendScore(
   return heuristic * weights.heuristic + cosineSim(embA, embB) * weights.embedding;
 }
 
-/** All-pairs → blended score → gate → top-N by score. `embeddings` is index-aligned to `parts`. */
+/**
+ * All-pairs → blended score → gate → top-N by score. `embeddings` is index-aligned to `parts`.
+ * `settled` pairs are skipped before the cap, so a dismissed pair cannot crowd out a new one.
+ */
 export function selectCandidatePairs(
   parts: DupPart[],
   embeddings: (number[] | null)[],
   blendedGate: number = PART_DUPLICATE_GATE,
   weights: BlendWeights = BLEND_WEIGHTS,
+  settled: ReadonlySet<string> = new Set(),
 ): CandidatePair[] {
   const pairs: CandidatePair[] = [];
   for (let i = 0; i < parts.length; i++) {
     const pi = parts[i] as DupPart;
     for (let j = i + 1; j < parts.length; j++) {
       const pj = parts[j] as DupPart;
+      // A pair the user already dismissed or answered never reaches the model (GOO-939).
+      if (settled.has(pairKey(pi.id, pj.id))) continue;
       const embA = embeddings[i] ?? null;
       const embB = embeddings[j] ?? null;
       const score = blendScore(heuristicScore(pi, pj), embA, embB, weights);
@@ -247,6 +254,25 @@ export function parseDuplicateResults(raw: string): RawResult[] {
     .filter((r) => Number.isInteger(r.pair));
 }
 
+/**
+ * The model's suggested name for the merged part, or null when merge_parts would refuse it.
+ *
+ * The app passes payload.suggestedName to merge_parts as p_name, which raises
+ * merged_name_collision when the name's canonical belongs to a third part and invalid_part_name
+ * when it canonicalizes to ''. The app handles neither, so every tap on Merge would fail. Without
+ * a suggestion the app keeps the primary's name, which cannot collide. Unreachable while payloads
+ * were stored as strings, because the app dropped them (GOO-939).
+ */
+export function mergeableSuggestedName(
+  pair: { a: { id: string }; b: { id: string }; suggestedName: string },
+  roster: readonly { id: string; canonical_name: string }[],
+): string | null {
+  const canonical = canonicalize(pair.suggestedName);
+  if (canonical === "") return null;
+  const taken = roster.some((p) => p.canonical_name === canonical && p.id !== pair.a.id && p.id !== pair.b.id);
+  return taken ? null : pair.suggestedName;
+}
+
 /** Replace this stage's open slice of part disambiguate prompts with fresh confirmations. */
 export async function replaceOpenPartDisambiguations(
   tx: any,
@@ -262,20 +288,26 @@ export async function replaceOpenPartDisambiguations(
     where user_id = ${userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'
       and coalesce(payload->>'source', '') <> ${ANALYZE_USER_LABEL_SOURCE}
   `;
+  // Every part, not the stage's top-60 load: a collision with an older part fails the merge too.
+  const roster: { id: string; canonical_name: string }[] = await tx`
+    select id, canonical_name from public.parts where user_id = ${userId}
+  `;
   for (const c of confirmed) {
     const text = `"${c.a.name}" and "${c.b.name}" seem like the same part. Merge them?`;
+    const suggestedName = mergeableSuggestedName(c, roster);
     const payload = JSON.stringify({
-      suggestedName: c.suggestedName,
+      ...(suggestedName === null ? {} : { suggestedName }),
       confidence: c.confidence,
       reason: c.reason,
     });
     // A pair analyze already asked about (in either order) stays a single question.
     await tx`
       insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::jsonb, 4
+      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4
       where not exists (
         select 1 from public.prompts
-        where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+        where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+          and type = 'disambiguate' and target_kind = 'part'
           and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
             or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
       )
@@ -369,7 +401,8 @@ export const detectDuplicatesStage: Stage = {
     if (parts.length < 2) return;
 
     const embeddings = await embedParts(parts);
-    const candidates = selectCandidatePairs(parts, embeddings);
+    const settled = await loadSettledPairKeys(sql, ctx.userId, "part");
+    const candidates = selectCandidatePairs(parts, embeddings, PART_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
     if (candidates.length === 0) return;
 
     const raw = await chat({

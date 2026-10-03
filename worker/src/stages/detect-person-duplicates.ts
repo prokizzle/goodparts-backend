@@ -9,6 +9,7 @@ import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } fro
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
+import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 
 // Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
 // the SAME person recorded two ways (e.g. "Mom" and "my mother"), and write
@@ -95,18 +96,24 @@ export function heuristicScore(a: DupPerson, b: DupPerson): number {
   return Math.min(nameWordJaccard(a, b) * 0.7 + (relationshipMatch(a, b) ? 0.3 : 0), 1);
 }
 
-/** All-pairs → blended score → gate → top-N by score. `embeddings` index-aligned to `people`. */
+/**
+ * All-pairs → blended score → gate → top-N by score. `embeddings` index-aligned to `people`.
+ * `settled` pairs are skipped before the cap, so a dismissed pair cannot crowd out a new one.
+ */
 export function selectCandidatePairs(
   people: DupPerson[],
   embeddings: (number[] | null)[],
   blendedGate: number = PERSON_DUPLICATE_GATE,
   weights: BlendWeights = BLEND_WEIGHTS,
+  settled: ReadonlySet<string> = new Set(),
 ): CandidatePersonPair[] {
   const pairs: CandidatePersonPair[] = [];
   for (let i = 0; i < people.length; i++) {
     const pi = people[i] as DupPerson;
     for (let j = i + 1; j < people.length; j++) {
       const pj = people[j] as DupPerson;
+      // A pair the user already dismissed or answered never reaches the model (GOO-939).
+      if (settled.has(pairKey(pi.id, pj.id))) continue;
       const embA = embeddings[i] ?? null;
       const embB = embeddings[j] ?? null;
       const score = blendScore(heuristicScore(pi, pj), embA, embB, weights);
@@ -270,10 +277,11 @@ export async function replaceOpenPersonDisambiguations(
     });
     await tx`
       insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-      select ${userId}::uuid, 'disambiguate', ${text}, 'person', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::jsonb, 4
+      select ${userId}::uuid, 'disambiguate', ${text}, 'person', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4
       where not exists (
         select 1 from public.prompts
-        where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'person'
+        where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+          and type = 'disambiguate' and target_kind = 'person'
           and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
             or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
       )
@@ -346,7 +354,8 @@ export const detectPersonDuplicatesStage: Stage = {
     if (people.length < 2) return;
 
     const embeddings = await embedPeople(people);
-    const candidates = selectCandidatePairs(people, embeddings);
+    const settled = await loadSettledPairKeys(sql, ctx.userId, "person");
+    const candidates = selectCandidatePairs(people, embeddings, PERSON_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
     if (candidates.length === 0) return;
 
     const raw = await chat({

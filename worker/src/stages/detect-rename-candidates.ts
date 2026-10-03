@@ -7,6 +7,7 @@ import { canonicalize, resultsListBudget } from "../util.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
 import type { Stage } from "./types.ts";
+import { loadSettledRenameTargets } from "./settled-prompts.ts";
 
 // Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
 // generic/weak — a bare role suffix, a "Part N" placeholder, or a stock word —
@@ -234,7 +235,9 @@ export const detectRenameCandidatesStage: Stage = {
     `;
     if (parts.length === 0) return;
 
-    const candidates = selectRenameCandidates(parts);
+    // A part whose rename suggestion the user already dismissed or answered is not sent (GOO-939).
+    const settled = await loadSettledRenameTargets(sql, ctx.userId);
+    const candidates = selectRenameCandidates(parts.filter((p) => !settled.has(p.id)));
     if (candidates.length === 0) return;
 
     const candidateIds = candidates.map((p) => p.id);
@@ -302,19 +305,35 @@ export const detectRenameCandidatesStage: Stage = {
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type = 'rename'`;
-      for (const c of confirmed) {
-        const text = `Your part "${c.part.name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
-        const payload = JSON.stringify({
-          suggestedName: c.suggestedName,
-          confidence: c.confidence,
-          reason: c.reason,
-        });
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-          values (${ctx.userId}, 'rename', ${text}, 'part', ${c.part.id}, ${payload}::jsonb, 4)
-        `;
-      }
+      await replaceOpenRenamePrompts(tx, ctx.userId, confirmed);
     });
   },
 };
+
+/** Replace this stage's open slice of rename prompts with fresh confirmations. */
+export async function replaceOpenRenamePrompts(
+  tx: any,
+  userId: string,
+  confirmed: readonly ConfirmedRename[],
+): Promise<void> {
+  await tx`delete from public.prompts where user_id = ${userId} and status = 'open' and type = 'rename'`;
+  for (const c of confirmed) {
+    const text = `Your part "${c.part.name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
+    const payload = JSON.stringify({
+      suggestedName: c.suggestedName,
+      confidence: c.confidence,
+      reason: c.reason,
+    });
+    // A part whose rename suggestion the user already dismissed or answered is not asked again
+    // (GOO-939); the stage also drops it before the model call.
+    await tx`
+      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+      select ${userId}::uuid, 'rename', ${text}, 'part', ${c.part.id}::uuid, ${payload}::text::jsonb, 4
+      where not exists (
+        select 1 from public.prompts
+        where user_id = ${userId}::uuid and type = 'rename' and target_kind = 'part'
+          and target_id = ${c.part.id}::uuid and status in ('dismissed', 'answered')
+      )
+    `;
+  }
+}

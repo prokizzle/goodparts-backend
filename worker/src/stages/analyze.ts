@@ -351,7 +351,7 @@ function crisisSafeAnalysis(raw: string | null): AnalysisResult {
   return { ...parsed, summary: CRISIS_SAFE_SUMMARY, parts: [], crisisDetected: true };
 }
 
-type RosterPart = { id: string; name: string; role_category: string; name_aliases?: string[] | null };
+export type RosterPart = { id: string; name: string; role_category: string; name_aliases?: string[] | null };
 
 /** Every name reconcile_part would match a roster part on: its name and its old names. */
 const namesOf = (r: RosterPart): string[] => [r.name, ...(r.name_aliases ?? [])];
@@ -510,7 +510,7 @@ function resolveLabelName(label: string, roster: readonly RosterPart[], folded: 
  * `::text::jsonb`, never a bare `::jsonb`: postgres.js binds a string to a bare jsonb cast as
  * a JSON string scalar, which the app's payload reader drops (db.ts's enqueue has the detail).
  */
-async function queueLabelDisambiguation(
+export async function queueLabelDisambiguation(
   tx: any,
   userId: string,
   roster: RosterPart,
@@ -526,7 +526,8 @@ async function queueLabelDisambiguation(
     select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${roster.id}::uuid, ${kept.id}::uuid, ${payload}::text::jsonb, 4
     where not exists (
       select 1 from public.prompts
-      where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+      where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+        and type = 'disambiguate' and target_kind = 'part'
         and ((target_id = ${roster.id}::uuid and target_id_2 = ${kept.id}::uuid)
           or (target_id = ${kept.id}::uuid and target_id_2 = ${roster.id}::uuid))
     )

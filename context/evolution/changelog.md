@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-10-03 — Prompt payloads are objects, and settled questions stay settled (GOO-939)
+
+- Four worker writers bound `JSON.stringify(x)` to a bare `::jsonb`: detect-duplicates,
+  detect-person-duplicates, detect-rename-candidates and suggest-prompts' category-gap prompt.
+  postgres.js serialized the string a second time, so all 23 `prompts.payload` rows in production
+  were jsonb strings. They now bind `::text::jsonb`. Migration `20261003000002` converts existing
+  string rows that hold an object and leaves anything else alone.
+- What the strings had broken, and what now works:
+  - the category-gap no-repeat guard (`payload->>'kind'`) never matched, so a dismissed or
+    answered category question came back every time;
+  - the app's payload reader accepts only objects, so every shipped bundle dropped the payload:
+    rename suggestions never showed, and merges ignored the suggested name and reason. These now
+    work on existing bundles with no app change.
+  - The GOO-928 and GOO-938 `source` keeps were not affected. Only the analyze and reconcile_person
+    writers stamp `source`, and both already wrote objects.
+- Why the tests missed it: unit tests mock `sql`, and the integration tests asserted only
+  `payload->>'source' = null`, which a string and a source-less object both satisfy. New
+  integration tests read `jsonb_typeof` and a key each writer sets, through SQL, including a
+  category-gap round trip and the repair on production-shaped rows.
+  `no-bare-jsonb-bind.test.ts` bans a bare `}::jsonb` bind in worker source from the required
+  unit suite; on main it flags exactly the four bug sites.
+- Dismissed merge questions came back: "Morgan Hale Price" / "Quinn Avery Stone" (dismissed 10-02,
+  asked 10-03) and Rowan / Ellison (dismissed twice 09-26, asked 10-03). Each stage deduped against
+  OPEN prompts only. Decision 024 makes settled final: a pair (either order) or a rename target the
+  user dismissed or answered is filtered out before the model call and refused at insert. This
+  covers detect-duplicates, detect-person-duplicates, analyze's user-label question and
+  detect-rename-candidates, which would otherwise have started nagging once its prompts became
+  visible.
+- Readable payloads put the model's suggestedName into merge_parts as p_name. If a third part holds
+  that name, merge_parts raises merged_name_collision, which the app does not handle, so every tap
+  on Merge would fail. detect-duplicates now omits such a name, or one that canonicalizes to
+  nothing, and the app keeps the primary's name instead. The migration strips it from open
+  repaired rows. That is 0 of the 2 open part merge questions in production today. Found by
+  adversarial review.
+- Decision 024 records Nick's choice: forever, with new evidence left to a separate future job.
+  Follow-up (app OTA): relabel "Not now", and show the model's reason on the merge banner.
+- No CHECK constraint yet. The migration applies on merge while the old worker revision is still
+  writing strings. A follow-up after the worker deploy re-runs the repair and adds
+  `check (payload is null or jsonb_typeof(payload) = 'object')`.
+
 ## 2026-10-03 — The ChatGPT sharing disclosure no longer names fields GOO-929 dropped (GOO-932)
 
 - `20261003000001_chatgpt_sharing_disclosure_v2.sql` seeds `('sharing',
@@ -18,7 +58,6 @@
 - Decision 023: older grants may stay live only when a new version purely narrows; a version that
   names more must revoke or re-consent them, or gate MCP on a current grant. It also records the
   deploy-order window (Allow fails closed until the migration and the web deploy have both landed).
-
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - `20261002000018` revokes `service_role` from 13 helpers that take a user id and are called only by

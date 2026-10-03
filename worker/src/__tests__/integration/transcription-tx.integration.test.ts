@@ -64,15 +64,16 @@ async function seedEntry(opts: SeedOpts = {}): Promise<string> {
  * Messages currently on the queue for this entry. pgmq rows are not FK-attached, so they
  * are cleaned up separately from the fixture.
  *
- * The normalisation is not defensive padding — it is the actual stored shape. `enqueue`
- * and `completeTranscription` both send `${JSON.stringify(payload)}::jsonb`, and
- * postgres.js binds that string as text, so the cast produces a jsonb STRING SCALAR rather
- * than an object. `message->>'entry_id'` is therefore null, and a SQL-side filter silently
- * counts zero — which is exactly how this helper was wrong on first writing.
+ * The normalisation covers a shape older messages may still have. `enqueue` and
+ * `completeTranscription` used to send `${JSON.stringify(payload)}::jsonb`: postgres.js resolves
+ * that parameter as jsonb and serializes the string a second time, so the column held a jsonb
+ * STRING SCALAR rather than an object, `message->>'entry_id'` was null, and a SQL-side filter
+ * silently counted zero. Both now send `::text::jsonb` (db.ts), and the unit suite bans a bare
+ * `}::jsonb` bind in worker source (no-bare-jsonb-bind.test.ts, GOO-939).
  *
- * Production is unaffected because `db.ts:parsePgmqMessage` already normalises both shapes
- * on the read side. This mirrors that, so the assertion reflects what the worker really
- * sees rather than what the payload looks like in TypeScript.
+ * `db.ts:parsePgmqMessage` normalises both shapes on the read side. This mirrors that, so the
+ * assertion reflects what the worker really sees rather than what the payload looks like in
+ * TypeScript.
  */
 async function queuedPayloads(entryId: string): Promise<{ generation?: number }[]> {
   const rows = await sql<{ message: unknown }[]>`select message from pgmq.q_entry_pipeline`;

@@ -256,19 +256,27 @@ export const suggestPromptsStage: Stage = {
           values (${ctx.userId}, ${r.type}, ${r.text}, ${r.targetKind}, ${r.targetId}, 3)
         `;
       }
-      if (gapPrompt) {
-        // No target: the point is that no part of this category exists to point at. The
-        // intent rides `payload`, which the client never renders — naming the category to
-        // the user would lead the witness and corrupt the evidence this is gathering.
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-          values (${ctx.userId}, 'gap_fill', ${gapPrompt.text}, null, null,
-                  ${JSON.stringify(gapPrompt.intent)}::jsonb, ${CATEGORY_GAP_PRIORITY})
-        `;
-      }
+      if (gapPrompt) await insertCategoryGapPrompt(tx, ctx.userId, gapPrompt);
     });
   },
 };
+
+/**
+ * Write the category-gap prompt. No target: the point is that no part of this category exists
+ * to point at. The intent rides `payload`, which the client never renders — naming the category
+ * to the user would lead the witness and corrupt the evidence this is gathering.
+ */
+export async function insertCategoryGapPrompt(
+  tx: any,
+  userId: string,
+  gapPrompt: { text: string; intent: ReturnType<typeof categoryGapIntent> },
+): Promise<void> {
+  await tx`
+    insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+    values (${userId}, 'gap_fill', ${gapPrompt.text}, null, null,
+            ${JSON.stringify(gapPrompt.intent)}::text::jsonb, ${CATEGORY_GAP_PRIORITY})
+  `;
+}
 
 /**
  * The one targeted prompt to write this run, or null.
@@ -297,7 +305,7 @@ export const suggestPromptsStage: Stage = {
  * query is cheap and is the only version that actually holds the "never ask twice"
  * property the pool exists for.
  */
-async function buildCategoryGapPrompt(
+export async function buildCategoryGapPrompt(
   userId: string,
 ): Promise<{ text: string; intent: ReturnType<typeof categoryGapIntent> } | null> {
   const rows = await sql<{ role_category: string; n: number }[]>`
