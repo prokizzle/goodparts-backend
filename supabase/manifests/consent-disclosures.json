@@ -14,6 +14,13 @@
       "version": "2026-10-01",
       "textSha256": "a6f7a5837742bc0fe647f1241cef78038567b5cd721bc125ca282804e0cfa718",
       "publishedAt": "2026-10-01 23:59:42+00"
+    },
+    {
+      "kind": "sharing",
+      "app": "goodparts",
+      "version": "2026-10-03",
+      "textSha256": "54b4eaf20766eca42fde72e1c5d9e9b27913f82f44a67f4d1231e0b3ee03f711",
+      "publishedAt": "2026-10-03 18:07:57+00"
     }
   ]
 }

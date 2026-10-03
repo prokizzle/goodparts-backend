@@ -103,6 +103,24 @@ flagged `carried`, so the export includes them; the app never restores from one.
   '2026-10-01')`, and the page calls `grant_consent(..., 'web_oauth_consent', <authorization id>,
   ...)` before `approveAuthorization`. A refused record approves nothing, so a ledger outage
   blocks new connections, and so does a server without `grant_consent`.
+  - GOO-932: `20261003000001` seeds `2026-10-03`, whose first paragraph names what the connector's
+    tools return after GOO-929 dropped the entry_parts emotion, behaviour, strategy and sensation
+    columns, and retires `2026-10-01` for new grants. A new wording is always a new version,
+    never an edit. Retirement alone never closes a grant: `retired_at` is read only by
+    `grant_consent`, and no gate compares a grant's version with the latest. So whether older
+    grants may stay live depends on what the new version says. A pure narrowing (it names nothing
+    the older text did not) may leave them live under their own version and hash. A version that
+    names anything the older one did not must not: its older live grants are revoked (the OAuth
+    grant and the ledger row, as `revoke_connector_sharing` does) or re-consented before it ships,
+    or MCP access is gated on a current-version grant. `2026-10-03` names more than `2026-10-01`
+    (titles, mood scores, part sentiment, description, summary and dates, relationships, insight
+    evidence, prompts), so its migration refuses to run while a live `2026-10-01` sharing grant
+    exists. Production had none (0 sharing grants, 0 live OAuth consents, connector off since
+    GOO-862), so nobody was asked again.
+  - Deploy order for a new sharing version: the migration applies on merge and the web deploys
+    separately, so until both land Allow fails closed (`consent_disclosure_retired` from the old
+    page, `unknown_consent_disclosure` from the new one). Ship a version only while the connector
+    is off, or seed it ahead and retire the old one in a follow-up after the web deploy.
 - An in-app ChatGPT disconnect (GOO-901) is a second door that closes a sharing row, and it is not
   a withdrawal. The app revokes the OAuth grant through Supabase Auth's user endpoint, then calls
   `revoke_connector_sharing(p_app)` (`20261002000014`), which stamps the caller's own

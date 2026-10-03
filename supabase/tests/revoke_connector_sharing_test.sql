@@ -49,11 +49,12 @@ end;
 $$;
 grant execute on function pg_temp.as_user(uuid) to authenticated;
 
--- The web consent page's grant (sharing-consent.ts): the shipped sharing disclosure.
+-- The web consent page's grant (sharing-consent.ts): the shipped sharing disclosure (2026-10-03
+-- since GOO-932; 2026-10-01 is retired for new grants).
 create function pg_temp.connect(p_key text) returns void language plpgsql as $$
 begin
-  perform public.grant_consent('sharing', 'goodparts', '2026-10-01',
-    'a6f7a5837742bc0fe647f1241cef78038567b5cd721bc125ca282804e0cfa718',
+  perform public.grant_consent('sharing', 'goodparts', '2026-10-03',
+    '54b4eaf20766eca42fde72e1c5d9e9b27913f82f44a67f4d1231e0b3ee03f711',
     'web_oauth_consent', p_key, now());
 end;
 $$;

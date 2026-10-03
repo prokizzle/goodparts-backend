@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-03 — The ChatGPT sharing disclosure no longer names fields GOO-929 dropped (GOO-932)
+
+- `20261003000001_chatgpt_sharing_disclosure_v2.sql` seeds `('sharing',
+  'goodparts', '2026-10-03', 54b4eaf2…f711, '2026-10-03 18:07:57+00')` and sets `retired_at` on
+  `2026-10-01`, so `grant_consent` refuses new grants of the old text. 2026-10-03 also names data
+  2026-10-01 never did, so the migration first refuses to run while any live 2026-10-01 sharing
+  grant exists (production had none). The old row stays, so a historical grant stays verifiable.
+  A guard, an idempotent insert and an idempotent update.
+- `manifests/consent-disclosures.json` gains the row (held to the seed by
+  `scripts/consent-disclosures.test.mjs`); the app's generated copy is regenerated.
+- pgTAP: `consents_sharing_disclosure_v2_test.sql` covers the new seed, the retirement, a
+  2026-10-01 grant not being closed by retirement alone (why the guard exists), and the consent
+  page's grant and retry under 2026-10-03.
+  `consents_sharing_disclosure_test.sql` now expects 2026-10-01 to be retired, and
+  `revoke_connector_sharing_test.sql` grants the shipped 2026-10-03.
+- Decision 023: older grants may stay live only when a new version purely narrows; a version that
+  names more must revoke or re-consent them, or gate MCP on a current grant. It also records the
+  deploy-order window (Allow fails closed until the migration and the web deploy have both landed).
+
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - `20261002000018` revokes `service_role` from 13 helpers that take a user id and are called only by

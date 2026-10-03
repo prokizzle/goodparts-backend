@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-03 — ChatGPT sharing disclosure 2026-10-03 (GOO-932)
+
+- Web: the OAuth consent page's sharing disclosure is version `2026-10-03`. It drops the
+  emotions, behaviours, strategies and body sensations that GOO-929 stopped the connector
+  returning, and names what the tools return today, each in the sentence that applies (per-part
+  sentiment comes with every listed entry). A test derives the columns from the connector's
+  selects. The connector stays off (GOO-862).
+- Backend: `20261003000001` seeds the new version and retires `2026-10-01` for new
+  grants. Because the new text names data 2026-10-01 did not, the migration refuses to run over
+  any live 2026-10-01 sharing grant; production had none, so nobody is asked to consent again.
+  The manifest and the app's generated copy carry the new row.
+- No app code change: the generated registry copy gains a row no app code reads. Expo
+  fingerprint unchanged (`fa6ad6bd…a45f`, 286 sources, before and after).
+
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - Backend `20261002000018` revokes `service_role` from 13 internal helpers that take a user id and only
