@@ -50,7 +50,8 @@ function latestDefinition(name) {
   const files = readdirSync(MIGRATIONS).filter((file) => file.endsWith('.sql')).sort().reverse();
   for (const file of files) {
     const sql = readFileSync(new URL(file, MIGRATIONS), 'utf8');
-    const start = sql.search(new RegExp(`function public\\.${name}\\(`));
+    // Only a CREATE counts: a later grant or revoke also names `function public.<name>(` (GOO-926).
+    const start = sql.search(new RegExp(`create\\s+(?:or\\s+replace\\s+)?function\\s+public\\.${name}\\(`, 'i'));
     if (start !== -1) return sql.slice(start, sql.indexOf('\n$$;', start));
   }
   return assert.fail(`no migration defines public.${name}`);

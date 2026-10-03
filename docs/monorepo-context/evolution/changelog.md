@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
+
+- Backend `20261002000018` revokes `service_role` from 13 internal helpers that take a user id and only
+  definer functions call, and from the two caller-scoped `revoke_connector_sharing` and
+  `connector_session_live`. This is defence in depth: a leaked service key still bypasses RLS. The two
+  functions called with a service key keep their grant. No app or worker change. Detail in
+  `backend/context/evolution/changelog.md`.
+
 ## 2026-10-02 — Rollback runbook for OTA, store builds, worker and migrations (GOO-908)
 
 - `apps/goodparts/docs/rollback-runbook.md` says what to do when something that shipped is bad.

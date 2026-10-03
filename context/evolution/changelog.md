@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
+
+- `20261002000018` revokes `service_role` from 13 helpers that take a user id and are called only by
+  SECURITY DEFINER functions: `register_goodparts_residue`, the four `delete_app_data_<app>`,
+  `export_account_data_simplerituals`, `purge_pgmq_for_user`, `assert_subject_owned`,
+  `assert_letter_addressee`, `expire_insights_naming`, `propagate_person_rename`,
+  `lock_account_for_write` and `try_lock_account_for_write`. It also revokes it from
+  `revoke_connector_sharing(text)` and `connector_session_live()`, which act only on the caller's
+  `auth.uid()`; `authenticated` keeps both.
+- Defence in depth, not a boundary. A leaked service key still bypasses RLS and can read or delete
+  table rows. What goes is the one-call way to run the deletion and lock machinery against any account.
+- Nothing calls these with a service key. The worker connects as `postgres` through Supavisor, cron and
+  operator SQL run as `postgres`, and a definer caller runs as its owner. The two service-key callers,
+  `has_withdrawn_processing(uuid, text)` (recall-answer) and `admin_operations_snapshot()` (goodparts-web
+  admin), keep their grant. The first is now granted in the migration: its production grant came only
+  from the platform's default privileges, which the CI stack does not apply, so nothing recorded that
+  recall-answer depends on it.
+- `service_role_internal_helpers_test.sql` asserts the fifteen functions' exact grants. It checks that
+  each one's definer caller still runs, that service_role is refused, and that the two kept functions
+  still run as service_role. It is scoped to this set: service_role is not held to a global allowlist.
+- `account-deletion-scope` and `account-export-scope` now find a function's latest definition by
+  `create [or replace] function` only. Before this, a later revoke naming the function counted as its
+  definition.
+
 ## 2026-10-02 — reconcile_person refuses relationship-only folds (GOO-938)
 
 - **Why.** Follow-up to GOO-931, whose prompt fix still left detect-persons returning a known
@@ -50,7 +74,6 @@
 - **Tests.** pgTAP `relationship_class_test.sql` (18) and `reconcile_person_relationship_guard_test.sql`
   (102); worker unit `detect-person-duplicates-guard-prompts.test.ts` and integration
   `detect-person-duplicates-keeps-guard-prompts.integration.test.ts` (7, including the account lock).
-
 ## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
 
 - GOO-935 made RLS refuse a connector token whose OAuth session is gone, but SECURITY DEFINER
