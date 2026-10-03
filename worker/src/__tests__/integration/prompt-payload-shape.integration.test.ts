@@ -60,6 +60,22 @@ async function seedPerson(id: string, name: string) {
   `;
 }
 
+/** A migration's SQL, found by name rather than number: numbers are assigned when a PR lands. */
+function migrationSql(suffix: string): string {
+  const dir = new URL("../../../../supabase/migrations/", import.meta.url);
+  const file = readdirSync(dir).find((f) => f.endsWith(suffix));
+  if (!file) throw new Error(`no migration ends with ${suffix}`);
+  return readFileSync(new URL(file, dir), "utf8");
+}
+
+async function constraintValidated(): Promise<boolean> {
+  const [row] = await sql<{ ok: boolean | null }[]>`
+    select (select convalidated from pg_constraint
+             where conrelid = 'public.prompts'::regclass and conname = 'prompts_payload_is_object') as ok
+  `;
+  return row?.ok === true;
+}
+
 describeDb("prompts.payload is a jsonb object for every worker writer (real database)", () => {
   beforeEach(async () => {
     fx = await seedUser();
@@ -157,58 +173,69 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
   });
 
   it("the repair migration turns production-shaped string rows into objects and leaves objects alone", async () => {
-    await seedPart(ids.a, "The Worrier");
-    await seedPart(ids.b, "The Fretter");
-    const legacy = JSON.stringify({ suggestedName: "The Worrier", confidence: 0.8, reason: "legacy" });
-    // Exactly what the old writers stored: a JSON string scalar holding the document.
-    await sql`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, status)
-      values (${fx.userId}, 'disambiguate', 'synthetic', 'part', ${ids.a}, ${ids.b}, to_jsonb(${legacy}::text), 4, 'dismissed')
-    `;
-    await sql`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-      values (${fx.userId}, 'gap_fill', 'synthetic', null, null, to_jsonb(${JSON.stringify(categoryGapIntent("EXILE"))}::text), 4)
-    `;
-    // A string that does not hold an object is left as it is rather than failing the migration.
-    await sql`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-      values (${fx.userId}, 'rename', 'synthetic', 'part', ${ids.a}, to_jsonb('not json'::text), 4)
-    `;
-    await sql`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-      values (${fx.userId}, 'enrich', 'synthetic', 'part', ${ids.b}, '{"reason": "already an object"}'::jsonb, 3)
-    `;
-    expect((await payloadOf("disambiguate"))[0]!.shape).toBe("string");
-    // An open merge question whose suggested name now belongs to a third part, and one that is fine.
-    await seedPart(ids.c, "The Anxious One");
-    await seedPart(ids.d, "The Keeper");
-    await sql`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-      values (${fx.userId}, 'disambiguate', 'collides', 'part', ${ids.a}, ${ids.b},
-              to_jsonb(${JSON.stringify({ suggestedName: "The Anxious One", reason: "legacy" })}::text), 4),
-             (${fx.userId}, 'disambiguate', 'fine', 'part', ${ids.c}, ${ids.d},
-              to_jsonb(${JSON.stringify({ suggestedName: "The Keeper", reason: "legacy" })}::text), 4)
-    `;
+    // Production held these rows before the constraint existed. Drop it for this test only, and
+    // put it back however the test ends: the database is shared with every other suite.
+    await sql`alter table public.prompts drop constraint if exists prompts_payload_is_object`;
+    try {
+      await seedPart(ids.a, "The Worrier");
+      await seedPart(ids.b, "The Fretter");
+      const legacy = JSON.stringify({ suggestedName: "The Worrier", confidence: 0.8, reason: "legacy" });
+      // Exactly what the old writers stored: a JSON string scalar holding the document.
+      await sql`
+        insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, status)
+        values (${fx.userId}, 'disambiguate', 'synthetic', 'part', ${ids.a}, ${ids.b}, to_jsonb(${legacy}::text), 4, 'dismissed')
+      `;
+      await sql`
+        insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+        values (${fx.userId}, 'gap_fill', 'synthetic', null, null, to_jsonb(${JSON.stringify(categoryGapIntent("EXILE"))}::text), 4)
+      `;
+      // A string that does not hold an object is left as it is rather than failing the migration.
+      await sql`
+        insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+        values (${fx.userId}, 'rename', 'synthetic', 'part', ${ids.a}, to_jsonb('not json'::text), 4)
+      `;
+      await sql`
+        insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+        values (${fx.userId}, 'enrich', 'synthetic', 'part', ${ids.b}, '{"reason": "already an object"}'::jsonb, 3)
+      `;
+      expect((await payloadOf("disambiguate"))[0]!.shape).toBe("string");
+      // An open merge question whose suggested name now belongs to a third part, and one that is fine.
+      await seedPart(ids.c, "The Anxious One");
+      await seedPart(ids.d, "The Keeper");
+      await sql`
+        insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
+        values (${fx.userId}, 'disambiguate', 'collides', 'part', ${ids.a}, ${ids.b},
+                to_jsonb(${JSON.stringify({ suggestedName: "The Anxious One", reason: "legacy" })}::text), 4),
+               (${fx.userId}, 'disambiguate', 'fine', 'part', ${ids.c}, ${ids.d},
+                to_jsonb(${JSON.stringify({ suggestedName: "The Keeper", reason: "legacy" })}::text), 4)
+      `;
 
-    // Found by name, not number: the number is assigned when the PR lands.
-    const dir = new URL("../../../../supabase/migrations/", import.meta.url);
-    const file = readdirSync(dir).find((f) => f.endsWith("_prompt_payload_objects.sql"));
-    expect(file).toBeDefined();
-    const migration = readFileSync(new URL(file!, dir), "utf8");
-    await sql.begin((tx) => tx.unsafe(migration));
+      await sql.begin((tx) => tx.unsafe(migrationSql("_prompt_payload_objects.sql")));
 
-    const merges = await sql<{ text: string; status: string; shape: string; suggested: string | null }[]>`
-      select text, status::text, jsonb_typeof(payload) as shape, payload->>'suggestedName' as suggested
-      from public.prompts where user_id = ${fx.userId} and type = 'disambiguate' order by text, status
-    `;
-    expect(merges).toEqual([
-      { text: "collides", status: "open", shape: "object", suggested: null },
-      { text: "fine", status: "open", shape: "object", suggested: "The Keeper" },
-      // Not open, so its name is left as it was: only an open question can be merged from.
-      { text: "synthetic", status: "dismissed", shape: "object", suggested: "The Worrier" },
-    ]);
-    expect((await payloadOf("gap_fill"))[0]).toMatchObject({ shape: "object", kind: "role_category_gap" });
-    expect((await payloadOf("rename"))[0]!.shape).toBe("string");
-    expect(await payloadOf("enrich")).toEqual([{ shape: "object", reason: "already an object", suggested: null, kind: null }]);
+      const merges = await sql<{ text: string; status: string; shape: string; suggested: string | null }[]>`
+        select text, status::text, jsonb_typeof(payload) as shape, payload->>'suggestedName' as suggested
+        from public.prompts where user_id = ${fx.userId} and type = 'disambiguate' order by text, status
+      `;
+      expect(merges).toEqual([
+        { text: "collides", status: "open", shape: "object", suggested: null },
+        { text: "fine", status: "open", shape: "object", suggested: "The Keeper" },
+        // Not open, so its name is left as it was: only an open question can be merged from.
+        { text: "synthetic", status: "dismissed", shape: "object", suggested: "The Worrier" },
+      ]);
+      expect((await payloadOf("gap_fill"))[0]).toMatchObject({ shape: "object", kind: "role_category_gap" });
+      expect((await payloadOf("rename"))[0]!.shape).toBe("string");
+      expect(await payloadOf("enrich")).toEqual([{ shape: "object", reason: "already an object", suggested: null, kind: null }]);
+
+      // The constraint migration refuses to validate over a payload the repair could not convert,
+      // rather than discarding it, and restores the constraint once there is none.
+      const constraint = migrationSql("_prompt_payload_is_object.sql");
+      await expect(sql.begin((tx) => tx.unsafe(constraint))).rejects.toMatchObject({ code: "23514" });
+      await sql`delete from public.prompts where user_id = ${fx.userId} and type = 'rename'`;
+      await sql.begin((tx) => tx.unsafe(constraint));
+      expect(await constraintValidated()).toBe(true);
+    } finally {
+      await sql`delete from public.prompts where user_id = ${fx.userId}`;
+      if (!(await constraintValidated())) await sql.begin((tx) => tx.unsafe(migrationSql("_prompt_payload_is_object.sql")));
+    }
   });
 });

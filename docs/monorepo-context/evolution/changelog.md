@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-10-03 — prompts.payload must be an object (GOO-939 follow-up)
+
+- Backend `20261003000003` makes a non-object `prompts.payload` a constraint violation, after the
+  worker deploy that stopped writing strings. Detail in `backend/context/evolution/changelog.md`.
+
 ## 2026-10-03 — Prompt payloads are objects, and settled questions stay settled (GOO-939)
 
 - Worker prompt writers stored `prompts.payload` as a jsonb string (a postgres.js bare `::jsonb`

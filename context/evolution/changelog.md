@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-03 — prompts.payload must be an object (GOO-939 follow-up)
+
+- `20261003000003` re-runs the string-to-object repair and adds `prompts_payload_is_object`
+  (`check (payload is null or jsonb_typeof(payload) = 'object')`), added NOT VALID and then
+  validated. The next writer that binds a bare `::jsonb` now fails at its insert with 23514, rather
+  than storing a payload every reader treats as absent.
+- It lands after the worker deploy: goodparts-worker-00090-bnm (from 04d52656) took 100% of
+  traffic at 19:14Z, and no prompt rows were written between the repair and the deploy. Production
+  had 125 prompts, none of them a non-object payload.
+- A payload the repair cannot convert fails the VALIDATE, which fails the migration rather than
+  discarding data. The worker integration test proves it, then restores the constraint.
+  `prompt_payload_is_object_test.sql` covers objects, null, the old double-encoded string, arrays
+  and updates.
+
 ## 2026-10-03 — Prompt payloads are objects, and settled questions stay settled (GOO-939)
 
 - Four worker writers bound `JSON.stringify(x)` to a bare `::jsonb`: detect-duplicates,
