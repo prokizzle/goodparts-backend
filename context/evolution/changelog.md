@@ -1,5 +1,56 @@
 # Changelog
 
+## 2026-10-02 — reconcile_person refuses relationship-only folds (GOO-938)
+
+- **Why.** Follow-up to GOO-931, whose prompt fix still left detect-persons returning a known
+  "Mom" for "my stepmom" in about 6 of 80 eval runs. reconcile_person folded the mention into Mom
+  and GOO-329's confident overwrite rewrote her relationship to stepmother.
+- **Migration `20261002000017`** (additive; applies on merge). New `relationship_normalize(text)`,
+  `relationship_class(text)`, `relationships_conflict(text, text)` and `relationship_display(text)`:
+  immutable, SECURITY INVOKER, `search_path ''`, not executable by any client role. Stored labels
+  are not migrated; they are normalised at compare time. User/speaker wording ("the user's mother")
+  is stripped, common possessive compounds map to their class ("wife's mother", "mother of my wife"
+  -> mother-in-law; "dad's wife" -> stepmother), ambiguous nicknames (bro, sis, pop, pa, papa, ma,
+  kid, nana) are unmapped, and step and in-law classes fold into their generics (parent, sibling,
+  child, in-law). `reconcile_person` keeps its signature and grants (service_role only, so no
+  GOO-937 guard) and gains the guard: a person detection whose mention is relationship-only
+  ("Mom"), with a classed relationship at confidence >= 0.7 that conflicts with the matched
+  person's relationship name, is not folded unless one of her aliases is compatible (a user's merge
+  sticks). A generic or unmapped stored label cannot switch the guard off; a stored label overrules
+  the name only when it differs from the name and agrees with the mention ("Mom" stored as
+  stepmother). An unnamed person ("Margaret") is judged on her stored label. The mention resolves
+  again: the derived name (fixed per class, "Stepmother", "Mother-in-law"; a leftover compound such
+  as "boss's wife" is sentence-cased) outright or as an alias; else, only when the original's own
+  classed label conflicts too, the one person already holding that class ("Carol", stepmother);
+  else a new row. The original is untouched. Unless an existing class holder absorbed it, one
+  person disambiguate prompt in detect-person-duplicates' shape is queued,
+  `payload.source = 'relationship_guard'`, no confidence, skipped when any guard prompt or an open
+  or dismissed duplicate-stage prompt already pairs the two. A fold through a merged alias keeps a
+  stored relationship instead of GOO-329 flipping it, and fills an empty one.
+- **Decisions.** The guard keys on the mention, so a mother renamed "Margaret" is protected. A
+  relationship-named person with no stored label ("Mum") counts as that relationship and splits,
+  but never onto another person without a prompt. friend/coworker/manager and partner/ex never
+  conflict (one person, several or changing labels). Kind confidence is not required. GOO-329's
+  overwrite is skipped only for the alias-held fold: it still corrects a named person's label and
+  repairs a corrupted one.
+- **Worker (acts on deploy; `backend/worker/deploy.sh` should follow the merge promptly).**
+  detect-person-duplicates takes the account lock (`lock_account_for_write`) before its ownership
+  check and replace, keeps open guard prompts through the replace, skips any pair a guard prompt of
+  any status asked about (`excludePairsAlreadyAsked`), avoids a second prompt for a pair already
+  open in either order (GOO-928's pattern), and on every run, including one that confirms nothing,
+  deletes guard prompts whose person was merged away or deleted. Until the worker deploys, a
+  duplicate-stage run that confirms a pair deletes open guard prompts (reconcile_person re-asks on
+  the next split mention) and may propose a pair a dismissed guard prompt covers; the split rows
+  hold.
+- **Known gaps** (migration header): claim_anonymous_data does not carry name_aliases and does not
+  remap prompt targets; deleting a split row recreates it on the next mention; a mention with a real
+  name is unguarded; an unlabelled relationship-named person whose name is the user's word for a
+  different relationship stays unlabelled and splits; the lost-retype-race fallback stays
+  unguarded; a leftover compound whose name the candidate already carries folds as before.
+- **Tests.** pgTAP `relationship_class_test.sql` (18) and `reconcile_person_relationship_guard_test.sql`
+  (102); worker unit `detect-person-duplicates-guard-prompts.test.ts` and integration
+  `detect-person-duplicates-keeps-guard-prompts.integration.test.ts` (7, including the account lock).
+
 ## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
 
 - GOO-935 made RLS refuse a connector token whose OAuth session is gone, but SECURITY DEFINER

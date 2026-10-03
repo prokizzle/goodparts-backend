@@ -8,7 +8,7 @@ import { captureError } from "../sentry.ts";
 import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
-import type { Stage } from "./types.ts";
+import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
 
 // Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
 // the SAME person recorded two ways (e.g. "Mom" and "my mother"), and write
@@ -192,6 +192,95 @@ export function resolveConfirmed(
   return out.slice(0, MAX_PROMPTS_WRITTEN);
 }
 
+/** The two people a person disambiguate prompt asks about, in the order it stores them. */
+export interface PromptPair {
+  targetId: string;
+  targetId2: string;
+}
+
+/**
+ * Drop the confirmed pairs a guard prompt already asks about, in either order (GOO-938).
+ *
+ * The caller passes the pair of every relationship_guard prompt, whatever its status: a pair the
+ * user dismissed ("they are different people") must not come back as this stage's suggestion.
+ * Returns a new array.
+ */
+export function excludePairsAlreadyAsked(
+  confirmed: readonly ConfirmedPersonPair[],
+  askedPairs: readonly PromptPair[],
+): ConfirmedPersonPair[] {
+  const key = (x: string, y: string) => (x < y ? `${x}|${y}` : `${y}|${x}`);
+  const asked = new Set(askedPairs.map((p) => key(p.targetId, p.targetId2)));
+  return confirmed.filter((c) => !asked.has(key(c.a.id, c.b.id)));
+}
+
+/**
+ * Delete relationship_guard prompts, of any status, that name a person who no longer exists
+ * (GOO-938). Prompts are soft references: merge_persons, deleting a person and
+ * claim_anonymous_data all leave them behind. The app already hides such a prompt; this stops
+ * them accumulating. Runs on every pass of the stage, including one that confirms nothing.
+ */
+export async function deleteOrphanGuardPrompts(tx: any, userId: string): Promise<void> {
+  await tx`
+    delete from public.prompts q
+    where q.user_id = ${userId} and q.type = 'disambiguate' and q.target_kind = 'person'
+      and q.payload->>'source' = ${RELATIONSHIP_GUARD_SOURCE}
+      and (not exists (select 1 from public.persons p where p.id = q.target_id and p.user_id = q.user_id)
+        or not exists (select 1 from public.persons p where p.id = q.target_id_2 and p.user_id = q.user_id))
+  `;
+}
+
+/**
+ * Replace this stage's open slice of person disambiguate prompts with fresh confirmations.
+ *
+ * Scoped to target_kind = 'person', so the parts' disambiguate set is never touched. The question
+ * reconcile_person asked itself (source 'relationship_guard', GOO-938) is not this stage's to
+ * replace, and a pair it asked about is not asked again, whatever the user answered. A pair
+ * already open in either order stays a single question, as in detect-duplicates (GOO-928).
+ *
+ * Takes the account lock first. reconcile_person writes its guard prompt under the same lock
+ * (detect-persons runs it through writeUnderEntryOwner); without it, a guard prompt committed
+ * between the read of asked pairs below and the insert would give the user two prompts for one
+ * pair. The lock is transaction-scoped and re-entrant, so a caller that already holds it is fine.
+ */
+export async function replaceOpenPersonDisambiguations(
+  tx: any,
+  userId: string,
+  confirmed: readonly ConfirmedPersonPair[],
+): Promise<void> {
+  await tx`select public.lock_account_for_write(${userId}::uuid)`;
+  await tx`
+    delete from public.prompts
+    where user_id = ${userId} and status = 'open'
+      and type = 'disambiguate' and target_kind = 'person'
+      and coalesce(payload->>'source', '') <> ${RELATIONSHIP_GUARD_SOURCE}
+  `;
+  const asked: PromptPair[] = await tx`
+    select target_id as "targetId", target_id_2 as "targetId2" from public.prompts
+    where user_id = ${userId} and type = 'disambiguate' and target_kind = 'person'
+      and payload->>'source' = ${RELATIONSHIP_GUARD_SOURCE}
+      and target_id is not null and target_id_2 is not null
+  `;
+  for (const c of excludePairsAlreadyAsked(confirmed, asked)) {
+    const text = `"${c.a.name}" and "${c.b.name}" might be the same person. Merge them?`;
+    const payload = JSON.stringify({
+      suggestedName: c.suggestedName,
+      confidence: c.confidence,
+      reason: c.reason,
+    });
+    await tx`
+      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
+      select ${userId}::uuid, 'disambiguate', ${text}, 'person', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::jsonb, 4
+      where not exists (
+        select 1 from public.prompts
+        where user_id = ${userId}::uuid and status = 'open' and type = 'disambiguate' and target_kind = 'person'
+          and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
+            or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
+      )
+    `;
+  }
+}
+
 /**
  * Resolve an embedding per person, reusing `persons.embedding` while the stored hash still
  * matches. Same budget change as the parts stage: EMBED_CAP bounds MISSES, not the batch,
@@ -239,6 +328,9 @@ async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
 export const detectPersonDuplicatesStage: Stage = {
   name: "detecting_person_duplicates",
   async run(ctx) {
+    // GOO-938: before any early return, so a run that confirms nothing still cleans up.
+    await deleteOrphanGuardPrompts(sql, ctx.userId);
+
     // People only: this stage's semantics are "same PERSON recorded two ways"
     // (prompt text + the client's merge banner say so), so the non-person rows
     // (pets/places since GOO-328, situations since GOO-461) must not pair into
@@ -271,28 +363,14 @@ export const detectPersonDuplicatesStage: Stage = {
     const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
     if (confirmed.length === 0) return;
 
-    // Replace this stage's open slice atomically — person disambiguate prompts only,
-    // keyed by target_kind so it never touches the parts' disambiguate set.
+    // Replace this stage's open slice atomically (replaceOpenPersonDisambiguations).
     await sql.begin(async (tx) => {
+      // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
+      // is either visible to the check or waits for this transaction.
+      await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await tx`
-        delete from public.prompts
-        where user_id = ${ctx.userId} and status = 'open'
-          and type = 'disambiguate' and target_kind = 'person'
-      `;
-      for (const c of confirmed) {
-        const text = `"${c.a.name}" and "${c.b.name}" might be the same person. Merge them?`;
-        const payload = JSON.stringify({
-          suggestedName: c.suggestedName,
-          confidence: c.confidence,
-          reason: c.reason,
-        });
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-          values (${ctx.userId}, 'disambiguate', ${text}, 'person', ${c.a.id}, ${c.b.id}, ${payload}::jsonb, 4)
-        `;
-      }
+      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed);
     });
   },
 };

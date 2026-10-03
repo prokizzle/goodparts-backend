@@ -140,3 +140,10 @@ export function coerceStance(value: unknown): DetectedPart["stance"] {
 
 /** The payload source analyze stamps on its user-label disambiguate prompts (GOO-928). */
 export const ANALYZE_USER_LABEL_SOURCE = "analyze_user_label";
+
+/**
+ * The payload source reconcile_person stamps on the person disambiguate prompt it queues when it
+ * records a relationship-only mention apart from a person named by a different relationship
+ * (GOO-938, 20261002000017).
+ */
+export const RELATIONSHIP_GUARD_SOURCE = "relationship_guard";
