@@ -15,7 +15,7 @@ describe("buildDetectUser former spellings (GOO-346)", () => {
   // duplicate. The reconcile redirect cannot rescue that: the canonical is novel.
   it("keeps the subject list free of parentheticals so the exact name is unambiguous", () => {
     const out = buildDetectUser("text", "none detected", ["Sarah"], ["Sara => Sarah"]);
-    expect(out).toContain("KNOWN SUBJECTS (reuse the exact name when referring to the same one): Sarah");
+    expect(out).toContain("a subject named or related differently is a new one): Sarah\n");
     expect(out).not.toContain("Sarah (also:");
   });
 
@@ -35,9 +35,9 @@ describe("buildDetectUser", () => {
     const u = buildDetectUser("text", "none detected", ["Mom", "Rex"]);
     // Asserts the contract, not the prose. The instruction gained an alias clause in
     // GOO-346 and will keep changing; what must hold is that the subjects are labelled and
-    // the model is told to reuse the exact name.
+    // the model is told to reuse the exact listed name (only on a clear identification, GOO-931).
     expect(u).toContain("KNOWN SUBJECTS");
-    expect(u).toContain("reuse the exact name");
+    expect(u).toContain("return it exactly as listed");
     expect(u).toContain("Mom, Rex");
   });
 });

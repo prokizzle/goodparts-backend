@@ -363,3 +363,92 @@ Editor in 4 of 9 runs; the fixed prompt passed all 5 cases in 4 of 4 runs.
 After review, three cases were added: a perfectionist beside a roster Performer (a shared prefix
 is not a shared name), and "my inner critic" and "my inner editor" as guards that a label which
 only qualifies a roster name still reuses it. 2026-10-02, deepseek.v3.2: 16 of 16 (8 cases x 2).
+
+---
+
+# Part-suggestion and person identity evals (GOO-931)
+
+The GOO-928 question asked of the two other prompts that seeded a roster with "reuse the EXACT
+name": the journal-import part suggester (`part-suggestions/prompt.ts`) and detect-persons
+(`stages/detect-persons.ts`). Same shape as the part-identity eval: production prompt, production
+model (deepseek.v3.2), the stage's own temperature and budget, synthetic entries only.
+
+- `suggest-parts-identity.eval.yaml` (prompt `suggest-parts.prompt.js`, assertion
+  `assert-suggest-identity.js`): three voices the user names themselves beside a roster part
+  with a different name and a similar role, and three guards (a repeat by a description only,
+  "that critical voice"; a repeat by a name that is part of the roster name; an unnamed repeat).
+- `person-identity.eval.yaml` (prompt `detect-persons.prompt.js`, assertion
+  `assert-person-identity.js`): eight subjects that are not a known one (three with a different
+  proper name: a skip-level manager, a second sister, the neighbours' puppy; five sharing a
+  relationship word with a known subject: a new boss after a job change, a father-in-law, a
+  stepmom, a new therapist, a second grandmother) and nine guards. Four guards check reuse
+  ("Grandma", "my therapist", a possessive "my mom's", a known pet's short form returned exactly as
+  listed). Five check over-correction, the voice journal's risk: a nickname ("Kat" for
+  Katherine), two unaliased transcription variants ("Sara" for Sarah, "Aiden" for Aidan), and an
+  unnamed "my boss" or "my partner" beside a named one.
+
+No case copies one of the prompts' own examples, so the rates measure the rule, not recall of the
+examples. An earlier case set had four that did, and they were replaced on review.
+Rosters are one `"a; b"` string, because promptfoo expands an array var into one test per item.
+
+`roster-reuse-wording.test.ts` pins both prompt files to production, user turn included, and builds
+one synthetic regression fixture per stage through the production message builders. Those
+fixtures, like the wording tests, fail when the prompt is reverted (12 of 15 tests fail on a
+revert). Its pass-through tests (no code after the model folds a split back) pass with or without
+the change. **The behavioural regression test is these live evals, not the unit test.**
+
+```bash
+cd backend/worker/evals
+AWS_PROFILE=bedrock npx promptfoo@latest eval -c suggest-parts-identity.eval.yaml --repeat 4
+AWS_PROFILE=bedrock npx promptfoo@latest eval -c person-identity.eval.yaml --repeat 16
+```
+
+2026-10-02, deepseek.v3.2, old and new prompts at equal n:
+
+| Eval | Old prompt | New prompt |
+|---|---|---|
+| part suggestions (6 cases x 4) | 15/24: critic 0/4, people pleaser 0/4, planner 3/4 kept apart; guards 12/12 | 23/24: critic 3/4; guards 12/12 |
+| persons (17 cases x 16) | 211/272 | 259/272 |
+| - relationship-shared subjects (5) | 35/80: stepmom 0/16, father-in-law 0/16, new boss 4/16, new therapist 15/16 | 74/80: new boss 12/16, new therapist 15/16, stepmom 15/16 |
+| - differently named subjects (3) | 48/48 | 48/48 |
+| - guards (9) | 128/144: a pet's short form 0/16 (returned "Rex", not "our dog Rex") | 137/144: "Sara" for a known Sarah 9/16 |
+
+Every person fold was a subject sharing a relationship word with a known one. Two different
+proper names never folded, under either prompt. The "new boss" case has no name, and an omitted
+subject passes it; the assertion's reason says "omitted" or "kept apart".
+
+**Sara/Sarah is the cost, measured and kept on purpose.** The new wording keeps "Sara" apart from
+a known "Sarah" in 7 of 16 runs; the old one never did, and "Aiden" for Aidan and "Kat" for
+Katherine hold at 16/16. Three other placements of a spelling rule were measured
+on the same cases at 8 or 16 runs, and each one let the folds back in:
+
+| Spelling rule placed in | "Sara" reused | new boss kept apart | stepmom kept apart |
+|---|---|---|---|
+| none (shipped) | 9/16 | 12/16 | 15/16 |
+| the reuse list ("a short form, nickname or spelling of it") | 7/8 | 4/8 | 5/8 |
+| the keep-separate rule ("not merely a different spelling") | 2/8, 4/8 | 8/8, 3/8 | 7/8, 7/8 |
+| the exactly-as-listed sentence (a transcription respelling is a reuse) | 14/16 | 3/16 | 10/16 |
+
+A split costs one merge: `detect-person-duplicates` offers it, and `merge_persons` keeps the
+secondary name as an alias, so `reconcile_person` matches the next "Sara" through the alias. A fold
+has no undo. The prompt therefore leans toward a new subject.
+
+**No code guard on either stage**, unlike analyze's `labelOverridesRosterName`:
+
+- Part suggestions write nothing to the user's parts until the user confirms each one; the
+  suggestion row records the part it would fold into (`existing_part_id`), so a fold is a
+  question the user answers, not a write.
+- detect-persons writes straight to `persons` through `reconcile_person`, so a fold is silent. A
+  name-comparison guard could only act when both sides carry a proper name, and that case never
+  folded (0 of 48 runs, either prompt). The folds left are relationship-only ("stepmom" against
+  "Mom"), with no second name to compare, and a string rule would split nicknames and
+  transcription variants.
+- A **relationship-mismatch check** in `reconcile_person` was weighed and not built here. The stored
+  person has a relationship and the detection returns one with a confidence, so a reuse could be
+  refused or flagged when both are high-confidence and disagree ("stepmother" against "parent").
+  Against it: `relationship` is free text the model words differently from entry to entry
+  ("parent", "mother", "mom"), so a plain inequality would refuse genuine repeats unless the
+  vocabulary were normalised first; the check belongs in SQL (a migration, outside this
+  worker-only change); and after this change the residual folds are 6 of 80 runs. It is the right
+  next lever if the residual matters, as its own issue, with a normalised relationship vocabulary
+  and an eval of genuine repeats whose relationship is worded differently.

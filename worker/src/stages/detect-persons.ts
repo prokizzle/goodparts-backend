@@ -46,7 +46,7 @@ export interface DetectedPerson {
   triggeredParts: string[];
 }
 
-const SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
+export const DETECT_PERSONS_SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
 (by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
 context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:
 - name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house", "the standup")
@@ -64,9 +64,14 @@ context the speaker returns to, like "the standup", "Sunday dinner at mom's", "t
 - context: brief description of how they were mentioned
 - triggeredParts: which IFS parts from the provided list seem to activate around this subject (may be empty)
 
-When a list of KNOWN SUBJECTS is provided, reuse an existing subject's EXACT name when
-this entry refers to that same one, instead of a new variant (e.g. reuse "Mom"
-rather than adding "my mother").
+When a list of KNOWN SUBJECTS is provided, reuse an existing subject's EXACT name only when this
+entry clearly identifies that same one: by that name or a short form of it, or by a reference
+that could only be them. A subject the entry gives a different name, or whose relationship
+differs from a known one's (a new boss after a job change, a second sister), is a NEW subject: a
+shared relationship word does not make two subjects the same. Reuse: the entry says "my mother
+called" and "Mom" is known. Keep separate: the entry mentions "my new manager, Priya" and only
+"my boss Sarah" is known. When you do reuse, return the known name exactly as listed: "Dana"
+with "my sister Dana" known returns "my sister Dana", not "Dana".
 A FORMER SPELLINGS list may follow, as "old => current". If the entry uses one of those
 old spellings, return the CURRENT name on the right, never the old one and never the
 arrow line itself. Those are the same subject renamed, not a second one.
@@ -74,6 +79,14 @@ Be conservative: only include a subject that is specific and identifiable. If th
 mentions no specific person, pet, place, or situation, return { "persons": [] }.
 Return ONLY valid JSON of this shape:
 { "persons": [{ "name": "string", "kind": "person"|"pet"|"place"|"situation", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
+
+/**
+ * Reuse on a clear identification only (GOO-931). It said "reuse the exact name when referring to
+ * the same one", and with the system prompt's only example a fold ("my mother" is "Mom"), the
+ * model filed a stepmom under Mom and a father-in-law under Dad.
+ */
+const KNOWN_SUBJECTS_HEADER =
+  "KNOWN SUBJECTS (reuse a name only when this entry clearly means that one, and then return it exactly as listed; a subject named or related differently is a new one):";
 
 /** Build the detect-persons user message, seeding known subjects (dupe prevention).
  *  The seed list spans all kinds (people, pets, places, situations), so it's labelled
@@ -97,7 +110,7 @@ export function buildDetectUser(
   // around it, which is the sturdier fix when the two instructions live in different
   // messages and the system prompt normally wins.
   const known = knownSubjects.length > 0
-    ? `KNOWN SUBJECTS (reuse the exact name when referring to the same one): ${knownSubjects.join(", ")}\n\n`
+    ? `${KNOWN_SUBJECTS_HEADER} ${knownSubjects.join(", ")}\n\n`
     : "";
   const former = formerSpellings.length > 0
     ? `FORMER SPELLINGS (same subject, renamed — return the CURRENT name on the right): ` +
@@ -225,7 +238,7 @@ export const detectPersonsStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
+      system: await withPartsRoster(DETECT_PERSONS_SYSTEM, ctx.userId),
       user: buildDetectUser(
         text,
         detectedParts,

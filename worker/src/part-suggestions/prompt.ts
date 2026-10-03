@@ -41,13 +41,27 @@ Return ONLY JSON of this shape:
       "quote": "string", "confidence": 0.0 }
   ]
 }
-When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT name when
-this page shows that same part, instead of inventing a near-duplicate.`;
+When a list of the user's EXISTING parts is provided, reuse an existing part's EXACT name only
+when this page clearly identifies that same part: by that name, or by a description that could
+only be that part. When the user gives a part a name of their own that matches no existing name,
+suggest it under the user's name, even when its role or roleCategory matches an existing part: a
+shared role does not make two parts the same. Reuse: the page says "my critic was at it again"
+and "The Critic" exists. Keep separate: the page calls a voice "the perfectionist" and only "The
+Taskmaster" exists, even though both are MANAGERs. A part the user does NOT name is not a new
+name: suggest it under the existing part it plainly is rather than inventing a near-duplicate.`;
+
+/**
+ * Analyze's EXISTING PARTS header, word for word (GOO-928): reuse on a clear identification only,
+ * never on a shared role. Before GOO-931 this said "reuse the exact name when this entry refers to
+ * the same part", and the model folded a voice the user named themselves into a roster part.
+ */
+const EXISTING_PARTS_HEADER =
+  "EXISTING PARTS (reuse an exact name only when this entry clearly means that part; a part the user names differently is a new part):";
 
 /** The user message: the user's existing part names (when there are any), then the page. */
 export function buildSuggestUser(text: string, existingPartNames: readonly string[]): string {
   const page = `JOURNAL ENTRY:\n${text}`;
   if (existingPartNames.length === 0) return page;
   const list = existingPartNames.map((name) => `- ${name}`).join("\n");
-  return `EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n${list}\n\n${page}`;
+  return `${EXISTING_PARTS_HEADER}\n${list}\n\n${page}`;
 }

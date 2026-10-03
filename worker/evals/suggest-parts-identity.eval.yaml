@@ -1,0 +1,84 @@
+# Does the part-suggestion extractor offer a part the user names in their own words as its own
+# part, instead of under an existing part's different name, without splitting a part the page
+# clearly repeats? (GOO-931, the follow-up to GOO-928's analyze fix)
+#
+# The production prompt (part-suggestions/prompt.ts) on the production model, with an EXISTING
+# PARTS list seeded the way buildSuggestUser seeds it (suggest-parts.prompt.js `vars.existing`).
+# Entries are SYNTHETIC — never commit real user journal text here.
+#
+# Run from backend/worker/evals/:
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c suggest-parts-identity.eval.yaml --repeat 4
+#
+# No guard copies the prompt's own Reuse example ("my critic was at it again" -> The Critic), or
+# analyze's ("my critic was loud again"); the critic guard names the voice by description only.
+description: part suggestions — user-named parts stay separate, real repeats still reuse
+
+prompts:
+  - file://suggest-parts.prompt.js
+
+# Mirrors suggest-parts (stages/suggest-parts.ts: temperature 0.3, maxTokens 2048).
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.3"
+  AWS_BEDROCK_MAX_TOKENS: "2048"
+
+providers:
+  - id: bedrock:converse:deepseek.v3.2
+    label: bedrock/deepseek-v3.2 (production analyze)
+    transform: file://providers/bedrock-output.js:bedrockOutput
+    config:
+      region: us-east-1
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert-suggest-identity.js
+
+tests:
+  - description: a named critic is not suggested as a roster manager with a different name
+    vars:
+      expectSeparate: critic
+      existing: "The Vigilant Editor; The Scroller"
+      transcript: >
+        March 3. Spent the evening on the grant report. Every paragraph I finished, the critic
+        showed up and said it was sloppy and that the panel would see straight through me. I
+        rewrote the opening four times. I know that voice. It is not trying to help.
+  - description: a named people pleaser is not suggested as a roster caretaker
+    vars:
+      expectSeparate: pleaser
+      existing: "The Caretaker; The Worrier"
+      transcript: >
+        Said yes to hosting the reunion again even though I'm exhausted. The people pleaser in
+        me answered before I had even thought about it. Then I lay awake going over every way
+        the evening could go wrong.
+  - description: a named planner is not suggested as a roster worrier
+    vars:
+      expectSeparate: planner
+      existing: "The Worrier; The Scroller"
+      transcript: >
+        The planner took over this morning. Three lists, a colour-coded calendar for the move,
+        backup dates for the backup dates. It felt good for about an hour and then I noticed I
+        had not unpacked a single box.
+  - description: guard — "that critical voice" is still The Critic
+    vars:
+      expectReuse: The Critic
+      reuseWord: critic
+      existing: "The Critic; The Scroller"
+      transcript: >
+        June 12. Sent the proposal, and that critical voice started up within a minute, listing
+        every typo it imagined I had missed. Same voice as always, same script.
+  - description: guard — "the editor" is still The Vigilant Editor
+    vars:
+      expectReuse: The Vigilant Editor
+      reuseWord: editor
+      existing: "The Vigilant Editor"
+      transcript: >
+        The editor was on duty again today, going over every line of the email before I let
+        myself send it. Checking the tone, checking the commas. Forty minutes for five lines.
+  - description: guard — unnamed doom-scrolling is still The Scroller
+    vars:
+      expectReuse: The Scroller
+      reuseWord: scroll
+      existing: "The Scroller; The Critic"
+      transcript: >
+        Couldn't face the inbox after lunch, so I picked up my phone and scrolled until it was
+        dark out. Same escape hatch as every other hard afternoon this month.

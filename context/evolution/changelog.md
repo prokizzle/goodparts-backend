@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-02 — Part suggestions and person detection reuse a roster name only on a clear identification (GOO-931)
+
+- **Acts on worker deploy**, not on merge. Follow-up to GOO-928, which fixed only analyze. The
+  part-suggestion prompt (`part-suggestions/prompt.ts`) and detect-persons
+  (`stages/detect-persons.ts`) still said to reuse a roster name EXACTLY whenever the entry
+  "refers to the same" one, and detect-persons' only example was a fold ("my mother" is "Mom").
+- Both prompts and their roster headers now reuse a name only when the entry clearly identifies
+  that part or person: one reuse example, one keep-separate example (synthetic), and a shared role
+  or relationship word does not make two the same. detect-persons also says to return a reused
+  name exactly as listed, because the first wording split "Sarah" from a known "my boss Sarah".
+- **No code guard on either stage**: part suggestions are user-confirmed; for detect-persons a
+  name-comparison guard could only act on two different proper names, which never folded (0 of
+  48 runs), while the folds left are relationship-only ("stepmom" against "Mom"). A
+  relationship-mismatch check in `reconcile_person` was weighed and left for its own issue (free-text
+  relationships, a migration). Reasoning in `backend/worker/evals/README.md`.
+- Live evals on deepseek.v3.2, synthetic entries, old and new prompt at equal n, no case copying a
+  prompt example: `suggest-parts-identity.eval.yaml` 15/24 before (a named critic and a people
+  pleaser folded 4 of 4), 23/24 after; `person-identity.eval.yaml` (17 cases x 16) 211/272 before
+  (stepmom and father-in-law folded 16 of 16, a new boss 12 of 16), 259/272 after (relationship
+  folds 6 of 80; differently named subjects 48/48 both ways).
+- **Known cost, kept on purpose**: the new wording splits an unaliased transcription variant
+  ("Sara" beside a known "Sarah") in 7 of 16 runs, where the old one never did. "Aiden"/Aidan and
+  "Kat"/Katherine hold at 16/16. Each of three measured spelling rules let the relationship folds
+  back in (a new boss kept apart as low as 3 of 16). A split costs one merge prompt from
+  detect-person-duplicates, and the merge keeps the variant as an alias; a fold has no undo.
+  Existing folds are not repaired.
+- `DETECT_PERSONS_SYSTEM` is exported. `roster-reuse-wording.test.ts` pins the wording, a synthetic
+  regression fixture per stage built through the production message builders (fails on a prompt
+  revert), and the two eval prompt mirrors byte for byte. Its downstream pass-through tests pass
+  with or without the change; the live evals are the behavioural regression.
+
 ## 2026-10-02 — Refuse a disconnected ChatGPT connector's token in RLS before it expires (GOO-935)
 
 - **Scope: tables and storage objects, not definer RPCs.** SECURITY DEFINER RPCs bypass RLS, so a

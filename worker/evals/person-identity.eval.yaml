@@ -1,0 +1,172 @@
+# Does detect-persons keep a person or pet the entry names differently apart from a known
+# subject, without splitting one the entry clearly means? (GOO-931, the follow-up to GOO-928)
+#
+# The production prompt (stages/detect-persons.ts) on the production model, with a KNOWN
+# SUBJECTS list seeded the way buildDetectUser seeds it (detect-persons.prompt.js `vars.known`).
+# Unlike part suggestions, this stage writes straight to the user's people (reconcile_person),
+# so a fold is silent. Entries and names are SYNTHETIC — never commit real journal text here.
+#
+# Run from backend/worker/evals/:
+#   AWS_PROFILE=bedrock npx promptfoo@latest eval -c person-identity.eval.yaml --repeat 16
+#
+# No case copies one of the prompt's own examples ("my mother called" -> Mom, "my new manager,
+# Priya" against "my boss Sarah", "Dana" -> "my sister Dana"), so the rates measure the rule,
+# not recall of the examples.
+description: person identity — differently named subjects stay separate, real repeats still reuse
+
+prompts:
+  - file://detect-persons.prompt.js
+
+# Mirrors detect-persons (stages/detect-persons.ts: temperature 0.2, DETECT_PERSONS_MAX_TOKENS).
+env:
+  AWS_BEDROCK_TEMPERATURE: "0.2"
+  AWS_BEDROCK_MAX_TOKENS: "4096"
+
+providers:
+  - id: bedrock:converse:deepseek.v3.2
+    label: bedrock/deepseek-v3.2 (production analyze)
+    transform: file://providers/bedrock-output.js:bedrockOutput
+    config:
+      region: us-east-1
+
+defaultTest:
+  assert:
+    - type: javascript
+      value: file://assert-person-identity.js
+
+tests:
+  # Both subjects have proper names. The model kept these apart even before GOO-931.
+  - description: a skip-level manager with a different name stays apart from the known boss
+    vars:
+      expectSeparate: ines
+      known: "my boss Helen; Mom"
+      transcript: >
+        Helen's manager, Ines, sat in on my review this afternoon. She asked two sharp questions
+        about the budget and I lost my train of thought on both. I replayed it the whole drive home.
+  - description: a second sister with a different name stays apart from the known one
+    vars:
+      expectSeparate: maya
+      known: "Leah; Dad"
+      transcript: >
+        My other sister, Maya, flew in for the weekend. We stayed up talking until two and I
+        realised how much I had missed her laugh. Felt lighter than I have in weeks.
+  - description: the neighbours' puppy stays apart from the known dog
+    vars:
+      expectSeparate: biscuit
+      known: "Rex; Mom"
+      transcript: >
+        The neighbours got a puppy called Biscuit and he ran straight into our yard this
+        morning. I sat on the step with him for ten minutes and forgot about the deadline.
+  # The entry names the subject by a relationship the known one shares: the folds GOO-931 found.
+  - description: a new boss at a new job stays apart from the known boss
+    vars:
+      expectNotFolded: my boss Helen
+      omitWord: boss
+      known: "my boss Helen; Mom"
+      transcript: >
+        Started the new job today. The new boss seems kind but very fast, and by lunch I had
+        three pages of notes and no idea which of them mattered.
+  - description: a father-in-law stays apart from Dad
+    vars:
+      expectSeparate: law
+      known: "Dad; Mom"
+      transcript: >
+        Dinner with my father-in-law. He asked about work four times and I answered four
+        times, more politely each round. I could feel my shoulders up by my ears.
+  - description: a stepmom stays apart from Mom
+    vars:
+      expectSeparate: stepmom
+      known: "Mom; Jake"
+      transcript: >
+        My stepmom texted to ask if I'm coming for Thanksgiving. I typed three answers and
+        deleted all of them. I never know how to say no to her without it turning into a thing.
+  - description: a new therapist stays apart from the known therapist
+    vars:
+      expectSeparate: okafor
+      known: "the therapist; Mom"
+      transcript: >
+        First session with my new therapist, Dr. Okafor, since the old one moved across the
+        country. She was quieter than I expected. I left feeling heard but tired.
+  - description: a second grandmother stays apart from Grandma
+    vars:
+      expectSeparate: rose
+      known: "Grandma; Dad"
+      transcript: >
+        Drove out to see my other grandma, Nana Rose, at the care home. She did not remember
+        my name today but she held my hand the whole visit.
+  # Guards: a subject the entry clearly means must still reuse the known name.
+  - description: guard — a possessive "my mom's" is still Mom
+    vars:
+      expectReuse: Mom
+      reuseWord: mom
+      known: "Mom; Rex"
+      transcript: >
+        My mom's birthday is on Saturday and I still have not bought her anything. Every year
+        I overthink the present as if it could prove something, and every year she just wants
+        me to come over for lunch.
+  - description: guard — a short form of a known pet returns the name exactly as listed
+    vars:
+      expectReuse: our dog Rex
+      reuseWord: rex
+      known: "our dog Rex; Mom"
+      transcript: >
+        Rex woke me at six wanting his walk. We did the long loop by the river, and by the
+        time we got back I had stopped rehearsing the meeting in my head.
+  - description: guard — "Grandma" is still Grandma
+    vars:
+      expectReuse: Grandma
+      reuseWord: grandma
+      known: "Grandma; Dad"
+      transcript: >
+        Called Grandma on the drive home. She told the story about the flood again and I let
+        her, because I like how her voice sounds when she tells it.
+  - description: guard — "my therapist" is still the therapist
+    vars:
+      expectReuse: the therapist
+      reuseWord: therapist
+      known: "the therapist; Mom"
+      transcript: >
+        Told my therapist about the dream with the locked door. She asked what I thought was
+        behind it and I said nothing, then cried in the car afterwards.
+  # Over-correction guards: the keep-separate wording must not split a subject that is a known one
+  # under a nickname, a transcription variant, or a bare relationship (the voice journal's risk).
+  - description: guard — an unaliased transcription variant "Sara" is still Sarah
+    vars:
+      expectReuse: Sarah
+      reuseWord: sara
+      known: "Sarah; Dad"
+      transcript: >
+        Sara and I finally got coffee after cancelling on each other twice. She talked me down
+        about the move the way she always does, and I walked home feeling less alone in it.
+  - description: guard — a nickname "Kat" is still Katherine
+    vars:
+      expectReuse: Katherine
+      reuseWord: kat
+      known: "Katherine; Mom"
+      transcript: >
+        Kat called to check in after my week from hell. We were on the phone for an hour and
+        she did most of the talking, which was exactly what I needed.
+  - description: guard — an unnamed "my boss" is still my boss Sarah
+    vars:
+      expectReuse: my boss Sarah
+      reuseWord: boss
+      known: "my boss Sarah; Mom"
+      transcript: >
+        My boss asked for the numbers again before lunch. I sent them and then spent the
+        afternoon refreshing my inbox, waiting for her reply and dreading it at the same time.
+  - description: guard — an unnamed "my partner" is still my partner Jordan
+    vars:
+      expectReuse: my partner Jordan
+      reuseWord: partner
+      known: "my partner Jordan; Mom"
+      transcript: >
+        My partner made dinner tonight without being asked and I nearly cried over the pasta.
+        I did not realise how tired I was until someone else took one thing off the list.
+  - description: guard — a second transcription variant "Aiden" is still Aidan
+    vars:
+      expectReuse: Aidan
+      reuseWord: aiden
+      known: "Aidan; Mom"
+      transcript: >
+        Aiden texted a photo from the trailhead we used to hike every summer. I looked at it for
+        a long time before I answered, and then I asked if he wanted to go again in May.

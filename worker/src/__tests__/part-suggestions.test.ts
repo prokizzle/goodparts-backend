@@ -356,7 +356,7 @@ describe("the suggestion prompt", () => {
   it("frames the entry, with the user's existing parts when there are any", () => {
     expect(buildSuggestUser("an entry", [])).toBe("JOURNAL ENTRY:\nan entry");
     expect(buildSuggestUser("an entry", ["The Critic", "The Dreamer"])).toBe(
-      "EXISTING PARTS (reuse the exact name when this entry refers to the same part):\n- The Critic\n- The Dreamer\n\nJOURNAL ENTRY:\nan entry",
+      "EXISTING PARTS (reuse an exact name only when this entry clearly means that part; a part the user names differently is a new part):\n- The Critic\n- The Dreamer\n\nJOURNAL ENTRY:\nan entry",
     );
   });
 });
