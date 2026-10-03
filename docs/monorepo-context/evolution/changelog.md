@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-02 — Rollback runbook for OTA, store builds, worker and migrations (GOO-908)
+
+- `apps/goodparts/docs/rollback-runbook.md` says what to do when something that shipped is bad.
+  For an OTA, `eas update:rollback` runs per platform group, followed by a revert on `main`. For a
+  store build, pause the iOS phased release or halt the Play rollout, then ship a higher build.
+  For the worker, `update-traffic --to-revisions`, then `--to-latest` after the fix. A migration
+  gets a forward fix only.
+  Every command was checked against current CLI help and production state, read-only, with that
+  day's real update groups and worker revisions (00084 to 00088) as examples. It is linked from
+  the root and backend `CLAUDE.md`. Docs only.
+
 ## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
 
 - Backend `20261002000016` makes `refuse_dead_connector()` the first declaration of every

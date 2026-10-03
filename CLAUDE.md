@@ -92,7 +92,8 @@ worker promptly if the new code depends on the schema, and confirm what producti
 For a canary, `./worker/deploy.sh --canary` preserves those gates and deploys the `canary`
 tag with no traffic. Validate its tagged URL, then promote with `gcloud run services
 update-traffic goodparts-worker --to-tags canary=100`; roll back with
-`--to-revisions PREVIOUS_REVISION=100`.
+`--to-revisions PREVIOUS_REVISION=100`. `apps/goodparts/docs/rollback-runbook.md` §3 has the
+full sequence, including unpinning with `--to-latest` after the fix deploys.
 
 **Once any imported entry exists, do not roll the worker back past GOO-620 PR 2; fix forward.**
 An older worker ignores `entries.source` and runs each imported entry through the whole take
