@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
+
+- GOO-935 made RLS refuse a connector token whose OAuth session is gone, but SECURITY DEFINER
+  functions bypass RLS: a disconnected token could still call every client-callable definer RPC
+  until `exp` (up to 3600 s). `20261002000016` adds `public.refuse_dead_connector()` (true, or
+  42501 `connector_session_revoked` when `connector_session_live()` is false; no client role can
+  call it directly) and makes it the first declaration of all 55 client-callable definer functions
+  (the first statement of the four `language sql` ones). A declaration runs before any statement and
+  outside the function's own EXCEPTION handler. The DO block rewrites each from its current
+  definition, so nothing a concurrent migration changed is rolled back, and it skips a function that
+  already has the guard. A global PostgREST pre-request hook was rejected (one fault would take the
+  API down for every app).
+- `connector_definer_liveness_test.sql`: the set of client-callable definer functions minus the guarded
+  ones is empty; each is called with NULL arguments under a dead token and must refuse with 42501;
+  `rename_part`'s EXCEPTION handler does not swallow it; live connector and app tokens still pass.
+  `connector_session_liveness_test.sql`'s KNOWN GAP assertion now expects the refusal. Seven tests
+  whose connector-token fixtures named no session now give that token a live OAuth session, so they
+  still test their own connector refusal rather than this guard's.
+- Gates re-enabling the connector (GOO-862).
+
 ## 2026-10-02 — Part suggestions and person detection reuse a roster name only on a clear identification (GOO-931)
 
 - **Acts on worker deploy**, not on merge. Follow-up to GOO-928, which fixed only analyze. The

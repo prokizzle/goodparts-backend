@@ -294,7 +294,15 @@ set local "request.jwt.claims" = '{"role":"authenticated"}';
 select throws_ok($$ select public.export_account_data() $$, '28000', 'not_authenticated',
   'a call with no account is refused');
 
-set local "request.jwt.claims" = '{"sub":"a8920000-0000-0000-0000-0000000000ff","role":"authenticated","client_id":"chatgpt"}';
+-- GOO-937: the connector token needs a live OAuth session; with none, refuse_dead_connector()
+-- refuses it first, before the connector refusal this assertion is about.
+reset role;
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+values ('0a937c00-0000-0000-0000-000000000002', 'dynamic', 'https://chatgpt.com/connector_platform_oauth_redirect', 'authorization_code,refresh_token', 'ChatGPT', 'public', 'none') on conflict (id) do nothing;
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id, not_after)
+values ('0a937500-0000-0000-0000-000000000002', 'a8920000-0000-0000-0000-0000000000ff', now(), now(), '0a937c00-0000-0000-0000-000000000002', null) on conflict (id) do nothing;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8920000-0000-0000-0000-0000000000ff","role":"authenticated","client_id":"0a937c00-0000-0000-0000-000000000002","session_id":"0a937500-0000-0000-0000-000000000002"}';
 select throws_ok($$ select public.export_account_data() $$, '42501', 'export_refused_for_connector',
   'a ChatGPT connector token cannot pull the whole account');
 

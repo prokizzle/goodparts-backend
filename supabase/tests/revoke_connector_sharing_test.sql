@@ -112,8 +112,16 @@ select throws_ok(
   $$ select public.revoke_connector_sharing() $$,
   '28000', 'not_authenticated', 'a session with no uid is refused');
 
+-- GOO-937: the connector token needs a live OAuth session; with none, refuse_dead_connector()
+-- refuses it first, before the connector refusal this assertion is about.
+reset role;
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+values ('0a937c00-0000-0000-0000-000000000005', 'dynamic', 'https://chatgpt.com/connector_platform_oauth_redirect', 'authorization_code,refresh_token', 'ChatGPT', 'public', 'none') on conflict (id) do nothing;
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id, not_after)
+values ('0a937500-0000-0000-0000-000000000005', 'c9010000-0000-0000-0000-0000000000a1', now(), now(), '0a937c00-0000-0000-0000-000000000005', null) on conflict (id) do nothing;
+set local role authenticated;
 set local "request.jwt.claims" =
-  '{"sub":"c9010000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"chatgpt-client"}';
+  '{"sub":"c9010000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"0a937c00-0000-0000-0000-000000000005","session_id":"0a937500-0000-0000-0000-000000000005"}';
 select throws_ok(
   $$ select public.revoke_connector_sharing() $$,
   '42501', 'connector_revoke_refused_for_connector', 'a ChatGPT connector token cannot rewrite the record');

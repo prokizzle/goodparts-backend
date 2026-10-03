@@ -539,7 +539,13 @@ select throws_ok(
   $$ select public.import_entries('text', '[{"text":"one two three four five six"}]'::jsonb, 'kh') $$,
   '28000', 'not_authenticated', 'no session is refused');
 
-set local "request.jwt.claims" = '{"sub":"a6200000-0000-0000-0000-000000000007","role":"authenticated","client_id":"chatgpt"}';
+-- GOO-937: the connector token needs a live OAuth session; with none, refuse_dead_connector()
+-- refuses it first, before the connector refusal this assertion is about.
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+values ('0a937c00-0000-0000-0000-000000000003', 'dynamic', 'https://chatgpt.com/connector_platform_oauth_redirect', 'authorization_code,refresh_token', 'ChatGPT', 'public', 'none') on conflict (id) do nothing;
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id, not_after)
+values ('0a937500-0000-0000-0000-000000000003', 'a6200000-0000-0000-0000-000000000007', now(), now(), '0a937c00-0000-0000-0000-000000000003', null) on conflict (id) do nothing;
+set local "request.jwt.claims" = '{"sub":"a6200000-0000-0000-0000-000000000007","role":"authenticated","client_id":"0a937c00-0000-0000-0000-000000000003","session_id":"0a937500-0000-0000-0000-000000000003"}';
 select throws_ok(
   $$ select public.import_entries('text', '[{"text":"one two three four five six"}]'::jsonb, 'kh') $$,
   '42501', 'import_refused_for_connector', 'a connector token is refused until GOO-622 builds its confirm gate');

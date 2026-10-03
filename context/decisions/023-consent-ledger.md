@@ -118,8 +118,8 @@ flagged `carried`, so the export includes them; the app never restores from one.
   - Rule: the app must never record a `goodparts` sharing row at the web consent page's version.
     `grant_consent` reuses a live row whatever its channel, so the page would reuse the app's row
     and a disconnect, which stamps only `web_oauth_consent`, would close nothing.
-  - Residual window, narrowed by GOO-935 (`20261002000015`), still open for definer RPCs
-    (GOO-937). The disconnect is immediate at the MCP server, which asks Auth for the token's
+  - Residual window, closed by GOO-935 (`20261002000015`) for RLS and GOO-937
+    (`20261002000016`) for definer RPCs. The disconnect is immediate at the MCP server, which asks Auth for the token's
     session on every request (goodparts-web `session-gate.ts`). The connector's access token is an
     ordinary Supabase JWT, and until GOO-935 it kept working directly against PostgREST until
     `exp`, up to 3600 s after the disconnect: measured on a scratch stack, every GoodParts table
@@ -128,9 +128,11 @@ flagged `carried`, so the export includes them; the app never restores from one.
     checks that the `auth.sessions` row the JWT's `session_id` names still exists for the same uid
     and client (`connector_session_live()`), in a RESTRICTIVE `<table>_connector_session_live`
     policy on every other per-user table and on `storage.objects`. Edge functions already refuse:
-    each calls `auth.getUser()`. What remains: SECURITY DEFINER RPCs bypass RLS, so a
-    disconnected connector token can still call them until `exp`. That gap is GOO-937, and it
-    gates re-enabling the connector, which is disabled today (GOO-862).
+    each calls `auth.getUser()`. SECURITY DEFINER RPCs bypass RLS, so GOO-937 makes
+    `refuse_dead_connector()` (42501 `connector_session_revoked`) the first declaration of every
+    client-callable definer function; `connector_definer_liveness_test.sql` calls each one with a
+    dead token and holds the set exactly, so a new definer function cannot skip it. That was the
+    last gap before re-enabling the connector (GOO-862).
   - The session check fails closed: during an Auth outage the MCP server answers every connector
     call with a 401, and ChatGPT may ask the person to reconnect a healthy connection, as the
     withdrawal gate already can.

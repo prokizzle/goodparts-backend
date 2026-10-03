@@ -95,7 +95,15 @@ select throws_ok(
   'P0001', 'trial_exhausted',
   'so does an MCP-keyed submit, which reaches the same gate');
 
-set local "request.jwt.claims" = '{"sub":"76400000-0000-0000-0000-000000000001","role":"authenticated","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d"}';
+-- GOO-937: the connector token needs a live OAuth session; with none, refuse_dead_connector()
+-- refuses it first, before the connector refusal this assertion is about.
+reset role;
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+values ('9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d', 'dynamic', 'https://chatgpt.com/connector_platform_oauth_redirect', 'authorization_code,refresh_token', 'ChatGPT', 'public', 'none') on conflict (id) do nothing;
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id, not_after)
+values ('0a937500-0000-0000-0000-000000000007', '76400000-0000-0000-0000-000000000001', now(), now(), '9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d', null) on conflict (id) do nothing;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"76400000-0000-0000-0000-000000000001","role":"authenticated","client_id":"9a8b7c6d-5e4f-3a2b-1c0d-9e8f7a6b5c4d","session_id":"0a937500-0000-0000-0000-000000000007"}';
 select throws_ok(
   $$ select public.submit_entry('a sixth take arriving with an OAuth client token', null, null,
                                 'mcp:764-null-status-oauth') $$,

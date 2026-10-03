@@ -8,9 +8,9 @@
 --     token, only while auth.sessions holds its session for the same uid and the same client;
 --   * a RESTRICTIVE `<table>_connector_session_live` policy on every per-user table a connector
 --     token can reach through RLS, and on storage.objects.
--- SECURITY DEFINER RPCs bypass RLS, so a disconnected connector token can still call them until
--- `exp`; section 5 pins that gap so it stays visible. It is GOO-937, which gates re-enabling the
--- connector (disabled today, GOO-862).
+-- SECURITY DEFINER RPCs bypass RLS; GOO-937 closed that path with refuse_dead_connector() in every
+-- client-callable definer function (section 5 here, every function in
+-- connector_definer_liveness_test).
 --
 -- Fixtures write auth.sessions and auth.oauth_clients directly, in the shape measured on a scratch
 -- stack after a real authorize -> consent -> /oauth/token flow, so a GoTrue schema change that
@@ -339,15 +339,14 @@ select is((select count(*)::integer from public.entries), 1, 'live connector (no
 reset role;
 
 -- ---------------------------------------------------------------------------
--- 5. The known gap, pinned: SECURITY DEFINER RPCs bypass RLS. A definer RPC a revoked connector
---    reached before (measured: current_processing_withdrawals answered 200) still runs for it
---    until `exp`. GOO-937 closes this and gates re-enabling the connector (GOO-862); when it lands,
---    this assertion should flip to a refusal.
+-- 5. The former known gap: SECURITY DEFINER RPCs bypass RLS, so a revoked connector could still
+--    call them (measured: current_processing_withdrawals answered 200) until `exp`. GOO-937 closed
+--    it with refuse_dead_connector() in every client-callable definer function.
 -- ---------------------------------------------------------------------------
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"0a935000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a935000-0000-0000-0000-0000000005a1","client_id":"0a935000-0000-0000-0000-0000000000c1"}';
-select lives_ok($$ select public.current_processing_withdrawals() $$,
-  'KNOWN GAP (GOO-937): a definer RPC still runs for the revoked connector, because it bypasses RLS');
+select throws_ok($$ select public.current_processing_withdrawals() $$, '42501', 'connector_session_revoked',
+  'GOO-937: a definer RPC refuses the revoked connector too (connector_definer_liveness_test covers every one)');
 
 reset role;
 

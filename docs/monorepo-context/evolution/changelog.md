@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
+
+- Backend `20261002000016` makes `refuse_dead_connector()` the first declaration of every
+  client-callable SECURITY DEFINER function, closing the last path a disconnected connector token
+  had after GOO-935 (RLS). goodparts-web's session-gate comment follows. Gates re-enabling the
+  connector (GOO-862). Detail in `backend/context/evolution/changelog.md`.
+
 ## 2026-10-02 — BecomingOne and Shanks Awareness state the 12-month anonymous-account rule (BOI-32)
 
 - The anonymous-account sweep (GOO-898) covers every anonymous account in the shared Supabase

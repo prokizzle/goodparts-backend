@@ -333,7 +333,13 @@ select results_eq(
 set local "request.jwt.claims" = '';
 select throws_ok($$ select public.confirm_part_suggestion('d7850000-0000-0000-0000-00000000c001') $$,
   '28000', 'not_authenticated', 'no session is refused');
-set local "request.jwt.claims" = '{"sub":"a7850000-0000-0000-0000-000000000003","role":"authenticated","client_id":"chatgpt"}';
+-- GOO-937: the connector token needs a live OAuth session; with none, refuse_dead_connector()
+-- refuses it first, before the connector refusal this assertion is about.
+insert into auth.oauth_clients (id, registration_type, redirect_uris, grant_types, client_name, client_type, token_endpoint_auth_method)
+values ('0a937c00-0000-0000-0000-000000000004', 'dynamic', 'https://chatgpt.com/connector_platform_oauth_redirect', 'authorization_code,refresh_token', 'ChatGPT', 'public', 'none') on conflict (id) do nothing;
+insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id, not_after)
+values ('0a937500-0000-0000-0000-000000000004', 'a7850000-0000-0000-0000-000000000003', now(), now(), '0a937c00-0000-0000-0000-000000000004', null) on conflict (id) do nothing;
+set local "request.jwt.claims" = '{"sub":"a7850000-0000-0000-0000-000000000003","role":"authenticated","client_id":"0a937c00-0000-0000-0000-000000000004","session_id":"0a937500-0000-0000-0000-000000000004"}';
 select throws_ok($$ select public.confirm_part_suggestion('d7850000-0000-0000-0000-00000000c001') $$,
   '42501', 'part_suggestion_refused_for_connector', 'a connector token cannot confirm a part');
 set local "request.jwt.claims" = '{"sub":"a7850000-0000-0000-0000-000000000003","role":"authenticated"}';
