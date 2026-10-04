@@ -4,7 +4,7 @@
 -- detection whose relationship_confidence clears 0.7 overwrites a DIFFERENT
 -- stored value. That is right when the stored value came from an earlier, less
 -- confident detection — and wrong the moment the USER set it: the next entry
--- that says "my colleague Kit" would stomp the user's "friend". This is the
+-- that says "my colleague Cora" would stomp the user's "friend". This is the
 -- third instance of the corrections-vs-detection class (names: GOO-346
 -- redirect; generated prose: GOO-372 backfill + GOO-454 roster); relationship
 -- gets the third mechanism, an ownership flag.

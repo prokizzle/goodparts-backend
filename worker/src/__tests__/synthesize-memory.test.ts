@@ -201,9 +201,9 @@ describe("buildPrompt — hybrid retrieval section", () => {
   });
 
   it("includes the persons roster so insights use current names (GOO-454)", () => {
-    const roster = "KNOWN PEOPLE — the user has corrected these names:\n- Kit (may be transcribed as: Kit)";
+    const roster = "KNOWN PEOPLE — the user has corrected these names:\n- Cora (may be transcribed as: Kora)";
     const prompt = buildPrompt(null, parts, recent, latest, [], roster);
-    expect(prompt).toContain("Kit (may be transcribed as: Kit)");
+    expect(prompt).toContain("Cora (may be transcribed as: Kora)");
     expect(buildPrompt(null, parts, recent, latest)).not.toContain("KNOWN PEOPLE");
   });
 

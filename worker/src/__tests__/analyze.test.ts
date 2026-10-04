@@ -32,9 +32,9 @@ describe("buildAnalyzeUser", () => {
   });
 
   it("includes the persons roster so generated prose uses current names (GOO-454)", () => {
-    const roster = "KNOWN PEOPLE — the user has corrected these names...\n- Kit (may be transcribed as: Kit)";
+    const roster = "KNOWN PEOPLE — the user has corrected these names...\n- Cora (may be transcribed as: Kora)";
     const u = buildAnalyzeUser("today was hard", [], null, [], roster);
-    expect(u).toContain("Kit (may be transcribed as: Kit)");
+    expect(u).toContain("Cora (may be transcribed as: Kora)");
     // Omitted roster adds nothing.
     expect(buildAnalyzeUser("today was hard", [])).not.toContain("KNOWN PEOPLE");
   });

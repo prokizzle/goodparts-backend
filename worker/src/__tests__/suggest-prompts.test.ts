@@ -64,21 +64,21 @@ describe("resolveSuggestions", () => {
   });
 });
 
-// GOO-374. Answering "What do you hope Rowan's baby sees when they look at you?" left the same
+// GOO-374. Answering "What do you hope Teddy's baby sees when they look at you?" left the same
 // question in the carousel: the stage preserved the answered row and then regenerated an
 // identical one seventeen minutes later, because nothing told the model what it had asked.
-const ROWAN = "What do you hope Rowan's baby sees when they look at you?";
+const TEDDY = "What do you hope Teddy's baby sees when they look at you?";
 
 describe("buildSuggestUser — already asked", () => {
   const parts = [
     { id: "p", name: "The Caretaker", role_category: "MANAGER", description: null, summary: null, frequency: 2 },
   ];
-  const persons = [{ id: "m", name: "Rowan", relationship: "friend", summary: null }];
+  const persons = [{ id: "m", name: "Teddy", relationship: "friend", summary: null }];
 
   it("shows the model what it has already asked", () => {
-    const u = buildSuggestUser(parts, persons, [ROWAN]);
+    const u = buildSuggestUser(parts, persons, [TEDDY]);
     expect(u).toContain("ALREADY ASKED");
-    expect(u).toContain(ROWAN);
+    expect(u).toContain(TEDDY);
   });
 
   it("omits the section entirely when nothing has been asked", () => {
@@ -89,9 +89,9 @@ describe("buildSuggestUser — already asked", () => {
   });
 
   it("still carries the records the stage exists to read", () => {
-    const u = buildSuggestUser(parts, persons, [ROWAN]);
+    const u = buildSuggestUser(parts, persons, [TEDDY]);
     expect(u).toContain("The Caretaker");
-    expect(u).toContain("Rowan (friend)");
+    expect(u).toContain("Teddy (friend)");
   });
 });
 
@@ -108,7 +108,7 @@ describe("normalizePromptText", () => {
     // Both quote forms are in the class. A reviewer read U+2019 as missing, which it is not —
     // pinning it so the claim cannot come back, and because an LLM re-emitting a question is
     // as likely to typeset it differently as to word it differently.
-    expect(normalizePromptText("Rowan\u2019s baby")).toBe(normalizePromptText("Rowan's baby"));
+    expect(normalizePromptText("Teddy\u2019s baby")).toBe(normalizePromptText("Teddy's baby"));
     expect(normalizePromptText("\u201cquoted\u201d")).toBe(normalizePromptText('"quoted"'));
   });
 
@@ -129,12 +129,12 @@ describe("normalizePromptText", () => {
 
 describe("dropAlreadyAsked", () => {
   it("drops the exact repeat that caused GOO-374", () => {
-    const out = dropAlreadyAsked([{ text: ROWAN }, { text: "Something new?" }], [ROWAN]);
+    const out = dropAlreadyAsked([{ text: TEDDY }, { text: "Something new?" }], [TEDDY]);
     expect(out).toEqual([{ text: "Something new?" }]);
   });
 
   it("drops a repeat that differs only in casing or spacing", () => {
-    const out = dropAlreadyAsked([{ text: "  what do you HOPE rowan's baby sees when they look at you?  " }], [ROWAN]);
+    const out = dropAlreadyAsked([{ text: "  what do you HOPE teddy's baby sees when they look at you?  " }], [TEDDY]);
     expect(out).toEqual([]);
   });
 
@@ -147,7 +147,7 @@ describe("dropAlreadyAsked", () => {
     // Documenting the boundary rather than pretending it does not exist. String comparison
     // cannot catch a rephrasing; the ALREADY ASKED block in the system prompt is what covers
     // that, and this filter is what covers the model ignoring it.
-    const reworded = [{ text: "What do you hope Rowan's baby sees in you?" }];
-    expect(dropAlreadyAsked(reworded, [ROWAN])).toEqual(reworded);
+    const reworded = [{ text: "What do you hope Teddy's baby sees in you?" }];
+    expect(dropAlreadyAsked(reworded, [TEDDY])).toEqual(reworded);
   });
 });

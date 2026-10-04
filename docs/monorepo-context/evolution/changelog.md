@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-03 — Real names out of the tree, and a hashed denylist keeps them out (GOO-943)
+
+- Real names from the owner's journal had leaked into test fixtures, SQL tests, comments and
+  docs. Every occurrence is replaced with a synthetic name that keeps what each test checks. Git
+  history is not rewritten, and production keeps the old comment text in the stored function
+  source and migration statements of `20260808000001` and `20260816000001`.
+- New required-`ci` step, before the detect step: `scripts/check-name-denylist.mjs` tokenises
+  every tracked text file and matches 1- to 3-word n-grams against `scripts/name-denylist.json`,
+  which holds only SHA-256 hashes with opaque labels. Hits print file:line and the label, never
+  the text. Generated lockfiles and license notices are exempt. Add an entry with
+  `node scripts/check-name-denylist.mjs --hash` (reads stdin).
+- No app code change; test-only and comment-only edits elsewhere. Two migrations change only in
+  comments, so nothing new applies on merge.
+
 ## 2026-10-03 — Part merge suggestions stay within a role and skip crisis-adjacent parts (GOO-940)
 
 - The worker's part duplicate stage no longer suggests merging parts with different IFS roles, nor

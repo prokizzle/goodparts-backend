@@ -1,6 +1,6 @@
 -- Carry a mention rename into the prose the app wrote about the user (GOO-372).
 --
--- Renaming "Kit" to "Kit" updated persons.name and stopped there. A scan of every text
+-- Renaming "Kora" to "Cora" updated persons.name and stopped there. A scan of every text
 -- column in public found the old spelling in ten places, which fall into three groups that
 -- must be treated differently:
 --
@@ -22,7 +22,7 @@
 --
 -- The last group is the point. These are the app's sentences about the user, not the user's
 -- own words, and a misspelled name in them is simply a bug — most visibly prompts.text,
--- which will go on asking "how are things with Kit?" after being told the name is Kit.
+-- which will go on asking "how are things with Kora?" after being told the name is Cora.
 --
 -- cleaned_transcript is grouped with the prose rather than with the raw transcript on
 -- purpose. It is already an LLM rewrite of the capture, and the client renders it in
@@ -111,7 +111,7 @@ revoke all on function public.replace_name_occurrences(text, text, text) from pu
 -- has actually committed to persons.
 --
 -- SCOPING IS THE WHOLE RISK HERE. A user-wide search-and-replace is one line shorter and
--- wrong: someone who knows two people called Kit would have prose about the OTHER one
+-- wrong: someone who knows two people called Kora would have prose about the OTHER one
 -- silently rewritten. Every statement below is therefore reachable only through this
 -- person's own rows — their entries, and the parts that surfaced in those entries.
 --
@@ -152,7 +152,7 @@ begin
      and p.summary is not null;
 
   -- Prompts aimed at this person. Scoped by target rather than by user so an unrelated
-  -- prompt that happens to name a different Kit is left alone.
+  -- prompt that happens to name a different Kora is left alone.
   --
   -- Ordered BEFORE the entry lookup on purpose: a prompt is addressed to the person, and
   -- depends on nothing about their entries. Running it after the "no entries, nothing to
@@ -164,7 +164,7 @@ begin
      and (pr.target_id = p_person_id or pr.target_id_2 = p_person_id);
   -- Prompts aimed at a PART are handled further down, once the co-occurring parts are
   -- known. They are a real case, not a hypothetical: the row that prompted this addition
-  -- reads "When you agree to Kit's plan but feel a quiet drain, what would you rather
+  -- reads "When you agree to Kora's plan but feel a quiet drain, what would you rather
   -- do?" and targets a part, not the person it names.
 
   -- Collected once and reused: the parts statement needs the same set, and re-running the
@@ -210,13 +210,13 @@ begin
      and pt.id = any(v_part_ids);
 
   -- Prompts aimed at one of those parts. A prompt about a part routinely names the person
-  -- the part shows up around — "When you agree to Kit's plan but feel a quiet drain, what
+  -- the part shows up around — "When you agree to Kora's plan but feel a quiet drain, what
   -- would you rather do?" targets a part and names a person — so scoping prompts purely by
   -- person target misses them.
   --
   -- This is the same reach as the parts update immediately above, not a wider one: the
   -- prompt is only touched when its target part co-occurred with this person. A prompt
-  -- about an unrelated part that happens to name a different Kit is still left alone.
+  -- about an unrelated part that happens to name a different Kora is still left alone.
   update public.prompts pr
      set text = public.replace_name_occurrences(pr.text, p_old, p_new)
    where pr.user_id = p_user_id

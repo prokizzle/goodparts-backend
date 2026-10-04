@@ -33,7 +33,8 @@ skipped optional workflow costs nothing.
    (`ci`); match with an include list when the inputs are few and known (`deps`, the
    meditation and worker jobs).
 5. Guard every later step, including `actions/setup-node`, with the output. Leave unguarded
-   any step that must run on every change (the `ci` job's license gate and contract test).
+   any step that must run on every change (the `ci` job's name denylist, license gate and
+   contract test).
 6. Keep the detection a step, not a separate job the work job `needs`.
 
 ## Example

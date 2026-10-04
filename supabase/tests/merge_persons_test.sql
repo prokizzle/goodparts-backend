@@ -113,9 +113,9 @@ select is((select last_mentioned from public.persons where id = 'c0000000-0000-0
 insert into public.persons (id, user_id, name, canonical_name, relationship, relationship_set_by, frequency)
 values
   ('c0000000-0000-0000-0000-000000000005', 'a1111111-1111-1111-1111-111111111111',
-   'Kit', 'kit', null, 'model', 1),
+   'Cora', 'cora', null, 'model', 1),
   ('c0000000-0000-0000-0000-000000000006', 'a1111111-1111-1111-1111-111111111111',
-   'Kit Work', 'kit_work', 'friend', 'user', 1);
+   'Cora Work', 'cora_work', 'friend', 'user', 1);
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a1111111-1111-1111-1111-111111111111","role":"authenticated"}';
@@ -135,7 +135,7 @@ select is(
 -- A confident re-detection must not stomp the merged user label.
 select lives_ok(
   $$select * from public.reconcile_person(
-      'a1111111-1111-1111-1111-111111111111', 'Kit', 'person', 'coworker',
+      'a1111111-1111-1111-1111-111111111111', 'Cora', 'person', 'coworker',
       0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-0000000000ee', 'work again', '{}')$$,
   'post-merge re-detection runs');
 

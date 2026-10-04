@@ -3,7 +3,7 @@ import { sql } from "../db.ts";
 /** GOO-454: the forward half of rename propagation. GOO-372 backfills the
  *  app's prose when a person is renamed; this module stops NEW entries from
  *  re-introducing the replaced spelling. The transcriber writes whatever it
- *  hears ("Kit"), and without the roster the cleaning/analyze/synthesize
+ *  hears ("Kora"), and without the roster the cleaning/analyze/synthesize
  *  prompts faithfully copy that spelling into cleaned transcripts, summaries
  *  and insights — undoing the rename one entry at a time. */
 

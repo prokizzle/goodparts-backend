@@ -110,7 +110,7 @@ const MAX_ASKED = 40;
  * Case, whitespace runs, and punctuation ANYWHERE in the string are all noise for "is this the
  * same question". Punctuation is stripped throughout rather than only at the end because the
  * differences that actually show up are internal: a straight apostrophe against a curly one in
- * "Rowan's", or a comma the model dropped mid-sentence. Both curly forms are in the class for
+ * "Teddy's", or a comma the model dropped mid-sentence. Both curly forms are in the class for
  * that reason — an LLM re-emitting a question is as likely to typeset it differently as to
  * word it differently.
  *
