@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-04 — Guide the first reflection without gating the journal
+
+- Onboarding now ends with three starter prompt cards, what to do with the first one,
+  and what happens after a take. The primary action opens today's real prompt;
+  “Explore the journal first” remains available, and no recording or analysis is
+  required to enter the app.
+- The first card uses the same seeded prompt generator and local-day selection as Home;
+  the other two are examples from the same starter pool.
+  No native configuration, dependency or runtime fingerprint changed.
 ## 2026-10-03 — Real names out of the tree, and a hashed denylist keeps them out (GOO-943)
 
 - Real names from the owner's journal had leaked into test fixtures, SQL tests, comments and
