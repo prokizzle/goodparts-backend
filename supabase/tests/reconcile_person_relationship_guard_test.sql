@@ -125,9 +125,10 @@ select ok(
 select is(
   (select status::text || '|' || (payload ? 'confidence') || '|'
           || (payload ->> 'reason' like '%stepmother%' and payload ->> 'reason' like '%mother%')
+          || '|' || (payload ->> 'entryId')
      from public.prompts where user_id = pg_temp.uid(1) and payload ->> 'source' = 'relationship_guard'),
-  'open|false|true',
-  'the prompt is open, carries no confidence key, and its reason names both relationships');
+  'open|false|true|' || pg_temp.eid(1, 1)::text,
+  'the prompt links to its source entry, is open, carries no confidence key, and names both relationships');
 
 -- selectMergeCandidates (apps/goodparts mergeCandidates.ts) shows a person disambiguate prompt only
 -- when both targets are persons the user has.

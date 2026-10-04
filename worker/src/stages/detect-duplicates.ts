@@ -318,6 +318,7 @@ export async function replaceOpenPartDisambiguations(
   tx: any,
   userId: string,
   confirmed: ConfirmedPair[],
+  entryId: string,
 ): Promise<void> {
   // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
   // set (detect-person-duplicates owns that slice, GOO-330). Analyze's question about a part the
@@ -339,6 +340,7 @@ export async function replaceOpenPartDisambiguations(
       ...(suggestedName === null ? {} : { suggestedName }),
       confidence: c.confidence,
       reason: c.reason,
+      entryId,
     });
     // A pair analyze already asked about (in either order) stays a single question.
     await tx`
@@ -470,7 +472,7 @@ export const detectDuplicatesStage: Stage = {
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed);
+      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },
 };

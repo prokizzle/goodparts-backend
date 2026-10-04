@@ -513,6 +513,7 @@ function resolveLabelName(label: string, roster: readonly RosterPart[], folded: 
 export async function queueLabelDisambiguation(
   tx: any,
   userId: string,
+  entryId: string,
   roster: RosterPart,
   kept: { id: string; name: string },
 ): Promise<void> {
@@ -520,6 +521,7 @@ export async function queueLabelDisambiguation(
   const payload = JSON.stringify({
     reason: "You named this part yourself, so it was kept apart from an existing part with a different name.",
     source: ANALYZE_USER_LABEL_SOURCE,
+    entryId,
   });
   await tx`
     insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
@@ -571,7 +573,7 @@ async function upsertParts(
     const labelIsRosterName = roster.some((r) => namesOf(r).some((n) => canonicalize(n) === cn));
     const folded = roster.find((r) => namesOf(r).some((n) => canonicalize(n) === canonicalize(modelName)));
     if (folded && !labelIsRosterName && stored.part_id && stored.part_id !== folded.id) {
-      await queueLabelDisambiguation(tx, userId, folded, { id: stored.part_id, name: stored.name });
+      await queueLabelDisambiguation(tx, userId, entryId, folded, { id: stored.part_id, name: stored.name });
     }
   }
 }

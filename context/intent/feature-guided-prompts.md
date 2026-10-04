@@ -104,6 +104,8 @@ had just answered — until something else forced a reload.
       than clearing them.
 - [x] Refreshing the reflective questions does not disturb pending housekeeping suggestions such as
       merge proposals.
+- [x] A housekeeping decision card links to the journal entry that caused it, when that source is
+      known.
 - [x] A user can only ever see their own questions.
 
 ## Related

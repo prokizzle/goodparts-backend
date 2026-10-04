@@ -9,6 +9,7 @@ import {
   type DupPerson,
 } from "../../stages/detect-person-duplicates.ts";
 import { replaceOpenRenamePrompts, type ConfirmedRename, type RenamePart } from "../../stages/detect-rename-candidates.ts";
+import { queueLabelDisambiguation } from "../../stages/analyze.ts";
 import { buildCategoryGapPrompt, insertCategoryGapPrompt } from "../../stages/suggest-prompts.ts";
 import { categoryGapIntent, CATEGORY_PROMPTS } from "../../stages/roleCategoryGap.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
@@ -39,9 +40,9 @@ const person = (id: string, name: string): DupPerson => ({
 });
 
 async function payloadOf(type: string) {
-  return sql<{ shape: string; reason: string | null; suggested: string | null; kind: string | null }[]>`
+  return sql<{ shape: string; reason: string | null; suggested: string | null; kind: string | null; entryId: string | null }[]>`
     select jsonb_typeof(payload) as shape, payload->>'reason' as reason,
-           payload->>'suggestedName' as suggested, payload->>'kind' as kind
+           payload->>'suggestedName' as suggested, payload->>'kind' as kind, payload->>'entryId' as "entryId"
     from public.prompts where user_id = ${fx.userId} and type = ${type}::public.prompt_type
   `;
 }
@@ -100,9 +101,10 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       confidence: 0.9,
       reason: "synthetic",
     };
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair]));
+    const entryId = randomUUID();
+    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair], entryId));
     expect(await payloadOf("disambiguate")).toEqual([
-      { shape: "object", reason: "synthetic", suggested: "The Worrier", kind: null },
+      { shape: "object", reason: "synthetic", suggested: "The Worrier", kind: null, entryId },
     ]);
   });
 
@@ -118,7 +120,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     });
     // A third part already holds the name: merged_name_collision on every tap.
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")]));
+    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")], randomUUID()));
     const [row] = await sql<{ has: boolean; reason: string }[]>`
       select payload ? 'suggestedName' as has, payload->>'reason' as reason from public.prompts
       where user_id = ${fx.userId} and type = 'disambiguate'
@@ -136,9 +138,10 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       confidence: 0.9,
       reason: "synthetic",
     };
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair]));
+    const entryId = randomUUID();
+    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId));
     expect(await payloadOf("disambiguate")).toEqual([
-      { shape: "object", reason: "synthetic", suggested: "Jonathan", kind: null },
+      { shape: "object", reason: "synthetic", suggested: "Jonathan", kind: null, entryId },
     ]);
   });
 
@@ -151,9 +154,34 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       confidence: 0.9,
       reason: "synthetic",
     };
-    await sql.begin((tx) => replaceOpenRenamePrompts(tx, fx.userId, [rename]));
+    const entryId = randomUUID();
+    await sql.begin((tx) => replaceOpenRenamePrompts(tx, fx.userId, [rename], entryId));
     expect(await payloadOf("rename")).toEqual([
-      { shape: "object", reason: "synthetic", suggested: "The Planner", kind: null },
+      { shape: "object", reason: "synthetic", suggested: "The Planner", kind: null, entryId },
+    ]);
+  });
+
+  it("analyze's user-label prompt includes its source entry", async () => {
+    await seedPart(ids.a, "The Vigilant Editor");
+    await seedPart(ids.b, "The Critic");
+    const entryId = randomUUID();
+    await sql.begin((tx) =>
+      queueLabelDisambiguation(
+        tx,
+        fx.userId,
+        entryId,
+        { id: ids.a, name: "The Vigilant Editor", role_category: "MANAGER" },
+        { id: ids.b, name: "The Critic" },
+      ),
+    );
+    expect(await payloadOf("disambiguate")).toEqual([
+      {
+        shape: "object",
+        reason: "You named this part yourself, so it was kept apart from an existing part with a different name.",
+        suggested: null,
+        kind: null,
+        entryId,
+      },
     ]);
   });
 
@@ -165,7 +193,9 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
     const first = await buildCategoryGapPrompt(fx.userId);
     expect(first?.text).toBe(CATEGORY_PROMPTS.FIREFIGHTER[0]);
     await sql.begin((tx) => insertCategoryGapPrompt(tx, fx.userId, first!));
-    expect(await payloadOf("gap_fill")).toEqual([{ shape: "object", reason: null, suggested: null, kind: "role_category_gap" }]);
+    expect(await payloadOf("gap_fill")).toEqual([
+      { shape: "object", reason: null, suggested: null, kind: "role_category_gap", entryId: null },
+    ]);
 
     await sql`update public.prompts set status = 'dismissed' where user_id = ${fx.userId} and type = 'gap_fill'`;
     const next = await buildCategoryGapPrompt(fx.userId);
@@ -224,7 +254,9 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       ]);
       expect((await payloadOf("gap_fill"))[0]).toMatchObject({ shape: "object", kind: "role_category_gap" });
       expect((await payloadOf("rename"))[0]!.shape).toBe("string");
-      expect(await payloadOf("enrich")).toEqual([{ shape: "object", reason: "already an object", suggested: null, kind: null }]);
+      expect(await payloadOf("enrich")).toEqual([
+        { shape: "object", reason: "already an object", suggested: null, kind: null, entryId: null },
+      ]);
 
       // The constraint migration refuses to validate over a payload the repair could not convert,
       // rather than discarding it, and restores the constraint once there is none.

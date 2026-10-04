@@ -254,6 +254,7 @@ export async function replaceOpenPersonDisambiguations(
   tx: any,
   userId: string,
   confirmed: readonly ConfirmedPersonPair[],
+  entryId: string,
 ): Promise<void> {
   await tx`select public.lock_account_for_write(${userId}::uuid)`;
   await tx`
@@ -274,6 +275,7 @@ export async function replaceOpenPersonDisambiguations(
       suggestedName: c.suggestedName,
       confidence: c.confidence,
       reason: c.reason,
+      entryId,
     });
     await tx`
       insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
@@ -379,7 +381,7 @@ export const detectPersonDuplicatesStage: Stage = {
       await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed);
+      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },
 };

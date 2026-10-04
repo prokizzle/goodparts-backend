@@ -106,7 +106,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
       replaceOpenPartDisambiguations(tx, fx.userId, [
         partPair(ids.b, "The Blank Wall", ids.a, "The Fogger"),
         partPair(ids.c, "The Worrier", ids.d, "The Fretter"),
-      ]),
+      ], randomUUID()),
     );
 
     expect(await openPrompts("disambiguate", "part")).toEqual([{ target_id: ids.c, target_id_2: ids.d }]);
@@ -125,7 +125,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
       replaceOpenPersonDisambiguations(tx, fx.userId, [
         personPair(ids.b, "Raphael", ids.a, "Rafe"),
         personPair(ids.d, "Jonathan", ids.c, "Jon"),
-      ]),
+      ], randomUUID()),
     );
 
     expect(await openPrompts("disambiguate", "person")).toEqual([]);
@@ -137,7 +137,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await settle("disambiguate", "part", ids.b, ids.a, "dismissed");
 
     await sql.begin((tx) =>
-      queueLabelDisambiguation(tx, fx.userId, { id: ids.a, name: "The Vigilant Editor", role_category: "MANAGER" }, {
+      queueLabelDisambiguation(tx, fx.userId, randomUUID(), { id: ids.a, name: "The Vigilant Editor", role_category: "MANAGER" }, {
         id: ids.b,
         name: "The Critic",
       }),
@@ -159,7 +159,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
     });
 
     await sql.begin((tx) =>
-      replaceOpenRenamePrompts(tx, fx.userId, [rename(ids.a, "Part 1", "The Planner"), rename(ids.b, "Part 2", "The Keeper")]),
+      replaceOpenRenamePrompts(tx, fx.userId, [rename(ids.a, "Part 1", "The Planner"), rename(ids.b, "Part 2", "The Keeper")], randomUUID()),
     );
 
     expect(await openPrompts("rename", "part")).toEqual([{ target_id: ids.b, target_id_2: null }]);

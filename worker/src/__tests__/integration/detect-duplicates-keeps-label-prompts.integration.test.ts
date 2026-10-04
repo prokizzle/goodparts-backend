@@ -76,7 +76,7 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
     await sql.begin((tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.worrier, "The Worrier"], [ids.fretter, "The Fretter"]),
-      ]),
+      ], randomUUID()),
     );
 
     const open = await openPartPrompts();
@@ -93,7 +93,7 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
     await sql.begin((tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.critic, "The Critic"], [ids.editor, "The Vigilant Editor"]),
-      ]),
+      ], randomUUID()),
     );
 
     const open = await openPartPrompts();

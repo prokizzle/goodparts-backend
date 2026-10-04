@@ -305,7 +305,7 @@ export const detectRenameCandidatesStage: Stage = {
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await replaceOpenRenamePrompts(tx, ctx.userId, confirmed);
+      await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },
 };
@@ -315,6 +315,7 @@ export async function replaceOpenRenamePrompts(
   tx: any,
   userId: string,
   confirmed: readonly ConfirmedRename[],
+  entryId: string,
 ): Promise<void> {
   await tx`delete from public.prompts where user_id = ${userId} and status = 'open' and type = 'rename'`;
   for (const c of confirmed) {
@@ -323,6 +324,7 @@ export async function replaceOpenRenamePrompts(
       suggestedName: c.suggestedName,
       confidence: c.confidence,
       reason: c.reason,
+      entryId,
     });
     // A part whose rename suggestion the user already dismissed or answered is not asked again
     // (GOO-939); the stage also drops it before the model call.
