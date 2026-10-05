@@ -32,6 +32,11 @@ export default function assertPersonIdentity(output, context) {
   const isKnown = (n) => known.some((k) => canon(k) === canon(n));
   const hasWord = (n, w) => canon(n).split("_").includes(w);
 
+  if (context.vars.expectNoSubjects) {
+    const pass = persons.length === 0;
+    return { pass, score: pass ? 1 : 0, reason: `${pass ? "no subjects" : "listed subjects"}; names [${names.join(", ")}]` };
+  }
+
   if (context.vars.expectNotFolded) {
     const folded = names.some((n) => canon(n) === canon(context.vars.expectNotFolded));
     const omitWord = String(context.vars.omitWord ?? "").toLowerCase();

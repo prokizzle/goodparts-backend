@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-04 — IFS parts stay out of the people directory
+
+- The detect-persons prompt now states that IFS parts are inner voices, not people in the user's
+  life, and that the detected-parts roster is context only for linking activated parts to actual
+  subjects. Its synthetic regression fixture and person-identity eval assert that an entry about
+  named inner voices does not add them as directory subjects. The eval prompt mirrors production.
+- The people-and-relationships feature records this boundary as an acceptance criterion.
+
 ## 2026-10-03 — Decision prompts link to their source entry (GOO-942)
 
 - Worker disambiguation and rename prompts now include `payload.entryId`, including analyze's

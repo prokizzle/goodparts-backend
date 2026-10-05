@@ -94,6 +94,14 @@ tests:
       transcript: >
         Drove out to see my other grandma, Nana Rose, at the care home. She did not remember
         my name today but she held my hand the whole visit.
+  - description: detected IFS parts are not people in the directory
+    vars:
+      expectNoSubjects: true
+      detectedParts: "The Critic; The Planner"
+      known: "Mom; Rex"
+      transcript: >
+        The Critic wanted me to delete the slides. The Planner made a checklist, and I noticed
+        both voices getting louder while I thought about my presentation.
   # Guards: a subject the entry clearly means must still reuse the known name.
   - description: guard — a possessive "my mom's" is still Mom
     vars:

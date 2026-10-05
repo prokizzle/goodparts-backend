@@ -49,6 +49,7 @@ export interface DetectedPerson {
 export const DETECT_PERSONS_SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
 (by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
 context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:
+- The user's IFS parts are inner voices, not people in their life. Never add a detected part, part name, or inner voice to this subjects list. The DETECTED PARTS roster is context for the triggeredParts field only. Include a real person with the same name only when the entry clearly refers to that external person.
 - name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house", "the standup")
 - kind: one of "person", "pet", "place", or "situation".
 - kindConfidence: 0..1 — how certain you are of kind. Report high (>= 0.8) ONLY on an explicit

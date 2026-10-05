@@ -392,7 +392,8 @@ model (deepseek.v3.2), the stage's own temperature and budget, synthetic entries
   ("Grandma", "my therapist", a possessive "my mom's", a known pet's short form returned exactly as
   listed). Five check over-correction, the voice journal's risk: a nickname ("Kat" for
   Katherine), two unaliased transcription variants ("Sara" for Sarah, "Aiden" for Aidan), and an
-  unnamed "my boss" or "my partner" beside a named one.
+  unnamed "my boss" or "my partner" beside a named one. A separate regression case verifies that
+  named IFS parts in the detected-parts roster are not emitted as directory subjects.
 
 No case copies one of the prompts' own examples, so the rates measure the rule, not recall of the
 examples. An earlier case set had four that did, and they were replaced on review.

@@ -77,6 +77,7 @@ attributed to someone's relationship with their mother would be worse than no re
 - [x] A user who mentions a specific person, pet, or place in an entry finds that subject in their
       directory afterwards, with the context of how they were mentioned.
 - [x] An entry that mentions nobody specific adds nobody to the directory.
+- [x] IFS parts and inner voices are not added to the people directory as people.
 - [x] Referring to an already-known person in a later entry updates that person's record rather than
       creating a second one.
 - [x] Each directory entry shows what kind of subject it is — person, pet, or place.

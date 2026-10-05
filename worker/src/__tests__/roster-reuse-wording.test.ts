@@ -96,6 +96,12 @@ describe("part suggestions reuse a roster name only on a clear identification (G
 });
 
 describe("detect-persons reuses a known name only on a clear identification (GOO-931)", () => {
+  test("IFS parts in the roster are never subjects in the people directory", () => {
+    expect(DETECT_PERSONS_SYSTEM).toMatch(/IFS parts are inner voices, not people in their life/);
+    expect(DETECT_PERSONS_SYSTEM).toMatch(/Never add a detected part, part name, or inner voice to this subjects list/);
+    expect(DETECT_PERSONS_SYSTEM).toMatch(/roster is context for the triggeredParts field only/);
+  });
+
   test("the old fold-on-any-match instruction is gone", () => {
     expect(DETECT_PERSONS_SYSTEM).not.toMatch(/reuse an existing subject's EXACT name when\s+this entry refers to that same one/);
   });
@@ -130,6 +136,13 @@ describe("detect-persons reuses a known name only on a clear identification (GOO
     );
     expect(user).toContain(entry);
     expect(DETECT_PERSONS_SYSTEM).toMatch(/whose relationship\s+differs from a known one's .* is a NEW subject/s);
+  });
+
+  test("regression fixture: detected inner voices reach the model as context, not directory subjects", () => {
+    const entry = "The Critic wanted me to delete the slides. The Planner made a checklist, and I noticed both voices getting louder.";
+    const user = buildDetectUser(entry, "The Critic; The Planner", []);
+    expect(user).toContain(`DETECTED PARTS: The Critic; The Planner\n\nJOURNAL ENTRY:\n"""\n${entry}`);
+    expect(DETECT_PERSONS_SYSTEM).toMatch(/Never add a detected part, part name, or inner voice to this subjects list/);
   });
 
   // Not a regression test: it passes with or without GOO-931. reconcile_person matches on the
