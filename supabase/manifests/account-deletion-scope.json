@@ -18,6 +18,7 @@
         "public.part_depth_consents.user_id",
         "public.part_merge_history.user_id",
         "public.part_relationships.user_id",
+        "public.part_relationship_evidence.user_id",
         "public.part_suggestion_run_entries.user_id",
         "public.part_suggestion_runs.user_id",
         "public.part_suggestions.user_id",

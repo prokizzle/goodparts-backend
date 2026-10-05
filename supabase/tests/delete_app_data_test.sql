@@ -23,7 +23,7 @@ create temporary table _goodparts (t text primary key) on commit drop;
 insert into _goodparts values
   ('entries'), ('entry_imports'), ('entry_parts'), ('entry_persons'), ('forecasts'),
   ('insight_entries'), ('insights'), ('live_activity_tokens'), ('memory'),
-  ('part_depth_consents'), ('part_merge_history'), ('part_relationships'),
+  ('part_depth_consents'), ('part_merge_history'), ('part_relationships'), ('part_relationship_evidence'),
   ('part_suggestion_run_entries'), ('part_suggestion_runs'), ('part_suggestions'),
   ('part_visits'), ('parts'), ('parts_knowledge_base'), ('persons'), ('pipeline_jobs'),
   ('prompts'), ('push_tokens'), ('llm_calls');
@@ -37,6 +37,7 @@ declare
   v_part uuid := gen_random_uuid();
   v_part2 uuid := gen_random_uuid();
   v_person uuid := gen_random_uuid();
+  v_relationship uuid := gen_random_uuid();
   v_insight uuid := gen_random_uuid();
   v_run uuid := gen_random_uuid();
   v_key text := p_uid::text || '/take.wav';
@@ -65,8 +66,10 @@ begin
   insert into public.prompts (user_id, type, text) values (p_uid, 'reflect', 'what did you notice?');
   insert into public.part_visits (user_id, kind, part_id, prompt_id, started_at, completed_at, client_key)
   values (p_uid, 'part', v_part, 'p1', now() - interval '1 minute', now(), 'visit-1');
-  insert into public.part_relationships (user_id, source_part_id, target_part_id, type)
-  values (p_uid, v_part, v_part2, 'protects');
+  insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
+  values (v_relationship, p_uid, v_part, v_part2, 'protects');
+  insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+  values (v_relationship, v_entry, p_uid, 'journal_export');
   insert into public.part_depth_consents (user_id, part_id, status) values (p_uid, v_part, 'not_yet');
   insert into public.part_merge_history (user_id, primary_part_id, secondary_part_id, snapshot)
   values (p_uid, v_part, v_part2, '{}');

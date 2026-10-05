@@ -62,7 +62,11 @@ insert into _handled values
    'update\s+public\.processing_withdrawals\s+t\s+set\s+requested_at\s*=\s*least\(',
    'claim_carries_withdrawals_test.sql',
    'withdrawals of consent: every row is carried in step 4 and the stricter record wins; a same-scope '
-   'active episode on both sides folds into the destination''s row at the earlier requested_at (GOO-829)');
+   'active episode on both sides folds into the destination''s row at the earlier requested_at (GOO-829)'),
+  ('public.part_relationship_evidence.user_id',
+   'part_relationship_evidence_owner_after_edge_reown',
+   'claim_carries_part_relationship_evidence_test.sql',
+   'relationship evidence follows its edge through owner synchronization; duplicate edges reparent rows before cascade');
 
 create temporary table _excluded (col text primary key, reason text not null) on commit drop;
 insert into _excluded values
@@ -102,6 +106,12 @@ $$;
 create function pg_temp.claim_source() returns text language sql stable as $$
   select pg_temp.strip_sql_comments(
     pg_get_functiondef('public.claim_anonymous_data(uuid)'::regprocedure))
+    || E'\n' || coalesce((
+      select string_agg(pg_get_triggerdef(t.oid), E'\n')
+        from pg_trigger t
+       where t.tgrelid in ('public.entries'::regclass, 'public.part_relationships'::regclass)
+         and not t.tgisinternal
+    ), '')
 $$;
 
 -- The pattern a _moved column must match: update <schema.table> set <c> = v_uid where <c> = v_anon;

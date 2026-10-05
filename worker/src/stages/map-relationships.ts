@@ -88,6 +88,7 @@ async function candidatePartNames(
 async function upsertRelationships(
   tx: any,
   userId: string,
+  entryId: string,
   relationships: MappedRelationship[],
 ): Promise<void> {
   for (const rel of relationships) {
@@ -110,7 +111,7 @@ async function upsertRelationships(
     const targetPartId = tgtRows[0]?.id ?? null;
     if (!sourcePartId || !targetPartId) continue;
 
-    await tx`
+    const rows = await tx<{ id: string }[]>`
       insert into public.part_relationships
         (user_id, source_part_id, target_part_id, type, strength, evidence)
       values
@@ -120,6 +121,26 @@ async function upsertRelationships(
             strength   = excluded.strength,
             evidence   = excluded.evidence,
             updated_at = now()
+      returning id
+    `;
+
+    const relationshipId = rows[0]?.id;
+    if (!relationshipId) continue;
+
+    await tx`
+      insert into public.part_relationship_evidence
+        (relationship_id, entry_id, user_id, source_kind)
+      select ${relationshipId}::uuid, e.id, e.user_id,
+             case
+               when e.letter_kind is not null then 'unsent_letter'
+               when i.source_kind = 'journal_export' then 'journal_export'
+               when i.source_kind is not null then 'other_seed'
+               else 'lived_take'
+             end
+        from public.entries e
+        left join public.entry_imports i on i.id = e.import_id
+       where e.id = ${entryId}::uuid and e.user_id = ${userId}::uuid
+      on conflict (relationship_id, entry_id) do nothing
     `;
   }
 }
@@ -163,7 +184,7 @@ export const mapRelationshipsStage: Stage = {
     // nothing and every relationship is skipped, so the stage writes nothing at all and
     // reports no error while doing it — see ./entry-owner-lock.ts.
     await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-      await upsertRelationships(tx, owner, relationships);
+      await upsertRelationships(tx, owner, ctx.entryId, relationships);
     });
   },
 };

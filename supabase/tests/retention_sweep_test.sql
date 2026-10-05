@@ -544,6 +544,7 @@ insert into _not_signals values
   ('public.pipeline_jobs', 'written by the worker from an entry; the entry is the signal'),
   ('public.prompts', 'written by the worker from an entry; the entry is the signal'),
   ('public.part_relationships', 'written by the worker from an entry; the entry is the signal'),
+  ('public.part_relationship_evidence', 'source-entry evidence cascades with the entry and relationship'),
   ('public.part_suggestion_runs', 'written by the worker from entries; the entries are the signal'),
   ('public.part_suggestion_run_entries', 'written by the worker from entries; the entries are the signal'),
   ('public.parts', 'written by the worker or by an RPC; an RPC needs a live access token, whose refresh auth.sessions records'),

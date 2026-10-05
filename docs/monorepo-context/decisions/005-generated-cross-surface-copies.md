@@ -19,6 +19,7 @@ writing anything.
 |---|---|---|
 | `backend/supabase/manifests/admit-rejection-codes.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/services/admit-rejection-codes.json` |
 | `backend/worker/src/entry-stage-keys.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/entry-stage-keys.ts` |
+| `backend/supabase/manifests/account-deletion-scope.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/account-deletion-scope.json` |
 | `packages/crisis-signal/index.ts` | `scripts/sync-crisis-signal.mjs` | `apps/goodparts/src/services/crisisSignal.ts`, `backend/worker/src/crisisSignal.ts` |
 
 The entry-stage and crisis-signal copies open with a header naming their generator; the

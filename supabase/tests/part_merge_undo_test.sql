@@ -1,7 +1,7 @@
 -- GOO-312 — part merge undo: snapshot capture + round-trip restore, double-undo
 -- guard, and cross-user isolation (pgTAP).
 begin;
-select plan(17);
+select plan(18);
 
 -- Two users.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
@@ -34,6 +34,9 @@ insert into public.part_relationships (id, user_id, source_part_id, target_part_
 values
   ('11000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-111111111111',
    'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002', 'protects', 0.5);
+insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+values ('11000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-0000000000ee',
+        'a1111111-1111-1111-1111-111111111111', 'lived_take');
 
 -- ---- Become Alice ----
 set local role authenticated;
@@ -94,6 +97,10 @@ select is((select part_id from public.entry_parts where id = 'ef000000-0000-0000
 select is((select strength from public.part_relationships
              where id = '11000000-0000-0000-0000-000000000001'),
           0.5, 'the relationship is restored with its original strength');
+select is((select count(*)::int from public.part_relationship_evidence
+             where relationship_id = '11000000-0000-0000-0000-000000000001'
+               and entry_id = 'e0000000-0000-0000-0000-0000000000ee'),
+          1, 'undo_merge restores the relationship source evidence');
 
 -- The consumed merge no longer surfaces as undoable.
 select is((select merge_id from public.get_undoable_merge('c0000000-0000-0000-0000-000000000001')),

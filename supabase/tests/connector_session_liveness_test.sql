@@ -153,7 +153,7 @@ select set_eq(
        ('public', 'entries'), ('public', 'entry_parts'), ('public', 'entry_persons'),
        ('public', 'forecasts'), ('public', 'insight_entries'), ('public', 'insight_parts'),
        ('public', 'insights'), ('public', 'memory'), ('public', 'part_merge_history'),
-       ('public', 'part_relationships'), ('public', 'part_suggestion_run_entries'),
+       ('public', 'part_relationships'), ('public', 'part_relationship_evidence'), ('public', 'part_suggestion_run_entries'),
        ('public', 'part_suggestion_runs'), ('public', 'part_suggestions'), ('public', 'parts'),
        ('public', 'persons'), ('public', 'profiles'), ('public', 'prompts'),
        ('storage', 'objects') $$,

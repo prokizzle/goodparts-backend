@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-05 — Record relationship evidence in account deletion contracts (GOO-952)
+
+- The backend deletion manifest includes relationship evidence, and
+  `node scripts/generate-app-contracts.mjs` refreshes its GoodParts app copy. Root
+  [Decision 005](../decisions/005-generated-cross-surface-copies.md), app [Decision 022](../../apps/goodparts/context/decisions/022-generated-backend-contracts.md),
+  and [backend Decision 027](../../backend/context/decisions/027-part-relationship-evidence.md)
+  link the authority, generated copy, and schema change.
+
 ## 2026-10-04 — AWS worker deployment path prepared (GOO-945)
 
 - The backend worker has an EC2 deployment path with native role credentials, migration gates,

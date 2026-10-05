@@ -39,6 +39,7 @@ insert into _assigned values
   ('public.memory.user_id', 'goodparts'), ('public.part_depth_consents.user_id', 'goodparts'),
   ('public.part_merge_history.user_id', 'goodparts'),
   ('public.part_relationships.user_id', 'goodparts'),
+  ('public.part_relationship_evidence.user_id', 'goodparts'),
   ('public.part_suggestion_run_entries.user_id', 'goodparts'),
   ('public.part_suggestion_runs.user_id', 'goodparts'),
   ('public.part_suggestions.user_id', 'goodparts'), ('public.part_visits.user_id', 'goodparts'),

@@ -41,6 +41,8 @@ begin
     values ((id_ || '07')::uuid, (id_ || '02')::uuid, (id_ || '05')::uuid, v_uid, label || ' friend');
   insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
     values ((id_ || '08')::uuid, v_uid, (id_ || '03')::uuid, (id_ || '04')::uuid, 'protects');
+  insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+    values ((id_ || '08')::uuid, (id_ || '02')::uuid, v_uid, 'journal_export');
   insert into public.part_merge_history (id, user_id, primary_part_id, secondary_part_id, snapshot)
     values ((id_ || '09')::uuid, v_uid, (id_ || '03')::uuid, (id_ || '04')::uuid,
             jsonb_build_object(
@@ -124,7 +126,7 @@ select set_eq(
   $$ select jsonb_object_keys(doc) from _alice $$,
   $$ values ('format'), ('format_version'), ('exported_at'), ('account'), ('profile'),
             ('entries'), ('entry_imports'), ('entry_parts'), ('entry_persons'), ('parts'),
-            ('persons'), ('part_relationships'), ('part_merge_history'), ('part_depth_consents'),
+            ('persons'), ('part_relationships'), ('part_relationship_evidence'), ('part_merge_history'), ('part_depth_consents'),
             ('part_visits'), ('part_suggestions'), ('insights'), ('insight_entries'),
             ('insight_parts'), ('prompts'), ('forecast'), ('memory'), ('parts_knowledge_base'),
             ('reflections'), ('meditation_sessions'), ('shanks_reflections'),

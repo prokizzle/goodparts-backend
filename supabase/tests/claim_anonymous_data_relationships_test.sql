@@ -7,7 +7,7 @@
 -- reference itself — and the CHECK is not deferrable, so it aborts the whole merge
 -- rather than leaving a bad row.
 begin;
-select plan(6);
+select plan(7);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -41,6 +41,12 @@ values ('c0000000-0000-0000-0000-0000000000a1', 'a1111111-1111-1111-1111-1111111
 insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
 values ('c0000000-0000-0000-0000-0000000000b1', 'b2222222-2222-2222-2222-222222222222',
         'd0000000-0000-0000-0000-0000000000b1', 'd0000000-0000-0000-0000-0000000000b2', 'protects');
+
+insert into public.entries (id, user_id, transcript)
+values ('e0000000-0000-0000-0000-0000000000a1', 'a1111111-1111-1111-1111-111111111111', 'source entry');
+insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+values ('c0000000-0000-0000-0000-0000000000a1', 'e0000000-0000-0000-0000-0000000000a1',
+        'a1111111-1111-1111-1111-111111111111', 'lived_take');
 
 -- Anna merged two parts before signing in. part_merge_history keeps plain uuids so
 -- the deleted secondary stays undoable, which means the fold must re-point the
@@ -85,5 +91,13 @@ select is(
   (select count(*)::int from public.part_merge_history
     where user_id = 'b2222222-2222-2222-2222-222222222222'),
   1, 'the merge history moved with the account, not deleted');
+
+select is(
+  (select count(*)::int from public.part_relationship_evidence e
+    join public.part_relationships r on r.id = e.relationship_id
+   where e.entry_id = 'e0000000-0000-0000-0000-0000000000a1'
+     and e.user_id = 'b2222222-2222-2222-2222-222222222222'
+     and r.user_id = 'b2222222-2222-2222-2222-222222222222'),
+  1, 'evidence and its entry follow the relationship through the account claim');
 
 rollback;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-05 — Relationship evidence provenance (GOO-952)
+
+Added entry-level provenance for part relationship edges, including source classes for lived
+takes, journal imports, other seeds, and unsent letters. Evidence is private and read-only to
+clients, survives claims and reversible part merges, appears in account export, and is deleted
+with its entry or account. The account-deletion manifest regenerates the GoodParts app contract
+through `node scripts/generate-app-contracts.mjs`; see root
+[Decision 005](../../../context/decisions/005-generated-cross-surface-copies.md) and app
+[Decision 022](../../../apps/goodparts/context/decisions/022-generated-backend-contracts.md).
+See [Decision 027](../decisions/027-part-relationship-evidence.md).
+
 ## 2026-10-05 — AWS deployment review follow-up (GOO-945)
 
 - Infrastructure configuration now uses the same stack readiness and output validation as

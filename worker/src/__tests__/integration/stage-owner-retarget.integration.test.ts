@@ -178,5 +178,69 @@ describeDb("ENTRY_STAGES writes across a mid-stage claim (real database)", () =>
     `;
     expect(rels).toHaveLength(1);
     expect(rels[0]!.type).toBe("protective");
+    const evidence = await sql<{ entry_id: string; user_id: string; source_kind: string }[]>`
+      select entry_id, user_id, source_kind
+        from public.part_relationship_evidence
+       where relationship_id = (select id from public.part_relationships where user_id = ${dest.userId})
+    `;
+    expect(evidence).toEqual([{ entry_id: entryId, user_id: dest.userId, source_kind: "lived_take" }]);
+  });
+
+  it("records unsent-letter provenance separately from lived entries", async () => {
+    await sql`
+      insert into public.parts (user_id, name, canonical_name, role_category)
+      values (${source.userId}, 'The Manager', 'the_manager', 'MANAGER'),
+             (${source.userId}, 'The Critic', 'the_critic', 'PROTECTOR')
+    `;
+    await sql`update public.entries set letter_kind = 'to_part', letter_addressee_name = 'The Critic' where id = ${entryId}`;
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({
+      relationships: [{ sourceName: "The Manager", targetName: "The Critic", type: "protective", strength: 0.8 }],
+    }));
+
+    await mapRelationshipsStage.run(ctx({
+      analysis: {
+        title: null, mood: { primary: "tense", score: 4 }, themes: [], summary: "s",
+        parts: [
+          { name: "The Manager", roleCategory: "MANAGER", stance: null },
+          { name: "The Critic", roleCategory: "PROTECTOR", stance: null },
+        ], crisisDetected: false,
+      },
+    }));
+
+    const rows = await sql<{ source_kind: string }[]>`
+      select source_kind from public.part_relationship_evidence where entry_id = ${entryId}
+    `;
+    expect(rows).toEqual([{ source_kind: "unsent_letter" }]);
+  });
+
+  it("records journal-export provenance separately from a lived take", async () => {
+    const [batch] = await sql<{ id: string }[]>`
+      insert into public.entry_imports (user_id, source_kind, entry_count)
+      values (${source.userId}, 'journal_export', 1) returning id
+    `;
+    await sql`update public.entries set source = 'import', import_id = ${batch!.id} where id = ${entryId}`;
+    await sql`
+      insert into public.parts (user_id, name, canonical_name, role_category)
+      values (${source.userId}, 'The Manager', 'the_manager', 'MANAGER'),
+             (${source.userId}, 'The Critic', 'the_critic', 'PROTECTOR')
+    `;
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({
+      relationships: [{ sourceName: "The Manager", targetName: "The Critic", type: "protective", strength: 0.8 }],
+    }));
+
+    await mapRelationshipsStage.run(ctx({
+      analysis: {
+        title: null, mood: { primary: "tense", score: 4 }, themes: [], summary: "s",
+        parts: [
+          { name: "The Manager", roleCategory: "MANAGER", stance: null },
+          { name: "The Critic", roleCategory: "PROTECTOR", stance: null },
+        ], crisisDetected: false,
+      },
+    }));
+
+    const rows = await sql<{ source_kind: string }[]>`
+      select source_kind from public.part_relationship_evidence where entry_id = ${entryId}
+    `;
+    expect(rows).toEqual([{ source_kind: "journal_export" }]);
   });
 });

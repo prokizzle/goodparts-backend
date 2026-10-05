@@ -41,7 +41,7 @@ insert into _exported values
   ('public.consents'), ('public.entries'), ('public.entry_imports'), ('public.entry_parts'),
   ('public.entry_persons'), ('public.forecasts'), ('public.insight_entries'), ('public.insights'),
   ('public.meditation_sessions'), ('public.memory'), ('public.part_depth_consents'),
-  ('public.part_merge_history'), ('public.part_relationships'), ('public.part_suggestions'),
+  ('public.part_merge_history'), ('public.part_relationships'), ('public.part_relationship_evidence'), ('public.part_suggestions'),
   ('public.part_visits'), ('public.parts'), ('public.parts_knowledge_base'), ('public.persons'),
   ('public.processing_withdrawals'), ('public.profiles'), ('public.prompts'),
   ('public.reflections'), ('public.rights_requests'), ('public.security_notice_acks'),
