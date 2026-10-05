@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
+
+- `suggest-prompts` can select an older, transcript-verified line after three distinct subject
+  entries spanning two weeks. It records a two-week cooldown and treats a dismissed quote-back
+  as a subject-level stop-asking decision.
+- Source entries must belong to the same user and be settled, non-letter, non-imported, and
+  outside the crisis lexicon. The app uses the existing `prompts.payload` JSON field.
+
 ## 2026-10-05 — Relationship evidence provenance (GOO-952)
 
 Added entry-level provenance for part relationship edges, including source classes for lived

@@ -47,6 +47,12 @@ Questions that come from suggested housekeeping — such as "these two might be 
 them?" — live alongside these reflective ones and are not disturbed when the reflective set is
 refreshed.
 
+The post-enrichment prompt stage can also issue a quote-back follow-up once a subject has at
+least three settled appearances spanning two weeks. It stores a transcript-verified excerpt and
+its source entry id in the existing prompt payload, waits two weeks before another follow-up,
+and permanently suppresses quote-backs for a subject after dismissal. Unsent letters, imports,
+and crisis-adjacent entries are excluded.
+
 ## Why
 
 The blank page is the single largest barrier to journaling. Most people who want to reflect stall not
@@ -106,6 +112,9 @@ had just answered — until something else forced a reload.
       merge proposals.
 - [x] A housekeeping decision card links to the journal entry that caused it, when that source is
       known.
+- [x] A quote-back prompt uses an exact excerpt from an owned, settled entry after a subject has
+      three distinct appearances across two weeks; dismissal retires future quote-backs for that
+      subject, and letters, imports, and crisis-adjacent excerpts are excluded.
 - [x] A user can only ever see their own questions.
 
 ## Related

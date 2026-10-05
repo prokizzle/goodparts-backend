@@ -5,7 +5,8 @@
 GoodParts is a mobile journal for iOS and Android built around Internal Family Systems. A
 person speaks an entry instead of typing it. The app writes down what they said, then shows
 which inner parts showed up, the people and situations they talked about, and observations
-drawn across many entries. The first five entries are a free trial. Paid access with monthly
+drawn across many entries, including prompts that quote an earlier line and link back to its
+source entry. The first five entries are a free trial. Paid access with monthly
 and annual options is built but not yet on sale: both subscriptions are still in store
 review.
 

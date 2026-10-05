@@ -4,6 +4,8 @@ import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { entryStillOwned } from "./entry-alive-fence.ts";
+import { detectCrisisSignal } from "../crisisSignal.ts";
+import { selectFollowUp, type FollowUpAppearance, type FollowUpSubject } from "./followUpSelection.ts";
 import type { Stage } from "./types.ts";
 import {
   CATEGORY_GAP_PRIORITY,
@@ -63,6 +65,19 @@ interface PersonRow {
   name: string;
   relationship: string | null;
   summary: string | null;
+}
+
+interface FollowUpAppearanceRow extends FollowUpAppearance {
+  subjectId: string;
+  subjectKind: "part" | "person" | "situation";
+  subjectName: string;
+}
+
+interface FollowUpHistoryRow {
+  target_kind: string;
+  target_id: string;
+  last_follow_up_at: string;
+  retired: boolean;
 }
 
 export interface SuggestedPrompt {
@@ -200,7 +215,6 @@ export const suggestPromptsStage: Stage = {
       where user_id = ${ctx.userId} and kind = 'person'
       order by frequency desc, last_mentioned desc nulls last limit 40
     `;
-    if (parts.length === 0 && persons.length === 0) return;
 
     // Questions this user has already dealt with (GOO-374). The stage deliberately preserves
     // answered/dismissed rows when it replaces the open set — but until now nothing read
@@ -221,7 +235,7 @@ export const suggestPromptsStage: Stage = {
     `;
     const asked = askedRows.map((r) => r.text);
 
-    const raw = await chat({
+    const raw = parts.length === 0 && persons.length === 0 ? null : await chat({
       model: config.models.analyze,
       system: await withPartsRoster(SYSTEM, ctx.userId),
       user: buildSuggestUser(parts, persons, asked),
@@ -230,18 +244,24 @@ export const suggestPromptsStage: Stage = {
       json: true,
     });
 
-    const resolved = dropAlreadyAsked(resolveSuggestions(parseSuggestions(raw), parts, persons), asked);
+    const resolved = raw === null
+      ? []
+      : dropAlreadyAsked(resolveSuggestions(parseSuggestions(raw), parts, persons), asked);
+
+    const followUp = await buildQuoteBackPrompt(ctx.userId, parts, ctx.entryId);
 
     // A category the user has no parts in cannot be asked about by the block above: every
     // question there is anchored in a record that exists, and this one has none. Counted
     // across ALL the user's parts, not the 40 read for the LLM — a gap is a fact about the
     // whole distribution, and the limit above is a context budget, not a sample (GOO-373).
-    const gapPrompt = await buildCategoryGapPrompt(ctx.userId);
+    const gapPrompt = parts.length === 0 && persons.length === 0
+      ? null
+      : await buildCategoryGapPrompt(ctx.userId);
 
     // Don't wipe the existing open set on a failed/empty generation — only
     // replace when we actually have new prompts to write. A targeted prompt counts:
     // if the LLM returned nothing but a gap exists, that prompt is still worth writing.
-    if (resolved.length === 0 && !gapPrompt) return;
+    if (resolved.length === 0 && !gapPrompt && !followUp) return;
 
     // Replace the open soft-prompt set this stage owns (keep answered/dismissed
     // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a
@@ -257,9 +277,120 @@ export const suggestPromptsStage: Stage = {
         `;
       }
       if (gapPrompt) await insertCategoryGapPrompt(tx, ctx.userId, gapPrompt);
+      if (followUp) {
+        await tx`
+          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+          values (
+            ${ctx.userId}, 'reflect', 'What feels different about this now?',
+            ${followUp.subject.kind === "part" ? "part" : "person"}, ${followUp.subject.id},
+            ${JSON.stringify({
+              source: "quote_back",
+              subject: { kind: followUp.subject.kind, id: followUp.subject.id },
+              quoted_snippet: followUp.quotedSnippet,
+              source_entry_id: followUp.sourceEntryId,
+            })}::text::jsonb,
+            4
+          )
+        `;
+      }
     });
   },
 };
+
+/**
+ * Build at most one quote-back from the user's own, settled writing. The database joins are
+ * owner-scoped at every edge; letters/imports are excluded in SQL, and the crisis detector plus
+ * transcriptQuote verification below fail closed before any quote is stored in prompts.payload.
+ */
+async function buildQuoteBackPrompt(
+  userId: string,
+  parts: readonly PartRow[],
+  currentEntryId: string,
+): Promise<ReturnType<typeof selectFollowUp>> {
+  const partIds = parts.map((part) => part.id);
+  const partRows = partIds.length === 0 ? [] : await sql<FollowUpAppearanceRow[]>`
+    with appearances as (
+      select p.id as "subjectId", 'part' as "subjectKind", p.name as "subjectName",
+             e.id as "entryId", e.transcript, ep.quote as anchor, e.created_at as "createdAt",
+             row_number() over (partition by p.id order by e.created_at desc) as recent_rank,
+             row_number() over (partition by p.id order by e.created_at asc) as oldest_rank
+        from public.entry_parts ep
+        join public.entries e on e.id = ep.entry_id and e.user_id = ep.user_id
+        join public.parts p on p.id = ep.part_id and p.user_id = ep.user_id
+       where ep.user_id = ${userId} and e.user_id = ${userId} and p.user_id = ${userId}
+         and ep.part_id = any(${partIds}::uuid[]) and e.id <> ${currentEntryId}::uuid
+         and e.status = 'enriched' and e.letter_kind is null and e.import_id is null
+         and e.transcript is not null and ep.quote is not null
+    )
+    select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"
+      from appearances where recent_rank <= 2 or oldest_rank = 1
+  `;
+  const personRows = await sql<FollowUpAppearanceRow[]>`
+    with selected_subjects as (
+      select id from public.persons where user_id = ${userId} and kind in ('person', 'situation')
+       order by frequency desc, last_mentioned desc nulls last limit 40
+    ), appearances as (
+      select p.id as "subjectId", p.kind as "subjectKind", p.name as "subjectName",
+             e.id as "entryId", e.transcript, ep.context as anchor, e.created_at as "createdAt",
+             row_number() over (partition by p.id order by e.created_at desc) as recent_rank,
+             row_number() over (partition by p.id order by e.created_at asc) as oldest_rank
+        from public.entry_persons ep
+        join public.entries e on e.id = ep.entry_id and e.user_id = ep.user_id
+        join public.persons p on p.id = ep.person_id and p.user_id = ep.user_id
+        join selected_subjects selected on selected.id = p.id
+       where ep.user_id = ${userId} and e.user_id = ${userId} and p.user_id = ${userId}
+         and e.id <> ${currentEntryId}::uuid and e.status = 'enriched'
+         and e.letter_kind is null and e.import_id is null
+         and e.transcript is not null and ep.context is not null
+    )
+    select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"
+      from appearances where recent_rank <= 2 or oldest_rank = 1
+  `;
+  const rows = [...partRows, ...personRows].filter((row) =>
+    !detectCrisisSignal([row.transcript]).detected,
+  );
+  if (rows.length === 0) return null;
+
+  const targetKey = (row: Pick<FollowUpAppearanceRow, "subjectKind" | "subjectId">) =>
+    `${row.subjectKind === "part" ? "part" : "person"}:${row.subjectId}`;
+  const subjectKeys = [...new Set(rows.map(targetKey))];
+  const historyRows = await sql<FollowUpHistoryRow[]>`
+    select target_kind, target_id, max(updated_at)::text as last_follow_up_at,
+           bool_or(status = 'dismissed') as retired
+      from public.prompts
+     where user_id = ${userId} and payload->>'source' = 'quote_back'
+       and target_id is not null and (target_kind || ':' || target_id::text) = any(${subjectKeys})
+     group by target_kind, target_id
+  `;
+  const history = new Map(historyRows.map((row) => [`${row.target_kind}:${row.target_id}`, row]));
+  const grouped = new Map<string, FollowUpAppearanceRow[]>();
+  for (const row of rows) {
+    const key = targetKey(row);
+    grouped.set(key, [...(grouped.get(key) ?? []), row]);
+  }
+
+  for (const [key, appearances] of grouped) {
+    const first = appearances[0];
+    if (!first) continue;
+    const prior = history.get(key);
+    const subject: FollowUpSubject = {
+      kind: first.subjectKind,
+      id: first.subjectId,
+      name: first.subjectName,
+      appearances: appearances.map(({ entryId, transcript, anchor, createdAt }) => ({
+        entryId,
+        transcript,
+        anchor,
+        createdAt,
+      })),
+      lastFollowUpAt: prior?.last_follow_up_at ?? null,
+      retired: prior?.retired ?? false,
+    };
+    const selection = selectFollowUp(subject, new Date().toISOString());
+    if (selection) return selection;
+  }
+  return null;
+}
 
 /**
  * Write the category-gap prompt. No target: the point is that no part of this category exists

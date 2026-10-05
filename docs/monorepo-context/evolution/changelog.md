@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
+
+- GoodParts can revisit a part, person, or situation with a transcript-matched line from a prior
+  entry and a link to its source. The worker enforces a history floor, cooldown, and persistent
+  dismissal; letters, imports, and crisis-adjacent entries are excluded.
+- The payload extends the existing prompt contract; there is no database migration, dependency,
+  or native runtime change. App and backend meshes document their surface behavior.
+
+## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
+
+- Deeply revisited parts, people, and situations can receive a follow-up anchored by an exact
+  excerpt from their own earlier entry. The mobile card shows the quote and links to its source;
+  the worker enforces history, cooldown, dismissal, owner, import, letter, and crisis gates.
+- No schema, dependency, or native runtime changes. Root
+  [GoodParts journal intent](../../../../context/intent/feature-goodparts-journal.md) records
+  the cross-surface behavior.
+
 ## 2026-10-05 — Record relationship evidence in account deletion contracts (GOO-952)
 
 - The backend deletion manifest includes relationship evidence, and
