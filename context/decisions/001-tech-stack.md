@@ -183,6 +183,11 @@ the runtime's existing 431 response path without custom parsing.
 
 ## Outcomes
 
+- **2026-10-04 (GOO-945):** [Decision 026](026-aws-worker-hosting.md) adds the AWS EC2
+  deployment path, native instance credentials, and a callback relay for the host migration.
+  Production remains on its older Cloud Run revision until the ticket's cutover gate is met.
+  The Docker worker and Supabase schema/queues retain their existing behavior.
+
 - **2026-08-10 (GOO-408):** The worker moved through Sentry Node 9.47.1 to 10.69.0.
   The v8-to-v9 audit found no affected APIs in `worker/src/sentry.ts`; typecheck and the
   worker suite passed at the intermediate version. The v10 graph resolves OpenTelemetry
@@ -259,6 +264,8 @@ themselves; the bump and its reasoning (including why 2.114.0 was skipped) are
 in [the changelog](../evolution/changelog.md).
 
 ## Related
+
+- [Decision: One EC2 Worker with a Stable HTTPS Endpoint](026-aws-worker-hosting.md)
 
 - [Project Intent](../intent/project-intent.md)
 - [Decision: PGMQ Queues and the Two-Tier Failure Contract](003-queue-architecture.md)

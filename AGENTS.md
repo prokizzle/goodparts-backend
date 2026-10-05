@@ -73,7 +73,7 @@ Required worker environment:
 DATABASE_URL=postgres://...
 ```
 
-The LLM route is AWS Bedrock in us-east-1 with no key in the environment: on Cloud Run the worker trades its service account's ID token through STS; locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
+The LLM route is AWS Bedrock in us-east-1 with no key in the production environment: the AWS worker reads its native EC2 instance role through IMDSv2. Locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. Production cutover from the older Cloud Run revision is gated by GOO-945; `worker/aws/README.md` records the sequence.
 
 Useful local-only environment:
 
@@ -206,11 +206,11 @@ cd worker
 npm run build
 ```
 
-Worker code deployment, from the repository root:
+Worker code deployment, from `backend/` (see `worker/aws/README.md`):
 
 ```bash
-./worker/deploy.sh             # migrations first, then production traffic
-./worker/deploy.sh --canary    # same gates, tagged revision with no traffic
+./worker/deploy.sh --prepare  # image, role and HTTPS preparation; no consumer
+./worker/deploy.sh            # migration gates, then one AWS consumer
 ```
 
 Docker image:
@@ -224,7 +224,9 @@ Runtime:
 
 - Container entrypoint is `node dist/index.js`.
 - The worker listens on `PORT`, defaulting to `8080`.
-- Cloud Run-compatible health endpoint is `/health`.
+- Worker health endpoint is `/health`; the HTTPS proxy has a separate `/host-ready`.
+- AWS activation refuses every remaining Cloud Run worker revision, including zero-traffic tags.
+- The temporary Cloud Run webhook relay never drains queues. Cutover requires Nick to lock GOO-945.
 
 ## File Map
 

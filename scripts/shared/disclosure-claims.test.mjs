@@ -132,17 +132,15 @@ test('account deletion reaches RevenueCat through the v2 customer delete, wired 
   // The response body is never read, so it can never be logged.
   assert.doesNotMatch(erasure, /\.json\(\)|\.text\(\)|readJsonBody/);
 
-  const deployment = read('backend/worker/service.yaml');
-  assert.match(deployment, /- name: REVENUECAT_V2_SECRET_API_KEY\n\s+valueFrom:\n\s+secretKeyRef:\n\s+name: REVENUECAT_V2_SECRET_API_KEY\n/);
-  assert.doesNotMatch(deployment, /REVENUECAT_SECRET_API_KEY/, 'the retired v1 secret is still mounted');
-  const projectId = deployment.match(/- name: REVENUECAT_PROJECT_ID\n\s+value:\s*"?([^"\n]+)"?\n/);
-  assert.ok(projectId, 'service.yaml must set REVENUECAT_PROJECT_ID for the v2 path');
-  assert.match(projectId[1].trim(), /^proj[0-9a-f]+$/);
+  const deployment = JSON.parse(read('backend/worker/aws/runtime.json'));
+  assert.ok(deployment.secrets.includes('REVENUECAT_V2_SECRET_API_KEY'));
+  assert.ok(!deployment.secrets.includes('REVENUECAT_SECRET_API_KEY'), 'the retired v1 secret is still mounted');
+  assert.match(deployment.environment.REVENUECAT_PROJECT_ID, /^proj[0-9a-f]+$/);
 
   const config = read('backend/worker/src/config.ts');
   assert.match(config, /export const REVENUECAT_PROJECT_ID_PATTERN = \/\^proj\[0-9a-f\]\+\$\/;/);
-  const preflight = read('backend/worker/deploy-config.sh');
-  assert.ok(preflight.includes('[[ "$RC_PROJECT_ID" =~ ^proj[0-9a-f]+$ ]]'), 'deploy-config.sh must check the same project id rule');
+  const preflight = read('backend/worker/aws/deploy.mjs');
+  assert.ok(preflight.includes('/^proj[0-9a-f]+$/'), 'AWS deployment must check the same project id rule');
 });
 
 test('the Supabase entry no longer describes AI assistant opt-ins that are off', () => {
@@ -180,7 +178,7 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   const posthog = entry(/^PostHog$/);
   const erasure = read('backend/worker/src/posthog-erasure.ts');
   const appConfig = read('apps/goodparts/src/services/posthogConfig.ts');
-  const deployment = read('backend/worker/service.yaml');
+  const deployment = JSON.parse(read('backend/worker/aws/runtime.json'));
 
   // Keyed by the random analytics id, never the uid (decision 032 §1).
   assert.match(posthog.data, /pseudonymous analytics ID/);
@@ -189,7 +187,7 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   // Person and events deleted on account deletion, and PostHog deletes asynchronously.
   assert.match(erasure, /delete_events: true,/);
   assert.match(erasure, /\/persons\/bulk_delete\//);
-  assert.match(deployment, /- name: POSTHOG_PERSONAL_API_KEY\n/, 'the worker no longer erases PostHog persons; review the entry');
+  assert.ok(deployment.secrets.includes('POSTHOG_PERSONAL_API_KEY'), 'the worker no longer erases PostHog persons; review the entry');
   assert.match(posthog.purpose, /asks PostHog to delete the person and events recorded under your analytics ID/);
   assert.match(posthog.purpose, /on its own schedule/);
   // No content, no recordings, no replays; GeoIP is off in the app's options.

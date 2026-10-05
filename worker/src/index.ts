@@ -475,7 +475,7 @@ export function shouldStartServer(vitestEnv: string | undefined): boolean {
   return vitestEnv !== "true";
 }
 
-// Cloud Run requires the container to listen on $PORT; this serves health, the
+// The container listens on $PORT behind the HTTPS proxy; this serves health, the
 // RevenueCat subscription webhook, the transcription completion webhook, and the
 // One-off admin: embed the shared IFS archetype corpus (GOO-333). Same shape and same
 // admin secret as handleBackfill — the corpus is seeded as text by a migration, because
@@ -602,7 +602,7 @@ if (shouldStartServer(process.env.VITEST)) {
   const loop = runLoop().catch(async (err) => {
     console.error("worker: fatal loop error", err);
     captureError(err, { flow: "runLoop" });
-    // Exit, so Cloud Run replaces the container. Only setting exitCode left the HTTP server holding
+    // Exit, so the host supervisor replaces the container. Only setting exitCode left the HTTP server holding
     // the process open: a worker answering webhooks and /health while draining nothing.
     await flushSentry();
     process.exit(1);
@@ -612,7 +612,7 @@ if (shouldStartServer(process.env.VITEST)) {
     console.log(`worker: ${signal} received, shutting down`);
     stop();
     server.close();
-    // Bound the wait so we finish well inside Cloud Run's SIGTERM grace window
+    // Bound the wait so we finish inside the host's 20-second Docker stop grace window
     // rather than risking a SIGKILL mid-flush.
     await Promise.race([loop, new Promise((r) => setTimeout(r, 8000))]);
     await closeDb();

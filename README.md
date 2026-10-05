@@ -25,7 +25,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |
 | Prompt/model evals | promptfoo (offline, local only) |
-| Packaging | Docker, Cloud Run compatible |
+| Packaging | ARM64 Docker on one AWS EC2 host; GOO-945 cutover pending |
 
 ## Project Architecture
 
@@ -71,7 +71,7 @@ Stage sets (`worker/src/pipeline.ts`):
 - **`POST_ENRICHMENT_STAGES`** — embed and summarize-persons first, in order; then forecast, summarize-parts, synthesize-memory, detect-duplicates, detect-person-duplicates and detect-rename-candidates, three at a time; then suggest-prompts last. Each wrapped individually; a failure is logged and never disturbs the already-enriched entry.
 - **`IMPORT_ENTRY_STAGES`** and **`IMPORT_POST_ENRICHMENT_STAGES`** — the import lane (GOO-620, decision 017): analyze and detect-persons, then embed alone. `processEntry` and `processPostEnrichment` pick the lane from `entries.source`, and an imported entry never sends a push.
 
-The worker also runs an HTTP server for Cloud Run:
+The worker also runs an HTTP server for health and provider callbacks:
 
 | Route | Purpose |
 |---|---|
@@ -110,9 +110,9 @@ Required worker environment:
 DATABASE_URL=postgres://...        # Supabase pooler URL in production
 ```
 
-Bedrock needs no key here: on Cloud Run the worker trades its service account's ID token through
-STS for one-hour role credentials; locally it reads `AWS_PROFILE` or
-`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
+Bedrock needs no static key in production: the AWS worker reads its native EC2 role through
+IMDSv2. Locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
+The previous Cloud Run worker remains production until the GOO-945 cutover.
 
 Optional environment, grouped by what it enables:
 
@@ -223,18 +223,19 @@ cd worker
 docker build -t goodparts-worker .   # entrypoint: node dist/index.js, listens on $PORT
 ```
 
-Deploy code from the repository root. The canary path runs the same linked-project and
-migration gates, but creates a tagged revision with no production traffic:
+Deploy from `backend/` with the [AWS worker runbook](worker/aws/README.md):
 
 ```bash
-./worker/deploy.sh --canary
-gcloud run services update-traffic goodparts-worker --to-tags canary=100 \
-  --region us-central1 --project goodparts-prod
-
-# Roll back by sending traffic to the previously recorded revision.
-gcloud run services update-traffic goodparts-worker --to-revisions PREVIOUS_REVISION=100 \
-  --region us-central1 --project goodparts-prod
+./worker/deploy.sh --prepare   # prepare image/role/HTTPS; no queue consumer
+./worker/deploy.sh             # linked-project and migration gates, then AWS activation
 ```
+
+Activation requires every old Cloud Run worker revision to be stopped, including tagged
+canaries. AWS releases stop the previous container before starting the replacement.
+The cutover script requires Nick to lock GOO-945, retains a temporary request-only relay
+for callbacks sent to the old URL, and updates the worker's public callback base.
+RevenueCat's webhook integration is changed during cutover. The new host configuration
+is `worker/aws/infrastructure.yaml`; non-secret runtime settings are `worker/aws/runtime.json`.
 
 Seed BecomingOne content from Firestore (dry run by default):
 

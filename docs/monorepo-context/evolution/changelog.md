@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-04 — AWS worker deployment path prepared (GOO-945)
+
+- The backend worker has an EC2 deployment path with native role credentials, migration gates,
+  and a stop-before-start release sequence. A temporary HTTP-only relay retains old callback
+  delivery during cutover. Backend disclosure checks and their workflow read the AWS runtime
+  configuration. Root and backend technology-stack outcomes link
+  [backend decision 026](../../backend/context/decisions/026-aws-worker-hosting.md).
+- Production cutover and measured savings remain pending. The backend changelog and
+  `backend/worker/aws/README.md` carry the operational detail; mobile, Supabase and Firebase
+  deployments are outside this hosting change.
+
 ## 2026-10-04 — Guide the first reflection without gating the journal
 
 - Onboarding now ends with three starter prompt cards, what to do with the first one,

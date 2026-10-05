@@ -70,9 +70,14 @@ Alternatives not documented in existing codebase.
 
 ## Outcomes
 
-Outcomes to be documented as project evolves.
+- **2026-10-04 (GOO-945):** The backend now has an AWS EC2 deployment path, preserving the
+  migration gate and requiring the old Cloud Run consumers to stop before AWS activation.
+  [Backend decision 026](../../backend/context/decisions/026-aws-worker-hosting.md) records
+  the host choice. Production cutover and measured billing savings remain pending.
 
 ## Related
+
+- [Backend Decision: One EC2 Worker with a Stable HTTPS Endpoint](../../backend/context/decisions/026-aws-worker-hosting.md)
 
 - [Project Intent](../intent/project-intent.md)
 - [Feature: GoodParts Voice Journal](../intent/feature-goodparts-journal.md)

@@ -1,17 +1,14 @@
-// GOO-872: SigV4 and the worker's AWS credentials (Cloud Run web identity -> STS, cached).
+// SigV4, native EC2 instance credentials (GOO-945), and refresh/invalidation.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { amzDates, canonicalUri, signRequest } from "../llm/aws-sigv4.ts";
 import {
-  BEDROCK_TOKEN_AUDIENCE,
-  BEDROCK_WORKER_ROLE_ARN,
+  EC2_METADATA_BASE,
   REFRESH_MARGIN_MS,
-  STS_ENDPOINT,
-  assumeRoleWithWebIdentity,
+  instanceRoleSource,
   cachedCredentials,
   defaultCredentialSource,
   localSource,
   profileFromIni,
-  sessionNameFor,
   type TimedCredentials,
 } from "../llm/aws-credentials.ts";
 import { TransientLlmError } from "../llm/shared.ts";
@@ -97,96 +94,65 @@ describe("SigV4", () => {
   });
 });
 
-const STS_OK = `<AssumeRoleWithWebIdentityResponse><AssumeRoleWithWebIdentityResult>
-<Credentials><AccessKeyId>ASIATEST</AccessKeyId><SecretAccessKey>secret</SecretAccessKey>
-<SessionToken>token</SessionToken><Expiration>2026-09-30T13:00:00Z</Expiration></Credentials>
-</AssumeRoleWithWebIdentityResult></AssumeRoleWithWebIdentityResponse>`;
-const ID_TOKEN = "header.payload.signature";
-
-function cloudRunFetch(sts: () => Response = () => new Response(STS_OK, { status: 200 })) {
+function instanceFetch(credentials: Record<string, unknown> = {}) {
   return vi.fn(async (url: string, _init?: RequestInit) => {
-    if (String(url).startsWith("http://metadata.google.internal/")) {
-      return new Response(ID_TOKEN, { status: 200 });
-    }
-    if (String(url) === STS_ENDPOINT) return sts();
-    throw new Error(`unexpected fetch ${url}`);
+    if (url === `${EC2_METADATA_BASE}/latest/api/token`) return new Response("IMDS-TOKEN");
+    if (url === `${EC2_METADATA_BASE}/latest/meta-data/iam/security-credentials/`) return new Response("worker-role");
+    return Response.json({ Code: "Success", AccessKeyId: "ASIANATIVE", SecretAccessKey: "secret",
+      Token: "session", Expiration: new Date(Date.now() + 3_600_000).toISOString(), ...credentials });
   });
 }
 
-describe("Cloud Run web identity", () => {
-  it("asks the metadata server for an ID token with the role's audience, then calls STS", async () => {
-    const fetchMock = cloudRunFetch();
+describe("native EC2 instance role", () => {
+  it("uses IMDSv2 in production and ignores pasted static keys", async () => {
+    const fetchMock = instanceFetch();
     vi.stubGlobal("fetch", fetchMock);
-    const source = defaultCredentialSource({
-      K_SERVICE: "goodparts-worker",
-      K_REVISION: "goodparts-worker-00042-abc",
-      // Ignored on Cloud Run: a pasted static key must not replace the federated role.
-      AWS_ACCESS_KEY_ID: "AKIASTATIC",
-      AWS_SECRET_ACCESS_KEY: "static",
-    });
-    const creds = await source();
-    expect(creds).toEqual({
-      accessKeyId: "ASIATEST",
-      secretAccessKey: "secret",
-      sessionToken: "token",
-      expiresAt: Date.parse("2026-09-30T13:00:00Z"),
-    });
-
-    const [metaUrl, metaInit] = fetchMock.mock.calls[0]!;
-    expect(metaUrl).toBe(
-      `http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=${BEDROCK_TOKEN_AUDIENCE}`,
-    );
-    expect((metaInit as RequestInit).headers).toEqual({ "Metadata-Flavor": "Google" });
-
-    const [stsUrl, stsInit] = fetchMock.mock.calls[1]!;
-    expect(stsUrl).toBe("https://sts.us-east-1.amazonaws.com/");
-    const params = new URLSearchParams(String((stsInit as RequestInit).body));
-    expect(Object.fromEntries(params)).toEqual({
-      Action: "AssumeRoleWithWebIdentity",
-      Version: "2011-06-15",
-      RoleArn: BEDROCK_WORKER_ROLE_ARN,
-      RoleSessionName: "goodparts-worker-00042-abc",
-      WebIdentityToken: ID_TOKEN,
-      DurationSeconds: "3600",
-    });
-    expect(BEDROCK_WORKER_ROLE_ARN).toBe("arn:aws:iam::063331380238:role/goodparts-worker-bedrock");
+    const source = defaultCredentialSource({ NODE_ENV: "production", AWS_ACCESS_KEY_ID: "AKIASTATIC", AWS_SECRET_ACCESS_KEY: "static" });
+    expect(await source()).toMatchObject({ accessKeyId: "ASIANATIVE", secretAccessKey: "secret", sessionToken: "session" });
+    expect(fetchMock.mock.calls).toHaveLength(3);
+    expect(fetchMock.mock.calls[0]![1]).toMatchObject({ method: "PUT", redirect: "error",
+      headers: { "X-aws-ec2-metadata-token-ttl-seconds": "21600" } });
+    expect(fetchMock.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(fetchMock.mock.calls[1]![1]?.headers).toEqual({ "X-aws-ec2-metadata-token": "IMDS-TOKEN" });
+    expect(fetchMock.mock.calls[2]![0]).toBe(`${EC2_METADATA_BASE}/latest/meta-data/iam/security-credentials/worker-role`);
   });
 
-  it("names the session after the revision, sanitized to what STS accepts", () => {
-    expect(sessionNameFor({ K_REVISION: "rev/with spaces" })).toBe("rev-with-spaces");
-    expect(sessionNameFor({ K_REVISION: "x".repeat(80) })).toHaveLength(64);
-    expect(sessionNameFor({})).toBe("goodparts-worker");
+  it("rejects Cloud Run execution before any metadata or static-key access", async () => {
+    const fetchMock = instanceFetch();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(() => defaultCredentialSource({ K_SERVICE: "goodparts-worker", AWS_ACCESS_KEY_ID: "key", AWS_SECRET_ACCESS_KEY: "secret" })).toThrow(/requires AWS hosting/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("an STS refusal is permanent and names only the status and STS's code", async () => {
-    vi.stubGlobal(
-      "fetch",
-      cloudRunFetch(
-        () =>
-          new Response(
-            `<ErrorResponse><Error><Code>AccessDenied</Code><Message>Not authorized ${ID_TOKEN}</Message></Error></ErrorResponse>`,
-            { status: 403 },
-          ),
-      ),
-    );
-    const err = await assumeRoleWithWebIdentity(ID_TOKEN, "s").catch((e: unknown) => e);
-    expect(err).toBeInstanceOf(Error);
-    expect(err).not.toBeInstanceOf(TransientLlmError);
-    expect((err as Error).message).toBe("STS AssumeRoleWithWebIdentity 403 AccessDenied");
+  it("does not follow a malformed role name to another metadata path", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("token"))
+      .mockResolvedValueOnce(new Response("../other")));
+    await expect(instanceRoleSource()()).rejects.toThrow("EC2 metadata returned no instance role");
   });
 
-  it("an STS 5xx or network failure is transient", async () => {
-    vi.stubGlobal("fetch", cloudRunFetch(() => new Response("", { status: 503 })));
-    await expect(assumeRoleWithWebIdentity(ID_TOKEN, "s")).rejects.toBeInstanceOf(TransientLlmError);
-    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("fetch failed"))));
-    await expect(assumeRoleWithWebIdentity(ID_TOKEN, "s")).rejects.toBeInstanceOf(TransientLlmError);
+  it.each([{ Token: "" }, { Expiration: "bad" }, { Expiration: new Date(0).toISOString() },
+    { Code: "AssumeRoleUnauthorizedAccess" }, { AccessKeyId: "" }])("rejects unusable credentials without leaking the body: %j", async (fields) => {
+    vi.stubGlobal("fetch", instanceFetch(fields));
+    await expect(instanceRoleSource()()).rejects.toThrow("EC2 metadata returned no usable credentials");
   });
 
-  it("a metadata server that will not mint a token is permanent", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("no", { status: 404 })));
-    const err = await defaultCredentialSource({ K_SERVICE: "w" })().catch((e: unknown) => e);
-    expect(err).not.toBeInstanceOf(TransientLlmError);
-    expect((err as Error).message).toBe("GCP metadata identity 404");
+  it("classifies HTTP refusals and transient failures without echoing metadata", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("sensitive", { status: 403 })));
+    const error = await instanceRoleSource()().catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(TransientLlmError);
+    expect((error as Error).message).toBe("EC2 metadata 403");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("sensitive", { status: 503 })));
+    await expect(instanceRoleSource()()).rejects.toBeInstanceOf(TransientLlmError);
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sensitive"); }));
+    await expect(instanceRoleSource()()).rejects.toThrow("EC2 metadata request failed");
+  });
+
+  it("rejects empty tokens and invalid JSON", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("")));
+    await expect(instanceRoleSource()()).rejects.toThrow("EC2 metadata returned no token");
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(new Response("token"))
+      .mockResolvedValueOnce(new Response("worker-role")).mockResolvedValueOnce(new Response("{")));
+    await expect(instanceRoleSource()()).rejects.toThrow("EC2 metadata returned invalid credentials");
   });
 });
 

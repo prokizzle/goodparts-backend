@@ -1,0 +1,32 @@
+{
+  "account": "063331380238",
+  "region": "us-east-1",
+  "stack": "goodparts-worker",
+  "parameterPath": "/goodparts-worker/",
+  "proxyImage": "caddy:2-alpine",
+  "environment": {
+    "NODE_ENV": "production",
+    "PORT": "8080",
+    "DB_SSL": "require",
+    "SUPABASE_URL": "https://leedktubqleobkmejral.supabase.co",
+    "SENTRY_DSN": "https://676b0dd0ca69767539c3a5bf612c4ecf@o4510173636919296.ingest.us.sentry.io/4511044476338176",
+    "LLM_PROVIDER": "bedrock",
+    "EMBEDDING_DIMENSIONS": "1024",
+    "POSTHOG_PROJECT_ID": "631857",
+    "POSTHOG_API_HOST": "https://us.posthog.com",
+    "REVENUECAT_PROJECT_ID": "projbf601b57"
+  },
+  "secrets": [
+    "DATABASE_URL",
+    "SUPABASE_SERVICE_ROLE_KEY",
+    "ASSEMBLYAI_API_KEY",
+    "TRANSCRIPTION_WEBHOOK_SECRET",
+    "REVENUECAT_WEBHOOK_SECRET",
+    "ADMIN_SECRET",
+    "APNS_AUTH_KEY",
+    "APNS_KEY_ID",
+    "APNS_TEAM_ID",
+    "POSTHOG_PERSONAL_API_KEY",
+    "REVENUECAT_V2_SECRET_API_KEY"
+  ]
+}

@@ -595,13 +595,14 @@ describe("Worker Bedrock adapter matches the edge", () => {
     }
   });
 
-  it("the worker adapter reads no Bedrock key: SigV4 from federated credentials only", () => {
+  it("the worker adapter reads no Bedrock key: production SigV4 uses the native instance role", () => {
     const sources = ["worker/src/llm/bedrock.ts", "worker/src/llm/aws-credentials.ts", "worker/src/config.ts"].map(read);
     for (const source of sources) {
       expect(source).not.toMatch(/['"`]BEDROCK_API_KEY['"`]|AWS_BEARER_TOKEN_BEDROCK/);
     }
-    // On Cloud Run, environment keys are never a credential source.
+    // On AWS in production, environment keys never replace the native instance role.
     const creds = read("worker/src/llm/aws-credentials.ts");
-    expect(creds).toMatch(/return env\.K_SERVICE \? webIdentitySource\(env\) : localSource\(env\);/);
+    expect(creds).toMatch(/return env\.NODE_ENV === "production" \? instanceRoleSource\(\) : localSource\(env\);/);
+    expect(creds).not.toMatch(/AssumeRoleWithWebIdentity|metadata\.google\.internal/);
   });
 });

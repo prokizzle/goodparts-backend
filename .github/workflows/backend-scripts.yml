@@ -82,6 +82,8 @@ on:
       # whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
+      # Provider and erasure disclosure contracts read the AWS runtime and its preflight.
+      - "backend/worker/aws/**"
       # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
@@ -152,6 +154,8 @@ on:
       # whole directory is an input.
       - "backend/worker/src/llm/**"
       - "backend/worker/service.yaml"
+      # Provider and erasure disclosure contracts read the AWS runtime and its preflight.
+      - "backend/worker/aws/**"
       # provider-disclosure.test holds the Expo entry to the push payload (GOO-876).
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"

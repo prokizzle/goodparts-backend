@@ -70,30 +70,35 @@ CI (`.github/workflows/` at the repo root): `backend-migration-lint.yml` (Squawk
 
 **pgTAP and worker integration validate migrations against a throwaway local stack, which proves a migration is correct and never that it is deployed.** That distinction is GOO-347: production ran four migrations behind for five days with CI green throughout. `backend-migration-drift.yml` is the check that asks production; `docs/ci-migration-drift.md` covers which check fires when, and what to do about each.
 
-Deploying the worker (Cloud Run `goodparts-worker`, project `goodparts-prod`, `us-central1`):
+Deploying the worker to AWS (GOO-945), from `backend/`:
 
 ```bash
-./worker/deploy.sh                                 # code — migrations first, then deploy
-./worker/deploy.sh --canary                       # code — same gates, tagged/no traffic
-./worker/deploy-config.sh                          # settings — from worker/service.yaml
+./worker/deploy-config.sh --dry-run  # verify account and public subnet; show infrastructure command
+./worker/deploy.sh --prepare        # immutable image, native role and HTTPS; no queue consumer
+./worker/deploy.sh                  # migrations first, then one AWS consumer
 ```
 
-**Use `./worker/deploy.sh`, not a bare `gcloud run deploy`.** Migrations are applied by hand and the worker is deployed by hand, and nothing used to connect the two — so code could (and did) go live against a schema that had not been migrated yet. `deploy.sh` applies pending migrations, verifies with `scripts/check-migrations-applied.mjs` that the linked database really has every migration in the checkout, and only then deploys. A pending migration stops the deploy.
+`worker/aws/README.md` is the deployment and cutover runbook. The new target is one EC2
+`t4g.micro` in account `063331380238`, `us-east-1`, with an Elastic IP and Caddy HTTPS.
+`worker/aws/infrastructure.yaml` and `worker/aws/runtime.json` are its versioned configuration.
+The previous Cloud Run revision remains production until Nick locks GOO-945 and cutover runs.
 
-**Merging a migration now applies it to production.** Observed 2026-09-25 on #586: its
-migration was in the production project within minutes of the merge, before anyone ran
-`deploy.sh`, whose `db push` then found nothing pending. This looks like the Supabase GitHub
-integration (the "Supabase Preview" check), but no config for it lives in this repo. The worker
-is still deployed only by `deploy.sh`. So arming auto-merge on a migration PR is a production
-schema change once CI is green: do it only when the migration is ready to go live, deploy the
-worker promptly if the new code depends on the schema, and confirm what production actually has
-(`list_migrations`) instead of assuming a merged migration is still pending.
+**Use `./worker/deploy.sh`, not a manual SSM/Docker start.** It verifies the AWS account,
+requires all old Cloud Run queue-consuming revisions to be gone, verifies the linked
+Supabase project, applies migrations, verifies every migration landed, and activates one
+AWS worker. The old container stops before the replacement starts. `--prepare` starts no
+consumer; there is no production `--canary`.
 
-For a canary, `./worker/deploy.sh --canary` preserves those gates and deploys the `canary`
-tag with no traffic. Validate its tagged URL, then promote with `gcloud run services
-update-traffic goodparts-worker --to-tags canary=100`; roll back with
-`--to-revisions PREVIOUS_REVISION=100`. `apps/goodparts/docs/rollback-runbook.md` §3 has the
-full sequence, including unpinning with `--to-latest` after the fix deploys.
+Cutover retains the old URL temporarily with a request-only Cloud Run relay, so AssemblyAI
+callbacks submitted before the move can finish. That relay has zero minimum instances,
+throttled CPU, and no worker code. Every original worker revision is deleted before AWS
+activation. RevenueCat's webhook URL changes to the AWS hostname, and the relay is deleted
+after old callback/retry delivery windows finish. Firebase resources are outside this move.
+
+**Merging a migration can apply it to production.** Observed 2026-09-25 on #586: its migration
+was in production within minutes of merge, apparently through the Supabase GitHub integration.
+The worker deploy remains separate. Confirm deployed migrations rather than assuming a merged
+migration is still pending, and deploy compatible worker code promptly when required.
 
 **Once any imported entry exists, do not roll the worker back past GOO-620 PR 2; fix forward.**
 An older worker ignores `entries.source` and runs each imported entry through the whole take
@@ -142,7 +147,7 @@ Stages live in `worker/src/stages/`, each implementing the `Stage` shape from `s
 
 The lane is read from `entries.source`, never from the queue payload: an imported entry (`source = 'import'`, GOO-620, decision 017) runs `IMPORT_ENTRY_STAGES` and then embed alone, and never sends a completion or failure push. A suggest-only import (`journal_export`, GOO-785, decision 020) runs the same core lane with analyze's part write skipped, then `SUGGEST_ONLY_IMPORT_POST_ENRICHMENT_STAGES` [embed, suggest-parts], chosen from `entry_imports.source_kind` through `getEntry`'s join. Both import lists are allowlists, so a stage added to a take list does not reach imported writing unless it is added to the import list on purpose.
 
-The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` (Cloud Run). The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
+The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` behind the HTTPS proxy. The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
 
 The worker's LLM calls go to AWS Bedrock in us-east-1 directly (GOO-872, GOO-875); the Vercel AI Gateway route was retired on 2026-10-01 (GOO-887). The three synchronous edge functions (`recall-answer`, `suggest-part-names`, `embed-query`) instead call AWS Bedrock in us-east-1 directly with `BEDROCK_API_KEY` (GOO-873): chat on DeepSeek V3.2 through the OpenAI-compatible path, embeddings on Titan Text V2 at a pinned 1024 dimensions. Each keeps a byte-identical `bedrock.ts` that fails closed on any `BEDROCK_BASE_URL` off `bedrock-runtime.us-east-1.amazonaws.com`; `gateway-privacy-contract.test.ts` holds the copies and the request shapes. Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error. Routing sits behind `LlmPort` (`worker/src/llm/`): one HTTP engine and exactly one adapter, Bedrock (decision 005 amendments). `LLM_PROVIDER` unset or `bedrock` selects it (SigV4 from STS web-identity credentials, no static keys); `vercel`, the retired gateway, and any other value fail the boot, as does any `EMBEDDING_DIMENSIONS` but 1024 or a model missing from `BEDROCK_MODEL_SPECS`. A second route is a code change reviewed against the published recipient list, never an env flip.
 

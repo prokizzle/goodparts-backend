@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-10-05 — AWS deployment review follow-up (GOO-945)
+
+- Infrastructure configuration now uses the same stack readiness and output validation as
+  code deployment, so an absent stack fails with the existing deployment error.
+- The Cloud Run consumer guard documents why empty service/revision lists are valid after
+  callback relay retirement. The [decision 026](../decisions/026-aws-worker-hosting.md)
+  lifecycle and [runbook](../../worker/aws/README.md) already describe that retirement;
+  requiring a permanent relay would block later AWS-only releases.
+
+## 2026-10-04 — AWS worker migration prepared (GOO-945)
+
+- [Decision 026](../decisions/026-aws-worker-hosting.md) chooses one EC2 t4g.micro in a public
+  subnet, an Elastic IP and Caddy HTTPS, with native IMDSv2 role credentials. The worker's
+  Google ID-token/STS web-identity code is removed; local smoke credentials remain available.
+- Versioned CloudFormation and runtime configuration, secret transfer, image preparation and
+  SSM release tooling replace the deployment scripts. Activation retains the linked-project,
+  migration-push and applied-migration gates. AWS releases stop the previous container before
+  starting its replacement; every old Cloud Run consumer must also be gone.
+- The cutover keeps the old callback URL temporarily through a request-only relay. It deletes
+  old worker revisions, including canaries, before AWS activation. The relay forwards callback
+  query/body/auth and preserves retry statuses; it contains no worker or database code.
+- Provider/erasure disclosure checks now read the AWS runtime configuration, and the backend
+  scripts workflow covers those new inputs. Native credentials, activation and relay contracts
+  have offline tests. The [runbook](../../worker/aws/README.md) records DNS, RevenueCat,
+  callback-retirement and billing validation. Technology-stack outcomes link the decision.
+- Production cutover remains gated on Nick locking the ticket. No production hosting, webhook
+  or billing outcome is claimed by this implementation entry.
+
 ## 2026-10-04 — IFS parts stay out of the people directory
 
 - The detect-persons prompt now states that IFS parts are inner voices, not people in the user's

@@ -130,17 +130,13 @@ test('neither privacy page renders an AI Gateway provider section any more', () 
 test('the worker can be configured for exactly one route: Bedrock', () => {
   // GOO-864 removed OpenRouter, GOO-872 added Bedrock in us-east-1, and GOO-887 retired the
   // gateway. A route added needs a disclosure review first, and this is where that shows up.
-  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
-  assert.doesNotMatch(deployment, /OPENROUTER/i,
-    'the worker must not hold an OpenRouter credential; review the recipient inventory');
-  assert.doesNotMatch(deployment, /AI_GATEWAY_|ai-gateway\.vercel\.sh/,
-    'the worker must not hold a Vercel AI Gateway credential; it was retired (GOO-887)');
+  const deployment = JSON.parse(read(new URL('../worker/aws/runtime.json', import.meta.url)));
+  assert.equal(deployment.environment.LLM_PROVIDER, 'bedrock', 'AWS runtime must use only Bedrock');
+  assert.doesNotMatch(JSON.stringify(deployment), /OPENROUTER|AI_GATEWAY_|ai-gateway\.vercel\.sh/i,
+    'a new provider credential requires recipient-inventory review');
   assert.equal(existsSync(new URL('../worker/src/llm/openrouter.ts', import.meta.url)), false,
     'a second LLM adapter needs a disclosure review (decision 005)');
   assert.equal(existsSync(GATEWAY), false, 'a second LLM adapter needs a disclosure review (decision 005)');
-  // An uncommented LLM_PROVIDER entry may only name Bedrock.
-  const values = [...deployment.matchAll(/^\s*- name: LLM_PROVIDER\s*\n\s*value:\s*"?([^"\n]*)"?/gm)].map(([, v]) => v.trim());
-  assert.deepEqual(values, ['bedrock'], 'service.yaml must route the worker to Bedrock, and only Bedrock');
   const factory = read(new URL('../worker/src/llm/factory.ts', import.meta.url));
   assert.match(factory, /return createHttpLlmPort\(bedrockAdapterConfig\);/);
   assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
@@ -149,15 +145,13 @@ test('the worker can be configured for exactly one route: Bedrock', () => {
 });
 
 test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing else', () => {
-  // GOO-872. Journal text leaves the worker for one AWS host. The other two URLs in the
-  // credential path carry no journal text: GCP's metadata server (the service account's ID
-  // token) and STS in the same region (the token, for one-hour role credentials).
+  // GOO-945. Journal text leaves the worker for one AWS host. The instance-role
+  // metadata service carries credentials, never journal text.
   const adapter = read(new URL('../worker/src/llm/bedrock.ts', import.meta.url));
   assert.ok(adapter.includes(`export const BEDROCK_HOST = "${BEDROCK_HOST}";`), 'worker bedrock.ts host');
   assert.match(adapter, /url\.host !== BEDROCK_HOST/, 'worker bedrock.ts no longer pins the signing host');
   const allowed = new Set([
-    'https://sts.us-east-1.amazonaws.com',
-    'http://metadata.google.internal',
+    'http://169.254.169.254',
     'http://internal.amazon.com',
   ]);
   for (const file of ['bedrock.ts', 'aws-credentials.ts', 'aws-sigv4.ts']) {
