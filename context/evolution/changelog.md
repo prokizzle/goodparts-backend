@@ -13,6 +13,11 @@
 - Worker disambiguation and rename prompts now include `payload.entryId`, including analyze's
   user-label question. A new additive migration adds it to `reconcile_person` relationship-guard
   prompts. The existing Needs you card links to the entry; old prompts remain valid without a link.
+## 2026-10-03 — Sentry scrubber preserves untouched event arrays
+
+- `worker/src/sentry-scrub.ts` takes the GoodParts authority's internal array mapper. Its parity
+  test keeps the copy identical below the header while exception values, request query pairs, spans
+  and breadcrumbs retain their original arrays when no child needs filtering.
 
 ## 2026-10-03 — Part merge suggestions stay within a role and skip crisis-adjacent parts (GOO-940)
 

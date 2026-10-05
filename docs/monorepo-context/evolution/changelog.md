@@ -22,6 +22,11 @@
   `node scripts/check-name-denylist.mjs --hash` (reads stdin).
 - No app code change; test-only and comment-only edits elsewhere. Two migrations change only in
   comments, so nothing new applies on merge.
+## 2026-10-03 — Sentry scrubber preserves untouched event arrays
+
+- The four parity-locked Sentry scrubber copies now route exception values, request query pairs,
+  spans and breadcrumbs through one internal reference-preserving array mapper. A changed event
+  still reuses every untouched child array; see the GoodParts mesh for the regression coverage.
 
 ## 2026-10-03 — Part merge suggestions stay within a role and skip crisis-adjacent parts (GOO-940)
 
