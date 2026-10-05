@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-05 — Relationship-edge eligibility measured (GOO-951)
+
+- Evaluated the production mapping prompt on five synthetic rosters over three Bedrock repeats.
+  Supportive edges alone cleared the 90% precision / 10-prediction bar with two owned source
+  entries (10/10); the other four types remain hidden. The read-only aggregate query found **0
+  eligible users** in `leedktubqleobkmejral` at this threshold (before GOO-953 dismissals). It
+  returned no row-level data.
+- Added a fail-closed pure TypeScript gate: only supportive edges can pass; dismissed, crisis-adjacent,
+  cross-owner, duplicate-entry, journal-export-only and unsent-letter-only evidence is rejected.
+  An unknown role needs three source entries.
+- [Decision 028](../decisions/028-system-view-relationship-eligibility.md) records the evidence
+  floor and show/hide bars. The eval fixture, measured output and run instructions are in
+  [`worker/evals/system-view-relationships/`](../../worker/evals/system-view-relationships/README.md).
+  
 ## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
 
 - `suggest-prompts` can select an older, transcript-verified line after three distinct subject

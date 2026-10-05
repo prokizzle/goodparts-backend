@@ -6,6 +6,10 @@ decision, not a vibe. Runs locally via [promptfoo](https://promptfoo.dev); no
 journal data leaves your machine and nothing here is wired into the deployed
 worker.
 
+The system-view edge precision eval is separate from promptfoo: see
+[`system-view-relationships/README.md`](system-view-relationships/README.md) (GOO-951) for its
+synthetic fixture, three-repeat Bedrock run and show/hide bars.
+
 ## Run
 
 ```bash

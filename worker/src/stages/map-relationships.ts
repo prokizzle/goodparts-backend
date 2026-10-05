@@ -22,7 +22,7 @@ export interface MappedRelationship {
   evidence?: string;
 }
 
-const SYSTEM = `You are an Internal Family Systems (IFS) analyst. Given the IFS "parts" a
+export const MAPPING_SYSTEM_PROMPT = `You are an Internal Family Systems (IFS) analyst. Given the IFS "parts" a
 user has surfaced across their journaling, identify relationship patterns between parts —
 which parts co-occur, which protect each other, which trigger each other. Only include
 relationships with clear evidence. Return ONLY JSON of this shape:
@@ -156,7 +156,7 @@ export const mapRelationshipsStage: Stage = {
 
     const raw = await chat({
       model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
+      system: await withPartsRoster(MAPPING_SYSTEM_PROMPT, ctx.userId),
       user,
       temperature: 0.2,
       maxTokens: 1024,

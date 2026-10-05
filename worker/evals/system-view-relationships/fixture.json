@@ -1,0 +1,219 @@
+{
+  "cases": [
+    {
+      "id": "protective-grief",
+      "parts": [
+        "The Critic",
+        "The Lonely Child",
+        "The Rehearsal Manager",
+        "The Public Speaker",
+        "The Safety Planner",
+        "The Risk Taker",
+        "The Kind Witness",
+        "The Grieving Child",
+        "The Achiever",
+        "The Perfectionist"
+      ],
+      "expected": [
+        [
+          "The Critic",
+          "The Lonely Child",
+          "protective"
+        ],
+        [
+          "The Rehearsal Manager",
+          "The Public Speaker",
+          "triggering"
+        ],
+        [
+          "The Safety Planner",
+          "The Risk Taker",
+          "polarized"
+        ],
+        [
+          "The Kind Witness",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Achiever",
+          "The Perfectionist",
+          "blended"
+        ]
+      ],
+      "expectedSourceEntries": 1
+    },
+    {
+      "id": "shame-and-rest",
+      "parts": [
+        "The Rule Keeper",
+        "The Ashamed Child",
+        "The Alarm Bell",
+        "The Caretaker",
+        "The Firestarter",
+        "The Peacekeeper",
+        "The Gentle Listener",
+        "The Homesick Child",
+        "The Fixer",
+        "The Overachiever"
+      ],
+      "expected": [
+        [
+          "The Rule Keeper",
+          "The Ashamed Child",
+          "protective"
+        ],
+        [
+          "The Alarm Bell",
+          "The Caretaker",
+          "triggering"
+        ],
+        [
+          "The Firestarter",
+          "The Peacekeeper",
+          "polarized"
+        ],
+        [
+          "The Gentle Listener",
+          "The Homesick Child",
+          "supportive"
+        ],
+        [
+          "The Fixer",
+          "The Overachiever",
+          "blended"
+        ]
+      ],
+      "expectedSourceEntries": 2
+    },
+    {
+      "id": "work-and-belonging",
+      "parts": [
+        "The Inner Critic",
+        "The Unseen Child",
+        "The Deadline Watcher",
+        "The Meeting Dread",
+        "The Spontaneous One",
+        "The Careful Planner",
+        "The Warm Companion",
+        "The Grieving One",
+        "The Performer",
+        "The Image Keeper"
+      ],
+      "expected": [
+        [
+          "The Inner Critic",
+          "The Unseen Child",
+          "protective"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Meeting Dread",
+          "triggering"
+        ],
+        [
+          "The Spontaneous One",
+          "The Careful Planner",
+          "polarized"
+        ],
+        [
+          "The Warm Companion",
+          "The Grieving One",
+          "supportive"
+        ],
+        [
+          "The Performer",
+          "The Image Keeper",
+          "blended"
+        ]
+      ],
+      "expectedSourceEntries": 3
+    },
+    {
+      "id": "change-and-safety",
+      "parts": [
+        "The Guard",
+        "The Small One",
+        "The What If",
+        "The New Situation",
+        "The Explorer",
+        "The Cautious Planner",
+        "The Patient Friend",
+        "The Tired Child",
+        "The Pleaser",
+        "The Approval Seeker"
+      ],
+      "expected": [
+        [
+          "The Guard",
+          "The Small One",
+          "protective"
+        ],
+        [
+          "The What If",
+          "The New Situation",
+          "triggering"
+        ],
+        [
+          "The Explorer",
+          "The Cautious Planner",
+          "polarized"
+        ],
+        [
+          "The Patient Friend",
+          "The Tired Child",
+          "supportive"
+        ],
+        [
+          "The Pleaser",
+          "The Approval Seeker",
+          "blended"
+        ]
+      ],
+      "expectedSourceEntries": 4
+    },
+    {
+      "id": "conflict-and-care",
+      "parts": [
+        "The Defender",
+        "The Rejected Child",
+        "The Conflict Monitor",
+        "The Sharp Tone",
+        "The Rule Breaker",
+        "The Peace Keeper",
+        "The Compassionate One",
+        "The Grieving Child",
+        "The High Achiever",
+        "The Inner Judge"
+      ],
+      "expected": [
+        [
+          "The Defender",
+          "The Rejected Child",
+          "protective"
+        ],
+        [
+          "The Conflict Monitor",
+          "The Sharp Tone",
+          "triggering"
+        ],
+        [
+          "The Rule Breaker",
+          "The Peace Keeper",
+          "polarized"
+        ],
+        [
+          "The Compassionate One",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The High Achiever",
+          "The Inner Judge",
+          "blended"
+        ]
+      ],
+      "expectedSourceEntries": 5
+    }
+  ]
+}

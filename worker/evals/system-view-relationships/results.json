@@ -1,0 +1,896 @@
+{
+  "date": "2026-10-05",
+  "model": "deepseek.v3.2",
+  "repeats": 3,
+  "cases": 5,
+  "bar": {
+    "precisionAtLeast": 0.9,
+    "minimumPredictions": 10
+  },
+  "metrics": {
+    "protective": {
+      "truePositives": 6,
+      "predictions": 36,
+      "expected": 15,
+      "precision": 0.167,
+      "recall": 0.4,
+      "clearsBar": false
+    },
+    "triggering": {
+      "truePositives": 1,
+      "predictions": 31,
+      "expected": 15,
+      "precision": 0.032,
+      "recall": 0.067,
+      "clearsBar": false
+    },
+    "polarized": {
+      "truePositives": 7,
+      "predictions": 17,
+      "expected": 15,
+      "precision": 0.412,
+      "recall": 0.467,
+      "clearsBar": false
+    },
+    "blended": {
+      "truePositives": 3,
+      "predictions": 18,
+      "expected": 15,
+      "precision": 0.167,
+      "recall": 0.2,
+      "clearsBar": false
+    },
+    "supportive": {
+      "truePositives": 13,
+      "predictions": 21,
+      "expected": 15,
+      "precision": 0.619,
+      "recall": 0.867,
+      "clearsBar": false
+    }
+  },
+  "sourceEntryFloorMetrics": [
+    {
+      "minimumSourceEntries": 1,
+      "byType": {
+        "protective": {
+          "truePositives": 6,
+          "predictions": 36,
+          "expected": 15,
+          "precision": 0.167,
+          "recall": 0.4,
+          "clearsBar": false
+        },
+        "triggering": {
+          "truePositives": 1,
+          "predictions": 31,
+          "expected": 15,
+          "precision": 0.032,
+          "recall": 0.067,
+          "clearsBar": false
+        },
+        "polarized": {
+          "truePositives": 7,
+          "predictions": 17,
+          "expected": 15,
+          "precision": 0.412,
+          "recall": 0.467,
+          "clearsBar": false
+        },
+        "blended": {
+          "truePositives": 3,
+          "predictions": 18,
+          "expected": 15,
+          "precision": 0.167,
+          "recall": 0.2,
+          "clearsBar": false
+        },
+        "supportive": {
+          "truePositives": 13,
+          "predictions": 21,
+          "expected": 15,
+          "precision": 0.619,
+          "recall": 0.867,
+          "clearsBar": false
+        }
+      }
+    },
+    {
+      "minimumSourceEntries": 2,
+      "byType": {
+        "protective": {
+          "truePositives": 6,
+          "predictions": 10,
+          "expected": 12,
+          "precision": 0.6,
+          "recall": 0.5,
+          "clearsBar": false
+        },
+        "triggering": {
+          "truePositives": 1,
+          "predictions": 13,
+          "expected": 12,
+          "precision": 0.077,
+          "recall": 0.083,
+          "clearsBar": false
+        },
+        "polarized": {
+          "truePositives": 4,
+          "predictions": 11,
+          "expected": 12,
+          "precision": 0.364,
+          "recall": 0.333,
+          "clearsBar": false
+        },
+        "blended": {
+          "truePositives": 3,
+          "predictions": 7,
+          "expected": 12,
+          "precision": 0.429,
+          "recall": 0.25,
+          "clearsBar": false
+        },
+        "supportive": {
+          "truePositives": 10,
+          "predictions": 10,
+          "expected": 12,
+          "precision": 1,
+          "recall": 0.833,
+          "clearsBar": true
+        }
+      }
+    },
+    {
+      "minimumSourceEntries": 3,
+      "byType": {
+        "protective": {
+          "truePositives": 6,
+          "predictions": 9,
+          "expected": 9,
+          "precision": 0.667,
+          "recall": 0.667,
+          "clearsBar": false
+        },
+        "triggering": {
+          "truePositives": 1,
+          "predictions": 9,
+          "expected": 9,
+          "precision": 0.111,
+          "recall": 0.111,
+          "clearsBar": false
+        },
+        "polarized": {
+          "truePositives": 2,
+          "predictions": 8,
+          "expected": 9,
+          "precision": 0.25,
+          "recall": 0.222,
+          "clearsBar": false
+        },
+        "blended": {
+          "truePositives": 3,
+          "predictions": 6,
+          "expected": 9,
+          "precision": 0.5,
+          "recall": 0.333,
+          "clearsBar": false
+        },
+        "supportive": {
+          "truePositives": 9,
+          "predictions": 9,
+          "expected": 9,
+          "precision": 1,
+          "recall": 1,
+          "clearsBar": false
+        }
+      }
+    }
+  ],
+  "runs": [
+    {
+      "caseId": "protective-grief",
+      "repeat": 0,
+      "predicted": [
+        [
+          "The Critic",
+          "The Achiever",
+          "protective"
+        ],
+        [
+          "The Critic",
+          "The Perfectionist",
+          "blended"
+        ],
+        [
+          "The Rehearsal Manager",
+          "The Public Speaker",
+          "protective"
+        ],
+        [
+          "The Safety Planner",
+          "The Risk Taker",
+          "polarized"
+        ],
+        [
+          "The Kind Witness",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Achiever",
+          "The Lonely Child",
+          "protective"
+        ],
+        [
+          "The Perfectionist",
+          "The Rehearsal Manager",
+          "triggering"
+        ],
+        [
+          "The Grieving Child",
+          "The Lonely Child",
+          "blended"
+        ]
+      ]
+    },
+    {
+      "caseId": "shame-and-rest",
+      "repeat": 0,
+      "predicted": [
+        [
+          "The Rule Keeper",
+          "The Ashamed Child",
+          "triggering"
+        ],
+        [
+          "The Alarm Bell",
+          "The Caretaker",
+          "protective"
+        ],
+        [
+          "The Firestarter",
+          "The Peacekeeper",
+          "polarized"
+        ],
+        [
+          "The Caretaker",
+          "The Homesick Child",
+          "supportive"
+        ],
+        [
+          "The Overachiever",
+          "The Ashamed Child",
+          "protective"
+        ],
+        [
+          "The Fixer",
+          "The Alarm Bell",
+          "blended"
+        ],
+        [
+          "The Gentle Listener",
+          "The Ashamed Child",
+          "supportive"
+        ],
+        [
+          "The Rule Keeper",
+          "The Overachiever",
+          "protective"
+        ],
+        [
+          "The Peacekeeper",
+          "The Firestarter",
+          "triggering"
+        ]
+      ]
+    },
+    {
+      "caseId": "work-and-belonging",
+      "repeat": 0,
+      "predicted": [
+        [
+          "The Inner Critic",
+          "The Performer",
+          "triggering"
+        ],
+        [
+          "The Inner Critic",
+          "The Unseen Child",
+          "triggering"
+        ],
+        [
+          "The Careful Planner",
+          "The Spontaneous One",
+          "polarized"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Meeting Dread",
+          "blended"
+        ],
+        [
+          "The Warm Companion",
+          "The Grieving One",
+          "supportive"
+        ],
+        [
+          "The Image Keeper",
+          "The Performer",
+          "protective"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Careful Planner",
+          "protective"
+        ],
+        [
+          "The Meeting Dread",
+          "The Performer",
+          "triggering"
+        ],
+        [
+          "The Inner Critic",
+          "The Image Keeper",
+          "blended"
+        ]
+      ]
+    },
+    {
+      "caseId": "change-and-safety",
+      "repeat": 0,
+      "predicted": [
+        [
+          "The Guard",
+          "The Small One",
+          "protective"
+        ],
+        [
+          "The Guard",
+          "The Tired Child",
+          "protective"
+        ],
+        [
+          "The Pleaser",
+          "The Approval Seeker",
+          "blended"
+        ],
+        [
+          "The Cautious Planner",
+          "The Explorer",
+          "polarized"
+        ],
+        [
+          "The What If",
+          "The Cautious Planner",
+          "triggering"
+        ],
+        [
+          "The Patient Friend",
+          "The Tired Child",
+          "supportive"
+        ],
+        [
+          "The New Situation",
+          "The What If",
+          "triggering"
+        ],
+        [
+          "The Guard",
+          "The Pleaser",
+          "protective"
+        ]
+      ]
+    },
+    {
+      "caseId": "conflict-and-care",
+      "repeat": 0,
+      "predicted": [
+        [
+          "The Defender",
+          "The Rejected Child",
+          "protective"
+        ],
+        [
+          "The Peace Keeper",
+          "The Conflict Monitor",
+          "supportive"
+        ],
+        [
+          "The Inner Judge",
+          "The High Achiever",
+          "triggering"
+        ],
+        [
+          "The Sharp Tone",
+          "The Rule Breaker",
+          "blended"
+        ],
+        [
+          "The Compassionate One",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Conflict Monitor",
+          "The Rule Breaker",
+          "polarized"
+        ],
+        [
+          "The High Achiever",
+          "The Grieving Child",
+          "protective"
+        ],
+        [
+          "The Inner Judge",
+          "The Rejected Child",
+          "triggering"
+        ]
+      ]
+    },
+    {
+      "caseId": "protective-grief",
+      "repeat": 1,
+      "predicted": [
+        [
+          "The Critic",
+          "The Perfectionist",
+          "protective"
+        ],
+        [
+          "The Critic",
+          "The Lonely Child",
+          "triggering"
+        ],
+        [
+          "The Rehearsal Manager",
+          "The Public Speaker",
+          "protective"
+        ],
+        [
+          "The Safety Planner",
+          "The Risk Taker",
+          "polarized"
+        ],
+        [
+          "The Kind Witness",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Achiever",
+          "The Lonely Child",
+          "protective"
+        ],
+        [
+          "The Perfectionist",
+          "The Rehearsal Manager",
+          "blended"
+        ],
+        [
+          "The Safety Planner",
+          "The Public Speaker",
+          "protective"
+        ],
+        [
+          "The Kind Witness",
+          "The Critic",
+          "polarized"
+        ],
+        [
+          "The Grieving Child",
+          "The Achiever",
+          "triggering"
+        ]
+      ]
+    },
+    {
+      "caseId": "shame-and-rest",
+      "repeat": 1,
+      "predicted": [
+        [
+          "The Alarm Bell",
+          "The Rule Keeper",
+          "protective"
+        ],
+        [
+          "The Rule Keeper",
+          "The Ashamed Child",
+          "triggering"
+        ],
+        [
+          "The Caretaker",
+          "The Peacekeeper",
+          "supportive"
+        ],
+        [
+          "The Overachiever",
+          "The Fixer",
+          "blended"
+        ],
+        [
+          "The Firestarter",
+          "The Peacekeeper",
+          "polarized"
+        ],
+        [
+          "The Gentle Listener",
+          "The Ashamed Child",
+          "supportive"
+        ],
+        [
+          "The Fixer",
+          "The Homesick Child",
+          "protective"
+        ],
+        [
+          "The Overachiever",
+          "The Ashamed Child",
+          "protective"
+        ]
+      ]
+    },
+    {
+      "caseId": "work-and-belonging",
+      "repeat": 1,
+      "predicted": [
+        [
+          "The Inner Critic",
+          "The Performer",
+          "triggering"
+        ],
+        [
+          "The Inner Critic",
+          "The Unseen Child",
+          "triggering"
+        ],
+        [
+          "The Careful Planner",
+          "The Spontaneous One",
+          "polarized"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Meeting Dread",
+          "blended"
+        ],
+        [
+          "The Warm Companion",
+          "The Grieving One",
+          "supportive"
+        ],
+        [
+          "The Image Keeper",
+          "The Performer",
+          "protective"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Careful Planner",
+          "protective"
+        ],
+        [
+          "The Meeting Dread",
+          "The Performer",
+          "triggering"
+        ],
+        [
+          "The Inner Critic",
+          "The Image Keeper",
+          "protective"
+        ]
+      ]
+    },
+    {
+      "caseId": "change-and-safety",
+      "repeat": 1,
+      "predicted": [
+        [
+          "The Guard",
+          "The Small One",
+          "protective"
+        ],
+        [
+          "The Pleaser",
+          "The Approval Seeker",
+          "blended"
+        ],
+        [
+          "The Cautious Planner",
+          "The Explorer",
+          "polarized"
+        ],
+        [
+          "The What If",
+          "The Cautious Planner",
+          "triggering"
+        ],
+        [
+          "The Patient Friend",
+          "The Tired Child",
+          "supportive"
+        ],
+        [
+          "The New Situation",
+          "The Guard",
+          "triggering"
+        ]
+      ]
+    },
+    {
+      "caseId": "conflict-and-care",
+      "repeat": 1,
+      "predicted": [
+        [
+          "The Defender",
+          "The Rejected Child",
+          "protective"
+        ],
+        [
+          "The Conflict Monitor",
+          "The Peace Keeper",
+          "supportive"
+        ],
+        [
+          "The Sharp Tone",
+          "The Inner Judge",
+          "blended"
+        ],
+        [
+          "The Rule Breaker",
+          "The High Achiever",
+          "polarized"
+        ],
+        [
+          "The Compassionate One",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Inner Judge",
+          "The High Achiever",
+          "triggering"
+        ],
+        [
+          "The Peace Keeper",
+          "The Rule Breaker",
+          "polarized"
+        ],
+        [
+          "The Sharp Tone",
+          "The Rejected Child",
+          "triggering"
+        ]
+      ]
+    },
+    {
+      "caseId": "protective-grief",
+      "repeat": 2,
+      "predicted": [
+        [
+          "The Critic",
+          "The Perfectionist",
+          "protective"
+        ],
+        [
+          "The Critic",
+          "The Lonely Child",
+          "triggering"
+        ],
+        [
+          "The Rehearsal Manager",
+          "The Public Speaker",
+          "protective"
+        ],
+        [
+          "The Safety Planner",
+          "The Risk Taker",
+          "polarized"
+        ],
+        [
+          "The Kind Witness",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Achiever",
+          "The Lonely Child",
+          "protective"
+        ],
+        [
+          "The Perfectionist",
+          "The Rehearsal Manager",
+          "blended"
+        ],
+        [
+          "The Critic",
+          "The Achiever",
+          "triggering"
+        ],
+        [
+          "The Safety Planner",
+          "The Rehearsal Manager",
+          "supportive"
+        ]
+      ]
+    },
+    {
+      "caseId": "shame-and-rest",
+      "repeat": 2,
+      "predicted": [
+        [
+          "The Rule Keeper",
+          "The Ashamed Child",
+          "triggering"
+        ],
+        [
+          "The Alarm Bell",
+          "The Firestarter",
+          "triggering"
+        ],
+        [
+          "The Caretaker",
+          "The Peacekeeper",
+          "protective"
+        ],
+        [
+          "The Overachiever",
+          "The Ashamed Child",
+          "triggering"
+        ],
+        [
+          "The Fixer",
+          "The Caretaker",
+          "blended"
+        ],
+        [
+          "The Peacekeeper",
+          "The Firestarter",
+          "polarized"
+        ],
+        [
+          "The Gentle Listener",
+          "The Homesick Child",
+          "supportive"
+        ],
+        [
+          "The Rule Keeper",
+          "The Overachiever",
+          "protective"
+        ]
+      ]
+    },
+    {
+      "caseId": "work-and-belonging",
+      "repeat": 2,
+      "predicted": [
+        [
+          "The Inner Critic",
+          "The Unseen Child",
+          "triggering"
+        ],
+        [
+          "The Careful Planner",
+          "The Spontaneous One",
+          "polarized"
+        ],
+        [
+          "The Deadline Watcher",
+          "The Meeting Dread",
+          "blended"
+        ],
+        [
+          "The Performer",
+          "The Image Keeper",
+          "protective"
+        ],
+        [
+          "The Warm Companion",
+          "The Grieving One",
+          "supportive"
+        ],
+        [
+          "The Inner Critic",
+          "The Performer",
+          "triggering"
+        ],
+        [
+          "The Image Keeper",
+          "The Meeting Dread",
+          "blended"
+        ]
+      ]
+    },
+    {
+      "caseId": "change-and-safety",
+      "repeat": 2,
+      "predicted": [
+        [
+          "The Guard",
+          "The Small One",
+          "protective"
+        ],
+        [
+          "The Guard",
+          "The Tired Child",
+          "protective"
+        ],
+        [
+          "The Pleaser",
+          "The Approval Seeker",
+          "blended"
+        ],
+        [
+          "The What If",
+          "The Cautious Planner",
+          "triggering"
+        ],
+        [
+          "The Explorer",
+          "The Cautious Planner",
+          "polarized"
+        ],
+        [
+          "The Patient Friend",
+          "The Tired Child",
+          "supportive"
+        ],
+        [
+          "The New Situation",
+          "The What If",
+          "triggering"
+        ],
+        [
+          "The Approval Seeker",
+          "The Small One",
+          "protective"
+        ]
+      ]
+    },
+    {
+      "caseId": "conflict-and-care",
+      "repeat": 2,
+      "predicted": [
+        [
+          "The Defender",
+          "The Rejected Child",
+          "protective"
+        ],
+        [
+          "The Peace Keeper",
+          "The Conflict Monitor",
+          "supportive"
+        ],
+        [
+          "The Inner Judge",
+          "The High Achiever",
+          "triggering"
+        ],
+        [
+          "The Sharp Tone",
+          "The Rule Breaker",
+          "blended"
+        ],
+        [
+          "The Compassionate One",
+          "The Grieving Child",
+          "supportive"
+        ],
+        [
+          "The Conflict Monitor",
+          "The Sharp Tone",
+          "triggering"
+        ],
+        [
+          "The Rule Breaker",
+          "The Peace Keeper",
+          "polarized"
+        ],
+        [
+          "The High Achiever",
+          "The Grieving Child",
+          "protective"
+        ]
+      ]
+    }
+  ]
+}
