@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-06 — Claim-fold verdict preservation (GOO-953)
+
+- Corrected the verdict-transfer trigger to compare folded endpoints before incoming edge
+  deduplication and to find destination-owned survivors later in the claim. Dismissal wins
+  collisions across both paths; [Decision 029](../decisions/029-system-relationship-corrections.md)
+  records the lifecycle behavior.
+
+## 2026-10-06 — Owner-scoped system relationship corrections (GOO-953)
+
+- Added app-scoped reads for eligible supportive relationships and guarded correction RPCs. Verdicts
+  persist across worker updates and duplicate-edge merges; merge undo restores the prior rows.
+- Eligibility is owner/evidence/role/type gated and response fields omit strength and model evidence.
+  Backend [Decision 029](../decisions/029-system-relationship-corrections.md) records semantics.
+
 ## 2026-10-05 — Relationship-edge eligibility measured (GOO-951)
 
 - Evaluated the production mapping prompt on five synthetic rosters over three Bedrock repeats.
@@ -3679,3 +3693,9 @@ rare. What makes it harmless is the two guards above. `deploy.sh --canary` and
 `backend/CLAUDE.md` both implied a canary is isolated from production work; it is not —
 this is a pull worker, `runLoop` starts at container boot regardless of traffic, and the
 tagged revision inherits `minScale: '1'`.
+# 2026-10-06 — GOO-953 PR review fixes
+
+- Relationship verdicts now carry through anonymous-account claim collisions, using the existing
+  row owner until the claim transaction re-owns the surviving relationship.
+- Added claim-collision pgTAP coverage and shared generated crisis-term vocabulary for the worker
+  and mobile display gate.

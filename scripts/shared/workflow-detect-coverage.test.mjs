@@ -35,6 +35,7 @@ const KNOWN_INPUTS = [
   { workflow: 'backend-worker.yml', file: 'backend/supabase/migrations/20260806000004_seed_parts_corpus.sql', readBy: 'worker titan-similarity-thresholds.test.ts' },
   { workflow: 'backend-worker.yml', file: 'apps/goodparts-web/src/lib/subprocessors.json', readBy: 'worker reembed-disclosure.test.ts' },
   { workflow: 'backend-worker.yml', file: 'packages/crisis-signal/index.ts', readBy: 'sync-crisis-signal.mjs --check' },
+  { workflow: 'backend-worker.yml', file: 'packages/crisis-signal/part-terms.ts', readBy: 'sync-crisis-signal.mjs --check' },
   { workflow: 'backend-worker.yml', file: 'scripts/sync-crisis-signal.mjs', readBy: 'Check generated crisis signal' },
   { workflow: 'becomingone.yml', file: 'apps/goodparts/src/services/sentryScrub.ts', readBy: 'BecomingOne scrubber parity (BOI-25)' },
   { workflow: 'becomingone.yml', file: 'scripts/check-licenses.mjs', readBy: 'mobile-notices.mjs' },
@@ -78,7 +79,9 @@ const KNOWN_INPUTS = [
   { workflow: 'goodparts-web.yml', file: 'backend/supabase/migrations/20260917000003_mcp_entry_read_budget.sql', readBy: 'mcp-disclosure.test.ts' },
   { workflow: 'goodparts-web.yml', file: 'backend/supabase/manifests/consent-disclosures.json', readBy: 'sharing-consent.test.ts (GOO-917)' },
   { workflow: 'backend-worker.yml', file: 'apps/goodparts/src/services/crisisSignal.ts', readBy: 'sync-crisis-signal.mjs --check' },
+  { workflow: 'backend-worker.yml', file: 'apps/goodparts/src/services/partCrisisTerms.ts', readBy: 'sync-crisis-signal.mjs --check' },
   { workflow: 'backend-worker-integration.yml', file: 'apps/goodparts/src/services/crisisSignal.ts', readBy: 'sync-crisis-signal.mjs --check' },
+  { workflow: 'backend-worker-integration.yml', file: 'apps/goodparts/src/services/partCrisisTerms.ts', readBy: 'sync-crisis-signal.mjs --check' },
 ];
 
 /** Problems with `file` as an input of `workflow` (and of `job`'s detect step, if named). */

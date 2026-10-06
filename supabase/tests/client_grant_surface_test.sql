@@ -267,6 +267,10 @@ select set_eq(
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
        ('set_part_overrides(uuid,role_category,text)',            'authenticated'),
+       -- GOO-953: owner-scoped system relationship reads and corrections.
+       ('system_edges()',                                  'authenticated'),
+       ('system_edges_for_part(uuid)',                     'authenticated'),
+       ('set_part_relationship_verdict(uuid,text)',        'authenticated'),
        -- GOO-745: the read half of go-deeper consent, so the part screen can show the state.
        ('get_part_depth_consent(uuid)',                           'authenticated'),
        ('set_part_depth_consent(uuid,text)',                      'authenticated'),

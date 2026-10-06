@@ -32,6 +32,7 @@ on:
       - "scripts/sync-crisis-signal.mjs"
       # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
       - "apps/goodparts/src/services/crisisSignal.ts"
+      - "apps/goodparts/src/services/partCrisisTerms.ts"
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
@@ -51,6 +52,7 @@ on:
       - "scripts/sync-crisis-signal.mjs"
       # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
       - "apps/goodparts/src/services/crisisSignal.ts"
+      - "apps/goodparts/src/services/partCrisisTerms.ts"
       - "backend/supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
       - "backend/supabase/manifests/recall-contract.json"
@@ -95,7 +97,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/crisisSignal\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|apps/goodparts-web/src/lib/subprocessors\.json$|\.github/workflows/backend-worker\.yml$)'
+          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|apps/goodparts-web/src/lib/subprocessors\.json$|\.github/workflows/backend-worker\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -145,4 +147,3 @@ jobs:
       - name: Build
         if: steps.changes.outputs.run != 'false'
         run: npm run build
-

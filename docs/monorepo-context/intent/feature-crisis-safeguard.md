@@ -11,6 +11,10 @@ recorded for it, and it does not rewrite the person's long-term reflection memor
 Both places decide from the same list of phrases, so the screen and the analysis always
 agree about which entries are crisis entries.
 
+The worker also applies a broader part-specific gate before suggesting part merges or exposing
+system relationship edges. Mobile uses the same generated part-specific terms when displaying
+those edges.
+
 ## Why
 
 A journal that analyzes feelings must not answer a person in crisis with an interpretation

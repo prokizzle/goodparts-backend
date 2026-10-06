@@ -42,6 +42,7 @@ on:
       - "scripts/sync-crisis-signal.mjs"
       # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
       - "apps/goodparts/src/services/crisisSignal.ts"
+      - "apps/goodparts/src/services/partCrisisTerms.ts"
       - "backend/supabase/migrations/**"
       - "backend/supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
@@ -54,6 +55,7 @@ on:
       - "scripts/sync-crisis-signal.mjs"
       # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
       - "apps/goodparts/src/services/crisisSignal.ts"
+      - "apps/goodparts/src/services/partCrisisTerms.ts"
       - "backend/supabase/migrations/**"
       - "backend/supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"

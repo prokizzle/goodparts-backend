@@ -74,9 +74,9 @@ on:
   GoodParts Web files.
 - `.github/workflows/goodparts-web.yml` — reads the backend migrations.
 - `.github/workflows/backend-worker.yml` — reads the edge functions, the crisis-signal package
-  and its sync script.
+  and its sync script, plus the mobile generated crisis-signal copies.
 - `.github/workflows/backend-worker-integration.yml` — reads the crisis-signal package and its
-  sync script.
+  sync script, plus the mobile generated crisis-signal copies.
 - `.github/workflows/becomingone.yml` — reads the root notice and license scripts and their
   sweep data.
 - `.github/workflows/backend-pgtap.yml` — reads `backend/supabase/config.toml`, which

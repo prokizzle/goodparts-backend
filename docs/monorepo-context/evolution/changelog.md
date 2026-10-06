@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-06 — Owner-scoped system relationship corrections (GOO-953)
+
+- GoodParts can read eligible supportive relationships with owner-scoped evidence links and
+  dismiss or confirm a relationship. Corrections survive re-detection and merge lifecycle events.
+- The backend enforces app sessions, connector liveness, ownership, role/type and evidence gates;
+  the GoodParts reader removes crisis-adjacent candidates before display. See backend Decision 029.
+
 ## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
 
 - GoodParts can revisit a part, person, or situation with a transcript-matched line from a prior
@@ -680,3 +687,9 @@
   and the app hides the recent list rather than showing a wrong one, with a Sentry warning.
   There is no unfiltered fallback. Removing `p_kind` or either of its values needs that reader
   changed first.
+# 2026-10-06 — GOO-953 PR review fixes
+
+- Relationship-verdict collision transfer now searches by the row's current owner, preserving
+  verdicts while anonymous-account claim rows are still owned by the anonymous user.
+- The worker and GoodParts display gate now consume one generated part-specific crisis-term
+  list. Path filters and their read-set test include the new generated copies.

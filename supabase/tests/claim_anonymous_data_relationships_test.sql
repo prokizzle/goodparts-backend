@@ -7,7 +7,7 @@
 -- reference itself — and the CHECK is not deferrable, so it aborts the whole merge
 -- rather than leaving a bad row.
 begin;
-select plan(7);
+select plan(9);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -32,15 +32,15 @@ values
 
 -- Anna: critic -> pleaser. Both ends fold, so a naive re-point makes this row
 -- reference Ted's critic on BOTH sides.
-insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
+insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type, user_verdict, user_verdict_type, user_verdict_at)
 values ('c0000000-0000-0000-0000-0000000000a1', 'a1111111-1111-1111-1111-111111111111',
-        'd0000000-0000-0000-0000-0000000000a1', 'd0000000-0000-0000-0000-0000000000a2', 'protects');
+        'd0000000-0000-0000-0000-0000000000a1', 'd0000000-0000-0000-0000-0000000000a2', 'protects', 'dismissed', 'protects', now());
 
 -- Ted already has the same relationship between his own two parts, so the folded row
 -- would also duplicate his under unique (user_id, source, target).
-insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
+insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type, user_verdict, user_verdict_type, user_verdict_at)
 values ('c0000000-0000-0000-0000-0000000000b1', 'b2222222-2222-2222-2222-222222222222',
-        'd0000000-0000-0000-0000-0000000000b1', 'd0000000-0000-0000-0000-0000000000b2', 'protects');
+        'd0000000-0000-0000-0000-0000000000b1', 'd0000000-0000-0000-0000-0000000000b2', 'protects', 'confirmed', 'protects', now());
 
 insert into public.entries (id, user_id, transcript)
 values ('e0000000-0000-0000-0000-0000000000a1', 'a1111111-1111-1111-1111-111111111111', 'source entry');
@@ -100,4 +100,14 @@ select is(
      and r.user_id = 'b2222222-2222-2222-2222-222222222222'),
   1, 'evidence and its entry follow the relationship through the account claim');
 
+select is(
+  (select user_verdict from public.part_relationships
+    where id = 'c0000000-0000-0000-0000-0000000000b1'),
+  'dismissed', 'incoming dismissal overrides the destination edge confirmation');
+select is(
+  (select user_verdict_type from public.part_relationships
+    where id = 'c0000000-0000-0000-0000-0000000000b1'),
+  'protects', 'the destination survivor retains the dismissed edge type');
+
+select * from finish();
 rollback;
