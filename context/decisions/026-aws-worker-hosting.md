@@ -75,6 +75,32 @@ tracked separately. Cloud Run remains the
 production host until the cutover gate is satisfied; neither cost savings nor webhook
 delivery on AWS is claimed before that happens.
 
+- **2026-10-06:** IAM bootstrap created the `GoodPartsWorkerDeploy` assumable role. The
+  stack is `CREATE_COMPLETE` with one `t4g.micro` (`i-02180385534a106c3`, Elastic IP
+  `44.219.70.203`) in `us-east-1a`, online in SSM. `worker.goodparts.ai` resolves to that
+  Elastic IP and public HTTPS `/host-ready` returns 200. `/health` returns 502 because no
+  worker or secrets have been activated; Cloud Run remains production.
+- **Deployment-role scope (checked-in policy).** The role writes no IAM policy, creates no role
+  and creates no stack resource (no `RunInstances`, `CreateVolume`, `CreateSecurityGroup` or
+  `AllocateAddress`). It attaches only administrator-owned policies to the host role:
+  `GoodPartsWorkerSsmCore` (`AmazonSSMManagedInstanceCore` without account-wide
+  `ssm:GetParameter(s)`), `GoodPartsBedrockInvoke` and `GoodPartsWorkerRuntime`. Its stack
+  changes are limited to `goodparts-worker`, Elastic IP and security-group changes to the
+  stack's tagged resources, and parameter writes to `/goodparts-worker/*`. Through
+  `ssm:SendCommand` a holder can act as the host role, which reaches the worker's own
+  parameters and Bedrock and nothing else in the account. `deploy-config` applies only
+  reviewed in-place change sets limited to security-group rules
+  (`DEPLOY_ROLE_UPDATES`); instance actions are scoped by the reserved stack tag, not `Name`; creation, replacement, IAM changes and AMI moves
+  are administrator updates (runbook: Administrator updates). `AmiId` is pinned to the
+  running instance's AMI, so a new Amazon Linux image cannot replace the worker.
+- **Open, owner action.** The live role still runs an earlier, broader draft (inline-policy
+  writes on and creation of the host role, instance launch) and still trusts `iam-bootstrap`,
+  which conflicts with the rule that `iam-bootstrap` only creates identities. In order:
+  create `GoodPartsWorkerSsmCore` and `GoodPartsWorkerRuntime`; replace the live role's policy
+  with the checked-in one; run the host-role migration as an administrator update; only then
+  create `goodparts-worker-deployer` with only `sts:AssumeRole` on the role, apply the trust
+  policy and repoint the profile.
+
 ## Related
 
 - [Backend Technology Stack](001-tech-stack.md)

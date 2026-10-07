@@ -17,6 +17,31 @@
 - [Decision 030](../decisions/030-person-duplicate-name-evidence.md) records the false-positive
   evidence and the accepted recall tradeoff.
 
+## 2026-10-06 — EC2 worker host provisioned (GOO-945)
+
+- IAM bootstrap created the `GoodPartsWorkerDeploy` role. The checked-in policy is
+  worker-scoped: it writes no IAM policy and creates no role or stack resource, attaches only
+  administrator-owned policies to the host role (`GoodPartsWorkerSsmCore` replaces
+  `AmazonSSMManagedInstanceCore`, whose account-wide parameter reads it drops), and limits
+  Elastic IP, security-group and parameter writes to the stack's resources. `deploy-config`
+  now applies only reviewed in-place changes to security-group rules; creation, replacement, IAM changes and AMI
+  moves are administrator updates, and `AmiId` is pinned to the running host's AMI. Its trust
+  and policy are versioned in
+  [`worker/aws/deploy-role-trust.json`](../../worker/aws/deploy-role-trust.json) and
+  [`worker/aws/deploy-role-policy.json`](../../worker/aws/deploy-role-policy.json). The
+  checked-in trust names a dedicated `goodparts-worker-deployer` user, not `iam-bootstrap`.
+  The live role still runs an earlier, broader draft. Open owner action, in order: create the
+  two managed policies, apply the role policy, run the host-role migration as an administrator,
+  then create the user and apply the trust.
+- The checked-in CloudFormation stack is `CREATE_COMPLETE`: one `t4g.micro` is running and
+  online in SSM at `44.219.70.203`. IMDSv2 is required and only ports 80/443 are public.
+- `worker.goodparts.ai` resolves to the stack Elastic IP and public HTTPS `/host-ready`
+  returns 200. `/health` returns 502 until the worker is activated.
+- The deployment command reads the Caddy proxy digest from the `Digest:` line of Buildx's
+  `imagetools inspect` summary and refuses to prepare without it.
+- Cloud Run remains the production consumer; no worker container or secrets were activated.
+  See [decision 026](../decisions/026-aws-worker-hosting.md).
+
 ## 2026-10-06 — Claim-fold verdict preservation (GOO-953)
 
 - Corrected the verdict-transfer trigger to compare folded endpoints before incoming edge

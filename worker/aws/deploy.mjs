@@ -107,6 +107,12 @@ export function releaseCommand(mode, image, domain, proxyImage) {
   const config = Buffer.from(JSON.stringify(runtime)).toString('base64');
   return `set -eu\ninstall -d -m 700 /opt/goodparts-worker\nprintf '%s' '${script}' | base64 -d > /opt/goodparts-worker/release.sh\nprintf '%s' '${config}' | base64 -d > /opt/goodparts-worker/runtime.json\nbash /opt/goodparts-worker/release.sh ${mode} '${image}' '${domain}' '${proxyImage}'`;
 }
+// Buildx's default `imagetools inspect` summary names the index digest on its own `Digest:` line.
+export function imageDigest(inspectOutput) {
+  const digest = inspectOutput.match(/^Digest:\s+(sha256:[a-f0-9]{64})\s*$/m)?.[1];
+  if (!digest) throw new Error('Could not resolve immutable Caddy proxy digest');
+  return digest;
+}
 export async function sendRelease(run, outputs, mode, image, proxyImage, sleep = ms => new Promise(r => setTimeout(r, ms))) {
   const dir = mkdtempSync(join(tmpdir(), 'goodparts-release-'));
   try {
@@ -168,7 +174,7 @@ export async function deploy(options = {}, dependencies = {}) {
   if (!options.prepare) verifyCloudRun(run, outputs.WorkerDomain);
   const image = options.image ?? buildImage(run, outputs.RepositoryUri);
   assertImage(image, outputs.RepositoryUri);
-  const proxyDigest = run('docker', ['buildx', 'imagetools', 'inspect', runtime.proxyImage, '--format', '{{.Manifest.Digest}}']).trim();
+  const proxyDigest = imageDigest(run('docker', ['buildx', 'imagetools', 'inspect', runtime.proxyImage]));
   const proxyImage = `caddy@${proxyDigest}`;
   await send(run, outputs, 'prepare', image, proxyImage);
   await health(outputs.WorkerDomain);

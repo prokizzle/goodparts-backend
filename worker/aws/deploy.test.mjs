@@ -1,9 +1,9 @@
 // Hosting safety contracts: no second consumer, schema before code, old callbacks remain usable.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import http from "node:http";
-import { assertNoCloudRunConsumers, deploy, runtime, validateRuntime } from "./deploy.mjs";
-import { assertPublicRoute } from "./deploy-config.mjs";
+import { assertNoCloudRunConsumers, deploy, imageDigest, runtime, validateRuntime } from "./deploy.mjs";
+import { adminOnlyChanges, assertPublicRoute, configure } from "./deploy-config.mjs";
 import { secretSource } from "./copy-secrets.mjs";
 import { cutover } from "./cutover.mjs";
 import { createRelay, relayTarget } from "./relay/index.mjs";
@@ -13,6 +13,16 @@ const digest = "a".repeat(64);
 const repository = "063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker";
 const image = `${repository}@sha256:${digest}`;
 const domain = "worker.example.test";
+const proxyDigest = "b".repeat(64);
+const inspectOutput = (lines = [`Digest:    sha256:${proxyDigest}`]) => [
+  "Name:      docker.io/library/caddy:2-alpine",
+  "MediaType: application/vnd.oci.image.index.v1+json",
+  ...lines,
+  "",
+  "Manifests:",
+  `  Name:      docker.io/library/caddy:2-alpine@sha256:${"c".repeat(64)}`,
+  "  Platform:  linux/arm64",
+].join("\n");
 const outputs = { InstanceId: "i-abc", RepositoryUri: repository, WorkerIp: "192.0.2.10", WorkerDomain: domain };
 function relayRevision(name = "goodparts-worker-relay") {
   return {
@@ -21,7 +31,7 @@ function relayRevision(name = "goodparts-worker-relay") {
     spec: { containers: [{ command: ["node"], args: ["/relay/index.mjs"], env: [{ name: "RELAY_TARGET", value: `https://${domain}` }] }] },
   };
 }
-function fixture(cloudRun = [], migrationFailure = false) {
+function fixture(cloudRun = [], migrationFailure = false, proxyInspect = inspectOutput()) {
   const events = [];
   const run = vi.fn((bin, args) => {
     events.push(`${bin} ${args.join(" ")}`);
@@ -30,7 +40,7 @@ function fixture(cloudRun = [], migrationFailure = false) {
       Outputs: Object.entries(outputs).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue })) }] });
     if (bin === "aws" && args[0] === "ec2") return JSON.stringify({ Reservations: [{ Instances: [{ InstanceId: outputs.InstanceId }] }] });
     if (bin === "gcloud") return JSON.stringify(cloudRun);
-    if (bin === "docker") return `sha256:${digest}`;
+    if (bin === "docker") return proxyInspect;
     if (bin === "node" && args[0]?.includes("check-migrations-applied") && migrationFailure) throw new Error("pending migration");
     return "";
   });
@@ -38,6 +48,219 @@ function fixture(cloudRun = [], migrationFailure = false) {
   const deps = { run, send, dns: async () => [{ address: outputs.WorkerIp }], health: async () => {} };
   return { events, deps, send };
 }
+
+describe("deployment role policy", () => {
+  const policy = JSON.parse(readFileSync(new URL("./deploy-role-policy.json", import.meta.url), "utf8"));
+  const statements = policy.Statement;
+  const actions = (s) => [].concat(s.Action);
+  const granting = (action) => statements.filter(s => actions(s).includes(action));
+  it("cannot write a policy document onto any role or create a role", () => {
+    for (const action of ["iam:PutRolePolicy", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:CreateRole",
+      "iam:UpdateAssumeRolePolicy", "iam:PutRolePermissionsBoundary", "iam:DeleteRolePermissionsBoundary",
+      // Tagging the host role would let a holder satisfy aws:PrincipalTag conditions elsewhere; deleting
+      // it or its inline policy is part of administrator-run IAM changes only.
+      "iam:TagRole", "iam:UntagRole", "iam:DeleteRole", "iam:DeleteRolePolicy"]) {
+      expect(granting(action), action).toEqual([]);
+    }
+  });
+  it("attaches only the admin-owned worker policies, with a condition that is never vacuous", () => {
+    const [attach] = granting("iam:AttachRolePolicy");
+    expect(attach.Condition).toEqual({ ArnEquals: { "iam:PolicyARN": [
+      "arn:aws:iam::063331380238:policy/GoodPartsWorkerSsmCore",
+      "arn:aws:iam::063331380238:policy/GoodPartsBedrockInvoke",
+      "arn:aws:iam::063331380238:policy/GoodPartsWorkerRuntime",
+    ] } });
+    // Detaching the AWS-managed core is allowed so the host can move off it; attaching it is not.
+    expect(granting("iam:DetachRolePolicy")[0].Condition.ArnEquals["iam:PolicyARN"])
+      .toContain("arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore");
+    expect(JSON.stringify(policy)).not.toContain("ForAllValues:ArnEquals");
+  });
+  it("creates no stack resource: launch, disk, security group and address creation are administrator steps", () => {
+    for (const action of ["ec2:RunInstances", "ec2:CreateVolume", "ec2:CreateSecurityGroup", "ec2:AllocateAddress", "ec2:CreateTags"]) {
+      expect(granting(action), action).toEqual([]);
+    }
+  });
+  it("passes the host role only to EC2", () => {
+    const [pass] = granting("iam:PassRole");
+    expect(pass.Resource).toBe("arn:aws:iam::063331380238:role/goodparts-worker-HostRole-*");
+    expect(pass.Condition).toEqual({ StringEquals: { "iam:PassedToService": "ec2.amazonaws.com" } });
+  });
+  it("changes only the stack's Elastic IP", () => {
+    for (const action of ["ec2:ReleaseAddress", "ec2:AssociateAddress", "ec2:DisassociateAddress"]) {
+      for (const s of granting(action)) {
+        expect(s.Resource, action).not.toBe("*");
+        expect(s.Condition.StringEquals["aws:ResourceTag/aws:cloudformation:stack-name"], action).toBe("goodparts-worker");
+      }
+    }
+  });
+  it("writes secrets only under the worker parameter path", () => {
+    expect(granting("ssm:PutParameter").map(s => s.Resource))
+      .toEqual(["arn:aws:ssm:us-east-1:063331380238:parameter/goodparts-worker/*"]);
+    expect(runtime.parameterPath).toBe("/goodparts-worker/");
+  });
+  it("gives the host role only admin-owned policies, none reading parameters account-wide", () => {
+    const template = readFileSync(new URL("./infrastructure.yaml", import.meta.url), "utf8");
+    expect(template).not.toMatch(/^\s+Policies:/m);
+    expect(template).not.toContain("arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore");
+    expect(template).toContain("policy/GoodPartsWorkerSsmCore");
+    expect(template).toContain("policy/GoodPartsWorkerRuntime");
+    const core = JSON.parse(readFileSync(new URL("./worker-ssm-core-policy.json", import.meta.url), "utf8"));
+    expect(JSON.stringify(core)).not.toMatch(/ssm:GetParameter/);
+  });
+  it("scopes instance actions by the reserved stack tag, never the spoofable Name tag", () => {
+    expect(JSON.stringify(policy)).not.toContain("aws:ResourceTag/Name");
+    for (const action of ["ec2:TerminateInstances", "ec2:StartInstances", "ec2:StopInstances"]) {
+      const [s] = granting(action);
+      expect(s.Condition.StringEquals["aws:ResourceTag/aws:cloudformation:stack-name"], action).toBe("goodparts-worker");
+    }
+    const onInstances = granting("ssm:SendCommand").filter(s => [].concat(s.Resource).some(r => r.includes(":instance/")));
+    expect(onInstances).toHaveLength(1);
+    expect(onInstances[0].Condition.StringEquals["aws:ResourceTag/aws:cloudformation:stack-name"]).toBe("goodparts-worker");
+  });
+  it("pins the AMI instead of resolving the latest one on every update", () => {
+    const template = readFileSync(new URL("./infrastructure.yaml", import.meta.url), "utf8");
+    expect(template).toMatch(/AmiId:\n(\s+#.*\n)*\s+Type: AWS::EC2::Image::Id\n/);
+    expect(template).not.toContain("AWS::SSM::Parameter::Value");
+  });
+});
+
+describe("infrastructure change review", () => {
+  const DEFAULT_PROPERTY = { SecurityGroup: "SecurityGroupIngress", Repository: "LifecyclePolicy" };
+  const change = (LogicalResourceId, Action = "Modify", Replacement = "False",
+    targets = [["Properties", DEFAULT_PROPERTY[LogicalResourceId] ?? "UserData"]]) =>
+    ({ Action, LogicalResourceId, Replacement, Details: targets.map(([Attribute, Name]) => ({ Target: { Attribute, Name } })) });
+  it("lets the deployment role apply only in-place, non-IAM modifications", () => {
+    expect(adminOnlyChanges([change("SecurityGroup"),
+      change("SecurityGroup", "Modify", "False", [["Properties", "SecurityGroupEgress"]])])).toEqual([]);
+    expect(adminOnlyChanges([change("Host", "Modify", "True"), change("Host", "Modify", "Conditional")]))
+      .toEqual(["replace Host", "replace Host"]);
+    expect(adminOnlyChanges([change("SecurityGroup", "Add"), change("WorkerIp", "Remove")]))
+      .toEqual(["Add SecurityGroup", "Remove WorkerIp"]);
+    expect(adminOnlyChanges([change("HostRole"), change("HostProfile")]))
+      .toEqual(["IAM change to HostRole", "IAM change to HostProfile"]);
+  });
+  it("refuses in-place changes the deployment role's policy cannot apply or roll back", () => {
+    // Host updates need ModifyInstanceAttribute and tag writes, which the role does not hold; a
+    // UserData edit would stop the worker, fail, and fail its rollback the same way.
+    expect(adminOnlyChanges([change("Host")])).toEqual(["update Host.UserData"]);
+    expect(adminOnlyChanges([change("SecurityGroup", "Modify", "False", [["Tags", "Tags"]])]))
+      .toEqual(["update SecurityGroup.Tags"]);
+    // The ECR update handler reads and deletes the repository policy, which the role cannot do.
+    expect(adminOnlyChanges([change("Repository")])).toEqual(["update Repository.LifecyclePolicy"]);
+    expect(adminOnlyChanges([change("WorkerIp", "Modify", "False", [["Properties", "Tags"]])]))
+      .toEqual(["update WorkerIp.Tags"]);
+    expect(adminOnlyChanges([{ Action: "Modify", LogicalResourceId: "SecurityGroup", Replacement: "False" }]))
+      .toEqual(["update SecurityGroup (no change details)"]);
+  });
+
+  const vpc = "vpc-0a1b";
+  const subnet = "subnet-0c2d";
+  function cfn({ exists: initiallyExists = true, changes = [], status = "CREATE_COMPLETE", reason, stackStatus = "UPDATE_COMPLETE", describeError } = {}) {
+    const calls = [];
+    let exists = initiallyExists;
+    const run = vi.fn((bin, args) => {
+      calls.push(args.slice(0, 2).join(" "));
+      const [svc, op] = args;
+      if (op === "execute-change-set") exists = true;
+      if (svc === "sts") return JSON.stringify({ Account: runtime.account });
+      if (op === "describe-subnets") return JSON.stringify({ Subnets: [{ VpcId: vpc }] });
+      if (op === "describe-route-tables") {
+        return JSON.stringify({ RouteTables: [{ Routes: [{ DestinationCidrBlock: "0.0.0.0/0", State: "active", GatewayId: "igw-1" }] }] });
+      }
+      if (op === "describe-stacks") {
+        if (describeError) throw new Error(describeError);
+        if (!exists) throw new Error(`Stack with id ${runtime.stack} does not exist`);
+        return JSON.stringify({ Stacks: [{ StackStatus: stackStatus,
+          Outputs: Object.entries(outputs).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue })) }] });
+      }
+      if (op === "describe-instances") return JSON.stringify({ Reservations: [{ Instances: [{ ImageId: "ami-0aaa" }] }] });
+      if (op === "get-parameter") return JSON.stringify({ Parameter: { Value: "ami-0bbb" } });
+      if (op === "describe-change-set") {
+        return JSON.stringify({ Status: status, StatusReason: reason, Changes: changes.map(ResourceChange => ({ ResourceChange })) });
+      }
+      return "";
+    });
+    const createArgs = () => run.mock.calls.map(([, a]) => a).find(a => a[1] === "create-change-set");
+    return { run, calls, createArgs };
+  }
+  const opts = (extra = {}) => ({ vpc, subnet, domain, ...extra });
+  beforeEach(() => { vi.spyOn(console, "log").mockImplementation(() => {}); });
+
+  it("passes the running host's AMI, so a newly published image cannot replace it", () => {
+    const f = cfn({ changes: [change("SecurityGroup")] });
+    configure(opts(), f.run);
+    expect(f.createArgs()).toContain("ParameterKey=AmiId,ParameterValue=ami-0aaa");
+    expect(f.createArgs()).toContain("UPDATE");
+    expect(f.calls).toContain("cloudformation execute-change-set");
+  });
+  it("refuses a replacement or an IAM change without --admin and discards the change set", () => {
+    for (const changes of [[change("Host", "Modify", "True")], [change("HostRole")]]) {
+      const f = cfn({ changes });
+      expect(() => configure(opts(), f.run)).toThrow(/Administrator update required/);
+      expect(f.calls).toContain("cloudformation delete-change-set");
+      expect(f.calls).not.toContain("cloudformation execute-change-set");
+    }
+  });
+  it("applies an administrator's IAM migration only with --admin", () => {
+    const f = cfn({ changes: [change("HostRole")] });
+    configure(opts({ admin: true }), f.run);
+    expect(f.calls).toContain("cloudformation execute-change-set");
+  });
+  it("executes nothing for an empty change set or a dry run", () => {
+    const empty = cfn({ status: "FAILED", reason: "The submitted information didn't contain changes." });
+    configure(opts(), empty.run);
+    expect(empty.calls).not.toContain("cloudformation execute-change-set");
+    const dry = cfn({ changes: [change("SecurityGroup")] });
+    configure(opts({ dryRun: true }), dry.run);
+    expect(dry.calls).toContain("cloudformation delete-change-set");
+    expect(dry.calls).not.toContain("cloudformation execute-change-set");
+  });
+  it("leaves creating the stack to an administrator", () => {
+    const f = cfn({ exists: false });
+    expect(() => configure(opts(), f.run)).toThrow(/Creating the stack is an administrator update/);
+    expect(f.calls).not.toContain("cloudformation create-change-set");
+    const admin = cfn({ exists: false, changes: [change("Host", "Add")] });
+    configure(opts({ admin: true }), admin.run);
+    expect(admin.createArgs()).toContain("ParameterKey=AmiId,ParameterValue=ami-0bbb");
+    expect(admin.createArgs()).toContain("CREATE");
+  });
+  it("stops on a describe-stacks error instead of reading it as a missing stack", () => {
+    const f = cfn({ describeError: "An error occurred (ExpiredToken): The security token included in the request is expired" });
+    expect(() => configure(opts({ admin: true }), f.run)).toThrow(/ExpiredToken/);
+    expect(f.calls).not.toContain("cloudformation create-change-set");
+  });
+  it("treats an empty REVIEW_IN_PROGRESS stack as not yet created, and removes the one a reviewed create leaves", () => {
+    const review = cfn({ stackStatus: "REVIEW_IN_PROGRESS", changes: [change("Host", "Add")] });
+    configure(opts({ admin: true, dryRun: true }), review.run);
+    expect(review.createArgs()).toContain("CREATE");
+    expect(review.calls).toContain("cloudformation delete-change-set");
+    expect(review.calls).toContain("cloudformation delete-stack");
+    const refused = cfn({ exists: false, status: "FAILED", reason: "Template error" });
+    expect(() => configure(opts({ admin: true }), refused.run)).toThrow(/Change set failed/);
+    expect(refused.calls).toContain("cloudformation delete-stack");
+    const update = cfn({ changes: [change("SecurityGroup")] });
+    configure(opts({ dryRun: true }), update.run);
+    expect(update.calls).not.toContain("cloudformation delete-stack");
+  });
+});
+
+describe("Caddy proxy digest", () => {
+  it("reads the index digest from the imagetools summary, not a platform manifest", () => {
+    expect(imageDigest(inspectOutput())).toBe(`sha256:${proxyDigest}`);
+  });
+  it("refuses output without a well-formed Digest line", () => {
+    expect(() => imageDigest(inspectOutput([]))).toThrow("Could not resolve immutable Caddy proxy digest");
+    expect(() => imageDigest(inspectOutput(["Digest:    sha256:short"]))).toThrow(/Caddy proxy digest/);
+  });
+  it("pins the prepared proxy by digest and sends nothing when the digest is missing", async () => {
+    const f = fixture([{}]);
+    await deploy({ prepare: true, image }, f.deps);
+    expect(f.send).toHaveBeenCalledWith(f.deps.run, outputs, "prepare", image, `caddy@sha256:${proxyDigest}`);
+    const m = fixture([{}], false, inspectOutput([]));
+    await expect(deploy({ prepare: true, image }, m.deps)).rejects.toThrow(/Caddy proxy digest/);
+    expect(m.send).not.toHaveBeenCalled();
+  });
+});
 
 describe("AWS activation gates", () => {
   it("refuses an old Cloud Run revision even when it receives zero traffic", async () => {

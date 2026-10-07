@@ -10,8 +10,10 @@ Parameters:
     AllowedPattern: '([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}'
     Description: Public DNS hostname whose A record will point to WorkerIp.
   AmiId:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    # A literal AMI id, never the SSM "latest" path: ImageId replaces the instance, so a
+    # newly published AMI must not replace the worker on an unrelated update. deploy-config
+    # passes the running host's AMI; only an administrator changes it (README).
+    Type: AWS::EC2::Image::Id
 Resources:
   Repository:
     Type: AWS::ECR::Repository
@@ -36,26 +38,14 @@ Resources:
               Service: ec2.amazonaws.com
             Action: sts:AssumeRole
       ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        # AmazonSSMManagedInstanceCore minus ssm:GetParameter(s) on "*", from
+        # worker-ssm-core-policy.json, so the host reads no parameter outside /goodparts-worker/.
+        - !Sub arn:aws:iam::${AWS::AccountId}:policy/GoodPartsWorkerSsmCore
         # The existing policy enumerates the same four models as BEDROCK_MODEL_SPECS.
         - !Sub arn:aws:iam::${AWS::AccountId}:policy/GoodPartsBedrockInvoke
-      Policies:
-        - PolicyName: WorkerRuntime
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              - Effect: Allow
-                Action: ecr:GetAuthorizationToken
-                Resource: '*'
-              - Effect: Allow
-                Action:
-                  - ecr:BatchCheckLayerAvailability
-                  - ecr:GetDownloadUrlForLayer
-                  - ecr:BatchGetImage
-                Resource: !GetAtt Repository.Arn
-              - Effect: Allow
-                Action: ssm:GetParametersByPath
-                Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/goodparts-worker/*
+        # ECR pull and SSM parameter read, from worker-runtime-policy.json. An administrator
+        # owns it, so the deployment role never writes a policy this role carries.
+        - !Sub arn:aws:iam::${AWS::AccountId}:policy/GoodPartsWorkerRuntime
   HostProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:

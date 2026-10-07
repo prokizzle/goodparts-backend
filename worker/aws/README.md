@@ -11,20 +11,120 @@ At 730 hours/month, the planning cost is approximately $11.06 for compute, IPv4 
 plus ECR storage and traffic. Confirm it against the actual AWS bill; the planning saving
 is approximately $45/month. Firebase's separate budget alerts stay.
 
-## Prepare infrastructure and secrets
+## Deployment role
 
-Use Node 24.13+, AWS CLI, gcloud, Supabase CLI, and Docker with buildx. The deployment
-identity needs CloudFormation/EC2/IAM/ECR/SSM access in this account; the instance's
-runtime role is separate and uses the existing `GoodPartsBedrockInvoke` policy.
-All commands below run from `backend/`. Supply an authorized `AWS_PROFILE`; the
-Bedrock-only local identity is insufficient for deployment.
+The worker is deployed through the `GoodPartsWorkerDeploy` role. Its trust and scoped
+permissions are checked in as `deploy-role-trust.json` and `deploy-role-policy.json`.
+`iam-bootstrap` only creates identities and profiles. It never deploys, and it is never a
+`source_profile` for deployment work.
+
+What the role can and cannot do:
+
+- **It writes no IAM policy, creates no role, and cannot tag or delete the host role** (tags
+  could satisfy `aws:PrincipalTag` conditions elsewhere). It can attach only three administrator-owned
+  managed policies to the host role: `GoodPartsWorkerSsmCore` (`worker-ssm-core-policy.json`),
+  `GoodPartsBedrockInvoke` and `GoodPartsWorkerRuntime` (`worker-runtime-policy.json`: ECR pull
+  and `/goodparts-worker/` parameter read). It may detach the AWS-managed
+  `AmazonSSMManagedInstanceCore` but never attach it, because that policy allows
+  `ssm:GetParameter(s)` on every parameter in the account. `GoodPartsWorkerSsmCore` is the same
+  policy (version of 2019-05-23) without those two actions.
+- **It creates no stack resource.** `RunInstances`, `CreateVolume`, `CreateSecurityGroup`,
+  `AllocateAddress` and create-time tagging are not granted. The only in-place updates
+  `deploy-config` lets it apply are security-group rules (`DEPLOY_ROLE_UPDATES`). Any Host
+  property, any Tags change, Repository settings (the ECR update handler reads and deletes the
+  repository policy) and anything else is an administrator update, because the role lacks the modify
+  permissions and CloudFormation would fail midway and fail its rollback the same way. It can
+  also change the stack's Elastic IP association, stop or start the instance (both scoped by the
+  reserved `aws:cloudformation:stack-name` tag, never the editable `Name` tag), push images, write `/goodparts-worker/*` parameters (SecureString on the
+  AWS-managed `aws/ssm` key, so no KMS grant is needed) and run commands on the worker.
+- **What it can still reach:** through `ssm:SendCommand` it acts as the host role, so it can read
+  the worker's own parameters and call Bedrock. That is the access a deploy needs; it is
+  bounded by the three policies above.
+
+### Administrator updates
+
+A reviewed create (`--dry-run --admin` on a missing stack) deletes the empty `REVIEW_IN_PROGRESS`
+stack the CREATE change set leaves, as does a refused or failed create. `deploy-config` stops on
+any `describe-stacks` error other than "does not exist" instead of treating it as a missing stack.
+
+`deploy-config.sh` never applies infrastructure blindly. It creates a change set, prints it, and
+refuses (deleting the change set) when any change adds, removes or replaces a resource, or
+touches `HostRole` or `HostProfile`. Those need an administrator profile and `--admin`:
+
+- creating the stack, or replacing `Host`, `SecurityGroup` or `WorkerIp`;
+- any IAM change, including the one-time move of the host role from the inline `WorkerRuntime`
+  policy and `AmazonSSMManagedInstanceCore` to the managed policies. Under the deployment role
+  that update could not roll back (rollback needs `iam:PutRolePolicy`), so a failure would leave
+  the stack in `UPDATE_ROLLBACK_FAILED`;
+- moving to a new AMI. `AmiId` is a literal id: `deploy-config` passes the running instance's
+  AMI on every update, so a newly published Amazon Linux image never replaces the worker. A
+  new stack takes the latest AL2023 arm64 AMI. Changing it replaces the instance, which comes
+  up without the worker: run a code release afterwards, and plan it as an outage after cutover.
+
+If an administrator update fails and the stack is left in `UPDATE_ROLLBACK_FAILED`, recover as
+the administrator, then re-run the update:
 
 ```bash
-export AWS_PROFILE=<deployment-profile>
-export WORKER_VPC_ID=<vpc-id>
+aws cloudformation continue-update-rollback --stack-name goodparts-worker --region us-east-1 \
+  --resources-to-skip HostRole   # only the resources the rollback could not restore
+aws cloudformation wait stack-rollback-complete --stack-name goodparts-worker --region us-east-1
+```
+
+A skipped resource keeps its updated state; the next `--admin` update reconciles it with the
+template.
+
+### Owner follow-up, in this order
+
+The live role was created from an earlier, broader draft (it can write inline policies on, and
+create, the host role, and launch instances), and it still trusts `iam-bootstrap`.
+
+1. Create `GoodPartsWorkerSsmCore` and `GoodPartsWorkerRuntime`.
+2. Replace the live role's inline policy with `deploy-role-policy.json`.
+3. As an administrator, run `./worker/deploy-config.sh --admin` (after `--dry-run --admin`
+   shows only the `HostRole` modification) to move the host role onto the managed policies.
+4. Only then create `goodparts-worker-deployer` (its only permission: `sts:AssumeRole` on
+   `GoodPartsWorkerDeploy`), apply `deploy-role-trust.json` and repoint the profile.
+
+The administrator commands, from `backend/`:
+
+```bash
+aws iam create-policy --policy-name GoodPartsWorkerSsmCore \
+  --description 'GoodParts worker host: SSM agent without account-wide parameter reads' \
+  --policy-document file://worker/aws/worker-ssm-core-policy.json
+aws iam create-policy --policy-name GoodPartsWorkerRuntime \
+  --description 'GoodParts worker host: ECR pull and /goodparts-worker/ parameter read' \
+  --policy-document file://worker/aws/worker-runtime-policy.json
+aws iam put-role-policy --role-name GoodPartsWorkerDeploy \
+  --policy-name GoodPartsWorkerDeploy \
+  --policy-document file://worker/aws/deploy-role-policy.json
+aws iam update-assume-role-policy --role-name GoodPartsWorkerDeploy \
+  --policy-document file://worker/aws/deploy-role-trust.json   # step 4, once the user exists
+```
+
+Refresh a managed policy with `create-policy-version --set-as-default`. Then configure the role
+profile on top of the deployer user's own profile:
+
+```bash
+aws configure set role_arn arn:aws:iam::063331380238:role/GoodPartsWorkerDeploy \
+  --profile goodparts-worker-deploy
+aws configure set source_profile goodparts-worker-deployer --profile goodparts-worker-deploy
+aws configure set role_session_name goodparts-worker-deploy --profile goodparts-worker-deploy
+aws configure set region us-east-1 --profile goodparts-worker-deploy
+```
+
+## Prepare infrastructure and secrets
+
+Use Node 24.13+, AWS CLI, gcloud, Supabase CLI, and Docker with buildx. Routine updates run
+as the `GoodPartsWorkerDeploy` role through the `goodparts-worker-deploy` profile above;
+creating the stack is an [administrator update](#administrator-updates) with `--admin`. The
+Bedrock-only profile is insufficient for deployment.
+
+```bash
+export AWS_PROFILE=goodparts-worker-deploy
+export WORKER_VPC_ID=<vpc-id>          # must match deploy-role-policy.json
 export WORKER_SUBNET_ID=<public-subnet-id>
-export WORKER_DOMAIN=<worker-hostname>
-./worker/deploy-config.sh --dry-run
+export WORKER_DOMAIN=worker.goodparts.ai
+./worker/deploy-config.sh --dry-run   # creates, prints and deletes a change set
 ./worker/deploy-config.sh
 ```
 
@@ -33,7 +133,8 @@ gateway. Bootstrap installs the host tools and starts **no worker**. The stack p
 Elastic IP; create a DNS A record for the hostname pointing only to that address.
 Do not create an AAAA record: this stack uses IPv4. Domain registration/DNS is external
 to the template. Infrastructure updates preserve the deployed container on an unchanged
-instance; replacing an instance requires a subsequent code release.
+instance; replacing an instance is an administrator update and requires a subsequent code
+release.
 
 Copy secrets while the original worker is still the traffic-serving Cloud Run revision:
 

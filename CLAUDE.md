@@ -73,7 +73,7 @@ CI (`.github/workflows/` at the repo root): `backend-migration-lint.yml` (Squawk
 Deploying the worker to AWS (GOO-945), from `backend/`:
 
 ```bash
-./worker/deploy-config.sh --dry-run  # verify account and public subnet; show infrastructure command
+./worker/deploy-config.sh --dry-run  # verify account and public subnet; print the change set, then delete it
 ./worker/deploy.sh --prepare        # immutable image, native role and HTTPS; no queue consumer
 ./worker/deploy.sh                  # migrations first, then one AWS consumer
 ```
