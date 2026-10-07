@@ -23,7 +23,7 @@ import {
 // three names here would break files that never call the sweep at all. A namespace access
 // resolves at the call instead, which only the sweep and its own tests reach.
 import * as db from "./db.ts";
-import type { PipelineMessage, StrandedCompletion } from "./db.ts";
+import type { PipelineMessage, SeedMessage, StrandedCompletion } from "./db.ts";
 import {
   DB_CONNECTION_FINGERPRINT,
   createFailureStreak,
@@ -37,6 +37,7 @@ import { sendEntryPush } from "./push-sender.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { llmContext } from "./observability.ts";
+import { queueLength, timeJob } from "./job-telemetry.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 import { withLeases } from "./lease-keeper.ts";
 import { captureError } from "./sentry.ts";
@@ -148,244 +149,251 @@ async function processGroupSerially(
 /** Drain the transcription queue (async AssemblyAI submission for long audio). */
 export async function drainTranscription(): Promise<number> {
   const messages = await readJobs(config.queues.transcription);
+  const length = messages.length > 0 ? await queueLength(config.queues.transcription) : null;
   // Kept leased while the batch runs, so a long run is not redelivered or claimed out from
   // under this worker (GOO-751, lease-keeper.ts).
   await withLeases(config.queues.transcription, leasesOf(messages), () =>
-    transcribeBatch(messages),
+    transcribeBatch(messages, length),
   );
   return messages.length;
 }
 
-async function transcribeBatch(messages: PipelineMessage[]): Promise<void> {
+async function transcribeBatch(messages: PipelineMessage[], length: number | null): Promise<void> {
   for (const m of messages) {
     recordPass();
-    try {
-      // Poison by construction: a payload without a usable entry_id can never succeed,
-      // and every query below would raise 22P02 and leave the message for redelivery.
-      // Retire it instead of retrying forever. Nothing to fail — with no valid id
-      // there is no row to mark.
-      if (!isUuid(m.entryId)) {
-        console.warn("worker: retiring malformed message (no valid entry_id)", m.msgId);
-        await retireMessage(config.queues.transcription, m.msgId);
-        continue;
+    await timeJob(config.queues.transcription, m, length, () => transcribeOne(m));
+  }
+}
+
+/** One transcription message. A `return` before a retire leaves it for redelivery. */
+async function transcribeOne(m: PipelineMessage): Promise<void> {
+  try {
+    // Poison by construction: a payload without a usable entry_id can never succeed,
+    // and every query below would raise 22P02 and leave the message for redelivery.
+    // Retire it instead of retrying forever. Nothing to fail — with no valid id
+    // there is no row to mark.
+    if (!isUuid(m.entryId)) {
+      console.warn("worker: retiring malformed message (no valid entry_id)", m.msgId);
+      await retireMessage(config.queues.transcription, m.msgId);
+      return;
+    }
+    // Before the delivery ceiling. That path fails the entry, and for a take
+    // whose audio is already at AssemblyAI failing it discards the only copy.
+    // The audio row is read only once we know the account has withdrawn: the
+    // ceiling's re-own branch must still be able to hand off without it.
+    const transcriptionOwners = await entryOwners([m.entryId]).then(
+      (map) => map,
+      () => null,
+    );
+    if (transcriptionOwners === null) {
+      console.warn("worker: transcription withdrawal lookup failed, left for redelivery", m.entryId);
+      return;
+    }
+    const transcriptionGate = await collectionGate(transcriptionOwners.get(m.entryId) ?? m.userId);
+    if (transcriptionGate === "unknown") return;
+    if (transcriptionGate === "stop") {
+      const audio = await getEntryAudio(m.entryId).then(
+        (row) => row,
+        () => undefined,
+      );
+      if (audio === undefined) {
+        console.warn("worker: transcription audio lookup failed, left for redelivery", m.entryId);
+        return;
       }
-      // Before the delivery ceiling. That path fails the entry, and for a take
-      // whose audio is already at AssemblyAI failing it discards the only copy.
-      // The audio row is read only once we know the account has withdrawn: the
-      // ceiling's re-own branch must still be able to hand off without it.
-      const transcriptionOwners = await entryOwners([m.entryId]).then(
+      // The owner can move between the gate above and this read. Parking the
+      // leased message would discard the destination's only copy; the claim
+      // cannot rewrite a message this worker already holds.
+      let stillWithdrawn = true;
+      if (audio?.userId && audio.userId !== (transcriptionOwners.get(m.entryId) ?? m.userId)) {
+        const moved = await collectionGate(audio.userId);
+        if (moved === "unknown") return;
+        stillWithdrawn = moved === "stop";
+      }
+      if (stillWithdrawn) {
+        const action = transcriptionWithdrawalAction({
+          audioStillStored: !!audio?.audioPath,
+          submittedToVendor: !!audio?.transcriptProviderId,
+        });
+        if (action === "unrecoverable") {
+          // No audio and no provider id. Parking would leave the entry
+          // transcribing forever: the sweep and reinstatement both require an
+          // audio path, and no webhook can arrive. Fail it, as a missing upload.
+          const failed = await failEntryAndJob(
+            m.entryId,
+            "audio missing",
+            "audio_path missing",
+            { owner: audio?.userId || m.userId, entryStatus: "transcribing" },
+          );
+          if (!failed) {
+            const row = await getEntry(m.entryId).catch(() => undefined);
+            if (!row) {
+              console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
+              return;
+            }
+            // Already received or failed by an earlier delivery whose retire
+            // did not land. Retiring the message is what stops the loop.
+            if (row.status !== "failed" && row.status !== "received") {
+              console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
+              return;
+            }
+          }
+        } else if (action === "park") {
+          await parkWithdrawnMessage("transcription", m.msgId, m.entryId, audio?.userId || m.userId, m.generation);
+          return;
+        }
+        // park and withhold both retire the message and neither fails the entry.
+        // Withhold does NOT register the provider id: the deletion drain would
+        // erase it before the webhook has fetched the words. The webhook does
+        // that registration after the text is saved.
+        await retireMessage(config.queues.transcription, m.msgId);
+        console.warn("worker: transcription stopped for withdrawn account", m.entryId, action);
+        return;
+      }
+    }
+    if (m.readCt > config.maxAttempts) {
+      // Repeated redelivery does NOT imply a poison message. A take that was
+      // submitted to AssemblyAI successfully still gets redelivered whenever the
+      // retire didn't land (retireMessage threw, or the instance recycled between
+      // the submit and the retire), and each redelivery bumps readCt. Failing on
+      // count alone would mark a HEALTHY entry failed — one whose transcript
+      // AssemblyAI may already hold, and whose audio is already deleted, so the
+      // webhook (which only accepts entries still in 'transcribing') would then
+      // discard the real transcript: permanent loss of the recording.
+      //
+      // Same signal processTranscription uses for this exact case
+      // (pipeline.ts's transcriptProviderId branch): audio_path cleared AND a
+      // provider id set means an earlier attempt already submitted. Retire either
+      // way — that is what stops the redelivery loop — but only fail the entry when
+      // it was genuinely never submitted.
+      // A re-owned entry is not poison here either. claim_anonymous_data rewrites
+      // q_transcription, but pgmq.read has already leased THIS message, so the rewrite
+      // cannot reach it: the payload still names the anonymous uid while the entry row
+      // belongs to the destination. Without this check a claim landing on the last
+      // allowed delivery marks a healthy re-owned take failed — and its audio is already
+      // deleted, so there is nothing to retry into. Hand it over instead, as a fresh
+      // message (readCt 0) retired in the same transaction.
+      const owners = await entryOwners([m.entryId]).then(
         (map) => map,
         () => null,
       );
-      if (transcriptionOwners === null) {
-        console.warn("worker: transcription withdrawal lookup failed, left for redelivery", m.entryId);
-        continue;
+      if (owners === null) {
+        console.warn("worker: transcription owner lookup failed, left for redelivery", m.entryId);
+        return;
       }
-      const transcriptionGate = await collectionGate(transcriptionOwners.get(m.entryId) ?? m.userId);
-      if (transcriptionGate === "unknown") continue;
-      if (transcriptionGate === "stop") {
-        const audio = await getEntryAudio(m.entryId).then(
-          (row) => row,
-          () => undefined,
-        );
-        if (audio === undefined) {
-          console.warn("worker: transcription audio lookup failed, left for redelivery", m.entryId);
-          continue;
-        }
-        // The owner can move between the gate above and this read. Parking the
-        // leased message would discard the destination's only copy; the claim
-        // cannot rewrite a message this worker already holds.
-        let stillWithdrawn = true;
-        if (audio?.userId && audio.userId !== (transcriptionOwners.get(m.entryId) ?? m.userId)) {
-          const moved = await collectionGate(audio.userId);
-          if (moved === "unknown") continue;
-          stillWithdrawn = moved === "stop";
-        }
-        if (stillWithdrawn) {
-          const action = transcriptionWithdrawalAction({
-            audioStillStored: !!audio?.audioPath,
-            submittedToVendor: !!audio?.transcriptProviderId,
-          });
-          if (action === "unrecoverable") {
-            // No audio and no provider id. Parking would leave the entry
-            // transcribing forever: the sweep and reinstatement both require an
-            // audio path, and no webhook can arrive. Fail it, as a missing upload.
-            const failed = await failEntryAndJob(
-              m.entryId,
-              "audio missing",
-              "audio_path missing",
-              { owner: audio?.userId || m.userId, entryStatus: "transcribing" },
-            );
-            if (!failed) {
-              const row = await getEntry(m.entryId).catch(() => undefined);
-              if (!row) {
-                console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
-                continue;
-              }
-              // Already received or failed by an earlier delivery whose retire
-              // did not land. Retiring the message is what stops the loop.
-              if (row.status !== "failed" && row.status !== "received") {
-                console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
-                continue;
-              }
-            }
-          } else if (action === "park") {
-            await parkWithdrawnMessage("transcription", m.msgId, m.entryId, audio?.userId || m.userId, m.generation);
-            continue;
-          }
-          // park and withhold both retire the message and neither fails the entry.
-          // Withhold does NOT register the provider id: the deletion drain would
-          // erase it before the webhook has fetched the words. The webhook does
-          // that registration after the text is saved.
-          await retireMessage(config.queues.transcription, m.msgId);
-          console.warn("worker: transcription stopped for withdrawn account", m.entryId, action);
-          continue;
-        }
-      }
-      if (m.readCt > config.maxAttempts) {
-        // Repeated redelivery does NOT imply a poison message. A take that was
-        // submitted to AssemblyAI successfully still gets redelivered whenever the
-        // retire didn't land (retireMessage threw, or the instance recycled between
-        // the submit and the retire), and each redelivery bumps readCt. Failing on
-        // count alone would mark a HEALTHY entry failed — one whose transcript
-        // AssemblyAI may already hold, and whose audio is already deleted, so the
-        // webhook (which only accepts entries still in 'transcribing') would then
-        // discard the real transcript: permanent loss of the recording.
-        //
-        // Same signal processTranscription uses for this exact case
-        // (pipeline.ts's transcriptProviderId branch): audio_path cleared AND a
-        // provider id set means an earlier attempt already submitted. Retire either
-        // way — that is what stops the redelivery loop — but only fail the entry when
-        // it was genuinely never submitted.
-        // A re-owned entry is not poison here either. claim_anonymous_data rewrites
-        // q_transcription, but pgmq.read has already leased THIS message, so the rewrite
-        // cannot reach it: the payload still names the anonymous uid while the entry row
-        // belongs to the destination. Without this check a claim landing on the last
-        // allowed delivery marks a healthy re-owned take failed — and its audio is already
-        // deleted, so there is nothing to retry into. Hand it over instead, as a fresh
-        // message (readCt 0) retired in the same transaction.
-        const owners = await entryOwners([m.entryId]).then(
-          (map) => map,
-          () => null,
-        );
-        if (owners === null) {
-          console.warn("worker: transcription owner lookup failed, left for redelivery", m.entryId);
-          continue;
-        }
-        const currentOwner = owners.get(m.entryId);
-        if (!currentOwner) {
-          // The lookup SUCCEEDED and the entry is not in it: the row is gone, deleted with
-          // its account. There is nothing to fail and nothing to hand over, and the guarded
-          // failEntryAndJob below would return false for that reason -- which this branch
-          // would read as an ownership race and leave the message unretired, redelivering
-          // an orphan forever. Retire it.
-          console.warn("worker: transcription entry no longer exists, retiring", m.entryId);
-          await retireMessage(config.queues.transcription, m.msgId);
-          continue;
-        }
-        if (currentOwner !== m.userId) {
-          // The generation travels with the handoff. Dropping it downgrades the
-          // replacement to a permissive claim -- and since every later handoff of that take
-          // copies this payload, the guard would be gone for good rather than for one
-          // delivery (GOO-659). Omitted rather than sent as null when the message carries
-          // none, so the shape matches what submit_audio_entry enqueues.
-          const handed = await handOffMessage(
-            config.queues.transcription,
-            m.msgId,
-            m.generation === null
-              ? { entry_id: m.entryId, user_id: currentOwner }
-              : { entry_id: m.entryId, user_id: currentOwner, generation: m.generation },
-          ).then(
-            () => true,
-            () => false,
-          );
-          if (!handed) {
-            console.warn("worker: transcription re-own handoff failed, left for redelivery", m.entryId);
-            continue;
-          }
-          console.warn("worker: poison-age take was re-owned, handed over", m.entryId, currentOwner);
-          continue;
-        }
-
-        const info = await getEntryAudio(m.entryId);
-        const alreadySubmitted = !info?.audioPath && !!info?.transcriptProviderId;
-        if (!alreadySubmitted) {
-          // One transaction: the entry and its job row must go terminal together, or
-          // the job stays 'running' behind a 'failed' entry and remains claimable.
-          //
-          // Guarded on the owner read above, because that read is a SNAPSHOT: a claim can
-          // commit between it and this write, and failing then would bury a healthy
-          // destination-owned take whose audio is already gone. A false means the owner
-          // moved under us, so leave the message and let the next delivery re-resolve it.
-          // entryStatus alone was the generation SURROGATE for this path: it never claimed a
-          // job, and reanalyze_entry moves the entry to 'received' as part of the same reset
-          // that advances the generation, so "still transcribing" stood in for "still the
-          // run this message belongs to".
-          //
-          // That surrogate breaks on re-admission. submit_audio_entry re-admits a FAILED
-          // audio entry and restores status = 'transcribing', so a stale message matches the
-          // status predicate AGAIN and fails the freshly re-admitted run before anything has
-          // processed it -- the user retried, and the retry is what killed it. The message's
-          // own generation (20260920000017) names the run the ceiling decision was actually
-          // about, so it can no longer land on that run's replacement.
-          //
-          // Still guarded on the owner too, because the owner read above is a snapshot: a
-          // claim can commit between it and this write, and failing then would bury a
-          // healthy destination-owned take whose audio is already gone.
-          const failed = await failEntryAndJob(
-            m.entryId,
-            "Transcription failed repeatedly. Please try again.",
-            "max delivery attempts exceeded",
-            m.generation === null
-              ? { owner: m.userId, entryStatus: "transcribing" }
-              : { owner: m.userId, entryStatus: "transcribing", attempt: m.generation },
-          );
-          if (!failed) {
-            // A false here is NOT only an ownership race. The entryStatus predicate also
-            // fails when a same-owner reanalyze_entry has moved the entry to 'received',
-            // and later when the replacement run has finished -- in both cases the ceiling
-            // decision was about a run that is already over. Keeping the message then
-            // redelivers a stale decision forever. Fall through to the retire: the entry
-            // is not marked failed either way, so nothing is lost by retiring the message.
-            console.warn("worker: ceiling decision no longer applies, retiring", m.entryId);
-          }
-        }
+      const currentOwner = owners.get(m.entryId);
+      if (!currentOwner) {
+        // The lookup SUCCEEDED and the entry is not in it: the row is gone, deleted with
+        // its account. There is nothing to fail and nothing to hand over, and the guarded
+        // failEntryAndJob below would return false for that reason -- which this branch
+        // would read as an ownership race and leave the message unretired, redelivering
+        // an orphan forever. Retire it.
+        console.warn("worker: transcription entry no longer exists, retiring", m.entryId);
         await retireMessage(config.queues.transcription, m.msgId);
-        continue;
+        return;
       }
-      const result = await processTranscription(m.entryId, m.userId, m.generation, m.msgId);
-      if (result.status === "withdrawn") {
-        // The account withdrew after the snapshot above and before the upload.
-        // processTranscription rechecked under the account lock and did not submit.
-        await parkWithdrawnMessage("transcription", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
-        console.warn("worker: transcription parked at the upload gate", m.entryId);
-        continue;
+      if (currentOwner !== m.userId) {
+        // The generation travels with the handoff. Dropping it downgrades the
+        // replacement to a permissive claim -- and since every later handoff of that take
+        // copies this payload, the guard would be gone for good rather than for one
+        // delivery (GOO-659). Omitted rather than sent as null when the message carries
+        // none, so the shape matches what submit_audio_entry enqueues.
+        const handed = await handOffMessage(
+          config.queues.transcription,
+          m.msgId,
+          m.generation === null
+            ? { entry_id: m.entryId, user_id: currentOwner }
+            : { entry_id: m.entryId, user_id: currentOwner, generation: m.generation },
+        ).then(
+          () => true,
+          () => false,
+        );
+        if (!handed) {
+          console.warn("worker: transcription re-own handoff failed, left for redelivery", m.entryId);
+          return;
+        }
+        console.warn("worker: poison-age take was re-owned, handed over", m.entryId, currentOwner);
+        return;
       }
-      if (result.status === "handed-off") {
-        // handOffMessage retired this message in the transaction that enqueued its
-        // replacement. Retiring again would be a no-op today, but saying so keeps the
-        // one-owner-of-the-retire rule readable.
-        console.log("worker: take handed to its new owner", m.entryId);
-        continue;
-      }
-      if (result.status === "retry") {
-        // The handoff failed, so no replacement exists and this leased message is the only
-        // copy of the work. Retiring here would strand a take whose audio is still in
-        // storage with nothing left to submit it.
-        console.warn("worker: take left for redelivery", m.entryId);
-        continue;
+
+      const info = await getEntryAudio(m.entryId);
+      const alreadySubmitted = !info?.audioPath && !!info?.transcriptProviderId;
+      if (!alreadySubmitted) {
+        // One transaction: the entry and its job row must go terminal together, or
+        // the job stays 'running' behind a 'failed' entry and remains claimable.
+        //
+        // Guarded on the owner read above, because that read is a SNAPSHOT: a claim can
+        // commit between it and this write, and failing then would bury a healthy
+        // destination-owned take whose audio is already gone. A false means the owner
+        // moved under us, so leave the message and let the next delivery re-resolve it.
+        // entryStatus alone was the generation SURROGATE for this path: it never claimed a
+        // job, and reanalyze_entry moves the entry to 'received' as part of the same reset
+        // that advances the generation, so "still transcribing" stood in for "still the
+        // run this message belongs to".
+        //
+        // That surrogate breaks on re-admission. submit_audio_entry re-admits a FAILED
+        // audio entry and restores status = 'transcribing', so a stale message matches the
+        // status predicate AGAIN and fails the freshly re-admitted run before anything has
+        // processed it -- the user retried, and the retry is what killed it. The message's
+        // own generation (20260920000017) names the run the ceiling decision was actually
+        // about, so it can no longer land on that run's replacement.
+        //
+        // Still guarded on the owner too, because the owner read above is a snapshot: a
+        // claim can commit between it and this write, and failing then would bury a
+        // healthy destination-owned take whose audio is already gone.
+        const failed = await failEntryAndJob(
+          m.entryId,
+          "Transcription failed repeatedly. Please try again.",
+          "max delivery attempts exceeded",
+          m.generation === null
+            ? { owner: m.userId, entryStatus: "transcribing" }
+            : { owner: m.userId, entryStatus: "transcribing", attempt: m.generation },
+        );
+        if (!failed) {
+          // A false here is NOT only an ownership race. The entryStatus predicate also
+          // fails when a same-owner reanalyze_entry has moved the entry to 'received',
+          // and later when the replacement run has finished -- in both cases the ceiling
+          // decision was about a run that is already over. Keeping the message then
+          // redelivers a stale decision forever. Fall through to the retire: the entry
+          // is not marked failed either way, so nothing is lost by retiring the message.
+          console.warn("worker: ceiling decision no longer applies, retiring", m.entryId);
+        }
       }
       await retireMessage(config.queues.transcription, m.msgId);
-    } catch (err) {
-      // Unexpected: leave the message so VT expiry redelivers it.
-      console.error("worker: transcription error (will retry)", m.entryId, err);
+      return;
     }
+    const result = await processTranscription(m.entryId, m.userId, m.generation, m.msgId);
+    if (result.status === "withdrawn") {
+      // The account withdrew after the snapshot above and before the upload.
+      // processTranscription rechecked under the account lock and did not submit.
+      await parkWithdrawnMessage("transcription", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
+      console.warn("worker: transcription parked at the upload gate", m.entryId);
+      return;
+    }
+    if (result.status === "handed-off") {
+      // handOffMessage retired this message in the transaction that enqueued its
+      // replacement. Retiring again would be a no-op today, but saying so keeps the
+      // one-owner-of-the-retire rule readable.
+      console.log("worker: take handed to its new owner", m.entryId);
+      return;
+    }
+    if (result.status === "retry") {
+      // The handoff failed, so no replacement exists and this leased message is the only
+      // copy of the work. Retiring here would strand a take whose audio is still in
+      // storage with nothing left to submit it.
+      console.warn("worker: take left for redelivery", m.entryId);
+      return;
+    }
+    await retireMessage(config.queues.transcription, m.msgId);
+  } catch (err) {
+    // Unexpected: leave the message so VT expiry redelivers it.
+    console.error("worker: transcription error (will retry)", m.entryId, err);
   }
 }
 
 /** Drain the entry_pipeline queue (the synchronous LLM stages). */
 export async function drainEntryPipeline(): Promise<number> {
   const messages = await readJobs(config.queues.entryPipeline, config.entryConcurrency);
+  const length = messages.length > 0 ? await queueLength(config.queues.entryPipeline) : null;
   async function processOne(m: PipelineMessage): Promise<void> {
     try {
       // Poison by construction: a payload without a usable entry_id can never succeed,
@@ -613,7 +621,7 @@ export async function drainEntryPipeline(): Promise<number> {
   await withLeases(config.queues.entryPipeline, leasesOf(messages), async () => {
     const groups = groupByUserId(messages, await ownersForBatch(messages));
     await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-      processGroupSerially(group, processOne),
+      processGroupSerially(group, (m) => timeJob(config.queues.entryPipeline, m, length, () => processOne(m))),
     );
   });
   return messages.length;
@@ -622,6 +630,7 @@ export async function drainEntryPipeline(): Promise<number> {
 /** Drain the post_enrichment queue (fire-and-forget forecast/memory/embed). */
 export async function drainPostEnrichment(): Promise<number> {
   const messages = await readJobs(config.queues.postEnrichment, config.entryConcurrency);
+  const length = messages.length > 0 ? await queueLength(config.queues.postEnrichment) : null;
   async function processOne(m: PipelineMessage): Promise<void> {
     try {
       // Drop, don't run. This queue retires either way and never fails the
@@ -679,7 +688,7 @@ export async function drainPostEnrichment(): Promise<number> {
   await withLeases(config.queues.postEnrichment, leasesOf(messages), async () => {
     const groups = groupByUserId(messages, await ownersForBatch(messages));
     await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-      processGroupSerially(group, processOne),
+      processGroupSerially(group, (m) => timeJob(config.queues.postEnrichment, m, length, () => processOne(m))),
     );
   });
   return messages.length;
@@ -688,79 +697,85 @@ export async function drainPostEnrichment(): Promise<number> {
 /** Drain the seed_prompts queue (user-level onboarding seed, fire-and-forget). */
 export async function drainSeedPrompts(): Promise<number> {
   const messages = await readSeedJobs(config.queues.seedPrompts);
+  const length = messages.length > 0 ? await queueLength(config.queues.seedPrompts) : null;
   for (const m of messages) {
-    // null means the lookup itself failed -- told apart from a definite false below.
-    let existence: boolean | null = null;
-    try {
-      if (m.readCt > config.maxAttempts) {
-        // Poison message: don't burn another LLM call, just drop it below.
-        console.warn("worker: seed poison message retired", m.userId);
-        // biome-ignore lint/suspicious/noAssignInExpressions: records the lookup result the catch below reads.
-      } else if ((existence = await userExistsForWrite(m.userId).then((v) => v, () => null)) === null) {
-        // UNKNOWN, not "gone". A transient database error used to propagate to the catch
-        // below, which retires unconditionally -- and seed_prompts stamps
-        // profiles.prompts_seeded_at BEFORE enqueueing, so no later client call recreates
-        // the work. A brief outage therefore discarded a user's onboarding prompts
-        // permanently, which is not what "best-effort" was meant to license.
-        //
-        // Leaving the message unretired costs one redelivery, and the readCt ceiling
-        // above still bounds it: a persistently failing lookup is retired as poison
-        // rather than looping forever.
-        console.warn("worker: seed existence unknown, left for redelivery", m.userId);
-        continue;
-      } else if (!existence) {
-        // The uid this message names is gone -- claimed into another account, or deleted.
-        //
-        // The claim deletes and re-sends this queue precisely so the destination gets the
-        // seed, but a re-send cannot cancel a message pgmq.read has ALREADY leased: this
-        // worker still holds the anonymous uid and would spend an LLM call producing
-        // prompts for an account that no longer exists, while the fresh message spends
-        // another for the destination. "Nobody is seeded twice" needs this check as well
-        // as the re-send, because only the consumer can see a lease.
-        //
-        // A throw from userExists propagates to the catch below and the message is retired
-        // -- best-effort, as the whole queue is: seeding again later costs one prompt set,
-        // looping costs one per redelivery.
-        console.warn("worker: seed target no longer exists, skipping", m.userId);
-      } else {
-        const seedGate = await collectionGate(m.userId);
-        if (seedGate === "unknown") {
-          console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
-          continue;
-        }
-        if (seedGate === "stop" && queueWithdrawalAction("seed_prompts") === "drop") {
-          // New prompt text is collection. The queue is best-effort, so dropping
-          // the message is the same as its error path; reinstatement does not
-          // replay it.
-          console.warn("worker: seed dropped for withdrawn account", m.userId);
-        } else {
-        // Again, immediately before the model call. The gate above can be older
-        // than a withdrawal that committed while we were checking the account exists.
-        const seedAgain = await collectionGate(m.userId);
-        if (seedAgain === "unknown") {
-          console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
-          continue;
-        }
-        if (seedAgain === "stop") {
-          console.warn("worker: seed dropped at the model gate", m.userId);
-        } else {
-        // entryId is intentionally absent — seeding is user-level, so llm_calls
-        // rows carry a null entry_id (buildLlmCallRow handles the missing field).
-        // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
-        // is attributed to the stage, matching the other pipeline stages.
-        await llmContext.run({ stage: "seeding_prompts", userId: m.userId }, () =>
-          processSeed(m.userId, m.firstPart, m.focus),
-        );
-        }
-        }
-      }
-    } catch (err) {
-      console.error("worker: seed-prompts error", m.userId, err);
-    }
-    // Always retire — seeding is best-effort and must not loop.
-    await retireMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
+    await timeJob(config.queues.seedPrompts, m, length, () => seedOne(m));
   }
   return messages.length;
+}
+
+/** One seed_prompts message, start to retire. A `return` leaves it for redelivery. */
+async function seedOne(m: SeedMessage): Promise<void> {
+  // null means the lookup itself failed -- told apart from a definite false below.
+  let existence: boolean | null = null;
+  try {
+    if (m.readCt > config.maxAttempts) {
+      // Poison message: don't burn another LLM call, just drop it below.
+      console.warn("worker: seed poison message retired", m.userId);
+      // biome-ignore lint/suspicious/noAssignInExpressions: records the lookup result the catch below reads.
+    } else if ((existence = await userExistsForWrite(m.userId).then((v) => v, () => null)) === null) {
+      // UNKNOWN, not "gone". A transient database error used to propagate to the catch
+      // below, which retires unconditionally -- and seed_prompts stamps
+      // profiles.prompts_seeded_at BEFORE enqueueing, so no later client call recreates
+      // the work. A brief outage therefore discarded a user's onboarding prompts
+      // permanently, which is not what "best-effort" was meant to license.
+      //
+      // Leaving the message unretired costs one redelivery, and the readCt ceiling
+      // above still bounds it: a persistently failing lookup is retired as poison
+      // rather than looping forever.
+      console.warn("worker: seed existence unknown, left for redelivery", m.userId);
+      return;
+    } else if (!existence) {
+      // The uid this message names is gone -- claimed into another account, or deleted.
+      //
+      // The claim deletes and re-sends this queue precisely so the destination gets the
+      // seed, but a re-send cannot cancel a message pgmq.read has ALREADY leased: this
+      // worker still holds the anonymous uid and would spend an LLM call producing
+      // prompts for an account that no longer exists, while the fresh message spends
+      // another for the destination. "Nobody is seeded twice" needs this check as well
+      // as the re-send, because only the consumer can see a lease.
+      //
+      // A throw from userExists propagates to the catch below and the message is retired
+      // -- best-effort, as the whole queue is: seeding again later costs one prompt set,
+      // looping costs one per redelivery.
+      console.warn("worker: seed target no longer exists, skipping", m.userId);
+    } else {
+      const seedGate = await collectionGate(m.userId);
+      if (seedGate === "unknown") {
+        console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
+        return;
+      }
+      if (seedGate === "stop" && queueWithdrawalAction("seed_prompts") === "drop") {
+        // New prompt text is collection. The queue is best-effort, so dropping
+        // the message is the same as its error path; reinstatement does not
+        // replay it.
+        console.warn("worker: seed dropped for withdrawn account", m.userId);
+      } else {
+      // Again, immediately before the model call. The gate above can be older
+      // than a withdrawal that committed while we were checking the account exists.
+      const seedAgain = await collectionGate(m.userId);
+      if (seedAgain === "unknown") {
+        console.warn("worker: seed withdrawal lookup failed, left for redelivery", m.userId);
+        return;
+      }
+      if (seedAgain === "stop") {
+        console.warn("worker: seed dropped at the model gate", m.userId);
+      } else {
+      // entryId is intentionally absent — seeding is user-level, so llm_calls
+      // rows carry a null entry_id (buildLlmCallRow handles the missing field).
+      // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
+      // is attributed to the stage, matching the other pipeline stages.
+      await llmContext.run({ stage: "seeding_prompts", userId: m.userId }, () =>
+        processSeed(m.userId, m.firstPart, m.focus),
+      );
+      }
+      }
+    }
+  } catch (err) {
+    console.error("worker: seed-prompts error", m.userId, err);
+  }
+  // Always retire — seeding is best-effort and must not loop.
+  await retireMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
 }
 
 /**

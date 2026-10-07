@@ -11,6 +11,19 @@
 - No vendor call, key or database. The shipped answers are hand-written and say so; the report
   marks every derived cutoff "not a recommendation". A recorded run (GOO-973's client, after a
   key and a DPA) replaces them via `--answers`.
+## 2026-10-07 — Worker job telemetry: queue wait, run time, outcome and depth (GOO-971)
+
+- Part (a) of GOO-948. Each drain wraps every message in `timeJob`
+  (`worker/src/job-telemetry.ts`), which writes one `public.worker_job_runs` row: queue,
+  pgmq msg id and read_ct, `enqueued_at` (now selected by `readJobs` / `readSeedJobs`),
+  start, finish, outcome (`retired`, `left`, `error`, `unknown`, read from the queue after the run)
+  and `pgmq.metrics` queue length when the batch was read, asked once per non-empty batch.
+- `public.worker_job_stats` summarises per queue and hour: p50/p95 queue wait (first deliveries
+  only), p50/p95 run time, outcome counts, median and peak depth. Server-only, no account
+  identifier, so no deletion or claim path changes.
+- Best-effort like `llm_calls`: a failure to ask the queue or write the row warns once per process
+  and never changes a job. The running worker revision writes nothing; this worker deployed
+  before `20261007000005` warns once. Host CPU/memory (part b) waits for the GOO-945 cutover.
 
 ## 2026-10-07 — Re-create propagate_person_rename from scrubbed source (GOO-944)
 

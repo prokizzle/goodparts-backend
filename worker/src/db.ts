@@ -60,6 +60,11 @@ export interface PipelineMessage {
   userId: string;
   /** The job generation this message was enqueued for; null when it carries none. */
   generation: number | null;
+  /**
+   * When pgmq first stored the message, for job telemetry's queue wait (GOO-971). Optional so a
+   * hand-built message (handoffs, tests) needs none; job-telemetry.ts records it as null.
+   */
+  enqueuedAt?: Date | null;
 }
 
 /**
@@ -92,8 +97,8 @@ export async function readJobs(
   queue: string,
   batch: number = config.batchSize,
 ): Promise<PipelineMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
-    select msg_id, read_ct, message
+  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+    select msg_id, read_ct, enqueued_at, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${batch})
   `;
   return rows.map((r) => {
@@ -105,6 +110,7 @@ export async function readJobs(
     return {
       msgId: Number(r.msg_id),
       readCt: Number(r.read_ct),
+      enqueuedAt: r.enqueued_at ?? null,
       entryId: payload.entry_id ?? "",
       userId: payload.user_id ?? "",
       // Absent on anything queued before 20260920000015, and on the queues that do not
@@ -122,14 +128,16 @@ export async function readJobs(
 export interface SeedMessage {
   msgId: number;
   readCt: number;
+  /** As PipelineMessage.enqueuedAt. */
+  enqueuedAt?: Date | null;
   userId: string;
   firstPart: string | null;
   focus: string | null;
 }
 
 export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; message: unknown }[]>`
-    select msg_id, read_ct, message
+  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+    select msg_id, read_ct, enqueued_at, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
   return rows.map((r) => {
@@ -141,6 +149,7 @@ export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
     return {
       msgId: Number(r.msg_id),
       readCt: Number(r.read_ct),
+      enqueuedAt: r.enqueued_at ?? null,
       userId: payload.user_id ?? "",
       firstPart: payload.first_part ?? null,
       focus: payload.focus ?? null,

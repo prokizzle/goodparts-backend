@@ -105,6 +105,7 @@ select set_eq(
        ('shanks_meditation_sessions', 'authenticated', 'DELETE')
        -- Deliberately absent, and the reason this file exists: every verb on rate_limits,
        -- parts_knowledge_base, pipeline_jobs, rc_webhook_events, llm_calls,
+       -- worker_job_runs and its worker_job_stats view (GOO-971),
        -- account_merge_claims, part_merge_history and entry_imports, which are server-only
        -- (entry_imports is reachable only through import_entries, GOO-620, and holds nothing
        -- for anon either); and INSERT, TRUNCATE and MAINTAIN on everything.
@@ -335,7 +336,7 @@ select is_empty(
       where schemaname = 'public'
         and tablename in ('rate_limits', 'parts_knowledge_base', 'pipeline_jobs',
                           'rc_webhook_events', 'llm_calls', 'account_merge_claims',
-                          'entry_imports') $$,
+                          'entry_imports', 'worker_job_runs') $$,
   'the server-only tables carry no policy a client could match'
 );
 

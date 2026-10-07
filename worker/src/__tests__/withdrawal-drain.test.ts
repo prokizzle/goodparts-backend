@@ -31,6 +31,12 @@ vi.mock("../pipeline.ts", () => ({
   processTranscription: vi.fn(async () => ({ status: "done" })),
 }));
 vi.mock("../stages/seed-prompts.ts", () => ({ processSeed: vi.fn(async () => {}) }));
+// These tests count the withdrawal gate's own `sql` calls, so the drains' job telemetry
+// (GOO-971, its own queries on the same mock) runs the work and asks nothing.
+vi.mock("../job-telemetry.ts", () => ({
+  queueLength: vi.fn(async () => null),
+  timeJob: vi.fn(async (_queue: string, _lease: unknown, _length: unknown, run: () => Promise<void>) => run()),
+}));
 
 import { config } from "../config.ts";
 import { drainEntryPipeline, drainPostEnrichment, drainTranscription } from "../worker.ts";
