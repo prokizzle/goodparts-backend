@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-07 — Re-create propagate_person_rename from scrubbed source (GOO-944)
+
+- Production stored the 20260808000001 body with four comment lines naming people from the owner's
+  journal; GOO-943 had scrubbed only the repo copy. `20261007000001` re-creates the function from
+  the scrubbed definition. The code is unchanged, and grants stand because CREATE OR REPLACE keeps
+  the ACL.
+- A read-only scan of a `supabase db dump` of schema public with the name-denylist matcher found
+  this function and nothing else. `supabase_migrations.schema_migrations.statements` still holds
+  the original migration text; the owner decision on that is recorded on GOO-944.
+
 ## 2026-10-06 — Require name evidence for person duplicate suggestions (GOO-956)
 
 - Distinct full-name / first-name pairs without shared words are excluded. Other zero-overlap pairs
