@@ -40,6 +40,30 @@ cascading foreign keys.
 - Changing or adding a source class requires updating the table constraint and worker
   classification together.
 
+## Amendment (2026-10-07, GOO-975): evidence records the type its entry asserted
+
+**Status: Accepted 2026-10-07.**
+
+The edge type is last-writer-wins: map-relationships upserts `part_relationships.type` on every
+run. Without a type on the evidence row, the system view's source floor counted entries that named
+the pair under any type. `part_relationship_evidence.type` now records the relationship type the
+entry asserted, from the same vocabulary as the mapper (`protective`, `triggering`, `blended`,
+`supportive`, `polarized`), and null means unknown.
+
+- The worker writes the type with each evidence row. A re-run of the same entry replaces it, as the
+  edge's type is replaced: the row is still one per entry, and it records what that entry asserts
+  now. This is the one field the additive rule above does not cover.
+- Folding evidence onto a surviving edge (claim, merge) keeps a known type over an unknown one and
+  turns two different known types for the same entry into null. Merge undo restores the type from
+  the snapshot; snapshots taken before this change restore null. The export includes the type.
+- Null never counts toward a floor (decision 028). Existing rows were backfilled only where the
+  evidence row shares both its timestamp and its inserting transaction with the edge's last write,
+  which proves it came from the run that set the current type; every other row stays null.
+  Production held no evidence rows when this shipped. Rows the previous worker revision writes
+  after the migration and before the worker deploy also stay null, so the read fails closed until
+  later entries assert the type. Deploy the migration before the worker: the new insert names the
+  column.
+
 ## Related
 
 - [Backend Project Intent](../intent/project-intent.md)

@@ -44,9 +44,9 @@ values ('c0000000-0000-0000-0000-0000000000b1', 'b2222222-2222-2222-2222-2222222
 
 insert into public.entries (id, user_id, transcript)
 values ('e0000000-0000-0000-0000-0000000000a1', 'a1111111-1111-1111-1111-111111111111', 'source entry');
-insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind, type)
 values ('c0000000-0000-0000-0000-0000000000a1', 'e0000000-0000-0000-0000-0000000000a1',
-        'a1111111-1111-1111-1111-111111111111', 'lived_take');
+        'a1111111-1111-1111-1111-111111111111', 'lived_take', 'protective');
 
 -- Anna merged two parts before signing in. part_merge_history keeps plain uuids so
 -- the deleted secondary stays undoable, which means the fold must re-point the
@@ -97,8 +97,9 @@ select is(
     join public.part_relationships r on r.id = e.relationship_id
    where e.entry_id = 'e0000000-0000-0000-0000-0000000000a1'
      and e.user_id = 'b2222222-2222-2222-2222-222222222222'
-     and r.user_id = 'b2222222-2222-2222-2222-222222222222'),
-  1, 'evidence and its entry follow the relationship through the account claim');
+     and r.user_id = 'b2222222-2222-2222-2222-222222222222'
+     and e.type = 'protective'),
+  1, 'evidence, its entry and its asserted type follow the relationship through the account claim');
 
 select is(
   (select user_verdict from public.part_relationships

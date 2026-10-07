@@ -21,11 +21,11 @@ insert into public.part_relationships (id, user_id, source_part_id, target_part_
 values
  ('a1111111-aaaa-aaaa-aaaa-111111111111', 'a1111111-1111-1111-1111-111111111111', 'a1111111-aaaa-1111-1111-111111111111', 'a2222222-aaaa-2222-2222-222222222222', 'supportive', 0.99, 'private model text'),
  ('b1111111-bbbb-bbbb-bbbb-111111111111', 'b2222222-2222-2222-2222-222222222222', 'b1111111-bbbb-1111-1111-111111111111', 'b2222222-bbbb-2222-2222-222222222222', 'supportive', 0.99, 'private model text');
-insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
+insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind, type)
 values
- ('a1111111-aaaa-aaaa-aaaa-111111111111', 'e1111111-1111-1111-1111-111111111111', 'a1111111-1111-1111-1111-111111111111', 'lived_take'),
- ('a1111111-aaaa-aaaa-aaaa-111111111111', 'e2222222-2222-2222-2222-222222222222', 'a1111111-1111-1111-1111-111111111111', 'other_seed'),
- ('b1111111-bbbb-bbbb-bbbb-111111111111', 'e3333333-3333-3333-3333-333333333333', 'b2222222-2222-2222-2222-222222222222', 'lived_take');
+ ('a1111111-aaaa-aaaa-aaaa-111111111111', 'e1111111-1111-1111-1111-111111111111', 'a1111111-1111-1111-1111-111111111111', 'lived_take', 'supportive'),
+ ('a1111111-aaaa-aaaa-aaaa-111111111111', 'e2222222-2222-2222-2222-222222222222', 'a1111111-1111-1111-1111-111111111111', 'other_seed', 'supportive'),
+ ('b1111111-bbbb-bbbb-bbbb-111111111111', 'e3333333-3333-3333-3333-333333333333', 'b2222222-2222-2222-2222-222222222222', 'lived_take', 'supportive');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a1111111-1111-1111-1111-111111111111","role":"authenticated","app":"goodparts"}';

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-07 — Relationship evidence records its type (GOO-975)
+
+- `part_relationship_evidence.type` (nullable, vocabulary check) records the relationship type each
+  entry asserted. map-relationships writes it and a re-run of the entry replaces it. The merge and
+  claim fold, merge undo and the account export carry it.
+- The system read (supportive and polarized branches) counts and lists only evidence whose type
+  matches the edge; null never counts. A mixed-type pair stays hidden until two entries agree.
+- Backfill tags only rows proven to come from the edge's last write (same timestamp and inserting
+  transaction); production had no evidence rows. Deploy order: migration, then worker. The previous
+  worker's rows stay null, so the read fails closed in between. Decisions 027 and 028 amended.
 ## 2026-10-07 — Polarized system edges as unordered pairs (GOO-955)
 
 - A paid confirmation run (15 Bedrock calls, synthetic fixture only) scored polarized as an

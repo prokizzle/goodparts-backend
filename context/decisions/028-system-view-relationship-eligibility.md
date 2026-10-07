@@ -103,15 +103,25 @@ Read rules for polarized (`20261007000033_system_edges_polarized_pairs.sql`):
   qualifies.
 - A `dismissed` or `confirmed` verdict of type `polarized` on either directed row applies to the
   pair; dismissal wins.
-- A pair whose other direction currently carries another type is contested and hidden. Evidence
-  rows do not record the type they supported (GOO-975), so this keeps the union from adding entries
-  that came from a different reading of the pair.
+- A pair whose other direction currently carries another type is contested and hidden. Since
+  GOO-975 the union counts only evidence typed `polarized`, so this rule no longer guards the
+  count; it stays as a product choice not to show a pair the mapper currently reads two ways.
 - The app shows polarized rows, and the protector-first and both-sides Visit handoffs, only after
   their copy passes the GOO-711 owner review (`SYSTEM_HANDOFF_COPY_REVIEWED`, false at merge).
   Older app bundles drop non-supportive rows in their mapper.
 
 `protective`, `triggering` and `blended` stay hidden. Protective's errors are type confusion on
 the right pair, not direction; it needs a larger fixture and mapper entry evidence, not a gate.
+
+## Amendment (2026-10-07, GOO-975): the floor counts only evidence of the edge's type
+
+An edge is eligible only on evidence whose recorded type matches it: `supportive` evidence for a
+supportive edge, `polarized` evidence (from either directed row) for a polarized pair. Null evidence
+(unknown type, decision 027) never counts. The read lists only the matching entries, so the app's
+own floor check and its "Seen in N entries" count see the same set. A pair read as `blended` in one
+entry and `supportive` in another therefore needs a second entry that reads it as supportive before
+it shows. The eval's floor simulation already assumed type-consistent evidence; production now
+matches that assumption instead of being more permissive than it.
 
 ## Related
 

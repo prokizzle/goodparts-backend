@@ -127,20 +127,26 @@ async function upsertRelationships(
     const relationshipId = rows[0]?.id;
     if (!relationshipId) continue;
 
+    // The type this entry asserts goes with its evidence row: the edge type above is last-writer-wins,
+    // and the system read counts only evidence whose type matches the edge (GOO-975). A re-run of the
+    // same entry records what it asserts now, as the edge does.
     await tx`
       insert into public.part_relationship_evidence
-        (relationship_id, entry_id, user_id, source_kind)
+        (relationship_id, entry_id, user_id, source_kind, type)
       select ${relationshipId}::uuid, e.id, e.user_id,
              case
                when e.letter_kind is not null then 'unsent_letter'
                when i.source_kind = 'journal_export' then 'journal_export'
                when i.source_kind is not null then 'other_seed'
                else 'lived_take'
-             end
+             end,
+             ${rel.type}
         from public.entries e
         left join public.entry_imports i on i.id = e.import_id
        where e.id = ${entryId}::uuid and e.user_id = ${userId}::uuid
-      on conflict (relationship_id, entry_id) do nothing
+      on conflict (relationship_id, entry_id) do update
+        set type = excluded.type
+        where public.part_relationship_evidence.type is distinct from excluded.type
     `;
   }
 }

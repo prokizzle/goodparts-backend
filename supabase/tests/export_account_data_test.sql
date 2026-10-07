@@ -8,7 +8,7 @@
 -- export_covers_every_account_table_test.sql holds the export's table list equal to every account
 -- table; this file holds what it returns.
 begin;
-select plan(34);
+select plan(35);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -41,8 +41,8 @@ begin
     values ((id_ || '07')::uuid, (id_ || '02')::uuid, (id_ || '05')::uuid, v_uid, label || ' friend');
   insert into public.part_relationships (id, user_id, source_part_id, target_part_id, type)
     values ((id_ || '08')::uuid, v_uid, (id_ || '03')::uuid, (id_ || '04')::uuid, 'protects');
-  insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind)
-    values ((id_ || '08')::uuid, (id_ || '02')::uuid, v_uid, 'journal_export');
+  insert into public.part_relationship_evidence (relationship_id, entry_id, user_id, source_kind, type)
+    values ((id_ || '08')::uuid, (id_ || '02')::uuid, v_uid, 'journal_export', 'protective');
   insert into public.part_merge_history (id, user_id, primary_part_id, secondary_part_id, snapshot)
     values ((id_ || '09')::uuid, v_uid, (id_ || '03')::uuid, (id_ || '04')::uuid,
             jsonb_build_object(
@@ -133,6 +133,10 @@ select set_eq(
             ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
             ('security_notice_acks'), ('simplerituals'), ('consents') $$,
   'the export has the account, the profile and every exported table, and nothing else');
+
+select is(
+  (select doc->'part_relationship_evidence'->0->>'type' from _alice), 'protective',
+  'exported evidence carries the type its entry asserted (GOO-975)');
 
 select is(
   (select doc->>'format' || ' v' || (doc->>'format_version') from _alice),

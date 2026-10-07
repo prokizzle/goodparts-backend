@@ -178,12 +178,12 @@ describeDb("ENTRY_STAGES writes across a mid-stage claim (real database)", () =>
     `;
     expect(rels).toHaveLength(1);
     expect(rels[0]!.type).toBe("protective");
-    const evidence = await sql<{ entry_id: string; user_id: string; source_kind: string }[]>`
-      select entry_id, user_id, source_kind
+    const evidence = await sql<{ entry_id: string; user_id: string; source_kind: string; type: string }[]>`
+      select entry_id, user_id, source_kind, type
         from public.part_relationship_evidence
        where relationship_id = (select id from public.part_relationships where user_id = ${dest.userId})
     `;
-    expect(evidence).toEqual([{ entry_id: entryId, user_id: dest.userId, source_kind: "lived_take" }]);
+    expect(evidence).toEqual([{ entry_id: entryId, user_id: dest.userId, source_kind: "lived_take", type: "protective" }]);
   });
 
   it("records unsent-letter provenance separately from lived entries", async () => {
@@ -242,5 +242,38 @@ describeDb("ENTRY_STAGES writes across a mid-stage claim (real database)", () =>
       select source_kind from public.part_relationship_evidence where entry_id = ${entryId}
     `;
     expect(rows).toEqual([{ source_kind: "journal_export" }]);
+  });
+
+  it("records the type each entry asserted, and a re-run of the entry replaces it (GOO-975)", async () => {
+    await sql`
+      insert into public.parts (user_id, name, canonical_name, role_category)
+      values (${source.userId}, 'The Manager', 'the_manager', 'MANAGER'),
+             (${source.userId}, 'The Critic', 'the_critic', 'PROTECTOR')
+    `;
+    const mapAs = async (type: string) => {
+      vi.mocked(chat).mockResolvedValue(JSON.stringify({
+        relationships: [{ sourceName: "The Manager", targetName: "The Critic", type, strength: 0.8 }],
+      }));
+      await mapRelationshipsStage.run(ctx({
+        analysis: {
+          title: null, mood: { primary: "tense", score: 4 }, themes: [], summary: "s",
+          parts: [
+            { name: "The Manager", roleCategory: "MANAGER", stance: null },
+            { name: "The Critic", roleCategory: "PROTECTOR", stance: null },
+          ], crisisDetected: false,
+        },
+      }));
+    };
+
+    await mapAs("blended");
+    await mapAs("supportive");
+
+    const rows = await sql<{ edge_type: string; evidence_type: string }[]>`
+      select r.type as edge_type, re.type as evidence_type
+        from public.part_relationship_evidence re
+        join public.part_relationships r on r.id = re.relationship_id
+       where re.entry_id = ${entryId}
+    `;
+    expect(rows).toEqual([{ edge_type: "supportive", evidence_type: "supportive" }]);
   });
 });
