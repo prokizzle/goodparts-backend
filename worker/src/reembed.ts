@@ -4,6 +4,7 @@ import { embedHash, partEmbedText, personEmbedText } from "./embedding-cache.ts"
 import { BEDROCK_WIDTH, embeddingColumnsFor, isEmbeddingOfWidth } from "./embedding-width.ts";
 import { toVectorLiteral } from "./llm/shared.ts";
 import { embedEntryText } from "./stages/embed.ts";
+import { runAsJob } from "./observability.ts";
 import { mapWithConcurrency } from "./util.ts";
 
 /**
@@ -269,12 +270,15 @@ async function reembedTarget(target: ReembedTarget, opts: ReembedOptions, deps: 
 }
 
 /** Run every requested target in order; never throws for a row, only for the database itself. */
-export async function reembed1024(opts: ReembedOptions, deps: ReembedDeps): Promise<TargetReport[]> {
-  const reports: TargetReport[] = [];
-  for (const target of opts.targets) {
-    const report = await reembedTarget(target, opts, deps);
-    deps.log({ event: "reembed_target_done", dryRun: opts.dryRun, ...report });
-    reports.push(report);
-  }
-  return reports;
+export function reembed1024(opts: ReembedOptions, deps: ReembedDeps): Promise<TargetReport[]> {
+  // Its embedding calls carry no user or entry; the origin names the job (GOO-861).
+  return runAsJob("script:reembed-1024", async () => {
+    const reports: TargetReport[] = [];
+    for (const target of opts.targets) {
+      const report = await reembedTarget(target, opts, deps);
+      deps.log({ event: "reembed_target_done", dryRun: opts.dryRun, ...report });
+      reports.push(report);
+    }
+    return reports;
+  });
 }

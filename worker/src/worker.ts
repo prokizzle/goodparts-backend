@@ -765,7 +765,7 @@ async function seedOne(m: SeedMessage): Promise<void> {
       // rows carry a null entry_id (buildLlmCallRow handles the missing field).
       // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
       // is attributed to the stage, matching the other pipeline stages.
-      await llmContext.run({ stage: "seeding_prompts", userId: m.userId }, () =>
+      await llmContext.run({ stage: "seeding_prompts", userId: m.userId, origin: "seed_prompts" }, () =>
         processSeed(m.userId, m.firstPart, m.focus),
       );
       }

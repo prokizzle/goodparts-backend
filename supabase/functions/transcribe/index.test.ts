@@ -14,6 +14,7 @@ import {
   handler,
   isUnexpectedCaller,
   EXPECTED_CALLER_HEADER,
+  type TranscribeEgressRow,
 } from './handler.ts';
 
 Deno.test('ASSEMBLYAI_BASE is the EU endpoint', () => {
@@ -624,3 +625,140 @@ Deno.test('the preflight allows the expected-caller header, so a browser does no
     .map((h) => h.trim());
   assertEquals(allowed.includes(EXPECTED_CALLER_HEADER), true);
 });
+
+// --- The egress log (GOO-861) ---------------------------------------------------------------
+//
+// Synchronous transcription sends the caller's audio to AssemblyAI with no worker job and no
+// entry, so it left no record in llm_calls. Each call that sent any audio now writes one row,
+// with no content, whatever the outcome.
+
+function egressSpy(opts: { fail?: boolean } = {}) {
+  const rows: TranscribeEgressRow[] = [];
+  return {
+    rows,
+    egress: {
+      userId: 'u-1',
+      record: (row: TranscribeEgressRow) => {
+        rows.push(row);
+        return opts.fail ? Promise.reject(new Error('insert failed')) : Promise.resolve();
+      },
+    },
+  };
+}
+
+const COMPLETED_ROUTES = {
+  'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+  'POST /v2/transcript': { body: { id: 't1' } },
+  'GET /v2/transcript/t1': { body: { status: 'completed', text: 'the words' } },
+  'DELETE /v2/transcript/t1': { body: {} },
+};
+
+Deno.test('a completed transcription writes one egress row naming the caller, with no content', async () => {
+  const { restore } = stubFetch(COMPLETED_ROUTES);
+  const spy = egressSpy();
+  try {
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])), spy.egress);
+    assertEquals(res.status, 200);
+    assertEquals(spy.rows.length, 1);
+    const [row] = spy.rows;
+    assertEquals(typeof row.latency_ms, 'number');
+    assertEquals(Number.isNaN(Date.parse(row.started_at)), false);
+    assertEquals({ ...row, latency_ms: 0, started_at: '' }, {
+      origin: 'edge:transcribe',
+      stage: 'transcribe',
+      model: 'assemblyai',
+      provider: 'assemblyai',
+      user_id: 'u-1',
+      started_at: '',
+      latency_ms: 0,
+    });
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('audio that reached the provider is logged even when the transcript is never created', async () => {
+  const { restore } = stubFetch({
+    'POST /v2/upload': { body: { upload_url: 'https://upload/1' } },
+    'POST /v2/transcript': { status: 500, body: {} },
+  });
+  const spy = egressSpy();
+  try {
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1])), spy.egress);
+    assertEquals(res.status, 502);
+    assertEquals(spy.rows.length, 1);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a zero-byte body sent nothing, so it logs nothing', async () => {
+  const { restore } = stubFetch({ 'POST /v2/upload': { body: { upload_url: 'https://upload/1' } } });
+  const spy = egressSpy();
+  try {
+    const res = await runProviderTranscription('k', streamOf(), spy.egress);
+    assertEquals(res.status, 400);
+    assertEquals(spy.rows.length, 0);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a failing egress write never changes the caller\'s response', async () => {
+  const { restore } = stubFetch(COMPLETED_ROUTES);
+  const spy = egressSpy({ fail: true });
+  try {
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])), spy.egress);
+    assertEquals(res.status, 200);
+    assertEquals((await res.json()).text, 'the words');
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('the egress write is handed to EdgeRuntime.waitUntil so it outlives the response', async () => {
+  const { restore } = stubFetch(COMPLETED_ROUTES);
+  const g = globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } };
+  const previous = g.EdgeRuntime;
+  const handed: Promise<unknown>[] = [];
+  g.EdgeRuntime = { waitUntil: (p) => { handed.push(p); } };
+  const egress = { userId: 'u-1', record: () => Promise.resolve() };
+  try {
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])), egress);
+    assertEquals(res.status, 200);
+    assertEquals(handed.length, 1);
+    await handed[0];
+  } finally {
+    if (previous === undefined) delete g.EdgeRuntime; else g.EdgeRuntime = previous;
+    restore();
+  }
+});
+
+Deno.test('a hung egress write does not hold the transcript back', async () => {
+  const { restore } = stubFetch(COMPLETED_ROUTES);
+  let recorded = 0;
+  const egress = { userId: 'u-1', record: () => { recorded++; return new Promise<void>(() => {}); } };
+  try {
+    const res = await Promise.race([
+      runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])), egress),
+      new Promise<'timeout'>((resolve) => setTimeout(() => resolve('timeout'), 1000)),
+    ]);
+    if (res === 'timeout') throw new Error('the response waited on the egress write');
+    assertEquals(res.status, 200);
+    assertEquals(recorded, 1);
+  } finally {
+    restore();
+  }
+});
+
+Deno.test('a recorder that throws synchronously never changes the response', async () => {
+  const { restore } = stubFetch(COMPLETED_ROUTES);
+  const egress = { userId: 'u-1', record: (): Promise<void> => { throw new Error('boom'); } };
+  try {
+    const res = await runProviderTranscription('k', streamOf(new Uint8Array([1, 2, 3])), egress);
+    assertEquals(res.status, 200);
+  } finally {
+    restore();
+  }
+});
+

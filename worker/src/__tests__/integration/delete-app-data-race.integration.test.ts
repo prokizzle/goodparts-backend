@@ -142,7 +142,7 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
 
   it("records LLM telemetry for a live entry, and none for a deleted one", async () => {
     const row = (entry: string) => ({
-      stage: "forecasting", model: "m", provider: null, entry_id: entry, user_id: fx.userId,
+      origin: "post_enrichment", stage: "forecasting", model: "m", provider: null, entry_id: entry, user_id: fx.userId,
       prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, reasoning_tokens: null, cost_usd: null, latency_ms: 1,
     });
     await recordLlmCall(row(entryId));

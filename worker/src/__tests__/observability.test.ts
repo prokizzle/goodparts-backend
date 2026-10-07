@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildLlmCallRow } from "../observability.ts";
+import { buildLlmCallRow, llmContext, runAsJob } from "../observability.ts";
 
 describe("buildLlmCallRow", () => {
   it("maps usage + provider + ambient stage context", () => {
@@ -8,9 +8,10 @@ describe("buildLlmCallRow", () => {
       1234,
       { prompt_tokens: 100, completion_tokens: 50, total_tokens: 150, cost: 0.0012 },
       "DeepSeek",
-      { stage: "analyze", entryId: "e1", userId: "u1" },
+      { stage: "analyze", entryId: "e1", userId: "u1", origin: "entry_pipeline" },
     );
     expect(row).toEqual({
+      origin: "entry_pipeline",
       stage: "analyze",
       model: "deepseek/deepseek-v4-pro",
       provider: "DeepSeek",
@@ -61,4 +62,23 @@ describe("buildLlmCallRow", () => {
     expect(row.total_tokens).toBeNull();
     expect(row.cost_usd).toBeNull();
   });
+
+  // GOO-861: a call made outside any job context used to be indistinguishable ("unknown",
+  // null user); it is now marked so a new uncovered path shows up rather than hides.
+  it("marks a call with no job context as unattributed", () => {
+    expect(buildLlmCallRow("m", 1, undefined, undefined, undefined).origin).toBe("unattributed");
+    expect(buildLlmCallRow("m", 1, undefined, undefined, { stage: "analyze" }).origin).toBe("unattributed");
+  });
 });
+
+describe("runAsJob (GOO-861)", () => {
+  it("attributes every model call inside a system job to that job", async () => {
+    const seen = await runAsJob("admin:reclassify-part-categories", async () => llmContext.getStore());
+    expect(seen).toEqual({ stage: "admin:reclassify-part-categories", origin: "admin:reclassify-part-categories" });
+    expect(llmContext.getStore()).toBeUndefined();
+  });
+  it("refuses an origin that would not group cleanly", () => {
+    expect(() => runAsJob("Admin Job!", async () => 1)).toThrow(/origin/);
+  });
+});
+

@@ -786,7 +786,7 @@ export async function processEntry(
         return { status: "skipped" };
       }
       await llmContext.run(
-        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
+        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId, origin: "entry_pipeline" },
         () => stage.run(ctx),
       );
     }
@@ -1221,7 +1221,7 @@ export async function processPostEnrichment(
     if (userGone) return;
     try {
       await llmContext.run(
-        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId },
+        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId, origin: "post_enrichment" },
         () => stage.run(ctx),
       );
     } catch (err) {

@@ -53,6 +53,19 @@
 - A read-only scan of a `supabase db dump` of schema public with the name-denylist matcher found
   this function and nothing else. `supabase_migrations.schema_migrations.statements` still holds
   the original migration text; the owner decision on that is recorded on GOO-944.
+## 2026-10-07 — LLM egress origin and synchronous transcription records (GOO-861)
+
+- `llm_calls.origin` (additive, nullable) names the job behind each call; admin endpoints and the
+  re-embed script run under `runAsJob`, and a call outside any job is recorded as `unattributed`.
+- The `transcribe` edge function records one metadata-only row per call that sent audio to
+  AssemblyAI, in the background so the transcript is never held back. It writes through
+  `record_transcribe_egress`, a service-role-only RPC that takes the account write lock and writes
+  only while the account exists and its GoodParts data was not deleted after the request started
+  (`profiles.goodparts_data_deleted_at`, stamped by `delete_app_data('goodparts')`). See
+  [decision 009](../decisions/009-llm-cost-observability.md).
+- The operations snapshot leaves those AssemblyAI egress rows out of every model-call figure
+  (worker last activity, cost per call, stage breakdown, attribution), so users transcribing cannot
+  hide a stalled worker or dilute cost per call.
 
 ## 2026-10-06 — Require name evidence for person duplicate suggestions (GOO-956)
 

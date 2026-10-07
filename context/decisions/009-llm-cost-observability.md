@@ -209,7 +209,16 @@ keeping per-user usage invisible to clients.
 Alternatives not documented in the existing codebase.
 
 ## Outcomes
-Outcomes to be documented as the project evolves.
+- **2026-10-07 (GOO-861):** `llm_calls.origin` records which job made each call: the queue
+  (`entry_pipeline`, `post_enrichment`, `seed_prompts`), `admin:<route>` or `script:<name>` for
+  jobs run with `runAsJob`, `edge:transcribe` for synchronous AssemblyAI transcription, and
+  `unattributed` for a worker call outside any job. Null means the row predates the column (or
+  came from an edge function that does not set it yet). The 34 unexplained `stage = 'unknown'`
+  calls of 2026-08-07 could not have been told apart without it; embed calls were already
+  recorded since GOO-888.
+  The transcribe row goes through `record_transcribe_egress`, fenced like the worker's own
+  llm_calls write (`entry-alive-fence.ts`): under `lock_account_for_write`, only while the auth
+  user exists and `profiles.goodparts_data_deleted_at` is not after the request's start.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

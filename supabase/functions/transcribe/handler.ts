@@ -240,6 +240,71 @@ function stringField(body: unknown, field: string): string {
 }
 
 /**
+ * One llm_calls row per synchronous transcription that sent audio (GOO-861). There is no
+ * entry yet and no worker job, so this was the one egress path with no record. Metadata
+ * only: who, which provider, how long. `model` is 'assemblyai' because the request names no
+ * speech model and the provider's default applies (createTranscriptRequest).
+ */
+export interface TranscribeEgressRow {
+  origin: 'edge:transcribe';
+  stage: 'transcribe';
+  model: 'assemblyai';
+  provider: 'assemblyai';
+  user_id: string;
+  /** When the request started; the fence refuses a row for data deleted after it. */
+  started_at: string;
+  latency_ms: number;
+}
+
+export interface TranscribeEgressLog {
+  userId: string;
+  record: (row: TranscribeEgressRow) => Promise<void>;
+}
+
+export function transcribeEgressRow(userId: string, startedAt: number, latencyMs: number): TranscribeEgressRow {
+  return {
+    origin: 'edge:transcribe',
+    stage: 'transcribe',
+    model: 'assemblyai',
+    provider: 'assemblyai',
+    user_id: userId,
+    started_at: new Date(startedAt).toISOString(),
+    latency_ms: latencyMs,
+  };
+}
+
+/**
+ * Write the row through record_transcribe_egress with a SERVICE-ROLE client used for this call
+ * only. The RPC is the fence (migration 20261007000031): under the account write lock it writes
+ * only while the account exists and its GoodParts data was not deleted after `started_at`, so the
+ * row cannot outlive delete_account, a claim, the retention sweep or a per-app delete. Clients
+ * cannot call it. Errors are logged and swallowed; telemetry never fails a transcription.
+ */
+export async function recordTranscribeEgress(row: TranscribeEgressRow): Promise<void> {
+  try {
+    const url = Deno.env.get('SUPABASE_URL');
+    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !serviceKey) {
+      const missing = [!url && 'SUPABASE_URL', !serviceKey && 'SUPABASE_SERVICE_ROLE_KEY']
+        .filter(Boolean)
+        .join(' and ');
+      console.warn(`transcribe: egress record skipped: ${missing} not configured`);
+      return;
+    }
+    const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+    const { data, error } = await admin.rpc('record_transcribe_egress', {
+      p_uid: row.user_id,
+      p_started_at: row.started_at,
+      p_latency_ms: row.latency_ms,
+    });
+    if (error) console.warn(`transcribe: egress record failed (non-fatal): ${error.code ?? 'unknown'}`);
+    else if (data === false) console.warn('transcribe: egress record refused: account or GoodParts data deleted');
+  } catch (e) {
+    console.warn('transcribe: egress record failed (non-fatal)', e);
+  }
+}
+
+/**
  * Upload -> create -> poll -> DELETE, against the provider. Split out of `handler` so the
  * discard invariant can be tested: driving it through `handler` needs Deno.env plus a
  * Supabase auth round-trip, which is why "a completed transcript is followed by a DELETE"
@@ -252,13 +317,45 @@ function stringField(body: unknown, field: string): string {
 export async function runProviderTranscription(
   key: string,
   body: ReadableStream<Uint8Array>,
+  egress?: TranscribeEgressLog,
+): Promise<Response> {
+  const startedAt = Date.now();
+  const capped = byteCappedStream(body, MAX_AUDIO_BYTES);
+  try {
+    return await sendToProvider(key, capped);
+  } finally {
+    // GOO-861: once any byte went up, the caller's audio reached AssemblyAI, whatever
+    // happened after. Never awaited: AssemblyAI has already discarded the transcript, so a
+    // slow insert delaying this response past the wall clock would lose it, and the client's
+    // retry would upload the audio again.
+    if (egress && capped.counted() > 0) {
+      const row = transcribeEgressRow(egress.userId, startedAt, Date.now() - startedAt);
+      let task: Promise<void>;
+      try {
+        task = egress.record(row);
+      } catch (e) {
+        task = Promise.reject(e);
+      }
+      runInBackground(task.catch((e) => console.warn('transcribe: egress record failed (non-fatal)', e)));
+    }
+  }
+}
+
+/** Keep a background task alive past the response where the edge runtime allows it. */
+export function runInBackground(task: Promise<unknown>): void {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+}
+
+async function sendToProvider(
+  key: string,
+  { stream, counted, completed }: ReturnType<typeof byteCappedStream>,
 ): Promise<Response> {
   // 1) upload — deliberately OUTSIDE the poll try/finally below: there's no `id` yet
   // to discard here, so a network/TLS throw or invalid-JSON response just needs a
   // clean, CORS'd error response, not the discard machinery. Without this catch, a
   // thrown fetch/json() would propagate straight out of the handler as an unshaped
   // 500 with no CORS headers.
-  const { stream, counted, completed } = byteCappedStream(body, MAX_AUDIO_BYTES);
   let uploadUrl: string;
   try {
     const up = uploadRequest(key, stream);
@@ -401,5 +498,5 @@ export const handler = async (req: Request): Promise<Response> => {
   // "re-check the real buffered length" and "empty audio" checks live inside
   // runProviderTranscription now, where the byte count actually exists.
   if (req.body === null) return jsonError(400, 'could not read audio');
-  return runProviderTranscription(key, req.body);
+  return runProviderTranscription(key, req.body, { userId: userData.user.id, record: recordTranscribeEgress });
 };

@@ -8,9 +8,25 @@ export interface LlmCallContext {
   stage: string;
   entryId?: string;
   userId?: string;
+  /** Which job made the call (GOO-861): the queue for pipeline work, `admin:<route>` or
+   * `script:<name>` for jobs started outside a queue. System jobs carry no user, so without
+   * it their rows could not be told apart. */
+  origin?: string;
 }
 
 export const llmContext = new AsyncLocalStorage<LlmCallContext>();
+
+/** Origin recorded for a call made outside any job context: visible, so a new uncovered path
+ * shows up in llm_calls instead of hiding as a null. */
+export const UNATTRIBUTED_ORIGIN = "unattributed";
+const ORIGIN = /^[a-z0-9_]+(:[a-z0-9_-]+)?$/;
+
+/** Run a job that is not queue work (an admin endpoint, a script) so every model call inside it
+ * is attributed to the job. Its name is both stage and origin; there is no user. */
+export function runAsJob<T>(origin: string, job: () => Promise<T>): Promise<T> {
+  if (!ORIGIN.test(origin)) throw new Error(`llm_calls origin must look like "admin:name": ${origin}`);
+  return llmContext.run({ stage: origin, origin }, job);
+}
 
 /** Token/cost usage as returned by an OpenAI-compatible surface (`cost` is present only
  * when the response carries it or the adapter prices the call, as Bedrock's does). */
@@ -25,6 +41,7 @@ export interface LlmUsage {
 }
 
 export interface LlmCallRow {
+  origin: string;
   stage: string;
   model: string;
   provider: string | null;
@@ -49,6 +66,7 @@ export function buildLlmCallRow(
   ctx: LlmCallContext | undefined,
 ): LlmCallRow {
   return {
+    origin: ctx?.origin ?? UNATTRIBUTED_ORIGIN,
     stage: ctx?.stage ?? "unknown",
     model,
     provider: provider ?? null,
@@ -92,9 +110,9 @@ export async function recordLlmCall(row: LlmCallRow): Promise<void> {
 async function insertLlmCall(db: any, row: LlmCallRow): Promise<void> {
   await db`
     insert into public.llm_calls
-      (stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
+      (origin, stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
     values
-      (${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
+      (${row.origin}, ${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
        ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.reasoning_tokens}, ${row.cost_usd}, ${row.latency_ms})
   `;
 }

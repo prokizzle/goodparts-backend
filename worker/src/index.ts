@@ -7,6 +7,7 @@ import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./as
 import { backfillPartSummaries } from "./stages/summarize-parts.ts";
 import { backfillCorpusEmbeddings } from "./corpus-embeddings.ts";
 import { reclassifyParts } from "./reclassify-parts.ts";
+import { runAsJob } from "./observability.ts";
 import { initSentry, captureError, flushSentry, captureLoopCheckIn } from "./sentry.ts";
 import { healthResponse, LOOP_CHECK_IN_INTERVAL_MS, loopHealth, reportLoopCheckIn } from "./loop-health.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
@@ -447,7 +448,7 @@ async function handleBackfill(req: http.IncomingMessage, res: http.ServerRespons
     /* fall back to the default limit */
   }
   try {
-    const result = await backfillPartSummaries(limit);
+    const result = await runAsJob("admin:backfill-part-summaries", () => backfillPartSummaries(limit));
     return safeRespond(res, 200, JSON.stringify(result));
   } catch (err) {
     console.error("backfill: error", (err as { message?: string }).message);
@@ -497,7 +498,7 @@ async function handleCorpusBackfill(req: http.IncomingMessage, res: http.ServerR
     /* fall back to the default limit */
   }
   try {
-    const result = await backfillCorpusEmbeddings(limit);
+    const result = await runAsJob("admin:backfill-corpus-embeddings", () => backfillCorpusEmbeddings(limit));
     return safeRespond(res, 200, JSON.stringify(result));
   } catch (err) {
     console.error("corpus-backfill: error", (err as { message?: string }).message);
@@ -525,7 +526,7 @@ async function handleReclassifyParts(req: http.IncomingMessage, res: http.Server
     /* fall back to the default limit */
   }
   try {
-    const result = await reclassifyParts(limit);
+    const result = await runAsJob("admin:reclassify-part-categories", () => reclassifyParts(limit));
     return safeRespond(res, 200, JSON.stringify(result));
   } catch (err) {
     console.error("reclassify-parts: error", (err as { message?: string }).message);
