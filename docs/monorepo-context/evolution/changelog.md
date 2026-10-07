@@ -13,6 +13,12 @@
   set nothing can be granted: the row shows only for a part already granted, as a one-tap revoke
   with no (i) and no sheet, and the hint stays hidden too. Setting the flag is the sign-off step.
 - Consent read, write and change notification are unchanged. JS only, OTA-safe.
+## 2026-10-07 — Breach runbook: security-notice acknowledgements are purged at 5 years (GOO-933)
+
+- In-app security notice, step 6: `purge_expired_rights_records` deletes acknowledgement rows 5
+  years after the account's deletion (Nick's GOO-933 decision). The incident record is kept six
+  years, so closing it now copies the notice's acknowledgement evidence into it: counts and the
+  first and last `acked_at`, never an account id. Phase 6's checklist names the step.
 
 ## 2026-10-06 — `ci` detect skips the meditation pipeline and Copilot review workflow (GOO-889)
 

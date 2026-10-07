@@ -21,6 +21,50 @@
   only, with evidence unioned and deduplicated across both directed rows. A verdict on either row
   applies to the pair. A pair whose other direction carries another type is hidden, so the union
   does not widen GOO-975 (evidence rows record no type).
+## 2026-10-07 — Retention purge of the records that outlive an account (GOO-933)
+
+- Migration `20261007000060` (renumbered from `…040` so it lands after GOO-975's `…050`): `purge_expired_rights_records(p_dry_run default true, p_limit default
+  500)` applies Nick's GOO-933 periods (2026-10-07). `retention_identifier_window()` is 24 months
+  (11 CCR 7101(a)); `retention_proof_window()` is 5 years (Civ. Code 1798.199.70, 28 USC 2462).
+  - `rights_requests`: 24 months after closure (the later of response and appeal decision, no appeal
+    pending) `account_uid`, `note` and `handled_by` go null, each present reason becomes the marker
+    "Removed under the retention schedule (GOO-933)." (the row's checks require them), and the new
+    `de_identified_at` is set; at 5 years the row is deleted. Open requests never purge; every run
+    returns `open_requests`.
+  - Withdrawal history and deleted accounts' consents: deleted 5 years after `account_deleted_at`.
+  - `deletion_register` and `security_notice_acks` (review fix: both outlive the account and were
+    missing; Nick decided 5 years after the account's deletion). The register had no deletion time
+    and gets rows while the account lives (delete_app_data, claim residue), so it gains
+    `account_deleted_at`, stamped by the new BEFORE DELETE trigger
+    `retain_deletion_register_on_user_delete`; rows already orphaned are stamped `now()` (the clock
+    can only run long). An unstamped row whose account is gone is a vendor row admitted from
+    `vendor_erasure_inbox` after the deletion and is clocked from its `recorded_at`. Only settled
+    rows (`erased_at` or `settled_as`) are purged: an unsettled one is the only handle on a
+    provider's copy, and every run returns `deletion_register_unsettled`. Acks use their existing
+    `account_deleted_at`.
+  - Sweep account rows: 24 months after their run. Sweep runs: 5 years. Hold events: 24 months
+    after the account's latest release, together, only with no hold in force (the GOO-898 draft
+    judged each event by its own time). The runs-to-accounts cascade stays: it fires only at 5
+    years, after the account rows are gone.
+  - `retention_purge_runs` (new, counts only, service_role reads) logs every run and purges itself
+    at 5 years.
+  - postgres only: EXECUTE revoked from every API role including service_role, and the body refuses
+    a JWT. **Not scheduled**: GOO-654-LAUNCH.md has the cron step, gated on the /privacy copy (PR A)
+    being live.
+- `retain_consents_on_user_delete` (20261002000008's body) also removes the `ip` key from consent
+  evidence at account deletion (Nick's decision 2). Nothing writes evidence yet; the column comment
+  fixes `ip` as the key a writer must use.
+- Tests: `retention_purge_test.sql` (69, every rule at its boundary), `rights_requests_test.sql`'s
+  auth.users trigger list, and
+  `scripts/retention-purge-copy.test.mjs`, which holds /privacy's `RETAINED_RECORDS` to the windows
+  and to each table's cutoff in the purge's newest definition.
+- Docs: GOO-654-LAUNCH.md gains the purge runbook and the weekly manual deletion of privacy@
+  threads for requests the purge de-identified (decision 3; /privacy says the correspondence goes
+  with the account reference); decision 023's retention paragraph is current. The breach runbook's
+  acknowledgement retention step now copies per-notice ack counts and dates into the incident
+  record, because the rows go at 5 years and the record is kept six. account-deletion-scope.json's
+  `why` (and its generated app copy) states the periods instead of "pending GOO-933".
+
 ## 2026-10-07 — Offline Jev same-person calibration harness (GOO-972)
 
 - Part 1 of GOO-957. `worker/evals/jev-calibration/` turns labelled synthetic person pairs and a

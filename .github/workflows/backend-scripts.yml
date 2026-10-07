@@ -48,6 +48,8 @@ name: Scripts
 #   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
 #     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868),
 #     and the worker's RevenueCat v2 erasure, config.ts and deploy-config.sh (GOO-883)
+#   - retention-purge-copy.test: the retention purge migrations and /privacy (already filtered
+#     above), holding the published periods to the purge's windows and cutoffs (GOO-933)
 #   - workflow-detect-coverage.test: every file in .github/workflows, holding each path filter to
 #     its detect step and the cross-surface inputs above to both (GOO-886)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this

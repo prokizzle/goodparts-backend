@@ -683,11 +683,20 @@ select public.operator_publish_security_notice(<id>, 'nick');
    both ids in the incident record.
 5. **Old builds.** Installs whose bundle predates GOO-913 show nothing, so the other channels in
    the table above still go out.
-6. **Retention.** Acknowledgement rows keep `user_id` and outlive the account: they are part of
-   the incident record. They have no owner-set retention period yet (like the other retained
-   privacy records in the account-deletion-scope manifest); the six years in Phase 6 is the
-   incident record's period. Purge a notice's acknowledgements only after its incident record's
-   retention has ended, and only once the owner has set the period.
+6. **Retention.** Acknowledgement rows keep `user_id` and outlive the account, and
+   `purge_expired_rights_records` deletes each one 5 years after its account's deletion (GOO-933,
+   Nick's decision 2026-10-07; /privacy publishes it). The incident record's period is six years
+   (Phase 6), so the rows can go first. Closing the incident record therefore copies the notice's
+   acknowledgement evidence into it: the notice id and title, when it was published and retired,
+   and the count of acknowledgements with the first and last `acked_at`, never a `user_id`.
+   ```sql
+   select n.id, n.title, n.published_at, n.retired_at, count(a.id) as acks,
+          min(a.acked_at) as first_ack, max(a.acked_at) as last_ack
+     from public.security_notices n
+     left join public.security_notice_acks a on a.notice_id = n.id
+    where n.id = <notice id>
+    group by n.id;
+   ```
 
 ## Processor-originated breaches
 
@@ -815,6 +824,9 @@ Close the incident record:
   log and file by the first day of March (60 days after year end; February 29 in a leap year).
   House rule is to file at notice time, so this should be empty.
 - Non-reportable determinations, with the evidence for each "no" in the decision tree.
+- For an in-app security notice: its acknowledgement evidence, per
+  [In-app security notice](#in-app-security-notice) step 6 (counts and dates, no account ids). The
+  acknowledgement rows themselves are purged 5 years after each account's deletion.
 - Keep the record for at least six years (strictest common record period; no regime here sets a
   shorter one).
 
