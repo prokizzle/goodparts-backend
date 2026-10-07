@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-06 — `ci` detect skips the meditation pipeline and Copilot review workflow (GOO-889)
+
+- The required `ci` job's detect step now ignores `tools/meditation-pipeline/` and
+  `.github/workflows/copilot-code-review.yml`. The app reads neither, so a PR touching only
+  them no longer runs the full app suite. `workflow-detect-coverage.test.mjs` pins both as skipped.
+
 ## 2026-10-06 — Owner-scoped system relationship corrections (GOO-953)
 
 - GoodParts can read eligible supportive relationships with owner-scoped evidence links and

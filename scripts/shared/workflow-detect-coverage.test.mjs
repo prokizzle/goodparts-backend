@@ -201,6 +201,14 @@ test('known cross-surface inputs start their workflow and pass its detect step',
   assert.deepEqual(KNOWN_INPUTS.flatMap(admissionProblems), []);
 });
 
+test('the ci job skips paths the app never reads', () => {
+  // A PR touching only these ran the full app suite on the self-hosted pool (GOO-889).
+  const [ci] = byName['ci.yml'].detects;
+  for (const file of ['tools/meditation-pipeline/publish.py', '.github/workflows/copilot-code-review.yml']) {
+    assert.ok(!detectRuns(ci, file), `ci detect step runs for ${file}`);
+  }
+});
+
 test('every supabase-js pin home starts the Scripts workflow', () => {
   // check-supabase-js-pins reads each of these; a home added to the check but not the
   // filter (Simple Rituals, after Dependabot #709) never reruns the check on its own bump.
