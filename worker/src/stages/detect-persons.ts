@@ -187,6 +187,91 @@ export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson
   };
 }
 
+/**
+ * The relationship confidence at which a subject sharing a part's name is kept (GOO-976).
+ *
+ * The prompt's own exemption (line 52 of DETECT_PERSONS_SYSTEM): "Include a real person with
+ * the same name only when the entry clearly refers to that external person." An explicit
+ * relationship is that evidence, and 0.8 is the bar the prompt sets for "explicit in the text".
+ */
+export const PART_NAME_EXEMPTION_CONFIDENCE = 0.8;
+
+/** Canonical keys for part names, computed as parts.canonical_name is (role suffix stripped). */
+export function partNameKeys(names: Iterable<string>): Set<string> {
+  return new Set([...names].map(canonicalize).filter((k) => k.length > 0));
+}
+
+function isExplicitExternalPerson(p: DetectedPerson): boolean {
+  return p.relationship.length > 0 && p.relationshipConfidence >= PART_NAME_EXEMPTION_CONFIDENCE;
+}
+
+/**
+ * Drop every subject whose canonical name is a part's, before reconcile_person (GOO-976).
+ *
+ * Until this, only a prompt line (#831) kept the DETECTED PARTS roster out of the subjects, and
+ * the model copied parts into `persons` anyway; KNOWN SUBJECTS then re-offered those rows with
+ * "reuse the exact name", so each bad row recreated itself.
+ *
+ * Every kind is filtered, deliberately: a part name is not a pet, a place or a situation either,
+ * and one of the measured collisions was filed as a situation. The only exemption is the
+ * prompt's own (an explicit relationship, see PART_NAME_EXEMPTION_CONFIDENCE). A person the user
+ * confirmed never reaches this filter as a part: the caller leaves their name out of `partKeys`
+ * (see confirmedPersonKeys).
+ *
+ * `partKeys` holds CURRENT part names and this entry's analysed parts, never `name_aliases`: a
+ * part renamed away from "Dad" keeps "Dad" as an alias, and matching aliases would drop the
+ * user's real father from every entry from then on.
+ */
+export function dropPartNamedSubjects(
+  persons: DetectedPerson[],
+  partKeys: ReadonlySet<string>,
+): { kept: DetectedPerson[]; dropped: number } {
+  if (partKeys.size === 0) return { kept: persons, dropped: 0 };
+  const kept = persons.filter((p) => !partKeys.has(canonicalize(p.name)) || isExplicitExternalPerson(p));
+  return { kept, dropped: persons.length - kept.length };
+}
+
+/**
+ * The owner's current part names, read on the write transaction (GOO-976).
+ *
+ * Keyed on `owner`, the uid writeUnderEntryOwner re-read under the account lock, not on
+ * `ctx.userId`: an anonymous claim re-owns the parts along with the entry, so a read under the
+ * old uid finds none and the guard would let every part through.
+ */
+async function currentPartKeys(tx: any, owner: string): Promise<string[]> {
+  const rows = await tx<{ canonical_name: string }[]>`
+    select canonical_name from public.parts where user_id = ${owner}
+  `;
+  return Array.isArray(rows) ? rows.map((r) => r.canonical_name) : [];
+}
+
+/**
+ * Which of `keys` name a person the user has confirmed as real (GOO-976 review).
+ *
+ * `relationship_set_by = 'user'` is set only when the user gives the person a relationship
+ * themselves, so it is the user's own word that this is a person. Such a person is never dropped
+ * as a part, whatever this entry's relationshipConfidence: an entry that just says "Juniper" does
+ * not state who Juniper is, and dropping it would stop the confirmed person collecting mentions.
+ * A model-set relationship proves nothing here; a part filed as a person is the bug itself.
+ */
+async function confirmedPersonKeys(tx: any, owner: string, keys: ReadonlySet<string>): Promise<string[]> {
+  if (keys.size === 0) return [];
+  const rows = await tx<{ canonical_name: string }[]>`
+    select canonical_name from public.persons
+    where user_id = ${owner}
+      and relationship_set_by = 'user'
+      and canonical_name = any(${[...keys]}::text[])
+  `;
+  return Array.isArray(rows) ? rows.map((r) => r.canonical_name) : [];
+}
+
+/** The part names the guard drops on: every part key, minus persons the user confirmed. */
+async function guardedPartKeys(tx: any, owner: string, analysed: string[]): Promise<Set<string>> {
+  const keys = new Set([...analysed, ...(await currentPartKeys(tx, owner))]);
+  for (const confirmed of await confirmedPersonKeys(tx, owner, keys)) keys.delete(confirmed);
+  return keys;
+}
+
 async function upsertPersons(
   tx: any,
   userId: string,
@@ -230,10 +315,27 @@ export const detectPersonsStage: Stage = {
     // rename_person and merge_persons. Seeding them lets the model return the CURRENT name
     // when an entry still uses an old one, which is the cheap half of the fix; the alias
     // redirect in reconcile_person is the deterministic backstop for when it does not.
+    //
+    // Persons named after a part are left out (GOO-976), in the SQL and before the limit, so
+    // they neither take one of the 40 slots nor come back with "reuse the exact name" and
+    // recreate themselves. FORMER SPELLINGS is built from these same rows, so they drop out of
+    // it too. Matched on current part names and this entry's analysed parts, not on aliases
+    // (see dropPartNamedSubjects). A person the user confirmed (relationship_set_by = 'user')
+    // is kept, as the guard keeps them (see confirmedPersonKeys). Any other same-named person
+    // hidden here still lands on its own row: reconcile_person matches on the canonical name,
+    // not on this list.
+    const analysedPartKeys = [...partNameKeys(partNames)];
     const known = await sql<{ name: string; name_aliases: string[] }[]>`
-      select name, name_aliases from public.persons
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_mentioned desc nulls last
+      select p.name, p.name_aliases from public.persons p
+      where p.user_id = ${ctx.userId}
+        and (p.relationship_set_by = 'user' or (
+          not (p.canonical_name = any(${analysedPartKeys}::text[]))
+          and not exists (
+            select 1 from public.parts pt
+            where pt.user_id = p.user_id and pt.canonical_name = p.canonical_name
+          )
+        ))
+      order by p.frequency desc, p.last_mentioned desc nulls last
       limit 40
     `;
 
@@ -265,8 +367,17 @@ export const detectPersonsStage: Stage = {
     // raises `entry_not_found` (P0002) and fails the whole entry. `reconcile_person` does
     // not take `lock_account_for_write` itself either, unlike `reconcile_part`, so this was
     // the only place that lock could come from. See ./entry-owner-lock.ts.
+    //
+    // The part-name guard runs in here, not before: the owner's parts are only right once the
+    // owner has been re-read under the lock (GOO-976).
     await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-      await upsertPersons(tx, owner, ctx.entryId, persons);
+      const partKeys = await guardedPartKeys(tx, owner, analysedPartKeys);
+      const { kept, dropped } = dropPartNamedSubjects(persons, partKeys);
+      if (dropped > 0) {
+        // A count only: subject names are journal content.
+        console.log(`detect-persons dropped ${dropped} part-named subject(s)`, ctx.entryId);
+      }
+      await upsertPersons(tx, owner, ctx.entryId, kept);
     });
   },
 };

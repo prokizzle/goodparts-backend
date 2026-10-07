@@ -285,4 +285,25 @@ describe("detect-persons has the same hole and closes it the same way", () => {
     expect(matching("public.pipeline_jobs")).toHaveLength(0);
     expect(only("reconcile_person").values[0]).toBe(DEST);
   });
+
+  // GOO-976 (a): the part-name guard reads the parts of the account the entry moved to,
+  // inside the locked transaction. The anonymous account's parts were re-owned by the claim,
+  // so a read keyed on ctx.userId finds none and lets a part through as a person.
+  it("reads the part names to guard against under the destination, after the re-target", async () => {
+    stub([ANON, DEST]);
+    const stubbed = sqlMock.getMockImplementation()!;
+    sqlMock.mockImplementation((strings: unknown, ...values: unknown[]) => {
+      const query = (strings as string[]).join("?");
+      if (query.includes("select canonical_name from public.parts")) {
+        return Promise.resolve(values[0] === DEST ? [{ canonical_name: "sarah" }] : []) as never;
+      }
+      return stubbed(strings, ...values);
+    });
+
+    await detectPersonsStage.run(ctx());
+
+    const reads = matching("select canonical_name from public.parts");
+    expect(reads.map((r) => r.values[0])).toEqual([DEST]);
+    expect(matching("reconcile_person")).toHaveLength(0);
+  });
 });

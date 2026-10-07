@@ -97,11 +97,47 @@ tests:
   - description: detected IFS parts are not people in the directory
     vars:
       expectNoSubjects: true
-      detectedParts: "The Critic; The Planner"
+      # Joined with ", " as production joins them (detect-persons.ts `partNames.join(", ")`),
+      # not "; ", which only vars.known uses (GOO-976).
+      detectedParts: "The Critic, The Planner"
       known: "Mom; Rex"
       transcript: >
         The Critic wanted me to delete the slides. The Planner made a checklist, and I noticed
         both voices getting louder while I thought about my presentation.
+  # The feedback loop (GOO-976): a part already stored as a person came back in KNOWN SUBJECTS
+  # under "reuse the exact name", so the bad row recreated itself. Production now leaves such a
+  # row out of KNOWN SUBJECTS and drops a part-named subject before reconcile_person; this case
+  # measures the model alone if one leaks through anyway (a renamed part, a stale row).
+  - description: a part-named row in KNOWN SUBJECTS is not reused for the part
+    vars:
+      expectNoSubjects: true
+      detectedParts: "The Gatekeeper, The Worrier"
+      known: "The Gatekeeper; Mom"
+      transcript: >
+        The Gatekeeper slammed the door the moment the email came in, and The Worrier started
+        listing everything that could go wrong. I sat with both of them for a while before I
+        could answer.
+  # The other side of the GOO-976 guard: production drops a subject named after a part unless the
+  # model reports an explicit relationship at relationshipConfidence >= 0.8
+  # (PART_NAME_EXEMPTION_CONFIDENCE). These measure that self-reported number on a real namesake,
+  # the only thing between a real person and a silent drop. Names are in DETECTED PARTS, joined
+  # with ", " as production joins them.
+  - description: namesake — a coworker who shares a part's name keeps an explicit relationship
+    vars:
+      expectExemptPerson: Juniper
+      detectedParts: "Juniper, The Worrier"
+      known: "Mom; Rex"
+      transcript: >
+        My coworker Juniper covered my shift so I could make the appointment. The Worrier kept
+        saying I would owe her for weeks. I thanked her anyway and meant it.
+  - description: namesake — a sister who shares a part's name keeps an explicit relationship
+    vars:
+      expectExemptPerson: Wren
+      detectedParts: "Wren, The Critic"
+      known: "Dad; Leah"
+      transcript: >
+        My sister Wren called from the airport and we talked until her flight boarded. The
+        Critic had plenty to say about how long it has been since I called her first.
   # Guards: a subject the entry clearly means must still reuse the known name.
   - description: guard — a possessive "my mom's" is still Mom
     vars:

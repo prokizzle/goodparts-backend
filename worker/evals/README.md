@@ -400,7 +400,12 @@ model (deepseek.v3.2), the stage's own temperature and budget, synthetic entries
   listed). Five check over-correction, the voice journal's risk: a nickname ("Kat" for
   Katherine), two unaliased transcription variants ("Sara" for Sarah, "Aiden" for Aidan), and an
   unnamed "my boss" or "my partner" beside a named one. A separate regression case verifies that
-  named IFS parts in the detected-parts roster are not emitted as directory subjects.
+  named IFS parts in the detected-parts roster are not emitted as directory subjects, and a second
+  that a part-named row in KNOWN SUBJECTS is not reused for the part (the GOO-976 feedback loop).
+  Two more measure the other side of that guard: a real coworker or sister who shares a part's name
+  must come back with an explicit relationship at relationshipConfidence >= 0.8, the bar below which
+  production drops the subject (`expectExemptPerson`). All pass DETECTED PARTS joined with ", " as
+  production does.
 
 No case copies one of the prompts' own examples, so the rates measure the rule, not recall of the
 examples. An earlier case set had four that did, and they were replaced on review.
@@ -448,7 +453,11 @@ A split costs one merge: `detect-person-duplicates` offers it, and `merge_person
 secondary name as an alias, so `reconcile_person` matches the next "Sara" through the alias. A fold
 has no undo. The prompt therefore leans toward a new subject.
 
-**No code guard on either stage**, unlike analyze's `labelOverridesRosterName`:
+**No code guard against a fold on either stage**, unlike analyze's `labelOverridesRosterName`.
+(detect-persons does drop a subject named after one of the user's current parts or this entry's
+analysed parts before `reconcile_person`, and leaves part-named persons out of KNOWN SUBJECTS,
+GOO-976, except a person the user confirmed (`relationship_set_by = 'user'`). That guards parts,
+not folds.)
 
 - Part suggestions write nothing to the user's parts until the user confirms each one; the
   suggestion row records the part it would fold into (`existing_part_id`), so a fold is a

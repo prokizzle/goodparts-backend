@@ -2,7 +2,9 @@
 // genuine repeat still reuse the known name? (GOO-931, the person follow-up to GOO-928)
 //
 // Judged on the model's `name`, which is what reconcile_person matches on (canonical name, then
-// alias): there is no code guard on this stage (see README), so the name is what gets stored.
+// alias). The only code guard on this stage drops part-named subjects (GOO-976); there is none
+// against a fold (see README), so the name is what gets stored. The eval judges the model's
+// output before that guard.
 //
 // vars.expectSeparate: a word some subject's name must contain, and that name must
 //   not be a known subject's.
@@ -12,7 +14,15 @@
 // vars.expectReuse: a known name some subject must resolve to, with no other person or pet using
 //   vars.reuseWord in a new name. A place or situation named after them ("Mom's house") is a
 //   different subject, not a split.
+// vars.expectExemptPerson: a name that is also in DETECTED PARTS, which the entry clearly gives
+//   to a real external person. Some person-kind subject must carry it with a non-empty
+//   relationship at relationshipConfidence >= EXEMPTION_CONFIDENCE, or production's part-name
+//   guard (dropPartNamedSubjects) drops it and the real person loses the mention (GOO-976).
 import { extractJsonObject } from "./extract-json.js";
+
+// PART_NAME_EXEMPTION_CONFIDENCE in stages/detect-persons.ts. promptfoo cannot import the
+// worker's .ts, so person-identity-exemption-eval.test.ts holds the two equal.
+export const EXEMPTION_CONFIDENCE = 0.8;
 
 const canon = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
@@ -35,6 +45,23 @@ export default function assertPersonIdentity(output, context) {
   if (context.vars.expectNoSubjects) {
     const pass = persons.length === 0;
     return { pass, score: pass ? 1 : 0, reason: `${pass ? "no subjects" : "listed subjects"}; names [${names.join(", ")}]` };
+  }
+
+  if (context.vars.expectExemptPerson) {
+    const target = String(context.vars.expectExemptPerson);
+    const match = persons.find((p) => canon(p.name) === canon(target));
+    const isPerson = match && (match.kind ?? "person") === "person";
+    const relationship = String(match?.relationship ?? "").trim();
+    const confidence = Number(match?.relationshipConfidence);
+    const pass = Boolean(isPerson && relationship !== "" && confidence >= EXEMPTION_CONFIDENCE);
+    const seen = match
+      ? `kind=${match.kind} relationship="${relationship}" confidence=${match.relationshipConfidence}`
+      : "not listed";
+    return {
+      pass,
+      score: pass ? 1 : 0,
+      reason: `${pass ? "kept" : "guard would drop"} "${target}" (${seen}); names [${names.join(", ")}]`,
+    };
   }
 
   if (context.vars.expectNotFolded) {

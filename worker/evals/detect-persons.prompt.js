@@ -7,7 +7,8 @@
 // fails on any byte of drift, the user turn included.
 //
 // vars.known is the KNOWN SUBJECTS names as one "a; b" string and vars.detectedParts the DETECTED PARTS line
-// ("none detected" when absent), seeded the way buildDetectUser seeds them.
+// ("none detected" when absent), seeded the way buildDetectUser seeds them. detectedParts is passed
+// through verbatim, so a fixture joins its parts with ", " as production does, never "; " (GOO-976).
 const SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
 (by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
 context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:

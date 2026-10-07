@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { parsePersonDetection, buildDetectUser, reconcileArgs } from "../stages/detect-persons.ts";
+import {
+  parsePersonDetection,
+  buildDetectUser,
+  reconcileArgs,
+  dropPartNamedSubjects,
+  partNameKeys,
+  type DetectedPerson,
+} from "../stages/detect-persons.ts";
 
 describe("buildDetectUser former spellings (GOO-346)", () => {
   it("renders the mapping on its own line, not inside the subject name", () => {
@@ -182,5 +189,56 @@ describe("reconcileArgs", () => {
     expect(args.relationship).toBe("boss");
     expect(args.context).toBeNull();
     expect(args.valence).toBeNull();
+  });
+});
+
+describe("dropPartNamedSubjects (GOO-976)", () => {
+  const subject = (over: Partial<DetectedPerson>): DetectedPerson => ({
+    name: "x",
+    relationship: "",
+    kind: "person",
+    valence: null,
+    kindConfidence: 0.3,
+    relationshipConfidence: 0,
+    context: "",
+    triggeredParts: [],
+    ...over,
+  });
+
+  it("canonicalizes part names the way parts.canonical_name does, role suffix and all", () => {
+    expect([...partNameKeys(["The Critic (PROTECTOR)", "  ", "the_planner", "The Planner"])]).toEqual([
+      "the_critic",
+      "the_planner",
+    ]);
+  });
+
+  it("drops a match on any kind and keeps the rest in order", () => {
+    const keys = partNameKeys(["The Critic", "The Spiral"]);
+    const out = dropPartNamedSubjects(
+      [subject({ name: "Mom" }), subject({ name: "the critic" }), subject({ name: "The Spiral", kind: "situation" })],
+      keys,
+    );
+    expect(out.kept.map((p) => p.name)).toEqual(["Mom"]);
+    expect(out.dropped).toBe(2);
+  });
+
+  it("exempts an explicit relationship at confidence >= 0.8 and nothing weaker", () => {
+    const keys = partNameKeys(["Juniper"]);
+    const out = dropPartNamedSubjects(
+      [
+        subject({ name: "Juniper", relationship: "friend", relationshipConfidence: 0.8 }),
+        subject({ name: "Juniper", relationship: "friend", relationshipConfidence: 0.5 }),
+        subject({ name: "Juniper", relationship: "", relationshipConfidence: 1 }),
+      ],
+      keys,
+    );
+    expect(out.kept).toHaveLength(1);
+    expect(out.kept[0]?.relationshipConfidence).toBe(0.8);
+    expect(out.dropped).toBe(2);
+  });
+
+  it("returns the input untouched when there are no part names", () => {
+    const persons = [subject({ name: "Mom" })];
+    expect(dropPartNamedSubjects(persons, new Set())).toEqual({ kept: persons, dropped: 0 });
   });
 });
