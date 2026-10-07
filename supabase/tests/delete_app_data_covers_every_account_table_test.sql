@@ -21,8 +21,8 @@
 -- These lists must equal backend/supabase/manifests/account-deletion-scope.json: the app
 -- columns under each app's `key`, the account columns plus `account.nonFkColumns` under
 -- account, and `retained`. scripts/account-deletion-scope.test.mjs holds them equal. Simple
--- Rituals' columns live in app_simplerituals, which only production has (GOO-848), so they are
--- absent here and that Node test checks its function against the app's own migrations instead.
+-- Rituals' columns are in app_simplerituals, adopted by 20261007000020 (GOO-848); its function
+-- deletes through `execute '... = $1' using p_uid`, which the delete pattern accepts.
 --
 -- Like GOO-827's guard, the delete check is TEXTUAL: a statement in a branch that never runs
 -- would still pass. delete_app_data_test.sql covers the behaviour.
@@ -52,6 +52,10 @@ insert into _assigned values
   -- Shanks Awareness Training
   ('public.shanks_meditation_sessions.user_id', 'shanks'),
   ('public.shanks_reflections.user_id', 'shanks'),
+  -- Simple Rituals (schema adopted by 20261007000020, GOO-848)
+  ('app_simplerituals.completions.user_id', 'simplerituals'),
+  ('app_simplerituals.profile.user_id', 'simplerituals'),
+  ('app_simplerituals.rituals.user_id', 'simplerituals'),
   -- The account: rows every app shares
   ('public.claimed_analytics_ids.destination_user_id', 'account'),
   ('public.claimed_revenuecat_customers.destination_user_id', 'account'),
@@ -123,11 +127,12 @@ create function pg_temp.all_app_sources() returns text language sql stable as $$
      and p.proname like 'delete\_app\_data\_%'
 $$;
 
--- delete from <schema.table> where <column> = p_uid
+-- delete from <schema.table> where <column> = p_uid, or the dynamic `... = $1' using p_uid` form
+-- delete_app_data_simplerituals uses behind its to_regclass guard (until that is static SQL)
 create function pg_temp.delete_pattern(col text) returns text language sql immutable as $$
   select 'delete\s+from\s+'
       || replace(split_part(col, '.', 1) || '.' || split_part(col, '.', 2), '.', '\.')
-      || '\s+where\s+' || split_part(col, '.', 3) || '\s*=\s*p_uid\s*;'
+      || '\s+where\s+' || split_part(col, '.', 3) || '\s*=\s*(p_uid|\$1''\s+using\s+p_uid)\s*;'
 $$;
 
 -- The app keys the consent_disclosures CHECK admits.

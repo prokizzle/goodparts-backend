@@ -245,26 +245,20 @@ select is(
   (select doc->'consents'->0->>'revoked_at' from _alice), null,
   'the live grant is listed first');
 
--- Simple Rituals. Without its app-owned schema (only production has it) the section is empty.
+-- Simple Rituals. Without the schema the section is empty. 20261007000020 creates it on every
+-- stack, so it is renamed away inside this transaction (undone by the rollback) to exercise the
+-- reader's to_regclass guard.
+alter schema app_simplerituals rename to app_simplerituals_hidden;
+set local role authenticated;
+set local "request.jwt.claims" = '{"sub":"a8920000-0000-0000-0000-0000000000ff","role":"authenticated"}';
 select is(
-  (select doc->'simplerituals' from _alice),
+  public.export_account_data() -> 'simplerituals',
   '{"rituals": [], "completions": [], "profile": null}'::jsonb,
   'with no app_simplerituals schema the Simple Rituals section is empty');
+reset role;
+alter schema app_simplerituals_hidden rename to app_simplerituals;
 
--- With the schema, as apps/simplerituals/supabase/migrations creates it, the caller's rows and
--- no one else's.
-create schema app_simplerituals;
-create table app_simplerituals.rituals (
-  id text not null, user_id uuid not null references auth.users (id) on delete cascade,
-  title text not null, tier text not null, time_of_day text not null, list_id text not null,
-  created_at timestamptz not null default now(), primary key (user_id, id));
-create table app_simplerituals.completions (
-  user_id uuid not null references auth.users (id) on delete cascade, date_id date not null,
-  time_of_day text not null, completed_ids text[] not null default '{}',
-  primary key (user_id, date_id, time_of_day));
-create table app_simplerituals.profile (
-  user_id uuid primary key references auth.users (id) on delete cascade,
-  active_pack_id text not null default 'slow');
+-- With the adopted schema (20261007000020), the caller's rows and no one else's.
 insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id) values
   ('r1', 'a8920000-0000-0000-0000-0000000000ff', 'alice stretch', 'must', 'morning', 'l1'),
   ('r2', 'a8920000-0000-0000-0000-0000000000ff', 'alice walk', 'could', 'evening', 'l1'),

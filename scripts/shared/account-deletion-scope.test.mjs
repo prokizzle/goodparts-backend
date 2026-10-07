@@ -113,9 +113,8 @@ test('the migration parser finds each column that references auth.users', () => 
 });
 
 test('every app-owned migration key is placed under the app whose directory holds it', () => {
-  // A new table in app_simplerituals, or another app's schema created outside backend migrations,
-  // cascades from auth.users in production; it must fail here until the manifest places it.
-  assert.ok(appMigrationDirs.includes('apps/simplerituals/supabase/migrations'));
+  // An app schema created outside backend migrations cascades from auth.users in production; it
+  // must fail here until the manifest places it. None exists today (GOO-848 adopted Simple Rituals').
   for (const app of inAppMigrations) {
     assert.ok(appMigrationDirs.includes(app.schemaInAppMigrations),
       `${app.app}: ${app.schemaInAppMigrations} is not an app migration directory`);
@@ -249,7 +248,8 @@ test('the account and retained columns are what a per-app delete never touches',
 });
 
 test('an app whose schema is in its own migrations has a delete for each of its columns', () => {
-  // pgTAP cannot see app_simplerituals (GOO-848), so its function is read from the migration.
+  // An app whose schema only its own migrations create is outside pgTAP, so its function is read
+  // from the migration. None exists today.
   for (const app of inAppMigrations) {
     const source = latestDefinition(`delete_app_data_${app.key}`);
     for (const column of app.columns) {

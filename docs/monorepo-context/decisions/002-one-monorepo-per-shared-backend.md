@@ -24,7 +24,8 @@ the project's Firestore rules (decision 018). So `backend/` holds two backends, 
 project and that part of `goodparts-prod`. The rest of `goodparts-prod`'s old server code, the
 GoodParts functions, stays in `feeling-mindful/feeling-mindful-backend` and is not deployed.
 Simple Rituals' in-app path to the shared Supabase project exists but cannot be enabled in a
-release bundle, and no migration under `backend/supabase/migrations/` defines ritual tables.
+release bundle, and until GOO-848 no migration under `backend/supabase/migrations/` defined
+ritual tables.
 The Simple Rituals mesh records that gate.
 
 Its alternate Supabase path has its own schema file,
@@ -32,7 +33,9 @@ Its alternate Supabase path has its own schema file,
 `app_simplerituals`, three owner-scoped tables). Its header records that it was applied to the
 shared project through the Supabase MCP on 2026-06-22. It sits outside
 `backend/supabase/migrations/`, so the backend's reset, pgTAP, Squawk lint and drift check
-never read it.
+never read it. GOO-848 later adopted it as
+`backend/supabase/migrations/20261007000020_adopt_app_simplerituals_schema.sql` and removed the
+app's copy.
 
 BecomingOne's tie is also narrower than its slot suggests. Every `eas.json` profile leaves it
 on the Firebase project `goodparts-prod`, and its Supabase path runs only behind a flag that no

@@ -6,13 +6,14 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
  * The account export reads every app-owned table (GOO-892).
  *
  * export_covers_every_account_table_test.sql (pgTAP) holds export_account_data() to every account
- * table the local schema has. An app's own migrations (apps/<app>/supabase/migrations) run in
- * production only, so pgTAP never sees their tables; Simple Rituals' app_simplerituals is the case
- * today (GOO-848). This file covers that gap from the source:
+ * table the local schema has. An app's own migrations (apps/<app>/supabase/migrations) would run
+ * in production only, so pgTAP would never see their tables. None exists today: Simple Rituals'
+ * app_simplerituals was the case until 20261007000020 adopted it (GOO-848). This file covers that
+ * gap from the source, should an app directory return:
  *
  *   every table an app migration creates with a key to auth.users
  *     is read by the latest export_account_data_<schema without app_> function, by that key
- *     is listed in the pgTAP guard's _exported, which creates its copy of the schema
+ *     is listed in the pgTAP guard's _exported
  *
  * A new table in an app-owned schema, or a new app-owned schema, fails here until the export
  * reads it.
@@ -57,8 +58,8 @@ function latestDefinition(name) {
   return assert.fail(`no migration defines public.${name}`);
 }
 
-test('the parser finds the app-owned keys, so the checks below are not vacuous', () => {
-  assert.ok(appKeys.includes('app_simplerituals.rituals.user_id'));
+test('the parser finds the keys a create table references auth.users by', () => {
+  // With no app-owned migration directory the checks below hold vacuously; they stay as a guard.
   assert.deepEqual(
     authUserKeys('create table if not exists s.t (\n  id int,\n  user_id uuid references auth.users(id)\n);\n'),
     ['s.t.user_id']);

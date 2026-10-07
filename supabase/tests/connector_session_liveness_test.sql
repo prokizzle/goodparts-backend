@@ -172,11 +172,9 @@ select is_empty(
 -- permissive policy that is not a plain `true` catalog read must carry either GOO-834's refusal or
 -- this liveness check. storage is in scope (objects carries the check). Excluded: Supabase's own
 -- schemas, whose policies gate platform roles, not a user's data (cron's are `username =
--- CURRENT_USER`). KNOWN GAP, NOT VISIBLE HERE: app_simplerituals.{rituals,completions,profile}
--- carry permissive owner policies TO public in production and neither check. They are created by
--- apps/simplerituals/supabase/migrations, not by this stack, and are unreachable today: the schema
--- is not exposed through PostgREST (ADR 021 D14a) and is in no realtime publication. They need
--- GOO-834's refusal when the schema is adopted or exposed (ADR 022).
+-- CURRENT_USER`). app_simplerituals.{rituals,completions,profile} (adopted by 20261007000020)
+-- carry permissive owner policies TO public and GOO-834's `<table>_no_oauth_client`, so they pass
+-- by refusal, not liveness: the connector's consent never offered Simple Rituals data.
 select is_empty(
   $$ select distinct p.schemaname::text || '.' || p.tablename::text from pg_policies p
       where p.schemaname not in ('auth', 'cron', 'realtime', 'vault', 'extensions', 'graphql',

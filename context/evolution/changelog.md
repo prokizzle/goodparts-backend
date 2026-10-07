@@ -24,6 +24,25 @@
 - Best-effort like `llm_calls`: a failure to ask the queue or write the row warns once per process
   and never changes a job. The running worker revision writes nothing; this worker deployed
   before `20261007000005` warns once. Host CPU/memory (part b) waits for the GOO-945 cutover.
+## 2026-10-07 — Adopt app_simplerituals into the backend migrations (GOO-848)
+
+- `20261007000020` creates Simple Rituals' schema as production already has it: three tables, RLS,
+  twelve owner policies and authenticated CRUD grants, each guarded so production's copy is left
+  alone. Its one production change is three RESTRICTIVE `<table>_no_oauth_client` policies
+  (GOO-834, ADR 021 D4), the connector-token refusal ADR 022 requires at adoption. Production holds
+  0 rows there and the schema is still not exposed through PostgREST.
+- `20261007000021` makes Simple Rituals rows signals of use in `account_last_seen_at`, so the
+  retention sweep cannot judge an account that used only Simple Rituals idle. It must land before
+  the schema is exposed.
+- `apps/simplerituals/supabase/migrations/20260622_app_simplerituals.sql` is retired, and with it
+  the manifest's `schemaInAppMigrations` marker; the backend migration is the one definition.
+- The guards now see the schema for real instead of skipping it or building stand-ins: the
+  claim guard excludes the three columns with the reason (Simple Rituals merges account switches
+  on the client and never calls the claim; revisit before it runs on Supabase in release builds),
+  the per-app delete guard assigns them to `simplerituals`, the connector-liveness guard passes by
+  refusal (pinned by `simplerituals_connector_refused_test.sql`), the retention structure test
+  counts them as signals, and the delete and export behaviour tests run against the adopted tables,
+  renaming the schema away inside their transaction to keep the absent-schema branch covered.
 
 ## 2026-10-07 — Re-create propagate_person_rename from scrubbed source (GOO-944)
 

@@ -18,23 +18,10 @@
 -- Not visible to this guard: a per-account table keyed only through another table. Today that is
 -- public.insight_parts, keyed through insights, which the export reads by joining insights.
 --
--- Simple Rituals' tables live in app_simplerituals, which only production has (its migrations are
--- in apps/simplerituals/supabase/migrations, GOO-848). This file creates them in its own
--- transaction, keyed to auth.users as the app's migration keys them, so the guard sees them like
--- any other account table; backend/scripts/account-export-scope.test.mjs holds that copy, and
--- export_account_data_simplerituals, to the app's real migrations.
+-- Simple Rituals' tables live in app_simplerituals, which 20261007000020 creates on every stack
+-- (GOO-848), so the guard sees them like any other account table.
 begin;
 select plan(7);
-
-create schema if not exists app_simplerituals;
-create table if not exists app_simplerituals.rituals (
-  id text not null, user_id uuid not null references auth.users (id) on delete cascade,
-  created_at timestamptz not null default now(), primary key (user_id, id));
-create table if not exists app_simplerituals.completions (
-  user_id uuid not null references auth.users (id) on delete cascade, date_id date not null,
-  time_of_day text not null, primary key (user_id, date_id, time_of_day));
-create table if not exists app_simplerituals.profile (
-  user_id uuid primary key references auth.users (id) on delete cascade);
 
 create temporary table _exported (tbl text primary key) on commit drop;
 insert into _exported values

@@ -278,24 +278,26 @@ select is(
     array['profiles', 'consents', 'rate_limits', 'processing_withdrawals']),
   4, 'after every app, the caller''s account rows are still untouched');
 
--- ---- Simple Rituals: without the schema, then with a minimal one ----
+-- ---- Simple Rituals: without the schema, then with the adopted one ----
+-- 20261007000020 creates app_simplerituals on every stack. Renaming it away inside this
+-- transaction (undone by the rollback) still exercises the function's to_regclass guard.
+alter schema app_simplerituals rename to app_simplerituals_hidden;
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a8350000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 select is(public.delete_app_data('simplerituals'),
   '{"app": "simplerituals", "rows": {"completions": 0, "rituals": 0, "profile": 0}, "residue": 0}'::jsonb,
   'Simple Rituals: with no app_simplerituals schema there is nothing to delete');
 reset role;
+alter schema app_simplerituals_hidden rename to app_simplerituals;
 
-create schema app_simplerituals;
-create table app_simplerituals.rituals (user_id uuid not null, id text not null, primary key (user_id, id));
-create table app_simplerituals.completions (user_id uuid not null, date_id text not null, primary key (user_id, date_id));
-create table app_simplerituals.profile (user_id uuid primary key);
-insert into app_simplerituals.rituals values
-  ('a8350000-0000-0000-0000-0000000000a1', 'r1'), ('b8350000-0000-0000-0000-0000000000b1', 'r1');
-insert into app_simplerituals.completions values
-  ('a8350000-0000-0000-0000-0000000000a1', 'd1'), ('a8350000-0000-0000-0000-0000000000a1', 'd2'),
-  ('b8350000-0000-0000-0000-0000000000b1', 'd1');
-insert into app_simplerituals.profile values
+insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id) values
+  ('r1', 'a8350000-0000-0000-0000-0000000000a1', 'a stretch', 'must', 'morning', 'l1'),
+  ('r1', 'b8350000-0000-0000-0000-0000000000b1', 'b tea', 'must', 'morning', 'l1');
+insert into app_simplerituals.completions (user_id, date_id, time_of_day) values
+  ('a8350000-0000-0000-0000-0000000000a1', '2026-10-01', 'morning'),
+  ('a8350000-0000-0000-0000-0000000000a1', '2026-10-02', 'morning'),
+  ('b8350000-0000-0000-0000-0000000000b1', '2026-10-01', 'morning');
+insert into app_simplerituals.profile (user_id) values
   ('a8350000-0000-0000-0000-0000000000a1'), ('b8350000-0000-0000-0000-0000000000b1');
 
 set local role authenticated;

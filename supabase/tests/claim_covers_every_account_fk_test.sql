@@ -31,6 +31,11 @@
 -- and public.security_notice_acks.user_id (GOO-913), linked to the destination the same way
 -- (retain_security_notice_acks_on_user_delete, carried_to) and never re-owned, because an ack is
 -- evidence of what that account read.
+--
+-- Per-app schemas: app_simplerituals (adopted by 20261007000020, GOO-848) is excluded, not
+-- carried. If Simple Rituals ever calls the claim or the schema is exposed, move these to
+-- _handled: rituals (user_id, id) and completions (user_id, date_id, time_of_day) are composite
+-- primary keys, so a plain re-own would hit 23505 whenever the destination already has the row.
 begin;
 select plan(6);
 
@@ -75,7 +80,10 @@ insert into _excluded values
   ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
   ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, the account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867), and when a source that was itself a destination is claimed, the vendor trigger hands them on to the new destination first (GOO-881)'),
   ('public.claimed_revenuecat_customers.destination_user_id', 'names a claim DESTINATION, like claimed_analytics_ids; when a source that was itself a destination is claimed, the vendor trigger hands its rows on to the new destination before the delete (GOO-881)'),
-  ('public.account_retention_holds.user_id', 'an operator''s hold keeping the account from the retention sweep (GOO-898); a claimed source is deleted and its hold goes with it, and the destination is never anonymous-orphan-shaped, so there is nothing to carry');
+  ('public.account_retention_holds.user_id', 'an operator''s hold keeping the account from the retention sweep (GOO-898); a claimed source is deleted and its hold goes with it, and the destination is never anonymous-orphan-shaped, so there is nothing to carry'),
+  ('app_simplerituals.rituals.user_id', 'Simple Rituals merges an account switch on the client (apps/simplerituals/src/supabase/accountMerge.ts: linkIdentity, then on identity_already_exists sign in and upsert newest-wins) and never calls claim_anonymous_data; no client can write the schema today (not exposed through PostgREST, ADR 021 D14a; 0 rows in production). Revisit before Simple Rituals runs on Supabase in release builds or the schema is exposed (GOO-848)'),
+  ('app_simplerituals.completions.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)'),
+  ('app_simplerituals.profile.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.
 create function pg_temp.account_fk_columns() returns setof text language sql stable as $$
