@@ -21,6 +21,13 @@
       "version": "2026-10-03",
       "textSha256": "54b4eaf20766eca42fde72e1c5d9e9b27913f82f44a67f4d1231e0b3ee03f711",
       "publishedAt": "2026-10-03 18:07:57+00"
+    },
+    {
+      "kind": "collection",
+      "app": "goodparts",
+      "version": "2026-10-07",
+      "textSha256": "471c35244fcbe46f5dbe0bc5e5f8f43eca5f9f14c7f374d1e57294e8408f64a7",
+      "publishedAt": "2026-10-07 21:58:56+00"
     }
   ]
 }

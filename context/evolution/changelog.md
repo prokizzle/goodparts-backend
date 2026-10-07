@@ -41,6 +41,18 @@
   client cannot read the row count; pgTAP and the grant-surface test hold it there.
 - The migration is additive. Writes are best-effort: the running worker writes nothing until it is
   redeployed, and a worker deployed before the migration warns once.
+## 2026-10-07 — Cloud collection disclosure 2026-10-07; 2026-10-01 retired (GOO-996)
+
+- `20261007000100_cloud_collection_disclosure_v2.sql` seeds `('collection', 'goodparts',
+  '2026-10-07')` with the hash of the text naming AWS as the worker host (`471c3524…8f64a7`,
+  published 2026-10-07 21:58:56 UTC) and sets `retired_at` on `2026-10-01`. One idempotent insert
+  then one guarded update; no guard, because production holds live `2026-10-01` grants, which stay
+  live as evidence. Re-consent comes from the app's version bump (decision 023).
+- `manifests/consent-disclosures.json` carries the same row.
+- pgTAP: `consents_test.sql` and `revoke_connector_sharing_test.sql` grant `2026-10-07`, and the
+  first assertion checks `2026-10-01` is retired. New `consents_cloud_disclosure_v2_test.sql`
+  covers the seed, the retirement, a surviving `2026-10-01` row, refusal of retired and
+  mismatched grants, the `published_at` clamp and an idempotent retry.
 
 ## 2026-10-07 — Claim dedupe keeps relationship evidence (GOO-981)
 

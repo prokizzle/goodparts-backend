@@ -123,6 +123,24 @@ flagged `carried`, so the export includes them; the app never restores from one.
     separately, so until both land Allow fails closed (`consent_disclosure_retired` from the old
     page, `unknown_consent_disclosure` from the new one). Ship a version only while the connector
     is off, or seed it ahead and retire the old one in a follow-up after the web deploy.
+- GOO-996: `20261007000100` seeds collection `2026-10-07`, whose text names AWS (EC2, us-east-1)
+  as the worker host where `2026-10-01` named Google Cloud, and retires `2026-10-01` for new
+  grants. A new recipient is something the older text did not name, so `2026-10-01` grants must
+  not count as consent to it. For the app's collection consent this is enforced on the client:
+  `CLOUD_CONSENT_VERSION` moves to `2026-10-07`, and the exact-version rule (app decision 003)
+  stops every older device grant and ledger row from counting, parks cloud takes and asks again.
+  The migration has no guard like GOO-932's: production holds live `2026-10-01` collection rows,
+  a raising guard would block the automatic apply on merge, and `revoked_by` has no "superseded"
+  value. Those rows stay live as evidence of what was agreed when. Closing them on the server
+  would need a new `revoked_by` value and is a separate decision.
+  - Deploy order: the migration applies on merge and the OTA publishes separately. A new bundle
+    before the seed gets `unknown_consent_disclosure` (classified rejected: kept, reported once,
+    resent, and recorded once seeded, clamped to `published_at`). An old bundle after it gets
+    `consent_disclosure_retired` for any new `2026-10-01` grant: the grant stays on the device and
+    no server gate reads `consents`, so processing continues without ledger evidence, with one
+    Sentry report per install, until the OTA reaches it. That text is inaccurate after the cutover,
+    so refusing new evidence of it is intended. Never seed a version ahead with a future
+    `published_at`: every grant would be refused until then.
 - An in-app ChatGPT disconnect (GOO-901) is a second door that closes a sharing row, and it is not
   a withdrawal. The app revokes the OAuth grant through Supabase Auth's user endpoint, then calls
   `revoke_connector_sharing(p_app)` (`20261002000014`), which stamps the caller's own

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-07 — Consent text and subprocessors name AWS as the worker host (GOO-996)
+
+- The worker moved to AWS EC2 in us-east-1 (GOO-945). The app's cloud disclosure and privacy
+  screen now say the worker runs on AWS in US East (N. Virginia); the disclosure version moves to
+  `2026-10-07`, so every user consents again when the OTA loads. A migration seeds the new
+  version and retires `2026-10-01` for new grants.
+- goodparts-web's subprocessor list folds the worker into the AWS entry and keeps Google Cloud
+  only for the temporary callback relay and the legacy Firebase backend.
+
 ## 2026-10-07 — Going deeper becomes a checkbox row at the bottom of part detail (GOO-978)
 
 - The go-deeper card under the part name is now a compact checkbox row at the bottom of part
