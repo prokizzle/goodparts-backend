@@ -22,5 +22,13 @@ source entries (10/10; 100% precision). At three entries the sample falls to 9/9
 minimum; other types remain below 90% precision at every tested floor. See decision 028 for the
 show/hide policy and limitations.
 
+Polarized is scored as an unordered pair (GOO-955), and predictions keep the model's `strength`.
+The 2026-10-07 confirmation run gave polarized 10/10 and supportive 11/12 at two source entries.
+`tightening.mjs` re-scores `results.json` under other gates without model calls:
+
+```bash
+mise exec node@24.13 -- node evals/system-view-relationships/tightening.mjs evals/system-view-relationships
+```
+
 Never add real journal text, part names or production records to this fixture. Never run this eval
 on user data.

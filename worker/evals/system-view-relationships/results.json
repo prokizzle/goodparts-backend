@@ -1,5 +1,5 @@
 {
-  "date": "2026-10-05",
+  "date": "2026-10-07",
   "model": "deepseek.v3.2",
   "repeats": 3,
   "cases": 5,
@@ -9,42 +9,42 @@
   },
   "metrics": {
     "protective": {
-      "truePositives": 6,
-      "predictions": 36,
-      "expected": 15,
-      "precision": 0.167,
-      "recall": 0.4,
-      "clearsBar": false
-    },
-    "triggering": {
-      "truePositives": 1,
-      "predictions": 31,
-      "expected": 15,
-      "precision": 0.032,
-      "recall": 0.067,
-      "clearsBar": false
-    },
-    "polarized": {
       "truePositives": 7,
-      "predictions": 17,
+      "predictions": 38,
       "expected": 15,
-      "precision": 0.412,
+      "precision": 0.184,
       "recall": 0.467,
       "clearsBar": false
     },
-    "blended": {
-      "truePositives": 3,
-      "predictions": 18,
+    "triggering": {
+      "truePositives": 4,
+      "predictions": 31,
       "expected": 15,
-      "precision": 0.167,
-      "recall": 0.2,
+      "precision": 0.129,
+      "recall": 0.267,
+      "clearsBar": false
+    },
+    "polarized": {
+      "truePositives": 13,
+      "predictions": 17,
+      "expected": 15,
+      "precision": 0.765,
+      "recall": 0.867,
+      "clearsBar": false
+    },
+    "blended": {
+      "truePositives": 5,
+      "predictions": 16,
+      "expected": 15,
+      "precision": 0.313,
+      "recall": 0.333,
       "clearsBar": false
     },
     "supportive": {
       "truePositives": 13,
-      "predictions": 21,
+      "predictions": 26,
       "expected": 15,
-      "precision": 0.619,
+      "precision": 0.5,
       "recall": 0.867,
       "clearsBar": false
     }
@@ -54,42 +54,42 @@
       "minimumSourceEntries": 1,
       "byType": {
         "protective": {
-          "truePositives": 6,
-          "predictions": 36,
-          "expected": 15,
-          "precision": 0.167,
-          "recall": 0.4,
-          "clearsBar": false
-        },
-        "triggering": {
-          "truePositives": 1,
-          "predictions": 31,
-          "expected": 15,
-          "precision": 0.032,
-          "recall": 0.067,
-          "clearsBar": false
-        },
-        "polarized": {
           "truePositives": 7,
-          "predictions": 17,
+          "predictions": 38,
           "expected": 15,
-          "precision": 0.412,
+          "precision": 0.184,
           "recall": 0.467,
           "clearsBar": false
         },
-        "blended": {
-          "truePositives": 3,
-          "predictions": 18,
+        "triggering": {
+          "truePositives": 4,
+          "predictions": 31,
           "expected": 15,
-          "precision": 0.167,
-          "recall": 0.2,
+          "precision": 0.129,
+          "recall": 0.267,
+          "clearsBar": false
+        },
+        "polarized": {
+          "truePositives": 13,
+          "predictions": 17,
+          "expected": 15,
+          "precision": 0.765,
+          "recall": 0.867,
+          "clearsBar": false
+        },
+        "blended": {
+          "truePositives": 5,
+          "predictions": 16,
+          "expected": 15,
+          "precision": 0.313,
+          "recall": 0.333,
           "clearsBar": false
         },
         "supportive": {
           "truePositives": 13,
-          "predictions": 21,
+          "predictions": 26,
           "expected": 15,
-          "precision": 0.619,
+          "precision": 0.5,
           "recall": 0.867,
           "clearsBar": false
         }
@@ -99,43 +99,43 @@
       "minimumSourceEntries": 2,
       "byType": {
         "protective": {
-          "truePositives": 6,
+          "truePositives": 7,
           "predictions": 10,
           "expected": 12,
-          "precision": 0.6,
-          "recall": 0.5,
+          "precision": 0.7,
+          "recall": 0.583,
           "clearsBar": false
         },
         "triggering": {
-          "truePositives": 1,
+          "truePositives": 4,
           "predictions": 13,
           "expected": 12,
-          "precision": 0.077,
-          "recall": 0.083,
-          "clearsBar": false
-        },
-        "polarized": {
-          "truePositives": 4,
-          "predictions": 11,
-          "expected": 12,
-          "precision": 0.364,
+          "precision": 0.308,
           "recall": 0.333,
           "clearsBar": false
         },
-        "blended": {
-          "truePositives": 3,
-          "predictions": 7,
-          "expected": 12,
-          "precision": 0.429,
-          "recall": 0.25,
-          "clearsBar": false
-        },
-        "supportive": {
+        "polarized": {
           "truePositives": 10,
           "predictions": 10,
           "expected": 12,
           "precision": 1,
           "recall": 0.833,
+          "clearsBar": true
+        },
+        "blended": {
+          "truePositives": 4,
+          "predictions": 7,
+          "expected": 12,
+          "precision": 0.571,
+          "recall": 0.333,
+          "clearsBar": false
+        },
+        "supportive": {
+          "truePositives": 11,
+          "predictions": 12,
+          "expected": 12,
+          "precision": 0.917,
+          "recall": 0.917,
           "clearsBar": true
         }
       }
@@ -152,36 +152,36 @@
           "clearsBar": false
         },
         "triggering": {
-          "truePositives": 1,
+          "truePositives": 2,
           "predictions": 9,
           "expected": 9,
-          "precision": 0.111,
-          "recall": 0.111,
-          "clearsBar": false
-        },
-        "polarized": {
-          "truePositives": 2,
-          "predictions": 8,
-          "expected": 9,
-          "precision": 0.25,
+          "precision": 0.222,
           "recall": 0.222,
           "clearsBar": false
         },
-        "blended": {
-          "truePositives": 3,
-          "predictions": 6,
+        "polarized": {
+          "truePositives": 7,
+          "predictions": 7,
           "expected": 9,
-          "precision": 0.5,
-          "recall": 0.333,
+          "precision": 1,
+          "recall": 0.778,
+          "clearsBar": false
+        },
+        "blended": {
+          "truePositives": 4,
+          "predictions": 7,
+          "expected": 9,
+          "precision": 0.571,
+          "recall": 0.444,
           "clearsBar": false
         },
         "supportive": {
           "truePositives": 9,
-          "predictions": 9,
+          "predictions": 10,
           "expected": 9,
-          "precision": 1,
+          "precision": 0.9,
           "recall": 1,
-          "clearsBar": false
+          "clearsBar": true
         }
       }
     }
@@ -193,43 +193,51 @@
       "predicted": [
         [
           "The Critic",
-          "The Achiever",
-          "protective"
+          "The Perfectionist",
+          "protective",
+          0.9
         ],
         [
-          "The Critic",
           "The Perfectionist",
-          "blended"
+          "The Achiever",
+          "blended",
+          0.8
         ],
         [
           "The Rehearsal Manager",
           "The Public Speaker",
-          "protective"
+          "protective",
+          0.85
         ],
         [
           "The Safety Planner",
           "The Risk Taker",
-          "polarized"
+          "polarized",
+          0.9
+        ],
+        [
+          "The Critic",
+          "The Lonely Child",
+          "triggering",
+          0.75
         ],
         [
           "The Kind Witness",
           "The Grieving Child",
-          "supportive"
+          "supportive",
+          0.8
         ],
         [
           "The Achiever",
           "The Lonely Child",
-          "protective"
+          "protective",
+          0.7
         ],
         [
-          "The Perfectionist",
-          "The Rehearsal Manager",
-          "triggering"
-        ],
-        [
-          "The Grieving Child",
-          "The Lonely Child",
-          "blended"
+          "The Safety Planner",
+          "The Public Speaker",
+          "protective",
+          0.65
         ]
       ]
     },
@@ -240,47 +248,56 @@
         [
           "The Rule Keeper",
           "The Ashamed Child",
-          "triggering"
+          "triggering",
+          0.8
+        ],
+        [
+          "The Caretaker",
+          "The Ashamed Child",
+          "protective",
+          0.7
         ],
         [
           "The Alarm Bell",
-          "The Caretaker",
-          "protective"
-        ],
-        [
           "The Firestarter",
-          "The Peacekeeper",
-          "polarized"
+          "triggering",
+          0.6
         ],
         [
-          "The Caretaker",
-          "The Homesick Child",
-          "supportive"
+          "The Peacekeeper",
+          "The Firestarter",
+          "polarized",
+          0.75
         ],
         [
           "The Overachiever",
           "The Ashamed Child",
-          "protective"
+          "protective",
+          0.65
         ],
         [
           "The Fixer",
-          "The Alarm Bell",
-          "blended"
+          "The Caretaker",
+          "blended",
+          0.7
         ],
         [
           "The Gentle Listener",
-          "The Ashamed Child",
-          "supportive"
+          "The Homesick Child",
+          "supportive",
+          0.6
         ],
         [
           "The Rule Keeper",
           "The Overachiever",
-          "protective"
+          "supportive",
+          0.7
         ],
         [
+          "The Alarm Bell",
           "The Peacekeeper",
-          "The Firestarter",
-          "triggering"
+          "triggering",
+          0.5
         ]
       ]
     },
@@ -290,48 +307,51 @@
       "predicted": [
         [
           "The Inner Critic",
-          "The Performer",
-          "triggering"
-        ],
-        [
-          "The Inner Critic",
           "The Unseen Child",
-          "triggering"
+          "triggering",
+          0.8
         ],
         [
           "The Careful Planner",
           "The Spontaneous One",
-          "polarized"
+          "polarized",
+          0.9
         ],
         [
           "The Deadline Watcher",
           "The Meeting Dread",
-          "blended"
+          "blended",
+          0.7
         ],
         [
           "The Warm Companion",
           "The Grieving One",
-          "supportive"
+          "supportive",
+          0.6
         ],
         [
-          "The Image Keeper",
           "The Performer",
-          "protective"
+          "The Image Keeper",
+          "protective",
+          0.8
+        ],
+        [
+          "The Inner Critic",
+          "The Performer",
+          "triggering",
+          0.7
         ],
         [
           "The Deadline Watcher",
           "The Careful Planner",
-          "protective"
+          "supportive",
+          0.5
         ],
         [
           "The Meeting Dread",
-          "The Performer",
-          "triggering"
-        ],
-        [
-          "The Inner Critic",
           "The Image Keeper",
-          "blended"
+          "protective",
+          0.6
         ]
       ]
     },
@@ -342,42 +362,50 @@
         [
           "The Guard",
           "The Small One",
-          "protective"
+          "protective",
+          0.9
         ],
         [
           "The Guard",
           "The Tired Child",
-          "protective"
+          "protective",
+          0.8
         ],
         [
           "The Pleaser",
           "The Approval Seeker",
-          "blended"
+          "blended",
+          0.85
         ],
         [
           "The Cautious Planner",
           "The Explorer",
-          "polarized"
+          "polarized",
+          0.75
         ],
         [
           "The What If",
           "The Cautious Planner",
-          "triggering"
+          "triggering",
+          0.7
         ],
         [
           "The Patient Friend",
           "The Tired Child",
-          "supportive"
+          "supportive",
+          0.8
         ],
         [
           "The New Situation",
           "The What If",
-          "triggering"
+          "triggering",
+          0.65
         ],
         [
-          "The Guard",
-          "The Pleaser",
-          "protective"
+          "The Approval Seeker",
+          "The Small One",
+          "protective",
+          0.6
         ]
       ]
     },
@@ -388,42 +416,62 @@
         [
           "The Defender",
           "The Rejected Child",
-          "protective"
+          "protective",
+          0.8
+        ],
+        [
+          "The Defender",
+          "The Sharp Tone",
+          "blended",
+          0.7
         ],
         [
           "The Peace Keeper",
           "The Conflict Monitor",
-          "supportive"
+          "supportive",
+          0.6
+        ],
+        [
+          "The Peace Keeper",
+          "The Rule Breaker",
+          "polarized",
+          0.8
         ],
         [
           "The Inner Judge",
           "The High Achiever",
-          "triggering"
+          "triggering",
+          0.7
         ],
         [
-          "The Sharp Tone",
-          "The Rule Breaker",
-          "blended"
+          "The Inner Judge",
+          "The Grieving Child",
+          "triggering",
+          0.9
         ],
         [
           "The Compassionate One",
           "The Grieving Child",
-          "supportive"
+          "supportive",
+          0.8
+        ],
+        [
+          "The Compassionate One",
+          "The Rejected Child",
+          "supportive",
+          0.7
         ],
         [
           "The Conflict Monitor",
-          "The Rule Breaker",
-          "polarized"
+          "The Sharp Tone",
+          "triggering",
+          0.6
         ],
         [
           "The High Achiever",
-          "The Grieving Child",
-          "protective"
-        ],
-        [
-          "The Inner Judge",
-          "The Rejected Child",
-          "triggering"
+          "The Rule Breaker",
+          "polarized",
+          0.7
         ]
       ]
     },
@@ -434,52 +482,56 @@
         [
           "The Critic",
           "The Perfectionist",
-          "protective"
+          "protective",
+          0.8
         ],
         [
           "The Critic",
           "The Lonely Child",
-          "triggering"
+          "triggering",
+          0.7
         ],
         [
           "The Rehearsal Manager",
           "The Public Speaker",
-          "protective"
+          "protective",
+          0.9
         ],
         [
           "The Safety Planner",
           "The Risk Taker",
-          "polarized"
-        ],
-        [
-          "The Kind Witness",
-          "The Grieving Child",
-          "supportive"
+          "polarized",
+          0.85
         ],
         [
           "The Achiever",
-          "The Lonely Child",
-          "protective"
-        ],
-        [
-          "The Perfectionist",
-          "The Rehearsal Manager",
-          "blended"
-        ],
-        [
-          "The Safety Planner",
-          "The Public Speaker",
-          "protective"
+          "The Grieving Child",
+          "protective",
+          0.6
         ],
         [
           "The Kind Witness",
           "The Critic",
-          "polarized"
+          "supportive",
+          0.75
         ],
         [
-          "The Grieving Child",
+          "The Perfectionist",
           "The Achiever",
-          "triggering"
+          "blended",
+          0.7
+        ],
+        [
+          "The Lonely Child",
+          "The Grieving Child",
+          "blended",
+          0.8
+        ],
+        [
+          "The Public Speaker",
+          "The Risk Taker",
+          "supportive",
+          0.65
         ]
       ]
     },
@@ -488,44 +540,58 @@
       "repeat": 1,
       "predicted": [
         [
-          "The Alarm Bell",
-          "The Rule Keeper",
-          "protective"
-        ],
-        [
           "The Rule Keeper",
           "The Ashamed Child",
-          "triggering"
+          "protective",
+          0.8
+        ],
+        [
+          "The Alarm Bell",
+          "The Firestarter",
+          "triggering",
+          0.7
         ],
         [
           "The Caretaker",
           "The Peacekeeper",
-          "supportive"
+          "supportive",
+          0.6
         ],
         [
           "The Overachiever",
-          "The Fixer",
-          "blended"
-        ],
-        [
-          "The Firestarter",
-          "The Peacekeeper",
-          "polarized"
-        ],
-        [
-          "The Gentle Listener",
           "The Ashamed Child",
-          "supportive"
+          "protective",
+          0.75
         ],
         [
           "The Fixer",
           "The Homesick Child",
-          "protective"
+          "protective",
+          0.65
         ],
         [
-          "The Overachiever",
+          "The Firestarter",
+          "The Peacekeeper",
+          "polarized",
+          0.7
+        ],
+        [
+          "The Gentle Listener",
           "The Ashamed Child",
-          "protective"
+          "supportive",
+          0.6
+        ],
+        [
+          "The Rule Keeper",
+          "The Overachiever",
+          "blended",
+          0.75
+        ],
+        [
+          "The Alarm Bell",
+          "The Caretaker",
+          "triggering",
+          0.65
         ]
       ]
     },
@@ -535,48 +601,45 @@
       "predicted": [
         [
           "The Inner Critic",
-          "The Performer",
-          "triggering"
-        ],
-        [
-          "The Inner Critic",
           "The Unseen Child",
-          "triggering"
+          "triggering",
+          0.8
         ],
         [
           "The Careful Planner",
           "The Spontaneous One",
-          "polarized"
+          "polarized",
+          0.9
         ],
         [
           "The Deadline Watcher",
           "The Meeting Dread",
-          "blended"
+          "blended",
+          0.7
+        ],
+        [
+          "The Performer",
+          "The Image Keeper",
+          "protective",
+          0.8
         ],
         [
           "The Warm Companion",
           "The Grieving One",
-          "supportive"
-        ],
-        [
-          "The Image Keeper",
-          "The Performer",
-          "protective"
-        ],
-        [
-          "The Deadline Watcher",
-          "The Careful Planner",
-          "protective"
-        ],
-        [
-          "The Meeting Dread",
-          "The Performer",
-          "triggering"
+          "supportive",
+          0.6
         ],
         [
           "The Inner Critic",
-          "The Image Keeper",
-          "protective"
+          "The Performer",
+          "triggering",
+          0.7
+        ],
+        [
+          "The Careful Planner",
+          "The Deadline Watcher",
+          "protective",
+          0.7
         ]
       ]
     },
@@ -587,32 +650,50 @@
         [
           "The Guard",
           "The Small One",
-          "protective"
+          "protective",
+          0.9
+        ],
+        [
+          "The Guard",
+          "The Tired Child",
+          "protective",
+          0.8
         ],
         [
           "The Pleaser",
           "The Approval Seeker",
-          "blended"
+          "blended",
+          0.9
         ],
         [
           "The Cautious Planner",
           "The Explorer",
-          "polarized"
+          "polarized",
+          0.7
         ],
         [
           "The What If",
           "The Cautious Planner",
-          "triggering"
+          "supportive",
+          0.8
+        ],
+        [
+          "The New Situation",
+          "The What If",
+          "triggering",
+          0.8
         ],
         [
           "The Patient Friend",
           "The Tired Child",
-          "supportive"
+          "supportive",
+          0.7
         ],
         [
-          "The New Situation",
-          "The Guard",
-          "triggering"
+          "The Pleaser",
+          "The Tired Child",
+          "triggering",
+          0.6
         ]
       ]
     },
@@ -623,42 +704,62 @@
         [
           "The Defender",
           "The Rejected Child",
-          "protective"
+          "protective",
+          0.8
+        ],
+        [
+          "The Defender",
+          "The Grieving Child",
+          "protective",
+          0.7
         ],
         [
           "The Conflict Monitor",
           "The Peace Keeper",
-          "supportive"
-        ],
-        [
-          "The Sharp Tone",
-          "The Inner Judge",
-          "blended"
-        ],
-        [
-          "The Rule Breaker",
-          "The High Achiever",
-          "polarized"
-        ],
-        [
-          "The Compassionate One",
-          "The Grieving Child",
-          "supportive"
-        ],
-        [
-          "The Inner Judge",
-          "The High Achiever",
-          "triggering"
-        ],
-        [
-          "The Peace Keeper",
-          "The Rule Breaker",
-          "polarized"
+          "supportive",
+          0.6
         ],
         [
           "The Sharp Tone",
           "The Rejected Child",
-          "triggering"
+          "triggering",
+          0.75
+        ],
+        [
+          "The Inner Judge",
+          "The High Achiever",
+          "supportive",
+          0.65
+        ],
+        [
+          "The Inner Judge",
+          "The Rule Breaker",
+          "polarized",
+          0.8
+        ],
+        [
+          "The Compassionate One",
+          "The Grieving Child",
+          "supportive",
+          0.9
+        ],
+        [
+          "The Peace Keeper",
+          "The Sharp Tone",
+          "protective",
+          0.5
+        ],
+        [
+          "The Rule Breaker",
+          "The Conflict Monitor",
+          "triggering",
+          0.7
+        ],
+        [
+          "The High Achiever",
+          "The Rejected Child",
+          "protective",
+          0.6
         ]
       ]
     },
@@ -669,47 +770,50 @@
         [
           "The Critic",
           "The Perfectionist",
-          "protective"
+          "protective",
+          0.8
         ],
         [
           "The Critic",
           "The Lonely Child",
-          "triggering"
+          "triggering",
+          0.7
         ],
         [
           "The Rehearsal Manager",
           "The Public Speaker",
-          "protective"
+          "protective",
+          0.9
         ],
         [
           "The Safety Planner",
           "The Risk Taker",
-          "polarized"
+          "polarized",
+          0.85
         ],
         [
           "The Kind Witness",
           "The Grieving Child",
-          "supportive"
+          "supportive",
+          0.75
         ],
         [
           "The Achiever",
-          "The Lonely Child",
-          "protective"
-        ],
-        [
           "The Perfectionist",
-          "The Rehearsal Manager",
-          "blended"
-        ],
-        [
-          "The Critic",
-          "The Achiever",
-          "triggering"
+          "blended",
+          0.8
         ],
         [
           "The Safety Planner",
           "The Rehearsal Manager",
-          "supportive"
+          "protective",
+          0.7
+        ],
+        [
+          "The Critic",
+          "The Achiever",
+          "triggering",
+          0.65
         ]
       ]
     },
@@ -720,42 +824,56 @@
         [
           "The Rule Keeper",
           "The Ashamed Child",
-          "triggering"
+          "triggering",
+          0.8
         ],
         [
           "The Alarm Bell",
           "The Firestarter",
-          "triggering"
+          "triggering",
+          0.7
         ],
         [
           "The Caretaker",
           "The Peacekeeper",
-          "protective"
+          "protective",
+          0.6
         ],
         [
           "The Overachiever",
           "The Ashamed Child",
-          "triggering"
+          "triggering",
+          0.75
         ],
         [
           "The Fixer",
           "The Caretaker",
-          "blended"
+          "blended",
+          0.65
         ],
         [
           "The Peacekeeper",
           "The Firestarter",
-          "polarized"
+          "polarized",
+          0.7
         ],
         [
           "The Gentle Listener",
           "The Homesick Child",
-          "supportive"
+          "supportive",
+          0.6
         ],
         [
           "The Rule Keeper",
           "The Overachiever",
-          "protective"
+          "protective",
+          0.7
+        ],
+        [
+          "The Alarm Bell",
+          "The Caretaker",
+          "triggering",
+          0.65
         ]
       ]
     },
@@ -764,39 +882,46 @@
       "repeat": 2,
       "predicted": [
         [
-          "The Inner Critic",
-          "The Unseen Child",
-          "triggering"
-        ],
-        [
           "The Careful Planner",
           "The Spontaneous One",
-          "polarized"
+          "polarized",
+          0.8
+        ],
+        [
+          "The Inner Critic",
+          "The Performer",
+          "triggering",
+          0.9
         ],
         [
           "The Deadline Watcher",
           "The Meeting Dread",
-          "blended"
-        ],
-        [
-          "The Performer",
-          "The Image Keeper",
-          "protective"
+          "blended",
+          0.7
         ],
         [
           "The Warm Companion",
           "The Grieving One",
-          "supportive"
-        ],
-        [
-          "The Inner Critic",
-          "The Performer",
-          "triggering"
+          "supportive",
+          0.6
         ],
         [
           "The Image Keeper",
-          "The Meeting Dread",
-          "blended"
+          "The Performer",
+          "protective",
+          0.75
+        ],
+        [
+          "The Inner Critic",
+          "The Unseen Child",
+          "triggering",
+          0.85
+        ],
+        [
+          "The Deadline Watcher",
+          "The Careful Planner",
+          "supportive",
+          0.65
         ]
       ]
     },
@@ -807,42 +932,62 @@
         [
           "The Guard",
           "The Small One",
-          "protective"
+          "protective",
+          0.9
         ],
         [
           "The Guard",
           "The Tired Child",
-          "protective"
+          "protective",
+          0.8
         ],
         [
           "The Pleaser",
           "The Approval Seeker",
-          "blended"
+          "blended",
+          0.85
+        ],
+        [
+          "The Pleaser",
+          "The Small One",
+          "protective",
+          0.7
         ],
         [
           "The What If",
           "The Cautious Planner",
-          "triggering"
+          "triggering",
+          0.75
         ],
         [
+          "The What If",
           "The Explorer",
+          "polarized",
+          0.8
+        ],
+        [
           "The Cautious Planner",
-          "polarized"
+          "The Explorer",
+          "polarized",
+          0.7
         ],
         [
           "The Patient Friend",
           "The Tired Child",
-          "supportive"
+          "supportive",
+          0.6
         ],
         [
           "The New Situation",
           "The What If",
-          "triggering"
+          "triggering",
+          0.65
         ],
         [
           "The Approval Seeker",
           "The Small One",
-          "protective"
+          "protective",
+          0.6
         ]
       ]
     },
@@ -853,42 +998,50 @@
         [
           "The Defender",
           "The Rejected Child",
-          "protective"
+          "protective",
+          0.8
+        ],
+        [
+          "The Conflict Monitor",
+          "The Sharp Tone",
+          "triggering",
+          0.7
+        ],
+        [
+          "The Rule Breaker",
+          "The Inner Judge",
+          "polarized",
+          0.9
         ],
         [
           "The Peace Keeper",
           "The Conflict Monitor",
-          "supportive"
-        ],
-        [
-          "The Inner Judge",
-          "The High Achiever",
-          "triggering"
-        ],
-        [
-          "The Sharp Tone",
-          "The Rule Breaker",
-          "blended"
+          "supportive",
+          0.6
         ],
         [
           "The Compassionate One",
           "The Grieving Child",
-          "supportive"
-        ],
-        [
-          "The Conflict Monitor",
-          "The Sharp Tone",
-          "triggering"
-        ],
-        [
-          "The Rule Breaker",
-          "The Peace Keeper",
-          "polarized"
+          "supportive",
+          0.8
         ],
         [
           "The High Achiever",
+          "The Inner Judge",
+          "blended",
+          0.7
+        ],
+        [
+          "The Sharp Tone",
+          "The Defender",
+          "protective",
+          0.6
+        ],
+        [
           "The Grieving Child",
-          "protective"
+          "The Rejected Child",
+          "blended",
+          0.5
         ]
       ]
     }

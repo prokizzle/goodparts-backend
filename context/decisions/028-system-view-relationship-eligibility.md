@@ -67,6 +67,52 @@ the sample minimum. These are synthetic eval results, not a claim about clinical
   aggregate only; no user or part rows are exported by the count query. GOO-953 has not added the
   dismissal layer yet, so the count describes the current candidate set before user corrections.
 
+## Amendment (2026-10-07, GOO-955): polarized is an unordered pair
+
+**Status: Accepted 2026-10-07 (Nick, GOO-955 option 2).**
+
+The original eval keyed every type by direction. Polarized ("two parts in opposition") has no
+direction, and every polarized false positive at the two-source floor was the labelled pair with
+its endpoints reversed. Re-scored as an unordered pair, the stored 2026-10-05 runs gave 11/11
+(100%, recall 92%). A fresh confirmation run on 2026-10-07 (15 Bedrock calls, `deepseek.v3.2`,
+unchanged prompt; `results.json` now also stores each prediction's `strength`) gave:
+
+| Type at two sources | Correct / predicted | Precision | Recall | Decision |
+|---|---:|---:|---:|---|
+| supportive | 11/12 | 91.7% | 91.7% | Show (unchanged) |
+| polarized, unordered | 10/10 | 100% | 83.3% | Show |
+| protective | 7/10 | 70.0% | 58.3% | Hide |
+| blended | 4/7 | 57.1% | 33.3% | Hide |
+| triggering | 4/13 | 30.8% | 33.3% | Hide |
+
+Polarized meets the bar at exactly the 10-prediction minimum. Supportive's single false positive
+is a labelled `blended` pair read as supportive; it still clears the bar. `strength` separates
+nothing: supportive's false positive scored 0.65 inside its true-positive range (0.6 to 0.9), and
+protective's false positives (0.75 to 0.8) overlap its true positives (0.8 to 0.9), so a
+confidence threshold is not a cheap fix for protective. `tightening.mjs` re-scores the stored runs
+under other gates (three sources, repeat agreement, both orientations) without model calls; none
+clears protective at 10 or more predictions.
+
+Read rules for polarized (`20261007000033_system_edges_polarized_pairs.sql`):
+
+- One row per unordered pair. Both directed `part_relationships` rows of type `polarized` are
+  unioned: evidence entries are deduplicated across them and the floor counts the union. The row
+  oriented low id to high id represents the pair, so its id is stable.
+- Both endpoints are protector-role (`MANAGER`, `FIREFIGHTER`, `PROTECTOR`). `UNKNOWN` may stand
+  in for one endpoint at three entries, as for supportive. An exile or Self endpoint never
+  qualifies.
+- A `dismissed` or `confirmed` verdict of type `polarized` on either directed row applies to the
+  pair; dismissal wins.
+- A pair whose other direction currently carries another type is contested and hidden. Evidence
+  rows do not record the type they supported (GOO-975), so this keeps the union from adding entries
+  that came from a different reading of the pair.
+- The app shows polarized rows, and the protector-first and both-sides Visit handoffs, only after
+  their copy passes the GOO-711 owner review (`SYSTEM_HANDOFF_COPY_REVIEWED`, false at merge).
+  Older app bundles drop non-supportive rows in their mapper.
+
+`protective`, `triggering` and `blended` stay hidden. Protective's errors are type confusion on
+the right pair, not direction; it needs a larger fixture and mapper entry evidence, not a gate.
+
 ## Related
 
 - [Backend project intent](../intent/project-intent.md)

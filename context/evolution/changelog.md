@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-07 — Polarized system edges as unordered pairs (GOO-955)
+
+- A paid confirmation run (15 Bedrock calls, synthetic fixture only) scored polarized as an
+  unordered pair: 10/10 at two source entries, at exactly the 10-prediction minimum. Supportive
+  held at 11/12. Protective (7/10) stays hidden. Results now store each prediction's `strength`,
+  which did not separate correct from incorrect edges. See the decision 028 amendment.
+- `20261007000033` redefines `private.system_relationship_candidates` additively: the supportive
+  branch is unchanged, and polarized rows return one per unordered pair, protector-role endpoints
+  only, with evidence unioned and deduplicated across both directed rows. A verdict on either row
+  applies to the pair. A pair whose other direction carries another type is hidden, so the union
+  does not widen GOO-975 (evidence rows record no type).
 ## 2026-10-07 — Offline Jev same-person calibration harness (GOO-972)
 
 - Part 1 of GOO-957. `worker/evals/jev-calibration/` turns labelled synthetic person pairs and a

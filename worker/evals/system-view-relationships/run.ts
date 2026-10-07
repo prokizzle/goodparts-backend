@@ -21,6 +21,10 @@ const MIN_PREDICTIONS = 10;
 const TYPES = ["protective", "triggering", "polarized", "blended", "supportive"] as const;
 type EdgeType = (typeof TYPES)[number];
 type Edge = [string, string, EdgeType];
+// Predictions also keep the model's strength so a confidence threshold can be tested offline.
+type PredictedEdge = [string, string, EdgeType, number];
+// "Two parts in opposition" has no direction: score polarized as an unordered pair (GOO-955).
+const UNDIRECTED_TYPES: ReadonlySet<EdgeType> = new Set(["polarized"]);
 interface EvalCase { id: string; parts: string[]; expected: Edge[]; expectedSourceEntries: number }
 const fixture = JSON.parse(readFileSync(join(HERE, "fixture.json"), "utf8")) as { cases: EvalCase[] };
 
@@ -35,10 +39,14 @@ const { MAPPING_SYSTEM_PROMPT, parseRelationships } = await import("../../src/st
 const { canonicalize } = await import("../../src/util.ts");
 const model = config.models.analyze;
 const port = createHttpLlmPort(bedrockAdapterConfig);
-const key = (source: string, target: string, type: EdgeType) => `${canonicalize(source)}|${canonicalize(target)}|${type}`;
+const key = (source: string, target: string, type: EdgeType) => {
+  const ends = [canonicalize(source), canonicalize(target)];
+  if (UNDIRECTED_TYPES.has(type)) ends.sort();
+  return `${ends[0]}|${ends[1]}|${type}`;
+};
 const pairKey = (source: string, target: string) => [canonicalize(source), canonicalize(target)].sort().join("|");
 
-interface RunRecord { caseId: string; repeat: number; predicted: Edge[] }
+interface RunRecord { caseId: string; repeat: number; predicted: Edge[] | PredictedEdge[] }
 const runs: RunRecord[] = SUMMARIZE
   ? (JSON.parse(readFileSync(join(HERE, "results.json"), "utf8")) as { runs: RunRecord[] }).runs
   : [];
@@ -55,11 +63,11 @@ if (!SUMMARIZE) {
     });
     const names = new Map(testCase.parts.map((part) => [canonicalize(part), part]));
     const parsed = parseRelationships(raw).relationships;
-    const predicted = parsed.flatMap((edge): Edge[] => {
+    const predicted = parsed.flatMap((edge): PredictedEdge[] => {
       const source = names.get(canonicalize(edge.sourceName));
       const target = names.get(canonicalize(edge.targetName));
       return source && target && TYPES.includes(edge.type as EdgeType)
-        ? [[source, target, edge.type as EdgeType]]
+        ? [[source, target, edge.type as EdgeType, edge.strength]]
         : [];
     });
     runs.push({ caseId: testCase.id, repeat, predicted });
@@ -77,8 +85,8 @@ const metricEntries = TYPES.map((type) => {
   let expected = 0;
   for (const run of runs) {
     const testCase = fixture.cases.find((item) => item.id === run.caseId)!;
-    const expectedKeys = new Set(testCase.expected.filter((edge) => edge[2] === type).map((edge) => key(...edge)));
-    const predictedKeys = new Set(run.predicted.filter((edge) => edge[2] === type).map((edge) => key(...edge)));
+    const expectedKeys = new Set(testCase.expected.filter((edge) => edge[2] === type).map((edge) => key(edge[0], edge[1], edge[2])));
+    const predictedKeys = new Set(run.predicted.filter((edge) => edge[2] === type).map((edge) => key(edge[0], edge[1], edge[2])));
     predictions += predictedKeys.size;
     truePositives += [...predictedKeys].filter((edgeKey) => expectedKeys.has(edgeKey)).length;
     expected += expectedKeys.size;
@@ -98,7 +106,7 @@ const sourceEntryFloorMetrics = [1, 2, 3].map((minimumSourceEntries) => {
       const testCase = fixture.cases.find((item) => item.id === run.caseId)!;
       const expectedKeys = new Set(testCase.expected
         .filter((edge) => edge[2] === type && testCase.expectedSourceEntries >= minimumSourceEntries)
-        .map((edge) => key(...edge)));
+        .map((edge) => key(edge[0], edge[1], edge[2])));
       const supportedExpectedPairs = new Set(testCase.expected
         .filter(() => testCase.expectedSourceEntries >= minimumSourceEntries)
         .map((edge) => pairKey(edge[0], edge[1])));
@@ -106,7 +114,7 @@ const sourceEntryFloorMetrics = [1, 2, 3].map((minimumSourceEntries) => {
         .filter((edge) => edge[2] === type && (
           minimumSourceEntries === 1 || supportedExpectedPairs.has(pairKey(edge[0], edge[1]))
         ))
-        .map((edge) => key(...edge)));
+        .map((edge) => key(edge[0], edge[1], edge[2])));
       predictions += predictedKeys.size;
       truePositives += [...predictedKeys].filter((edgeKey) => expectedKeys.has(edgeKey)).length;
       expected += expectedKeys.size;
