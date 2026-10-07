@@ -25,7 +25,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |
 | Prompt/model evals | promptfoo (offline, local only) |
-| Packaging | ARM64 Docker on one AWS EC2 host; GOO-945 cutover pending |
+| Packaging | ARM64 Docker on one AWS EC2 host; GOO-945 cutover complete (2026-10-07) |
 
 ## Project Architecture
 
@@ -112,7 +112,7 @@ DATABASE_URL=postgres://...        # Supabase pooler URL in production
 
 Bedrock needs no static key in production: the AWS worker reads its native EC2 role through
 IMDSv2. Locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`.
-The previous Cloud Run worker remains production until the GOO-945 cutover.
+Production has run on AWS since the GOO-945 cutover on 2026-10-07.
 
 Optional environment, grouped by what it enables:
 
@@ -227,14 +227,19 @@ Deploy from `backend/` with the [AWS worker runbook](worker/aws/README.md):
 
 ```bash
 ./worker/deploy.sh --prepare   # prepare image/role/HTTPS; no queue consumer
+./worker/deploy.sh --dry-run
 ./worker/deploy.sh             # linked-project and migration gates, then AWS activation
+# Roll back to a prior compatible image; the same gates still run:
+./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>
 ```
 
-Activation requires every old Cloud Run worker revision to be stopped, including tagged
-canaries. AWS releases stop the previous container before starting the replacement.
-The cutover script requires Nick to lock GOO-945, retains a temporary request-only relay
-for callbacks sent to the old URL, and updates the worker's public callback base.
-RevenueCat's webhook integration is changed during cutover. The new host configuration
+The worker runs on AWS at `https://worker.goodparts.ai`. Activation requires every old Cloud
+Run worker revision to be stopped, including tagged canaries. AWS releases stop the previous
+container before starting the replacement. Do not roll back past GOO-620 after imported
+entries exist; fix forward. The GOO-945 cutover ran on 2026-10-07: it kept a
+temporary request-only relay for callbacks sent to the old URL, updated the worker's public
+callback base, and changed RevenueCat's webhook integration. The relay stays until the old
+retry windows close. Diagnose the host through SSM Session Manager, not SSH. The new host configuration
 is `worker/aws/infrastructure.yaml`; non-secret runtime settings are `worker/aws/runtime.json`.
 
 Seed BecomingOne content from Firestore (dry run by default):

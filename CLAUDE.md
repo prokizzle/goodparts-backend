@@ -78,10 +78,24 @@ Deploying the worker to AWS (GOO-945), from `backend/`:
 ./worker/deploy.sh                  # migrations first, then one AWS consumer
 ```
 
-`worker/aws/README.md` is the deployment and cutover runbook. The new target is one EC2
-`t4g.micro` in account `063331380238`, `us-east-1`, with an Elastic IP and Caddy HTTPS.
-`worker/aws/infrastructure.yaml` and `worker/aws/runtime.json` are its versioned configuration.
-The previous Cloud Run revision remains production until Nick locks GOO-945 and cutover runs.
+`worker/aws/README.md` is the deployment, release and rollback runbook. Production runs on one
+EC2 `t4g.micro` in account `063331380238`, `us-east-1`, with an Elastic IP and Caddy HTTPS at
+`https://worker.goodparts.ai`. `worker/aws/infrastructure.yaml` and `worker/aws/runtime.json`
+are its versioned configuration. The GOO-945 cutover ran on 2026-10-07; every old Cloud Run
+worker revision was deleted, so a Cloud Run traffic shift cannot roll back the worker.
+
+Release and roll back from `backend/`:
+
+```bash
+./worker/deploy.sh --dry-run
+./worker/deploy.sh
+# A prior compatible image; the linked-project and migration gates still run:
+./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>
+```
+
+Diagnose the host through SSM Session Manager (there is no SSH): `systemctl status
+goodparts-worker`, the worker's bounded Docker logs, SSM command status, and Sentry. Treat
+logs as potentially sensitive. Worker secrets are SSM parameters under `/goodparts-worker/`.
 
 **Use `./worker/deploy.sh`, not a manual SSM/Docker start.** It verifies the AWS account,
 requires all old Cloud Run queue-consuming revisions to be gone, verifies the linked
@@ -89,10 +103,11 @@ Supabase project, applies migrations, verifies every migration landed, and activ
 AWS worker. The old container stops before the replacement starts. `--prepare` starts no
 consumer; there is no production `--canary`.
 
-Cutover retains the old URL temporarily with a request-only Cloud Run relay, so AssemblyAI
+Cutover kept the old URL temporarily with a request-only Cloud Run relay, so AssemblyAI
 callbacks submitted before the move can finish. That relay has zero minimum instances,
-throttled CPU, and no worker code. Every original worker revision is deleted before AWS
-activation. RevenueCat's webhook URL changes to the AWS hostname, and the relay is deleted
+throttled CPU, and no worker code; it forwards only `/webhooks/transcription` and
+`/webhooks/revenuecat` to the AWS worker. Every original worker revision was deleted before AWS
+activation. RevenueCat's webhook URL changed to the AWS hostname, and the relay is deleted
 after old callback/retry delivery windows finish. Firebase resources are outside this move.
 
 **Merging a migration can apply it to production.** Observed 2026-09-25 on #586: its migration
@@ -108,17 +123,15 @@ that worker, and its forecast, memory and seed checks read imports as takes. Dec
 build notes have the full rule and, for an unavoidable rollback, the three-way zero check (import
 jobs, and import messages on `entry_pipeline` and on `post_enrichment`).
 
-**A canary isolates HTTP, not queue work.** This is a pull worker: `runLoop` starts at
-container boot regardless of traffic, and the tagged revision inherits
-`autoscaling.knative.dev/minScale: '1'` from the template, so it drains the same production
-queues alongside the live revision. Use `--canary` to validate the webhook handlers and
-`/health` on a tagged URL; do not read it as "this code is not touching production work."
-The same overlap exists for a few seconds during any ordinary revision swap, which is why a
-migration whose old and new code disagree about a column should land off-peak.
+**A zero-traffic worker still drains queues.** This is a pull worker: `runLoop` starts at
+container boot regardless of traffic. On Cloud Run, a tagged canary revision drained the same
+production queues as the live one. That is why the AWS release stops the old container before
+the new one starts, and why there is no production `--canary`. A migration whose old and new
+code disagree about a column should still land off-peak.
 
 That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
 
-`worker/service.yaml` is the versioned record of the service's configuration; read its header before changing anything there. Two of its settings are load-bearing rather than tuning: `minScale=1` and `cpu-throttling=false`. The worker is a **pull** worker, so it has no requests to scale up on — at zero instances, or with CPU throttled between requests, the queues simply stop draining. Neither failure raises an error; a voice entry just never finishes and it reads as a transcription bug.
+`worker/service.yaml` is the archived Cloud Run configuration, useful for historical contracts; it is not applied by either deployment script. On Cloud Run, `minScale=1` and `cpu-throttling=false` were load-bearing: the worker is a **pull** worker with no requests to scale up on, so at zero instances or with throttled CPU the queues stopped draining without an error.
 
 ## Architecture
 
@@ -149,7 +162,7 @@ The lane is read from `entries.source`, never from the queue payload: an importe
 
 The worker also serves `GET /health`, `POST /webhooks/revenuecat`, `POST /webhooks/transcription`, and `POST /admin/backfill-part-summaries` on `PORT` behind the HTTPS proxy. The server and drain loops are skipped under Vitest via `shouldStartServer(process.env.VITEST)` so tests can import handlers from `index.ts` without binding a port.
 
-The worker's LLM calls go to AWS Bedrock in us-east-1 directly (GOO-872, GOO-875); the Vercel AI Gateway route was retired on 2026-10-01 (GOO-887). The three synchronous edge functions (`recall-answer`, `suggest-part-names`, `embed-query`) instead call AWS Bedrock in us-east-1 directly with `BEDROCK_API_KEY` (GOO-873): chat on DeepSeek V3.2 through the OpenAI-compatible path, embeddings on Titan Text V2 at a pinned 1024 dimensions. Each keeps a byte-identical `bedrock.ts` that fails closed on any `BEDROCK_BASE_URL` off `bedrock-runtime.us-east-1.amazonaws.com`; `gateway-privacy-contract.test.ts` holds the copies and the request shapes. Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error. Routing sits behind `LlmPort` (`worker/src/llm/`): one HTTP engine and exactly one adapter, Bedrock (decision 005 amendments). `LLM_PROVIDER` unset or `bedrock` selects it (SigV4 from STS web-identity credentials, no static keys); `vercel`, the retired gateway, and any other value fail the boot, as does any `EMBEDDING_DIMENSIONS` but 1024 or a model missing from `BEDROCK_MODEL_SPECS`. A second route is a code change reviewed against the published recipient list, never an env flip.
+The worker's LLM calls go to AWS Bedrock in us-east-1 directly (GOO-872, GOO-875); the Vercel AI Gateway route was retired on 2026-10-01 (GOO-887). The three synchronous edge functions (`recall-answer`, `suggest-part-names`, `embed-query`) instead call AWS Bedrock in us-east-1 directly with `BEDROCK_API_KEY` (GOO-873): chat on DeepSeek V3.2 through the OpenAI-compatible path, embeddings on Titan Text V2 at a pinned 1024 dimensions. Each keeps a byte-identical `bedrock.ts` that fails closed on any `BEDROCK_BASE_URL` off `bedrock-runtime.us-east-1.amazonaws.com`; `gateway-privacy-contract.test.ts` holds the copies and the request shapes. Per-call tokens/cost land in `public.llm_calls`, attributed via an `AsyncLocalStorage` context (`observability.ts`) that the pipeline runner sets around each stage — call sites don't thread it. Writes there are deliberately swallowed on error. Routing sits behind `LlmPort` (`worker/src/llm/`): one HTTP engine and exactly one adapter, Bedrock (decision 005 amendments). `LLM_PROVIDER` unset or `bedrock` selects it (SigV4 with the EC2 instance role's credentials from IMDSv2, `worker/src/llm/aws-credentials.ts`; production ignores static keys, GOO-945); `vercel`, the retired gateway, and any other value fail the boot, as does any `EMBEDDING_DIMENSIONS` but 1024 or a model missing from `BEDROCK_MODEL_SPECS`. A second route is a code change reviewed against the published recipient list, never an env flip.
 
 Embeddings live in two sets of columns until the GOO-874 contract step (migration `20261001000002`): the legacy 1536-wide `embedding` / `embedding_hash` from the retired gateway, and the 1024-wide `embedding_1024` / `embedding_1024_hash` Bedrock writes, on `entries`, `parts_knowledge_base`, `parts` and `persons`, with `search_entries` and `search_entries_1024` beside them. The worker reads and writes the 1024 columns only (GOO-887). `worker/src/embedding-width.ts` is the one place the worker turns `EMBEDDING_DIMENSIONS` into a column; never name a 1024 column or cast to a sized `halfvec` anywhere else (`embedding-width.test.ts` enforces it). `worker/scripts/reembed-1024.ts` fills the 1024 columns, run by a person only; `context/drafts/goo-874-embedding-1024-runbook.md` has the order, and the contract step that drops the 1536 objects is a draft there, not a migration.
 

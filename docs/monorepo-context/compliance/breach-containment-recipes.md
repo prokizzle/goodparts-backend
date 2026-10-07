@@ -3,7 +3,9 @@
 > **Not legal advice.** Compliance-reviewer work product; see `breach-runbook.md`. These are the
 > two day-0 steps the runbook says cannot wait: preserving evidence (runbook Phase 2, step 1) and
 > revoking a leaked Supabase key (Phase 2, steps 2 and 3). Checked against production and the
-> Supabase docs on **2026-10-01**; re-check the "Verify" lines at incident time.
+> Supabase docs on **2026-10-01**; re-check the "Verify" lines at incident time. Worker hosting
+> updated on **2026-10-07** (GOO-999): the worker now runs on AWS EC2 (GOO-945), and Cloud Run
+> `goodparts-worker` is only a webhook relay.
 
 ## 0. Where everything is
 
@@ -12,8 +14,8 @@ Nothing here should need looking up at 2am.
 | System | Identifier | Region | Holds |
 |---|---|---|---|
 | Supabase project (all four apps) | `leedktubqleobkmejral` (`https://leedktubqleobkmejral.supabase.co`) | | Database, auth, storage, Edge Functions (`embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`), logs |
-| GCP project | `goodparts-prod` | `us-central1` | Cloud Run `goodparts-worker` (Supabase pipeline worker); Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager; Cloud Logging; Firebase |
-| AWS account | `063331380238` | `us-east-1` | Amazon Bedrock (worker role `goodparts-worker-bedrock`); CloudTrail event history |
+| GCP project | `goodparts-prod` | `us-central1` | Cloud Run `goodparts-worker`, since GOO-945 (2026-10-07) only a request-only relay: it forwards `POST /webhooks/transcription` and `/webhooks/revenuecat` to the AWS worker and holds no worker code, database access or credentials; Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager (the source the worker's secrets were copied from); Cloud Logging (relay request logs); Firebase |
+| AWS account | `063331380238` | `us-east-1` | The Supabase pipeline worker: one EC2 host in CloudFormation stack `goodparts-worker` (stack output `InstanceId`), container `goodparts-worker` run by systemd unit `goodparts-worker.service`, public at `https://worker.goodparts.ai`; its bounded Docker logs and encrypted EBS volume; SSM Parameter Store SecureStrings under `/goodparts-worker/`; ECR repository `goodparts-worker`; Amazon Bedrock through the host's instance role (the old federated role `goodparts-worker-bedrock` stays until the relay is retired); CloudTrail event history |
 | Sentry | organization `feeling-mindful` | | Errors and traces with user ids |
 | Vercel | the GoodParts web project (`apps/goodparts-web`) | | Web app, MCP connector, OAuth; env `SUPABASE_SECRET_KEY` |
 | EAS | one project per app (`apps/goodparts`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`) | | Builds and OTA updates; the production environment holds each app's `EXPO_PUBLIC_SUPABASE_*` key |
@@ -24,7 +26,7 @@ Which surface reads which Supabase key (from the code on 2026-10-01):
 |---|---|---|
 | GoodParts, BecomingOne apps | `EXPO_PUBLIC_SUPABASE_ANON_KEY`, falling back to `EXPO_PUBLIC_SUPABASE_KEY` | Publishable (`sb_publishable_`). The local `apps/goodparts/.env` still holds a legacy HS256 `anon` JWT; whether EAS production builds do is **not confirmed** |
 | Shanks Awareness, Simple Rituals apps | `EXPO_PUBLIC_SUPABASE_KEY` | Publishable |
-| Worker (`goodparts-worker`) | `SUPABASE_SERVICE_ROLE_KEY` from Secret Manager secret `SUPABASE_SERVICE_ROLE_KEY` (version `latest`); also `DATABASE_URL` (database password) | Secret (`sb_secret_`) or legacy `service_role` |
+| Worker (`goodparts-worker`, AWS host) | `SUPABASE_SERVICE_ROLE_KEY` from SSM parameter `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY`, read on the host only when a release activates; also `DATABASE_URL` (database password) from `/goodparts-worker/DATABASE_URL` | Secret (`sb_secret_`) or legacy `service_role` |
 | Web (Vercel) | `SUPABASE_SECRET_KEY` | Secret |
 | Edge Functions `embed-query`, `recall-answer`, `suggest-part-names` | `SUPABASE_SERVICE_ROLE_KEY`, injected by the platform | **Legacy `service_role`** (the platform injects the new keys as `SUPABASE_SECRET_KEYS`, which the code does not read yet) |
 | Local scripts | `backend/scripts/seed-becomingone-content.mjs`, `tools/meditation-pipeline/publish.py` | Secret, from the operator's shell |
@@ -164,7 +166,9 @@ as exposed unless the logs prove otherwise.
 |---|---|
 | GCP admin activity (400 days) | `gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity"' --project goodparts-prod --freshness=30d --format=json > gcp-admin-activity.json` |
 | GCP Secret Manager access | Same, with `protoPayload.serviceName="secretmanager.googleapis.com"`; data-access logs exist only if enabled |
-| Cloud Run worker logs (30 days) | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="goodparts-worker"' --project goodparts-prod --freshness=30d --format=json > worker.json`; same for `simpleritualsapplerevoke` |
+| Cloud Run relay logs (30 days) | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="goodparts-worker"' --project goodparts-prod --freshness=30d --format=json > relay.json`; same for `simpleritualsapplerevoke`. Since GOO-945 (2026-10-07) these cover only the webhook relay: request path (including the `entry_id` query) and status. Lines from the old worker revisions, before that date, may still be here if Cloud Logging has not expired them |
+| Worker host logs (short-lived) | **30 days of worker logs are not kept anywhere.** The worker's Docker logs on the AWS host are capped at 3 files of 10 MB (`--log-opt max-size=10m --log-opt max-file=3`), so older lines rotate out. Copy them at once: open an SSM Session Manager session on the stack's `InstanceId` (no SSH), check `systemctl status goodparts-worker`, and save the `goodparts-worker` container's Docker logs into the restricted store. Treat them as sensitive. A release removes the old `goodparts-worker` container and its Docker logs. Copy the host logs before running `./worker/deploy.sh` |
+| Worker evidence that lasts | Sentry (below); Supabase tables such as `worker_job_runs`, `llm_calls` and `worker_host_samples` (query them into the restricted store; `worker_host_samples` holds host and container numbers only, one row a minute for 30 days); CloudTrail (next row) for AWS API calls, including SSM sessions, commands and parameter writes |
 | AWS CloudTrail (90 days) | `aws cloudtrail lookup-events --region us-east-1 --start-time <ISO> --end-time <ISO> --output json > cloudtrail.json` (account `063331380238`; management events only) |
 | Sentry | Organization `feeling-mindful`: export the affected users' issues and events for the window |
 | Vercel | Runtime logs for the web project, exported immediately (short retention) |
@@ -186,15 +190,25 @@ update.
 
 ### (a) A leaked `sb_secret_` key: revoke it on its own
 
-No user impact; do this first and fast.
+No user-facing break if the worker release succeeds; do this first and fast. The release
+briefly stops the worker, and a failed health check leaves it stopped (no automatic rollback):
+re-run `./worker/deploy.sh` once the parameter is fixed.
 
 1. Dashboard, **Project Settings → API Keys → Publishable and secret API keys**: create a new
    secret key named `incident-<YYYYMMDD>`.
-2. Worker: `printf '%s' "$NEW_SECRET" | gcloud secrets versions add SUPABASE_SERVICE_ROLE_KEY
-   --data-file=- --project goodparts-prod`, then force a new revision so it reads `latest`:
-   `gcloud run services update goodparts-worker --region us-central1 --project goodparts-prod
-   --update-labels incident-rotation=<YYYYMMDD>`. Confirm the new revision serves traffic and a
-   job completes. (`backend/worker/deploy.sh` documents the canary form.)
+2. Worker (AWS host, since GOO-945): as the `goodparts-worker-deploy` profile, overwrite the SSM
+   SecureString parameter `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY` in `us-east-1` with the
+   new key. Pass the value from a file or stdin, never on the command line. The host reads
+   parameters only when a release activates, so then run a release from `backend/`. A release
+   removes the old `goodparts-worker` container and its Docker logs. Copy the host logs (§ 1)
+   before running `./worker/deploy.sh`. Run `./worker/deploy.sh --dry-run`, then
+   `./worker/deploy.sh`. To keep the running code, pass
+   `--image` with the digest recorded in `/opt/goodparts-worker/current-image` on the host.
+   Confirm `https://worker.goodparts.ai/health` returns 200 and a job completes. There is no
+   production `--canary`. Do not use `worker/aws/copy-secrets.mjs`: it copies from Cloud Run,
+   which now runs only the relay. Secret Manager's `SUPABASE_SERVICE_ROLE_KEY` is no longer read
+   by the worker. It still holds the worker's old key, which stops working once that key is
+   deleted at step 5.
 3. Web: set `SUPABASE_SECRET_KEY` to the new key in the Vercel project's Production environment
    and redeploy production.
 4. Scripts: replace the key in the operator's shell for `seed-becomingone-content.mjs` and the
@@ -250,10 +264,13 @@ Whoever holds it can mint a token for any user or role.
 
 ### (d) The database password (`DATABASE_URL`) leaked
 
-Reset the database password in the Dashboard (**Database → Settings**), add the new
-`DATABASE_URL` as a new version of the `DATABASE_URL` secret in `goodparts-prod`, and force a new
-`goodparts-worker` revision as in (a) step 2. Check the Supavisor and pgbouncer logs in the § 1
-export for connections from unknown addresses.
+Copy the worker host logs (§ 1) first. After the reset the worker logs connection errors, which
+rotate the 30 MB cap faster, and the release removes the old `goodparts-worker` container and its
+Docker logs. Then reset the database password in the Dashboard (**Database → Settings**), write
+the new `DATABASE_URL` to the SSM parameter `/goodparts-worker/DATABASE_URL`, and run a worker
+release as in (a) step 2. The worker cannot reach the database between the reset and that
+release. Check the Supavisor and pgbouncer logs in the § 1 export for connections from unknown
+addresses.
 
 ### Before launch, so rotation stops breaking shipped binaries
 

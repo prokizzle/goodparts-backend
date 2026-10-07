@@ -1,7 +1,9 @@
 # AWS worker deployment (GOO-945)
 
 The checked-in deployment target is one EC2 `t4g.micro` in AWS account `063331380238`,
-`us-east-1`. Production remains on Cloud Run until the cutover below is executed.
+`us-east-1`. The cutover below ran on 2026-10-07, and production now runs on AWS at
+`https://worker.goodparts.ai`. The Cloud Run service stays only as a request-only webhook
+relay until it is retired.
 The worker starts only through the migration and single-consumer gates in `deploy.sh`.
 
 The host has a 16 GiB encrypted gp3 disk, standard CPU credits, an Elastic IP, an instance

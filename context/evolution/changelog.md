@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-07 — Backend docs name AWS as the worker host (GOO-999)
+
+- `backend/CLAUDE.md`, `backend/AGENTS.md`, `backend/README.md` and `worker/aws/README.md` describe the
+  worker on AWS EC2 (us-east-1) after the GOO-945 cutover. The README's stack table marks the
+  cutover complete (2026-10-07). Decision 026 gets a dated amendment. Docs only.
+
 ## 2026-10-07 — Edge LLM calls carry their origin and are fenced (GOO-974)
 
 - recall-answer, suggest-part-names and embed-query no longer insert into `llm_calls` directly.

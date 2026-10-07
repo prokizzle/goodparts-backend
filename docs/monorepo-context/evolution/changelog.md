@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-07 — Runbooks and agent docs point at the AWS worker (GOO-999)
+
+- After the GOO-945 cutover the worker runs on AWS EC2 in us-east-1. The breach runbook, the
+  breach containment recipes, root and backend AGENTS.md and the CLAUDE.md files no longer send
+  readers to Cloud Run for the worker; Cloud Run is named only as the temporary webhook relay.
+- Historical decision records are amended, never rewritten, and keep their original evidence.
+
 ## 2026-10-07 — Consent text and subprocessors name AWS as the worker host (GOO-996)
 
 - The worker moved to AWS EC2 in us-east-1 (GOO-945). The app's cloud disclosure and privacy

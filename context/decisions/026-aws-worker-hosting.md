@@ -80,6 +80,13 @@ delivery on AWS is claimed before that happens.
   `44.219.70.203`) in `us-east-1a`, online in SSM. `worker.goodparts.ai` resolves to that
   Elastic IP and public HTTPS `/host-ready` returns 200. `/health` returns 502 because no
   worker or secrets have been activated; Cloud Run remains production.
+- **2026-10-07 (cutover):** `cutover.mjs --locked-ticket GOO-945` exited 0. The request-only relay
+  serves the Cloud Run URL (revision 00094), every old worker revision was deleted, and AWS was
+  activated. `/health` and `/host-ready` return 200 and the queues drained. The RevenueCat test
+  event and a synthetic spoken entry were verified on AWS (GOO-945 comments). **AWS is the
+  production host from this date**; the text above that says Cloud Run remains production
+  describes the state before cutover. Still pending: relay retirement after the vendor retry
+  windows, deleting `goodparts-worker-bedrock`, and the billing-cycle check.
 - **Deployment-role scope (checked-in policy).** The role writes no IAM policy, creates no role
   and creates no stack resource (no `RunInstances`, `CreateVolume`, `CreateSecurityGroup` or
   `AllocateAddress`). It attaches only administrator-owned policies to the host role:

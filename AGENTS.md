@@ -73,7 +73,7 @@ Required worker environment:
 DATABASE_URL=postgres://...
 ```
 
-The LLM route is AWS Bedrock in us-east-1 with no key in the production environment: the AWS worker reads its native EC2 instance role through IMDSv2. Locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. Production cutover from the older Cloud Run revision is gated by GOO-945; `worker/aws/README.md` records the sequence.
+The LLM route is AWS Bedrock in us-east-1 with no key in the production environment: the AWS worker reads its native EC2 instance role through IMDSv2. Locally it reads `AWS_PROFILE` or `AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`. Production moved from Cloud Run to AWS in the GOO-945 cutover on 2026-10-07; `worker/aws/README.md` records the sequence, releases and rollback. The Cloud Run service `goodparts-worker` is now only a temporary request-only webhook relay.
 
 Useful local-only environment:
 
@@ -226,7 +226,12 @@ Runtime:
 - The worker listens on `PORT`, defaulting to `8080`.
 - Worker health endpoint is `/health`; the HTTPS proxy has a separate `/host-ready`.
 - AWS activation refuses every remaining Cloud Run worker revision, including zero-traffic tags.
-- The temporary Cloud Run webhook relay never drains queues. Cutover requires Nick to lock GOO-945.
+- The temporary Cloud Run webhook relay never drains queues. The GOO-945 cutover ran on
+  2026-10-07; production is the AWS worker at `https://worker.goodparts.ai`.
+- Roll back with `./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>`
+  (a prior compatible image); a Cloud Run traffic shift no longer rolls back the worker.
+  Do not roll back past GOO-620 after imported entries exist; fix forward.
+  Diagnose the host through SSM Session Manager.
 
 ## File Map
 
