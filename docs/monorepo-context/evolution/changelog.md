@@ -5,6 +5,13 @@
 - The required `ci` job's detect step now ignores `tools/meditation-pipeline/` and
   `.github/workflows/copilot-code-review.yml`. The app reads neither, so a PR touching only
   them no longer runs the full app suite. `workflow-detect-coverage.test.mjs` pins both as skipped.
+## 2026-10-06 — Breach runbook: provider-notice log and vendor breach terms (GOO-970)
+
+- The runbook's processor table records the § 318.3(b) PHR-vendor notices sent under GOO-667:
+  date, method and acknowledgment per vendor. Vercel and Twilio are still unsent.
+- Each vendor's breach-notice term is quoted from its public DPA or terms, checked 2026-10-06,
+  with the source URL. None meets the 72-hour contract target; Expo has no public terms.
+- Gaps 5 and 6 are updated, and the tabletop gains a processor-originated scenario.
 
 ## 2026-10-06 — Owner-scoped system relationship corrections (GOO-953)
 

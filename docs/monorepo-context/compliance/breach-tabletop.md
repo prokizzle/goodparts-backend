@@ -80,6 +80,20 @@ their entries were read. Supabase auth logs show a sign-in by Apple identity fro
 - Which sessions do you revoke, and how?
 - What does the notice say about the third party, if unknown?
 
+## Scenario C: a processor reports a breach
+
+**Inject.** An email to the account owner's address, not privacy@, says a processor had a
+security incident that may include our project's logs. It gives no customer list.
+
+- What is day 0? (Expected: the day the processor's notice arrived, wherever it landed; CA runs
+  from notification. Not the day someone forwards it to privacy@.)
+- What do you send back today? (Expected: a written acknowledgment the same day, and the intake
+  questions from the runbook's [processor-originated breaches](breach-runbook.md#processor-originated-breaches)
+  section: affected customer ids or the query, data categories, window, access path, containment,
+  any law-enforcement delay.)
+- Why did it reach the wrong inbox, and what fixes that? (Expected: most processors send to the
+  account's notification address, per the processor table; runbook Gap 6.)
+
 ## Rehearsal record (Nick fills this in)
 
 | Field | Entry |
