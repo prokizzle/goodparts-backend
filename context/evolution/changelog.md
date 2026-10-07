@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-07 — Claim dedupe keeps relationship evidence (GOO-981)
+
+- When two of the anonymous account's own relationships fold onto one pair, the claim deletes the
+  newer before repointing and re-owning the rest. The evidence trigger looked for a survivor only
+  among the destination's rows, found none, and the deleted edge's evidence cascaded away.
+- In claim fold mode the survivor lookup now matches both accounts' rows through the fold map and
+  prefers the destination's edge, then the oldest, as the verdict trigger already did (GOO-953).
+  Moved evidence takes the survivor's owner and follows it through the re-own; type merge unchanged.
+  Production had no evidence rows, so nothing was lost there.
+
 ## 2026-10-07 — Relationship evidence records its type (GOO-975)
 
 - `part_relationship_evidence.type` (nullable, vocabulary check) records the relationship type each
@@ -10,6 +20,7 @@
 - Backfill tags only rows proven to come from the edge's last write (same timestamp and inserting
   transaction); production had no evidence rows. Deploy order: migration, then worker. The previous
   worker's rows stay null, so the read fails closed in between. Decisions 027 and 028 amended.
+
 ## 2026-10-07 — Polarized system edges as unordered pairs (GOO-955)
 
 - A paid confirmation run (15 Bedrock calls, synthetic fixture only) scored polarized as an

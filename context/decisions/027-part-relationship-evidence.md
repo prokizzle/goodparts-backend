@@ -26,6 +26,9 @@ recorded separately from lived takes; this migration does not backfill existing 
 Evidence is additive and idempotent. Reprocessing an entry cannot remove earlier evidence.
 When two relationship rows are folded together during account claim, part merge, or merge
 undo, their evidence is moved to the surviving relationship before the old row is removed.
+During a claim the survivor can still belong to the anonymous account with unfolded endpoints,
+because the claim dedupes its incoming edges before it repoints and re-owns them; the survivor
+lookup matches both accounts' rows through the fold map (GOO-981).
 Account export serializes the evidence rows, and account deletion removes them through
 cascading foreign keys.
 
