@@ -16,6 +16,7 @@ import {
   HEURISTIC_ONLY_GATE,
   PART_DUPLICATE_GATE,
   PART_DUPLICATE_GATE_BY_WIDTH,
+  blendScore,
   heuristicScore as partHeuristic,
   passesCandidateGate,
   selectCandidatePairs as selectPartPairs,
@@ -350,8 +351,10 @@ describe.each([
     legacyGate: LEGACY_1536.personGate,
     measured: results.personDuplicates,
     heuristic: (a: string, b: string) => personHeuristic(dupPerson(a), dupPerson(b)),
+    // Keep the per-pair replay on the blend gate; the whole-roster replay below exercises the
+    // additional GOO-956 name-evidence filter through the production selector.
     sent: (a: string, b: string, cos: number, gate: number, w: typeof TITAN_WEIGHTS) =>
-      selectPersonPairs([dupPerson(a), dupPerson(b)], [unit(1), unit(cos)], gate, w).length === 1,
+      blendScore(personHeuristic(dupPerson(a), dupPerson(b)), unit(1), unit(cos), w) >= gate,
   },
 ])("replay: the $stage duplicate gate on Titan's cosines", ({ pairs, cosines, byWidth, legacyGate, measured, heuristic, sent }) => {
   const cosineOf = new Map(cosines.map((c) => [c.id, c.cosine]));

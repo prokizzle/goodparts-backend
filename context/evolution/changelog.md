@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-06 — Require name evidence for person duplicate suggestions (GOO-956)
+
+- Distinct full-name / first-name pairs without shared words are excluded. Other zero-overlap pairs
+  with the same relationship need Titan cosine of at least 0.50 and LLM confidence of at least 0.80.
+- [Decision 030](../decisions/030-person-duplicate-name-evidence.md) records the false-positive
+  evidence and the accepted recall tradeoff.
+
 ## 2026-10-06 — Claim-fold verdict preservation (GOO-953)
 
 - Corrected the verdict-transfer trigger to compare folded endpoints before incoming edge

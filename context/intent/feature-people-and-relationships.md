@@ -38,6 +38,8 @@ than letting it fragment:
 
 - when two directory entries look like the same real person recorded two ways ("Mom" and "my
   mother"), the app **proposes** a merge and asks the user, rather than fusing them silently;
+  same relationship by itself is not enough when their names have no meaningful overlap (Decision
+  030);
 - the user can **rename** a person; if the new name would collide with someone already in their
   directory, the app offers to merge into that person instead of failing;
 - **merging** folds one entry into the other: mention counts sum, the earliest and latest mention
@@ -96,6 +98,8 @@ attributed to someone's relationship with their mother would be worse than no re
 - [x] For a person, a user can see which of their parts most consistently show up alongside them.
 - [x] When two records look like the same person, the user is asked whether to merge them rather than
       having it done for them.
+- [x] A shared relationship alone does not create a same-person suggestion for unrelated names;
+      zero-overlap pairs need stronger similarity and model confidence.
 - [x] A person and a pet are never proposed as duplicates of each other.
 - [x] The user is shown only a small number of the strongest merge suggestions at a time.
 - [x] A user can rename a person in their directory.
@@ -112,6 +116,7 @@ attributed to someone's relationship with their mother would be worse than no re
 - [Project Intent](project-intent.md)
 - [Decision: Queue Architecture](../decisions/003-queue-architecture.md)
 - [Decision: LLM Provider Routing](../decisions/005-llm-provider-routing.md)
+- [Decision: Person duplicate name evidence](../decisions/030-person-duplicate-name-evidence.md)
 - [Pattern: Pipeline Stage Module](../knowledge/patterns/pipeline-stage-module.md)
 
 ## Status

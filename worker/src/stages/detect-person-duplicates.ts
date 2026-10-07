@@ -5,7 +5,7 @@ import { sql } from "../db.ts";
 import { entryStillOwned } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
-import { BLEND_WEIGHTS, blendScore, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
+import { BLEND_WEIGHTS, blendScore, cosineSim, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
@@ -45,6 +45,8 @@ export const PERSON_DUPLICATE_GATE_BY_WIDTH: Readonly<Record<EmbeddingWidth, num
 export const PERSON_DUPLICATE_GATE = PERSON_DUPLICATE_GATE_BY_WIDTH[embeddingColumns.dimensions];
 const MAX_PAIRS_TO_ANALYZE = 20;
 const LLM_CONFIDENCE_THRESHOLD = 0.55;
+const ZERO_OVERLAP_CONFIDENCE_THRESHOLD = 0.8;
+const MIN_ZERO_OVERLAP_RELATIONSHIP_COSINE = 0.5;
 const MAX_PROMPTS_WRITTEN = 5;
 const EMBED_CONCURRENCY = 4;
 
@@ -70,17 +72,26 @@ export interface ConfirmedPersonPair {
   reason: string;
 }
 
+function significantNameWords(person: DupPerson): Set<string> {
+  return new Set(person.canonical_name.toLowerCase().split(/[\s_]+/).filter((word) => word.length > 2));
+}
+
 /** Jaccard over canonical-name word sets (words > 2 chars). */
 export function nameWordJaccard(a: DupPerson, b: DupPerson): number {
-  const words = (p: DupPerson) =>
-    new Set(p.canonical_name.split(/[\s_]+/).filter((w) => w.length > 2));
-  const wa = words(a);
-  const wb = words(b);
+  const wa = significantNameWords(a);
+  const wb = significantNameWords(b);
   if (wa.size === 0 && wb.size === 0) return 0;
   let inter = 0;
   for (const w of wa) if (wb.has(w)) inter++;
   const union = wa.size + wb.size - inter;
   return union === 0 ? 0 : inter / union;
+}
+
+function isDistinctFullNameAndFirstName(a: DupPerson, b: DupPerson): boolean {
+  const wa = significantNameWords(a);
+  const wb = significantNameWords(b);
+  if ([...wa].some((word) => wb.has(word))) return false;
+  return (wa.size >= 2 && wb.size === 1) || (wb.size >= 2 && wa.size === 1);
 }
 
 /** Two people sharing the same non-empty relationship (parent, boss, …) are a
@@ -116,6 +127,10 @@ export function selectCandidatePairs(
       if (settled.has(pairKey(pi.id, pj.id))) continue;
       const embA = embeddings[i] ?? null;
       const embB = embeddings[j] ?? null;
+      const nameOverlap = nameWordJaccard(pi, pj);
+      if (nameOverlap === 0 && isDistinctFullNameAndFirstName(pi, pj)) continue;
+      if (nameOverlap === 0 && relationshipMatch(pi, pj) &&
+          (!embA || !embB || cosineSim(embA, embB) < MIN_ZERO_OVERLAP_RELATIONSHIP_COSINE)) continue;
       const score = blendScore(heuristicScore(pi, pj), embA, embB, weights);
       if (passesCandidateGate(score, embA !== null && embB !== null, blendedGate)) pairs.push({ a: pi, b: pj, score });
     }
@@ -187,6 +202,7 @@ export function resolveConfirmed(
     if (!r.isDuplicate || r.confidence < LLM_CONFIDENCE_THRESHOLD) continue;
     const pair = pairs[r.pair];
     if (!pair) continue;
+    if (nameWordJaccard(pair.a, pair.b) === 0 && r.confidence < ZERO_OVERLAP_CONFIDENCE_THRESHOLD) continue;
     out.push({
       a: pair.a,
       b: pair.b,

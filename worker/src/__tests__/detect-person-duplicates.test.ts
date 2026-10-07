@@ -68,6 +68,25 @@ describe("selectCandidatePairs", () => {
     expect(pairs[0]?.a.id).toBe("a");
     expect(pairs[0]?.b.id).toBe("b");
   });
+
+  it("rejects an unrelated first name against a distinct full name", () => {
+    const people = [
+      person({ id: "a", name: "Riley Morgan", canonical_name: "riley_morgan", relationship: "friend" }),
+      person({ id: "b", name: "Quill", canonical_name: "quill", relationship: "friend" }),
+    ];
+    expect(selectCandidatePairs(people, [[1, 0], [1, 0]])).toEqual([]);
+  });
+
+  it("requires strong name embeddings for zero-overlap people with the same relationship", () => {
+    const people = [
+      person({ id: "a", name: "Tavi", canonical_name: "tavi", relationship: "friend" }),
+      person({ id: "b", name: "Juno", canonical_name: "juno", relationship: "friend" }),
+    ];
+    const vectorAt = (similarity: number) => [similarity, Math.sqrt(1 - similarity * similarity)];
+    expect(selectCandidatePairs(people, [[1, 0], vectorAt(0.49)])).toEqual([]);
+    expect(selectCandidatePairs(people, [[1, 0], vectorAt(0.5)])).toHaveLength(1);
+    expect(selectCandidatePairs(people, [null, null])).toEqual([]);
+  });
 });
 
 describe("buildDuplicateUser", () => {
@@ -113,5 +132,20 @@ describe("resolveConfirmed", () => {
     expect(resolveConfirmed([{ pair: 0, isDuplicate: true, confidence: 0.4, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
     expect(resolveConfirmed([{ pair: 0, isDuplicate: false, confidence: 0.9, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
     expect(resolveConfirmed([{ pair: 9, isDuplicate: true, confidence: 0.9, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
+  });
+
+  it("requires stronger model confidence when names have no shared significant words", () => {
+    const noOverlap: CandidatePersonPair[] = [
+      {
+        a: person({ id: "a", name: "Tavi", canonical_name: "tavi", relationship: "friend" }),
+        b: person({ id: "b", name: "Juno", canonical_name: "juno", relationship: "friend" }),
+        score: 0.5,
+      },
+    ];
+    const response = (confidence: number) => [
+      { pair: 0, isDuplicate: true, confidence, suggestedName: "Tavi", reason: "possible nickname" },
+    ];
+    expect(resolveConfirmed(response(0.79), noOverlap)).toEqual([]);
+    expect(resolveConfirmed(response(0.8), noOverlap)).toHaveLength(1);
   });
 });
