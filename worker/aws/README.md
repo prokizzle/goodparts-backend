@@ -220,6 +220,104 @@ sensitive. Reboot recovery uses systemd for the worker and Docker's restart poli
 Caddy. Apply OS security updates regularly through SSM. Images retain the last ten ECR
 releases; Caddy keeps its certificate state in a persistent Docker volume.
 
+## Host telemetry (GOO-995)
+
+The worker samples its host once a minute and writes one row to `public.worker_host_samples`
+(`worker/src/host-telemetry.ts`). Each row holds:
+- host CPU %, worker-process CPU %, and the 1, 5 and 15 minute load averages;
+- process RSS and heap, and host total and available memory;
+- the most jobs in flight since the previous sample;
+- the container's limits and the worker's use against them.
+
+The worker container is limited to `--cpus 0.5 --memory 512m` (`host-release.sh`). `os.cpus()`,
+`os.loadavg()` and `os.freemem()` (MemAvailable) report the whole t4g.micro, not the container.
+So a worker using its whole quota reads only about 25% host CPU, and it is OOM-killed at 512 MiB
+while the host still has memory free. Each sample therefore also reads cgroup v2:
+- `/sys/fs/cgroup/cpu.max` gives `cpu_quota_cores`.
+- `/sys/fs/cgroup/memory.max`, or else `process.constrainedMemory()`, gives `memory_limit_bytes`.
+- `/sys/fs/cgroup/cpu.stat` gives the throttling counters `nr_throttled` and `throttled_usec`.
+- `/sys/fs/cgroup/memory.current` gives `cgroup_mem_current_bytes`, and `memory.stat` gives its
+  `anon` and `file` (page cache) parts.
+
+From those come:
+- `worker_cpu_pct_of_quota`: process CPU against the quota. This is **utilization**, where 100
+  means the whole quota was used. It is not throttling.
+- `rss_pct_of_limit`: the worker process's RSS against the limit. This is kept for comparison,
+  but it is not what the OOM killer checks.
+- `cgroup_mem_pct_of_limit`: `memory.current` against `memory.max`, where 100 means the OOM
+  killer. `memory.max` limits the whole cgroup charge: page cache, kernel memory and every process
+  in the container, not one process's RSS.
+- `throttled_periods_delta` and `throttled_usec_delta`: how many enforcement periods throttled the
+  worker during the window, and for how long in total (summed over CPUs).
+- `throttled_pct`: `throttled_usec_delta` as a share of the window. Because the time is summed
+  over CPUs, it can pass 100 on a multi-core host.
+
+The kernel enforces the quota in 100 ms periods. A worker that averages half its quota over a
+minute can still be throttled in every burst, and it never shows 100% utilization. That is why
+throttling is recorded separately.
+
+The quota and limit figures are null off Linux, or when there is no limit. The cgroup memory
+figures are null without `memory.current`, and `cgroup_mem_pct_of_limit` is null when `memory.max`
+is `max` or absent. The throttling figures
+are null without `cpu.stat` (cgroup v1, or not Linux), on the first window, and when a counter
+went down because the cgroup was recreated. `host_cpu_pct` counts user, nice, sys and
+irq as busy. libuv's `os.cpus()` reports no iowait or steal, so neither shows here.
+
+Nothing leaves the process except that row: there is no agent, no CloudWatch custom metric and no
+paid service. Rows hold no content, account or host name. pg_cron (`purge-worker-host-samples`)
+runs hourly and deletes rows older than 30 days. Writes are best-effort, so a failed insert logs
+one warning.
+
+`public.worker_host_daily` rolls the samples up per UTC day, whatever the session's TimeZone. Both
+it and `worker_job_runs` are server-only, so run this from the Supabase SQL editor. It gives peak
+CPU, memory and job concurrency per day, against the container's limits, next to that day's job
+volume and queue wait:
+
+```sql
+select h.day,
+       h.samples,
+       h.throttled_p95_pct, h.throttled_max_pct, h.throttled_samples,
+       h.cgroup_mem_limit_max_pct, pg_size_pretty(h.cgroup_mem_max_bytes) as cgroup_mem_max,
+       h.worker_cpu_quota_p95_pct, h.worker_cpu_quota_max_pct, h.rss_limit_max_pct,
+       h.cpu_quota_cores, pg_size_pretty(h.memory_limit_bytes) as memory_limit,
+       h.host_cpu_max_pct, h.host_cpu_p95_pct, h.process_cpu_max_pct, h.load_1m_max,
+       pg_size_pretty(h.rss_max_bytes)           as rss_max,
+       h.mem_used_max_pct,
+       pg_size_pretty(h.mem_available_min_bytes) as mem_available_min,
+       h.jobs_in_flight_max,
+       j.jobs,
+       round(j.wait_p95_ms::numeric / 1000, 1)   as wait_p95_s
+  from public.worker_host_daily h
+  left join lateral (
+    select count(*)::integer as jobs,
+           percentile_cont(0.95) within group (order by extract(epoch from r.started_at - r.enqueued_at) * 1000)
+             filter (where r.read_ct = 1 and r.enqueued_at is not null) as wait_p95_ms
+      from public.worker_job_runs r
+     where r.started_at >= h.day::timestamp at time zone 'utc'
+       and r.started_at <  (h.day + 1)::timestamp at time zone 'utc'
+  ) j on true
+ order by h.day desc
+ limit 30;
+```
+
+About 1,440 samples make a full day. Fewer mean the worker was down or restarting.
+
+**Saturation.** The worker hits its own limits long before the host does, so judge it against
+those limits. A day is close to saturation when any of these holds:
+- `throttled_p95_pct` is above 10, or `throttled_samples` is a large share of `samples`: the
+  kernel held the worker back for seconds in its busiest minutes, or in most minutes. This is the
+  CPU rule. `worker_cpu_quota_p95_pct` (utilization) shows how much of the quota was used, but
+  throttling can start well below 100.
+- `cgroup_mem_limit_max_pct` is above 90: the cgroup came within 10% of the OOM kill. This is the
+  memory rule. If the minute's `cgroup_mem_file_bytes` is large, the kernel can reclaim that page
+  cache first, so check `cgroup_mem_anon_bytes` in `worker_host_samples` before raising the limit.
+  `rss_limit_max_pct` covers the process alone and reads lower.
+- `wait_p95_s` climbs while either of those holds.
+
+The host figures (`host_cpu_p95_pct`, `mem_used_max_pct`) matter only if the limits are raised
+towards the host's size. The loop drains one queue at a time, so `jobs_in_flight_max` peaks at
+`WORKER_ENTRY_CONCURRENCY` (default 2).
+
 ## Validation
 
 Worker `npm run typecheck`, `npm test` and `npm run build` cover the native credential

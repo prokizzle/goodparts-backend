@@ -10,6 +10,7 @@ import { reclassifyParts } from "./reclassify-parts.ts";
 import { runAsJob } from "./observability.ts";
 import { initSentry, captureError, flushSentry, captureLoopCheckIn } from "./sentry.ts";
 import { healthResponse, LOOP_CHECK_IN_INTERVAL_MS, loopHealth, reportLoopCheckIn } from "./loop-health.ts";
+import { startHostSampler } from "./host-telemetry.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 import { isUserGoneFkError } from "./stage-health.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
@@ -600,6 +601,9 @@ if (shouldStartServer(process.env.VITEST)) {
   setInterval(() => reportLoopCheckIn(captureLoopCheckIn), LOOP_CHECK_IN_INTERVAL_MS).unref();
   reportLoopCheckIn(captureLoopCheckIn);
 
+  // Host CPU, memory, load and peak jobs in flight, one row a minute (GOO-995). Best-effort.
+  const stopHostSampler = startHostSampler();
+
   const loop = runLoop().catch(async (err) => {
     console.error("worker: fatal loop error", err);
     captureError(err, { flow: "runLoop" });
@@ -612,6 +616,7 @@ if (shouldStartServer(process.env.VITEST)) {
   async function shutdown(signal: string): Promise<void> {
     console.log(`worker: ${signal} received, shutting down`);
     stop();
+    stopHostSampler();
     server.close();
     // Bound the wait so we finish inside the host's 20-second Docker stop grace window
     // rather than risking a SIGKILL mid-flush.

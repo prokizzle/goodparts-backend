@@ -29,7 +29,7 @@
 -- Extension-owned objects are excluded by pg_depend, not by name: the test runner installs
 -- pgTAP into public, and its views arrive carrying the same default grants.
 begin;
-select plan(15);
+select plan(16);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -106,6 +106,7 @@ select set_eq(
        -- Deliberately absent, and the reason this file exists: every verb on rate_limits,
        -- parts_knowledge_base, pipeline_jobs, rc_webhook_events, llm_calls,
        -- worker_job_runs and its worker_job_stats view (GOO-971),
+       -- worker_host_samples and its worker_host_daily view (GOO-995),
        -- account_merge_claims, part_merge_history and entry_imports, which are server-only
        -- (entry_imports is reachable only through import_entries, GOO-620, and holds nothing
        -- for anon either); and INSERT, TRUNCATE and MAINTAIN on everything.
@@ -328,6 +329,27 @@ select is_empty(
 );
 
 -- ---------------------------------------------------------------------------
+-- 3b. Identity sequences of server-only tables. Supabase's default privileges also grant the
+--     client roles SELECT, USAGE and UPDATE on every new sequence, and section 1 does not look at
+--     sequences: a client could read or advance the counter even with no right on the table. A
+--     migration that creates a server-only identity table revokes its sequence (as
+--     20261002000003 does); these are the ones held to it here.
+-- ---------------------------------------------------------------------------
+select is_empty(
+  $$ select c.relname::text,
+            (case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end)::text,
+            a.privilege_type::text
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+      cross join lateral aclexplode(c.relacl) a
+      where n.nspname = 'public'
+        and c.relkind = 'S'
+        and c.relname in ('worker_host_samples_id_seq')
+        and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated')) $$,
+  'the client roles hold nothing on the server-only identity sequences (GOO-995)'
+);
+
+-- ---------------------------------------------------------------------------
 -- 4. The server-only tables carry no client policy. part_merge_history_owner is versioned
 --    and deliberate, and inert once its grants are gone.
 -- ---------------------------------------------------------------------------
@@ -336,7 +358,8 @@ select is_empty(
       where schemaname = 'public'
         and tablename in ('rate_limits', 'parts_knowledge_base', 'pipeline_jobs',
                           'rc_webhook_events', 'llm_calls', 'account_merge_claims',
-                          'entry_imports', 'worker_job_runs') $$,
+                          'entry_imports', 'worker_job_runs',
+                          'worker_host_samples') $$,
   'the server-only tables carry no policy a client could match'
 );
 

@@ -116,6 +116,30 @@ async function outcomeAfter(port: JobTelemetryPort, queue: string, msgId: number
 }
 
 /**
+ * Messages running right now, and the most that ran at once since the host sampler last asked
+ * (GOO-995). Entry-pipeline groups run concurrently (config.entryConcurrency), so a peak between
+ * two one-minute samples would be lost if the sampler read only the current count.
+ */
+let jobsInFlight = 0;
+let jobsInFlightPeak = 0;
+
+function jobStarted(): void {
+  jobsInFlight += 1;
+  jobsInFlightPeak = Math.max(jobsInFlightPeak, jobsInFlight);
+}
+
+function jobFinished(): void {
+  jobsInFlight = Math.max(0, jobsInFlight - 1);
+}
+
+/** The peak since the previous call, then start the next window from what is running now. */
+export function takeJobsInFlightPeak(): number {
+  const peak = Math.max(jobsInFlightPeak, jobsInFlight);
+  jobsInFlightPeak = jobsInFlight;
+  return peak;
+}
+
+/**
  * Runs one message's work and records how it went. The work's own result stands: a throw is
  * recorded as `error` and rethrown, and a telemetry failure never reaches the caller.
  */
@@ -128,10 +152,13 @@ export async function timeJob(
 ): Promise<void> {
   const startedAt = port.now();
   let failure: { error: unknown } | null = null;
+  jobStarted();
   try {
     await run();
   } catch (error) {
     failure = { error };
+  } finally {
+    jobFinished();
   }
   const finishedAt = port.now();
   const outcome = failure ? "error" : await outcomeAfter(port, queue, lease.msgId);
@@ -155,4 +182,6 @@ export async function timeJob(
 /** Test seam: forget which failures were already logged. */
 export function resetJobTelemetryForTests(): void {
   warned = new Set();
+  jobsInFlight = 0;
+  jobsInFlightPeak = 0;
 }

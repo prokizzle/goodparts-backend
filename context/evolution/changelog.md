@@ -14,6 +14,33 @@
 - The record runs under `EdgeRuntime.waitUntil`, as transcribe's does: the RPC can wait up to 2s
   on the account lock, and the response never waits on it. A refused record (`false`) is logged
   as refused, with no request content.
+## 2026-10-07 — Worker host telemetry (GOO-995)
+
+- Part (b) of GOO-948. The worker samples its EC2 host once a minute from inside its own process
+  and writes one `public.worker_host_samples` row: host CPU %, process CPU %, load average, RSS,
+  heap, host memory available, and the peak jobs in flight since the previous sample. That peak
+  comes from a gauge in `timeJob`. No agent and no paid service.
+- The worker container is limited to `--cpus 0.5 --memory 512m`, and host-wide numbers cannot show
+  those limits. So each sample also records the cgroup v2 quota and memory limit, plus the worker's
+  CPU and RSS as a percentage of each. The saturation rule in the README is judged against those
+  limits.
+- CPU against the quota is utilization, not throttling: the kernel enforces the quota per 100 ms
+  period, so bursts throttle a worker that averages well under it. Each sample also records the
+  change in `cpu.stat`'s `nr_throttled` and `throttled_usec` since the previous one
+  (`throttled_periods_delta`, `throttled_usec_delta`, `throttled_pct`), null without `cpu.stat`,
+  on the first window and after a counter reset. The README's CPU saturation rule is throttling.
+- RSS is not the cgroup's memory charge either: `memory.max` limits `memory.current`, which counts
+  page cache, kernel memory and every process in the container. Each sample records
+  `memory.current`, `memory.stat`'s anon and file, and `cgroup_mem_pct_of_limit` (null when
+  `memory.max` is `max` or absent). RSS stays a separate figure; the README's >90% OOM-headroom
+  rule reads the cgroup figure.
+- `worker_host_daily` rolls the samples up per day, and `backend/worker/aws/README.md` has the query
+  joining it to `worker_job_runs`. Days are UTC. pg_cron job `purge-worker-host-samples` runs hourly
+  and deletes rows older than 30 days. Rows hold no content and the table is server-only, like `worker_job_runs`.
+  Its identity sequence is revoked from every API role too, as `security_notices` does, so a
+  client cannot read the row count; pgTAP and the grant-surface test hold it there.
+- The migration is additive. Writes are best-effort: the running worker writes nothing until it is
+  redeployed, and a worker deployed before the migration warns once.
 
 ## 2026-10-07 — Claim dedupe keeps relationship evidence (GOO-981)
 
