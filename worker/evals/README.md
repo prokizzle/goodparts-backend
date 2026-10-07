@@ -10,6 +10,9 @@ The system-view edge precision eval is separate from promptfoo: see
 [`system-view-relationships/README.md`](system-view-relationships/README.md) (GOO-951) for its
 synthetic fixture, three-repeat Bedrock run and show/hide bars.
 
+The Jev same-person calibration harness is separate too, and offline: see
+[`jev-calibration/README.md`](jev-calibration/README.md) (GOO-972). It makes no vendor call.
+
 ## Run
 
 ```bash

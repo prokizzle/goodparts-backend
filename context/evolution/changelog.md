@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-07 — Offline Jev same-person calibration harness (GOO-972)
+
+- Part 1 of GOO-957. `worker/evals/jev-calibration/` turns labelled synthetic person pairs and a
+  set of Jev answers into confidence vs hit-rate tables (same-person score and merge | keep |
+  unsure choice), a reliability table, a per-source split, and the lowest cutoff with no false
+  merge, so a cutoff comes from measurement rather than the vendor docs' 0.8.
+- 50 cases: the Titan eval's 33 labelled person pairs, read from its fixture, plus 8 full-name vs
+  unrelated-first-name false pairs and 9 nickname-policy cases with the rule written per case.
+- No vendor call, key or database. The shipped answers are hand-written and say so; the report
+  marks every derived cutoff "not a recommendation". A recorded run (GOO-973's client, after a
+  key and a DPA) replaces them via `--answers`.
+
 ## 2026-10-07 — Re-create propagate_person_rename from scrubbed source (GOO-944)
 
 - Production stored the 20260808000001 body with four comment lines naming people from the owner's

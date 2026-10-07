@@ -1,0 +1,243 @@
+{
+  "_note": "SYNTHETIC. Every name is invented for GOO-972 and checked against the GOO-943 denylist. The Titan eval's 33 labelled person pairs are read from evals/titan-similarity-thresholds/fixture.json, not copied here.",
+  "cases": [
+    {
+      "id": "fp-01",
+      "a": {
+        "name": "Marisol Quint",
+        "relationship": "friend"
+      },
+      "b": {
+        "name": "Oren",
+        "relationship": "friend"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-02",
+      "a": {
+        "name": "Tobias Wren",
+        "relationship": "coworker"
+      },
+      "b": {
+        "name": "Ines",
+        "relationship": "coworker"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-03",
+      "a": {
+        "name": "Celeste Arden",
+        "relationship": "neighbor"
+      },
+      "b": {
+        "name": "Bram",
+        "relationship": "neighbor"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-04",
+      "a": {
+        "name": "Felix Hargrove",
+        "relationship": "cousin"
+      },
+      "b": {
+        "name": "Lorna",
+        "relationship": "cousin"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-05",
+      "a": {
+        "name": "Odette Lyle",
+        "relationship": "boss"
+      },
+      "b": {
+        "name": "Callum",
+        "relationship": "manager"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-06",
+      "a": {
+        "name": "Rufus Penhale",
+        "relationship": "friend"
+      },
+      "b": {
+        "name": "Petra",
+        "relationship": null
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-07",
+      "a": {
+        "name": "Ivo Strand",
+        "relationship": "uncle"
+      },
+      "b": {
+        "name": "Mirela",
+        "relationship": "aunt"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "fp-08",
+      "a": {
+        "name": "Delphine Corr",
+        "relationship": "therapist"
+      },
+      "b": {
+        "name": "Anselm",
+        "relationship": "therapist"
+      },
+      "samePerson": false,
+      "source": "false-pair",
+      "policy": "A full name against an unrelated first name: no shared token, no nickname link. Different people, whatever the relationship says."
+    },
+    {
+      "id": "np-01",
+      "a": {
+        "name": "Margaret",
+        "relationship": "sister"
+      },
+      "b": {
+        "name": "Peggy",
+        "relationship": "sister"
+      },
+      "samePerson": true,
+      "source": "nickname-policy",
+      "policy": "A recognised nickname of the same given name, with the same relationship, is the same person."
+    },
+    {
+      "id": "np-02",
+      "a": {
+        "name": "Theodore",
+        "relationship": "friend"
+      },
+      "b": {
+        "name": "Teddy",
+        "relationship": "friend"
+      },
+      "samePerson": true,
+      "source": "nickname-policy",
+      "policy": "A recognised nickname of the same given name, with the same relationship, is the same person."
+    },
+    {
+      "id": "np-03",
+      "a": {
+        "name": "Elizabeth",
+        "relationship": "coworker"
+      },
+      "b": {
+        "name": "Liz",
+        "relationship": "coworker"
+      },
+      "samePerson": true,
+      "source": "nickname-policy",
+      "policy": "A recognised nickname of the same given name, with the same relationship, is the same person."
+    },
+    {
+      "id": "np-04",
+      "a": {
+        "name": "Alexander",
+        "relationship": "brother"
+      },
+      "b": {
+        "name": "Sasha",
+        "relationship": "brother"
+      },
+      "samePerson": true,
+      "source": "nickname-policy",
+      "policy": "A diminutive from another language counts as a nickname: same given name, same relationship, same person."
+    },
+    {
+      "id": "np-05",
+      "a": {
+        "name": "Joanna",
+        "relationship": "friend"
+      },
+      "b": {
+        "name": "Jo",
+        "relationship": null
+      },
+      "samePerson": true,
+      "source": "nickname-policy",
+      "policy": "A missing relationship on one side does not block a nickname match; it is the same person."
+    },
+    {
+      "id": "np-06",
+      "a": {
+        "name": "Robert",
+        "relationship": "father"
+      },
+      "b": {
+        "name": "Bobby",
+        "relationship": "son"
+      },
+      "samePerson": false,
+      "source": "nickname-policy",
+      "policy": "Incompatible relationships override a nickname match: a father and a son can share a name. Different people."
+    },
+    {
+      "id": "np-07",
+      "a": {
+        "name": "Katarina",
+        "relationship": "coworker"
+      },
+      "b": {
+        "name": "Kat",
+        "relationship": "grandmother"
+      },
+      "samePerson": false,
+      "source": "nickname-policy",
+      "policy": "Incompatible relationships override a nickname match. A coworker is not a grandmother. Different people."
+    },
+    {
+      "id": "np-08",
+      "a": {
+        "name": "William",
+        "relationship": "friend"
+      },
+      "b": {
+        "name": "Liam",
+        "relationship": "friend"
+      },
+      "samePerson": false,
+      "source": "nickname-policy",
+      "policy": "A nickname that is also a common given name on its own needs more than the name and a shared relationship. Kept separate: a false merge costs more than a missed one."
+    },
+    {
+      "id": "np-09",
+      "a": {
+        "name": "Dr. Okonkwo",
+        "relationship": "therapist"
+      },
+      "b": {
+        "name": "Adaeze",
+        "relationship": "therapist"
+      },
+      "samePerson": false,
+      "source": "nickname-policy",
+      "policy": "A title with a surname and a bare first name, with nothing that joins them, are not merged."
+    }
+  ]
+}

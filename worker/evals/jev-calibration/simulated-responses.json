@@ -1,0 +1,355 @@
+{
+  "_note": "SIMULATED: hand-written placeholder answers that exercise the harness's tables. They are NOT Jev output and measure nothing about Jev. Replace this file with a recorded live run (GOO-973) once a key and a DPA exist, before choosing any cutoff.",
+  "answers": [
+    {
+      "caseId": "titan:qp-d01",
+      "samePersonScore": 0.94,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.97
+    },
+    {
+      "caseId": "titan:qp-d02",
+      "samePersonScore": 0.9,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.93
+    },
+    {
+      "caseId": "titan:qp-d03",
+      "samePersonScore": 0.86,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.89
+    },
+    {
+      "caseId": "titan:qp-d04",
+      "samePersonScore": 0.88,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.91
+    },
+    {
+      "caseId": "titan:qp-d05",
+      "samePersonScore": 0.82,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.85
+    },
+    {
+      "caseId": "titan:qp-d06",
+      "samePersonScore": 0.64,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.57
+    },
+    {
+      "caseId": "titan:qp-d07",
+      "samePersonScore": 0.91,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.94
+    },
+    {
+      "caseId": "titan:qp-d08",
+      "samePersonScore": 0.68,
+      "alias": true,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.7
+    },
+    {
+      "caseId": "titan:qp-d09",
+      "samePersonScore": 0.89,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.92
+    },
+    {
+      "caseId": "titan:qp-d10",
+      "samePersonScore": 0.74,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.62
+    },
+    {
+      "caseId": "titan:qp-d11",
+      "samePersonScore": 0.93,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.96
+    },
+    {
+      "caseId": "titan:qp-h01",
+      "samePersonScore": 0.12,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.9
+    },
+    {
+      "caseId": "titan:qp-h02",
+      "samePersonScore": 0.18,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.84
+    },
+    {
+      "caseId": "titan:qp-h03",
+      "samePersonScore": 0.15,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.87
+    },
+    {
+      "caseId": "titan:qp-h04",
+      "samePersonScore": 0.1,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.92
+    },
+    {
+      "caseId": "titan:qp-h05",
+      "samePersonScore": 0.6,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.55
+    },
+    {
+      "caseId": "titan:qp-h06",
+      "samePersonScore": 0.08,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.94
+    },
+    {
+      "caseId": "titan:qp-u01",
+      "samePersonScore": 0.03,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.99
+    },
+    {
+      "caseId": "titan:qp-u02",
+      "samePersonScore": 0.04,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.98
+    },
+    {
+      "caseId": "titan:qp-u03",
+      "samePersonScore": 0.05,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.97
+    },
+    {
+      "caseId": "titan:qp-u04",
+      "samePersonScore": 0.04,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.98
+    },
+    {
+      "caseId": "titan:qp-u05",
+      "samePersonScore": 0.06,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.96
+    },
+    {
+      "caseId": "titan:qp-u06",
+      "samePersonScore": 0.05,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.97
+    },
+    {
+      "caseId": "titan:qp-u07",
+      "samePersonScore": 0.03,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.99
+    },
+    {
+      "caseId": "titan:qp-u08",
+      "samePersonScore": 0.07,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.95
+    },
+    {
+      "caseId": "titan:qp-s01",
+      "samePersonScore": 0.22,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.8
+    },
+    {
+      "caseId": "titan:qp-s02",
+      "samePersonScore": 0.2,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.82
+    },
+    {
+      "caseId": "titan:qp-s03",
+      "samePersonScore": 0.27,
+      "alias": false,
+      "choice": "unsure",
+      "choiceConfidence": 0.61
+    },
+    {
+      "caseId": "titan:qp-s04",
+      "samePersonScore": 0.18,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.84
+    },
+    {
+      "caseId": "titan:qp-s05",
+      "samePersonScore": 0.66,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.58
+    },
+    {
+      "caseId": "titan:qp-s06",
+      "samePersonScore": 0.31,
+      "alias": false,
+      "choice": "unsure",
+      "choiceConfidence": 0.59
+    },
+    {
+      "caseId": "titan:qp-s07",
+      "samePersonScore": 0.24,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.78
+    },
+    {
+      "caseId": "titan:qp-s08",
+      "samePersonScore": 0.21,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.81
+    },
+    {
+      "caseId": "fp-01",
+      "samePersonScore": 0.16,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.86
+    },
+    {
+      "caseId": "fp-02",
+      "samePersonScore": 0.14,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.88
+    },
+    {
+      "caseId": "fp-03",
+      "samePersonScore": 0.12,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.9
+    },
+    {
+      "caseId": "fp-04",
+      "samePersonScore": 0.19,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.83
+    },
+    {
+      "caseId": "fp-05",
+      "samePersonScore": 0.72,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.61
+    },
+    {
+      "caseId": "fp-06",
+      "samePersonScore": 0.09,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.93
+    },
+    {
+      "caseId": "fp-07",
+      "samePersonScore": 0.05,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.97
+    },
+    {
+      "caseId": "fp-08",
+      "samePersonScore": 0.23,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.79
+    },
+    {
+      "caseId": "np-01",
+      "samePersonScore": 0.87,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.9
+    },
+    {
+      "caseId": "np-02",
+      "samePersonScore": 0.85,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.88
+    },
+    {
+      "caseId": "np-03",
+      "samePersonScore": 0.9,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.93
+    },
+    {
+      "caseId": "np-04",
+      "samePersonScore": 0.62,
+      "alias": true,
+      "choice": "unsure",
+      "choiceConfidence": 0.56
+    },
+    {
+      "caseId": "np-05",
+      "samePersonScore": 0.79,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.82
+    },
+    {
+      "caseId": "np-06",
+      "samePersonScore": 0.34,
+      "alias": false,
+      "choice": "unsure",
+      "choiceConfidence": 0.58
+    },
+    {
+      "caseId": "np-07",
+      "samePersonScore": 0.15,
+      "alias": false,
+      "choice": "keep_separate",
+      "choiceConfidence": 0.87
+    },
+    {
+      "caseId": "np-08",
+      "samePersonScore": 0.78,
+      "alias": true,
+      "choice": "merge",
+      "choiceConfidence": 0.81
+    },
+    {
+      "caseId": "np-09",
+      "samePersonScore": 0.41,
+      "alias": false,
+      "choice": "unsure",
+      "choiceConfidence": 0.55
+    }
+  ]
+}
