@@ -170,20 +170,8 @@ interface LlmUsage {
   completion_tokens_details?: { reasoning_tokens?: number };
 }
 
-/**
- * Write one llm_calls row.
- *
- * Uses a SERVICE-ROLE client, and only ever for this insert — every read of user data
- * in this function stays on the anon+JWT client so RLS keeps scoping it to the caller.
- * llm_calls has RLS enabled with no policies (20260629000001_llm_calls.sql), so the
- * service role is the only principal that can write it; the alternative, a
- * security-definer RPC callable by any authenticated user, would let a client forge
- * rows into the same table decision 015's audit is read from.
- *
- * Best-effort exactly as the worker's recordLlmCall is: telemetry must never fail a
- * user's request, so every error here is logged and swallowed.
- */
-async function recordLlmCall(row: {
+/** One llm_calls row's usage. Tokens, cost and latency only, never the request's content. */
+export interface LlmCallRow {
   stage: string;
   model: string;
   provider: string | null;
@@ -194,10 +182,31 @@ async function recordLlmCall(row: {
   reasoning_tokens: number | null;
   cost_usd: number | null;
   latency_ms: number;
-}): Promise<void> {
+}
+
+/**
+ * Write one llm_calls row through record_edge_llm_call (GOO-974).
+ *
+ * Uses a SERVICE-ROLE client, and only ever for this call — every read of user data stays on
+ * the anon+JWT client so RLS keeps scoping it to the caller. The RPC is service-role only and
+ * is the fence (migration 20261007000080): under the account write lock it writes only while the
+ * account exists and its GoodParts data was not deleted after `startedAt`, the time the request
+ * started, so the row cannot outlive delete_account, a claim, the retention sweep or a per-app
+ * delete. It also stamps origin 'edge:suggest-part-names', so the row is never mistaken for one written
+ * before the column existed.
+ *
+ * Best-effort exactly as the worker's recordLlmCall is: telemetry must never fail a user's
+ * request, so every error here is logged and swallowed. `env` is injectable so the suite runs
+ * without --allow-env.
+ */
+export async function recordLlmCall(
+  row: LlmCallRow,
+  startedAt: number,
+  env: (name: string) => string | undefined = (name) => Deno.env.get(name),
+): Promise<void> {
   try {
-    const url = Deno.env.get('SUPABASE_URL');
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const url = env('SUPABASE_URL');
+    const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
     if (!url || !serviceKey) {
       // Name the variable that is actually absent. Reporting only the service key sent
       // debugging the wrong way when SUPABASE_URL was the missing one.
@@ -208,11 +217,51 @@ async function recordLlmCall(row: {
       return;
     }
     const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
-    const { error } = await admin.from('llm_calls').insert(row);
-    if (error) console.warn(`recordLlmCall failed (non-fatal): ${error.message}`);
-  } catch (e) {
-    console.warn('recordLlmCall failed (non-fatal)', e);
+    const { data, error } = await admin.rpc('record_edge_llm_call', {
+      p_uid: row.user_id,
+      p_started_at: new Date(startedAt).toISOString(),
+      p_origin: 'edge:suggest-part-names',
+      p_stage: row.stage,
+      p_model: row.model,
+      p_provider: row.provider,
+      p_prompt_tokens: row.prompt_tokens,
+      p_completion_tokens: row.completion_tokens,
+      p_total_tokens: row.total_tokens,
+      p_reasoning_tokens: row.reasoning_tokens,
+      p_cost_usd: row.cost_usd,
+      p_latency_ms: row.latency_ms,
+    });
+    if (error) console.warn(`recordLlmCall failed (non-fatal): ${error.code ?? 'unknown'}`);
+    else if (data === false) console.warn('suggest-part-names: llm_calls record refused: account or GoodParts data deleted');
+  } catch {
+    console.warn('recordLlmCall failed (non-fatal)');
   }
+}
+
+/** Writes one llm_calls row for a request that started at `startedAt`. */
+export type LlmCallRecorder = (row: LlmCallRow, startedAt: number) => Promise<void>;
+
+/**
+ * Start a telemetry write without the response waiting on it. record_edge_llm_call can wait up to
+ * 2s on the account write lock, so the task is handed to EdgeRuntime.waitUntil, which keeps it
+ * alive past the response where the runtime allows; otherwise isolate teardown would drop the
+ * row. A recorder that throws, synchronously or not, is logged without its error and never
+ * reaches the caller.
+ */
+export function recordInBackground(record: () => Promise<void>): void {
+  let task: Promise<void>;
+  try {
+    task = record();
+  } catch (e) {
+    task = Promise.reject(e);
+  }
+  runInBackground(task.catch(() => console.warn('recordLlmCall failed (non-fatal)')));
+}
+
+/** Keep a background task alive past the response where the edge runtime allows it. */
+export function runInBackground(task: Promise<unknown>): void {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
 }
 
 /** Bedrock's model id for DeepSeek V3.2; BEDROCK_CHAT_MODEL may override it. */
@@ -246,6 +295,8 @@ async function chatCompletion(
   user: string,
   maxTokens: number,
   userId: string | null,
+  requestStartedAt: number,
+  record: LlmCallRecorder,
 ): Promise<{ text: string; finishReason: string | undefined }> {
   const { apiKey, baseUrl, model } = cfg;
   const startedAt = Date.now();
@@ -286,8 +337,8 @@ async function chatCompletion(
 
   // Recorded BEFORE the caller decides truncation or empty content is a failure: those
   // cost real tokens too, and skipping the row for exactly the failure modes worth
-  // trending would hide them. Fire-and-forget, as in the worker.
-  void recordLlmCall({
+  // trending would hide them. Never awaited: see recordInBackground.
+  const usage: LlmCallRow = {
     stage: 'suggest-part-names',
     model,
     provider: 'bedrock',
@@ -299,7 +350,8 @@ async function chatCompletion(
     // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
     cost_usd: null,
     latency_ms: Date.now() - startedAt,
-  });
+  };
+  recordInBackground(() => record(usage, requestStartedAt));
 
   return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason };
 }
@@ -311,9 +363,12 @@ export function callBedrock(
   system: string,
   user: string,
   userId: string | null,
+  /** When the request started; the llm_calls fence refuses a row for data deleted after it. */
+  requestStartedAt: number,
+  record: LlmCallRecorder = recordLlmCall,
 ): Promise<string> {
   return retryTransient(async () => {
-    let result = await chatCompletion(cfg, system, user, MAX_TOKENS, userId);
+    let result = await chatCompletion(cfg, system, user, MAX_TOKENS, userId, requestStartedAt, record);
 
     // One-shot budget bump on truncation (GOO-421), mirroring the worker. Without this
     // a truncated body reached parseSuggestions, extractJsonObject returned null, and the
@@ -321,7 +376,9 @@ export function callBedrock(
     // available" for what was actually a failed call, and nothing was logged.
     if (result.finishReason === 'length') {
       const bumped = Math.min(MAX_TOKENS * 2, TRUNCATION_RETRY_CAP);
-      if (bumped > MAX_TOKENS) result = await chatCompletion(cfg, system, user, bumped, userId);
+      if (bumped > MAX_TOKENS) {
+        result = await chatCompletion(cfg, system, user, bumped, userId, requestStartedAt, record);
+      }
     }
     if (result.finishReason === 'length') {
       // Plain Error, NOT TransientError: still truncated after a doubled budget is a
@@ -347,7 +404,24 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-export async function handler(req: Request): Promise<Response> {
+/** What the handler reads from outside, injectable so the suite can drive the whole request. */
+export interface SuggestDeps {
+  env: (name: string) => string | undefined;
+  /** The clock the request start is taken from; the llm_calls fence compares against it. */
+  now: () => number;
+  /** Defaults to recordLlmCall with `env`. */
+  record?: LlmCallRecorder;
+}
+
+export function createHandler(deps: SuggestDeps): (req: Request) => Promise<Response> {
+  const record: LlmCallRecorder = deps.record ?? ((row, startedAt) => recordLlmCall(row, startedAt, deps.env));
+  return (req) => handle(req, deps, record);
+}
+
+export const handler = createHandler({ env: (name) => Deno.env.get(name), now: () => Date.now() });
+
+async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder): Promise<Response> {
+  const requestStartedAt = deps.now();
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
@@ -357,11 +431,11 @@ export async function handler(req: Request): Promise<Response> {
   // Fail fast on a misconfigured deploy — missing Supabase creds (empty-string
   // client that fails obscurely), a missing Bedrock key, or a BEDROCK_BASE_URL off
   // its one host — rather than surfacing it later as a generic suggest_failed.
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const supabaseUrl = deps.env('SUPABASE_URL');
+  const supabaseAnonKey = deps.env('SUPABASE_ANON_KEY');
   let bedrock: BedrockChatConfig;
   try {
-    bedrock = bedrockChatConfigFrom((name) => Deno.env.get(name));
+    bedrock = bedrockChatConfigFrom(deps.env);
   } catch {
     // BedrockConfigError. Its message names the variable, never its value.
     return json({ error: 'server_misconfigured' }, 500);
@@ -431,6 +505,8 @@ export async function handler(req: Request): Promise<Response> {
       SYSTEM,
       buildUser(part as PartRow, quotes, limit),
       userData.user.id,
+      requestStartedAt,
+      record,
     );
     return json({ suggestions: parseSuggestions(raw, part.name, limit), source: 'ai' });
   } catch (e) {

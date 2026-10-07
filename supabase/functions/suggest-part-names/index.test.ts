@@ -13,9 +13,11 @@ import {
   buildUser,
   callBedrock,
   clampLimit,
+  createHandler,
   extractJsonObject,
   handler,
   parseSuggestions,
+  recordLlmCall,
 } from './handler.ts';
 
 const post = (body?: unknown, auth = false) =>
@@ -238,7 +240,7 @@ const completion = (content: string, finish = 'stop') => ({
 Deno.test('the Bedrock request is the agreed shape: OpenAI-compatible path, bearer key, plain body', async () => {
   const { bodies, urls, headers, restore } = stubFetch([{ body: completion('{"suggestions":[]}') }]);
   try {
-    await callBedrock(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null, 0);
   } finally {
     restore();
   }
@@ -262,7 +264,7 @@ Deno.test('a Bedrock throttling type is retried even on a 400 status', async () 
   ]);
   let out = '';
   try {
-    out = await callBedrock(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null, 0);
   } finally {
     restore();
   }
@@ -280,7 +282,7 @@ Deno.test('a Bedrock ValidationException or AccessDenied is not retried', async 
     const { bodies, restore } = stubFetch([r]);
     let message = '';
     try {
-      await callBedrock(CFG, 'sys', 'usr', null);
+      await callBedrock(CFG, 'sys', 'usr', null, 0);
     } catch (err) {
       message = (err as Error).message;
     } finally {
@@ -300,7 +302,7 @@ Deno.test('a truncated response is retried once with a doubled budget', async ()
   ]);
   let out = '';
   try {
-    out = await callBedrock(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null, 0);
   } finally {
     restore();
   }
@@ -314,7 +316,7 @@ Deno.test('a response still truncated after the bump fails without further retri
   const { bodies, restore } = stubFetch([{ body: completion('{"sugg', 'length') }]);
   let threw = false;
   try {
-    await callBedrock(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null, 0);
   } catch {
     // Before GOO-425 this path returned HTTP 200 with zero suggestions: the truncated
     // body reached parseSuggestions, extractJsonObject returned null, and the user saw
@@ -338,7 +340,7 @@ Deno.test('a transient 500 is retried rather than surfaced on the first attempt'
   ]);
   let out = '';
   try {
-    out = await callBedrock(CFG, 'sys', 'usr', null);
+    out = await callBedrock(CFG, 'sys', 'usr', null, 0);
   } finally {
     restore();
   }
@@ -349,11 +351,209 @@ Deno.test('a transient 500 is retried rather than surfaced on the first attempt'
 Deno.test('a permanent 400 is not retried', async () => {
   const { bodies, restore } = stubFetch([{ status: 400, body: { error: 'bad request' } }]);
   try {
-    await callBedrock(CFG, 'sys', 'usr', null);
+    await callBedrock(CFG, 'sys', 'usr', null, 0);
   } catch {
     // expected
   } finally {
     restore();
   }
   assertEquals(bodies.length, 1);
+});
+
+// --- llm_calls telemetry (GOO-974) -------------------------------------------------
+//
+// The row goes through record_edge_llm_call, the fenced service-role RPC (migration
+// 20261007000080), never a direct insert: the RPC refuses a row for an account that is gone or
+// whose GoodParts data was deleted after the request started, and it requires an origin.
+
+const SERVICE_ENV: Record<string, string> = { SUPABASE_URL: 'http://db.test', SUPABASE_SERVICE_ROLE_KEY: 'service-key' };
+const serviceEnv = (name: string) => SERVICE_ENV[name];
+const ROW = {
+  stage: 'suggest-part-names',
+  model: 'deepseek.v3.2',
+  provider: 'bedrock',
+  user_id: 'u-974',
+  prompt_tokens: 11,
+  completion_tokens: 4,
+  total_tokens: 15,
+  reasoning_tokens: null,
+  cost_usd: null,
+  latency_ms: 42,
+};
+
+Deno.test('the llm_calls row goes through the fenced RPC with its origin and the request start', async () => {
+  const { bodies, urls, restore } = stubFetch([{ body: true }]);
+  try {
+    await recordLlmCall(ROW, Date.UTC(2026, 9, 7, 12), serviceEnv);
+  } finally {
+    restore();
+  }
+  assertEquals(urls, ['http://db.test/rest/v1/rpc/record_edge_llm_call']);
+  assertEquals(bodies[0], {
+    p_uid: 'u-974',
+    p_started_at: '2026-10-07T12:00:00.000Z',
+    p_origin: 'edge:suggest-part-names',
+    p_stage: 'suggest-part-names',
+    p_model: 'deepseek.v3.2',
+    p_provider: 'bedrock',
+    p_prompt_tokens: 11,
+    p_completion_tokens: 4,
+    p_total_tokens: 15,
+    p_reasoning_tokens: null,
+    p_cost_usd: null,
+    p_latency_ms: 42,
+  });
+});
+
+/** Every console.warn line written while `fn` runs. */
+async function captureWarnings(fn: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  try {
+    await fn();
+  } finally {
+    console.warn = original;
+  }
+  return lines;
+}
+
+Deno.test('a failed llm_calls record never throws and logs the error code only', async () => {
+  const { restore } = stubFetch([{ status: 500, body: { code: 'P0001', message: 'a journal quote' } }]);
+  let lines: string[];
+  try {
+    lines = await captureWarnings(() => recordLlmCall(ROW, Date.now(), serviceEnv));
+  } finally {
+    restore();
+  }
+  assertEquals(lines, ['recordLlmCall failed (non-fatal): P0001']);
+});
+
+Deno.test('a refused llm_calls record never throws and is logged as refused', async () => {
+  const { restore } = stubFetch([{ body: false }]);
+  let lines: string[];
+  try {
+    lines = await captureWarnings(() => recordLlmCall(ROW, Date.now(), serviceEnv));
+  } finally {
+    restore();
+  }
+  assertEquals(lines, ['suggest-part-names: llm_calls record refused: account or GoodParts data deleted']);
+});
+
+Deno.test('no service credentials: the record is skipped without a request', async () => {
+  const { urls, restore } = stubFetch([{ body: true }]);
+  try {
+    await recordLlmCall(ROW, Date.now(), () => undefined);
+  } finally {
+    restore();
+  }
+  assertEquals(urls, []);
+});
+
+// --- handler wiring (GOO-974) ------------------------------------------------------
+//
+// The whole handler, through createHandler with an injected env and clock, against a fetch that
+// answers auth, PostgREST, Bedrock and the RPC by URL. The record is collected from
+// EdgeRuntime.waitUntil, so the test awaits exactly the task the runtime would keep alive.
+
+const CALLER = '00000000-0000-4000-8000-000000000974';
+const REQUEST_START = Date.UTC(2026, 9, 7, 12);
+const HANDLER_ENV: Record<string, string> = {
+  SUPABASE_URL: 'http://db.test',
+  SUPABASE_ANON_KEY: 'anon-key',
+  SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+  BEDROCK_API_KEY: 'bedrock-key',
+};
+
+function stubRoutes(clock: { now: number }) {
+  const rpcBodies: Record<string, unknown>[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const reply = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    if (url.endsWith('/auth/v1/user')) return reply({ id: CALLER, aud: 'authenticated' });
+    if (url.includes('/rest/v1/rpc/record_edge_llm_call')) {
+      rpcBodies.push(JSON.parse(String(init?.body)));
+      return reply(true);
+    }
+    if (url.includes('/rest/v1/parts')) {
+      return reply([{ name: 'Part', role_category: 'manager', description: 'Keeps the lists in order' }]);
+    }
+    if (url.includes('/rest/v1/entry_parts')) return reply([{ quote: 'I keep every list up to date' }]);
+    if (url.includes('/openai/v1/chat/completions')) {
+      // The model call takes a while, so a record stamped with the clock now would be later.
+      clock.now += 5_000;
+      return reply({
+        choices: [{ message: { content: '{"suggestions":[{"name":"The List Keeper"}]}' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 11, completion_tokens: 4, total_tokens: 15 },
+      });
+    }
+    return Promise.resolve(new Response('unexpected', { status: 599 }));
+  }) as typeof fetch;
+  return { rpcBodies, restore: () => { globalThis.fetch = original; } };
+}
+
+async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
+  const g = globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } };
+  const previous = g.EdgeRuntime;
+  const handed: Promise<unknown>[] = [];
+  g.EdgeRuntime = { waitUntil: (p) => { handed.push(p); } };
+  try {
+    await fn(handed);
+  } finally {
+    g.EdgeRuntime = previous;
+  }
+}
+
+async function suggestions(res: Response): Promise<string[]> {
+  const body = (await res.json()) as { suggestions: { name: string }[]; source: string };
+  assertEquals(body.source, 'ai');
+  return body.suggestions.map((s) => s.name);
+}
+
+Deno.test('the handler records the caller and the request start through record_edge_llm_call', async () => {
+  const clock = { now: REQUEST_START };
+  const { rpcBodies, restore } = stubRoutes(clock);
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+      const res = await handler(post({ partId: 'p1' }, true));
+      assertEquals(res.status, 200);
+      assertEquals(await suggestions(res), ['The List Keeper']);
+      assertEquals(handed.length, 1);
+      await Promise.all(handed);
+    });
+  } finally {
+    restore();
+  }
+  assertEquals(rpcBodies.length, 1);
+  assertEquals(rpcBodies[0].p_uid, CALLER);
+  assertEquals(rpcBodies[0].p_started_at, new Date(REQUEST_START).toISOString());
+  assertEquals(rpcBodies[0].p_origin, 'edge:suggest-part-names');
+  assertEquals(rpcBodies[0].p_total_tokens, 15);
+});
+
+Deno.test('a hanging or throwing recorder never changes the response', async () => {
+  const recorders = [
+    () => new Promise<void>(() => {}),
+    () => {
+      throw new Error('recorder blew up');
+    },
+    () => Promise.reject(new Error('recorder rejected')),
+  ];
+  for (const record of recorders) {
+    const clock = { now: REQUEST_START };
+    const { restore } = stubRoutes(clock);
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now, record });
+        const res = await handler(post({ partId: 'p1' }, true));
+        assertEquals(res.status, 200);
+        assertEquals(await suggestions(res), ['The List Keeper']);
+        assertEquals(handed.length, 1);
+      });
+    } finally {
+      restore();
+    }
+  }
 });

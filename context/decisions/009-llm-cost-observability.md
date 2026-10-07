@@ -219,6 +219,11 @@ Alternatives not documented in the existing codebase.
   The transcribe row goes through `record_transcribe_egress`, fenced like the worker's own
   llm_calls write (`entry-alive-fence.ts`): under `lock_account_for_write`, only while the auth
   user exists and `profiles.goodparts_data_deleted_at` is not after the request's start.
+- **2026-10-07 (GOO-974):** recall-answer, suggest-part-names and embed-query write their rows
+  through `record_edge_llm_call` with origin `edge:recall-answer`, `edge:suggest-part-names` or
+  `edge:embed-query`, under the same fence as transcribe. The RPC refuses any other origin and a
+  null one, so after these functions are redeployed a null origin means a row that predates the
+  column, or one written by a function still on its old deployment.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

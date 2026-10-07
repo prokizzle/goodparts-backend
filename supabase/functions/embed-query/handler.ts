@@ -88,20 +88,8 @@ export function titanEmbedRequest(endpoint: BedrockEndpoint, query: string): [st
   ];
 }
 
-/**
- * Write one llm_calls row.
- *
- * Uses a SERVICE-ROLE client, and only ever for this insert — the caller's query and
- * every read of user data stay on the anon+JWT client so RLS keeps scoping them to the
- * caller. llm_calls has RLS enabled with no policies (20260629000001_llm_calls.sql), so
- * the service role is the only principal that can write it; the alternative, a
- * security-definer RPC callable by any authenticated user, would let a client forge rows
- * into the same table decision 015's audit is read from.
- *
- * Best-effort exactly as the worker's recordLlmCall is: telemetry must never fail a
- * user's request, so every error here is logged and swallowed.
- */
-async function recordLlmCall(row: {
+/** One llm_calls row's usage. Tokens, cost and latency only, never the request's content. */
+export interface LlmCallRow {
   stage: string;
   model: string;
   provider: string | null;
@@ -111,10 +99,31 @@ async function recordLlmCall(row: {
   total_tokens: number | null;
   cost_usd: number | null;
   latency_ms: number;
-}): Promise<void> {
+}
+
+/**
+ * Write one llm_calls row through record_edge_llm_call (GOO-974).
+ *
+ * Uses a SERVICE-ROLE client, and only ever for this call — every read of user data stays on
+ * the anon+JWT client so RLS keeps scoping it to the caller. The RPC is service-role only and
+ * is the fence (migration 20261007000080): under the account write lock it writes only while the
+ * account exists and its GoodParts data was not deleted after `startedAt`, the time the request
+ * started, so the row cannot outlive delete_account, a claim, the retention sweep or a per-app
+ * delete. It also stamps origin 'edge:embed-query', so the row is never mistaken for one written
+ * before the column existed.
+ *
+ * Best-effort exactly as the worker's recordLlmCall is: telemetry must never fail a user's
+ * request, so every error here is logged and swallowed. `env` is injectable so the suite runs
+ * without --allow-env.
+ */
+export async function recordLlmCall(
+  row: LlmCallRow,
+  startedAt: number,
+  env: (name: string) => string | undefined = (name) => Deno.env.get(name),
+): Promise<void> {
   try {
-    const url = Deno.env.get('SUPABASE_URL');
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    const url = env('SUPABASE_URL');
+    const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
     if (!url || !serviceKey) {
       // Name the variable that is actually absent. Reporting only the service key sent
       // debugging the wrong way when SUPABASE_URL was the missing one.
@@ -125,11 +134,57 @@ async function recordLlmCall(row: {
       return;
     }
     const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
-    const { error } = await admin.from('llm_calls').insert(row);
-    if (error) console.warn(`recordLlmCall failed (non-fatal): ${error.message}`);
-  } catch (e) {
-    console.warn('recordLlmCall failed (non-fatal)', e);
+    const { data, error } = await admin.rpc('record_edge_llm_call', {
+      p_uid: row.user_id,
+      p_started_at: new Date(startedAt).toISOString(),
+      p_origin: 'edge:embed-query',
+      p_stage: row.stage,
+      p_model: row.model,
+      p_provider: row.provider,
+      p_prompt_tokens: row.prompt_tokens,
+      p_completion_tokens: row.completion_tokens,
+      p_total_tokens: row.total_tokens,
+      p_reasoning_tokens: null,
+      p_cost_usd: row.cost_usd,
+      p_latency_ms: row.latency_ms,
+    });
+    if (error) console.warn(`recordLlmCall failed (non-fatal): ${error.code ?? 'unknown'}`);
+    else if (data === false) console.warn('embed-query: llm_calls record refused: account or GoodParts data deleted');
+  } catch {
+    console.warn('recordLlmCall failed (non-fatal)');
   }
+}
+
+/**
+ * Start a telemetry write without the response waiting on it. record_edge_llm_call can wait up to
+ * 2s on the account write lock, so the task is handed to EdgeRuntime.waitUntil, which keeps it
+ * alive past the response where the runtime allows; otherwise isolate teardown would drop the
+ * row. A recorder that throws, synchronously or not, is logged without its error and never
+ * reaches the caller.
+ */
+export function recordInBackground(record: () => Promise<void>): void {
+  let task: Promise<void>;
+  try {
+    task = record();
+  } catch (e) {
+    task = Promise.reject(e);
+  }
+  runInBackground(task.catch(() => console.warn('recordLlmCall failed (non-fatal)')));
+}
+
+/** Keep a background task alive past the response where the edge runtime allows it. */
+export function runInBackground(task: Promise<unknown>): void {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
+}
+
+/** What the handler reads from outside, injectable so the suite can drive the whole request. */
+export interface EmbedDeps {
+  env: (name: string) => string | undefined;
+  /** The clock the request start is taken from; the llm_calls fence compares against it. */
+  now: () => number;
+  /** Defaults to recordLlmCall with `env`. */
+  record?: (row: LlmCallRow, startedAt: number) => Promise<void>;
 }
 
 /**
@@ -153,19 +208,31 @@ export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3): Pro
   throw lastErr;
 }
 
-export async function handler(req: Request): Promise<Response> {
+export function createHandler(deps: EmbedDeps): (req: Request) => Promise<Response> {
+  const record = deps.record ?? ((row: LlmCallRow, startedAt: number) => recordLlmCall(row, startedAt, deps.env));
+  return (req) => handle(req, deps, record);
+}
+
+export const handler = createHandler({ env: (name) => Deno.env.get(name), now: () => Date.now() });
+
+async function handle(
+  req: Request,
+  deps: EmbedDeps,
+  record: (row: LlmCallRow, startedAt: number) => Promise<void>,
+): Promise<Response> {
+  const requestStartedAt = deps.now();
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'method_not_allowed' }, 405);
 
   const authHeader = req.headers.get('Authorization');
-  const supabaseUrl = Deno.env.get('SUPABASE_URL');
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
+  const supabaseUrl = deps.env('SUPABASE_URL');
+  const supabaseAnonKey = deps.env('SUPABASE_ANON_KEY');
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
   // A missing BEDROCK_API_KEY or a BEDROCK_BASE_URL off its one host is a config error before
   // any request is built, so the key cannot be sent anywhere else.
   let endpoint: BedrockEndpoint;
   try {
-    endpoint = bedrockEndpointFrom((name) => Deno.env.get(name));
+    endpoint = bedrockEndpointFrom(deps.env);
   } catch {
     return json({ error: 'server_misconfigured' }, 500);
   }
@@ -227,9 +294,10 @@ export async function handler(req: Request): Promise<Response> {
   }
 
   // Recorded before the embedding is validated: a 200 carrying an unusable vector still
-  // cost tokens, and skipping the row for exactly that case would hide it. Fire-and-forget.
+  // cost tokens, and skipping the row for exactly that case would hide it. Never awaited: see
+  // recordInBackground.
   const tokens = inputTokens(payload);
-  void recordLlmCall({
+  const usage: LlmCallRow = {
     stage: 'embed-query',
     model: BEDROCK_EMBED_MODEL,
     provider: 'bedrock',
@@ -241,7 +309,8 @@ export async function handler(req: Request): Promise<Response> {
     // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
     cost_usd: null,
     latency_ms: response.latencyMs,
-  });
+  };
+  recordInBackground(() => record(usage, requestStartedAt));
 
   let embedding: number[];
   try {

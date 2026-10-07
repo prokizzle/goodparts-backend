@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-07 — Edge LLM calls carry their origin and are fenced (GOO-974)
+
+- recall-answer, suggest-part-names and embed-query no longer insert into `llm_calls` directly.
+  Each calls `record_edge_llm_call` (20261007000080) with origin `edge:<function>` and the time
+  the request started. The RPC is service-role only and allows only those three origins.
+- Same fence as `record_transcribe_egress` (GOO-861): under `lock_account_for_write`, it writes
+  only while the auth user exists and GoodParts data was not deleted after the request started.
+  A late row cannot land after delete_account, the anonymous claim, the retention sweep or
+  `delete_app_data('goodparts')`. pgTAP covers each case, including a real claim.
+- Deploy order: migration, then the three functions. A function still on its old deployment keeps
+  inserting directly with a null origin until it is redeployed. Telemetry never fails a request.
+- The record runs under `EdgeRuntime.waitUntil`, as transcribe's does: the RPC can wait up to 2s
+  on the account lock, and the response never waits on it. A refused record (`false`) is logged
+  as refused, with no request content.
+
 ## 2026-10-07 — Claim dedupe keeps relationship evidence (GOO-981)
 
 - When two of the anonymous account's own relationships fold onto one pair, the claim deletes the

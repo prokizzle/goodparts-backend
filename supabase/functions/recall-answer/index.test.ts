@@ -28,7 +28,7 @@ import {
   isTransientBedrockFailure,
   TransientError,
 } from './bedrock.ts';
-import { bedrockChatConfigFrom, buildRecallUserMessage, RECALL_SYSTEM } from './compose.ts';
+import { bedrockChatConfigFrom, buildRecallUserMessage, composeRecallAnswer, RECALL_SYSTEM } from './compose.ts';
 import { createHandler, isUnexpectedCaller, type RecallDeps } from './handler.ts';
 import { RECALL_DAILY_CAP, releaseRecallQuota, utcDayKey } from './quota.ts';
 
@@ -996,28 +996,115 @@ async function settle() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-Deno.test('each model call records an llm_calls row with no text', async () => {
-  const { handler, db, admin } = setup();
+Deno.test('each model call records an llm_calls row with no text, through the fenced RPC', async () => {
+  // The clock moves 5s during the model call, so a record stamped with the model-call start or the
+  // record time cannot pass for one stamped with the request start.
+  const { handler, admin } = setup({ replies: [{ body: answerJson(ANSWER, [E1]), advance: 5_000 }] });
   await handler(post());
   await settle();
-  assertEquals(db.llm_calls.length, 1);
-  const row = db.llm_calls[0];
-  assertEquals(row.stage, 'recall-answer');
-  assertEquals(row.user_id, UID);
-  assertEquals(row.total_tokens, 15);
-  assertEquals(row.provider, 'bedrock');
-  assertEquals(row.model, 'deepseek.v3.2');
+  const calls = admin.rpcs.filter((call) => call.name === 'record_edge_llm_call');
+  assertEquals(calls.length, 1);
+  const args = calls[0].args as Record<string, unknown>;
+  assertEquals(args.p_uid, UID);
+  assertEquals(args.p_origin, 'edge:recall-answer');
+  // The fence compares against when the REQUEST started, not the model call.
+  assertEquals(args.p_started_at, new Date(NOW).toISOString());
+  assertEquals(args.p_stage, 'recall-answer');
+  assertEquals(args.p_total_tokens, 15);
+  assertEquals(args.p_provider, 'bedrock');
+  assertEquals(args.p_model, 'deepseek.v3.2');
   // No Bedrock price table yet, even when a usage block carries a cost.
-  assertEquals(row.cost_usd, null);
-  const serialized = JSON.stringify(row);
+  assertEquals(args.p_cost_usd, null);
+  const serialized = JSON.stringify(args);
   for (const text of [QUESTION, SUMMARY_1, ANSWER]) assert(!serialized.includes(text));
-  assert(admin.ops.some((op) => op.table === 'llm_calls' && op.kind === 'insert'));
+  // GOO-974: never a direct insert, which would bypass the fence and leave origin null.
+  assert(!admin.ops.some((op) => op.table === 'llm_calls'));
 });
 
-Deno.test('a failed llm_calls insert never fails the ask', async () => {
-  const fail = (op: Op) => (op.table === 'llm_calls' ? { code: 'x', message: 'down' } : undefined);
-  const { handler } = setup({ admin: { fail } });
+Deno.test('a failed llm_calls record never fails the ask', async () => {
+  const rpc = (name: string) =>
+    name === 'record_edge_llm_call' ? { data: null, error: { code: 'x', message: 'down' } } : { data: false, error: null };
+  const { handler } = setup({ admin: { rpc } });
   assertEquals((await reply(await handler(post()))).status, 200);
+  await settle();
+});
+
+/** Every console line written while `fn` runs, as plain strings. */
+async function captureLogs(fn: () => Promise<void>): Promise<string[]> {
+  const logged: string[] = [];
+  const methods = ['log', 'info', 'warn', 'error', 'debug'] as const;
+  const originals = methods.map((m) => console[m]);
+  methods.forEach((m) => {
+    console[m] = (...args: unknown[]) => logged.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '));
+  });
+  try {
+    await fn();
+  } finally {
+    methods.forEach((m, i) => (console[m] = originals[i]));
+  }
+  return logged;
+}
+
+/** The record RPC answers `reply`; every other RPC keeps the fake's default. */
+const recordReply = (reply: { data: unknown; error: unknown } | Promise<never>) => (name: string) =>
+  (name === 'record_edge_llm_call' ? reply : { data: false, error: null }) as { data: unknown; error: unknown };
+
+Deno.test('a record_edge_llm_call error is logged by code only and the answer is untouched', async () => {
+  let result: { status: number; body: Record<string, unknown> } | undefined;
+  let admin: ReturnType<typeof fakeClient> | undefined;
+  const logged = await captureLogs(async () => {
+    const s = setup({ admin: { rpc: recordReply({ data: null, error: { code: 'P0001', message: QUESTION } }) } });
+    admin = s.admin;
+    result = await reply(await s.handler(post()));
+    await settle();
+  });
+  assertEquals(result, { status: 200, body: { text: ANSWER, citeIds: [E1] } });
+  assertEquals(admin!.rpcs.filter((call) => call.name === 'record_edge_llm_call').length, 1);
+  assert(logged.some((line) => line.includes('llm_calls record failed') && line.includes('P0001')), logged.join('\n'));
+  for (const line of logged) assert(!line.includes(QUESTION) && !line.includes('quarterly'), `user text logged: ${line}`);
+});
+
+Deno.test('a refused llm_calls record is logged, with no question or journal text', async () => {
+  let result: { status: number; body: Record<string, unknown> } | undefined;
+  const logged = await captureLogs(async () => {
+    const { handler } = setup({ admin: { rpc: recordReply({ data: false, error: null }) } });
+    result = await reply(await handler(post()));
+    await settle();
+  });
+  assertEquals(result, { status: 200, body: { text: ANSWER, citeIds: [E1] } });
+  assert(logged.some((line) => line.includes('llm_calls record refused')), logged.join('\n'));
+  for (const line of logged) {
+    for (const text of [QUESTION, SUMMARY_1, ANSWER, 'quarterly']) assert(!line.includes(text), `user text logged: ${line}`);
+  }
+});
+
+Deno.test('the llm_calls record is handed to EdgeRuntime.waitUntil and the answer never waits on it', async () => {
+  const g = globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } };
+  const previous = g.EdgeRuntime;
+  const handed: Promise<unknown>[] = [];
+  g.EdgeRuntime = { waitUntil: (p) => { handed.push(p); } };
+  try {
+    // The RPC never settles, as one stuck on the account write lock would not for 2s.
+    const { handler } = setup({ admin: { rpc: recordReply(new Promise<never>(() => {})) } });
+    assertEquals(await reply(await handler(post())), { status: 200, body: { text: ANSWER, citeIds: [E1] } });
+  } finally {
+    g.EdgeRuntime = previous;
+  }
+  assertEquals(handed.length, 1);
+});
+
+Deno.test('a recorder that throws never changes the composed answer', async () => {
+  const raw = JSON.stringify({ text: ANSWER, citeIds: [E1] });
+  const fetchStub = (() => Promise.resolve(new Response(JSON.stringify(completion(raw))))) as typeof fetch;
+  const out = await composeRecallAnswer(bedrockChatConfigFrom((name) => ENV[name]), QUESTION, [], UID, {
+    fetch: fetchStub,
+    now: () => NOW,
+    sleep: () => Promise.resolve(),
+    record: () => {
+      throw new Error('recorder blew up');
+    },
+  }, NOW + 22_000);
+  assertEquals(out, raw);
   await settle();
 });
 
@@ -1036,7 +1123,6 @@ Deno.test('no log line carries the question, a record or the answer', async () =
       { replies: [{ status: 503, body: { echo: QUESTION } }] },
       { replies: [{ status: 400, body: { echo: QUESTION } }] },
       { user: { fail: (op) => (op.table === 'entries' ? { message: SUMMARY_1 } : undefined) } },
-      { admin: { fail: (op) => (op.table === 'llm_calls' ? { message: QUESTION } : undefined) } },
       { admin: { rpc: () => ({ data: null, error: { message: QUESTION } }) } },
     ];
     for (const scenario of scenarios) {

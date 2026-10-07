@@ -8,8 +8,10 @@ import {
 } from './bedrock.ts';
 import {
   BEDROCK_EMBED_MODEL,
+  createHandler,
   EMBED_DIMENSIONS,
   queryFromBody,
+  recordLlmCall,
   retryTransient,
   titanEmbedding,
   titanEmbedRequest,
@@ -184,4 +186,207 @@ Deno.test('retryTransient does not retry a permanent failure', async () => {
   // the user three round trips before the same answer.
   assertEquals(calls, 1);
   assertEquals(threw, true);
+});
+
+// --- llm_calls telemetry (GOO-974) -------------------------------------------------
+//
+// The row goes through record_edge_llm_call, the fenced service-role RPC (migration
+// 20261007000080), never a direct insert: the RPC refuses a row for an account that is gone or
+// whose GoodParts data was deleted after the request started, and it requires an origin.
+
+const SERVICE_ENV: Record<string, string> = { SUPABASE_URL: 'http://db.test', SUPABASE_SERVICE_ROLE_KEY: 'service-key' };
+const serviceEnv = (name: string) => SERVICE_ENV[name];
+const ROW = {
+  stage: 'embed-query',
+  model: BEDROCK_EMBED_MODEL,
+  provider: 'bedrock',
+  user_id: 'u-974',
+  prompt_tokens: 7,
+  completion_tokens: null,
+  total_tokens: 7,
+  cost_usd: null,
+  latency_ms: 42,
+};
+
+function stubRpc(status = 200, body: unknown = true) {
+  const urls: string[] = [];
+  const bodies: unknown[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((url: string | URL | Request, init?: RequestInit) => {
+    urls.push(String(url));
+    bodies.push(JSON.parse(String(init?.body)));
+    return Promise.resolve(new Response(JSON.stringify(body), { status }));
+  }) as typeof fetch;
+  return { urls, bodies, restore: () => { globalThis.fetch = original; } };
+}
+
+Deno.test('the llm_calls row goes through the fenced RPC with its origin and the request start', async () => {
+  const { urls, bodies, restore } = stubRpc();
+  try {
+    await recordLlmCall(ROW, Date.UTC(2026, 9, 7, 12), serviceEnv);
+  } finally {
+    restore();
+  }
+  assertEquals(urls, ['http://db.test/rest/v1/rpc/record_edge_llm_call']);
+  assertEquals(bodies[0], {
+    p_uid: 'u-974',
+    p_started_at: '2026-10-07T12:00:00.000Z',
+    p_origin: 'edge:embed-query',
+    p_stage: 'embed-query',
+    p_model: BEDROCK_EMBED_MODEL,
+    p_provider: 'bedrock',
+    p_prompt_tokens: 7,
+    p_completion_tokens: null,
+    p_total_tokens: 7,
+    p_reasoning_tokens: null,
+    p_cost_usd: null,
+    p_latency_ms: 42,
+  });
+});
+
+/** Every console.warn line written while `fn` runs. */
+async function captureWarnings(fn: () => Promise<void>): Promise<string[]> {
+  const lines: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => lines.push(args.map(String).join(' '));
+  try {
+    await fn();
+  } finally {
+    console.warn = original;
+  }
+  return lines;
+}
+
+Deno.test('a failed llm_calls record never throws and logs the error code only', async () => {
+  const { restore } = stubRpc(500, { code: 'P0001', message: 'a search phrase' });
+  let lines: string[];
+  try {
+    lines = await captureWarnings(() => recordLlmCall(ROW, Date.now(), serviceEnv));
+  } finally {
+    restore();
+  }
+  assertEquals(lines, ['recordLlmCall failed (non-fatal): P0001']);
+});
+
+Deno.test('a refused llm_calls record never throws and is logged as refused', async () => {
+  const { restore } = stubRpc(200, false);
+  let lines: string[];
+  try {
+    lines = await captureWarnings(() => recordLlmCall(ROW, Date.now(), serviceEnv));
+  } finally {
+    restore();
+  }
+  assertEquals(lines, ['embed-query: llm_calls record refused: account or GoodParts data deleted']);
+});
+
+// --- handler wiring (GOO-974) ------------------------------------------------------
+//
+// The whole handler, through createHandler with an injected env and clock, against a fetch that
+// answers auth, Titan and the RPC by URL. The record is collected from EdgeRuntime.waitUntil, so
+// the test awaits exactly the task the runtime would keep alive.
+
+const CALLER = '00000000-0000-4000-8000-000000000974';
+const REQUEST_START = Date.UTC(2026, 9, 7, 12);
+const HANDLER_ENV: Record<string, string> = {
+  SUPABASE_URL: 'http://db.test',
+  SUPABASE_ANON_KEY: 'anon-key',
+  SUPABASE_SERVICE_ROLE_KEY: 'service-key',
+  BEDROCK_API_KEY: 'bedrock-key',
+};
+
+function stubRoutes(clock: { now: number }) {
+  const rpcBodies: Record<string, unknown>[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const reply = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    if (url.endsWith('/auth/v1/user')) return reply({ id: CALLER, aud: 'authenticated' });
+    if (url.includes('/rest/v1/rpc/record_edge_llm_call')) {
+      rpcBodies.push(JSON.parse(String(init?.body)));
+      return reply(true);
+    }
+    if (url.includes('/model/')) {
+      // The model call takes a while, so a record stamped with the clock now would be later.
+      clock.now += 5_000;
+      return reply({ embedding: Array(EMBED_DIMENSIONS).fill(0.01), inputTextTokenCount: 7 });
+    }
+    return Promise.resolve(new Response('unexpected', { status: 599 }));
+  }) as typeof fetch;
+  return { rpcBodies, restore: () => { globalThis.fetch = original; } };
+}
+
+async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
+  const g = globalThis as { EdgeRuntime?: { waitUntil: (p: Promise<unknown>) => void } };
+  const previous = g.EdgeRuntime;
+  const handed: Promise<unknown>[] = [];
+  g.EdgeRuntime = { waitUntil: (p) => { handed.push(p); } };
+  try {
+    await fn(handed);
+  } finally {
+    g.EdgeRuntime = previous;
+  }
+}
+
+const search = () =>
+  new Request('http://localhost/embed-query', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer caller-jwt' },
+    body: JSON.stringify({ query: 'a search phrase' }),
+  });
+
+Deno.test('the handler records the caller and the request start through record_edge_llm_call', async () => {
+  const clock = { now: REQUEST_START };
+  const { rpcBodies, restore } = stubRoutes(clock);
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+      const res = await handler(search());
+      assertEquals(res.status, 200);
+      assertEquals(((await res.json()) as { embedding: number[] }).embedding.length, EMBED_DIMENSIONS);
+      assertEquals(handed.length, 1);
+      await Promise.all(handed);
+    });
+  } finally {
+    restore();
+  }
+  assertEquals(rpcBodies.length, 1);
+  assertEquals(rpcBodies[0].p_uid, CALLER);
+  assertEquals(rpcBodies[0].p_started_at, new Date(REQUEST_START).toISOString());
+  assertEquals(rpcBodies[0].p_origin, 'edge:embed-query');
+  assertEquals(rpcBodies[0].p_prompt_tokens, 7);
+});
+
+Deno.test('a hanging or throwing recorder never changes the response', async () => {
+  const recorders = [
+    () => new Promise<void>(() => {}),
+    () => {
+      throw new Error('recorder blew up');
+    },
+    () => Promise.reject(new Error('recorder rejected')),
+  ];
+  for (const record of recorders) {
+    const clock = { now: REQUEST_START };
+    const { restore } = stubRoutes(clock);
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now, record });
+        const res = await handler(search());
+        assertEquals(res.status, 200);
+        assertEquals(((await res.json()) as { embedding: number[] }).embedding.length, EMBED_DIMENSIONS);
+        assertEquals(handed.length, 1);
+      });
+    } finally {
+      restore();
+    }
+  }
+});
+
+Deno.test('no service credentials: the record is skipped without a request', async () => {
+  const { urls, restore } = stubRpc();
+  try {
+    await recordLlmCall(ROW, Date.now(), () => undefined);
+  } finally {
+    restore();
+  }
+  assertEquals(urls, []);
 });

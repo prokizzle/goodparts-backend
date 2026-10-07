@@ -13,7 +13,7 @@
 // Two clients, the same split as suggest-part-names. The USER client (anon key plus the caller's
 // JWT) makes every read of user data, so RLS scopes it. The SERVICE-ROLE client does exactly four
 // things: has_withdrawn_processing (revoked from authenticated), entry_imports.source_kind (no app
-// grant), the rate_limits quota, and the llm_calls insert.
+// grant), the rate_limits quota, and the fenced llm_calls record (record_edge_llm_call, GOO-974).
 //
 // Not gated behind Pro, matching suggest-part-names and embed-query. The crisis check is the
 // app's: the question is checked before any fetch and the answer after, so it is not repeated here.
@@ -166,7 +166,7 @@ async function answer(
       request.question,
       verified.records,
       uid,
-      { ...deps, record: (row) => recordLlmCall(admin, row) },
+      { ...deps, record: (row) => recordLlmCall(admin, row, startedAt) },
       startedAt + deps.deadlineMs,
     );
   } catch (err) {

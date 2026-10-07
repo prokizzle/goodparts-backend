@@ -54,7 +54,7 @@ export interface ComposeDeps {
   fetch: typeof fetch;
   now: () => number;
   sleep: (ms: number) => Promise<void>;
-  /** Fire-and-forget telemetry; see recordLlmCall. */
+  /** Telemetry, run in the background (recordInBackground); see recordLlmCall. */
   record: (row: LlmCallRow) => Promise<void>;
 }
 
@@ -100,17 +100,58 @@ interface ChatResponse {
 }
 
 /**
- * Write one llm_calls row through the service role, the only principal that can (RLS on, no
- * policies). Tokens, cost and latency only: never the question, a record or the answer. Telemetry
- * must never fail an ask, so every error is logged by message and swallowed.
+ * Write one llm_calls row through record_edge_llm_call (GOO-974), with the service role, the only
+ * principal that can call it. The RPC is the fence (migration 20261007000080): under the account
+ * write lock it writes only while the account exists and its GoodParts data was not deleted after
+ * `startedAt`, the time the request started, so the row cannot outlive delete_account, a claim,
+ * the retention sweep or a per-app delete. Tokens, cost and latency only: never the question, a
+ * record or the answer. Telemetry must never fail an ask, so every error is logged by code and
+ * swallowed.
  */
-export async function recordLlmCall(admin: SupabaseClient, row: LlmCallRow): Promise<void> {
+export async function recordLlmCall(admin: SupabaseClient, row: LlmCallRow, startedAt: number): Promise<void> {
   try {
-    const { error } = await admin.from('llm_calls').insert(row);
-    if (error) console.warn(`recall-answer: llm_calls insert failed (non-fatal): ${error.code ?? 'unknown'}`);
+    const { data, error } = await admin.rpc('record_edge_llm_call', {
+      p_uid: row.user_id,
+      p_started_at: new Date(startedAt).toISOString(),
+      p_origin: 'edge:recall-answer',
+      p_stage: row.stage,
+      p_model: row.model,
+      p_provider: row.provider,
+      p_prompt_tokens: row.prompt_tokens,
+      p_completion_tokens: row.completion_tokens,
+      p_total_tokens: row.total_tokens,
+      p_reasoning_tokens: row.reasoning_tokens,
+      p_cost_usd: row.cost_usd,
+      p_latency_ms: row.latency_ms,
+    });
+    if (error) console.warn(`recall-answer: llm_calls record failed (non-fatal): ${error.code ?? 'unknown'}`);
+    else if (data === false) console.warn('recall-answer: llm_calls record refused: account or GoodParts data deleted');
   } catch {
-    console.warn('recall-answer: llm_calls insert failed (non-fatal)');
+    console.warn('recall-answer: llm_calls record failed (non-fatal)');
   }
+}
+
+/**
+ * Start a telemetry write without the response waiting on it. record_edge_llm_call can wait up to
+ * 2s on the account write lock, so the task is handed to EdgeRuntime.waitUntil, which keeps it
+ * alive past the response where the runtime allows; otherwise isolate teardown would drop the
+ * row. A recorder that throws, synchronously or not, is logged without its error, which could
+ * carry anything, and never reaches the caller.
+ */
+export function recordInBackground(record: () => Promise<void>): void {
+  let task: Promise<void>;
+  try {
+    task = record();
+  } catch (e) {
+    task = Promise.reject(e);
+  }
+  runInBackground(task.catch(() => console.warn('recall-answer: llm_calls record failed (non-fatal)')));
+}
+
+/** Keep a background task alive past the response where the edge runtime allows it. */
+export function runInBackground(task: Promise<unknown>): void {
+  const runtime = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime;
+  if (runtime?.waitUntil) runtime.waitUntil(task);
 }
 
 async function postCompletion(
@@ -174,8 +215,8 @@ async function chatCompletion(
   if (data === null) throw new Error(`Bedrock ${res.status}`);
   const choice = data.choices?.[0];
 
-  // Recorded before truncation or empty content is judged: those cost tokens too.
-  void deps.record({
+  // Recorded before truncation or empty content is judged: those cost tokens too. Never awaited.
+  const usage: LlmCallRow = {
     stage: 'recall-answer',
     model: cfg.model,
     provider: 'bedrock',
@@ -187,7 +228,8 @@ async function chatCompletion(
     // No Bedrock price table yet (GOO-873): null rather than a guessed figure.
     cost_usd: null,
     latency_ms: deps.now() - startedAt,
-  });
+  };
+  recordInBackground(() => deps.record(usage));
 
   // Bedrock's finish_reason, as `finishReason`.
   return { text: choice?.message?.content ?? '', finishReason: choice?.finish_reason };
