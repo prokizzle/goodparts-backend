@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-07 — Going deeper becomes a checkbox row at the bottom of part detail (GOO-978)
+
+- The go-deeper card under the part name is now a compact checkbox row at the bottom of part
+  detail, with the stance note as a caption under it. It is never pre-checked; every grant opens
+  an explanation sheet with the GOO-711 reviewed copy and takes effect only on confirm, and
+  unchecking revokes in one tap. An (i) button opens the same sheet.
+- An exile with no consent can show a one-line hint by the Visit area. Its copy awaits owner
+  review, so `DEPTH_CONSENT_HINT_COPY_REVIEWED` is false and the hint stays hidden.
+- The sheet's own strings ('Not now', the (i) label) also await GOO-711 owner sign-off, gated by
+  `DEPTH_CONSENT_SHEET_COPY_REVIEWED` (false). Every grant passes through the sheet, so until it is
+  set nothing can be granted: the row shows only for a part already granted, as a one-tap revoke
+  with no (i) and no sheet, and the hint stays hidden too. Setting the flag is the sign-off step.
+- Consent read, write and change notification are unchanged. JS only, OTA-safe.
+
 ## 2026-10-06 — `ci` detect skips the meditation pipeline and Copilot review workflow (GOO-889)
 
 - The required `ci` job's detect step now ignores `tools/meditation-pipeline/` and
