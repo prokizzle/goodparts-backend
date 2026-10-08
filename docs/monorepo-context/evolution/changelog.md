@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24, backend)
+
+- bind-session accepts `app=becomingone`: an asserted bind for an anonymous session, a
+  BecomingOne Apple id_token (aud `com.feelingmindful.becomingone`), or a Google id_token from
+  BecomingOne's iOS client. No app's token binds another's session. No migration.
+- Not yet covered: BecomingOne's Android Google client is in no checked-in config, so its tokens
+  are refused, and production's Apple provider does not list BecomingOne's bundle id. The client
+  half (BOI-33) ships with its bind flag off.
+
 ## 2026-10-08 — Shanks autolinks only its own node_modules; the CI guard checks it (PR #920)
 
 - `.github/workflows/becomingone.yml`: the Shanks leg installs BecomingOne's dependencies, runs

@@ -29,6 +29,7 @@
 import { createClient, isAuthError, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { decodeJwt } from 'jose';
 import {
+  BOUND_APPS,
   type KeySource,
   PROVIDERS,
   type Provider,
@@ -45,11 +46,12 @@ const CORS = {
 };
 
 /**
- * Apps a caller may ask to bind: GoodParts, and Shanks Awareness Training (GOO-1009). Both assert
- * (anonymous callers only) and bind by token; which token proves which app is ./verify.ts's map,
- * and the token's app must equal the app asked for (app_mismatch), so neither can bind the other.
+ * Apps a caller may ask to bind: GoodParts, Shanks Awareness Training (GOO-1009) and BecomingOne
+ * (BOI-24). Each asserts (anonymous callers only) and binds by token; which token proves which app
+ * is ./verify.ts's map, and the token's app must equal the app asked for (app_mismatch), so none
+ * can bind another.
  */
-const BINDABLE_APPS = new Set(['goodparts', 'shanks']);
+const BINDABLE_APPS: ReadonlySet<string> = new Set(BOUND_APPS);
 /** Real provider tokens are 1-2 KB; anything far past that is not one. */
 const MAX_ID_TOKEN_LENGTH = 8192;
 const MAX_NONCE_LENGTH = 512;

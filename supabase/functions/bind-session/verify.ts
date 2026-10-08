@@ -9,14 +9,18 @@
 //
 // Which app a token proves:
 //   Apple   aud must be exactly one app's bundle id, which names the app: GoodParts
-//           (com.feelingmindful.goodparts) or Shanks Awareness Training
-//           (com.feelingmindful.awareness, GOO-1009). The web Services ID (`.auth`) is refused: it
-//           is what a browser sign-in mints, not an app. BecomingOne's bundle id is refused too.
-//   Google  aud must be the GoodParts web client id, because GoodParts always passes it as the
+//           (com.feelingmindful.goodparts), Shanks Awareness Training
+//           (com.feelingmindful.awareness, GOO-1009) or BecomingOne
+//           (com.feelingmindful.becomingone, BOI-24). The web Services ID (`.auth`) is refused: it
+//           is what a browser sign-in mints, not an app.
+//   Google  aud must be the shared web client id. GoodParts and BecomingOne both pass it as the
 //           server client id, so it is the aud on iOS and Android alike. The app is then read
-//           from the REQUIRED azp: one iOS and two Android GoodParts client ids. Any other azp,
-//           BecomingOne's included, or none, is refused (ADR 022, D2). Shanks has no Google
-//           client (no googleWebClientId, no GoogleService files), so no Google token is Shanks'.
+//           from the REQUIRED azp: GoodParts' iOS and two Android client ids, and BecomingOne's
+//           iOS client id. Any other azp, or none, is refused (ADR 022, D2). BecomingOne's
+//           google-services.json lists no Android client, so a BecomingOne Android token is
+//           refused until its client id is added here. Simple Rituals' iOS client shares the
+//           project but Simple Rituals does not bind here. Shanks has no Google client (no
+//           googleWebClientId, no GoogleService files), so no Google token is Shanks'.
 //
 // Nonce (ADR 022, D3), by provider:
 //   Apple   no nonce claim: accepted (GoodParts sends none today). A claim present: the caller
@@ -28,15 +32,18 @@ export type Provider = 'apple' | 'google';
 export const PROVIDERS: readonly Provider[] = ['apple', 'google'];
 
 /** The apps this function can bind. */
-export type BoundApp = 'goodparts' | 'shanks';
+export type BoundApp = 'goodparts' | 'shanks' | 'becomingone';
+export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'shanks', 'becomingone'];
 
 export const APPLE_BUNDLE_ID = 'com.feelingmindful.goodparts';
 /** Shanks Awareness Training. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. */
 export const SHANKS_APPLE_BUNDLE_ID = 'com.feelingmindful.awareness';
+/** BecomingOne (BOI-24). Source: apps/becomingone/app.json ios.bundleIdentifier. */
+export const BECOMINGONE_APPLE_BUNDLE_ID = 'com.feelingmindful.becomingone';
 export const APPLE_ISSUER = 'https://appleid.apple.com';
 export const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 
-/** GoodParts' Google web (server) client id: the aud of every GoodParts Google id_token. */
+/** The shared Google web (server) client id: the aud of every GoodParts and BecomingOne token. */
 export const GOOGLE_WEB_CLIENT_ID = '775330661162-r8a0o72ma7shefin0qs0c1mh4j5e0jtv.apps.googleusercontent.com';
 export const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
 export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
@@ -48,15 +55,21 @@ export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 export const APPLE_AUD_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
   [APPLE_BUNDLE_ID]: 'goodparts',
   [SHANKS_APPLE_BUNDLE_ID]: 'shanks',
+  [BECOMINGONE_APPLE_BUNDLE_ID]: 'becomingone',
 };
 
-/** azp → app. Source: apps/goodparts/app.json (iOS URL scheme) and google-services.json. */
+/**
+ * azp → app. Sources: apps/goodparts/app.json (iOS URL scheme) and google-services.json;
+ * apps/becomingone GoogleService-Info.plist CLIENT_ID (= app.json iosUrlScheme).
+ */
 export const GOOGLE_AZP_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
-  // iOS
+  // GoodParts iOS
   '775330661162-uue2tvqeb5qt55s00ijc2phnulaq83oc.apps.googleusercontent.com': 'goodparts',
-  // Android (two signing certificates)
+  // GoodParts Android (two signing certificates)
   '775330661162-9husb9eos31o6c30rk0oqhfse2nplqb3.apps.googleusercontent.com': 'goodparts',
   '775330661162-ap0tu4g7mf3m6l3fr40l892klcdnijv6.apps.googleusercontent.com': 'goodparts',
+  // BecomingOne iOS (BOI-24)
+  '775330661162-jivjkmb1secj53cf1rkeuvnarce0nbig.apps.googleusercontent.com': 'becomingone',
 };
 
 /** Above the slowest real sign-in path, from the provider sheet to the bind call. */
@@ -209,11 +222,12 @@ function appFor(provider: Provider, payload: JWTPayload): BoundApp | TokenError 
   if (typeof aud !== 'string' || !TUPLES[provider].audience.includes(aud)) return 'token_wrong_audience';
   if (provider === 'apple') return appleAppFor(aud);
   const azp = typeof payload.azp === 'string' ? payload.azp : '';
-  return GOOGLE_AZP_APPS[azp] ?? 'token_wrong_azp';
+  // Own keys only: an azp like `constructor` must not reach the object's prototype.
+  return (Object.hasOwn(GOOGLE_AZP_APPS, azp) && GOOGLE_AZP_APPS[azp]) || 'token_wrong_azp';
 }
 
 function isBoundApp(value: BoundApp | TokenError): value is BoundApp {
-  return value === 'goodparts' || value === 'shanks';
+  return (BOUND_APPS as readonly string[]).includes(value);
 }
 
 /** Verify a provider id_token against that provider's fixed tuple and map it to an app. */

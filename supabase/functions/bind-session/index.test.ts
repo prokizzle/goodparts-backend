@@ -27,6 +27,8 @@ import { appleAppFor,
   APPLE_BUNDLE_ID,
   GOOGLE_WEB_CLIENT_ID,
   SHANKS_APPLE_BUNDLE_ID,
+  BECOMINGONE_APPLE_BUNDLE_ID,
+  GOOGLE_AZP_APPS,
   type KeySource,
   type Provider,
   replayExpiresAt,
@@ -51,13 +53,15 @@ const GOOGLE_SUB_B = '100000000000000000002';
 const GOOGLE_IOS_AZP = '775330661162-uue2tvqeb5qt55s00ijc2phnulaq83oc.apps.googleusercontent.com';
 const GOOGLE_ANDROID_AZP = '775330661162-9husb9eos31o6c30rk0oqhfse2nplqb3.apps.googleusercontent.com';
 const GOOGLE_ANDROID_AZP_2 = '775330661162-ap0tu4g7mf3m6l3fr40l892klcdnijv6.apps.googleusercontent.com';
-// BecomingOne's real Google client ids. It shares GoodParts' web client id, so its tokens carry the
-// same aud and only azp tells them apart. Source: apps/becomingone GoogleService-Info.plist CLIENT_ID
-// (= app.json iosUrlScheme) and google-services.json's other iOS oauth_client.
-const BECOMINGONE_AZPS = [
-  '775330661162-jivjkmb1secj53cf1rkeuvnarce0nbig.apps.googleusercontent.com',
-  '775330661162-i35bukia4je0e2ab6chsbki9lj99lool.apps.googleusercontent.com',
-];
+// BecomingOne shares GoodParts' web client id, so its Google tokens carry the same aud and only azp
+// tells them apart (BOI-24). Its iOS client: apps/becomingone GoogleService-Info.plist CLIENT_ID
+// (= app.json iosUrlScheme). Its google-services.json lists no Android oauth_client.
+const BECOMINGONE_IOS_AZP = '775330661162-jivjkmb1secj53cf1rkeuvnarce0nbig.apps.googleusercontent.com';
+// Simple Rituals' iOS client (bundle_id com.feelingmindful.simplerituals in apps/becomingone's
+// google-services.json). Simple Rituals does not bind here, so no app takes its tokens.
+const SIMPLERITUALS_IOS_AZP = '775330661162-i35bukia4je0e2ab6chsbki9lj99lool.apps.googleusercontent.com';
+/** An azp no app config lists, shaped like an Android client: refused for every app. */
+const UNLISTED_AZP = '775330661162-unlistedunlistedunlistedunlisted0.apps.googleusercontent.com';
 
 // Shanks Awareness Training (GOO-1009): its iOS bundle id, which is the aud of its native Apple
 // tokens. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. Shanks has no Google config.
@@ -461,8 +465,10 @@ Deno.test('a body that is not a valid bind request is 400', async () => {
     null,
     [],
     {},
-    { app: 'becomingone' },
+    { app: 'simplerituals' },
+    { app: 'BecomingOne' },
     { app: 'Shanks' },
+    { app: 'becomingone', provider: 'google' },
     { app: 'shanks', provider: 'apple' },
     { app: 'goodparts', provider: 'apple' },
     { app: 'goodparts', id_token: 'x.y.z' },
@@ -571,11 +577,9 @@ Deno.test('Google accepts both of its issuer spellings', async () => {
 
 Deno.test('cross-app tokens are refused with 403 and write nothing', async () => {
   const cases: { provider: Provider; token: string; error: string }[] = [
-    ...await Promise.all(BECOMINGONE_AZPS.map(async (azp) => ({
-      provider: 'google' as const,
-      token: await googleToken({ azp }),
-      error: 'token_wrong_azp',
-    }))),
+    { provider: 'google', token: await googleToken({ azp: BECOMINGONE_IOS_AZP }), error: 'app_mismatch' },
+    { provider: 'google', token: await googleToken({ azp: SIMPLERITUALS_IOS_AZP }), error: 'token_wrong_azp' },
+    { provider: 'google', token: await googleToken({ azp: UNLISTED_AZP }), error: 'token_wrong_azp' },
     { provider: 'google', token: await googleToken({ azp: undefined }), error: 'token_wrong_azp' },
     // GoodParts never produces its iOS client id as aud; only the web client id is accepted.
     { provider: 'google', token: await googleToken({ aud: GOOGLE_IOS_AZP }), error: 'token_wrong_audience' },
@@ -586,7 +590,7 @@ Deno.test('cross-app tokens are refused with 403 and write nothing', async () =>
     },
     // The Services ID used for web sign-in with Apple is not this app.
     { provider: 'apple', token: await appleToken({ aud: 'com.feelingmindful.goodparts.auth' }), error: 'token_wrong_audience' },
-    { provider: 'apple', token: await appleToken({ aud: 'com.feelingmindful.becomingone' }), error: 'token_wrong_audience' },
+    { provider: 'apple', token: await appleToken({ aud: 'com.feelingmindful.becomingone' }), error: 'app_mismatch' },
   ];
   for (const { provider, token, error } of cases) {
     const { handler, service, db } = setup();
@@ -927,14 +931,16 @@ Deno.test('cross-app refusal both ways: Shanks and GoodParts Apple tokens only b
 
 Deno.test('Apple audiences that are not an app bundle id are refused for shanks too', async () => {
   const auds: (string | string[])[] = [
-    BECOMINGONE_BUNDLE_ID,
     APPLE_SERVICES_ID,
     'com.feelingmindful.awareness.auth',
+    'com.feelingmindful.becomingone.auth',
+    'com.feelingmindful.simplerituals',
     [SHANKS_BUNDLE_ID, APPLE_BUNDLE_ID], // an array aud is never one app's token
     [SHANKS_BUNDLE_ID],
+    [BECOMINGONE_BUNDLE_ID],
   ];
   for (const aud of auds) {
-    for (const app of ['shanks', 'goodparts']) {
+    for (const app of ['shanks', 'goodparts', 'becomingone']) {
       const { handler, service } = setup();
       const token = await appleToken({ aud });
       const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: token }));
@@ -951,7 +957,8 @@ Deno.test('Shanks has no Google client: every Google token is refused for shanks
     { azp: GOOGLE_IOS_AZP, error: 'app_mismatch' },
     { azp: GOOGLE_ANDROID_AZP, error: 'app_mismatch' },
     { azp: GOOGLE_ANDROID_AZP_2, error: 'app_mismatch' },
-    ...BECOMINGONE_AZPS.map((azp) => ({ azp, error: 'token_wrong_azp' })),
+    { azp: BECOMINGONE_IOS_AZP, error: 'app_mismatch' },
+    { azp: SIMPLERITUALS_IOS_AZP, error: 'token_wrong_azp' },
     { azp: '775330661162-shanksshanksshanksshanksshanks00.apps.googleusercontent.com', error: 'token_wrong_azp' },
     { azp: undefined, error: 'token_wrong_azp' },
   ];
@@ -963,6 +970,133 @@ Deno.test('Shanks has no Google client: every Google token is refused for shanks
     assertEquals(res.body, { error }, String(azp));
     assertEquals(service.rpcs.length, 0);
     assertEquals(db.sessionApps.size, 0);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// BecomingOne (BOI-24): asserted for anonymous sessions, Apple by its own bundle id, Google by its
+// iOS azp under the shared web client aud, and never another app's token.
+
+Deno.test('BecomingOne ids are the ones in apps/becomingone config', () => {
+  assertEquals(BECOMINGONE_APPLE_BUNDLE_ID, BECOMINGONE_BUNDLE_ID);
+  assertEquals(GOOGLE_AZP_APPS[BECOMINGONE_IOS_AZP], 'becomingone');
+  assertEquals(Object.hasOwn(GOOGLE_AZP_APPS, SIMPLERITUALS_IOS_AZP), false);
+});
+
+Deno.test('BecomingOne: an anonymous caller binds by assertion; a permanent caller is 403 not_anonymous', async () => {
+  const db = seed();
+  db.anonymous.set(USER_A, true);
+  const anon = setup({ db, user: { id: USER_A, is_anonymous: true } });
+  const res = await call(anon.handler, bindRequest({ app: 'becomingone' }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'becomingone', evidence: 'asserted', status: 'bound' });
+  assertEquals(anon.service.rpcs[0].args.p_app, 'becomingone');
+  assertEquals(anon.service.rpcs[0].args.p_evidence, 'asserted');
+  assertEquals(db.sessionApps.get(SESSION_A)?.app, 'becomingone');
+
+  const permanent = setup({ user: { id: USER_A, is_anonymous: false } });
+  const refused = await call(permanent.handler, bindRequest({ app: 'becomingone' }));
+  assertEquals(refused.status, 403);
+  assertEquals(refused.body, { error: 'not_anonymous' });
+  assertEquals(permanent.service.rpcs.length, 0);
+});
+
+Deno.test('BecomingOne: an asserted becomingone session cannot then bind as another app (409 conflict)', async () => {
+  for (const other of ['goodparts', 'shanks']) {
+    const db = seed();
+    db.anonymous.set(USER_A, true);
+    const { handler } = setup({ db, user: { id: USER_A, is_anonymous: true } });
+    assertEquals((await call(handler, bindRequest({ app: 'becomingone' }))).status, 200);
+    const res = await call(handler, bindRequest({ app: other }));
+    assertEquals(res.status, 409, other);
+    assertEquals(db.sessionApps.get(SESSION_A)?.app, 'becomingone');
+  }
+});
+
+Deno.test('BecomingOne Apple token with its nonce binds: 200 bound as becomingone, evidence id_token_aud', async () => {
+  const raw = 'becomingone-raw-nonce-0123456789';
+  const { handler, service, db } = setup();
+  const token = await appleToken({ aud: BECOMINGONE_BUNDLE_ID, nonce: await sha256Hex(raw) });
+  const res = await call(handler, bindRequest({ app: 'becomingone', provider: 'apple', id_token: token, nonce: raw }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'becomingone', evidence: 'id_token_aud', status: 'bound' });
+  assertEquals(service.rpcs[0].args.p_app, 'becomingone');
+  assertEquals(service.rpcs[0].args.p_provider, 'apple');
+  assertEquals(db.sessionApps.get(SESSION_A), { app: 'becomingone', evidence: 'id_token_aud', user_id: USER_A });
+});
+
+Deno.test('BecomingOne Apple nonce: a claim with no or the wrong raw nonce is 403 nonce_mismatch', async () => {
+  const raw = 'becomingone-raw-nonce-0123456789';
+  const token = await appleToken({ aud: BECOMINGONE_BUNDLE_ID, nonce: await sha256Hex(raw) });
+  for (const nonce of [undefined, 'another-raw-nonce']) {
+    const { handler, service } = setup();
+    const body: Record<string, unknown> = { app: 'becomingone', provider: 'apple', id_token: token };
+    if (nonce !== undefined) body.nonce = nonce;
+    const res = await call(handler, bindRequest(body));
+    assertEquals(res.status, 403, String(nonce));
+    assertEquals(res.body, { error: 'nonce_mismatch' });
+    assertEquals(service.rpcs.length, 0);
+  }
+});
+
+Deno.test('BecomingOne Google token from its iOS client binds, and upgrades an asserted session', async () => {
+  const fresh = setup();
+  const token = await googleToken({ azp: BECOMINGONE_IOS_AZP });
+  const res = await call(fresh.handler, bindRequest({ app: 'becomingone', provider: 'google', id_token: token }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'becomingone', evidence: 'id_token_aud', status: 'bound' });
+  assertEquals(fresh.service.rpcs[0].args.p_provider, 'google');
+
+  const db = seed();
+  db.sessionApps.set(SESSION_A, { app: 'becomingone', evidence: 'asserted', user_id: USER_A });
+  const asserted = setup({ db });
+  const upgraded = await call(asserted.handler, bindRequest({ app: 'becomingone', provider: 'google', id_token: token }));
+  assertEquals(upgraded.status, 200);
+  assertEquals(upgraded.body, { app: 'becomingone', evidence: 'id_token_aud', status: 'upgraded' });
+});
+
+Deno.test('BecomingOne Google tokens with any other azp are refused', async () => {
+  const cases: { azp?: string; error: string }[] = [
+    { azp: GOOGLE_IOS_AZP, error: 'app_mismatch' },
+    { azp: GOOGLE_ANDROID_AZP, error: 'app_mismatch' },
+    { azp: GOOGLE_ANDROID_AZP_2, error: 'app_mismatch' },
+    { azp: SIMPLERITUALS_IOS_AZP, error: 'token_wrong_azp' },
+    { azp: UNLISTED_AZP, error: 'token_wrong_azp' },
+    { azp: 'constructor', error: 'token_wrong_azp' },
+    { azp: undefined, error: 'token_wrong_azp' },
+  ];
+  for (const { azp, error } of cases) {
+    const { handler, service, db } = setup();
+    const token = await googleToken({ azp });
+    const res = await call(handler, bindRequest({ app: 'becomingone', provider: 'google', id_token: token }));
+    assertEquals(res.status, 403, String(azp));
+    assertEquals(res.body, { error }, String(azp));
+    assertEquals(service.rpcs.length, 0);
+    assertEquals(db.sessionApps.size, 0);
+  }
+});
+
+Deno.test('cross-app refusal every way: each Apple token binds only its own app', async () => {
+  const auds: Record<string, string> = {
+    goodparts: APPLE_BUNDLE_ID,
+    shanks: SHANKS_BUNDLE_ID,
+    becomingone: BECOMINGONE_BUNDLE_ID,
+  };
+  for (const [tokenApp, aud] of Object.entries(auds)) {
+    for (const app of Object.keys(auds)) {
+      const { handler, service, db } = setup();
+      const token = await appleToken({ aud });
+      const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: token }));
+      if (app === tokenApp) {
+        assertEquals(res.status, 200, `${aud} as ${app}`);
+        assertEquals(db.sessionApps.get(SESSION_A)?.app, app);
+      } else {
+        assertEquals(res.status, 403, `${aud} as ${app}`);
+        assertEquals(res.body, { error: 'app_mismatch' });
+        assertEquals(service.rpcs.length, 0);
+        assertEquals(db.sessionApps.size, 0);
+      }
+    }
   }
 });
 
@@ -1131,5 +1265,6 @@ Deno.test('appleAppFor refuses an accepted audience the app map does not cover (
   assertEquals(appleAppFor('com.example.unlisted', [], { 'com.example.unlisted': 'shanks' }), 'token_wrong_audience');
   assertEquals(appleAppFor('com.feelingmindful.awareness'), 'shanks');
   assertEquals(appleAppFor('com.feelingmindful.goodparts'), 'goodparts');
-  assertEquals(appleAppFor('com.feelingmindful.becomingone'), 'token_wrong_audience');
+  assertEquals(appleAppFor('com.feelingmindful.becomingone'), 'becomingone');
+  assertEquals(appleAppFor('com.feelingmindful.simplerituals'), 'token_wrong_audience');
 });

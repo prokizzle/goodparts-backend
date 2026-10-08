@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24)
+
+- bind-session now accepts `app=becomingone`, the same way it accepts Shanks (GOO-1009): an
+  asserted bind for an anonymous session, an Apple id_token whose aud is BecomingOne's bundle id
+  `com.feelingmindful.becomingone`, or a Google id_token under the shared web client aud whose
+  azp is BecomingOne's iOS client (`…jivjkmb1secj53cf1rkeuvnarce0nbig`, from
+  `apps/becomingone/GoogleService-Info.plist`). Refusal holds every way: no app's token binds
+  another app's session (`app_mismatch`).
+- BecomingOne's `google-services.json` lists no Android oauth client, so a BecomingOne Android
+  Google token is still refused (`token_wrong_azp`) until its client id is added to
+  `GOOGLE_AZP_APPS`. The `…i35bukia4je0e2ab6chsbki9lj99lool` client in that file is Simple
+  Rituals' iOS client and stays refused; the old test fixture had it as BecomingOne's.
+- The Google azp lookup now reads own keys only, so an azp such as `constructor` cannot reach the
+  map's prototype.
+- No migration: the `session_apps` CHECK, `bind_session_app` and the access-token hook already
+  list `becomingone`, and GOO-854's `reflections_app_scope` and `meditation_sessions_app_scope`
+  already admit it. New `tests/session_apps_becomingone_test.sql` (31 checks) pins that end to
+  end, including RLS under the hook's own claims.
+- Production's Apple provider does not list `com.feelingmindful.becomingone` yet, so GoTrue
+  refuses a BecomingOne Apple id_token before bind-session sees it. That is an owner step; the
+  drift manifest's reason now says so. The function is deployed by hand after merge.
+
 ## 2026-10-08 — Ledger kind `analytics` and its signed disclosure (GOO-969)
 
 - New migration `*_analytics_consent.sql` widens `consent_disclosures_kind_check` and
