@@ -395,3 +395,102 @@ test('every active [auth] key in the committed config.toml is either compared or
   assert.doesNotThrow(() => localAuthValues(readFileSync(CONFIG_URL, 'utf8')));
   assert.ok(FIELD_MAP.length >= 30);
 });
+
+// ---- Pending production changes (GOO-1009) ------------------------------------------------------
+// An entry may carry `pending`: a production change an owner still has to make. The check keeps
+// holding production to `prod` (today's value), names the pending change on every run, and fails
+// once production holds the pending value, so the manifest is moved forward in the same breath.
+
+const PENDING_ENTRY = {
+  ...SITE_URL_ENTRY,
+  pending: {
+    prod: 'https://next.example.com',
+    issue: 'GOO-1009',
+    step: 'owner sets the Site URL to the next origin',
+  },
+};
+
+test('validateManifest accepts a well-formed pending change and rejects malformed ones', () => {
+  assert.deepEqual(validateManifest(manifest([PENDING_ENTRY])), []);
+  const cases = [
+    [{ ...PENDING_ENTRY, pending: 'soon' }, /pending must be an object/],
+    [{ ...PENDING_ENTRY, pending: { issue: 'GOO-1009', step: 'x' } }, /pending needs prod/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, prod: undefined } }, /pending\.prod must be a value/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, prod: null } }, /pending\.prod must be a value/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, prod: SITE_URL_ENTRY.prod } }, /pending\.prod must differ from prod/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, prod: SITE_URL_ENTRY.local } }, /pending\.prod must differ from local/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, prod: 'secret/omitted' } }, /pending\.prod cannot be "secret\/omitted"/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, issue: 'soon' } }, /pending needs an issue/],
+    [{ ...PENDING_ENTRY, pending: { ...PENDING_ENTRY.pending, step: ' ' } }, /pending needs a step/],
+  ];
+  for (const [entry, pattern] of cases) {
+    assert.match(validateManifest(manifest([entry])).join('\n'), pattern);
+  }
+});
+
+test('a pending change still holds production to today\'s value and is reported', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://app.example.com' });
+  const result = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest([PENDING_ENTRY]) });
+  assert.deepEqual(result.failures, []);
+  assert.equal(result.documented.length, 1);
+  assert.deepEqual(result.documented[0].pending, {
+    issue: 'GOO-1009',
+    prod: '"https://next.example.com"',
+    step: 'owner sets the Site URL to the next origin',
+  });
+});
+
+test('a pending change that has landed fails until the manifest moves it into prod', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://next.example.com' });
+  const { failures } = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest([PENDING_ENTRY]) });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /pending change landed: auth\.site_url \(site_url\): prod is now "https:\/\/next\.example\.com" \(GOO-1009\)/);
+});
+
+test('production at neither today\'s nor the pending value fails as stale', () => {
+  const prod = prodInTomlTerms({ ...PROD_MATCHING, site_url: 'https://elsewhere.example.com' });
+  const { failures } = diffAuth({ local: localAuthValues(TOML), prod, manifest: manifest([PENDING_ENTRY]) });
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /stale manifest entry: auth\.site_url.*prod is now "https:\/\/elsewhere/);
+});
+
+test('runDriftCheck prints each pending change with its issue and step', async () => {
+  const lines = [];
+  const fakeFetch = async (url) => ({
+    ok: true,
+    status: 200,
+    json: async () =>
+      url.endsWith('/branches')
+        ? [{ is_default: true, project_ref: REF, git_branch: 'main' }]
+        : { ...PROD_MATCHING, site_url: 'https://app.example.com' },
+  });
+  const code = await runDriftCheck({
+    configText: TOML,
+    manifest: manifest([PENDING_ENTRY]),
+    projectRef: REF,
+    token: 'tok',
+    fetchImpl: fakeFetch,
+    log: (line) => lines.push(line),
+  });
+  assert.equal(code, 0, lines.join('\n'));
+  assert.match(
+    lines.join('\n'),
+    /pending \(GOO-1009\): auth\.site_url: prod is to become "https:\/\/next\.example\.com": owner sets the Site URL/,
+  );
+});
+
+test('the committed Apple client_id entry lists Shanks\' bundle id as applied in production (GOO-1009)', () => {
+  // The owner appended com.feelingmindful.awareness on 2026-10-08, so GoTrue accepts a Shanks Apple
+  // id_token and bind-session maps it to app=shanks. The pending step is done and gone; BecomingOne
+  // is still not listed (bind-session refuses its aud).
+  const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
+  const entry = committed.differences.find((e) => e.toml_key === 'auth.external.apple.client_id');
+  assert.equal(
+    entry.prod,
+    'com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness',
+  );
+  assert.equal(entry.pending, undefined, 'the GOO-1009 owner step has landed');
+  assert.doesNotMatch(entry.prod, /becomingone/, 'BecomingOne is not listed');
+  assert.match(entry.reason, /GOO-1009/);
+  assert.match(entry.reason, /2026-10-08/);
+});

@@ -23,9 +23,10 @@ import {
   SignJWT,
 } from 'jose';
 import { type BindDeps, createHandler } from './handler.ts';
-import {
+import { appleAppFor,
   APPLE_BUNDLE_ID,
   GOOGLE_WEB_CLIENT_ID,
+  SHANKS_APPLE_BUNDLE_ID,
   type KeySource,
   type Provider,
   replayExpiresAt,
@@ -57,6 +58,12 @@ const BECOMINGONE_AZPS = [
   '775330661162-jivjkmb1secj53cf1rkeuvnarce0nbig.apps.googleusercontent.com',
   '775330661162-i35bukia4je0e2ab6chsbki9lj99lool.apps.googleusercontent.com',
 ];
+
+// Shanks Awareness Training (GOO-1009): its iOS bundle id, which is the aud of its native Apple
+// tokens. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. Shanks has no Google config.
+const SHANKS_BUNDLE_ID = 'com.feelingmindful.awareness';
+const BECOMINGONE_BUNDLE_ID = 'com.feelingmindful.becomingone';
+const APPLE_SERVICES_ID = 'com.feelingmindful.goodparts.auth';
 
 const ENV: Record<string, string> = {
   SUPABASE_URL: 'https://example.supabase.co',
@@ -455,6 +462,8 @@ Deno.test('a body that is not a valid bind request is 400', async () => {
     [],
     {},
     { app: 'becomingone' },
+    { app: 'Shanks' },
+    { app: 'shanks', provider: 'apple' },
     { app: 'goodparts', provider: 'apple' },
     { app: 'goodparts', id_token: 'x.y.z' },
     { app: 'goodparts', provider: 'facebook', id_token: 'x.y.z' },
@@ -828,6 +837,136 @@ Deno.test('Google nonce is ignored: an iOS-shaped token with an unknown nonce bi
 });
 
 // ---------------------------------------------------------------------------------------------
+// Shanks Awareness Training (GOO-1009): asserted for anonymous sessions, Apple by its own bundle id,
+// never Google, and never another app's token.
+
+Deno.test('Shanks bundle id is the one in apps/shanks-awareness/app.json', () => {
+  assertEquals(SHANKS_APPLE_BUNDLE_ID, SHANKS_BUNDLE_ID);
+});
+
+Deno.test('Shanks: an anonymous caller binds by assertion; a permanent caller is 403 not_anonymous', async () => {
+  const db = seed();
+  db.anonymous.set(USER_A, true);
+  const anon = setup({ db, user: { id: USER_A, is_anonymous: true } });
+  const res = await call(anon.handler, bindRequest({ app: 'shanks' }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'shanks', evidence: 'asserted', status: 'bound' });
+  assertEquals(anon.service.rpcs[0].args.p_app, 'shanks');
+  assertEquals(anon.service.rpcs[0].args.p_evidence, 'asserted');
+  assertEquals(db.sessionApps.get(SESSION_A)?.app, 'shanks');
+
+  const permanent = setup({ user: { id: USER_A, is_anonymous: false } });
+  const refused = await call(permanent.handler, bindRequest({ app: 'shanks' }));
+  assertEquals(refused.status, 403);
+  assertEquals(refused.body, { error: 'not_anonymous' });
+  assertEquals(permanent.service.rpcs.length, 0);
+});
+
+Deno.test('Shanks: an asserted shanks session cannot then bind as goodparts (409 conflict)', async () => {
+  const db = seed();
+  db.anonymous.set(USER_A, true);
+  const { handler } = setup({ db, user: { id: USER_A, is_anonymous: true } });
+  assertEquals((await call(handler, bindRequest({ app: 'shanks' }))).status, 200);
+  const res = await call(handler, bindRequest({ app: 'goodparts' }));
+  assertEquals(res.status, 409);
+  assertEquals(db.sessionApps.get(SESSION_A)?.app, 'shanks');
+});
+
+Deno.test('Shanks Apple token with its nonce binds: 200 bound as shanks, evidence id_token_aud', async () => {
+  const raw = 'shanks-raw-nonce-0123456789';
+  const { handler, service, db } = setup();
+  const token = await appleToken({ aud: SHANKS_BUNDLE_ID, nonce: await sha256Hex(raw) });
+  const res = await call(handler, bindRequest({ app: 'shanks', provider: 'apple', id_token: token, nonce: raw }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'shanks', evidence: 'id_token_aud', status: 'bound' });
+  assertEquals(service.rpcs[0].args.p_app, 'shanks');
+  assertEquals(service.rpcs[0].args.p_provider, 'apple');
+  assertEquals(service.rpcs[0].args.p_sub, APPLE_SUB_A);
+  assertEquals(db.sessionApps.get(SESSION_A), { app: 'shanks', evidence: 'id_token_aud', user_id: USER_A });
+});
+
+Deno.test('Shanks Apple token upgrades an asserted shanks session in place', async () => {
+  const db = seed();
+  db.sessionApps.set(SESSION_A, { app: 'shanks', evidence: 'asserted', user_id: USER_A });
+  const { handler } = setup({ db });
+  const token = await appleToken({ aud: SHANKS_BUNDLE_ID });
+  const res = await call(handler, bindRequest({ app: 'shanks', provider: 'apple', id_token: token }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'shanks', evidence: 'id_token_aud', status: 'upgraded' });
+});
+
+Deno.test('Shanks Apple nonce: a claim with no or the wrong raw nonce is 403 nonce_mismatch', async () => {
+  const raw = 'shanks-raw-nonce-0123456789';
+  const token = await appleToken({ aud: SHANKS_BUNDLE_ID, nonce: await sha256Hex(raw) });
+  for (const nonce of [undefined, 'another-raw-nonce']) {
+    const { handler, service } = setup();
+    const body: Record<string, unknown> = { app: 'shanks', provider: 'apple', id_token: token };
+    if (nonce !== undefined) body.nonce = nonce;
+    const res = await call(handler, bindRequest(body));
+    assertEquals(res.status, 403, String(nonce));
+    assertEquals(res.body, { error: 'nonce_mismatch' });
+    assertEquals(service.rpcs.length, 0);
+  }
+});
+
+Deno.test('cross-app refusal both ways: Shanks and GoodParts Apple tokens only bind their own app', async () => {
+  const cases: { app: string; aud: string }[] = [
+    { app: 'goodparts', aud: SHANKS_BUNDLE_ID }, // a Shanks token cannot bind GoodParts
+    { app: 'shanks', aud: APPLE_BUNDLE_ID }, // a GoodParts token cannot bind Shanks
+  ];
+  for (const { app, aud } of cases) {
+    const { handler, service, db } = setup();
+    const token = await appleToken({ aud });
+    const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: token }));
+    assertEquals(res.status, 403, `${aud} as ${app}`);
+    assertEquals(res.body, { error: 'app_mismatch' });
+    assertEquals(service.rpcs.length, 0);
+    assertEquals(db.sessionApps.size, 0);
+  }
+});
+
+Deno.test('Apple audiences that are not an app bundle id are refused for shanks too', async () => {
+  const auds: (string | string[])[] = [
+    BECOMINGONE_BUNDLE_ID,
+    APPLE_SERVICES_ID,
+    'com.feelingmindful.awareness.auth',
+    [SHANKS_BUNDLE_ID, APPLE_BUNDLE_ID], // an array aud is never one app's token
+    [SHANKS_BUNDLE_ID],
+  ];
+  for (const aud of auds) {
+    for (const app of ['shanks', 'goodparts']) {
+      const { handler, service } = setup();
+      const token = await appleToken({ aud });
+      const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: token }));
+      assertEquals(res.status, 403, `${JSON.stringify(aud)} as ${app}`);
+      assertEquals(res.body, { error: 'token_wrong_audience' });
+      assertEquals(service.rpcs.length, 0);
+    }
+  }
+});
+
+Deno.test('Shanks has no Google client: every Google token is refused for shanks', async () => {
+  const cases: { azp?: string; error: string }[] = [
+    // GoodParts' own azps map to goodparts, so asking for shanks is a mismatch.
+    { azp: GOOGLE_IOS_AZP, error: 'app_mismatch' },
+    { azp: GOOGLE_ANDROID_AZP, error: 'app_mismatch' },
+    { azp: GOOGLE_ANDROID_AZP_2, error: 'app_mismatch' },
+    ...BECOMINGONE_AZPS.map((azp) => ({ azp, error: 'token_wrong_azp' })),
+    { azp: '775330661162-shanksshanksshanksshanksshanks00.apps.googleusercontent.com', error: 'token_wrong_azp' },
+    { azp: undefined, error: 'token_wrong_azp' },
+  ];
+  for (const { azp, error } of cases) {
+    const { handler, service, db } = setup();
+    const token = await googleToken({ azp });
+    const res = await call(handler, bindRequest({ app: 'shanks', provider: 'google', id_token: token }));
+    assertEquals(res.status, 403, String(azp));
+    assertEquals(res.body, { error }, String(azp));
+    assertEquals(service.rpcs.length, 0);
+    assertEquals(db.sessionApps.size, 0);
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
 // The rpc's verdicts.
 
 Deno.test('another user\'s valid GoodParts token against my session is 403 identity_mismatch and writes nothing', async () => {
@@ -983,4 +1122,14 @@ Deno.test('an rpc failure or an unknown verdict is 500 internal, and no token re
     assert(!line.includes('eyJ'), `a JWT reached the logs: ${line}`);
     assert(!line.includes(signature.slice(0, 16)), `a signature reached the logs: ${line}`);
   }
+});
+
+Deno.test('appleAppFor refuses an accepted audience the app map does not cover (list and map diverge)', () => {
+  // An audience can be accepted by the verification tuple yet missing from the aud -> app map if the
+  // two ever drift apart; that must refuse, not bind to an undefined app.
+  assertEquals(appleAppFor('com.example.listed-only', ['com.example.listed-only'], {}), 'token_wrong_audience');
+  assertEquals(appleAppFor('com.example.unlisted', [], { 'com.example.unlisted': 'shanks' }), 'token_wrong_audience');
+  assertEquals(appleAppFor('com.feelingmindful.awareness'), 'shanks');
+  assertEquals(appleAppFor('com.feelingmindful.goodparts'), 'goodparts');
+  assertEquals(appleAppFor('com.feelingmindful.becomingone'), 'token_wrong_audience');
 });

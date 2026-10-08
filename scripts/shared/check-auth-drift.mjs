@@ -12,6 +12,10 @@
  *   - undocumented drift: a compared key differs and has no manifest entry;
  *   - stale entry: an entry's local or prod value is not what is there now, or the key no
  *     longer differs at all.
+ * An entry may also carry `pending` ({ prod, issue, step }): a production change an owner still
+ * has to make (GOO-1009). It loosens nothing: production is still held to `prod`, the run prints
+ * the pending change, and once production holds `pending.prod` the run fails ("pending change
+ * landed") until the manifest moves that value into `prod` and drops `pending`.
  * It also reads the branch list and checks that production is still the integration's default
  * branch and follows the git branch the manifest names. The integration's own settings
  * (deploy to production, automatic branching, config sync) are not in the Management API; see
@@ -223,6 +227,35 @@ export function missingApiFields(local, body) {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
+const ISSUE_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
+
+/** Structural problems with an entry's optional `pending` change; empty when absent or usable. */
+function pendingProblems(name, entry) {
+  if (!('pending' in entry)) return [];
+  const { pending } = entry;
+  if (pending === null || typeof pending !== 'object' || Array.isArray(pending)) {
+    return [`${name}: pending must be an object { prod, issue, step }`];
+  }
+  const problems = [];
+  if (!('prod' in pending)) problems.push(`${name}: pending needs prod`);
+  else if (pending.prod === undefined || pending.prod === null) {
+    problems.push(`${name}: pending.prod must be a value (the setting production will hold)`);
+  } else if (pending.prod === SECRET_OMITTED) {
+    problems.push(`${name}: pending.prod cannot be "${SECRET_OMITTED}"`);
+  } else if (same(pending.prod, entry.prod)) problems.push(`${name}: pending.prod must differ from prod`);
+  else if (same(pending.prod, entry.local)) {
+    // Production reaching local would end the difference; that is a stale entry, not a pending one.
+    problems.push(`${name}: pending.prod must differ from local; delete the entry when prod reaches local`);
+  }
+  if (typeof pending.issue !== 'string' || !ISSUE_KEY.test(pending.issue)) {
+    problems.push(`${name}: pending needs an issue key like GOO-1009`);
+  }
+  if (typeof pending.step !== 'string' || pending.step.trim() === '') {
+    problems.push(`${name}: pending needs a step (what the owner changes)`);
+  }
+  return problems;
+}
+
 /** Structural problems with the manifest; empty when it is usable. */
 export function validateManifest(manifest) {
   const problems = [];
@@ -240,6 +273,7 @@ export function validateManifest(manifest) {
       // The sentinel matches any non-empty value, so on an ordinary field it would hide all drift.
       problems.push(`${name}: "${SECRET_OMITTED}" is only for secret-named fields`);
     }
+    problems.push(...pendingProblems(name, entry));
     const count = entries.filter((other) => other.toml_key === entry.toml_key).length;
     if (count > 1 && entries.indexOf(entry) === entries.findIndex((o) => o.toml_key === entry.toml_key)) {
       problems.push(`${name}: listed ${count} times`);
@@ -277,11 +311,28 @@ export function diffAuth({ local, prod, manifest }) {
       failures.push(`undocumented drift: ${key} (${api}): ${sides}`);
     } else if (differs && !same(entry.local, localValue)) {
       failures.push(`stale manifest entry: ${key} (${api}): local is now ${redactValue(api, localValue)}`);
+    } else if (differs && !prodMatches(entry.prod, prodValue) && entry.pending && same(entry.pending.prod, prodValue)) {
+      failures.push(
+        `pending change landed: ${key} (${api}): prod is now ${redactValue(api, prodValue)} ` +
+          `(${entry.pending.issue}); move it into prod and drop pending`,
+      );
     } else if (differs && !prodMatches(entry.prod, prodValue)) {
       failures.push(`stale manifest entry: ${key} (${api}): prod is now ${redactValue(api, prodValue)}`);
     } else if (differs) {
       // Printable values only, so a secret-named field's value never leaves this function.
-      documented.push({ key, api, local: redactValue(api, localValue), prod: redactValue(api, prodValue) });
+      const item = { key, api, local: redactValue(api, localValue), prod: redactValue(api, prodValue) };
+      documented.push(
+        entry.pending
+          ? {
+              ...item,
+              pending: {
+                issue: entry.pending.issue,
+                prod: redactValue(api, entry.pending.prod),
+                step: entry.pending.step,
+              },
+            }
+          : item,
+      );
     }
   }
   for (const key of entries.keys()) {
@@ -333,6 +384,10 @@ export async function runDriftCheck({ configText, manifest, projectRef, token, f
     const failures = [...missingApiFields(local, body), ...result.failures, ...branchProblems];
     for (const entry of result.documented) {
       log(`documented: ${entry.key}: local ${entry.local}, prod ${entry.prod}`);
+      if (entry.pending) {
+        const { issue, prod, step } = entry.pending;
+        log(`pending (${issue}): ${entry.key}: prod is to become ${prod}: ${step}`);
+      }
     }
     for (const failure of failures) log(`FAIL ${failure}`);
     log(

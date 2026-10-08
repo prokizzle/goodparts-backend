@@ -170,6 +170,25 @@
   without a database.
 - Edge functions (`transcribe`, `embed-query`, `recall-answer`, `suggest-part-names`) are a
   separate change.
+## 2026-10-08 — bind-session binds Shanks Awareness Training sessions (GOO-1009)
+
+- `functions/bind-session` accepts `app='shanks'`. An asserted bind works only for an anonymous
+  live user, under the same rule as GoodParts. An Apple id_token whose aud is
+  `com.feelingmindful.awareness` (Shanks' bundle id) maps to shanks; `com.feelingmindful.goodparts`
+  still maps to goodparts. The `.auth` Services ID and `com.feelingmindful.becomingone` are refused.
+  `body.app` must equal the mapped app (403 `app_mismatch`), so neither app's token binds the
+  other's session. Shanks has no Google client, so a Shanks Google token is refused. The Apple
+  nonce rule is unchanged.
+- No migration: GOO-855's registry, bind and hook already list `shanks`. New
+  `tests/session_apps_shanks_test.sql` (24) pins the database half: an asserted shanks bind on an
+  anonymous session, the hook's stamp and its drop once the user is permanent, `conflict` both
+  ways against goodparts, and an Apple-token shanks bind (identity mismatch, replay).
+- `manifests/auth-config-drift.json` gains `pending`, a production change an owner still has to
+  make. `scripts/check-auth-drift.mjs` validates it and prints it on every run. Production is still
+  held to `prod`, and the check fails ("pending change landed") once production holds the pending
+  value, until the manifest catches up. The Apple `client_id` entry records the owner step:
+  append `com.feelingmindful.awareness` in production, since GoTrue refuses an Apple id_token whose
+  aud it does not list.
 
 ## 2026-10-08 — Insights must be cross-entry trends: evidence gate (GOO-1005, GOO-1004 PR 1)
 

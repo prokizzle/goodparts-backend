@@ -44,8 +44,12 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-/** Apps a caller may ask to bind. Only GoodParts verifies a token or asserts today. */
-const BINDABLE_APPS = new Set(['goodparts']);
+/**
+ * Apps a caller may ask to bind: GoodParts, and Shanks Awareness Training (GOO-1009). Both assert
+ * (anonymous callers only) and bind by token; which token proves which app is ./verify.ts's map,
+ * and the token's app must equal the app asked for (app_mismatch), so neither can bind the other.
+ */
+const BINDABLE_APPS = new Set(['goodparts', 'shanks']);
 /** Real provider tokens are 1-2 KB; anything far past that is not one. */
 const MAX_ID_TOKEN_LENGTH = 8192;
 const MAX_NONCE_LENGTH = 512;

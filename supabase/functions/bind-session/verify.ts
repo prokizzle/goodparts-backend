@@ -8,12 +8,15 @@
 // session_older_than_token check is the other half of that.
 //
 // Which app a token proves:
-//   Apple   aud must be the GoodParts bundle id. The web Services ID (`.auth`) is refused: it is
-//           what a browser sign-in mints, not this app.
+//   Apple   aud must be exactly one app's bundle id, which names the app: GoodParts
+//           (com.feelingmindful.goodparts) or Shanks Awareness Training
+//           (com.feelingmindful.awareness, GOO-1009). The web Services ID (`.auth`) is refused: it
+//           is what a browser sign-in mints, not an app. BecomingOne's bundle id is refused too.
 //   Google  aud must be the GoodParts web client id, because GoodParts always passes it as the
 //           server client id, so it is the aud on iOS and Android alike. The app is then read
 //           from the REQUIRED azp: one iOS and two Android GoodParts client ids. Any other azp,
-//           BecomingOne's included, or none, is refused (ADR 022, D2).
+//           BecomingOne's included, or none, is refused (ADR 022, D2). Shanks has no Google
+//           client (no googleWebClientId, no GoogleService files), so no Google token is Shanks'.
 //
 // Nonce (ADR 022, D3), by provider:
 //   Apple   no nonce claim: accepted (GoodParts sends none today). A claim present: the caller
@@ -24,10 +27,12 @@ import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyG
 export type Provider = 'apple' | 'google';
 export const PROVIDERS: readonly Provider[] = ['apple', 'google'];
 
-/** The one app this function can bind today. */
-export type BoundApp = 'goodparts';
+/** The apps this function can bind. */
+export type BoundApp = 'goodparts' | 'shanks';
 
 export const APPLE_BUNDLE_ID = 'com.feelingmindful.goodparts';
+/** Shanks Awareness Training. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. */
+export const SHANKS_APPLE_BUNDLE_ID = 'com.feelingmindful.awareness';
 export const APPLE_ISSUER = 'https://appleid.apple.com';
 export const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 
@@ -36,8 +41,17 @@ export const GOOGLE_WEB_CLIENT_ID = '775330661162-r8a0o72ma7shefin0qs0c1mh4j5e0j
 export const GOOGLE_ISSUERS = ['https://accounts.google.com', 'accounts.google.com'];
 export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
 
+/**
+ * Apple aud → app. A native Sign in with Apple token's aud is the app's bundle id. Partial: a
+ * lookup of any other string is undefined, and appleAppFor refuses it rather than binding to it.
+ */
+export const APPLE_AUD_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
+  [APPLE_BUNDLE_ID]: 'goodparts',
+  [SHANKS_APPLE_BUNDLE_ID]: 'shanks',
+};
+
 /** azp → app. Source: apps/goodparts/app.json (iOS URL scheme) and google-services.json. */
-export const GOOGLE_AZP_APPS: Readonly<Record<string, BoundApp>> = {
+export const GOOGLE_AZP_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
   // iOS
   '775330661162-uue2tvqeb5qt55s00ijc2phnulaq83oc.apps.googleusercontent.com': 'goodparts',
   // Android (two signing certificates)
@@ -78,12 +92,13 @@ export type TokenVerdict =
 
 interface Tuple {
   issuer: string | string[];
-  audience: string;
+  /** Every audience the provider accepts; appFor then requires the aud to be exactly one of them. */
+  audience: string[];
 }
 
 const TUPLES: Record<Provider, Tuple> = {
-  apple: { issuer: APPLE_ISSUER, audience: APPLE_BUNDLE_ID },
-  google: { issuer: GOOGLE_ISSUERS, audience: GOOGLE_WEB_CLIENT_ID },
+  apple: { issuer: APPLE_ISSUER, audience: Object.keys(APPLE_AUD_APPS) },
+  google: { issuer: GOOGLE_ISSUERS, audience: [GOOGLE_WEB_CLIENT_ID] },
 };
 
 /** Lowercase hex sha256 of a UTF-8 string. */
@@ -173,13 +188,32 @@ async function nonceMatches(payload: JWTPayload, rawNonce: string | undefined): 
   return (await sha256Hex(rawNonce)) === payload.nonce;
 }
 
+/**
+ * The app an Apple aud proves: it must be one of the accepted audiences AND have an entry in the
+ * aud → app map. Both are checked, so if the list and the map ever diverge, the aud is refused
+ * instead of binding to an undefined app. The arguments are injectable for that test.
+ */
+export function appleAppFor(
+  aud: string,
+  audiences: readonly string[] = TUPLES.apple.audience,
+  apps: Readonly<Partial<Record<string, BoundApp>>> = APPLE_AUD_APPS,
+): BoundApp | 'token_wrong_audience' {
+  if (!audiences.includes(aud) || !Object.hasOwn(apps, aud)) return 'token_wrong_audience';
+  return apps[aud] ?? 'token_wrong_audience';
+}
+
 function appFor(provider: Provider, payload: JWTPayload): BoundApp | TokenError {
-  // jose accepts an aud array that merely contains the audience; a provider token for this app
-  // carries exactly one.
-  if (payload.aud !== TUPLES[provider].audience) return 'token_wrong_audience';
-  if (provider === 'apple') return 'goodparts';
+  // jose accepts an aud array that merely contains an audience; a provider token for one app
+  // carries exactly one, as a string.
+  const aud = payload.aud;
+  if (typeof aud !== 'string' || !TUPLES[provider].audience.includes(aud)) return 'token_wrong_audience';
+  if (provider === 'apple') return appleAppFor(aud);
   const azp = typeof payload.azp === 'string' ? payload.azp : '';
-  return Object.hasOwn(GOOGLE_AZP_APPS, azp) ? GOOGLE_AZP_APPS[azp] : 'token_wrong_azp';
+  return GOOGLE_AZP_APPS[azp] ?? 'token_wrong_azp';
+}
+
+function isBoundApp(value: BoundApp | TokenError): value is BoundApp {
+  return value === 'goodparts' || value === 'shanks';
 }
 
 /** Verify a provider id_token against that provider's fixed tuple and map it to an app. */
@@ -209,7 +243,7 @@ export async function verifyIdToken(
   if (typeof payload.iat !== 'number' || typeof payload.exp !== 'number') return { ok: false, error: 'token_invalid' };
 
   const app = appFor(provider, payload);
-  if (app !== 'goodparts') return { ok: false, error: app };
+  if (!isBoundApp(app)) return { ok: false, error: app };
   if (provider === 'apple' && !(await nonceMatches(payload, rawNonce))) return { ok: false, error: 'nonce_mismatch' };
 
   return { ok: true, app, sub: payload.sub, iatSeconds: payload.iat, expSeconds: payload.exp };

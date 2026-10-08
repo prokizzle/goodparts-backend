@@ -42,6 +42,17 @@
 - The ChatGPT connector cannot call the destructive or account-level functions; its own calls
   (save, resolve a prompt, the read budget, the withdrawal gate) are unchanged.
 - A pgTAP matrix (shared with GOO-834) and a migration lint keep new functions guarded.
+## 2026-10-08 — Shanks Awareness Training sessions bind to app=shanks (GOO-1009)
+
+- bind-session (GOO-855) bound only GoodParts sessions, so once GOO-857 removes the `app is null`
+  branch a Shanks user would see none of their data. It now binds Shanks too: an asserted bind
+  for an anonymous session, or a Shanks Apple id_token (aud `com.feelingmindful.awareness`).
+  Refusal holds in both directions: neither app's token binds the other's session. No migration.
+- The Shanks catalog path in `apps/becomingone` calls bind-session after anonymous sign-in and
+  after an Apple upgrade, and runs an ensure-bound check on launch. GoodParts is unchanged.
+- Production's Apple provider lists `com.feelingmindful.awareness` since 2026-10-08 (owner
+  step, applied after Nick approved), so Shanks' Apple sign-in passes GoTrue.
+  `backend/supabase/manifests/auth-config-drift.json` records the applied value.
 
 ## 2026-10-07 — Layered cloud-transcription consent; disclosure 2026-10-08 (GOO-1003)
 
