@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-08 — Breach runbook: sole incident official, vendor notice log (GOO-667)
+
+- `context/compliance/breach-runbook.md`: Nick is the sole designated incident official (company
+  of one; GOO-667 amendment, 2026-10-08). The backup-owner and escalation-channel placeholders
+  are replaced by continuity controls: privacy@ must deliver to two destinations Nick controls
+  (not yet verified; Gap 4), Hermes watches it read-only and alerts him (task t_eb2d751a), and
+  Phase 1 records day 0 and the 60-day deadline the moment an incident is logged. Revisit when a
+  second person joins.
+- Processor table and Gap 5: Vercel and Twilio were notified on 2026-10-07, and each row carries
+  its notice date, channel and acknowledgment status from the GOO-667 acknowledgment log. Still
+  pending: Vercel, AssemblyAI, RevenueCat, Expo and AWS.
+- Routing decision (Nick, 2026-10-08): vendors keep their existing account email, which reaches
+  Nick; nothing is rerouted to privacy@, so Gap 6 no longer asks for it. Sentry contacts
+  organization owners, so Nick's account stays an owner of every Sentry organization.
+- `breach-tabletop.md` and `incident-record-template.md` follow suit: no backup owner, Scenario C
+  treats the account address as the intended channel, the rehearsal record checks the privacy@
+  continuity control, and the record gets a 60-day outer deadline row. Docs only.
+
 ## 2026-10-08 — CLAUDE.md audit
 
 - An audit of the five agent instruction files (root, apps/goodparts, apps/becomingone and backend

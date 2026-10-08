@@ -93,13 +93,28 @@ Signed: ______________________ (Nick Prokesch)   Date: ____________
 
 | Role | Who | Duties |
 |---|---|---|
-| Incident lead | **Nick Prokesch** (confirmed owner, 2026-09-19) | Declares the incident, owns the clock, decides reportability, signs and sends every notice |
-| Backup owner | **PLACEHOLDER: owner to name** | Takes over if Nick cannot be reached within 24 hours of discovery. Needs admin on Supabase, GCP `goodparts-prod`, AWS, Vercel, Sentry and the domain's mail, plus access to the restricted incident store |
-| Designated official for provider notices (§ 318.3(b)) | privacy@feelingmindful.com, read by the incident lead | Receives and acknowledges processor breach notices |
+| Incident lead and sole designated incident official | **Nick Prokesch** (confirmed owner, 2026-09-19; sole official, 2026-10-08) | Declares the incident, owns the clock, decides reportability, signs and sends every notice |
+| Designated official for provider notices (§ 318.3(b)) | privacy@feelingmindful.com, read by Nick | Receives and acknowledges processor breach notices. The vendor notices name privacy@ as the designated contact |
 | Compliance reviewer | Claude (not counsel) | Drafts determinations, clocks and notices from this runbook; never sends anything and never decides |
-| Escalation channel | **PLACEHOLDER: owner to name** (a channel that reaches the backup out of hours) | |
+| privacy@ monitor | Hermes (maintenance-phase), read-only, Hermes task t_eb2d751a | Watches privacy@ and alerts Nick on any vendor, breach or legal notice. Never replies, sends or decides |
 
-The backup owner and escalation channel are launch blockers listed in [Gaps](#gaps).
+**Continuity instead of a backup person (Nick, 2026-10-08).** Feeling Mindful is a company of one,
+so Nick is the sole designated incident official and there is no backup owner. Neither HBNR
+(16 CFR Part 318) nor Washington's MHMD requires a second person (GOO-667 amendment). The risk this
+replaces is a vendor's breach notice going unread while the 60-day clock runs. Three controls
+cover it:
+
+1. **privacy@ cannot go unread.** It must deliver to at least two destinations Nick controls.
+   **Not yet verified:** Hermes task t_eb2d751a checks that delivery ([Gap 4](#gaps)).
+2. **privacy@ is watched.** Hermes monitors privacy@ read-only and alerts Nick on any vendor,
+   breach or legal notice (t_eb2d751a).
+3. **The deadline is tracked in writing.** Day 0 and the 60-day outer deadline go into the
+   incident record the moment the incident is logged ([Phase 1](#phase-1-detect), step 2).
+
+Vendors keep their existing account email for notices; every one of them reaches Nick, so
+nothing is rerouted to privacy@ (routing decision, Nick, 2026-10-08).
+
+Revisit when a second person joins: name them as backup and add them to privacy@.
 
 ## Day 0
 
@@ -140,7 +155,9 @@ First hour, in order:
 1. Open a new incident record from `incident-record-template.md` **in the restricted incident
    store** (not in this repository, not in Linear, not in Slack). Linear may hold one ticket that
    says only "incident ID, see restricted record".
-2. Write down day 0 and its source.
+2. Write down day 0 (UTC) and its source, and the date of the 60-day outer deadline (day 0 plus
+   60 days), at the moment the incident is logged. This written record is what keeps the clock
+   from depending on any one person's memory ([Roles](#roles)).
 3. Start the clock table (copy the [deadline table](#deadline-table) into the record with real
    dates).
 4. Go to Phase 2 at once. Evidence preservation (Phase 2, step 1) cannot wait for scoping.
@@ -737,25 +754,29 @@ license the data, so we notify individuals and regulators; the processor notifie
 
 Breach-notice terms were read from each vendor's public terms on **2026-10-06**; re-check them at
 incident time. The § 318.3(b) delivery log records the PHR-vendor notices sent under GOO-667.
-Signed copies and delivery evidence stay in the restricted record, not here. Replies are as of the
-last GOO-667 log entry, **2026-10-02**.
+Signed copies and delivery evidence stay in the restricted record, not here; the GOO-667
+acknowledgment log holds the reply evidence. Replies are as of that log's check on **2026-10-08**.
 
 | Processor | Holds | Breach-notice term (public terms) | Notice sent | Method | Acknowledgment | Status |
 |---|---|---|---|---|---|---|
-| Supabase | Database, auth, storage, edge functions, logs | "without undue delay, and where feasible, within forty-eight (48) hours", in writing to the account's contact details. DPA § 10, https://supabase.com/legal/customer-resources/data-processing-addendum | 2026-10-01 | Email to legal@supabase.io | Automated reply only; support ticket SU-492139 | Auto-incorporated |
-| Google Cloud (`goodparts-prod`) | Cloud Run request-only webhook relay and its request logs (request path with `entry_id`, status), Secret Manager, Cloud Logging, Firebase (Simple Rituals). The worker moved to AWS on 2026-10-07 (GOO-945) | "promptly and without undue delay", to the Notification Email Address set in the Admin Console. CDPA § 7.2.1 and § 13, https://cloud.google.com/terms/data-processing-addendum | 2026-10-01 | Email to legal-notices@google.com | Automated reply: inbox read only for formal contract notices. Delivery evidenced, no acknowledgment | |
-| Amazon Web Services | Account 063331380238: the EC2 worker host, its Docker logs and encrypted EBS volume, SSM parameters under `/goodparts-worker/`, ECR images, Bedrock us-east-1 (recall, part names, embeddings, worker LLM), CloudTrail | "without undue delay", to account administrators by any means, including email; we keep console contacts current. DPA § 9.1 and § 9.4, https://d1.awsstatic.com/legal/aws-dpa/aws-dpa.pdf | 2026-10-02 | Certified mail with electronic return receipt (the Customer Agreement takes notice only by fax, courier or certified mail) | None yet; return receipt pending. The mail service's confirmation lists a different ZIP from the letter, so confirm delivery | BAA acceptance not recorded |
-| AssemblyAI | Audio and transcripts in processing | DPA: "without undue delay"; channel not found in public terms. DPA § 8.1, https://www.assemblyai.com/legal/data-processing-addendum. BAA (signed 2026-09-17; public template clause 2(d)): no more than 30 days after discovery, PHI only, https://www.assemblyai.com/legal/business-associate-agreement | 2026-10-01 | Email to legal@assemblyai.com | No reply | BAA likely does not reach non-PHI |
-| Sentry | Errors with user ids and breadcrumbs | "promptly and without undue delay", to the account's Notification Email Address. DPA v5.1.0 § 4.2, https://sentry.io/legal/dpa/ | 2026-10-01; paper copy 2026-10-02 | Email to legal@sentry.io; certified mail with electronic return receipt | No reply | DPA v5.1.0 needs owner acceptance; until then ToS § 4.4 bars personal data. **Unknown whether in force** |
-| Vercel | Web app, connector, OAuth runtime logs | "without undue delay", only for confirmed incidents and only "to the extent required by" law; channel not found in public terms. DPA § 8.c (Pro and Enterprise plans only), https://vercel.com/legal/dpa | **Not sent** | | | Missing from the 2026-10-01 send list. Check the April 2026 incident notice subset (GOO-666 A11) |
-| RevenueCat | Purchase identities | "without undue delay", in writing, after confirmation; may be delayed for law enforcement or investigation. DPA Annex 2 item 5, https://www.revenuecat.com/dpa | 2026-10-01 | Email to legal@revenuecat.com | No reply. Email notice counts only once receipt is confirmed | |
-| Expo | Push tokens and push delivery | No US term. Where GDPR applies, Terms §3.2 makes Expo a processor under SCC Module Two, whose Clause 8.6(c) requires notice "without undue delay"; no channel stated (https://expo.dev/terms §3.2) | 2026-10-01 | Email to legal@expo.dev | No reply | **No US processor terms.** Ask for a DPA (GOO-666 A9) |
-| Twilio | Phone numbers, once SMS ships | "without undue delay" for data it processes as processor, by email to the addresses designated in the account; as controller, only as the law requires. DPA § 10.3, https://www.twilio.com/en-us/legal/data-protection-addendum | **Not sent** | | | Send before SMS Stage 1 (GOO-831). Independent controller for numbers. Set incident contact to privacy@ (GOO-666 B13) |
+| Supabase | Database, auth, storage, edge functions, logs | "without undue delay, and where feasible, within forty-eight (48) hours", in writing to the account's contact details. DPA § 10, https://supabase.com/legal/customer-resources/data-processing-addendum | 2026-10-01 | Email to legal@supabase.io | Automated reply 2026-10-01 only; support ticket SU-492139. No substantive acknowledgment | Auto-incorporated |
+| Google Cloud (`goodparts-prod`) | Cloud Run request-only webhook relay and its request logs (request path with `entry_id`, status), Secret Manager, Cloud Logging, Firebase (Simple Rituals). The worker moved to AWS on 2026-10-07 (GOO-945) | "promptly and without undue delay", to the Notification Email Address set in the Admin Console. CDPA § 7.2.1 and § 13, https://cloud.google.com/terms/data-processing-addendum | 2026-10-01 | Email to legal-notices@google.com | Automated reply 2026-10-01: inbox read only for formal contract notices. Delivery evidenced, no substantive acknowledgment | |
+| Amazon Web Services | Account 063331380238: the EC2 worker host, its Docker logs and encrypted EBS volume, SSM parameters under `/goodparts-worker/`, ECR images, Bedrock us-east-1 (recall, part names, embeddings, worker LLM), CloudTrail | "without undue delay", to account administrators by any means, including email; we keep console contacts current. DPA § 9.1 and § 9.4, https://d1.awsstatic.com/legal/aws-dpa/aws-dpa.pdf | 2026-10-02 | Certified mail with electronic return receipt (the Customer Agreement takes notice only by fax, courier or certified mail) | **Pending.** No reply; return receipt pending. The mail service's confirmation lists a different ZIP from the letter, so confirm delivery | BAA acceptance not recorded |
+| AssemblyAI | Audio and transcripts in processing | DPA: "without undue delay"; channel not found in public terms. DPA § 8.1, https://www.assemblyai.com/legal/data-processing-addendum. BAA (signed 2026-09-17; public template clause 2(d)): no more than 30 days after discovery, PHI only, https://www.assemblyai.com/legal/business-associate-agreement | 2026-10-01 | Email to legal@assemblyai.com | **Pending.** No reply | BAA likely does not reach non-PHI |
+| Sentry | Errors with user ids and breadcrumbs | "promptly and without undue delay", to the account's Notification Email Address. DPA v5.1.0 § 4.2, https://sentry.io/legal/dpa/ | 2026-10-01; paper copy 2026-10-02 | Email to legal@sentry.io; certified mail with electronic return receipt | Replied 2026-10-05: Sentry contacts organization **owners** about incidents. Action: keep Nick's account an owner of every Sentry organization | DPA v5.1.0 needs owner acceptance; until then ToS § 4.4 bars personal data. **Unknown whether in force** |
+| Vercel | Web app, connector, OAuth runtime logs | "without undue delay", only for confirmed incidents and only "to the extent required by" law; channel not found in public terms. DPA § 8.c (Pro and Enterprise plans only), https://vercel.com/legal/dpa | 2026-10-07 | Email to legalnotices@vercel.com, cc privacy@vercel.com (the DPA key contact) | **Pending.** No reply. Vercel's terms make email notice effective when receipt is electronically confirmed, so a receipt is still wanted | Missed the 2026-10-01 send list; sent 2026-10-07. Check the April 2026 incident notice subset (GOO-666 A11) |
+| RevenueCat | Purchase identities | "without undue delay", in writing, after confirmation; may be delayed for law enforcement or investigation. DPA Annex 2 item 5, https://www.revenuecat.com/dpa | 2026-10-01 | Email to legal@revenuecat.com | **Pending.** No reply. Email notice counts only once receipt is confirmed | |
+| Expo | Push tokens and push delivery | No US term. Where GDPR applies, Terms §3.2 makes Expo a processor under SCC Module Two, whose Clause 8.6(c) requires notice "without undue delay"; no channel stated (https://expo.dev/terms §3.2) | 2026-10-01 | Email to legal@expo.dev | **Pending.** No reply | **No US processor terms.** Ask for a DPA (GOO-666 A9) |
+| Twilio | Phone numbers, once SMS ships | "without undue delay" for data it processes as processor, by email to the addresses designated in the account; as controller, only as the law requires. DPA § 10.3, https://www.twilio.com/en-us/legal/data-protection-addendum | 2026-10-07, before SMS Stage 1 (GOO-831 req 3) | Email to legalnotices@twilio.com, the only notice channel under its ToS § 9.5 | Automated receipt 2026-10-07, then a reply from Legal Ops the same day: incident notices follow the account's notification preferences | Independent controller for numbers. The account email stays as is (routing decision, 2026-10-08) |
 | PostHog | Not live | "without undue delay"; no channel in § 7, general notices by post or email to the address in the agreement. DPA § 7.1 and § 11.2, https://posthog.com/dpa | 2026-10-01 | Email to privacy@posthog.com | Acknowledged 2026-10-02. They notify the account owner; another address must be named in the DPA | DPA executed 2026-10-01 |
 
 No public term meets the 72-hour target in clause 1 below. Only Supabase names a figure (48 hours,
 where feasible); every other vendor says "without undue delay" or nothing. Most send the notice to
-an account contact address, so each account's notification address must reach privacy@ (Gap 6).
+an account contact address. **Routing decision (Nick, 2026-10-08):** each vendor keeps its existing
+account email, because every one of them reaches Nick; nothing is rerouted to privacy@. The
+§ 318.3(b) notices themselves named privacy@ as the designated contact, and Hermes monitors
+privacy@ (see [Roles](#roles)). What keeps a vendor's notice reaching Nick is the account
+contact, so keep it current (Gap 6).
 
 Clauses every processor contract or written instruction should carry (strictest reading):
 
@@ -899,18 +920,25 @@ by this change.
 3. **No toll-free number** for substitute notice (§ 318.5(a)(2), 90 days). **Ticket to file:**
    "Provision a toll-free breach line and a website notice slot", including a pre-built,
    unpublished notice page on the marketing site.
-4. **Backup owner and escalation channel not named.** Covered by GOO-667.
-5. **§ 318.3(b) provider notices sent; replies outstanding.** Email went to Supabase, Google
-   Cloud, Sentry, AssemblyAI, PostHog, RevenueCat and Expo on 2026-10-01, and certified mail to AWS
-   and Sentry on 2026-10-02 (see the [processor table](#processor-originated-breaches)). As of
-   2026-10-02 only PostHog has acknowledged; Supabase and Google sent automated replies. No reply
-   from AWS, Sentry, AssemblyAI, RevenueCat or Expo. **Not sent:** Vercel (missing from the send
-   list) and Twilio (due before SMS Stage 1, GOO-831). Covered by GOO-667.
+4. **Backup owner: replaced by continuity controls (Nick, 2026-10-08).** Nick is the sole
+   designated incident official; see [Roles](#roles). Still open under GOO-667: Hermes task
+   t_eb2d751a's check that privacy@ delivers to two destinations Nick controls. Revisit when a
+   second person joins.
+5. **§ 318.3(b) provider notices sent to every processor; some replies outstanding.** Email went
+   to Supabase, Google Cloud, Sentry, AssemblyAI, PostHog, RevenueCat and Expo on 2026-10-01,
+   certified mail to AWS and Sentry on 2026-10-02, and email to Vercel and Twilio on 2026-10-07
+   (see the [processor table](#processor-originated-breaches)). As of 2026-10-08: PostHog
+   acknowledged; Sentry and Twilio replied; Supabase and Google sent automated replies only.
+   **Pending:** Vercel (a receipt is still wanted, since its terms make email notice effective
+   on electronic confirmation), AssemblyAI, RevenueCat, Expo and AWS (paper; return receipt
+   pending). Covered by GOO-667.
 6. **Processor breach-clause table filled (2026-10-06), but no term meets the 72-hour target.**
-   Still open: point each account's breach-notification address (Google's Notification Email
-   Address, Sentry's Notification Email Address, AWS console contacts, Supabase and Twilio account
-   contacts) at privacy@; confirm the Vercel plan is Pro or Enterprise, since its DPA covers only
-   those; Expo has no US processor terms, only SCC Module Two where GDPR applies (Gap 7). Covered by GOO-667.
+   Rerouting each account's breach-notification address to privacy@ is closed by decision
+   (Nick, 2026-10-08): each vendor keeps its existing account email, which reaches Nick. Keep
+   those account contacts current, and keep Nick's account an owner of every Sentry organization
+   (Sentry contacts owners). Still open: confirm the Vercel plan is Pro or Enterprise, since its
+   DPA covers only those; Expo has no US processor terms, only SCC Module Two where GDPR applies
+   (Gap 7). Covered by GOO-667.
 7. **Sentry DPA acceptance and AWS BAA acceptance unrecorded; no Expo DPA.** Covered by GOO-666.
 8. **Log retention shorter than a 30-day scoping window.** Supabase logs keep 7 days and there is
    no CloudTrail trail for Bedrock data events. **Ticket to file:** "Log drain for Supabase and a

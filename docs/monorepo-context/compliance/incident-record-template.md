@@ -26,7 +26,7 @@ Rules for every entry:
 | Incident ID | INC-YYYY-NN |
 | Apps involved | GoodParts / BecomingOne / Shanks Awareness Training / Simple Rituals |
 | Incident lead | |
-| Backup owner | |
+| Backup owner | None while a company of one; see the runbook's Roles |
 | Record opened (UTC) | |
 | Status | open / notifying / closed / not reportable |
 
@@ -35,6 +35,7 @@ Rules for every entry:
 | Field | Entry |
 |---|---|
 | Day 0 (UTC date) | |
+| 60-day outer deadline (day 0 + 60) | |
 | What fixes day 0 (first knowledge, should-have-known, or third-party notification) | |
 | Source (alert, email, processor notice, user report), with message id | |
 | Who first knew, and when | |

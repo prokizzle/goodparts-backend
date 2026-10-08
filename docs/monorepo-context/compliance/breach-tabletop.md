@@ -4,9 +4,9 @@
 > answers below follow that runbook's strictest readings; when they differ from the runbook, the
 > runbook wins and this file is wrong.
 
-Run once before launch and once a year after. Takes about 90 minutes. Nick plays incident lead; the
-backup owner plays backup; Claude plays compliance reviewer and drives the injects. Use synthetic
-data only. Nothing is sent.
+Run once before launch and once a year after. Takes about 90 minutes. Nick plays incident lead
+and is the sole designated incident official (no backup owner; see the runbook's Roles); Claude
+plays compliance reviewer and drives the injects. Use synthetic data only. Nothing is sent.
 
 ## Scenario A: leaked Supabase service-role key
 
@@ -91,8 +91,11 @@ security incident that may include our project's logs. It gives no customer list
   questions from the runbook's [processor-originated breaches](breach-runbook.md#processor-originated-breaches)
   section: affected customer ids or the query, data categories, window, access path, containment,
   any law-enforcement delay.)
-- Why did it reach the wrong inbox, and what fixes that? (Expected: most processors send to the
-  account's notification address, per the processor table; runbook Gap 6.)
+- Is the account owner's address the right inbox, and what keeps it working? (Expected: yes.
+  Each vendor keeps its existing account email, which reaches Nick; nothing is rerouted to
+  privacy@ (routing decision, 2026-10-08). The test is whether Nick saw it and logged day 0 and
+  the 60-day deadline at once (runbook Phase 1, step 2). What keeps it working: account contacts
+  kept current, and Nick's account an owner of every Sentry organization; runbook Gap 6.)
 
 ## Rehearsal record (Nick fills this in)
 
@@ -100,7 +103,7 @@ security incident that may include our project's logs. It gives no customer list
 |---|---|
 | Date run | |
 | Participants and roles | |
-| Backup owner present? | |
+| privacy@ delivery to two destinations and Hermes alert confirmed? | |
 | Scenario(s) run | |
 | Time to name day 0 | |
 | Time to first evidence export | |
