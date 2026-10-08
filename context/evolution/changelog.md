@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-08 — Decision 031: application-level envelope encryption with AWS KMS (GOO-1012)
+
+- `context/decisions/031-application-level-encryption-kms.md` records the design spike and Nick's
+  acceptance:
+  - per-user AES-256 data keys wrapped by one KMS key, stored only in DynamoDB;
+  - a vault on the worker's HTTPS server;
+  - every content column encrypted, embeddings included (worker-side vector search);
+  - HMAC blind indexes for names;
+  - crypto-shredding on deletion.
+
+  The 17-step implementation plan is filed as children of GOO-1012. Docs only.
+
 ## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24)
 
 - bind-session now accepts `app=becomingone`, the same way it accepts Shanks (GOO-1009): an

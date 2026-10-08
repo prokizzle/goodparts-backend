@@ -1,0 +1,171 @@
+# 031 — Application-level envelope encryption with AWS KMS (GOO-1012)
+
+**Status:** Accepted 2026-10-08 (Nick) · **Date:** 2026-10-08 · **Base:** `origin/main` `ff3dfe5a` · **Owner:** Nick
+
+## Context
+
+Supabase project `leedktubqleobkmejral` (us-east-2) stores all journal content in plaintext. Today that is about 170 KB of text, 470 KB of user vectors and 343 KB of `part_merge_history.snapshot`. Anyone who gets a DB credential, a dump, a backup or PITR copy, or a support engineer's view can read it. The HBNR "secured" safe harbor (16 CFR 318.2, HHS guidance: NIST-conformant encryption with keys that were not compromised) needs that compromise to yield only ciphertext, with no usable key material inside Supabase.
+
+Facts that constrain the design:
+- The worker (`backend/worker`, EC2 t4g.micro, us-east-1, account 063331380238) uses EC2 instance-role credentials over IMDSv2 (`src/llm/aws-credentials.ts`), not STS web identity. It already serves HTTPS on 443 through Caddy at `worker.goodparts.ai` (`src/index.ts:543`, `aws/infrastructure.yaml:58-65`).
+- Edge function secrets live inside Supabase, including `SUPABASE_SERVICE_ROLE_KEY` and `BEDROCK_API_KEY` (`embed-query/bedrock.ts:58`). No edge function may hold KMS rights or a DEK.
+- Postgres computes on plaintext content in 12 places (data map §4). These are mainly name canonicalisation and uniqueness, `replace_name_occurrences`, `expire_insights_naming`, `assert_letter_addressee`, `parse_import_entry`, `reconcile_person`'s `format()`, and `<=>` vector search.
+- Recall evidence is chosen on the device (`apps/goodparts/src/services/recallCandidates.ts`), not in Postgres.
+
+## Decision
+
+Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes:
+
+1. **Per-user AES-256 DEKs**, wrapped by one customer-managed KMS key `alias/goodparts-content`. The wrapped DEKs are stored **only in DynamoDB** (`goodparts-user-keys`), never in Supabase.
+2. **The vault runs on the existing worker HTTPS server**, not a new Lambda (graft from B). A Lambda would add a deploy target and cold starts. The vault module stays Lambda-ready in case worker CPU credits or isolation later require the move.
+3. **The vault holds no DB credential.** It verifies the user's Supabase JWT against JWKS (ES256) and forwards that JWT to PostgREST and RPCs, so RLS still authorises every row. It opens a value only with the DEK for `sub`, and the AAD binds `user_id`.
+4. **Every content column is encrypted**, including user embeddings and `analysis_error`, which becomes error codes only. Name uniqueness and matching move to HMAC blind indexes.
+5. **Recall stays device-selected** (graft from C). `recall-answer` and `suggest-part-names` stop reading tables and take their evidence text in the request. This keeps `recall-contract.json` as it is, and those functions no longer need DB content.
+6. **The service-role oracle gets an explicit fix** (graft from judge 1). With the service-role key, the GoTrue admin API can mint a session for any user, and that session can drive the vault.
+   - Interim (OTA): the vault rejects JWTs whose `amr` is `password`, `otp`, `magiclink` or `recovery`. The app uses only anonymous, Apple and Google id_token sign-in.
+   - Durable (next store build): requests must be signed by a device key. The device key is P-256, held in `expo-secure-store`, and its public key is pinned in DynamoDB on first use. A new device is admitted only with a signature from an existing device or by re-authenticating with Apple or Google.
+7. **Rollout grafts from B:**
+   - Transcripts are sealed end to end first, then the rest of the content.
+   - A `seal_backfill` queue seals plaintext that old OTA bundles still send.
+   - Per-`sub` token buckets and item caps apply on the vault routes.
+   - After backfill: `VACUUM FULL`, then check the `log_statement` and `log_min_duration_statement` settings.
+8. **Guards grafted from C:**
+   - An explicit `Deny kms:*` and `Deny dynamodb:*` on the IAM user behind `BEDROCK_API_KEY`, until that key leaves Supabase.
+   - An MCP guard test that fails if `MCP_CONNECTOR_ENABLED` is set while `*_enc` columns exist.
+   - Golden-vector tests for the canonicaliser, run in the required `ci` job.
+   - The worker never writes decrypted-derived text to plaintext columns, logs, `llm_calls` or `worker_job_runs`.
+
+## What a DB-only breach exposes
+
+| | Before | After (once pre-cutover backups age out) |
+|---|---|---|
+| Transcripts, summaries, titles, reflections, themes, mood | plaintext | ciphertext |
+| Quotes, parts and persons (names, descriptions, beliefs), relationships evidence | plaintext | ciphertext (blind indexes show name equality within one user only) |
+| Memory, forecasts, insights, prompts text and payload content keys, visit notes, merge snapshots | plaintext | ciphertext |
+| User embeddings | plaintext, can be inverted back to text | ciphertext |
+| Key material | n/a | none in Supabase |
+| `auth.users` (email, relay addresses), timestamps, counts, ciphertext lengths, graph shape by ids, `letter_kind`, `llm_calls` | plaintext | **still plaintext** |
+| Supabase-held secrets (service role, AssemblyAI, Apple keys) | plaintext | still plaintext; `BEDROCK_API_KEY` is removed |
+
+**What this does and does not cover:**
+- **Content:** this should qualify as "secured" for a read-only DB, dump or backup breach. This is a Claude-verified reading, not legal advice.
+- **Not covered, user list:** under the FTC's GoodRx and BetterHelp reading, the user list itself is health information, so leaking `auth.users` stays notifiable.
+- **Not covered, service-role leak:** until the device-key binding ships, a leaked service-role key is a decrypt oracle through account takeover. Treat it as notifiable.
+- **Not covered, AWS or worker compromise:** this exposes everything, as it does today.
+- **Not covered, audio:** audio in the `entry-audio` bucket is plaintext during the short transcription window.
+
+## Embeddings
+
+**Decision:** encrypt `entries`, `parts` and `persons` `embedding_1024` as `bytea` (float16, about 2 KB each), and run brute-force cosine search in worker memory.
+- Drop the legacy halfvec 1536 columns and the HNSW indexes on `entries`.
+- Drop `search_entries` and `search_entries_1024`.
+- `parts_knowledge_base` is a shared, non-user corpus. It stays plaintext with its HNSW index. `archetype-match.ts:120` loads its 22 rows into memory.
+- `embedding*_hash` becomes `HMAC(k_hash, text)`.
+
+**Tradeoffs:**
+- **Why encrypt them:** vec2text-style inversion means plaintext vectors would undo most of the text encryption.
+- **Cost of brute force:** about 100 entries per user today, so under 1 ms; at 10k entries per user, about 10 ms. Revisit only above about 20k entries per user.
+- **What is lost:** Postgres-side ANN search, and the MCP connector's `search_entries`. The connector is already off; re-enabling it later goes through the vault.
+
+## Key hierarchy, IAM, rotation, shredding
+
+**Key hierarchy:**
+- **KMS key:** symmetric, us-east-1, automatic yearly rotation.
+- **Per-user DEK:** created with `GenerateDataKey`, encryption context `{app:"goodparts", purpose:"user-dek", user_id}`.
+- **Sub-keys:** derived with HKDF from the DEK: `k_enc`, `k_bidx` (HMAC-SHA256 truncated to 16 bytes) and `k_hash`.
+- **Field format:** `0x01 | key_version u16 | nonce[12] | AES-256-GCM ct | tag[16]`.
+- **AAD:** `goodparts|<table>.<column>|<user_id>|v<n>`.
+
+**IAM and key policy:**
+- **Decrypt and GenerateDataKey:** allowed only to `HostRole` (`infrastructure.yaml:31`), conditioned on the encryption-context keys. Explicit Deny for every other principal.
+- **Admin roles:** may administer the key but cannot decrypt.
+- **Break-glass role:** requires MFA and raises an alarm when assumed.
+- **DynamoDB key table:** `GetItem`, `PutItem` (only `attribute_not_exists`), `UpdateItem` and `DeleteItem` for `HostRole`. The table has deletion protection and 7-day PITR.
+- **Alarms** (CloudTrail management events plus EventBridge):
+  - Decrypt by any principal other than `HostRole`
+  - `ScheduleKeyDeletion`, `DisableKey` or `PutKeyPolicy`
+  - DynamoDB `DeleteTable`
+  - vault decrypt volume per `sub` above a threshold
+
+**Caching:**
+- Unwrapped DEKs live in an in-process LRU (500 entries, 10-minute TTL). Buffers are zeroed on eviction and core dumps are off.
+- One unwrap per user per pipeline run.
+
+**Rotation:**
+- KMS rotates its backing key automatically.
+- A user's DEK is rotated only on suspected compromise: write version N+1, then a lazy `rekey_user` job re-encrypts old rows.
+
+**Crypto-shredding on deletion:**
+- Account deletion deletes the rows and the DynamoDB key item, and marks `status=deleted` so the vault refuses to unwrap.
+- Supabase backups and PITR copies become undecryptable once DynamoDB's 7-day recovery window passes. There is deliberately no second copy of the wrap in SSM, because that copy would defeat the shredding.
+
+**Anonymous-to-Apple claim:** the worker re-encrypts the anonymous user's rows under the target user's DEK before `claim_anonymous_data` folds them, then deletes the anonymous user's key.
+
+## Cost and latency
+
+| | 100 users | 10k users |
+|---|---|---|
+| KMS key and rotation | $2–3/mo | $2–3/mo |
+| KMS requests (cache misses) | free tier | about $5–15/mo |
+| DynamoDB | about $0 | about $1 |
+| Vault compute | existing t4g.micro | existing host; move to Lambda (about $9/mo) when CPU credits run low |
+| **Total** | **about $3/mo** | **about $10–30/mo** |
+
+**Latency:**
+- AES-GCM adds under 1 ms.
+- A KMS plus DynamoDB miss adds 10–25 ms.
+- Each vault read adds one hop from the device to us-east-1, plus about 10–15 ms between us-east-1 (vault) and us-east-2 (Supabase).
+- The worker's added cost is negligible next to Bedrock.
+
+## Migration plan
+
+1. **Expand:** add nullable `*_enc`, bidx and `key_version` columns. RPCs accept both shapes, and plaintext from old bundles is enqueued on `seal_backfill`.
+2. **Dual-write:** the worker and the vault write both plaintext and ciphertext.
+3. **Backfill:** a per-user `backfill_encrypt` job checks every sealed value by decrypting it and comparing with the plaintext, then writes it. It is idempotent and covers about 1 MB in total.
+4. **Flip reads:** the worker reads `_enc`. An app OTA moves content reads and writes to `vaultClient`, and Realtime becomes a change ping followed by a refetch. Adoption must be confirmed in `eas workflow:runs` and `eas update:view`.
+5. **Contract:** drop the plaintext columns, `canonical_name` and `search_entries*`. Revoke column grants. Run `VACUUM FULL` and `pg_stat_statements_reset()`.
+6. **Age-out:** record the date the last pre-cutover backup or PITR copy expires. The safe harbor applies only after that date.
+
+Each migration is its own PR, because merging one auto-applies it to prod.
+
+## Alternatives considered
+
+- **B, minimal (one environment DEK, transcripts only):** by its own analysis, B fails the safe harbor. Summaries, quotes, memory, forecasts and embeddings would stay plaintext, and a shared DEK rules out per-user shredding. We keep its rollout ordering and its hosting choice.
+- **C, device-only keys:** the server pipeline cannot run, so pure C is ruled out.
+- **C1, device keys with KMS escrow and Cognito recovery:** a DB-only breach exposes the same as under A, but C1 costs a store build, Cognito federation, device and worker canonicaliser parity, and an asymmetric key that cannot rotate automatically. Its device-key idea is used only for the anti-oracle request signing.
+- **pgsodium, TCE or Supabase Vault:** the keys would sit in or next to the DB, which fails this threat model.
+- **Per-user KMS keys:** $1 per user per month.
+- **A Lambda vault:** a second deploy target plus cold starts, with no security gain at this scale.
+
+## Owner answers (Nick, 2026-10-08: accepted the defaults)
+
+1. **Accept the service-role oracle until the device-key binding ships?** *Default:* yes. Ship the `amr` allowlist in the first OTA and put the device binding in the next store build. Until then, a service-role key leak counts as notifiable.
+2. **Purge the orphaned anonymous test accounts before backfill?** This is a prod delete through the normal deletion flow. *Default:* yes.
+3. **BecomingOne and Shanks `reflections.body` (0 rows)?** *Default:* out of scope under a signed risk acceptance. Revisit before either app gets real users.
+4. **Is eventual (seconds-late) rename propagation acceptable?** *Default:* yes. The job is idempotent on `(entity, new_bidx)`.
+
+## Implementation plan (child issues, in order)
+
+1. **Asymmetric JWT keys and prerequisites (S).** Move Supabase Auth to ES256 and revoke the HS256 secret. Confirm the edge functions and goodparts-web still verify tokens. Add the Bedrock IAM-user `Deny kms:*`/`dynamodb:*`. *Deps: none.*
+2. **Drop legacy halfvec 1536 vectors and the `analysis_error` code change (S).** Migration plus worker references. Update `admin_operations_snapshot`. *Deps: none.*
+3. **KMS and DynamoDB infrastructure (M).** In `aws/infrastructure.yaml`: the key, key policy, alias, key table, `GoodPartsContentKey` on `HostRole`, and the EventBridge alarms. *Deps: none.*
+4. **Crypto library (M).** `backend/worker/src/crypto/`: keyring with LRU, `seal`/`open` with AAD, HKDF, blind index, and `canonicalize.ts` with golden vectors and parity tests against the SQL. *Deps: 3.*
+5. **Expand migration (M).** `_enc`, bidx and `key_version` columns, `alias_bidx` GIN indexes, `octet_length` checks, the `seal_backfill` queue, and dual-shape RPCs with pgTAP tests. *Deps: 4.*
+6. **Worker dual-write (L).** `db.ts` codecs, bidx passed from the reconcile callers, HMAC embedding hashes, and the no-plaintext-derived-output guard. *Deps: 5.*
+7. **Vault routes on the worker server (M).** JWKS auth with the `amr` allowlist, PostgREST passthrough with the user JWT, read endpoints and `/export`, rate limits and item caps. *Deps: 1, 4.*
+8. **Backfill job and runbook (M).** Round-trip verification, `VACUUM FULL`, a check of the logging settings. *Deps: 6; open question 2.*
+9. **Worker reads `_enc` and in-memory vector search (L).** Replace `<=>` in `retrieval.ts:103` and `archetype-match.ts:120`. *Deps: 8.*
+10. **SQL text logic out of Postgres, parts then persons (L, 2 PRs).**
+    - Rename, merge, undo and confirm move to bidx plus ciphertext RPCs.
+    - A `rename_propagation` job replaces `replace_name_occurrences` and `expire_insights_naming`.
+    - The worker builds the `reconcile_person` prompt that SQL used to build with `format()`.
+    *Deps: 9.*
+11. **Vault entry writes and import (M).** Submit, letters (port `assert_letter_addressee`), visits, prompt resolve, relationship, and a TypeScript port of `parse_import_entry` using the pgTAP cases as fixtures. *Deps: 7.*
+12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
+13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
+14. **Deletion and claim key handling (S).** DynamoDB delete and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
+15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
+17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
+
+Critical path: 3 → 4 → 5 → 6 → 8 → 9 → 10 → 13 → 15. That is about 17 issues, roughly 3–5 weeks under the one-active-PR rule.
