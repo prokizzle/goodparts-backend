@@ -324,12 +324,22 @@ select is((select count(*)::integer from public.entries where user_id = '0a93500
 -- 4. Cost shape: the helper is an InitPlan, run once per statement for a connector and never
 --    for an app token.
 -- ---------------------------------------------------------------------------
-select ok(public.goo935_plan('select count(*) from public.entries') ~ 'never executed',
-  'app token: the helper InitPlan is never executed');
+-- Counted, not matched: GOO-854's entries_app_scope adds a short-circuited `app = 'goodparts'`
+-- InitPlan that is never executed for a token without an app claim, so a bare match would pass
+-- even if the helper started running. Two: the helper's and that comparison's.
+select is(
+  (select count(*)::integer
+     from regexp_matches(public.goo935_plan('select count(*) from public.entries'), 'never executed', 'g')),
+  2, 'app token: the helper InitPlan and the short-circuited app comparison are never executed');
 
 set local "request.jwt.claims" = '{"sub":"0a935000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a935000-0000-0000-0000-0000000005a4","client_id":"0a935000-0000-0000-0000-0000000000c1"}';
-select ok(public.goo935_plan('select count(*) from public.entries') !~ 'never executed',
-  'live connector: every InitPlan runs');
+-- GOO-854's entries_app_scope adds two InitPlans, `app is null` and `app = 'goodparts'`. A
+-- connector token carries no app claim, so the first is true and the OR never runs the second:
+-- that one, and only that one, is never executed. The helper's InitPlan runs.
+select is(
+  (select count(*)::integer
+     from regexp_matches(public.goo935_plan('select count(*) from public.entries'), 'never executed', 'g')),
+  1, 'live connector: every InitPlan runs but the short-circuited app-claim comparison');
 select ok(public.goo935_plan('select count(*) from public.entries') !~ 'loops=[2-9]',
   'live connector: no node runs more than once, so the check is per statement, not per row');
 select is((select count(*)::integer from public.entries), 1, 'live connector (not_after ahead) reads the entry');

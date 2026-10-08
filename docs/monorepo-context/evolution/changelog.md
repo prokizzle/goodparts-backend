@@ -7,6 +7,18 @@
   ledger hashes title, summary and full text together, so the version moves to `2026-10-08` and
   everyone consents again when the OTA loads. A migration seeds the new version and retires
   `2026-10-07` for new grants.
+## 2026-10-08 — Existing GoodParts sessions are bound, and every app table names its app (GOO-854)
+
+- Decision 022, steps 1 and 3 of its order of work. Existing production sessions with GoodParts
+  evidence (an entry or a GoodParts consent grant, a GoodParts User-Agent or an Android one on a
+  still-anonymous account, and no sign of another app on the account) are bound to `goodparts`;
+  everything else stays unbound for bind-session. Sessions younger than 15 minutes are always
+  left to bind-session, and a later verified bind upgrades a backfilled session for the same app.
+- Every client-reachable per-user table (plus `insight_parts`) and the entry-audio bucket gets a
+  report-only policy naming its app. Server-only per-user tables that clients reach only through
+  SECURITY DEFINER RPCs (e.g. `entry_imports`, `part_depth_consents`, `push_tokens`) are not
+  policy-scoped here; GOO-856's RPC guards cover them. Nothing changes for a token without an app
+  claim; GOO-857 enforces.
 
 ## 2026-10-07 — Sessions record which app they belong to (GOO-855, PR 1)
 

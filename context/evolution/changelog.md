@@ -155,6 +155,37 @@
   `pipeline.ts`, `worker.ts` and `index.ts` and fails on any path into `src/jev/`. Tests mock
   fetch only. The response shape and endpoint path are assumptions until the vendor's reference
   exists; GOO-997 still blocks any live call.
+## 2026-10-08 — Session backfill and report-only app policies (GOO-854)
+
+- Migration `20261008000110`:
+  - `private.backfill_session_apps(p_created_before default now())`: insert-only, owner-only
+    (no API role may execute it). Binds a session as `goodparts`/`backfill` only when it predates
+    the cutoff, is not an OAuth session, has a `GoodParts/` User-Agent or an `okhttp/` one on a
+    still-anonymous account (a permanent account can be shared with Shanks through Apple or Google
+    sign-in), its user has an entry or a GoodParts collection grant (revoked or carried included),
+    and the account shows no other app: no BecomingOne, Shanks or Simple Rituals data, and no
+    consent, processing withdrawal, notice ack or session binding for another app. Returns a
+    count per outcome. The effective cutoff is `least(p_created_before, now() - 15 min)`, longer
+    than bind-session's 10-minute `maxTokenAge` plus retries, so no run (a manual `now()` one
+    included) claims a session bind-session may still be binding (`excluded_too_recent`).
+    Called once by the migration with `now() - 15 min`; the owner re-runs it just before GOO-857.
+  - Redefines `private.session_apps_immutable()` and `private.bind_session_app` from
+    `20261007000110` (CREATE OR REPLACE, owner, grants and search_path unchanged): a `backfill`
+    row upgrades to verified evidence for the same session and app (`upgraded`), like an
+    `asserted` one; another app is still `conflict` and changes nothing.
+  - RESTRICTIVE `<table>_app_scope` policies on the 24 client-reachable per-user tables the
+    catalog yields plus `insight_parts` (owners from `account-deletion-scope.json`: 17 GoodParts,
+    2 BecomingOne, 2 Shanks, 3 Simple Rituals, `profiles` for all four) and
+    `objects_entry_audio_app_scope` on the entry-audio bucket. Report-only: a null `app` claim
+    passes; GOO-857 drops that branch.
+- pgTAP: `session_apps_backfill_test.sql` (the other-app tables it probes must equal the tables
+  whose `*_app_scope` policy excludes goodparts; the cutoff clamp; backfill upgrades),
+  `app_scope_policies_test.sql` (every client-reachable RLS table in `public` or an `app_*`
+  schema is app-scoped once or on a reasoned allowlist, the six read-only catalog tables; only a
+  `<table>_app_scope` policy of the validated RESTRICTIVE shape counts, so a no-op that carries the
+  name leaves the probe table flagged; plus a role-switching matrix). `client_grant_surface_test.sql` lists the 23 new
+  policies; `connector_session_liveness_test.sql` counts the short-circuited app InitPlan for both the
+  app and the connector token.
 
 ## 2026-10-07 — bind-session, session_apps and the custom access token hook (GOO-855, PR 1)
 
