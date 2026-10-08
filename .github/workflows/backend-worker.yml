@@ -40,8 +40,6 @@ on:
       - "apps/goodparts/src/services/sentryScrub.ts"
       # titan-similarity-thresholds.test.ts checks its corpus copy against the seed (GOO-880).
       - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
-      # reembed-disclosure.test.ts checks the published inventory for the 1024 backfill (GOO-885).
-      - "apps/goodparts-web/src/lib/subprocessors.json"
       - ".github/workflows/backend-worker.yml"
   push:
     branches:
@@ -60,8 +58,6 @@ on:
       - "apps/goodparts/src/services/sentryScrub.ts"
       # titan-similarity-thresholds.test.ts checks its corpus copy against the seed (GOO-880).
       - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
-      # reembed-disclosure.test.ts checks the published inventory for the 1024 backfill (GOO-885).
-      - "apps/goodparts-web/src/lib/subprocessors.json"
       - ".github/workflows/backend-worker.yml"
 
 concurrency:
@@ -97,7 +93,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|apps/goodparts-web/src/lib/subprocessors\.json$|\.github/workflows/backend-worker\.yml$)'
+          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|\.github/workflows/backend-worker\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else

@@ -14,7 +14,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Layer | Technology |
 |---|---|
 | Database | PostgreSQL 17 via the Supabase stack (Auth, Realtime, Storage, Studio) |
-| Postgres extensions | `pgvector` (halfvec 1536 and 1024 + HNSW, GOO-874), `pgmq` (durable queues), `pg_cron` (scheduled sweeps), `pg_net` |
+| Postgres extensions | `pgvector` (halfvec 1024 + HNSW; the 1536 columns were dropped by GOO-1023), `pgmq` (durable queues), `pg_cron` (scheduled sweeps), `pg_net` |
 | Worker | Node.js 24 (LTS), TypeScript 5.7 (ESM, `strict` + `noUncheckedIndexedAccess`) |
 | DB access | `postgres` 3.4 (`prepare: false` for Supavisor transaction pooling) |
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
@@ -184,7 +184,7 @@ Each edge function splits into `handler.ts` (all logic plus pure, testable helpe
 - Async long-audio transcription: transient private Storage bucket, AssemblyAI EU submission, webhook completion, and a `pg_cron` reconciliation sweep for lost callbacks.
 - Durable background processing on `pgmq`, with a two-tier failure contract (terminal core stages, best-effort enrichment).
 - LLM analysis for moods, themes, IFS parts, persons, relationships, forecasts, memory, and follow-up prompts.
-- Vector embeddings stored as `halfvec` with HNSW cosine indexes: 1024-wide (Titan V2, Bedrock), which the worker reads and writes, and beside them until the GOO-874 contract step the legacy 1536-wide columns (text-embedding-3-small, from the retired gateway route), which nothing serving touches.
+- Vector embeddings stored as `halfvec(1024)` (Titan V2, Bedrock) with HNSW cosine indexes, searched by `search_entries_1024`. The legacy 1536-wide columns (text-embedding-3-small, from the retired gateway route) and `search_entries` were dropped by the GOO-1023 contract step.
 - Part and person lifecycle RPCs: rename, merge, undo-merge, duplicate detection, and stale-insight expiry.
 - RevenueCat webhook ingestion with idempotent subscription updates and retry-correct status codes.
 - Owner-scoped RLS plus column-level grants that keep billing, quota, queue, and observability state server-only.

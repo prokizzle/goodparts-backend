@@ -130,16 +130,16 @@ describe("no other source file names a width or a 1024 column", () => {
     expect(offenders.map((f) => f.rel)).toEqual([]);
   });
 
-  it("names no legacy 1536 column outside reembed.ts, the contract step's guard mirror", () => {
-    // `embedding` and `embedding_hash` as SQL identifiers: the 1536 columns the contract step
-    // drops. reembed.ts reads `embedding is not null` on purpose (its pending set is the
-    // contract guard's); nothing else in the worker may read or write them (GOO-887).
+  it("names no legacy 1536 column anywhere", () => {
+    // `embedding` and `embedding_hash` as SQL identifiers: the 1536 columns the GOO-1023 contract
+    // step dropped. Nothing in the worker may read or write them (GOO-887); the 1024 backfill
+    // (reembed.ts), their last reader, went with them.
     const legacy = /\bembedding(?:_hash)?\s+is\s+(?:not\s+)?null|sql\(\s*["'`]embedding(?:_hash)?["'`]\s*\)/;
     // The scan must catch the shapes it exists for, or it proves nothing.
     expect(legacy.test("where embedding is not null")).toBe(true);
     expect(legacy.test('set ${sql("embedding")} = ${v}')).toBe(true);
     expect(legacy.test("where embedding_1024 is null")).toBe(false);
-    const offenders = files.filter((f) => f.rel !== "reembed.ts" && legacy.test(f.text));
+    const offenders = files.filter((f) => legacy.test(f.text));
     expect(offenders.map((f) => f.rel)).toEqual([]);
   });
 });

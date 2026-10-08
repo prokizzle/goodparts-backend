@@ -152,6 +152,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 
 1. **Asymmetric JWT keys and prerequisites (S).** Move Supabase Auth to ES256 and revoke the HS256 secret. Confirm the edge functions and goodparts-web still verify tokens. Add the Bedrock IAM-user `Deny kms:*`/`dynamodb:*`. *Deps: none.*
 2. **Drop legacy halfvec 1536 vectors and the `analysis_error` code change (S).** Migration plus worker references. Update `admin_operations_snapshot`. *Deps: none.*
+   *Amendment 2026-10-08:* split in two. GOO-1023 drops the 1536 vectors (`admin_operations_snapshot` references none of them, so it needs no change). The `analysis_error` codes-only change moved to GOO-1039, because the worker (PR A) has to deploy before the CHECK migration (PR B). Otherwise the old worker's free-form failure writes would violate the CHECK and leave entries stuck.
 3. **KMS and DynamoDB infrastructure (M).** In `aws/infrastructure.yaml`: the key, key policy, alias, key table, `GoodPartsContentKey` on `HostRole`, and the EventBridge alarms. *Deps: none.*
 4. **Crypto library (M).** `backend/worker/src/crypto/`: keyring with LRU, `seal`/`open` with AAD, HKDF, blind index, and `canonicalize.ts` with golden vectors and parity tests against the SQL. *Deps: 3.*
 5. **Expand migration (M).** `_enc`, bidx and `key_version` columns, `alias_bidx` GIN indexes, `octet_length` checks, the `seal_backfill` queue, and dual-shape RPCs with pgTAP tests. *Deps: 4.*

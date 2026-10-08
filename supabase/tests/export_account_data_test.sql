@@ -30,7 +30,7 @@ begin
     values ((id_ || '01')::uuid, v_uid, 'journal_export', 1, label || '-import');
   insert into public.entries (id, user_id, transcript, source, import_id)
     values ((id_ || '02')::uuid, v_uid, label || ' wrote this', 'import', (id_ || '01')::uuid);
-  insert into public.parts (id, user_id, name, canonical_name, embedding_hash)
+  insert into public.parts (id, user_id, name, canonical_name, embedding_1024_hash)
     values ((id_ || '03')::uuid, v_uid, label || ' critic', 'critic', 'hash-' || label),
            ((id_ || '04')::uuid, v_uid, label || ' exile', 'exile', null);
   insert into public.persons (id, user_id, name, canonical_name)

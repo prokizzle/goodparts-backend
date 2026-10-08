@@ -26,7 +26,4 @@ describe("llm_calls origin coverage", () => {
     expect(pipeline).toMatch(/stage: stage\.name, entryId: ctx\.entryId, userId: ctx\.userId, origin: "post_enrichment"/);
     expect(read("worker.ts")).toContain(`{ stage: "seeding_prompts", userId: m.userId, origin: "seed_prompts" }`);
   });
-  it("marks the re-embed script as its own job", () => {
-    expect(read("reembed.ts")).toContain(`runAsJob("script:reembed-1024"`);
-  });
 });

@@ -1,4 +1,4 @@
-# Decision: halfvec with HNSW Cosine Indexes (1536, and 1024 beside it since GOO-874)
+# Decision: halfvec with HNSW Cosine Indexes (1024 only since GOO-1023; 1536 before)
 
 ## Context
 
@@ -186,6 +186,33 @@ Two facts this decision did not record and the change surfaced:
   `EmbeddingWidth`, with its 1536 value unchanged and its Titan value measured
   (`worker/evals/titan-similarity-thresholds/`). A cut-off must be measured on the population
   the stage actually sees: a first Titan cut was set on probes the stage never receives.
+
+**2026-10-08 — the 1536 width is gone (GOO-1023, GOO-874 step 7, decision 031 step 2).**
+
+The contract step ran. Migration `*_embedding_1536_contract.sql` drops `entries.embedding`,
+`parts_knowledge_base.embedding`, `parts.embedding` / `embedding_hash` and `persons.embedding` /
+`embedding_hash`, which takes `entries_embedding_idx` and `parts_kb_embedding_idx` with them, and
+drops `public.search_entries(halfvec, integer)`. Its guard refuses to run while any row has a 1536
+vector and no 1024 one; production had 0 pending everywhere (1536 vectors on 78 entries, 22
+corpus rows, 14 parts and 13 persons, all also embedded at 1024). It is irreversible.
+
+- **Only the 1024 width remains.** `embedding_1024`, `embedding_1024_hash`, their HNSW indexes and
+  `search_entries_1024` keep their `_1024` names: renaming them would be its own expand/contract.
+  Everything above about halfvec, HNSW over `halfvec_cosine_ops` and the filtered-ANN query still
+  holds, now at one width.
+- **Merge snapshots are scrubbed too.** `part_merge_history.snapshot` stores whole part rows as
+  jsonb, so snapshots taken before the drop still held 1536 vectors after it. The migration
+  removes the `embedding` and `embedding_hash` keys from both sides of every snapshot. Undo-merge
+  is unaffected: `jsonb_populate_record` ignores keys a table no longer has, and a restored part
+  re-embeds on demand. `export_account_data` keeps both names in its dropped-key list anyway.
+- **The web MCP route accepts 1024 only.** A 1536 query vector now has no RPC and is refused
+  before any call. `backend/scripts/embed-query-width.test.mjs` now treats a `drop function` as
+  ending an RPC's declared width, so it fails if the route maps a width to a dropped RPC.
+- **The backfill is deleted.** `worker/src/reembed.ts`, `worker/scripts/reembed-1024.ts` and
+  `worker/src/reembed-disclosure.ts` read the 1536 columns as their pending set; they went with
+  them. `embedding-width.test.ts` no longer exempts any file from the legacy-column scan.
+- **The per-width threshold tables keep their 1536 rows.** They are values for a width the worker
+  refuses at boot, not schema references.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

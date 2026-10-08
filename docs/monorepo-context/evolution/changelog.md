@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-08 — The legacy 1536 embeddings are dropped (GOO-1023)
+
+- Backend: an irreversible migration drops the 1536-wide embedding columns, their HNSW indexes and
+  the `search_entries` RPC, and scrubs the 1536 keys from part merge snapshots. Only the 1024-wide
+  Titan V2 columns and `search_entries_1024` remain (GOO-874 step 7, decision 031 step 2).
+- goodparts-web: the ChatGPT connector's search accepts 1024-wide query vectors only.
+- Worker: the one-off 1024 backfill (`reembed-1024.ts` and its modules) is deleted.
+
 ## 2026-10-08 — Journal text leaves the device only with the collection grant (GOO-918)
 
 - Nick's decision (recorded on GOO-918): any journal text sent to our servers needs the collection

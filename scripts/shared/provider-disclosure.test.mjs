@@ -190,7 +190,7 @@ export function staleCutOverWording(deployment, inventoryJson) {
     .filter((sentence) => /moving from AI Gateway|either route/i.test(sentence));
 }
 
-/** Same negation rule as worker/src/reembed-disclosure.ts: a negated sentence discloses nothing. */
+/** A negated sentence discloses nothing. */
 const NEGATION =
   /\b(no|not|never|none|neither|nor|without|except|excluding|excludes?|unless|other than)\b|n['’]t\b/i;
 
@@ -289,7 +289,7 @@ test('a simulated flip fails while the Bedrock entry names only the edge functio
   };
   assert.deepEqual(bedrockRouteDisclosureGaps(flipped, narrow), ['journal text', 'background journal analysis']);
   assert.deepEqual(bedrockRouteDisclosureGaps(flipped, { services: [] }), ['an Amazon Bedrock entry']);
-  // A sentence that denies the transfer discloses nothing, as in reembed-disclosure.ts.
+  // A sentence that denies the transfer discloses nothing.
   const denied = {
     services: [{
       name: 'Amazon Web Services (Amazon Bedrock, US East)',

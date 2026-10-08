@@ -1335,7 +1335,7 @@ export async function processPostEnrichment(
   // stages; moving it after them (as the tail) is safe on two counts: the prompts
   // predicates above are disjoint from its own, and none of the three writes any column
   // suggest-prompts reads — detect-duplicates and detect-person-duplicates only touch
-  // parts.embedding/embedding_hash and persons.embedding/embedding_hash respectively
+  // parts.embedding_1024/embedding_1024_hash and persons.embedding_1024/embedding_1024_hash respectively
   // (suggest-prompts selects id/name/role_category/description/summary/frequency from
   // parts and id/name/relationship/summary from persons — no overlap), and
   // detect-rename-candidates writes only to public.prompts.

@@ -111,8 +111,8 @@ export async function nearestArchetype(embedding: number[]): Promise<ArchetypeMa
   try {
     const rows = await sql.begin(async (tx) => {
       await tx`set local hnsw.iterative_scan = strict_order`;
-      // The selected width's column (embedding-width.ts); the corpus is embedded at both
-      // widths by corpus-embeddings.ts / scripts/reembed-1024.ts.
+      // The selected width's column (embedding-width.ts); the corpus is embedded at that
+      // width by corpus-embeddings.ts.
       const vector = tx(embeddingColumns.vector);
       return tx<MatchRow[]>`
         select name,

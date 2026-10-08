@@ -60,7 +60,7 @@ select set_eq(
   $$ values
        -- GoodParts user tables: SELECT only, for reads, embeds and Realtime. Every write is
        -- a SECURITY DEFINER RPC. authenticated's SELECT is also read by callers that are not
-       -- the app: search_entries is SECURITY INVOKER, and the suggest-part-names edge
+       -- the app: search_entries_1024 is SECURITY INVOKER, and the suggest-part-names edge
        -- function reads parts and entry_parts with the caller's JWT.
        ('entries',            'authenticated', 'SELECT'),
        ('parts',              'authenticated', 'SELECT'),

@@ -25,8 +25,7 @@ export function clampUtf8(text: string, maxBytes: number): string {
 
 /**
  * One embedding for an entry's text, retrying on its opening when the model refuses the whole as
- * too long. Shared by embedStage and the 1024 backfill (reembed.ts), so a backfilled vector is
- * computed exactly as the stage would compute it.
+ * too long.
  */
 export async function embedEntryText(
   text: string,
@@ -64,7 +63,7 @@ export const embedStage: Stage = {
     ctx.embedding = vector;
     const literal = toVectorLiteral(vector);
 
-    // The worker's one column (embedding-width.ts); the legacy 1536 column is never touched.
+    // The worker's one column (embedding-width.ts); the legacy 1536 column was dropped (GOO-1023).
     await sql`
       update public.entries
       set ${sql(embeddingColumns.vector)} = ${literal}::extensions.halfvec,

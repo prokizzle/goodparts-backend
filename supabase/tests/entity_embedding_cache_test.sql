@@ -1,13 +1,15 @@
 -- Column privileges for the cached entity embeddings (20260730000001). Run with:
 -- supabase test db
 --
--- parts.embedding / persons.embedding are derived, server-managed values. A client that
+-- parts.embedding_1024 / persons.embedding_1024 are derived, server-managed values. A client that
 -- could write them would poison duplicate detection for its own account: the cache is
 -- keyed by a hash of the embed text, so a forged (vector, hash) pair is served as a hit
--- and never recomputed. These assertions pin the lock in place.
+-- and never recomputed. These assertions pin the lock in place. The 1536 cache
+-- (embedding / embedding_hash) was dropped by the GOO-1023 contract step; the 1024 one
+-- (20261001000002) is the only cache left.
 
 begin;
-select plan(18);
+select plan(22);
 
 -- ---------------------------------------------------------------------------
 -- Seed as the privileged migration role
@@ -27,35 +29,41 @@ values ('bbbbbbbb-0000-0000-0000-000000000001',
         '11111111-1111-1111-1111-111111111111', 'Sam', 'sam');
 
 -- Columns exist, AND carry the storage type the worker casts to. The type is asserted
--- rather than assumed: the worker writes `${literal}::extensions.halfvec(1536)`, and a
--- column of the wrong width or base type would fail at runtime inside a non-fatal stage,
--- where the error is swallowed and the only symptom is duplicate detection quietly
--- degrading to heuristic-only.
-select has_column('public', 'parts', 'embedding', 'parts.embedding exists');
-select has_column('public', 'parts', 'embedding_hash', 'parts.embedding_hash exists');
-select has_column('public', 'persons', 'embedding', 'persons.embedding exists');
-select has_column('public', 'persons', 'embedding_hash', 'persons.embedding_hash exists');
+-- rather than assumed: the worker writes `${literal}::extensions.halfvec(1024)`
+-- (worker/src/embedding-width.ts), and a column of the wrong width or base type would fail at
+-- runtime inside a non-fatal stage, where the error is swallowed and the only symptom is
+-- duplicate detection quietly degrading to heuristic-only.
+select has_column('public', 'parts', 'embedding_1024', 'parts.embedding_1024 exists');
+select has_column('public', 'parts', 'embedding_1024_hash', 'parts.embedding_1024_hash exists');
+select has_column('public', 'persons', 'embedding_1024', 'persons.embedding_1024 exists');
+select has_column('public', 'persons', 'embedding_1024_hash', 'persons.embedding_1024_hash exists');
 
 select is(
   (select format_type(atttypid, atttypmod) from pg_attribute
-    where attrelid = 'public.parts'::regclass and attname = 'embedding'),
-  'halfvec(1536)', 'parts.embedding is halfvec(1536)'
+    where attrelid = 'public.parts'::regclass and attname = 'embedding_1024'),
+  'halfvec(1024)', 'parts.embedding_1024 is halfvec(1024)'
 );
 select is(
   (select format_type(atttypid, atttypmod) from pg_attribute
-    where attrelid = 'public.persons'::regclass and attname = 'embedding'),
-  'halfvec(1536)', 'persons.embedding is halfvec(1536)'
+    where attrelid = 'public.persons'::regclass and attname = 'embedding_1024'),
+  'halfvec(1024)', 'persons.embedding_1024 is halfvec(1024)'
 );
 select is(
   (select data_type from information_schema.columns
-    where table_schema = 'public' and table_name = 'parts' and column_name = 'embedding_hash'),
-  'text', 'parts.embedding_hash is text'
+    where table_schema = 'public' and table_name = 'parts' and column_name = 'embedding_1024_hash'),
+  'text', 'parts.embedding_1024_hash is text'
 );
 select is(
   (select data_type from information_schema.columns
-    where table_schema = 'public' and table_name = 'persons' and column_name = 'embedding_hash'),
-  'text', 'persons.embedding_hash is text'
+    where table_schema = 'public' and table_name = 'persons' and column_name = 'embedding_1024_hash'),
+  'text', 'persons.embedding_1024_hash is text'
 );
+
+-- The 1536 cache is gone (GOO-1023).
+select hasnt_column('public', 'parts', 'embedding', 'parts.embedding (1536) is dropped');
+select hasnt_column('public', 'parts', 'embedding_hash', 'parts.embedding_hash (1536 cache key) is dropped');
+select hasnt_column('public', 'persons', 'embedding', 'persons.embedding (1536) is dropped');
+select hasnt_column('public', 'persons', 'embedding_hash', 'persons.embedding_hash (1536 cache key) is dropped');
 
 -- These were column-list comparisons, derived from information_schema so that a re-grant
 -- could not silently omit a column -- which had already happened once, when the first
@@ -111,19 +119,19 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
 
 select throws_ok(
-  $$ update public.parts set embedding_hash = 'forged'
+  $$ update public.parts set embedding_1024_hash = 'forged'
       where id = 'aaaaaaaa-0000-0000-0000-000000000001' $$,
   '42501',
   null,
-  'authenticated cannot write parts.embedding_hash'
+  'authenticated cannot write parts.embedding_1024_hash'
 );
 
 select throws_ok(
-  $$ update public.persons set embedding_hash = 'forged'
+  $$ update public.persons set embedding_1024_hash = 'forged'
       where id = 'bbbbbbbb-0000-0000-0000-000000000001' $$,
   '42501',
   null,
-  'authenticated cannot write persons.embedding_hash'
+  'authenticated cannot write persons.embedding_1024_hash'
 );
 
 -- This asserted `lives_ok` until 20260804000001 (GOO-334), on the principle that the

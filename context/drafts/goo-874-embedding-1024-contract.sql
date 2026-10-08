@@ -1,3 +1,4 @@
+-- APPLIED: this draft became the GOO-1023 migration *_embedding_1536_contract.sql (2026-10-08). Kept for history.
 -- DRAFT, NOT A MIGRATION. GOO-874's CONTRACT step: drop the 1536-wide embedding objects once
 -- nothing reads or writes them. It lives outside supabase/migrations/ on purpose: merging a file
 -- there applies it to production within minutes (backend/CLAUDE.md), and this one is
@@ -14,9 +15,11 @@
 --      entries, corpus, parts and persons. Run it AFTER the flip, so it also covers entries the
 --      gateway embedded between the first backfill and the flip.
 --   3. The deployed web MCP route accepts 1024 only: EMBED_QUERY_DIMENSIONS = [1024] and
---      SEARCH_RPC_BY_WIDTH without 1536 (apps/goodparts-web). backend/scripts/
---      embed-query-width.test.mjs fails the contract PR until both say so, because the route
---      would otherwise accept a width whose RPC this drops.
+--      SEARCH_RPC_BY_WIDTH without 1536 (apps/goodparts-web). Corrected in GOO-1023: as first
+--      written, backend/scripts/embed-query-width.test.mjs did NOT fail the contract PR here; it
+--      read only `create or replace function`, so the old migrations kept declaring
+--      search_entries at 1536 after the drop. GOO-1023 made a `drop function` reset the
+--      declared width, and only from then does the test fail while the route maps a dropped RPC.
 --   4. Production embed-query returns 1024 (GOO-873 deployed). No app bundle calls
 --      search_entries: the only caller is the web route (apps/goodparts/src has no width).
 --   5. pgTAP: delete the 1536 assertions in embedding_1024_expand_test.sql, search_entries_test.sql

@@ -32,8 +32,8 @@ export function resolveLlmProvider(value: string | undefined): LlmProviderName {
 
 /**
  * The embedding width must be Titan V2's 1024. Any other value would write vectors the schema's
- * halfvec(1024) columns refuse, or reach for the legacy 1536 columns the contract step
- * (GOO-874) drops, so it stops the boot.
+ * halfvec(1024) columns refuse (the legacy 1536 columns were dropped by GOO-1023), so it stops
+ * the boot.
  */
 export function assertEmbeddingDimensions(dimensions: number): void {
   if (dimensions === EMBED_DIMENSIONS) return;

@@ -35,6 +35,30 @@
   Bedrock call, llm_calls recording and errors are unchanged. Tests now also pin the legacy
   path's error replies (404 `part_not_found`, 500 `lookup_failed`), which had no test before.
 - Tests assert each inline path makes zero content-table reads. No deploy.
+## 2026-10-08 — The 1536 embedding objects are dropped (GOO-1023, GOO-874 step 7, decision 031 step 2)
+
+- New migration `*_embedding_1536_contract.sql`, from the GOO-874 contract draft. Irreversible.
+  Its guard refuses to run while any row has a 1536 vector and no 1024 one; production had 0
+  pending everywhere (1536 vectors on 78 entries, 22 corpus rows, 14 parts, 13 persons, all also
+  at 1024). It drops `search_entries(halfvec, integer)` and the six 1536 columns (`entries`,
+  `parts_knowledge_base`, `parts` and `persons`, with the two hash columns), which takes
+  `entries_embedding_idx` and `parts_kb_embedding_idx` with them. Every `_1024` object,
+  `entries.embedded_at` and `export_account_data`'s dropped-key list are unchanged.
+- **Snapshot scrub.** The same migration removes `embedding` and `embedding_hash` from both sides
+  of every `part_merge_history.snapshot`, which held whole pre-drop part rows and so still carried
+  1536 vectors. Undo-merge still works on a scrubbed snapshot.
+- **Worker: the 1024 backfill is deleted** (`src/reembed.ts`, `scripts/reembed-1024.ts`,
+  `src/reembed-disclosure.ts` and their unit and integration tests). It read the 1536 columns as its
+  pending set. `embedding-width.test.ts` no longer exempts any file from the legacy-column scan.
+  `backend-worker.yml` drops the `subprocessors.json` path filter, which only the disclosure test
+  needed, and `workflow-detect-coverage.test.mjs` drops its pin.
+- `embed-query-width.test.mjs` treats `drop function [if exists] public.<rpc>(` as ending that
+  RPC's declared width, so it now fails if the web route maps a width to a dropped RPC. The
+  draft's precondition 3 had claimed it already did.
+- pgTAP: `search_entries_test.sql` is deleted; the expand and entity-cache tests assert the 1024
+  objects absolutely and the 1536 objects' absence.
+- Docs: `CLAUDE.md`, `README.md`, decision 008 (dated amendment) and the GOO-874 runbook (step 7
+  done) describe one width.
 
 ## 2026-10-08 — Content-key review fixes (GOO-1024)
 
