@@ -81,7 +81,9 @@ Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes
 - **Decrypt and GenerateDataKey:** allowed only to `HostRole` (`infrastructure.yaml:31`), conditioned on the encryption-context keys. Explicit Deny for every other principal.
 - **Admin roles:** may administer the key but cannot decrypt.
 - **Break-glass role:** requires MFA and raises an alarm when assumed.
-- **DynamoDB key table:** `GetItem`, `PutItem` (only `attribute_not_exists`), `UpdateItem` and `DeleteItem` for `HostRole`. The table has deletion protection and 7-day PITR.
+- **DynamoDB key table:** `GetItem`, `PutItem` and `UpdateItem` for `HostRole`, and never `DeleteItem`: `GoodPartsContentKey` explicitly denies `DeleteItem`, `BatchWriteItem` and `PartiQLDelete` on the table, so no other policy attached to `HostRole` can grant one. Deletion writes a permanent tombstone with `UpdateItem` (see "Crypto-shredding"). The table has deletion protection and 7-day PITR.
+  - **What IAM cannot enforce:** the explicit Deny only prevents removing the item. IAM has no condition key for a `ConditionExpression`, so it cannot make `PutItem` or `UpdateItem` conditional, and keeping a tombstone permanent is the code's job: the create stays conditional on `attribute_not_exists`, no write may overwrite a tombstone, and every `UpdateItem` other than the tombstone write itself must condition on `status <> 'deleted'`.
+  - **Strongly consistent reads:** every `GetItem`, including the re-read after a conditional create, uses `ConsistentRead: true`. An eventually consistent read can return the item as it was before a recent write, so a read just after the tombstone could return the pre-tombstone record and its wraps.
 - **Alarms** (CloudTrail management events plus EventBridge):
   - Decrypt by any principal other than `HostRole`
   - `ScheduleKeyDeletion`, `DisableKey` or `PutKeyPolicy`
@@ -97,10 +99,11 @@ Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes
 - A user's DEK is rotated only on suspected compromise: write version N+1, then a lazy `rekey_user` job re-encrypts old rows.
 
 **Crypto-shredding on deletion:**
-- Account deletion deletes the rows and the DynamoDB key item, and marks `status=deleted` so the vault refuses to unwrap.
+- Account deletion deletes the rows and writes a permanent tombstone over the DynamoDB key item: an `UpdateItem` that sets `status=deleted` and REMOVEs every wrapped-DEK attribute. The vault refuses to unwrap it. The item is never removed with `DeleteItem`, which `HostRole` is denied. That Deny is all IAM contributes: no IAM policy can stop a `PutItem` or `UpdateItem` from overwriting the tombstone, so the code keeps it permanent (see "DynamoDB key table" above).
+- *Amended in GOO-1025 review:* the item becomes the tombstone, never removed outright. An absent item reads as a new user, so a late pipeline, backfill or claim job would mint a fresh DEK for the deleted id. The tombstone also fails the `attribute_not_exists` create, so no key is ever created for that id again. Shredding is the removal of the wraps; the item stays.
 - Supabase backups and PITR copies become undecryptable once DynamoDB's 7-day recovery window passes. There is deliberately no second copy of the wrap in SSM, because that copy would defeat the shredding.
 
-**Anonymous-to-Apple claim:** the worker re-encrypts the anonymous user's rows under the target user's DEK before `claim_anonymous_data` folds them, then deletes the anonymous user's key.
+**Anonymous-to-Apple claim:** the worker re-encrypts the anonymous user's rows under the target user's DEK before `claim_anonymous_data` folds them, then tombstones the anonymous user's key item the same way.
 
 ## Cost and latency
 
@@ -164,7 +167,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 11. **Vault entry writes and import (M).** Submit, letters (port `assert_letter_addressee`), visits, prompt resolve, relationship, and a TypeScript port of `parse_import_entry` using the pgTAP cases as fixtures. *Deps: 7.*
 12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
-14. **Deletion and claim key handling (S).** DynamoDB delete and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
+14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
 15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*

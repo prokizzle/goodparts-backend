@@ -85,6 +85,80 @@
   - **Trail prerequisite:** the alarms fire only if an account trail logs KMS read events.
     The README lists this as a prerequisite; this change could not verify it read-only.
 
+## 2026-10-08 — Key-table reads are strongly consistent; tombstone permanence is the code's (GOO-1025 review)
+
+- The `UserKeyStore` contract now requires `get`, including the keyring's re-read after
+  `createIfAbsent`, to use `ConsistentRead: true`. An eventually consistent read just after
+  `markDeleted` could return the pre-tombstone record and its wraps.
+- Decision 031, the AWS README and `ports.ts` now say what the IAM Deny does not cover: it only
+  prevents removing the item. IAM cannot require a condition on `PutItem` or `UpdateItem`, so
+  the code keeps the tombstone permanent: the create stays conditional on
+  `attribute_not_exists`, no write overwrites a tombstone, and every other `UpdateItem`
+  conditions on `status <> 'deleted'`.
+- `markDeleted` is described the same way everywhere: an `UpdateItem` that sets
+  `status=deleted` and REMOVEs every wrapped-DEK attribute. Documentation only; no code change.
+
+## 2026-10-08 — Tombstones cannot be deleted; a forget rejects loads in flight (GOO-1025 review)
+
+- `GoodPartsContentKey` no longer grants `HostRole` `dynamodb:DeleteItem` on `goodparts-user-keys`,
+  and explicitly denies `DeleteItem`, `BatchWriteItem` and `PartiQLDelete` there. Shredding
+  writes the tombstone with `UpdateItem`. Decision 031 and the AWS README say so; an existing
+  policy needs `aws iam create-policy-version --set-as-default`.
+- `Keyring` keeps a per-user load generation that `forget`, `shred` and `clear` bump. A load whose
+  user was forgotten while it ran zeroes what it unwrapped and rejects with the new
+  `KeysForgottenError`, as does every caller sharing it; previously it still resolved with a
+  live `KeySet` after a shred. Other users' loads are untouched, and a load started after the
+  forget does not join the doomed one. 134 tests in `src/crypto/`, still 100% covered.
+
+## 2026-10-08 — Crypto-shredding keeps a permanent tombstone (GOO-1025 review)
+
+- The `UserKeyStore` port read a missing item as "new user", so if account deletion removed the
+  key item, any late `currentKeys` call (a pipeline still running, a backfill or claim job) would
+  create a fresh version-1 DEK for the deleted id and leave data sealed under it readable.
+- The port contract now requires a tombstone: new `markDeleted(userId)` is an `UpdateItem` that
+  sets `status=deleted` and REMOVEs every wrapped-DEK attribute, nothing removes it, `get` returns null only for an id
+  never written, and the conditional create fails on a tombstone. It works for a user who never
+  had a key, so one can never be created later.
+- New `Keyring.shred(userId)` writes the tombstone and forgets the user's cached keys. A deletion
+  that lands between the keyring's null read and its create wins: the create is refused, the
+  generated DEK is zeroed, and the call throws `KeyShreddedError`.
+- Decision 031's shredding bullet is amended to say the key item becomes a tombstone rather than
+  being deleted. Four new keyring tests (126 in `src/crypto/`, still 100% covered).
+
+## 2026-10-08 — Crypto library for application-level encryption (GOO-1025)
+
+- Step 4 of decision 031. New `worker/src/crypto/`, `node:crypto` only, with no AWS SDK added
+  and nothing calling it yet:
+  - `Keyring`: per-user DEKs through two ports, `KmsPort` (GenerateDataKey/Decrypt with context
+    `{app, purpose: "user-dek", user_id}`) and `UserKeyStore` (the DynamoDB table; create is
+    conditional). The concrete AWS adapters come with the first caller. Sub-keys are cached in an
+    LRU (500 entries, 10 minutes) and zeroed on eviction, `forget` or `clear`. The DEK is zeroed
+    once its sub-keys are derived. Concurrent misses share one KMS call. A `deleted` record is
+    refused (crypto-shredding), and a load in flight across `forget` is not cached.
+  - Sub-keys `k_enc`, `k_bidx` and `k_hash` come from HKDF-SHA256 with an empty salt and info
+    `goodparts|<label>|<user_id>|v<n>`.
+  - `seal`/`open`: AES-256-GCM, `0x01 | key_version u16 BE | nonce[12] | ct | tag[16]`, AAD
+    `goodparts|<table>.<column>|<user_id>|v<n>`. The user comes from the KeySet. Every failure
+    is a `FieldOpenError` with a coarse reason (`truncated`, `unknown_format`,
+    `key_version_mismatch`, `auth_failed`).
+  - A KeySet zeroed by eviction throws on use instead of sealing under zeros.
+  - `blindIndex`: HMAC-SHA256(k_bidx) truncated to 16 bytes, over
+    `goodparts|bidx|<table>.<column>|<value>`. `nameBlindIndex` canonicalises first.
+    `contentHash`: HMAC-SHA256(k_hash) hex, for `embedding*_hash`.
+  - `canonicalizeName`: a byte-for-byte port of `public.canonicalize_part_name`. Postgres'
+    `\s` differs from JavaScript's (U+001C..U+001F and U+0085 in, U+FEFF out), and only
+    U+0130 and U+212A lower to ASCII, so both sets are spelled out. `util.canonicalize`, which
+    the worker uses today, disagrees with the SQL on those characters and past 10 nested
+    suffixes; a unit test pins exactly those divergences.
+- Tests: 122 unit tests at 100% statement, branch, function and line coverage of
+  `src/crypto/`. They cover frozen vectors (HKDF checked against a hand-written RFC 5869, a
+  pinned field, blind index and hash), every flipped bit, wrong table, column, user, DEK and
+  version, every truncation length, and unknown formats.
+- 39 golden vectors in `__tests__/crypto/canonicalize-vectors.json`, taken from Postgres.
+  `canonicalize-parity.integration.test.ts` checks them against the live function, and checks
+  every code point's `\s`, case-fold and `lower()` behaviour and 2,000 random names. It is
+  read-only and skips when no database answers.
+
 ## 2026-10-08 — Decision 031: application-level envelope encryption with AWS KMS (GOO-1012)
 
 - `context/decisions/031-application-level-encryption-kms.md` records the design spike and Nick's

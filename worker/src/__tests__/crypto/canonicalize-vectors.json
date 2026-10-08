@@ -1,0 +1,200 @@
+{
+  "source": "public.canonicalize_part_name, PostgreSQL 17.6 en_US.UTF-8 (local Supabase stack)",
+  "vectors": [
+    {
+      "label": "plain two words",
+      "input": "The Critic",
+      "expected": "the_critic"
+    },
+    {
+      "label": "already canonical",
+      "input": "inner_child",
+      "expected": "inner_child"
+    },
+    {
+      "label": "role suffix",
+      "input": "Inner Child (EXILE)",
+      "expected": "inner_child"
+    },
+    {
+      "label": "role suffix lowercase",
+      "input": "inner child (exile)",
+      "expected": "inner_child"
+    },
+    {
+      "label": "role suffix mixed case",
+      "input": "Inner Child (Exile)",
+      "expected": "inner_child"
+    },
+    {
+      "label": "every role",
+      "input": "A (PROTECTOR) B (EXILE) C (FIREFIGHTER) D (MANAGER) E (SELF) F (UNKNOWN)",
+      "expected": "abcdef"
+    },
+    {
+      "label": "adjacent suffixes",
+      "input": "Name (EXILE)(MANAGER)",
+      "expected": "name"
+    },
+    {
+      "label": "suffix in the middle joins words",
+      "input": "a (self) b",
+      "expected": "ab"
+    },
+    {
+      "label": "suffix without spaces",
+      "input": "A(PROTECTOR)B",
+      "expected": "ab"
+    },
+    {
+      "label": "unknown role kept",
+      "input": "The Judge (CRITIC)",
+      "expected": "the_judge_critic"
+    },
+    {
+      "label": "only a suffix",
+      "input": "(SELF)",
+      "expected": ""
+    },
+    {
+      "label": "surrounding spaces",
+      "input": "   The Worrier   ",
+      "expected": "the_worrier"
+    },
+    {
+      "label": "punctuation runs",
+      "input": "The -- Worrier!!",
+      "expected": "the_worrier"
+    },
+    {
+      "label": "apostrophe",
+      "input": "Mom's Voice",
+      "expected": "mom_s_voice"
+    },
+    {
+      "label": "digits",
+      "input": "Part 42",
+      "expected": "part_42"
+    },
+    {
+      "label": "leading and trailing underscores",
+      "input": "___",
+      "expected": ""
+    },
+    {
+      "label": "empty",
+      "input": "",
+      "expected": ""
+    },
+    {
+      "label": "accented letters drop",
+      "input": "Zo\u00eb",
+      "expected": "zo"
+    },
+    {
+      "label": "all non-ascii",
+      "input": "\u00c0\u00c9\u00ce",
+      "expected": ""
+    },
+    {
+      "label": "capital I with dot",
+      "input": "\u0130stanbul Part",
+      "expected": "i_stanbul_part"
+    },
+    {
+      "label": "kelvin sign lowers to k",
+      "input": "\u212aate",
+      "expected": "kate"
+    },
+    {
+      "label": "long s is not S",
+      "input": "X (\u017fELF)",
+      "expected": "x_elf"
+    },
+    {
+      "label": "kelvin is not K in a role",
+      "input": "X (UN\u212aNOWN)",
+      "expected": "x_unknown"
+    },
+    {
+      "label": "emoji",
+      "input": "Sad \ud83d\ude22 Part",
+      "expected": "sad_part"
+    },
+    {
+      "label": "cjk",
+      "input": "\u5185\u5728 Part",
+      "expected": "part"
+    },
+    {
+      "label": "nbsp around suffix",
+      "input": "A\u00a0(EXILE)\u00a0B",
+      "expected": "ab"
+    },
+    {
+      "label": "NEL around suffix (pg \\s, not js \\s)",
+      "input": "A\u0085(SELF)\u0085B",
+      "expected": "ab"
+    },
+    {
+      "label": "U+001C around suffix (pg \\s, not js \\s)",
+      "input": "A\u001c(SELF)\u001cB",
+      "expected": "ab"
+    },
+    {
+      "label": "U+001F around suffix",
+      "input": "A\u001f(SELF)\u001fB",
+      "expected": "ab"
+    },
+    {
+      "label": "BOM around suffix (js \\s, not pg \\s)",
+      "input": "A\ufeff(SELF)\ufeffB",
+      "expected": "a_b"
+    },
+    {
+      "label": "ideographic space around suffix",
+      "input": "A\u3000(SELF)\u3000B",
+      "expected": "ab"
+    },
+    {
+      "label": "line separator around suffix",
+      "input": "A\u2028(SELF)\u2028B",
+      "expected": "ab"
+    },
+    {
+      "label": "tab and newline",
+      "input": "\tThe\nCritic\r",
+      "expected": "the_critic"
+    },
+    {
+      "label": "nested suffix",
+      "input": "(SE(EXILE)LF)",
+      "expected": ""
+    },
+    {
+      "label": "nested 10 deep",
+      "input": "(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)",
+      "expected": ""
+    },
+    {
+      "label": "nested 11 deep (pg stops after 10 passes)",
+      "input": "(SE(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)LF)",
+      "expected": "self"
+    },
+    {
+      "label": "interleaved nesting",
+      "input": "(SE(SE(SE(SE(SE(EX(SELF)ILE)LF)LF)LF)LF)LF)",
+      "expected": ""
+    },
+    {
+      "label": "long name",
+      "input": "Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Long",
+      "expected": "very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_very_long"
+    },
+    {
+      "label": "null",
+      "input": null,
+      "expected": ""
+    }
+  ]
+}

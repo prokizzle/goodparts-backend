@@ -136,8 +136,18 @@ Both carry `DeletionPolicy: Retain`. Losing the key makes all sealed content unr
   denied `CreateGrant`, since a grant would bypass the policy.
 - **The table.** Partition key `user_id`, on-demand billing, deletion protection, and
   point-in-time recovery for 7 days. 7 days is the crypto-shred window: a deleted user's key is
-  unrecoverable once it passes. Table encryption uses the AWS-owned key, because the items are
-  already wrapped by the content key.
+  unrecoverable once it passes. Deleting a user writes a permanent tombstone over their item:
+  an `UpdateItem` that sets `status=deleted` and REMOVEs every wrapped-DEK attribute. The item
+  itself is never deleted, because an absent item would read as a new user and get a fresh key.
+  `GoodPartsContentKey` grants `HostRole` only `GetItem`, `PutItem` and `UpdateItem` on the
+  table, and explicitly denies `DeleteItem`, `BatchWriteItem` and `PartiQLDelete`, so no policy
+  added to `HostRole` later can grant a delete. That Deny only prevents removing the item. IAM
+  cannot require a condition on `PutItem` or `UpdateItem`, so keeping the tombstone permanent
+  is the code's job: the create stays conditional on `attribute_not_exists`, no write may
+  overwrite a tombstone, and every other `UpdateItem` must condition on `status <> 'deleted'`.
+  Every read uses `ConsistentRead: true`: an eventually consistent read just after the
+  tombstone could still return the pre-tombstone item and its wraps. Table encryption uses the
+  AWS-owned key, because the items are already wrapped by the content key.
 - **Alarms.** EventBridge rules publish to the `SecurityAlerts` SNS topic (stack output
   `SecurityAlertsTopic`). They fire on:
   - a crypto call on the key by anyone other than `HostRole`;
@@ -182,6 +192,9 @@ aws iam put-role-policy --role-name GoodPartsContentBreakGlass \
 aws iam create-policy --policy-name GoodPartsContentKey \
   --description 'GoodParts worker host: user-DEK table and alias/goodparts-content (decision 031)' \
   --policy-document file://worker/aws/content-key-policy.json
+#    If the policy already exists, publish the edited document as its new default version:
+#    aws iam create-policy-version --set-as-default --policy-document file://worker/aws/content-key-policy.json \
+#      --policy-arn arn:aws:iam::063331380238:policy/GoodPartsContentKey
 # 3. Review, then apply. The dry run must list only Add rows for ContentKey, ContentKeyAlias,
 #    UserKeysTable, SecurityAlerts, SecurityAlertsPolicy and the five *Alarm rules, plus the
 #    HostRole modification. Any Host, SecurityGroup or WorkerIp row means stop.

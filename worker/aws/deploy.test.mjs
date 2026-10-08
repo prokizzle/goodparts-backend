@@ -316,7 +316,7 @@ describe("content key infrastructure (decision 031, GOO-1024)", () => {
   });
   it("attaches GoodPartsContentKey to HostRole, scoped to the alias, the context and the table", () => {
     expect(resource("HostRole")).toContain("policy/GoodPartsContentKey");
-    const { Statement: [kms, table, ...rest] } = json("content-key-policy.json");
+    const { Statement: [kms, table, tombstones, ...rest] } = json("content-key-policy.json");
     expect(rest).toEqual([]);
     expect(kms.Action).toEqual(["kms:Decrypt", "kms:GenerateDataKey"]);
     expect(kms.Condition).toEqual({
@@ -324,8 +324,15 @@ describe("content key infrastructure (decision 031, GOO-1024)", () => {
       StringEquals: { "kms:EncryptionContext:app": "goodparts", "kms:EncryptionContext:purpose": "user-dek" },
       Null: { "kms:EncryptionContext:user_id": "false", "aws:Ec2InstanceSourceVpc": "false" },
     });
-    expect(table.Action).toEqual(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]);
+    // No DeleteItem: shredding writes a permanent tombstone (UpdateItem). An absent item would
+    // read as a new user and mint a fresh DEK for the deleted id.
+    expect(table.Effect).toBe("Allow");
+    expect(table.Action).toEqual(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]);
     expect(table.Resource).toBe("arn:aws:dynamodb:us-east-1:063331380238:table/goodparts-user-keys");
+    // And an explicit Deny, so no other policy later attached to HostRole can grant a delete.
+    expect(tombstones.Effect).toBe("Deny");
+    expect(tombstones.Action).toEqual(["dynamodb:DeleteItem", "dynamodb:BatchWriteItem", "dynamodb:PartiQLDelete"]);
+    expect(tombstones.Resource).toBe(table.Resource);
   });
   it("lets the break-glass role be assumed only with MFA, and only to read one key", () => {
     const [trust] = json("content-break-glass-trust.json").Statement;

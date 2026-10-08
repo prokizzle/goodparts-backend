@@ -29,8 +29,17 @@
       "Action": [
         "dynamodb:GetItem",
         "dynamodb:PutItem",
-        "dynamodb:UpdateItem",
-        "dynamodb:DeleteItem"
+        "dynamodb:UpdateItem"
+      ],
+      "Resource": "arn:aws:dynamodb:us-east-1:063331380238:table/goodparts-user-keys"
+    },
+    {
+      "Sid": "TombstonesArePermanent",
+      "Effect": "Deny",
+      "Action": [
+        "dynamodb:DeleteItem",
+        "dynamodb:BatchWriteItem",
+        "dynamodb:PartiQLDelete"
       ],
       "Resource": "arn:aws:dynamodb:us-east-1:063331380238:table/goodparts-user-keys"
     }
