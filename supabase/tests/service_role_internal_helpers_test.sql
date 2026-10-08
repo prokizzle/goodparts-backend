@@ -11,10 +11,13 @@
 --   3. the two functions that ARE called with a service key keep their grant and still run,
 --      and service_role is refused by the helpers themselves.
 --
+-- revoke_analytics_consent (GOO-969) acts only on the caller's own auth.uid() as well, so it
+-- follows the same rule: section 1 pins its grants and section 3 its refusal.
+--
 -- operator_delete_account_test covers the other register_goodparts_residue caller,
 -- delete_account_core, as service_role.
 begin;
-select plan(20);
+select plan(21);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('0a926000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000',
@@ -58,11 +61,13 @@ select set_eq(
                       'public.lock_account_for_write(uuid)'::regprocedure,
                       'public.try_lock_account_for_write(uuid)'::regprocedure,
                       'public.revoke_connector_sharing(text)'::regprocedure,
-                      'public.connector_session_live()'::regprocedure)
+                      'public.connector_session_live()'::regprocedure,
+                      'public.revoke_analytics_consent(text, text)'::regprocedure)
         and a.grantee <> p.proowner $$,
   $$ values ('revoke_connector_sharing(text)', 'authenticated'),
-            ('connector_session_live()',       'authenticated') $$,
-  'the fifteen helpers grant EXECUTE to no role but authenticated on the two caller-scoped ones');
+            ('connector_session_live()',       'authenticated'),
+            ('revoke_analytics_consent(text,text)', 'authenticated') $$,
+  'the fifteen helpers and revoke_analytics_consent grant EXECUTE to no role but authenticated on the three caller-scoped ones');
 
 -- ---------------------------------------------------------------------------
 -- 2. Each revoked helper's definer caller, run by the account it acts on.
@@ -127,6 +132,8 @@ select throws_ok($$ select public.delete_app_data_goodparts('0a926000-0000-0000-
   '42501', null, 'service_role: delete_app_data_goodparts is refused');
 select throws_ok($$ select public.lock_account_for_write('0a926000-0000-0000-0000-0000000000a1') $$,
   '42501', null, 'service_role: lock_account_for_write is refused');
+select throws_ok($$ select public.revoke_analytics_consent('goodparts', 'goo926-key') $$,
+  '42501', null, 'service_role: revoke_analytics_consent is refused');
 reset role;
 
 -- The reconcile jobs take the account lock through try_lock_account_for_write. They run from cron as

@@ -142,6 +142,7 @@ select set_eq(
     'reinstate_account_processing(text)',
     'reinstate_account_processing(text,text)',
     'revoke_connector_sharing(text)',
+    'revoke_analytics_consent(text,text)',
     'revoke_consent(text,text)',
     'submit_rights_request(text)',
     'withdraw_account_processing(text)',
@@ -169,6 +170,7 @@ select set_eq(
     'processing_withdrawn_for_me(text,text)',
     'reinstate_account_processing(text,text)',
     'revoke_connector_sharing(text)',
+    'revoke_analytics_consent(text,text)',
     'revoke_consent(text,text)',
     'withdraw_account_processing(text,text)'
   ],
@@ -206,6 +208,7 @@ select set_eq(
     'grant_consent(text,text,text,text,text,text,timestamp with time zone)',
     'reinstate_account_processing(text)',
     'reinstate_account_processing(text,text)',
+    'revoke_analytics_consent(text,text)',
     'revoke_consent(text,text)',
     'submit_rights_request(text)',
     'withdraw_account_processing(text)',

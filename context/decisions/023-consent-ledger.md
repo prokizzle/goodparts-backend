@@ -184,3 +184,34 @@ flagged `carried`, so the export includes them; the app never restores from one.
   - The session check fails closed: during an Auth outage the MCP server answers every connector
     call with a 401, and ChatGPT may ask the person to reconnect a healthy connection, as the
     withdrawal gate already can.
+- **Amendment 2026-10-08 (GOO-969): the `analytics` kind** (`20261008000200_analytics_consent.sql`).
+  The ledger records consent to product analytics (PostHog) per app, against the disclosure Nick
+  signed on 2026-10-08. Every processing withdrawal of either scope stamps the app's live analytics
+  rows and refuses new ones; turning analytics off is not a withdrawal and files none.
+  - **Superseded grants.** `grant_consent` refuses an analytics grant (`analytics_grant_superseded`,
+    P0001) whose `granted_at` is not strictly later than the account holder's latest analytics
+    revoke in that app, on an own row, a carried row, or the account's marker. A grant given
+    offline on one device must not come back live past "off" on another. At an equal instant the
+    off wins. A resend of a recorded grant (same client key) still returns its row. The app drops
+    a superseded grant and shows the toggle off.
+  - **`profiles.analytics_revoked_at`** (`{app: timestamptz}`) is the marker: every off writes it,
+    whether or not a live row was there to stamp, so an off that replaced an unsent grant still
+    refuses an older grant from another device. It never moves back: the instant is taken under
+    the account lock (`clock_timestamp()`, strictly after the marker it replaces), not at
+    transaction start, and the write keeps the later of the two.
+  - **`profiles.analytics_revoke_receipt`** (`{app: {client_key, at, previous_at, stamped_ids}}`)
+    keeps what the latest off in each app did. Server-written, like the marker.
+  - **`revoke_analytics_consent(p_app, p_client_key)`** is the one analytics off. It stamps the
+    caller's live analytics rows, own and carried, writes the marker and the receipt, and answers
+    `{at, previous_at, stamped_ids}`. A resend under the latest off's client key replays that
+    answer and stamps nothing. `revoke_consent('analytics', app)` goes through it with no key.
+    The app gives every off its own client key: an off that replaces an earlier unrecorded off of
+    the same device sends that one first under its own key, then itself, so a replay never
+    hides a grant made elsewhere between the two. A grant that replaced the device's own
+    unrecorded off is ordered after it from the answer alone: only the rows it stamped count as
+    seen, and the grant is re-timed past it only when `previous_at` was a marker the device knew.
+  - **Residual window (GOO-1015).** `granted_at` is the device's clock and the revoke instant the
+    server's. A grant given just before an off on another device, sent from a device whose clock
+    runs fast, can still land live. The app narrows it by refusing to send a grant when the ledger
+    shows a revoked row its maker had not seen; closing it needs a server-side comparison by row
+    id, tracked in GOO-1015.

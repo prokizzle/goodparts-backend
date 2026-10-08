@@ -252,6 +252,9 @@ select set_eq(
        ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
+       -- GOO-969: turning analytics off, with its answer. Takes the account from auth.uid(),
+       -- asserts the expected caller, refuses a connector token and files no withdrawal.
+       ('revoke_analytics_consent(text,text)',               'authenticated'),
        -- GOO-901: records an in-app ChatGPT disconnect. Stamps only the caller's own
        -- web_oauth_consent sharing rows, asserts the expected caller and refuses a connector
        -- token; it is not a withdrawal door.

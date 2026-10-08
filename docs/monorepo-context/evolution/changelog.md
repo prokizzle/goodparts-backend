@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-08 — Analytics consent: ledger kind and disclosure (GOO-969)
+
+- Backend: the consent ledger gains the `analytics` kind. A new migration seeds the GoodParts analytics
+  disclosure that Nick signed on 2026-10-08, along with its manifest row. Every processing withdrawal
+  revokes the analytics grant and refuses new ones. Turning analytics off files no withdrawal: it
+  goes through the new `revoke_analytics_consent(app, client_key)`, which records the off in
+  `profiles.analytics_revoked_at` and its answer in `profiles.analytics_revoke_receipt`, so a
+  grant older than the off is refused and a resend of the same off replays its answer.
+  `backend/context/evolution/changelog.md` has the details. The migration applies to production
+  when the PR merges.
+
 ## 2026-10-08 — Breach runbook: sole incident official, vendor notice log (GOO-667)
 
 - `context/compliance/breach-runbook.md`: Nick is the sole designated incident official (company

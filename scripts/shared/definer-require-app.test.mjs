@@ -201,10 +201,27 @@ test('every client-callable SECURITY DEFINER function a later migration defines 
   assert.deepEqual(laterViolations(migrations), []);
 });
 
-test("the guard migration's targets are the pgTAP coverage test's two classes", () => {
+/**
+ * The client-callable definer functions migrations after the guard's add, as `<class> <sig>`: the
+ * class their guard names (`all` when it admits becomingone, else `gp`).
+ */
+export function laterTargets(migrations, known) {
+  const added = migrations.filter((m) => m.name > GUARD_MIGRATION).flatMap(({ sql }) =>
+    functionDefinitions(sql).flatMap((def) => {
+      const sig = `${def.name}(${def.signature})`;
+      const apps = /private\.require_app\(([^)]*)\)/i.exec(def.body)?.[1];
+      if (!apps || known.has(sig) || !clientCallable(sql, def.name, def.signature, def.offset)) return [];
+      return [`${apps.includes('becomingone') ? 'all' : 'gp'} ${sig}`];
+    }));
+  return [...new Set(added)];
+}
+
+test("the guard migration's targets, and those added since, are the pgTAP coverage test's two classes", () => {
   const guard = readFileSync(new URL(GUARD_MIGRATION, MIGRATIONS), 'utf8');
-  const targets = [...guard.matchAll(/array\['public\.([^']+)', '(gp|all)'/g)]
-    .map(([, sig, cls]) => `${cls} ${sig}`).sort();
+  const guarded = [...guard.matchAll(/array\['public\.([^']+)', '(gp|all)'/g)];
+  const added = laterTargets(readMigrations(MIGRATIONS), new Set(guarded.map(([, sig]) => sig)));
+  assert.equal(guarded.length, 58);
+  const targets = [...guarded.map(([, sig, cls]) => `${cls} ${sig}`), ...added].sort();
   const coverage = readFileSync(COVERAGE_TEST, 'utf8');
   const classes = [...coverage.matchAll(/goo856_apps\(f\) = '([^$]*?)' \$\$,\s*array\[([\s\S]*?)\n\s*\]/g)];
   assert.equal(classes.length, 2, 'the coverage test pins two classes');
@@ -212,8 +229,25 @@ test("the guard migration's targets are the pgTAP coverage test's two classes", 
     const cls = apps.includes('becomingone') ? 'all' : 'gp';
     return [...list.matchAll(/'([^']+)'/g)].map(([, sig]) => `${cls} ${sig}`);
   }).sort();
-  assert.equal(targets.length, 58);
   assert.deepEqual(targets, pinned);
+});
+
+test('a later guarded client-callable function joins its class; a known or closed one does not', () => {
+  const fn = (name, apps, grants) => `create function public.${name}(p text) returns int language plpgsql security definer as $$
+declare
+  goo856_app constant boolean := private.require_app(${apps});
+begin
+  return 1;
+end;
+$$;
+${grants}`;
+  const closed = 'revoke all on function public.shut(text) from public, anon, authenticated;';
+  const migrations = [
+    { name: '00000000000000_early.sql', sql: fn('early', "'goodparts'", '') },
+    { name: '20991231000000_later.sql', sql: [fn('wide', "'goodparts', 'becomingone'", ''), fn('narrow', "'goodparts'", ''),
+      fn('known', "'goodparts'", ''), fn('shut', "'goodparts'", closed)].join('\n') },
+  ];
+  assert.deepEqual(laterTargets(migrations, new Set(['known(text)'])).sort(), ['all wide(text)', 'gp narrow(text)']);
 });
 
 // ---- The checker -------------------------------------------------------------------------------

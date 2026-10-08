@@ -199,8 +199,8 @@ select is(
     where v = '42501 app_not_allowed'),
   '{}'::text[],
   'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 27,
-  'B covered all 27 account-wide RPCs');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 28,
+  'B covered all 28 account-wide RPCs');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);
@@ -214,6 +214,7 @@ insert into goo856_destructive values
   ($$ select public.reinstate_account_processing('collection', 'goodparts') $$),
   ($$ select public.grant_consent('collection', 'goodparts', null, null, null, null, null) $$),
   ($$ select public.revoke_consent('collection', 'goodparts') $$),
+  ($$ select public.revoke_analytics_consent('goodparts', null) $$),
   ($$ select public.revoke_connector_sharing('goodparts') $$),
   ($$ select public.submit_rights_request('access') $$),
   ($$ select public.ack_security_notice(1) $$),
@@ -231,8 +232,8 @@ select is(
           not in ('42501 oauth_client_refused', '42501 export_refused_for_connector',
                   '42501 connector_revoke_refused_for_connector')),
   '{}'::text[],
-  'every destructive or account RPC refuses both connector tokens (16 overloads x 2 fixtures)');
-select is((select count(*)::int from goo856_destructive), 16, 'C covered all 16 not-connector overloads');
+  'every destructive or account RPC refuses both connector tokens (17 overloads x 2 fixtures)');
+select is((select count(*)::int from goo856_destructive), 17, 'C covered all 17 not-connector overloads');
 reset role;
 select is((select count(*)::int from auth.users where id = '0a856000-0000-0000-0000-0000000000a1'), 1,
   'the refused delete_account left the account in place');

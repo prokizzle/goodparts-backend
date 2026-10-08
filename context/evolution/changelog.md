@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-08 — Ledger kind `analytics` and its signed disclosure (GOO-969)
+
+- New migration `*_analytics_consent.sql` widens `consent_disclosures_kind_check` and
+  `consents_kind_check` to admit `analytics`. Each check is dropped, re-added NOT VALID and
+  validated in a separate statement. The migration seeds `('analytics', 'goodparts',
+  '2026-10-08')` with sha256 `a81beed8…2da39` of the app's `ANALYTICS_DISCLOSURE_TEXT` and
+  `published_at` 2026-10-08 07:54:28+00, the time Nick signed the text. `manifests/consent-disclosures.json`
+  has the same row, and so does the app copy generated from it.
+- `grant_consent` now accepts `analytics`. The grant is refused while a processing withdrawal of
+  either scope is active for that app. It is also refused when a withdrawal of either scope is
+  newer than the grant, even if that withdrawal was later reinstated. `revoke_consent('analytics', app)` marks the row
+  revoked by `account_holder` and files no processing withdrawal. `stamp_consents_on_withdrawal`
+  revokes the app's live analytics rows on a withdrawal of either scope. The claim branch of
+  `retain_consents_on_user_delete` does the same for a carried analytics row. Both client RPCs
+  are restated from their live definitions with GOO-856's guards unchanged, and owner, definer,
+  `search_path` and ACL are unchanged.
+- `grant_consent` refuses an analytics grant as `analytics_grant_superseded` when its
+  `granted_at` is not strictly later than the account holder's latest analytics off in that app:
+  a revoked own or carried row, or the new `profiles.analytics_revoked_at` marker
+  (`{app: timestamptz}`), which every off writes even when nothing was live to stamp.
+- New `revoke_analytics_consent(p_app, p_client_key)` (SECURITY DEFINER, GOO-856 guards,
+  EXECUTE for `authenticated`) is the one analytics off: it stamps the caller's live analytics
+  rows, own and carried, writes the marker, and answers `{at, previous_at, stamped_ids}`. The
+  answer is kept per app in the new `profiles.analytics_revoke_receipt` column, and a resend
+  under the latest off's client key replays it without stamping again.
+  `revoke_consent('analytics', app)` delegates to it with no key. Its instant is taken under the
+  account lock (`clock_timestamp()`, strictly after the marker it replaces) and the marker write
+  keeps the later value, so two racing offs never move the marker back or answer
+  `previous_at > at`. Decision 023 carries the amendment, with the GOO-1015 residual window.
+- `tests/consents_analytics_test.sql` (83 checks) covers the widened checks, the seed row,
+  grants and revokes as an authenticated user, refusal under each withdrawal scope and after a
+  reinstate, another app's withdrawal, claims with and without a destination withdrawal, and
+  live and disconnected connector tokens, the superseded-grant rule, `revoke_analytics_consent`'s
+  answer and replay, and an off that takes the lock second.
+
 ## 2026-10-08 — Stable insight identity: carry forward, never replace (GOO-1007, GOO-1004 PR 3)
 
 - `worker/src/stages/insight-gate.ts` adds `INSIGHT_LIFECYCLE` (maxActive 5, staleDays 60,
