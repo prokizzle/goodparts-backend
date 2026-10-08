@@ -63,6 +63,9 @@ insert into _assigned values
   ('public.claimed_revenuecat_customers.app_user_id', 'account'),
   ('public.processing_withdrawals.user_id', 'account'), ('public.profiles.user_id', 'account'),
   ('public.rate_limits.user_id', 'account'), ('public.rc_webhook_events.user_id', 'account'),
+  -- Which app each session belongs to (GOO-855): the session, not the app's data. A per-app
+  -- delete keeps the account and its sessions, so it keeps their bindings.
+  ('private.session_apps.user_id', 'account'),
   -- The account: records with no foreign key that outlive a per-app delete
   ('public.consents.user_id', 'account'), ('public.deletion_register.user_id', 'account'),
   ('public.rights_request_withdrawal_history.account_uid', 'account'),

@@ -29,7 +29,7 @@
 -- Extension-owned objects are excluded by pg_depend, not by name: the test runner installs
 -- pgTAP into public, and its views arrive carrying the same default grants.
 begin;
-select plan(16);
+select plan(18);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -514,6 +514,21 @@ select throws_ok(
   $$ select public.lock_account_for_write('b2222222-2222-2222-2222-222222222222') $$,
   '42501', null,
   'a client cannot hold another account''s write lock'
+);
+
+-- GOO-855: the session bind is service_role's (the bind-session edge function, which takes the uid
+-- and session from a verified JWT). A client calling it directly could name any session.
+select throws_ok(
+  $$ select public.bind_session_app('b2222222-2222-2222-2222-222222222222',
+                                    '00000000-0000-0000-0000-000000000855', 'goodparts', 'asserted') $$,
+  '42501', null,
+  'a client cannot bind a session to an app through PostgREST, its own or another account''s'
+);
+
+select throws_ok(
+  $$ select private.custom_access_token_hook('{"claims":{}}'::jsonb) $$,
+  '42501', null,
+  'a client cannot call the access token hook'
 );
 
 -- And the metered path still works: the budget is reachable through its RPC and nowhere else.

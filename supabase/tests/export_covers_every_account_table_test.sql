@@ -53,6 +53,7 @@ insert into _excluded values
   ('public.rate_limits', 'daily counters that reset; nothing the account said or chose'),
   ('public.rc_webhook_events', 'raw RevenueCat webhook payloads; the subscription state they set is exported in profile'),
   ('public.rights_request_withdrawal_history', 'the operator''s restricted record of withdrawals (GOO-668 C2); the account''s own withdrawals are exported from processing_withdrawals'),
+  ('private.session_apps', 'which app each session belongs to and how that was proven (GOO-855): session bookkeeping for the access token''s app claim, gone with the session; nothing the account said or chose'),
   ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted');
 
 -- Every account table, as schema.table.

@@ -562,7 +562,8 @@ insert into _not_signals values
   ('public.account_merge_claims', 'its own exclusion (pending or consumed claim), not a signal'),
   ('public.account_retention_holds', 'its own exclusion (hold), not a signal'),
   ('public.claimed_analytics_ids', 'names a claim destination, a signed-in account the sweep never selects'),
-  ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects');
+  ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects'),
+  ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal');
 
 create function pg_temp.account_fk_tables() returns setof text language sql stable as $$
   select distinct n.nspname || '.' || r.relname

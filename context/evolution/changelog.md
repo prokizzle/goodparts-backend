@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-07 — bind-session, session_apps and the custom access token hook (GOO-855, PR 1)
+
+- Migration `20261007000110`:
+  - `private.session_apps`: first bind wins. The only allowed change is from asserted to
+    verified evidence for the same app.
+  - `private.id_token_replay`: a replay ledger keyed on the decoded signature bytes, pruned
+    hourly.
+  - `private.bind_session_app` with a `service_role`-only public wrapper. It checks the session
+    is live, the caller's identity, that the session was created at or after `iat` - 60 s, and
+    replay.
+  - `private.oauth_client_apps`: an owner-only connector allowlist.
+  - `private.custom_access_token_hook`: SECURITY DEFINER and read-only, never raises, 100 ms
+    lock timeout. It stamps a client_id token only for an allowlisted, live, confidential
+    client.
+- Edge function `bind-session`:
+  - Each provider has a fixed tuple: RS256, `maxTokenAge` 10 min. Apple's aud is the bundle id.
+    Google's aud is the shared web client, with the app taken from azp.
+  - The nonce follows decision 022's D3.
+  - Provider or auth outages return 503, and refusals return 403.
+  - Deployed by hand; no workflow deploys edge functions.
+- CI guards: auth-drift FIELD_MAP and manifest (the prod hook was read as off), FK, export and
+  deletion coverage, and the pin checker's comment and test (22 homes). Decision 022 amended.
+
 ## 2026-10-07 — Backend docs name AWS as the worker host (GOO-999)
 
 - `backend/CLAUDE.md`, `backend/AGENTS.md`, `backend/README.md` and `worker/aws/README.md` describe the

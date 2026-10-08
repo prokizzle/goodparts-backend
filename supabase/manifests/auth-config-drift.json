@@ -100,6 +100,20 @@
       "local": false,
       "prod": true,
       "reason": "ChatGPT registers its own callback through dynamic client registration (apps/goodparts-web/README.md setup step 4). Local is the supabase init template value."
+    },
+    {
+      "toml_key": "auth.hook.custom_access_token.enabled",
+      "api_field": "hook_custom_access_token_enabled",
+      "local": true,
+      "prod": false,
+      "reason": "GOO-855: the custom access token hook (private.custom_access_token_hook, migration 20261007000110) stamps each session's app as the `app` claim. Local runs it; production is enabled by hand only after the migration has applied and its read-only prechecks pass (GOO-855 owner steps). Delete this entry once production is enabled; until then the hook is off there by design. Prod read 2026-10-07 with `supabase config diff` (read-only): false."
+    },
+    {
+      "toml_key": "auth.hook.custom_access_token.uri",
+      "api_field": "hook_custom_access_token_uri",
+      "local": "pg-functions://postgres/private/custom_access_token_hook",
+      "prod": "",
+      "reason": "GOO-855: pairs with auth.hook.custom_access_token.enabled. Production sets exactly this uri when it enables the hook; delete this entry then. Prod read 2026-10-07 with `supabase config diff` (read-only): unset (null), which the check reads as \"\"."
     }
   ]
 }

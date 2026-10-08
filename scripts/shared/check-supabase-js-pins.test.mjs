@@ -202,8 +202,9 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
   // App, web, BecomingOne, Shanks, Simple Rituals and worker package.json + lock, and deno.json + deno.lock
-  // for each of the four functions (embed-query, recall-answer, suggest-part-names, transcribe).
-  assert.ok(pins.length >= 20, `expected at least 20 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  // for each of the five functions (bind-session, embed-query, recall-answer, suggest-part-names,
+  // transcribe): 22 homes.
+  assert.ok(pins.length >= 22, `expected at least 22 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
   for (const label of [
     '../apps/goodparts-web/package.json',
     '../apps/goodparts-web/package-lock.json',
@@ -213,6 +214,8 @@ test('every in-repo home of @supabase/supabase-js names the same version', () =>
     '../apps/simplerituals/package-lock.json',
     'supabase/functions/recall-answer/deno.json',
     'supabase/functions/recall-answer/deno.lock',
+    'supabase/functions/bind-session/deno.json',
+    'supabase/functions/bind-session/deno.lock',
   ]) {
     assert.ok(pins.some((p) => p.label === label), `${label} is not a checked home`);
   }

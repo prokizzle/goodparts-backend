@@ -100,6 +100,8 @@ export const FIELD_MAP = [
   field('auth.oauth_server.enabled', 'oauth_server_enabled', 'bool'),
   field('auth.oauth_server.authorization_url_path', 'oauth_server_authorization_path'),
   field('auth.oauth_server.allow_dynamic_registration', 'oauth_server_allow_dynamic_registration', 'bool'),
+  field('auth.hook.custom_access_token.enabled', 'hook_custom_access_token_enabled', 'bool'),
+  field('auth.hook.custom_access_token.uri', 'hook_custom_access_token_uri', 'string'),
 ];
 const BY_TOML = new Map(FIELD_MAP.map((entry) => [entry.toml, entry]));
 

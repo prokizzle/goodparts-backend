@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-07 — Sessions record which app they belong to (GOO-855, PR 1)
+
+- Decision 022 option (a), server half. A session is bound to its app once, by verified evidence
+  (a GoodParts Apple or Google id_token) or, for an anonymous session, by assertion. A custom
+  access token hook stamps that app on every token and refresh. Nothing enforces the claim yet:
+  GOO-854 adds report-only policies and GOO-857 enforces.
+- The hook stays off in production until the owner enables it after the prechecks. The
+  GoodParts client bind ships separately (PR 2). Root CLAUDE.md and ci.yml count 22
+  supabase-js pin homes, bind-session included.
+
 ## 2026-10-07 — Runbooks and agent docs point at the AWS worker (GOO-999)
 
 - After the GOO-945 cutover the worker runs on AWS EC2 in us-east-1. The breach runbook, the

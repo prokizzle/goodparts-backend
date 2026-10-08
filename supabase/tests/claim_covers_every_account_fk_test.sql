@@ -83,7 +83,8 @@ insert into _excluded values
   ('public.account_retention_holds.user_id', 'an operator''s hold keeping the account from the retention sweep (GOO-898); a claimed source is deleted and its hold goes with it, and the destination is never anonymous-orphan-shaped, so there is nothing to carry'),
   ('app_simplerituals.rituals.user_id', 'Simple Rituals merges an account switch on the client (apps/simplerituals/src/supabase/accountMerge.ts: linkIdentity, then on identity_already_exists sign in and upsert newest-wins) and never calls claim_anonymous_data; no client can write the schema today (not exposed through PostgREST, ADR 021 D14a; 0 rows in production). Revisit before Simple Rituals runs on Supabase in release builds or the schema is exposed (GOO-848)'),
   ('app_simplerituals.completions.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)'),
-  ('app_simplerituals.profile.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)');
+  ('app_simplerituals.profile.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)'),
+  ('private.session_apps.user_id', 'which app each SESSION belongs to (GOO-855), keyed by session_id with ON DELETE CASCADE from auth.sessions: the anonymous user''s sessions are deleted with it, so their bindings go too, and the destination''s own sessions were bound when they were minted; re-owning a binding would attach it to a session of another user');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.
 create function pg_temp.account_fk_columns() returns setof text language sql stable as $$

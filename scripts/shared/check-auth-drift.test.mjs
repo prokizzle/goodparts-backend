@@ -369,6 +369,27 @@ test('the committed manifest agrees with the committed config.toml on every loca
   }
 });
 
+test('the custom access token hook is on locally and documented as off in production (GOO-855)', () => {
+  // The hook ships enabled in config.toml; production is enabled by hand after the migration's
+  // prechecks, and the two manifest entries are deleted then (the daily drift job flags them stale).
+  const local = localAuthValues(readFileSync(CONFIG_URL, 'utf8'));
+  const uri = 'pg-functions://postgres/private/custom_access_token_hook';
+  assert.equal(local.get('auth.hook.custom_access_token.enabled'), true);
+  assert.equal(local.get('auth.hook.custom_access_token.uri'), uri);
+  const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
+  const byKey = new Map(committed.differences.map((entry) => [entry.toml_key, entry]));
+  const enabled = byKey.get('auth.hook.custom_access_token.enabled');
+  const hookUri = byKey.get('auth.hook.custom_access_token.uri');
+  assert.equal(enabled?.api_field, 'hook_custom_access_token_enabled');
+  assert.equal(enabled?.prod, false);
+  assert.equal(hookUri?.api_field, 'hook_custom_access_token_uri');
+  assert.equal(hookUri?.local, uri);
+  for (const entry of [enabled, hookUri]) assert.match(entry.reason, /GOO-855/);
+  const prod = prodInTomlTerms({ hook_custom_access_token_enabled: true, hook_custom_access_token_uri: uri });
+  assert.equal(prod.get('auth.hook.custom_access_token.enabled'), true);
+  assert.equal(prod.get('auth.hook.custom_access_token.uri'), uri);
+});
+
 test('every active [auth] key in the committed config.toml is either compared or listed', () => {
   // localAuthValues throws on an unknown key; this keeps a new key from being silently skipped.
   assert.doesNotThrow(() => localAuthValues(readFileSync(CONFIG_URL, 'utf8')));

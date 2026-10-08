@@ -1,6 +1,6 @@
 # 022 — App-scoped sessions: another app's token must not reach GoodParts data
 
-**Status: Accepted 2026-09-30** (Nick, relayed by goodparts-4b: option (a), N1–N4 as below; spike GOO-853, build GOO-854–858, BOI-24, SAT-121, SIM-236). Blocks the SMS launch gate GOO-831 (auto-reject criterion
+**Status: Accepted 2026-09-30** (Nick, relayed by goodparts-4b: option (a), N1–N4 as below; spike GOO-853, build GOO-854–858, BOI-24, SAT-121, SIM-236). **Amended 2026-10-07** (GOO-855): scope, Google `azp`, nonce by provider, replay; see the amendment below. Blocks the SMS launch gate GOO-831 (auto-reject criterion
 1: "token-scope leaks between apps"). Parent GOO-822. Builds on ADR 021
 (`021-phone-otp-login-shared-identity.md`, PR #720), whose §1 predicted this risk and wrongly
 concluded no in-project mitigation existed.
@@ -96,7 +96,9 @@ migration.** Fixing it after costs forced upgrades.
     forces a re-bind with real evidence at upgrade.
   - **The ChatGPT connector:** the hook sees `claims.client_id` on OAuth-server tokens and stamps
     `app = goodparts` with no bind call. This also closes ADR 021 D4 (connector tokens can't reach
-    meditation rows).
+    meditation rows). *Superseded by the 2026-10-07 amendment: only an allowlisted `client_id`
+    whose `auth.oauth_clients` row is live and confidential (auth method not `none`) is stamped; a
+    public client never is, and the rule alone does not close D4.*
 - The **custom access token hook** (a Postgres function) reads `session_apps` by
   `claims.session_id` and adds the top-level claim `app`. An unbound session gets no `app`. It runs
   on every refresh, so the claim survives refresh (verified in GoTrue source:
@@ -125,7 +127,8 @@ That confirms the RPC guards are required, not optional.
 - **D1 (shared identity):** kept. This is the in-project mitigation §1 said didn't exist.
 - **D2 (per-app delete):** easier. `delete_app_data(p_app)` can trust `auth.jwt()->>'app'`.
 - **D3 (consent and withdrawal per app):** withdrawal checks key on the claim.
-- **D4 (connector scope):** closed by the hook's `client_id` rule.
+- **D4 (connector scope):** closed by the hook's `client_id` rule. *Superseded: see the
+  amendment's allowlist plus confidential-client rule.*
 - **D5, D13, D17 (merge, phone next to Apple, recycling and SIM swap):** each merge or upgrade
   path must re-bind with evidence. That is a new rule for the claim-merge RPCs.
 - **D6–D11 (SMS provider, text, limits, CAPTCHA, Twilio entity, domain-bound codes):** unchanged.
@@ -277,6 +280,129 @@ up one account across the apps and phone linking. If D1 stands, (b) is the wrong
 - **N4. When phone login launches, is App Attest / Play Integrity required on every phone-OTP
   sign-in?** **Decided: yes.** Without it, (a) cannot tell apps apart for phone-only users, and
   GOO-831 criterion 1 fails for them.
+
+## Amendment — 2026-10-07: the binding, the hook and the id_token rules (GOO-855)
+
+A design review of the GOO-855 build plan changed the scope of the build and tightened the
+id_token rules above, following Nick's decisions D1–D3. Where this section and option (a) above
+disagree, this section wins.
+
+**Scope (D1).** GOO-855 now ships `private.session_apps`, `private.bind_session_app` and the
+hook, as well as the `bind-session` function. Its own criterion ("carries `app=goodparts` after
+refresh") cannot be tested without them. GOO-854 keeps the backfill of existing sessions and the
+report-only RESTRICTIVE policies, is blocked by GOO-855, and runs the backfill again just before
+GOO-857 enforces.
+- The hook is `private.custom_access_token_hook(event jsonb)`: SECURITY DEFINER, owned by
+  `postgres`, `STABLE`, `search_path` empty, `lock_timeout` 100 ms. Only `supabase_auth_admin`
+  can execute it. It never raises (a warning, then the event unchanged) and never writes.
+  "Drops an asserted binding" above means "does not stamp it": the row stays, and the hook
+  returns the event unchanged once the user is no longer anonymous.
+- A token with a non-null `claims.client_id` is stamped only when two things hold, and then with
+  the `app` recorded in the allowlist row, before any `session_apps` lookup:
+  1. **The owner allowlisted it.** The `client_id` has a row in `private.oauth_client_apps`
+     (columns `client_id`, `app`, `approved_by`, `approved_at`, `note`). The allowlist is empty
+     by default. Only the owner inserts a row, as `postgres` in the SQL editor, and each row
+     records who approved it in `approved_by`. No API role, `service_role` included, holds any
+     privilege on the table (rollback runbook §5).
+  2. **The client is confidential.** `auth.oauth_clients` has a row whose `id` is that
+     `client_id` (GoTrue puts the client's `id` uuid, as a string, in `claims.client_id`; the
+     table has no `client_id` column), with `deleted_at` null, `client_type = 'confidential'`
+     and `token_endpoint_auth_method` other than `'none'`. The enum `auth.oauth_client_type` has
+     two labels, `public` and `confidential`; the method is one of `client_secret_basic`,
+     `client_secret_post` or `none`.
+
+  A token that fails either check passes unstamped: the `client_id` rule adds no `app`. The hook
+  only reads `client_id`, the allowlist and `auth.oauth_clients`.
+- **A public client can never be bound to an app by its `client_id`.** A public client uses PKCE
+  and has no secret, so its `client_id` is not a credential: code in any app on the project can
+  start that client's authorization flow, consent with its own session and exchange the code.
+  An allowlist row for a public client would hand its stamp to whichever app ran the flow. So
+  the hook ignores an allowlist row whose client is public (or deleted), and the owner must not
+  add one (runbook §5). On 2026-10-07 production's only OAuth client is public, with
+  `token_endpoint_auth_method = 'none'`, not deleted: the ChatGPT connector, which registered
+  itself dynamically as public / none.
+- Why an allowlist rather than "any `client_id`": dynamic client registration is on in
+  production, and `/auth/v1/oauth/clients/register` is unauthenticated. Code inside BecomingOne
+  or Shanks (a third-party SDK included) could register its own client, approve consent with
+  that app's session, exchange the code, and hold a token with a `client_id`. Under the
+  original rule that token would be stamped `goodparts` and, once GOO-857 enforces, read the
+  whole GoodParts journal. A `redirect_uri` check does not help: the consent API returns the
+  code to whoever calls it. So the `client_id` rule alone does not close ADR 021 D4. The
+  owner-reviewed allowlist limits the stamp to clients the owner approved, and the confidential
+  check limits it to clients whose tokens only the secret's holder can obtain. Neither is enough
+  alone: an allowlisted public client can still be driven by any app's code.
+- **GOO-857 is gated on the connector's binding.** Today the ChatGPT connector is a public client,
+  so allowlisting it would change nothing: the hook ignores the row, and the owner must not add
+  it. Before GOO-857 enforces, the connector needs either a confidential registration (a
+  `client_type = 'confidential'` client with a secret, then an allowlist row for its `id`) or a
+  different binding that does not rest on `client_id`. Until then the connector's tokens carry no
+  `app` and, once the policies enforce, would see nothing.
+- `private` is not exposed through PostgREST, so the function calls a thin
+  `public.bind_session_app` wrapper that only `service_role` can execute.
+
+**Google: the app comes from `azp`, not `aud` (D2).** GoodParts always passes its web client ID
+as `serverClientID`, so a GoodParts Google id_token has `aud =
+775330661162-r8a0o72ma7shefin0qs0c1mh4j5e0jtv.apps.googleusercontent.com` on both platforms.
+BecomingOne uses the same web client, so `aud` is shared and cannot tell the apps apart. The
+function therefore requires that exact `aud` and a present `azp`. It maps `azp` `…uue2…` (iOS)
+and `…9hus…` / `…ap0t…` (Android) to `goodparts`. Any other `azp`, including BecomingOne's
+`…jivj…` and `…i35b…`, or a missing one, is refused with 403. **Residual risk:** an Android
+client ID is bound to a package name and signing certificate, but a Google iOS client ID is not
+bound to the bundle. Another iOS app that embeds GoodParts' iOS client ID can obtain a token
+with GoodParts' `azp`. App Attest (N4) is what closes that gap.
+
+**Apple.** Apple has one issuer, `https://appleid.apple.com`, not two. `aud` must be the bundle
+ID `com.feelingmindful.goodparts`. The Services ID `com.feelingmindful.goodparts.auth`, which is
+also among production's Apple client IDs (`auth-config-drift.json`), is refused, because it is not evidence of the
+app. Each provider has a fixed verification tuple (JWKS, issuers, audience), chosen by the
+request's `provider` and never by the unverified `iss`. Only RS256 is accepted, `iat`, `exp`
+and `sub` are required, the maximum token age is 10 minutes, and the clock tolerance is 60 s.
+
+**Nonce: the rule depends on the provider (D3).** This deviates from option (a), which listed
+`nonce` among the checks.
+- **Apple:** if the token has no `nonce` claim, accept it. GoodParts sends none today. If the
+  claim is present, require the raw nonce in the request and match lowercase
+  `hex(sha256(raw))`.
+- **Google:** ignore the claim. On iOS, GoogleSignIn/AppAuth adds a nonce of its own that the
+  app never sees, and RNGoogleSignin 16.1.5 has no nonce option. Requiring it would refuse every
+  iOS Google bind.
+- **Follow-up GOO-1000:** a client-generated Apple nonce at the next store build. The app adds
+  `expo-crypto` (not in the app today), generates a random raw nonce, passes `sha256(raw)` to
+  Apple's `signInAsync` and the raw value to `signInWithIdToken` / `linkIdentity` and to
+  `bind-session`, which then requires the claim on newer runtimes. A server-issued nonce (a
+  challenge the server mints and stores) was considered and is not what GOO-1000 builds. A
+  client-generated nonce ties the token to one sign-in attempt, but not to a server challenge,
+  so it does not by itself stop replay of a stolen token. The replay ledger and the
+  session-age rule below limit a replayed Apple token, before and after GOO-1000.
+
+**Replay and session age.**
+- The replay ledger, `private.id_token_replay`, is keyed on sha256 of the **decoded signature
+  bytes**, not the compact JWS. Flipping the unused trailing bits of the base64url signature
+  would otherwise produce a "new" token. Keys are kept until at least the token's `exp` plus the
+  tolerance, then pruned by the bind function and an hourly `pg_cron` job. The ledger is a
+  separate table, so a sign-out cascade on `session_apps` does not erase it. The same key on a
+  different session is refused (`replayed`); the same key on the same session is idempotent.
+- The session must not predate the token that binds it: `auth.sessions.created_at >= iat - 60 s`,
+  so a fresh token cannot bind a session minted earlier (`session_older_than_token`). An old token
+  binding a later session is bounded by `verify.ts`'s 10-minute `maxTokenAge` (`token_too_old`).
+- `bind_session_app` takes the uid and `session_id` from the caller's access token, verified with
+  `getUser()`, never from the request body. It requires an `auth.identities` row for that uid
+  with the same provider and `sub`.
+- The first bind is still immutable, with one exception: `asserted` can be upgraded to verified
+  evidence for the same session and the same app. A different app returns 409. The upgrade is not
+  how an anonymous user who links Apple or Google gets verified: GoTrue's id_token grant with
+  `link_identity` issues a new session, and that session binds `id_token_aud` directly. The old
+  anonymous session keeps `asserted`, so the hook stops stamping it once the user is permanent, and
+  `session_older_than_token` refuses the token there. The upgrade stays as a defence for a session
+  younger than the token, and for GOO-858's attestation evidence.
+
+**Rollout: two PRs.** A merge to `main` publishes the GoodParts OTA. So PR1 ships the migration
+(applied at merge) and the `bind-session` function, which is deployed by hand. The owner then
+enables the hook in production after read-only prechecks. PR2, the client that calls
+`bind-session`, merges only after the function is deployed and the hook is verified in
+production. Today nothing reads the `app` claim (GOO-854's report-only policies have not
+landed), and until GOO-857 enforces nothing depends on it, so turning the hook off is a safe
+rollback (`apps/goodparts/docs/rollback-runbook.md` §5).
 
 ## Appendix: evidence
 
