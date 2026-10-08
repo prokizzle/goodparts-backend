@@ -21,6 +21,31 @@
 - Production's Apple provider does not list `com.feelingmindful.becomingone` yet, so GoTrue
   refuses a BecomingOne Apple id_token before bind-session sees it. That is an owner step; the
   drift manifest's reason now says so. The function is deployed by hand after merge.
+## 2026-10-08 — Edge function `apple-revoke` (GOO-837)
+
+- New edge function `supabase/functions/apple-revoke/` ports the Firebase
+  `simpleRitualsAppleRevoke` to Supabase. It takes `{client_id, authorization_code}` and a Bearer
+  access token. It signs a five-minute ES256 client secret with that client's own `.p8` key (ADR
+  021 D14d), redeems the code at Apple, and revokes the refresh token, or the access token when
+  there is no refresh token. It answers 204.
+- Order of checks: method, bearer, body, client registry, Supabase env, then `auth.getUser`. GoTrue
+  refusing the JWT is 401. GoTrue unreachable, 5xx, 408, 429 or non-JSON is 503, classified as in
+  bind-session. Next come the caller's `apple` identity (403 `apple_identity_required`) and the JWT's
+  `app` claim (403 `app_mismatch` when present and different; absent continues until GOO-857).
+  Then the secrets: a missing one is 503 `apple_revoke_not_configured` before any request to Apple,
+  and so is a key that will not import.
+- Identity gate: the `id_token` Apple returns must carry the caller's Apple `sub` and `aud` =
+  `client_id`. Otherwise it is 403 `apple_account_mismatch` and nothing is revoked. Exchange
+  failures are 502 `apple_exchange_failed`, revoke failures 502 `apple_revoke_failed`, and both
+  Apple calls time out at 10 s. Every answer is `Cache-Control: no-store`.
+- The registry holds GoodParts only (`com.feelingmindful.goodparts`, secrets
+  `APPLE_REVOKE_GOODPARTS_KEY_ID` and `APPLE_REVOKE_GOODPARTS_PRIVATE_KEY`, plus the shared
+  `APPLE_REVOKE_TEAM_ID`). Other apps join with their own tickets. Logs carry a code, the uid and
+  missing secret names, never a code, token, secret, key or JWT; a test captures console output
+  across every path to hold this.
+- Not deployed and no secrets set. The owner sets the three secrets and runs
+  `supabase functions deploy apple-revoke` after merge. The function is a new
+  `@supabase/supabase-js` pin home (24 in all), and its `deno.lock` passes `--frozen`.
 
 ## 2026-10-08 — Ledger kind `analytics` and its signed disclosure (GOO-969)
 
