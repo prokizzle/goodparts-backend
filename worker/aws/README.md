@@ -114,6 +114,96 @@ aws configure set role_session_name goodparts-worker-deploy --profile goodparts-
 aws configure set region us-east-1 --profile goodparts-worker-deploy
 ```
 
+### Content key and user-key table (GOO-1024, decision 031)
+
+The stack holds the KMS key `alias/goodparts-content`, which wraps every user's data key. It
+also holds the DynamoDB table `goodparts-user-keys`, the only place those wrapped keys live.
+Both carry `DeletionPolicy: Retain`. Losing the key makes all sealed content unreadable.
+
+**What the template sets:**
+
+- **The key policy.** Account administrators (the root statement, through IAM) may manage the
+  key, including rotation, aliases, `PutKeyPolicy` and scheduling deletion. They get no
+  cryptographic action. Only `HostRole` may call `Decrypt` and `GenerateDataKey`, and only
+  with the encryption context `app=goodparts`, `purpose=user-dek` and a `user_id`. The call must
+  also come from the worker host: credentials EC2 delivered to `Host`'s private IP in the
+  stack's VPC (`aws:Ec2InstanceSource*`), used from `WorkerIp` (`aws:SourceIp`). HostRole
+  credentials copied off the host, or obtained by editing HostRole's trust to assume it
+  directly, are refused. A KMS VPC endpoint would remove `aws:SourceIp` and refuse every call,
+  so adding one means changing this statement first. The
+  break-glass role may call `Decrypt` with MFA. Every other principal, root included, is
+  explicitly denied `Decrypt`, `Encrypt`, `GenerateDataKey*` and `ReEncrypt*`. Everyone is
+  denied `CreateGrant`, since a grant would bypass the policy.
+- **The table.** Partition key `user_id`, on-demand billing, deletion protection, and
+  point-in-time recovery for 7 days. 7 days is the crypto-shred window: a deleted user's key is
+  unrecoverable once it passes. Table encryption uses the AWS-owned key, because the items are
+  already wrapped by the content key.
+- **Alarms.** EventBridge rules publish to the `SecurityAlerts` SNS topic (stack output
+  `SecurityAlertsTopic`). They fire on:
+  - a crypto call on the key by anyone other than `HostRole`;
+  - `ScheduleKeyDeletion`, `DisableKey`, `PutKeyPolicy` or `DisableKeyRotation`;
+  - `DeleteTable`, `UpdateTable` or `UpdateContinuousBackups` on the table;
+  - `UpdateAssumeRolePolicy`, `AttachRolePolicy`, `PutRolePolicy`, a permissions-boundary change
+    or `AddRoleToInstanceProfile` on `HostRole`. An administrator update that changes `HostRole`
+    raises this once, expectedly;
+  - `AssumeRole` of the break-glass role.
+
+**Who can still decrypt.** `HostRole` is whatever runs on the worker host, so anyone holding the
+deployer's keys can decrypt every DEK: they push the image `HostRole` runs and may send
+`AWS-RunShellScript` to the host. Those calls look like normal `HostRole` use and raise no
+alarm. Decision 031's amendment accepts this; treat the `goodparts-worker-deployer` access keys as
+worker-compromise material, not as a lesser deploy credential.
+
+**Prerequisites the template does not create:**
+
+- **A CloudTrail trail.** It must log management events, read and write, in us-east-1, and it
+  must not exclude KMS events. Without one, none of the rules fire. `Decrypt` and
+  `sts:AssumeRole` are read-only events, so the foreign-use and break-glass rules run in
+  `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS` state; the tamper rules watch write events and
+  stay `ENABLED`.
+- **Break-glass sign-in region.** Break-glass `AssumeRole` calls must go through the global STS
+  endpoint or the us-east-1 endpoint. A call through another region's endpoint is logged there,
+  where the rule does not see it.
+- **The per-user vault decrypt-volume alarm.** It needs the vault's own metrics, so it ships
+  with the vault routes (decision 031, step 7).
+
+**Deploy, as an administrator, in this order.** The key policy names the break-glass role, and
+`HostRole` references `GoodPartsContentKey`, so both must exist before the stack update:
+
+```bash
+# 1. The break-glass role (trust requires MFA under an hour old) and its read-one-key policy.
+aws iam create-role --role-name GoodPartsContentBreakGlass --max-session-duration 3600 \
+  --description 'GoodParts content key: MFA break-glass unwrap (decision 031)' \
+  --assume-role-policy-document file://worker/aws/content-break-glass-trust.json
+aws iam put-role-policy --role-name GoodPartsContentBreakGlass \
+  --policy-name GoodPartsContentBreakGlass \
+  --policy-document file://worker/aws/content-break-glass-policy.json
+# 2. The host role's DEK-table and key-use policy.
+aws iam create-policy --policy-name GoodPartsContentKey \
+  --description 'GoodParts worker host: user-DEK table and alias/goodparts-content (decision 031)' \
+  --policy-document file://worker/aws/content-key-policy.json
+# 3. Review, then apply. The dry run must list only Add rows for ContentKey, ContentKeyAlias,
+#    UserKeysTable, SecurityAlerts, SecurityAlertsPolicy and the five *Alarm rules, plus the
+#    HostRole modification. Any Host, SecurityGroup or WorkerIp row means stop.
+./worker/deploy-config.sh --dry-run --admin
+./worker/deploy-config.sh --admin
+# 4. Subscribe outside the stack, so a later deploy never removes it; confirm the email.
+aws sns subscribe --region us-east-1 --protocol email --notification-endpoint <owner-address> \
+  --topic-arn "$(aws cloudformation describe-stacks --stack-name goodparts-worker --region us-east-1 \
+    --query "Stacks[0].Outputs[?OutputKey=='SecurityAlertsTopic'].OutputValue" --output text)"
+```
+
+**After the update:**
+
+- `aws kms get-key-rotation-status` should show rotation enabled.
+- `aws dynamodb describe-continuous-backups --table-name goodparts-user-keys` should show PITR
+  `ENABLED` with a 7-day period.
+- No worker code reads the key yet; the crypto library is step 4.
+
+**Rollback.** Removing these resources from the template deletes the alias, topic and rules,
+but leaves the key and table in place, because both are retained. A key scheduled for deletion
+can be recovered with `cancel-key-deletion` during its 30-day window.
+
 ## Prepare infrastructure and secrets
 
 Use Node 24.13+, AWS CLI, gcloud, Supabase CLI, and Docker with buildx. Routine updates run

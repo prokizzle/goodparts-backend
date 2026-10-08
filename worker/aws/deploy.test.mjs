@@ -104,6 +104,7 @@ describe("deployment role policy", () => {
     expect(template).not.toContain("arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore");
     expect(template).toContain("policy/GoodPartsWorkerSsmCore");
     expect(template).toContain("policy/GoodPartsWorkerRuntime");
+    expect(template).toContain("policy/GoodPartsContentKey");
     const core = JSON.parse(readFileSync(new URL("./worker-ssm-core-policy.json", import.meta.url), "utf8"));
     expect(JSON.stringify(core)).not.toMatch(/ssm:GetParameter/);
   });
@@ -241,6 +242,124 @@ describe("infrastructure change review", () => {
     const update = cfn({ changes: [change("SecurityGroup")] });
     configure(opts({ dryRun: true }), update.run);
     expect(update.calls).not.toContain("cloudformation delete-stack");
+  });
+});
+
+describe("content key infrastructure (decision 031, GOO-1024)", () => {
+  const template = readFileSync(new URL("./infrastructure.yaml", import.meta.url), "utf8");
+  const json = name => JSON.parse(readFileSync(new URL(`./${name}`, import.meta.url), "utf8"));
+  /** One top-level resource's text: from its logical id to the next resource or section. */
+  const resource = id => {
+    const match = template.match(new RegExp(`^  ${id}:\\n(?:(?: {4}.*|\\s*)\\n)*`, "m"));
+    expect(match, id).not.toBeNull();
+    return match[0];
+  };
+  /** One key-policy statement's text, by Sid. */
+  const statement = sid => {
+    const key = resource("ContentKey");
+    const start = key.indexOf(`- Sid: ${sid}\n`);
+    expect(start, sid).toBeGreaterThan(-1);
+    const next = key.indexOf("- Sid:", start + 1);
+    return key.slice(start, next === -1 ? undefined : next);
+  };
+  const CRYPTO = /kms:(Decrypt|Encrypt|GenerateDataKey|ReEncrypt|CreateGrant|\*)/;
+  const BREAK_GLASS = "role/GoodPartsContentBreakGlass";
+
+  it("creates a retained, rotating symmetric key under alias/goodparts-content", () => {
+    const key = resource("ContentKey");
+    expect(key).toContain("Type: AWS::KMS::Key");
+    expect(key).toMatch(/DeletionPolicy: Retain\n\s+UpdateReplacePolicy: Retain/);
+    expect(key).toContain("KeySpec: SYMMETRIC_DEFAULT");
+    expect(key).toContain("EnableKeyRotation: true");
+    expect(resource("ContentKeyAlias")).toMatch(/AliasName: alias\/goodparts-content\n\s+TargetKeyId: !Ref ContentKey/);
+  });
+  it("lets administrators manage the key but never use it", () => {
+    const admin = statement("AdministerWithoutCrypto");
+    expect(admin).toContain("arn:aws:iam::${AWS::AccountId}:root");
+    expect(admin).not.toMatch(CRYPTO);
+    expect(admin).not.toContain("kms:*");
+  });
+  it("allows only HostRole to wrap and unwrap, and only under the user-dek encryption context", () => {
+    const host = statement("HostRoleWrapsUserDeks");
+    expect(host).toContain("AWS: !GetAtt HostRole.Arn");
+    expect([...host.matchAll(/- (kms:\w+)/g)].map(m => m[1])).toEqual(["kms:Decrypt", "kms:GenerateDataKey"]);
+    expect(host).toContain("kms:EncryptionContext:app: goodparts");
+    expect(host).toContain("kms:EncryptionContext:purpose: user-dek");
+    expect(host).toContain("kms:EncryptionContext:user_id: 'false'");
+    expect(host).toContain("kms:EncryptionContextKeys: [app, purpose, user_id]");
+    // Tied to the worker host: EC2-delivered credentials, from this instance, used from its address.
+    expect(host).toContain("aws:Ec2InstanceSourceVpc: !Ref VpcId");
+    expect(host).toMatch(/IpAddress:\n\s+aws:Ec2InstanceSourcePrivateIPv4: !Sub '\$\{Host.PrivateIp\}\/32'\n\s+aws:SourceIp: !Sub '\$\{WorkerIp\}\/32'\n/);
+    const glass = statement("BreakGlassDecryptsWithMfa");
+    expect(glass).toContain(BREAK_GLASS);
+    expect(glass).toContain("aws:MultiFactorAuthPresent: 'true'");
+    expect(glass).toContain("Action: kms:Decrypt\n");
+  });
+  it("denies cryptographic use, and grants, to every other principal", () => {
+    const deny = statement("DenyCryptoToEveryOtherPrincipal");
+    expect(deny).toContain("Effect: Deny\n");
+    expect(deny).toContain("Principal: '*'");
+    for (const action of ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey*", "kms:ReEncrypt*"]) expect(deny).toContain(`- ${action}\n`);
+    expect(deny).toMatch(/ArnNotEquals:\n\s+aws:PrincipalArn:\n\s+- !GetAtt HostRole.Arn\n\s+- .*GoodPartsContentBreakGlass\n/);
+    const grants = statement("DenyGrants");
+    expect(grants).toMatch(/Effect: Deny\n\s+Principal: '\*'\n\s+Action: kms:CreateGrant\n/);
+    expect(grants).not.toContain("Condition");
+  });
+  it("keeps wrapped DEKs in a protected, retained DynamoDB table keyed by user_id", () => {
+    const table = resource("UserKeysTable");
+    expect(table).toMatch(/DeletionPolicy: Retain\n\s+UpdateReplacePolicy: Retain/);
+    expect(table).toContain("TableName: goodparts-user-keys");
+    expect(table).toContain("BillingMode: PAY_PER_REQUEST");
+    expect(table).toMatch(/AttributeName: user_id\n\s+KeyType: HASH/);
+    expect(table).toContain("DeletionProtectionEnabled: true");
+    expect(table).toMatch(/PointInTimeRecoveryEnabled: true\n\s+RecoveryPeriodInDays: 7/);
+  });
+  it("attaches GoodPartsContentKey to HostRole, scoped to the alias, the context and the table", () => {
+    expect(resource("HostRole")).toContain("policy/GoodPartsContentKey");
+    const { Statement: [kms, table, ...rest] } = json("content-key-policy.json");
+    expect(rest).toEqual([]);
+    expect(kms.Action).toEqual(["kms:Decrypt", "kms:GenerateDataKey"]);
+    expect(kms.Condition).toEqual({
+      "ForAnyValue:StringEquals": { "kms:ResourceAliases": "alias/goodparts-content" },
+      StringEquals: { "kms:EncryptionContext:app": "goodparts", "kms:EncryptionContext:purpose": "user-dek" },
+      Null: { "kms:EncryptionContext:user_id": "false", "aws:Ec2InstanceSourceVpc": "false" },
+    });
+    expect(table.Action).toEqual(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]);
+    expect(table.Resource).toBe("arn:aws:dynamodb:us-east-1:063331380238:table/goodparts-user-keys");
+  });
+  it("lets the break-glass role be assumed only with MFA, and only to read one key", () => {
+    const [trust] = json("content-break-glass-trust.json").Statement;
+    expect(trust.Condition.Bool["aws:MultiFactorAuthPresent"]).toBe("true");
+    const actions = json("content-break-glass-policy.json").Statement.flatMap(s => [].concat(s.Action));
+    expect(actions).toEqual(["dynamodb:GetItem", "kms:Decrypt"]);
+  });
+  it("alarms on foreign key use, key tampering, table tampering and break-glass use", () => {
+    const foreign = resource("ForeignKeyUseAlarm");
+    // Decrypt is a read-only management event; a plain ENABLED rule never sees it.
+    expect(foreign).toContain("State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS");
+    expect(foreign).toContain("arn: [{anything-but: !GetAtt HostRole.Arn}]");
+    expect(resource("KeyTamperAlarm")).toContain("eventName: [ScheduleKeyDeletion, DisableKey, PutKeyPolicy, DisableKeyRotation]");
+    expect(resource("KeyTableTamperAlarm")).toContain("tableName: [goodparts-user-keys]");
+    const glass = resource("BreakGlassAssumedAlarm");
+    expect(glass).toContain(BREAK_GLASS);
+    // sts:AssumeRole is read-only as well: the break-glass alarm would otherwise never fire.
+    expect(glass).toContain("State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS");
+    // The tamper rules watch write events, which a plain ENABLED rule receives.
+    for (const id of ["KeyTamperAlarm", "KeyTableTamperAlarm"]) expect(resource(id), id).toContain("State: ENABLED\n");
+    const role = resource("HostRoleTamperAlarm");
+    expect(role).toContain("State: ENABLED\n");
+    expect(role).toContain("roleName: [!Ref HostRole]");
+    for (const event of ["UpdateAssumeRolePolicy", "AttachRolePolicy", "PutRolePolicy", "AddRoleToInstanceProfile"]) expect(role).toContain(event);
+    for (const id of ["ForeignKeyUseAlarm", "KeyTamperAlarm", "KeyTableTamperAlarm", "HostRoleTamperAlarm", "BreakGlassAssumedAlarm"]) {
+      expect(resource(id), id).toContain("Arn: !Ref SecurityAlerts");
+    }
+  });
+  it("leaves every new resource to an administrator update", () => {
+    const ids = ["ContentKey", "ContentKeyAlias", "UserKeysTable", "SecurityAlerts", "SecurityAlertsPolicy", "ForeignKeyUseAlarm"];
+    expect(adminOnlyChanges(ids.map(LogicalResourceId => ({ Action: "Add", LogicalResourceId }))))
+      .toEqual(ids.map(id => `Add ${id}`));
+    expect(adminOnlyChanges([{ Action: "Modify", LogicalResourceId: "ContentKey", Replacement: "False",
+      Details: [{ Target: { Attribute: "Properties", Name: "KeyPolicy" } }] }])).toEqual(["update ContentKey.KeyPolicy"]);
   });
 });
 

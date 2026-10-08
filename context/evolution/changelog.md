@@ -1,5 +1,54 @@
 # Changelog
 
+## 2026-10-08 — Content-key review fixes (GOO-1024)
+
+- **Break-glass alarm state.** `BreakGlassAssumedAlarm` now runs in
+  `ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS`. `sts:AssumeRole` is a read-only management
+  event, so under plain `ENABLED` the rule never matched and assuming the break-glass role raised
+  no alert. `deploy.test.mjs` pins the state for both read-event rules, and plain `ENABLED` for
+  the two tamper rules, which watch write events.
+- **HostRole bound to the host.** The key policy's `HostRoleWrapsUserDeks` now also requires
+  `aws:Ec2InstanceSourceVpc` = the stack VPC, `aws:Ec2InstanceSourcePrivateIPv4` = `Host`'s
+  private IP and `aws:SourceIp` = `WorkerIp`. Before, the statement conditioned only on the
+  encryption context and `ForeignKeyUseAlarm` only on the session issuer. So HostRole credentials
+  taken from IMDS and used elsewhere, or an administrator who edited HostRole's trust policy to
+  assume it directly, could decrypt with no alarm. `content-key-policy.json` also requires the
+  `aws:Ec2InstanceSourceVpc` key to be present. A new `HostRoleTamperAlarm` fires on trust,
+  inline/managed policy, permissions-boundary and instance-profile changes to `HostRole`. Tests
+  pin all of it; `cfn-lint` passes.
+- **The deployer can decrypt, accepted.** The deployment role pushes the image `HostRole` runs
+  and may send `AWS-RunShellScript` to the host, so its keys can unwrap every DEK as `HostRole`
+  with no alarm. Decision 031 gains an amendment and a "Not covered" line saying so, and the
+  README tells the operator to treat the deployer's keys as worker-compromise material. A
+  release-only SSM document was not adopted: it closes the shell path but not the image path,
+  which needs a signer other than the deployer.
+
+## 2026-10-08 — KMS content key and user-key table (GOO-1024, decision 031 step 3)
+
+- `worker/aws/infrastructure.yaml` adds the customer-managed key `alias/goodparts-content`
+  (symmetric, us-east-1, yearly rotation, retained). Its key policy:
+  - lets administrators manage the key without any crypto action;
+  - lets only `HostRole` call `Decrypt` and `GenerateDataKey`, and only under the encryption
+    context `app=goodparts`, `purpose=user-dek` plus a `user_id`;
+  - lets the admin-created `GoodPartsContentBreakGlass` role decrypt with MFA;
+  - explicitly denies crypto to every other principal, and `CreateGrant` to all.
+- It adds the DynamoDB table `goodparts-user-keys` (PK `user_id`, on demand, deletion
+  protection, 7-day PITR, AWS-owned SSE, retained), the `SecurityAlerts` topic, and four
+  EventBridge alarms: foreign key use, key tampering, table tampering and break-glass assume.
+- `HostRole` gains the admin-owned managed policy `GoodPartsContentKey`
+  (`content-key-policy.json`), in the same pattern as the existing three. The break-glass role's
+  trust and policy are checked in beside it.
+- `deploy.test.mjs` pins the key policy, the table, the IAM policies and the alarms.
+- `worker/aws/README.md` documents the administrator order: break-glass role, then policy,
+  then `deploy-config.sh --dry-run --admin`, then `--admin`, then the SNS subscription. Nothing
+  was deployed.
+- **Deviations from 031:**
+  - **PutItem condition:** IAM has no condition key for a DynamoDB `ConditionExpression`, so
+    "PutItem only `attribute_not_exists`" falls to the keyring (step 4), not IAM.
+  - **Per-`sub` decrypt-volume alarm:** this needs vault metrics and moves to step 7.
+  - **Trail prerequisite:** the alarms fire only if an account trail logs KMS read events.
+    The README lists this as a prerequisite; this change could not verify it read-only.
+
 ## 2026-10-08 — Decision 031: application-level envelope encryption with AWS KMS (GOO-1012)
 
 - `context/decisions/031-application-level-encryption-kms.md` records the design spike and Nick's

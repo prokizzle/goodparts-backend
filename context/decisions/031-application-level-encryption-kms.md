@@ -52,6 +52,7 @@ Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes
 - **Not covered, user list:** under the FTC's GoodRx and BetterHelp reading, the user list itself is health information, so leaking `auth.users` stays notifiable.
 - **Not covered, service-role leak:** until the device-key binding ships, a leaked service-role key is a decrypt oracle through account takeover. Treat it as notifiable.
 - **Not covered, AWS or worker compromise:** this exposes everything, as it does today.
+- **Not covered, the worker deployer:** whoever holds the `goodparts-worker-deployer` keys can decrypt every user's content as `HostRole`, and no alarm fires (amendment below).
 - **Not covered, audio:** audio in the `entry-audio` bucket is plaintext during the short transcription window.
 
 ## Embeddings
@@ -169,3 +170,32 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
 Critical path: 3 → 4 → 5 → 6 → 8 → 9 → 10 → 13 → 15. That is about 17 issues, roughly 3–5 weeks under the one-active-PR rule.
+
+## Amendment — 2026-10-08: the deployer is inside the trust boundary (GOO-1024 review)
+
+"Only `HostRole` decrypts" names a role, not a set of people. Whoever controls the code or a
+shell on the worker host acts as `HostRole`, and the deployment role
+(`GoodPartsWorkerDeploy`, assumed by the IAM user `goodparts-worker-deployer`) does both:
+
+- it builds and pushes the worker image that runs with `HostRole` credentials
+  (`deploy.mjs`, `docker buildx build --push`), and
+- it may call `ssm:SendCommand` with `AWS-RunShellScript` on the worker instance, which runs as
+  root and can read `HostRole` credentials from IMDS.
+
+Either path unwraps any DEK. CloudTrail records the calls as `HostRole` from the host, so
+`ForeignKeyUseAlarm` and the host binding (`aws:SourceIp`, `aws:Ec2InstanceSource*`) both pass.
+
+**Decision: accept it, and say so.** The deployer's keys are treated as worker-compromise
+material: same handling as the worker itself, listed under "Not covered" above.
+
+**Why not a release-only SSM document.** Swapping `AWS-RunShellScript` for a custom document
+that runs only `host-release.sh` would close the shell path, but not the image path: the
+deployer still chooses the code `HostRole` runs. Closing that needs a separate signer, so the
+host runs only images signed by someone other than the deployer. That is a second person or a CI
+signing key, and this is a company of one. Reopen this if a second operator or signed CI builds
+arrive.
+
+**What still holds:** the deployer gets no cryptographic permission of its own, cannot change the
+key policy or `HostRole` (both are administrator updates), and every release leaves an ECR push
+and an SSM command in the account's history.
+

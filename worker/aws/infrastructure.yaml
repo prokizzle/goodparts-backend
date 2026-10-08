@@ -46,6 +46,9 @@ Resources:
         # ECR pull and SSM parameter read, from worker-runtime-policy.json. An administrator
         # owns it, so the deployment role never writes a policy this role carries.
         - !Sub arn:aws:iam::${AWS::AccountId}:policy/GoodPartsWorkerRuntime
+        # Decision 031 (GOO-1024): the user-DEK table and Decrypt/GenerateDataKey on
+        # alias/goodparts-content, from content-key-policy.json. Admin-owned like the others.
+        - !Sub arn:aws:iam::${AWS::AccountId}:policy/GoodPartsContentKey
   HostProfile:
     Type: AWS::IAM::InstanceProfile
     Properties:
@@ -113,6 +116,253 @@ Resources:
     Properties:
       InstanceId: !Ref Host
       AllocationId: !GetAtt WorkerIp.AllocationId
+  # Decision 031 (GOO-1024): the key that wraps every per-user DEK. Retained on stack deletion
+  # or replacement: losing it makes all sealed content unreadable.
+  ContentKey:
+    Type: AWS::KMS::Key
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Description: GoodParts content key; wraps per-user DEKs (decision 031). HostRole-only crypto.
+      KeySpec: SYMMETRIC_DEFAULT
+      KeyUsage: ENCRYPT_DECRYPT
+      EnableKeyRotation: true
+      RotationPeriodInDays: 365
+      PendingWindowInDays: 30
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          # Administrators (through IAM) manage the key but get no cryptographic action: the root
+          # statement lists administration only, so no IAM policy can grant Decrypt.
+          - Sid: AdministerWithoutCrypto
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:root
+            Action:
+              - kms:CancelKeyDeletion
+              - kms:CreateAlias
+              - kms:DeleteAlias
+              - kms:DescribeKey
+              - kms:DisableKey
+              - kms:DisableKeyRotation
+              - kms:EnableKey
+              - kms:EnableKeyRotation
+              - kms:GetKeyPolicy
+              - kms:GetKeyRotationStatus
+              - kms:ListAliases
+              - kms:ListGrants
+              - kms:ListKeyPolicies
+              - kms:ListKeyRotations
+              - kms:ListResourceTags
+              - kms:PutKeyPolicy
+              - kms:RetireGrant
+              - kms:RevokeGrant
+              - kms:RotateKeyOnDemand
+              - kms:ScheduleKeyDeletion
+              - kms:TagResource
+              - kms:UntagResource
+              - kms:UpdateAlias
+              - kms:UpdateKeyDescription
+            Resource: '*'
+          # Bound to the worker host as well as the role. The Ec2InstanceSource* keys exist only
+          # on credentials EC2 delivered through IMDS, and name where they were delivered: an
+          # administrator who edits HostRole's trust to assume it directly gets neither key, and
+          # neither does another instance. aws:SourceIp is where the call came from, so IMDS
+          # credentials replayed off the host fail too. A KMS VPC endpoint would drop SourceIp
+          # and fail every call closed; replacing Host or WorkerIp rewrites this statement.
+          - Sid: HostRoleWrapsUserDeks
+            Effect: Allow
+            Principal:
+              AWS: !GetAtt HostRole.Arn
+            Action:
+              - kms:Decrypt
+              - kms:GenerateDataKey
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:EncryptionContext:app: goodparts
+                kms:EncryptionContext:purpose: user-dek
+                aws:Ec2InstanceSourceVpc: !Ref VpcId
+              IpAddress:
+                aws:Ec2InstanceSourcePrivateIPv4: !Sub '${Host.PrivateIp}/32'
+                aws:SourceIp: !Sub '${WorkerIp}/32'
+              'Null':
+                kms:EncryptionContext:user_id: 'false'
+              ForAllValues:StringEquals:
+                kms:EncryptionContextKeys: [app, purpose, user_id]
+          # Recovery only. The role is admin-created (content-break-glass-*.json), its trust
+          # requires MFA, and assuming it raises BreakGlassAssumedAlarm.
+          - Sid: BreakGlassDecryptsWithMfa
+            Effect: Allow
+            Principal:
+              AWS: !Sub arn:aws:iam::${AWS::AccountId}:role/GoodPartsContentBreakGlass
+            Action: kms:Decrypt
+            Resource: '*'
+            Condition:
+              Bool:
+                aws:MultiFactorAuthPresent: 'true'
+              StringEquals:
+                kms:EncryptionContext:app: goodparts
+                kms:EncryptionContext:purpose: user-dek
+          - Sid: DenyCryptoToEveryOtherPrincipal
+            Effect: Deny
+            Principal: '*'
+            Action:
+              - kms:Decrypt
+              - kms:Encrypt
+              - kms:GenerateDataKey*
+              - kms:ReEncrypt*
+            Resource: '*'
+            Condition:
+              ArnNotEquals:
+                aws:PrincipalArn:
+                  - !GetAtt HostRole.Arn
+                  - !Sub arn:aws:iam::${AWS::AccountId}:role/GoodPartsContentBreakGlass
+          # A grant would hand Decrypt to a principal this policy never names.
+          - Sid: DenyGrants
+            Effect: Deny
+            Principal: '*'
+            Action: kms:CreateGrant
+            Resource: '*'
+  ContentKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/goodparts-content
+      TargetKeyId: !Ref ContentKey
+  # Wrapped DEKs live only here, never in Supabase. No second copy anywhere: deleting an item
+  # (then waiting out the 7-day PITR window) is the crypto-shred.
+  UserKeysTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: goodparts-user-keys
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: user_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: user_id
+          KeyType: HASH
+      DeletionProtectionEnabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+        RecoveryPeriodInDays: 7
+      # AWS-owned key: items are already KMS-wrapped, and table SSE on ContentKey would need the
+      # key policy to admit DynamoDB without the user-dek encryption context.
+      SSESpecification:
+        SSEEnabled: false
+  # Alarm destination. EventBridge cannot publish to a topic on the AWS-managed SNS key, and the
+  # events carry metadata only. Subscribe out of band (README) so no deploy removes it.
+  SecurityAlerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: GoodParts content-key alerts
+  SecurityAlertsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref SecurityAlerts]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EventBridgePublishes
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref SecurityAlerts
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+  # Decrypt is a read-only management event, so this rule needs the
+  # ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS state; every rule needs a trail logging them.
+  ForeignKeyUseAlarm:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Crypto call on the content key by any principal other than HostRole.
+      State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS
+      EventPattern:
+        source: [aws.kms]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [Decrypt, Encrypt, GenerateDataKey, GenerateDataKeyWithoutPlaintext,
+            ReEncrypt, CreateGrant]
+          resources:
+            ARN: [!GetAtt ContentKey.Arn]
+          $or:
+            - userIdentity:
+                type: [{anything-but: AssumedRole}]
+            - userIdentity:
+                sessionContext:
+                  sessionIssuer:
+                    arn: [{anything-but: !GetAtt HostRole.Arn}]
+      Targets:
+        - Id: SecurityAlerts
+          Arn: !Ref SecurityAlerts
+  KeyTamperAlarm:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Deletion, disabling or policy change on the content key.
+      State: ENABLED
+      EventPattern:
+        source: [aws.kms]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [ScheduleKeyDeletion, DisableKey, PutKeyPolicy, DisableKeyRotation]
+          resources:
+            ARN: [!GetAtt ContentKey.Arn]
+      Targets:
+        - Id: SecurityAlerts
+          Arn: !Ref SecurityAlerts
+  KeyTableTamperAlarm:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Deletion of, or protection removed from, the user-key table.
+      State: ENABLED
+      EventPattern:
+        source: [aws.dynamodb]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [DeleteTable, UpdateTable, UpdateContinuousBackups]
+          requestParameters:
+            tableName: [goodparts-user-keys]
+      Targets:
+        - Id: SecurityAlerts
+          Arn: !Ref SecurityAlerts
+  # Who can act as HostRole: its trust policy, its permissions, and which instance profile holds
+  # it. Expected once during an administrator update that changes HostRole; otherwise unexplained.
+  HostRoleTamperAlarm:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Trust, policy or instance-profile change on the worker HostRole.
+      State: ENABLED
+      EventPattern:
+        source: [aws.iam]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [UpdateAssumeRolePolicy, AttachRolePolicy, PutRolePolicy,
+            PutRolePermissionsBoundary, DeleteRolePermissionsBoundary, AddRoleToInstanceProfile]
+          requestParameters:
+            roleName: [!Ref HostRole]
+      Targets:
+        - Id: SecurityAlerts
+          Arn: !Ref SecurityAlerts
+  # AssumeRole is a read-only management event too: a plain ENABLED rule never sees it.
+  BreakGlassAssumedAlarm:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: The content-key break-glass role was assumed.
+      State: ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS
+      EventPattern:
+        source: [aws.sts]
+        detail-type: [AWS API Call via CloudTrail]
+        detail:
+          eventName: [AssumeRole]
+          requestParameters:
+            roleArn: [!Sub 'arn:aws:iam::${AWS::AccountId}:role/GoodPartsContentBreakGlass']
+      Targets:
+        - Id: SecurityAlerts
+          Arn: !Ref SecurityAlerts
 Outputs:
   InstanceId:
     Value: !Ref Host
@@ -124,3 +374,9 @@ Outputs:
     Value: !Ref WorkerDomain
   WebhookBase:
     Value: !Sub https://${WorkerDomain}
+  ContentKeyArn:
+    Value: !GetAtt ContentKey.Arn
+  UserKeysTable:
+    Value: !Ref UserKeysTable
+  SecurityAlertsTopic:
+    Value: !Ref SecurityAlerts
