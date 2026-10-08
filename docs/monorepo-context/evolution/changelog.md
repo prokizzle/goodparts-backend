@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-08 — CLAUDE.md audit
+
+- An audit of the five agent instruction files (root, apps/goodparts, apps/becomingone and backend
+  CLAUDE.md, and apps/simplerituals/AGENTS.md) applied 31 verified fixes. Each claim was checked
+  against `main`, and an independent pass dropped 6 proposals as wrong, generic or duplicated.
+- Corrects stale facts: the GOO-945 worker cutover is done; worker rollback redeploys the previous
+  ECR image; the Android runbook path; the Supabase pipeline ends at mapping; anonymous-only
+  sign-in; the Node engine and paths in Simple Rituals.
+- Adds non-obvious rules: CI migration hygiene refuses a migration that sorts before main's tip
+  (rename it if unapplied, repair it if applied); the crisis-signal generated contract; edge
+  function deploys are manual; the shared BecomingOne/Shanks dependency guard; Simple Rituals'
+  version-as-fingerprint OTA trap.
+- Removes a stray empty `user_id` file from the repository root.
+
 ## 2026-10-08 — Insights keep their identity; the app shows progress toward the first one (GOO-1007)
 
 - Worker: a synthesis that restates an insight (same normalized title, or cited-entry overlap of

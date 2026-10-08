@@ -157,14 +157,24 @@ required `ci` check on any. Run the check by hand from `backend/` with
 
 ### "Migrations added out of order"
 
-The remedy depends on whether the database has already recorded that version, which the
-drift check answers:
+The remedy depends on whether production has already run that SQL. The drift check
+(`node scripts/check-migration-drift.mjs`) reads only the versions production has recorded
+in `supabase_migrations.schema_migrations`:
 
 - **Not applied anywhere** — rename the file to a version after the base tip. Free at
   review time.
-- **Already applied to production** — do *not* rename. A rename makes an applied
-  migration look pending, and the next `db push` re-runs it. Tell the CLI the truth
-  instead: `supabase migration repair --status applied <version>`.
+- **Recorded in production** (absent from the drift check's MISSING list) — do *not*
+  rename. A rename makes an applied migration look pending, and the next `db push` re-runs
+  it. Add the version to `supabase/backfilled-versions.txt` instead. The hygiene check has
+  no production access, so that file is the only thing that clears it.
+- **Run in production but not recorded** (SQL applied by hand, no row) — the drift check
+  lists it as MISSING, so confirm the objects against production directly first (for
+  example `pg_get_functiondef`, or the catalog). Only if they are there, tell the CLI the
+  truth with `supabase migration repair --status applied <version>`, then add the version
+  to `supabase/backfilled-versions.txt`. If they are absent, it is the first case: rename.
+
+The check's own failure text (`scripts/check-migration-hygiene.mjs`) still folds the last two
+cases into one and prints the `repair` command for both. Follow this list instead.
 
 ### "Migration files that git does not track"
 

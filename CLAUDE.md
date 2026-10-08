@@ -14,7 +14,8 @@ Worker (`cd worker` first — all npm scripts are scoped there):
 npm install
 npm run dev          # node --watch src/index.ts
 npm test             # vitest run
-npm run typecheck    # tsc --noEmit
+npm run typecheck    # tsc -p tsconfig.typecheck.json && tsc -p tsconfig.tests.json
+npm run test:integration  # real-Postgres SQL tests; needs `supabase db start`, and every file SKIPS (green) when no DB answers
 npm run build        # tsc -> dist/
 ```
 
@@ -52,6 +53,8 @@ deno test -A --config=supabase/functions/recall-answer/deno.json --lock=supabase
 deno test -A --config=supabase/functions/bind-session/deno.json --lock=supabase/functions/bind-session/deno.lock --frozen supabase/functions/bind-session/index.test.ts
 ```
 
+No workflow deploys edge functions (migrations auto-apply on merge; functions do not): `supabase functions deploy <name> --project-ref leedktubqleobkmejral` after the merge.
+
 Seed script and evals:
 
 ```bash
@@ -74,9 +77,14 @@ CI (`.github/workflows/` at the repo root): `backend-migration-lint.yml` (Squawk
 Deploying the worker to AWS (GOO-945), from `backend/`:
 
 ```bash
+export AWS_PROFILE=goodparts-worker-deploy   # role profile from worker/aws/README.md
+supabase link --project-ref leedktubqleobkmejral  # once; the deploy runs scripts/check-linked-project.mjs then `supabase db push --linked`
 ./worker/deploy-config.sh --dry-run  # verify account and public subnet; print the change set, then delete it
+./worker/deploy.sh --dry-run
 ./worker/deploy.sh --prepare        # immutable image, native role and HTTPS; no queue consumer
 ./worker/deploy.sh                  # migrations first, then one AWS consumer
+# Roll back to a prior compatible image; the linked-project and migration gates still run:
+./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>
 ```
 
 `worker/aws/README.md` is the deployment, release and rollback runbook. Production runs on one
@@ -84,15 +92,6 @@ EC2 `t4g.micro` in account `063331380238`, `us-east-1`, with an Elastic IP and C
 `https://worker.goodparts.ai`. `worker/aws/infrastructure.yaml` and `worker/aws/runtime.json`
 are its versioned configuration. The GOO-945 cutover ran on 2026-10-07; every old Cloud Run
 worker revision was deleted, so a Cloud Run traffic shift cannot roll back the worker.
-
-Release and roll back from `backend/`:
-
-```bash
-./worker/deploy.sh --dry-run
-./worker/deploy.sh
-# A prior compatible image; the linked-project and migration gates still run:
-./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>
-```
 
 Diagnose the host through SSM Session Manager (there is no SSH): `systemctl status
 goodparts-worker`, the worker's bounded Docker logs, SSM command status, and Sentry. Treat
@@ -130,7 +129,7 @@ production queues as the live one. That is why the AWS release stops the old con
 the new one starts, and why there is no production `--canary`. A migration whose old and new
 code disagree about a column should still land off-peak.
 
-That gap caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
+The gap between a migration and the worker code that needs it caused GOO-343/GOO-344: PR #72 added `parts.embedding`/`persons.embedding` and the worker code selecting them in one commit, only the code shipped, and for five days every entry's post-enrichment run died on `column "embedding" does not exist` in two stages while the embedding cache never populated a row. The verify step is separate from the push on purpose — a push can be aimed at the wrong project or skipped, so the check asks the linked database what it actually has.
 
 `worker/service.yaml` is the archived Cloud Run configuration, useful for historical contracts; it is not applied by either deployment script. On Cloud Run, `minScale=1` and `cpu-throttling=false` were load-bearing: the worker is a **pull** worker with no requests to scale up on, so at zero instances or with throttled CPU the queues stopped draining without an error.
 
@@ -188,6 +187,8 @@ Embeddings live in two sets of columns until the GOO-874 contract step (migratio
 **A client-callable SECURITY DEFINER function refuses a disconnected ChatGPT connector token itself.** RLS refuses one through the `*_connector_session_live` policies (GOO-935), but a definer function bypasses RLS. So its first plpgsql declaration is `goo937_live constant boolean := public.refuse_dead_connector();` (in a `language sql` function, the first statement is `select public.refuse_dead_connector();`). A declaration runs before any statement and outside the block's own EXCEPTION handler. `supabase/tests/connector_definer_liveness_test.sql` lists every client-callable definer function and fails on one without the guard, and calls each with a dead token (GOO-937).
 
 **App-scoped sessions: `bind-session` and the access token hook (GOO-855, decision 022).** The `bind-session` edge function records which app a session belongs to in `private.session_apps`. It takes the caller's access token (verified with `getUser()`; uid and `session_id` never come from the body) and either a Sign in with Apple / Google id_token, verified against a fixed per-provider tuple (Google by `azp`, Apple by bundle ID, nonce rule by provider, replay ledger `private.id_token_replay`), or, for an anonymous user only, an asserted app. It writes through `public.bind_session_app`, a wrapper only `service_role` can execute. `private.custom_access_token_hook` then stamps the `app` claim on every issue and refresh, from that row or from a connector token's `client_id`. It is SECURITY DEFINER, executable only by `supabase_auth_admin`, and must never raise. Neither ships itself: no workflow deploys edge functions, so `bind-session` is deployed by hand (`supabase functions deploy bind-session --project-ref leedktubqleobkmejral`), and the owner enables the hook in production (Dashboard Auth > Hooks, or the Management API) after the migration's prechecks pass. `config.toml` enables it locally; `manifests/auth-config-drift.json` records the production difference until then. Never drop or rename the hook function while the hook is enabled: every app's sign-in and refresh fails (`apps/goodparts/docs/rollback-runbook.md` §5).
+
+**Every client-reachable per-user table needs one RESTRICTIVE `<table>_app_scope` policy (GOO-854, decision 022).** `supabase/tests/app_scope_policies_test.sql` fails on a new table in `public` or an `app_*` schema that anon/authenticated can reach without exactly one (FOR ALL, TO authenticated, the null-admitting `app`-claim predicate in USING = WITH CHECK), unless it is allowlisted there as read-only catalog content. Copy the shape from `20261008000110`.
 
 **Scheduled recovery.** `reconcile_stuck_transcriptions()` runs every 5 minutes via `pg_cron` (migration `20260724000004`, refined by `…000007` and `…000009`). It is the safety net for lost webhooks — several worker branches deliberately do nothing and let it recover the entry, so don't "fix" them into eager failure.
 
