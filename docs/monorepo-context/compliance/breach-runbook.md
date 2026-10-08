@@ -105,9 +105,10 @@ replaces is a vendor's breach notice going unread while the 60-day clock runs. T
 cover it:
 
 1. **privacy@ cannot go unread.** It must deliver to at least two destinations Nick controls.
-   **Not yet verified:** Hermes task t_eb2d751a checks that delivery ([Gap 4](#gaps)).
-2. **privacy@ is watched.** Hermes monitors privacy@ read-only and alerts Nick on any vendor,
-   breach or legal notice (t_eb2d751a).
+   Verified 2026-10-08 (Hermes task t_eb2d751a): privacy@ is an alias on nick@feelingmindful.com
+   and a filter forwards it to nick@prokes.ch. A synthetic test mail reached both.
+2. **privacy@ is watched.** Hermes monitors privacy@ read-only every 5 minutes and alerts Nick on
+   Telegram on any vendor, breach or legal notice (watch d8fd2861ef55, live since 2026-10-08).
 3. **The deadline is tracked in writing.** Day 0 and the 60-day outer deadline go into the
    incident record the moment the incident is logged ([Phase 1](#phase-1-detect), step 2).
 
@@ -915,15 +916,13 @@ by this change.
    column is ready for them); and per-user targeting, if an incident ever touches only a known
    set of accounts.
 2. **No primary-contact preference and no E-SIGN consent for legal notices.** Without them email is
-   not a sufficient channel under HBNR § 318.5(a)(1) or the states' E-SIGN wording. **Ticket to
-   file:** "Collect primary contact method and E-SIGN consent for legal notices".
-3. **No toll-free number** for substitute notice (§ 318.5(a)(2), 90 days). **Ticket to file:**
-   "Provision a toll-free breach line and a website notice slot", including a pre-built,
-   unpublished notice page on the marketing site.
-4. **Backup owner: replaced by continuity controls (Nick, 2026-10-08).** Nick is the sole
-   designated incident official; see [Roles](#roles). Still open under GOO-667: Hermes task
-   t_eb2d751a's check that privacy@ delivers to two destinations Nick controls. Revisit when a
-   second person joins.
+   not a sufficient channel under HBNR § 318.5(a)(1) or the states' E-SIGN wording. Covered by
+   GOO-914.
+3. **No toll-free number** for substitute notice (§ 318.5(a)(2), 90 days). Covered by GOO-915,
+   including a pre-built, unpublished notice page on the marketing site.
+4. **Backup owner: closed, replaced by continuity controls (Nick, 2026-10-08).** Nick is the sole
+   designated incident official; see [Roles](#roles). privacy@ delivery to two destinations and
+   the Hermes watch were verified 2026-10-08. Revisit when a second person joins.
 5. **§ 318.3(b) provider notices sent to every processor; some replies outstanding.** Email went
    to Supabase, Google Cloud, Sentry, AssemblyAI, PostHog, RevenueCat and Expo on 2026-10-01,
    certified mail to AWS and Sentry on 2026-10-02, and email to Vercel and Twilio on 2026-10-07
@@ -945,8 +944,8 @@ by this change.
    CloudTrail trail for Bedrock", sized so evidence outlives the 60-day outer limit.
 9. **Apple private relay sender registration unverified.** Check before relying on email to
    Apple users (part of ticket 2).
-10. **No restricted incident store chosen.** The template exists; the store does not. Covered by
-    GOO-667 ("restricted incident store, nothing in Linear").
+10. **Restricted incident store: closed (Nick, 2026-10-08).** Incident records live in a Google
+    Drive folder owned by nick@feelingmindful.com and shared with no one. Nothing goes in Linear.
 11. **Unverified citations:** NRS 603A.040(2) exclusions; the CT text was checked against the
     Justia 2025 mirror plus official excerpts; the WA AG submission form URL; the CO subsection
     letters ((1)(e), (1)(g), (1)(h), (2)(c), (2)(d), (2)(f)) were read from the colorado.public.law

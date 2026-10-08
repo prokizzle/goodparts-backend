@@ -101,14 +101,14 @@ security incident that may include our project's logs. It gives no customer list
 
 | Field | Entry |
 |---|---|
-| Date run | |
-| Participants and roles | |
-| privacy@ delivery to two destinations and Hermes alert confirmed? | |
-| Scenario(s) run | |
-| Time to name day 0 | |
-| Time to first evidence export | |
-| Decisions that differed from the expected answers, and why | |
-| Runbook steps that were missing, wrong or slow | |
-| Tickets filed (ids only) | |
-| Next rehearsal due | |
-| Signed off by | |
+| Date run | 2026-10-08 (INC-2026-EX1, record in the restricted Drive folder) |
+| Participants and roles | Nick (incident lead); Claude (compliance reviewer, ran the script) |
+| privacy@ delivery to two destinations and Hermes alert confirmed? | Yes, 2026-10-08 (Hermes t_eb2d751a) |
+| Scenario(s) run | Processor credential misuse: 4 people (WA, CA, NY, unknown state), plus a law-enforcement delay |
+| Time to name day 0 | First answer, correct (date of the processor's notice) |
+| Time to first evidence export | Not named unprompted. Expected: within the first hour, before Supabase's 7-day log expiry |
+| Decisions that differed from the expected answers, and why | Wanted to email users first; did not know the unknown-state rule, the anonymous-user channel, the NY/VT order, the law-enforcement delay, closure criteria or 6-year retention. Not yet learned, not a disagreement |
+| Runbook steps that were missing, wrong or slow | None wrong. Rehearsing the less familiar steps is what the exercise is for |
+| Tickets filed (ids only) | GOO-1012, GOO-1013 (existing: GOO-914, GOO-915, GOO-921, GOO-925) |
+| Next rehearsal due | 2027-10-08 (annually, GOO-1013) |
+| Signed off by | Nick, 2026-10-08 |
