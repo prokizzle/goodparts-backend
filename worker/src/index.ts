@@ -14,6 +14,7 @@ import { startHostSampler } from "./host-telemetry.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 import { isUserGoneFkError } from "./stage-health.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
+import { createVaultFromEnv, vaultRoute } from "./vault/http.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -540,6 +541,9 @@ async function handleReclassifyParts(req: http.IncomingMessage, res: http.Server
 // handlers from this module without binding a real port or kicking off the
 // live DB polling loop / process signal handlers.
 if (shouldStartServer(process.env.VITEST)) {
+  // Decision 031 step 7 (GOO-1028): null unless VAULT_ENABLED is exactly "true"; throws (fails
+  // the boot) when enabled with a bad configuration. Not wired to any client yet.
+  const vault = createVaultFromEnv(process.env);
   const server = http.createServer(HTTP_SERVER_OPTIONS, (req, res) => {
     if (req.method === "POST" && req.url === "/webhooks/revenuecat") {
       handleRevenueCatWebhook(req, res).catch((err) => {
@@ -591,6 +595,8 @@ if (shouldStartServer(process.env.VITEST)) {
       });
       return;
     }
+    const vaultHandler = vaultRoute(vault, req.url);
+    if (vaultHandler) return vaultHandler(req, res);
     res.writeHead(404);
     res.end();
   });

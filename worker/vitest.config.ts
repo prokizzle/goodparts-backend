@@ -48,6 +48,10 @@ export default defineConfig({
       JEV_ENABLED: "",
       JEV_API_KEY: "",
       JEV_BASE_URL: "",
+      // Pinned EMPTY (GOO-1028): the vault is off unless VAULT_ENABLED is exactly "true", and its
+      // tests pass their own env objects. A developer's exported vault settings must not change that.
+      VAULT_ENABLED: "",
+      SUPABASE_ANON_KEY: "",
       // No LLM_PROVIDER and no EMBEDDING_DIMENSIONS: unset means Bedrock at 1024, and
       // llm-factory.test.ts asserts exactly that default (GOO-887).
     },

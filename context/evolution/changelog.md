@@ -38,6 +38,57 @@
 - `pipeline_jobs.error` still holds operator text (`err.message`, `assemblyai status: …`). It is
   out of scope here, and its content-free guarantee still rests on each throw site.
 
+## 2026-10-08 — Vault read routes on the worker server, off by default (GOO-1028, decision 031 step 7)
+
+- New `backend/worker/src/vault/`: `GET /vault/v1/entries`, `/entries/:id`, `/parts`, `/persons`,
+  `/insights`, `/prompts`, `/visits` and `POST /vault/v1/export`. Not wired to any client; the app
+  moves to them in step 13 (`vaultClient`: journalEntryFeed, journalLibrary, journalInsights,
+  journalPrompts, visits and export). Responses are JSON with `Cache-Control: no-store` and no
+  CORS headers. Lambda-ready: the handler takes `{method, url, headers, body, ip}` and returns
+  `{status, headers, body}`; `vault/http.ts` is the node:http adapter.
+- **Off by default.** Unless `VAULT_ENABLED` is exactly `true`, nothing vault-related is built (no
+  JWKS fetch, no limiters) and every `/vault/*` path gets the worker's bare 404. When on, the boot
+  fails naming any missing variable (never its value): `SUPABASE_URL`, `SUPABASE_ANON_KEY` (the
+  public publishable key, sent only as PostgREST's `apikey`). With `VAULT_ENABLED` those are the only env
+  vars. `index.ts` dispatches `/vault/` paths through `vaultRoute` before its 404.
+- **Auth** (`jose` 6.2.12, pinned exactly, the edge functions' version): ES256 against
+  `${SUPABASE_URL}/auth/v1/.well-known/jwks.json` is the only verification. The allowlist is
+  hard-coded to `['ES256']`, never taken from the token header or config: HS256 tokens (including
+  one signed with the public JWK), other algorithms whose key is in the set (RS256, ES384, PS256)
+  and `alg: none` are all refused. **HS256 is not supported**, so the worker never holds the
+  project's JWT signing secret. Supabase Auth has signed user tokens with an ES256 key since
+  2026-06-21 (GOO-1022 audit), so the JWKS already serves it. Legacy HS256 tokens are refused
+  whether or not the HS256 secret is revoked. Required: `iss` = `${SUPABASE_URL}/auth/v1`, `aud` `authenticated` (string or
+  one-element array: GoTrue sends both), `role` `authenticated`, `exp` (30 s tolerance), `sub` a
+  lowercase uuid, `session_id` a uuid. 401 `not_authenticated`, 403 `auth_method_not_allowed`,
+  503 `auth_unavailable` when the JWKS cannot be fetched.
+- **`amr` allowlist** (decision 031 item 6): every method must be `anonymous` or `oauth`; anything
+  else, and a missing, empty or malformed `amr`, is 403. Verified in supabase/auth at
+  `ce9a8eee`: `internal/models/factor.go` (the method strings), `internal/api/anonymous.go:47`
+  (`anonymous`), `internal/api/token_oidc.go:346` (the id_token grant, sign-in and link alike,
+  records `oauth`). Refresh keeps the original methods (`amr` is built from the session's
+  `mfa_amr_claims`; refresh adds none). Confirmed on a local stack: anonymous and refreshed
+  anonymous tokens pass, a password session and an admin `generate_link` magic-link session
+  (`otp`) are refused.
+- **No DB credential:** PostgREST calls carry the anon key and the caller's own bearer, so RLS
+  authorises every row; each query also filters `user_id = sub`. Queries are fixed per route
+  (table, select, filters, order); only the verified `sub`, a validated uuid, `limit` and a
+  validated keyset cursor reach PostgREST. Select lists mirror the app's readers. 10 s timeout;
+  PostgREST 401/403 -> 401, 5xx/timeout -> 503 `upstream_unavailable`, other errors -> 502
+  `upstream_rejected`. A guard test fails if `src/vault` imports a SQL client or names the
+  service-role key or `DATABASE_URL`.
+- **Limits:** in-memory token buckets: per IP before auth (60 burst, 120/min), per `sub` after
+  auth (30 burst, 60/min), `/export` 2/hour per `sub`; 429 `rate_limited` with `Retry-After`. At
+  most 10,000 keys per bucket set (LRU) plus a minute sweep. Lists take `limit` (default 50, max
+  100) and an opaque `cursor`; bodies are capped at 16 KB (413) and must be `{}` JSON. `/visits`
+  goes through `list_visits` (part_visits has no table grant), so it takes `part_id` and `kind`
+  and has no cursor.
+- **Codec port:** content columns go through `FieldCodec.openField`. Production uses
+  `plaintextCodec` until the `_enc` columns exist (step 5). `createSealedCodec` (GOO-1025 Keyring
+  plus `openText`, preferring `<column>_enc`) runs only in tests: another user's or another
+  column's ciphertext is 500 `decrypt_failed`, a shredded user 410 `gone`. `/export` returns the
+  RPC's document unchanged; once columns are sealed it has to be rebuilt in the vault.
+- Logs carry an event name and at most the uid and a code; never a token, key, row or content.
 ## 2026-10-08 — Edge functions take their evidence in the request (GOO-1033, decision 031 step 12)
 
 - `recall-answer` and `suggest-part-names` accept the evidence TEXT in the request body, so once
