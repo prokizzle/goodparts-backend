@@ -5,7 +5,7 @@
  * blind. This turns labelled synthetic person pairs and one set of Jev answers into the tables
  * that choice rests on. It makes no vendor call: the answers come from a file. The shipped file,
  * simulated-responses.json, is hand-written to exercise the tables, so its numbers say nothing
- * about Jev. A recorded live run replaces it once GOO-973's client, a key and a DPA exist.
+ * about Jev. A recorded live run replaces it once a key and a DPA exist for GOO-973's client.
  *
  * Cases: every labelled person pair of evals/titan-similarity-thresholds (duplicate means the
  * same person; related and unrelated do not), plus cases.json's explicit false pairs and
@@ -13,18 +13,25 @@
  *
  * The answer shape is this harness's own, normalised from GOO-957's one multi-question call:
  * a same-person score in [0, 1], an alias score, and a merge | keep_separate | unsure choice with
- * its confidence. GOO-973 maps the vendor's response onto it.
+ * its confidence. GOO-973's client (src/jev/) maps the vendor's response onto it.
  */
 
-export const JEV_MODEL = "jev-1.13.0";
+import {
+  JEV_CHOICES as CHOICES,
+  JEV_MODEL,
+  buildJevRequest,
+  inUnit,
+  type JevAnswer,
+  type PersonRef,
+} from "../../src/jev/contract.ts";
+
+// The contract moved to src/jev/contract.ts for GOO-973's client (the build cannot reach evals/);
+// re-exported so run.ts and the harness's tests keep one import site.
+export { JEV_MODEL, buildJevRequest };
+export type { JevAnswer, JevChoice, JevRequest, PersonRef } from "../../src/jev/contract.ts";
 
 /** Cutoffs swept by default. Below 0.5 the merge and keep bands would overlap. */
 export const CUTOFFS: readonly number[] = [0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9, 0.95];
-
-export interface PersonRef {
-  name: string;
-  relationship: string | null;
-}
 
 export type CaseSource = "titan" | "false-pair" | "nickname-policy";
 type TitanLabel = "duplicate" | "related" | "unrelated";
@@ -46,24 +53,6 @@ export type ExtraCase = CalibrationCase & { source: "false-pair" | "nickname-pol
 export interface TitanFixture {
   persons: { id: string; name: string; relationship: string | null }[];
   personPairs: { id: string; a: string; b: string; label: TitanLabel }[];
-}
-
-export type JevChoice = "merge" | "keep_separate" | "unsure";
-const CHOICES: readonly JevChoice[] = ["merge", "keep_separate", "unsure"];
-
-export interface JevAnswer {
-  caseId: string;
-  /** Probability the two are one person. */
-  samePersonScore: number;
-  alias: boolean;
-  choice: JevChoice;
-  choiceConfidence: number;
-}
-
-export interface JevRequest {
-  model: string;
-  state: { person_a: PersonRef; person_b: PersonRef };
-  questions: { id: string; type: "score" | "choice"; text: string; options?: readonly JevChoice[] }[];
 }
 
 export interface CutoffRow {
@@ -109,34 +98,6 @@ export function loadCases(titan: TitanFixture, extra: readonly ExtraCase[]): Cal
     seen.add(c.id);
   }
   return cases;
-}
-
-/**
- * GOO-957's one call: same person? alias? merge | keep | unsure. The state carries only what
- * detect-person-duplicates knows about the pair, never the case id or its label.
- */
-export function buildJevRequest(c: CalibrationCase): JevRequest {
-  return {
-    model: JEV_MODEL,
-    state: {
-      person_a: { name: c.a.name, relationship: c.a.relationship },
-      person_b: { name: c.b.name, relationship: c.b.relationship },
-    },
-    questions: [
-      { id: "same_person", type: "score", text: "Are person_a and person_b the same person?" },
-      { id: "alias", type: "score", text: "Is one name a nickname, title or relation label for the other?" },
-      {
-        id: "decision",
-        type: "choice",
-        text: "Should a journal merge these two people?",
-        options: CHOICES,
-      },
-    ],
-  };
-}
-
-function inUnit(value: number): boolean {
-  return Number.isFinite(value) && value >= 0 && value <= 1;
 }
 
 export function validateAnswers(cases: readonly CalibrationCase[], answers: readonly JevAnswer[]): void {

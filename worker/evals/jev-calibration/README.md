@@ -11,9 +11,9 @@ node evals/jev-calibration/run.ts                                  # the shipped
 node evals/jev-calibration/run.ts --answers path/to/recorded.json  # a recorded run
 ```
 
-No key, no network, no database. There is no live mode. GOO-973 adds the typed client behind a
-default-off flag, and a live run also needs a key and a DPA (GOO-957). A recorded run goes in with
-`--answers`.
+No key, no network, no database. There is no live mode. GOO-973's typed client
+(`src/jev/client.ts`) sits behind a default-off flag, and a live run also needs a key, a price and
+a DPA (GOO-997). A recorded run goes in with `--answers`.
 
 ## Cases (50, all synthetic)
 
@@ -39,14 +39,16 @@ Every name was checked with `node scripts/check-name-denylist.mjs` (GOO-943).
 
 ## Request
 
-`buildJevRequest` is GOO-957's one multi-question call: `same_person` (score), `alias` (score) and
+`buildJevRequest` lives in `src/jev/contract.ts` (moved there for the GOO-973 client, since the
+build cannot import from `evals/`); `calibrate.ts` re-exports it. It is GOO-957's one multi-question call: `same_person` (score), `alias` (score) and
 `decision` (choice: `merge` | `keep_separate` | `unsure`). The state holds the two names and
 relationships and nothing else, so no case id or label can reach the model.
 
 ## Answers
 
 `JevAnswer` is this harness's own normalised shape: `samePersonScore`, `alias`, `choice` and
-`choiceConfidence`. GOO-973 maps the vendor response onto it.
+`choiceConfidence`. It is defined in `src/jev/contract.ts`, where GOO-973's `parseJevResponse`
+maps a response onto it; the request asks `alias` as a score, read as an alias at ≥ 0.5.
 [`simulated-responses.json`](simulated-responses.json) is **hand-written** to exercise every
 table: some confident right answers, some wrong merges at middling confidence, one confident wrong
 keep. **Its numbers say nothing about Jev.** The report repeats its note and marks every derived

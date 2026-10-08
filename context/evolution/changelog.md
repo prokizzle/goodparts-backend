@@ -57,6 +57,22 @@
   the window it was live. New `consents_cloud_disclosure_v3_test.sql` covers the seed, the
   retirement, a surviving `2026-10-07` row, refusal of retired, mismatched and full-text-only
   hashes, the `published_at` clamp and an idempotent retry.
+## 2026-10-07 — Typed Jev client behind a default-off flag, mocked and cost-tracked (GOO-973)
+
+- Part 2 of GOO-957. `worker/src/jev/`: `contract.ts` pins `jev-1.13.0`, holds `buildJevRequest`,
+  `JevAnswer` and the request shape (moved from the GOO-972 harness, which re-exports them) and
+  validates every response by hand at the boundary; `client.ts` makes the one multi-question call
+  (same person? alias? merge | keep_separate | unsure) and maps it onto JevAnswer's fields.
+- Off unless `JEV_ENABLED=true`. The flag, `JEV_API_KEY` and `JEV_BASE_URL` are read per call
+  through an injected getter, never in `config.ts` or at boot; vitest pins them empty.
+- Every attempt that gets a response writes an `llm_calls` row through `recordLlmCall`: stage
+  `detecting_person_duplicates`, provider `jev`, model `jev-1.13.0`, priced from
+  `src/jev/pricing.ts`. That slot is null because no Jev price exists in the repo, so the client
+  refuses to call until GOO-997 pins one. No migration: `llm_calls` has no check on provider.
+- Not wired in. `jev-boundary.test.ts` walks the import graph from the person-duplicates stage,
+  `pipeline.ts`, `worker.ts` and `index.ts` and fails on any path into `src/jev/`. Tests mock
+  fetch only. The response shape and endpoint path are assumptions until the vendor's reference
+  exists; GOO-997 still blocks any live call.
 
 ## 2026-10-07 — bind-session, session_apps and the custom access token hook (GOO-855, PR 1)
 

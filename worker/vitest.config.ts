@@ -42,6 +42,12 @@ export default defineConfig({
       POSTHOG_API_HOST: "",
       REVENUECAT_V2_SECRET_API_KEY: "",
       REVENUECAT_PROJECT_ID: "",
+      // Pinned EMPTY (GOO-973): the Jev client is off unless JEV_ENABLED is "true", and its tests
+      // inject their own env getter. A developer's exported Jev settings must never turn a real
+      // call on inside a unit test (GOO-997 blocks any Jev call).
+      JEV_ENABLED: "",
+      JEV_API_KEY: "",
+      JEV_BASE_URL: "",
       // No LLM_PROVIDER and no EMBEDDING_DIMENSIONS: unset means Bedrock at 1024, and
       // llm-factory.test.ts asserts exactly that default (GOO-887).
     },

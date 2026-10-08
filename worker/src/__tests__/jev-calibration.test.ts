@@ -125,7 +125,8 @@ describe("the request", () => {
   });
 
   it("carries no case id or label, only what the stage would know", () => {
-    const text = JSON.stringify(buildJevRequest({ ...pair("p2", true), policy: "secret label" }));
+    const labelled: CalibrationCase = { ...pair("p2", true), policy: "secret label" };
+    const text = JSON.stringify(buildJevRequest(labelled));
     expect(text).not.toContain("p2\"");
     expect(text).not.toContain("secret label");
     expect(text).not.toMatch(/samePerson|titan/);
