@@ -49,6 +49,8 @@ const KNOWN_INPUTS = [
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/admit-rejection-codes.json', readBy: 'admit-manifest-copy.test' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/analysis-error-codes.json', readBy: 'analysis-error-codes.test (GOO-1039)' },
   { workflow: 'backend-scripts.yml', file: 'backend/worker/src/posthog-erasure.ts', readBy: 'disclosure-claims.test (GOO-862)' },
+  { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/sentryUser.ts', readBy: 'disclosure-claims.test (GOO-1016)' },
+  { workflow: 'backend-scripts.yml', file: 'backend/worker/src/pipeline.ts', readBy: 'disclosure-claims.test (GOO-1016)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/posthogConfig.ts', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/eas.json', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts-web/src/lib/connector-flag.ts', readBy: 'disclosure-claims.test (GOO-862)' },

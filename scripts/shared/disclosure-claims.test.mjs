@@ -31,9 +31,25 @@ test('the Sentry entry matches the app and worker SDK configuration', () => {
   const appConfig = read('apps/goodparts/src/services/sentry.ts');
   const worker = read('backend/worker/src/sentry.ts');
 
-  // The app tags every event with the Supabase uid, so the entry has to say so.
-  assert.match(layout, /Sentry\.setUser\(\{ id: /);
-  assert.match(sentry.data, /pseudonymous account ID/);
+  // GOO-1016: the app never sets the Supabase uid as the Sentry user. It sets a random id minted
+  // on the device for GoodParts alone, so the entry says that for the app. The worker still tags
+  // its reports with the owner's account id, so the entry keeps saying that for the worker until
+  // the worker changes too.
+  const sentryUser = read('apps/goodparts/src/services/sentryUser.ts');
+  const pipeline = read('backend/worker/src/pipeline.ts');
+  assert.doesNotMatch(layout, /Sentry\.setUser\(/);
+  assert.match(layout, /bindAppSentryUser\(useJournalStore, Sentry\.setUser\)/);
+  assert.match(sentryUser, /const ID_PREFIX = 'gp-';/);
+  assert.match(sentry.data, /The app's reports carry a random ID created on your device for this app only, never your account ID/);
+  // The rotation promise is qualified: with no user set (signed out, and every cold launch until the
+  // app-scoped id resolves) the native SDKs put their per-install installation id on crash reports,
+  // and native release-health sessions always carry it as `did`, whatever user is set. Session
+  // tracking is on, so the entry has to name session-health records too.
+  assert.match(layout, /enableAutoSessionTracking: true,/);
+  assert.match(sentry.data, /crash reports sent while no account is signed in, including the first moments of each launch, and the app's session-health records/);
+  assert.match(sentry.data, /it stays the same for every account used on that device/);
+  assert.match(pipeline, /captureError\([^)]*userId: owner/);
+  assert.match(sentry.data, /Reports from our processing worker can carry your pseudonymous account ID/);
 
   // Traces are sampled, not off: the entry says "a sample", and replay is off in both modes.
   assert.match(appConfig, /^ {2}tracesSampleRate: 0\.05,$/m, 'trace sampling changed; review the Sentry entry');

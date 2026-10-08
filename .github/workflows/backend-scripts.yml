@@ -112,6 +112,9 @@ on:
       - "apps/goodparts/app/_layout.tsx"
       - "apps/goodparts/src/services/sentry.ts"
       - "backend/worker/src/sentry.ts"
+      # ...the app-scoped Sentry user id and the worker's uid tags it names (GOO-1016).
+      - "apps/goodparts/src/services/sentryUser.ts"
+      - "backend/worker/src/pipeline.ts"
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
       - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
@@ -185,6 +188,9 @@ on:
       - "apps/goodparts/app/_layout.tsx"
       - "apps/goodparts/src/services/sentry.ts"
       - "backend/worker/src/sentry.ts"
+      # ...the app-scoped Sentry user id and the worker's uid tags it names (GOO-1016).
+      - "apps/goodparts/src/services/sentryUser.ts"
+      - "backend/worker/src/pipeline.ts"
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
       - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
