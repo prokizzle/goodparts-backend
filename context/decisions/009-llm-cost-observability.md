@@ -218,12 +218,17 @@ Alternatives not documented in the existing codebase.
   recorded since GOO-888.
   The transcribe row goes through `record_transcribe_egress`, fenced like the worker's own
   llm_calls write (`entry-alive-fence.ts`): under `lock_account_for_write`, only while the auth
-  user exists and `profiles.goodparts_data_deleted_at` is not after the request's start.
+  user exists and `profiles.goodparts_data_deleted_at` is null or strictly before the request's
+  start (a stamp at or after `p_started_at` refuses the row).
 - **2026-10-07 (GOO-974):** recall-answer, suggest-part-names and embed-query write their rows
   through `record_edge_llm_call` with origin `edge:recall-answer`, `edge:suggest-part-names` or
   `edge:embed-query`, under the same fence as transcribe. The RPC refuses any other origin and a
   null one, so after these functions are redeployed a null origin means a row that predates the
   column, or one written by a function still on its old deployment.
+- **2026-10-07 (GOO-998):** `delete_app_data('goodparts')` stamps `goodparts_data_deleted_at` with
+  `clock_timestamp()` as its last statement, not `now()` (its transaction's start), so a request
+  that started while the delete ran is refused. What remains is the gap between the stamp and the
+  commit, and skew between the edge clock (`p_started_at`) and the database's.
 
 ## Related
 - [Project Intent](../intent/project-intent.md)

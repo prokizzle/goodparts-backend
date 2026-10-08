@@ -28,6 +28,23 @@
 - `backend/CLAUDE.md`, `backend/AGENTS.md`, `backend/README.md` and `worker/aws/README.md` describe the
   worker on AWS EC2 (us-east-1) after the GOO-945 cutover. The README's stack table marks the
   cutover complete (2026-10-07). Decision 026 gets a dated amendment. Docs only.
+## 2026-10-07 — The GoodParts delete fence is stamped at the delete's end (GOO-998)
+
+- `delete_app_data_goodparts` stamped `profiles.goodparts_data_deleted_at` with `now()`, the delete
+  transaction's start. An edge request that started while the delete ran read the old rows, waited
+  on the account lock, found a stamp older than its own start, and wrote an `llm_calls` row that
+  outlived the per-app delete.
+- 20261007000120 moves the stamp to the function's last statement and uses `clock_timestamp()`.
+  Both fences (`record_transcribe_egress`, `record_edge_llm_call`) are unchanged; pgTAP covers a
+  request started inside the open delete and one started at the stamp itself, for each.
+- Both suites also pin the stamp's position: test triggers record `clock_timestamp()` at the
+  `llm_calls` delete and the profiles cleanup, and the stamp must follow them; the function body
+  must put the upsert after the residue count with only the return after it. Moving the upsert
+  back up fails these, which the timing assertions alone would not catch.
+- Left open: the window between the stamp and COMMIT (the rest of `delete_app_data`, the
+  response, and the commit's WAL flush: typically milliseconds, longer under I/O pressure), and
+  clock skew between the edge isolate's `Date.now()` and the database. Nothing else reads the
+  stamp.
 
 ## 2026-10-07 — Edge LLM calls carry their origin and are fenced (GOO-974)
 

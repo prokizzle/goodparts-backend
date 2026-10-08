@@ -4,7 +4,7 @@
 -- its GoodParts data was not deleted after the request started, so it cannot outlive
 -- delete_account, the anonymous claim, the retention sweep or delete_app_data('goodparts').
 begin;
-select plan(20);
+select plan(25);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -75,12 +75,58 @@ select is((select array_agg(latency_ms order by latency_ms) from public.llm_call
   array[0, 10], 'and the negative latency is stored as 0');
 
 -- delete_app_data('goodparts') while a request was in flight: the late row is refused.
+-- GOO-998: this transaction stands in for the delete's. now() is its start and stays frozen;
+-- clock_timestamp() advances, so a timestamp taken here is a request that started inside the open
+-- delete, before its last statement.
+-- Ordering probe: the stamp must be the delete's last statement, not merely later than now(). A
+-- clock_timestamp() stamp anywhere inside the function beats the timestamps taken above, so these
+-- triggers record clock_timestamp() at the delete's late writes (the llm_calls delete and, when
+-- the account has a profile, the profiles cleanup update, not the stamp's own upsert), and the stamp
+-- must come after every one of them. The residue count is a read no trigger sees, so the function
+-- body is checked too: the upsert follows it and only the return follows the upsert.
+create temp table goo998_probe (at timestamptz not null) on commit drop;
+create function pg_temp.goo998_probe() returns trigger language plpgsql as $$
+begin
+  insert into pg_temp.goo998_probe values (clock_timestamp());
+  return null;
+end;
+$$;
+create trigger goo998_probe_llm_calls after delete on public.llm_calls
+  for each statement execute function pg_temp.goo998_probe();
+create trigger goo998_probe_profiles after update on public.profiles
+  for each row when (old.goodparts_data_deleted_at is not distinct from new.goodparts_data_deleted_at)
+  execute function pg_temp.goo998_probe();
+-- A profiles row, so the delete's own profiles update (prompts_seeded_at, last_forecast_notified)
+-- fires the probe too; record_transcribe_egress_test covers the account with none.
+insert into public.profiles (user_id) values ('a9740000-0000-0000-0000-0000000000a1') on conflict (user_id) do nothing;
+select pg_sleep(0.01);
+create temp table goo998_clock on commit drop as
+  select clock_timestamp() as started_inside_delete;
 select public.delete_app_data_goodparts('a9740000-0000-0000-0000-0000000000a1');
+drop trigger goo998_probe_llm_calls on public.llm_calls;
+drop trigger goo998_probe_profiles on public.profiles;
+select ok((select count(*) = 2 and max(p.at) < (select goodparts_data_deleted_at from public.profiles where user_id = 'a9740000-0000-0000-0000-0000000000a1')
+            from pg_temp.goo998_probe p),
+  'the fence is stamped after the llm_calls delete and the profiles cleanup');
+select ok((select strpos(d, 'insert into public.profiles (user_id, goodparts_data_deleted_at)')
+                   > strpos(d, 'from public.deletion_register')
+               and strpos(d, 'from public.deletion_register') > 0
+               and d ~ 'excluded\.goodparts_data_deleted_at;\s*return jsonb_build_object\([^;]*\);\s*end;\s*\$function\$\s*$'
+             from pg_get_functiondef('public.delete_app_data_goodparts(uuid)'::regprocedure) d),
+  'the stamp follows the residue count, and only the return follows the stamp');
 select is(pg_temp.rows('a9740000-0000-0000-0000-0000000000a1'), 0::bigint, 'the per-app delete removed the earlier rows');
+select ok((select goodparts_data_deleted_at > now() from public.profiles where user_id = 'a9740000-0000-0000-0000-0000000000a1'),
+  'the fence is stamped at the delete''s end, not its transaction start');
+select is(pg_temp.record('a9740000-0000-0000-0000-0000000000a1', (select started_inside_delete from goo998_clock)),
+  false, 'a request that started inside the open delete writes nothing');
+select is(pg_temp.record('a9740000-0000-0000-0000-0000000000a1',
+    (select goodparts_data_deleted_at from public.profiles where user_id = 'a9740000-0000-0000-0000-0000000000a1')),
+  false, 'a request that started at the stamp itself writes nothing');
 select is(pg_temp.record('a9740000-0000-0000-0000-0000000000a1', now() - interval '1 minute'),
   false, 'a request that started before the per-app delete writes nothing');
 select is(pg_temp.rows('a9740000-0000-0000-0000-0000000000a1'), 0::bigint, 'and leaves no residue');
-select is(pg_temp.record('a9740000-0000-0000-0000-0000000000a1', now() + interval '1 second'),
+select is(pg_temp.record('a9740000-0000-0000-0000-0000000000a1',
+    (select goodparts_data_deleted_at from public.profiles where user_id = 'a9740000-0000-0000-0000-0000000000a1') + interval '1 millisecond'),
   true, 'a request started after the delete records again');
 
 -- delete_account and the retention sweep delete the auth user.
