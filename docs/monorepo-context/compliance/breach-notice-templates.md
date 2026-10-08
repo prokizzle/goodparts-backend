@@ -15,7 +15,7 @@ Contents:
 
 1. Individual notice (email and letter)
 2. In-app notice
-3. SMS and push text
+3. Push text
 4. Website posting (substitute notice)
 5. FTC form preparation
 6. Connecticut Attorney General
@@ -173,14 +173,11 @@ which notice is provided" (GBL 899-aa(7)).
 
 The full notice behind the link is template 1, unchanged.
 
-## 3. SMS and push text
+## 3. Push text
 
-Neither carries health information or detail; both point to the full notice. Push copy goes in a
+It carries no health information or detail and points to the full notice. Push copy goes in a
 new `PUSH_COPY.notice` (runbook Gaps 1).
 
-- **SMS** (phone-only users, once SMS sign-in ships):
-  > [APP NAME]: we have an important security notice about your account. Read it in the app or at
-  > [WEBSITE NOTICE URL]. Questions: [TOLL-FREE NUMBER].
 - **Push:**
   > An important notice about your [APP NAME] account. Open the app to read it.
 
