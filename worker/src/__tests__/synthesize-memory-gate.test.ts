@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 /**
@@ -51,12 +52,29 @@ interface Recorded {
   values: unknown[];
 }
 
+/** The database clock when the stats were read: the bump's guard against an out-of-order commit. */
+const READ_AT = "2026-09-20T09:00:00.123456Z";
+
 let newest: ReadonlyArray<(typeof NEWEST)[number]>;
 let outer: Recorded[];
 let inner: Recorded[];
-let stats: { take_count: number; first_day: string | null; last_day: string | null };
+let stats: {
+  take_count: number;
+  distinct_days: number;
+  first_day: string | null;
+  last_day: string | null;
+  active_insights: number;
+  synthesized_at: Date | null;
+  synthesized_take_count: number | null;
+  last_expired_at: Date | null;
+  read_at: string | null;
+};
 let current: { summary: string; key_insights: string[]; recurring_themes: string[]; trigger_patterns: string[] } | null;
 let latestRow: { summary: string | null; themes: string[] | null; written_at: string | null };
+/** Whether the run's entry is still this user's when the write transaction starts (GOO-835 fence). */
+let entryOwned: boolean;
+/** GOO-1006 review: false when stampSynthesisRun's guard kept a newer run's stored pair. */
+let stampLands: boolean;
 /** The user's insights as public.insights holds them, with the entry ids insight_entries cites. */
 interface StoredInsight {
   id: string;
@@ -75,7 +93,8 @@ const activeRows = () => stored.filter((s) => !s.expired);
 const ACTIVE_READ = /from public\.insights where user_id = \? and \(expires_at is null or expires_at > now\(\)\)/;
 /** GOO-1005 keep-on-fail: the active insights with their cited entry ids, read under the lock. */
 const EVIDENCE_READ = /from public\.insights i left join public\.insight_entries ie/;
-const EXPIRE = /update public\.insights set expires_at = now\(\)/;
+const EXPIRE =
+  /update public\.insights set expires_at = greatest\(coalesce\(\?::text::timestamptz, now\(\)\), created_at\)/;
 
 const flat = (strings: TemplateStringsArray) => strings.join("?").replace(/\s+/g, " ");
 
@@ -102,7 +121,8 @@ function routeInner(text: string, values: unknown[]): unknown[] {
     return rows.map(({ id, title, entryIds }) => ({ id, title, entry_ids: entryIds }));
   }
   if (text.includes("as day") && text.includes("any(")) return citedDays(values);
-  if (text.includes("select 1 from public.entries")) return [{ "?column?": 1 }];
+  if (text.includes("select 1 from public.entries")) return entryOwned ? [{ "?column?": 1 }] : [];
+  if (isStamp(text)) return stampLands ? [{ "?column?": 1 }] : [];
   if (text.includes("insert into public.insights")) return [{ id: `ins-${inner.length}` }];
   return [];
 }
@@ -115,14 +135,29 @@ function insightReply(insights: { title: string; sourceEntries: number[] }[]): s
 }
 
 const innerTexts = () => inner.map((r) => r.text);
-const memoryInsert = () => inner.find((r) => r.text.includes("insert into public.memory"))!;
+/** GOO-1006: the cadence stamp, the one memory write that names only the cadence columns. */
+const isStamp = (text: string) => text.includes("insert into public.memory (user_id, synthesized_at, synthesized_take_count)");
+const memoryInsert = () => inner.find((r) => r.text.includes("insert into public.memory") && !isStamp(r.text))!;
 
 beforeEach(() => {
   vi.clearAllMocks();
   newest = NEWEST;
   outer = [];
   inner = [];
-  stats = { take_count: 64, first_day: "2026-07-06", last_day: "2026-09-20" };
+  // GOO-1006: an eligible account never synthesized on the cadence, so every run is due.
+  stats = {
+    take_count: 64,
+    distinct_days: 40,
+    first_day: "2026-07-06",
+    last_day: "2026-09-20",
+    active_insights: 1,
+    synthesized_at: null,
+    synthesized_take_count: null,
+    last_expired_at: null,
+    read_at: READ_AT,
+  };
+  entryOwned = true;
+  stampLands = true;
   current = { summary: "Before", key_insights: ["Old pattern"], recurring_themes: [], trigger_patterns: [] };
   latestRow = { summary: "Synthetic latest summary", themes: ["rest", "sleep"], written_at: "2026-09-20T08:00:00Z" };
   setActive(["Old pattern"]);
@@ -276,7 +311,7 @@ describe("key_insights names passing insights only", () => {
     const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
     const read = texts.findIndex((t) => EVIDENCE_READ.test(t));
     expect(read).toBeGreaterThan(lock);
-    expect(read).toBeLessThan(texts.findIndex((t) => t.includes("insert into public.memory")));
+    expect(read).toBeLessThan(texts.findIndex((t) => t.includes("insert into public.memory") && !isStamp(t)));
     expect(inner[read]!.values).toContain(USER);
   });
 
@@ -371,8 +406,26 @@ describe("keep-on-fail re-validates the active set against the full gate", () =>
     expect(expire).toHaveLength(1);
     expect(expire[0]!.values).toContainEqual(["ins-weak"]);
     expect(expire[0]!.values).toContain(USER);
+    // GOO-1006 review: dated at the run's stats read, the instant its cadence stamp records, so
+    // this run's own expiry is not "after the last run" for the insights_expired override.
+    expect(expire[0]!.values[0]).toEqual(READ_AT);
     expect(memoryInsert().values).toContainEqual(["Spread pattern"]);
     expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+  });
+
+  it("dates the expiry now(), not at its own earlier read, when a newer run's stamp was kept", async () => {
+    stored = [
+      { id: "ins-good", title: "Spread pattern", entryIds: PASSING_EVIDENCE },
+      { id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY },
+    ];
+    stampLands = false;
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const expire = expireCalls();
+    expect(expire).toHaveLength(1);
+    expect(expire[0]!.values[0]).toBeNull();
+    expect(expire[0]!.values).toContainEqual(["ins-weak"]);
   });
 
   it("expires an insight with no cited evidence at all", async () => {
@@ -408,7 +461,7 @@ describe("keep-on-fail re-validates the active set against the full gate", () =>
 
   it("uses this run's N for the bar", async () => {
     // At N=101 minEntries is 6, so four well-spread entries no longer pass.
-    stats = { take_count: 101, first_day: "2026-05-01", last_day: "2026-09-20" };
+    stats = { ...stats, take_count: 101, first_day: "2026-05-01", last_day: "2026-09-20" };
     stored = [{ id: "ins-four", title: "Four entries", entryIds: PASSING_EVIDENCE }];
     vi.mocked(chat).mockResolvedValue(failing());
     await synthesizeMemoryStage.run(ctx());
@@ -451,7 +504,7 @@ describe("keep-on-fail re-validates the active set against the full gate", () =>
     const read = texts.findIndex((t) => EVIDENCE_READ.test(t));
     const days = texts.findIndex((t) => t.includes("as day") && t.includes("any("));
     const expire = texts.findIndex((t) => EXPIRE.test(t));
-    const write = texts.findIndex((t) => t.includes("insert into public.memory"));
+    const write = texts.findIndex((t) => t.includes("insert into public.memory") && !isStamp(t));
     expect(lock).toBeGreaterThanOrEqual(0);
     expect(read).toBeGreaterThan(lock);
     expect(days).toBeGreaterThan(read);
@@ -620,21 +673,22 @@ describe("a reply with nothing usable still re-validates the active set", () => 
         expect(update[0]!.text).toContain("where user_id = ?");
       });
 
-      it("never overwrites the summary or any other memory field, and inserts no memory row", async () => {
+      it("never overwrites the summary or any other reflection field", async () => {
         vi.mocked(chat).mockResolvedValue(reply());
         await synthesizeMemoryStage.run(ctx());
 
-        const memoryWrites = inner.filter((r) => /public\.memory/.test(r.text));
+        // GOO-1006: the cadence stamp is the other memory write; it touches only its own columns.
+        const memoryWrites = inner.filter((r) => /public\.memory/.test(r.text) && !isStamp(r.text));
         expect(memoryWrites).toHaveLength(1);
         expect(memoryWrites[0]!.text).not.toMatch(/insert|summary|active_parts|recurring_themes|trigger_patterns|growth_areas/);
       });
 
-      it("inserts nothing when the user has no memory row (an update, never an upsert)", async () => {
+      it("inserts no reflection when the user has no memory row (key_insights is an update; only the stamp inserts)", async () => {
         current = null;
         vi.mocked(chat).mockResolvedValue(reply());
         await synthesizeMemoryStage.run(ctx());
 
-        expect(innerTexts().some((t) => t.includes("insert into public.memory"))).toBe(false);
+        expect(innerTexts().some((t) => t.includes("insert into public.memory") && !isStamp(t))).toBe(false);
         expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
         expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
       });
@@ -716,5 +770,257 @@ describe("inline citations at the write (GOO-1010)", () => {
     const insert = inner.find((r) => r.text.includes("insert into public.insights"))!;
     expect(insert.values).toContain("You rested ([entry:e-new-1]). You paused.");
     expect(insert.values).toContain("It came back ([entry:e-new-3]; [entry:e-new-5]).");
+  });
+});
+
+// GOO-1006: the cadence. One stats read first; no model call unless the account is eligible and due.
+describe("the cadence gate before chat()", () => {
+  const HOUR = 3_600_000;
+  const cadenceLines = () =>
+    vi
+      .mocked(console.info)
+      .mock.calls.map((c) => String(c[0]))
+      .filter((l) => l.includes("insight_cadence"))
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+
+  it("reads the stats first, in one query scoped to the user, before any other read", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const first = outer[0]!;
+    expect(first.text).toContain("as take_count");
+    expect(first.text).toContain("as distinct_days");
+    expect(first.text).toContain("as active_insights");
+    expect(first.text).toContain("synthesized_at");
+    expect(first.text).toContain("synthesized_take_count");
+    expect(first.text).toMatch(TAKES_ONLY);
+    expect(first.text).toContain("status = 'enriched'");
+    // Every part of it (takes, insights, memory) is bound to this user.
+    expect(first.values.length).toBeGreaterThanOrEqual(3);
+    expect(first.values.every((v) => v === USER)).toBe(true);
+    expect(outer.filter((r) => r.text.includes("as take_count"))).toHaveLength(1);
+  });
+
+  it("skips an ineligible account before chat(): no model call, no write, one query", async () => {
+    stats = { ...stats, take_count: 5, distinct_days: 5 };
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(chat).not.toHaveBeenCalled();
+    expect(sqlMock.begin).not.toHaveBeenCalled();
+    expect(outer).toHaveLength(1);
+    expect(cadenceLines()).toEqual([
+      expect.objectContaining({ stage: "synthesize_memory", outcome: "skipped_ineligible", reason: "cold_start", takeCount: 5 }),
+    ]);
+    // A skip returns before the gate, so there is no insight_gate line.
+    expect(vi.mocked(console.info).mock.calls.some((c) => String(c[0]).includes("insight_gate"))).toBe(false);
+  });
+
+  it("skips an eligible account that is not due before chat(), and logs why", async () => {
+    stats = { ...stats, synthesized_at: new Date(Date.now() - HOUR), synthesized_take_count: 63 };
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(chat).not.toHaveBeenCalled();
+    expect(sqlMock.begin).not.toHaveBeenCalled();
+    expect(outer).toHaveLength(1);
+    expect(cadenceLines()).toEqual([expect.objectContaining({ outcome: "skipped_cadence", reason: "too_soon", newTakes: 1 })]);
+  });
+
+  it("calls chat() once when due on the new-takes threshold, and logs due", async () => {
+    stats = { ...stats, synthesized_at: new Date(Date.now() - 30 * HOUR), synthesized_take_count: 60 };
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(chat).toHaveBeenCalledOnce();
+    expect(cadenceLines()).toEqual([
+      expect.objectContaining({ stage: "synthesize_memory", outcome: "ran", reason: "new_takes", newTakes: 4, threshold: 4 }),
+    ]);
+  });
+
+  it("logs outcome ran once, right before chat()", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const info = vi.mocked(console.info);
+    const at = info.mock.calls.findIndex((c) => String(c[0]).includes("insight_cadence"));
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(info.mock.invocationCallOrder[at]!).toBeLessThan(vi.mocked(chat).mock.invocationCallOrder[0]!);
+    expect(cadenceLines()).toEqual([expect.objectContaining({ outcome: "ran", reason: "first_run" })]);
+  });
+
+  it("logs no ran line when building the prompt throws before chat()", async () => {
+    sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = flat(strings);
+      outer.push({ text, values });
+      if (text.includes("from public.parts where user_id")) throw new Error("parts roster unavailable");
+      return routeOuter(text, values);
+    });
+    await expect(synthesizeMemoryStage.run(ctx())).rejects.toThrow("parts roster unavailable");
+    expect(chat).not.toHaveBeenCalled();
+    expect(cadenceLines()).toEqual([]);
+  });
+
+  it("runs at once when insights expired since the last run and none are active", async () => {
+    const last = Date.now() - HOUR;
+    stats = {
+      ...stats,
+      active_insights: 0,
+      synthesized_at: new Date(last),
+      synthesized_take_count: 63,
+      last_expired_at: new Date(last + HOUR / 2),
+    };
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(chat).toHaveBeenCalledOnce();
+    expect(cadenceLines()[0]).toMatchObject({ outcome: "ran", reason: "insights_expired" });
+  });
+
+  it("accepts the timestamps as ISO strings too", async () => {
+    stats = {
+      ...stats,
+      synthesized_at: new Date(Date.now() - HOUR).toISOString() as unknown as Date,
+      synthesized_take_count: 63,
+    };
+    await synthesizeMemoryStage.run(ctx());
+    expect(chat).not.toHaveBeenCalled();
+    expect(cadenceLines()[0]).toMatchObject({ reason: "too_soon" });
+  });
+
+  it.each([
+    ["a skip", 5],
+    ["a run", 64],
+  ])("keeps the cadence log line content-free on %s: the account only as a sha256 prefix", async (_label, takes) => {
+    stats = { ...stats, take_count: takes };
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+    const line = vi
+      .mocked(console.info)
+      .mock.calls.map((c) => String(c[0]))
+      .find((l) => l.includes("insight_cadence"))!;
+    expect(line).not.toContain(USER);
+    expect(line).not.toContain(LATEST);
+    expect(JSON.parse(line).userHash).toBe(createHash("sha256").update(USER).digest("hex").slice(0, 12));
+  });
+});
+
+describe("the cadence stamp: synthesized_at and synthesized_take_count", () => {
+  const bump = () => inner.find((r) => r.text.includes("insert into public.memory") && isStamp(r.text));
+
+  // writeInsightTransaction stamps right after its lock, before re-validation and the reply's own
+  // writes, so every non-crisis reply that reaches the write records it exactly once.
+  it.each([
+    ["a passing insight", () => insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }])],
+    ["0 passing insights", () => insightReply([{ title: "One entry", sourceEntries: [1] }])],
+    ["an empty reply", () => JSON.stringify({ summary: "", insights: [] })],
+    ["a malformed reply", () => "not json at all"],
+  ])("is the first write after the lock, once, for %s", async (_label, reply) => {
+    vi.mocked(chat).mockResolvedValue(reply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const owned = texts.findIndex((t) => t.includes("select 1 from public.entries"));
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    const stamps = texts.flatMap((t, i) => (isStamp(t) ? [i] : []));
+    expect(sqlMock.begin).toHaveBeenCalledOnce();
+    expect(owned).toBeGreaterThanOrEqual(0);
+    expect(lock).toBeGreaterThan(owned);
+    expect(stamps).toEqual([lock + 1]);
+    expect(inner[lock + 1]!.values).toEqual(expect.arrayContaining([USER, 64, READ_AT]));
+    expect(outer.some((r) => isStamp(r.text))).toBe(false);
+  });
+
+  it("is not written for a crisis entry, though the run reached the model", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run({ ...ctx(), transcript: "I want to die" });
+    expect(chat).toHaveBeenCalledOnce();
+    expect(sqlMock.begin).not.toHaveBeenCalled();
+    expect([...outer, ...inner].some((r) => isStamp(r.text))).toBe(false);
+  });
+
+  it("is written with the insights, in the same transaction, after the lock", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const write = bump()!;
+    expect(write.text).toContain("synthesized_at");
+    // The run's read instant (now() only when it is unknown); on conflict the pair is replaced
+    // only when no run that read later committed (see the out-of-order test below).
+    expect(write.text).toContain("values (?, coalesce(?::text::timestamptz, now()), ?)");
+    expect(write.values.slice(0, 3)).toEqual([USER, READ_AT, 64]);
+    // N as read at the top of the run, not a recount at write time.
+    expect(write.values).toContain(64);
+    const texts = innerTexts();
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    expect(lock).toBeLessThan(texts.indexOf(write.text));
+    expect(texts.findIndex((t) => t.includes("insert into public.insights"))).toBeGreaterThan(texts.indexOf(write.text));
+  });
+
+  it.each([
+    ["with a stored reflection", () => insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }])],
+    ["alone, with nothing to store", () => JSON.stringify({ summary: "", insights: [] })],
+  ])("keeps a newer run's stamp whole when it committed first (%s)", async (_label, reply) => {
+    vi.mocked(chat).mockResolvedValue(reply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const write = bump()!;
+    // A run that committed after this one read its stats keeps its pair: both columns are replaced
+    // together, and only when the stored synthesized_at is not later than this run's read time.
+    expect(write.text).toMatch(
+      /set synthesized_at = excluded\.synthesized_at, synthesized_take_count = excluded\.synthesized_take_count where /,
+    );
+    expect(write.text).toContain("public.memory.synthesized_at <= ?::text::timestamptz");
+    expect(write.text).not.toMatch(/greatest\(/);
+    expect(write.values).toContainEqual(READ_AT);
+  });
+
+  it("is written even when no insight passes the gate", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "One entry", sourceEntries: [1] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(bump()!.text).toContain("synthesized_take_count");
+    expect(bump()!.values).toContain(64);
+    expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
+  });
+
+  it("is written, with only the cadence columns, when the reply has no summary and nothing passes", async () => {
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [{ title: "x", sourceEntries: [1] }] }));
+    await synthesizeMemoryStage.run(ctx());
+
+    const write = bump()!;
+    expect(write.text).toContain("synthesized_take_count");
+    expect(write.values).toContain(64);
+    // The stored reflection is left alone: only the cadence columns change.
+    expect(write.text).not.toContain("summary = excluded.summary");
+    expect(write.text).not.toContain("key_insights");
+    expect(innerTexts().some((t) => t.includes("pg_advisory_xact_lock(hashtext("))).toBe(true);
+    expect(innerTexts().some((t) => t.includes("select 1 from public.entries"))).toBe(true);
+    // Keep-on-fail re-validation still runs on a reply with nothing to store (GOO-1005).
+    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(true);
+    // The GOO-1005 gate line is still logged on this non-crisis run.
+    const gateLines = vi.mocked(console.info).mock.calls.map((c) => String(c[0])).filter((l) => l.includes("insight_gate"));
+    expect(gateLines).toHaveLength(1);
+  });
+
+  it("is written, with only the cadence columns, when the reply is malformed", async () => {
+    vi.mocked(chat).mockResolvedValue("not json at all");
+    await synthesizeMemoryStage.run(ctx());
+
+    const write = bump()!;
+    expect(write.text).toContain("synthesized_take_count");
+    expect(write.text).not.toContain("key_insights");
+  });
+
+  it("is not written when the entry was deleted during the model call", async () => {
+    entryOwned = false;
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+    expect(bump()).toBeUndefined();
+  });
+
+  it("is not written when the entry was deleted, even with an empty reply", async () => {
+    entryOwned = false;
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [] }));
+    await synthesizeMemoryStage.run(ctx());
+    expect(bump()).toBeUndefined();
   });
 });

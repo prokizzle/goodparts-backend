@@ -37,13 +37,16 @@ async function deleteGoodPartsAs(uid: string): Promise<void> {
   await asUser(uid, (tx) => tx`select public.delete_app_data('goodparts')`);
 }
 
-/** Five enriched takes: the forecast stage's minimum. Returns the newest, the run's entry. */
+/**
+ * Six enriched takes: the forecast stage needs five, and GOO-1006's cadence needs six before memory
+ * synthesis runs at all. Returns the newest, the run's entry.
+ */
 async function seedJournal(uid: string): Promise<string> {
   const rows = await sql<{ id: string }[]>`
     insert into public.entries (user_id, status, source, transcript, summary, mood_primary, mood_score, themes, created_at)
     select ${uid}, 'enriched', 'take', 'a take ' || g, 'summary ' || g, 'calm', 0.2, array['work'],
            now() - make_interval(mins => 10 - g)
-      from generate_series(1, 5) g
+      from generate_series(1, 6) g
     returning id, created_at
   `;
   return rows.at(-1)!.id;
@@ -51,7 +54,8 @@ async function seedJournal(uid: string): Promise<string> {
 
 /**
  * GOO-1005: an insight is stored only when its citations span 3+ days over a week, so the memory
- * tests move the seeded journal onto five days, three apart; the run's entry stays the newest.
+ * tests move the seeded journal onto six days, three apart; the run's entry stays the newest.
+ * GOO-1006: that spread (15 days) is also what makes the account eligible for synthesis.
  */
 async function spreadJournal(uid: string): Promise<void> {
   await sql`
@@ -79,9 +83,9 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
   const ctx = (): StageContext => ({
     entryId,
     userId: fx.userId,
-    transcript: "a take 5",
+    transcript: "a take 6",
     cleanedTranscript: null,
-    analysis: { title: null, mood: { primary: "calm", score: 0.2 }, themes: ["work"], summary: "summary 5", parts: [] },
+    analysis: { title: null, mood: { primary: "calm", score: 0.2 }, themes: ["work"], summary: "summary 6", parts: [] },
   });
 
   /** The model call returns `reply`, after the user has deleted their GoodParts data. */
@@ -105,7 +109,7 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
   });
 
   const FORECAST = { moodTrajectory: "stable", predictedMood: 0.1, riskFactors: [], protectiveFactors: [], confidence: 0.6 };
-  // Cites all five takes (LATEST, then the four before it), which pass the evidence gate once spread.
+  // Cites five of the six takes (LATEST, then the four before it), which pass the evidence gate once spread.
   const MEMORY = {
     summary: "you keep coming back to work",
     insights: [{ type: "pattern", title: "Work", body: "b", sourceEntries: [1, 2, 3, 4, 5] }],

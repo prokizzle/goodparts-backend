@@ -18,7 +18,16 @@ const h = vi.hoisted(() => {
   function tag(strings: TemplateStringsArray | string): Promise<unknown[]> | { identifier: string } {
     // A plain string is postgres.js's identifier helper (the embedding column, embedding-width.ts).
     if (typeof strings === "string") return { identifier: strings };
-    recorded.push(strings.join("?").replace(/\s+/g, " "));
+    const text = strings.join("?").replace(/\s+/g, " ");
+    recorded.push(text);
+    // GOO-1006: memory synthesis reads its cadence stats first and stops unless the account is
+    // eligible and due; this row is both, so the stage reaches the queries under test.
+    if (text.includes("as take_count")) {
+      return Promise.resolve([
+        { take_count: 12, distinct_days: 6, first_day: "2026-09-01", last_day: "2026-10-01", active_insights: 0,
+          synthesized_at: null, synthesized_take_count: null, last_expired_at: null },
+      ]);
+    }
     return Promise.resolve([]);
   }
   (tag as unknown as { begin: unknown }).begin = async (cb: (tx: typeof tag) => Promise<unknown>) => cb(tag);

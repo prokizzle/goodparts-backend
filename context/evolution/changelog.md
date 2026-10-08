@@ -18,6 +18,69 @@
   parenthesis, leaving no double space or space before punctuation.
 - Worker only; no migration. Insights already stored keep their bare tokens until the next run
   replaces them.
+## 2026-10-08 — Synthesize insights on a cadence, not every upload (GOO-1006, GOO-1004 PR 2)
+
+- `worker/src/stages/insight-gate.ts` adds `SYNTHESIS_CADENCE` (separate from `INSIGHT_GATE`,
+  which the eval mirrors) and the pure `isEligible`, `isSynthesisDue` and `cadenceDecision`, with
+  `now` injected. Eligible: at least 6 enriched takes on 3 UTC days spanning 7 days. Due: at
+  least 1 new take, and then either `synthesized_at` is null, or there are 0 active insights and
+  one expired after the last run (both conditions; "0 active" alone is not an override), or at
+  least 24h have passed and there are at least max(3, ceil(5% of N)) new takes or at least 7
+  days have passed.
+- New takes = the larger of N − `synthesized_take_count` (clamped at 0) and the enriched takes
+  created after `synthesized_at`. The first alone misses new takes after a deletion: deleting a
+  cited take expires its insight and lowers N, so the next upload counted 0 new and the 0-active
+  override and the 7-day path waited one more upload per deleted take. The second alone misses a
+  take uploaded before a run and enriched after it, since entries have no `enriched_at`.
+- Two due runs for one user can commit out of order. `synthesized_at` and
+  `synthesized_take_count` are one pair: when the stored `synthesized_at` is later than this run's
+  stats read (the database `now()` in that query, before `chat()`), the stored pair is kept whole;
+  otherwise this run's (read instant, N) replaces it, downwards too. Mixing them is wrong: A reads
+  N=10, a deletion and an upload make B read N=8, B commits, A commits last; A's timestamp with
+  max(10, 8) hid every take uploaded between the two reads (review of PR #909).
+- `synthesized_at` is the run's stats-read instant, not the write's `now()`, so it belongs to the
+  same moment as the N beside it. Stamped at write time, a take uploaded during the model call
+  was after the read but before the stamp: a deletion in the same window cancelled the N
+  difference and the upload stayed hidden until another take came. When this run's stamp lands,
+  the keep-on-fail re-validation dates its expiries at that same instant, so a run's own expiry is
+  never "after the last run" and does not fire the immediate override on the next upload. When a
+  newer run's pair was kept, its expiries are dated `now()` instead (`stampSynthesisRun` returns
+  whether it wrote): backdated to this run's earlier read, an expiry of an insight the newer run
+  wrote would predate both the stored `synthesized_at` and the insight's `created_at`, and the
+  emptied set would never fire the override. No expiry is ever dated before the insight's
+  `created_at` (`greatest(..., created_at)` in `revalidateActiveInsights`). The read instant
+  travels as microsecond ISO text and is bound `::text::timestamptz`: as a JS `Date` (or a
+  timestamptz-typed parameter, which postgres.js serialises through one) it lost its
+  microseconds, and the comparisons with `created_at` and the stored stamp went wrong inside
+  the read's own millisecond.
+- The immediate override is expiry-only: it fires when there are 0 active insights AND an
+  insight expired after the last run (plus the null-`synthesized_at` first run). 0 active insights
+  with no expiry since the last run is not immediately due and follows the 24h / new-takes / 7-day
+  cadence. "0 active" alone would fire on every upload for an account whose insights never pass
+  the gate, because a 0-pass run stores nothing but still stamps `synthesized_at`.
+- `synthesizeMemoryStage` reads one stats row first (`stages/synthesis-stats.ts`). Every run logs
+  one JSON line, `"event":"insight_cadence","stage":"synthesize_memory"`, with `outcome`
+  (`skipped_ineligible` / `skipped_cadence`, or `ran`), `reason` (`cold_start`, `no_new_takes`,
+  `too_soon`, `too_few_new_takes`; `first_run`, `insights_expired`, `new_takes`, `stale`), counts,
+  and `userHash`, the first 12 hex of sha256 of the user id, never the id or any text. A skip logs
+  it and returns before any other query and before `chat()`; a run logs `ran` just before
+  `chat()`, after the prompt (parts roster included, which fails closed) is built, so nothing that
+  can throw sits between a `ran` line and the model call. A `worker_job_runs` row is per queue message and has no column for a stage outcome,
+  so the outcome goes to the log, as GOO-1005's `insight_gate` line does. Load is countable from
+  `llm_calls` where stage = `synthesizing`, but not row for row: a run writes one row per response,
+  so retries and truncation bumps add rows, and a call with no response adds none. Compare the
+  `ran` lines with the distinct `entry_id` values in those rows, not with raw row counts.
+- A run that reaches `chat()` writes `synthesized_at` = its read instant and the N it read, unless
+  a run that read later already committed, in which case that run's pair is kept (see above). The stamp lives
+  in `insight-write.ts`'s `writeInsightTransaction` (`stampSynthesisRun`), right after the fence
+  and the per-user lock and before the keep-on-fail re-validation, so it commits with whatever
+  the reply writes on every non-crisis reply: a passing, 0-pass, empty or malformed one. It
+  touches only the two cadence columns; a user with no memory row gets a row with the table's
+  defaults, or every later upload would find the account due again. Exceptions: a crisis entry writes nothing at all (unchanged), and an entry deleted
+  during the call writes nothing (GOO-835). A crisis entry on a not-due account now makes no model
+  call; its reply was discarded anyway, so safety behaviour is unchanged.
+- Migration `20261008000100` adds the two nullable `public.memory` columns, with no default and no
+  backfill, so every account is due once after deploy. pgTAP: `memory_synthesis_cadence_test.sql`.
 
 ## 2026-10-08 — Insights must be cross-entry trends: evidence gate (GOO-1005, GOO-1004 PR 1)
 

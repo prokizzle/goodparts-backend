@@ -9,8 +9,11 @@ import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
 import { UNDATED_ENTRY, writtenDate } from "./writtenDate.ts";
+import { loadSynthesisStats } from "./synthesis-stats.ts";
 import {
   INSIGHT_GATE,
+  cadenceDecision,
+  cadenceLogLine,
   gateThresholds,
   passesEvidenceGate,
   type GateReason,
@@ -258,7 +261,8 @@ export function parseMemoryReply(raw: string): ParsedReply {
       obj = parsed as Record<string, unknown>;
     }
   } catch {
-    /* malformed LLM output → empty synthesis (the stage then skips) */
+    /* malformed LLM output → empty synthesis: no reflection is stored, but the stage
+       still records the cadence stamp */
   }
   const rawInsights = Array.isArray(obj.insights) ? (obj.insights as unknown[]) : [];
   const parsed = rawInsights
@@ -554,30 +558,6 @@ interface LatestRow {
   written_at: Date | string | null;
 }
 
-interface HistoryRow {
-  take_count: number | string | null;
-  first_day: string | null;
-  last_day: string | null;
-}
-
-/** The user's enriched takes: how many, and the first and last UTC day. Imports are not counted. */
-async function loadHistory(userId: string): Promise<InsightHistory> {
-  const [row] = await sql<HistoryRow[]>`
-    select count(*)::int as take_count,
-           to_char(min(day), 'YYYY-MM-DD') as first_day,
-           to_char(max(day), 'YYYY-MM-DD') as last_day
-      from (select (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
-              from public.entries
-             where user_id = ${userId} and status = 'enriched' and source = 'take') takes
-  `;
-  const count = Number(row?.take_count ?? 0);
-  return {
-    takeCount: Number.isFinite(count) ? count : 0,
-    firstDay: row?.first_day ?? null,
-    lastDay: row?.last_day ?? null,
-  };
-}
-
 /**
  * GOO-1005: titles of the user's active insights (expires_at null or in the future, the app's
  * read). memory.key_insights must name only insights that passed the gate, but migration
@@ -607,6 +587,21 @@ async function loadRosterSafe(userId: string): Promise<string | null> {
 export const synthesizeMemoryStage: Stage = {
   name: "synthesizing",
   async run(ctx) {
+    // GOO-1006: synthesis runs on a cadence, not on every upload. One stats read comes first, and
+    // a run that is not due returns here, before every other query and before the model call.
+    // Crisis entries need nothing from this stage: a crisis run's reply is discarded and nothing
+    // is written either way (below), and the safety behaviour lives in analyze and reflect-entry.
+    // Two workers can still both find a user due in the same moment; the per-user lock below
+    // serialises their writes, the stamp keeps the newer run's (synthesized_at, count) pair whole
+    // (stampSynthesisRun), and the cost is one extra model call.
+    const stats = await loadSynthesisStats(sql, ctx.userId);
+    const cadence = cadenceDecision(stats, new Date());
+    if (cadence.outcome !== "due") {
+      console.info(cadenceLogLine(cadence, stats, ctx.userId));
+      return;
+    }
+    const history: InsightHistory = { takeCount: stats.takeCount, firstDay: stats.firstDay, lastDay: stats.lastDay };
+
     const currentRows = await sql<MemoryRow[]>`
       select summary, key_insights, recurring_themes, trigger_patterns
       from public.memory where user_id = ${ctx.userId}
@@ -664,7 +659,6 @@ export const synthesizeMemoryStage: Stage = {
       crisisDetected,
     });
 
-    const history = await loadHistory(ctx.userId);
     const thresholds = gateThresholds(history.takeCount);
     const { pool } = INSIGHT_GATE;
 
@@ -727,19 +721,28 @@ export const synthesizeMemoryStage: Stage = {
     };
     const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
 
+    // The prompt is fully built before the ran line: withPartsRoster fails closed, and a run that
+    // throws there must not log ran without ever calling the model.
+    const system = await withPartsRoster(SYSTEM, ctx.userId);
+    const user = buildPrompt(
+      current,
+      parts,
+      recent,
+      latest,
+      echoes,
+      await loadRosterSafe(ctx.userId),
+      depthReflectionInstruction(depthVerdict),
+      history,
+    );
+    // GOO-1006 review: the matching outcome=ran line, one per run that calls the model, with
+    // nothing that can throw between it and chat(). A run can write several public.llm_calls rows
+    // (retries, truncation bumps) or none, so match ran lines to distinct entry_id values there,
+    // not to raw row counts (see cadenceLogLine).
+    console.info(cadenceLogLine(cadence, stats, ctx.userId));
     const raw = await chat({
       model: config.models.synthesize,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
-      user: buildPrompt(
-        current,
-        parts,
-        recent,
-        latest,
-        echoes,
-        await loadRosterSafe(ctx.userId),
-        depthReflectionInstruction(depthVerdict),
-        history,
-      ),
+      system,
+      user,
       temperature: 0.3,
       maxTokens: 2500,
       json: true,
@@ -748,11 +751,15 @@ export const synthesizeMemoryStage: Stage = {
     const { memory, replyIndices, proposed } = parseMemoryReply(raw);
     // Crisis entries must not rewrite the user's long-term reflection memory. The prompt
     // still receives the safe mode so the model output remains safe if this path is traced.
+    // GOO-1006: the one run that reaches the model without bumping synthesized_at: "nothing is
+    // written on crisis" stays literal, and the next upload finds the account due as before.
     if (crisisDetected) return;
 
     // GOO-1005: only insights that pass the evidence gate are stored. Dates come from
-    // public.entries, never from the prompt or the model. Logged on every non-crisis run, even when
-    // the reply proposed nothing or every proposal was malformed, so the rate is measurable.
+    // public.entries, never from the prompt or the model. Logged on every non-crisis run that
+    // reaches chat(), even when the reply proposed nothing or every proposal was malformed, so
+    // the rate is measurable. Cadence and eligibility skips return before chat(), with no gate line
+    // (their insight_cadence line says why).
     const citedIds = [
       ...new Set(memory.insights.flatMap((ins) => resolveSourceEntryIds(ins.sourceEntries, sourceEntries))),
     ];
@@ -763,14 +770,15 @@ export const synthesizeMemoryStage: Stage = {
     // Nothing usable came back (malformed / empty LLM output): keep the prior memory and insights
     // rather than overwriting them with blanks. The active set is still re-validated, in the same
     // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
+    // GOO-1006: writeInsightTransaction records the cadence stamp after its lock, on both paths.
     if (!memory.summary && kept.length === 0) {
-      await writeInsightTransaction(ctx, kept, thresholds, (tx, keyInsights) =>
+      await writeInsightTransaction(ctx, stats, kept, thresholds, (tx, keyInsights) =>
         updateKeyInsightsOnly(tx, ctx.userId, keyInsights),
       );
       return;
     }
 
-    await writeInsightTransaction(ctx, kept, thresholds, async (tx, keyInsights) => {
+    await writeInsightTransaction(ctx, stats, kept, thresholds, async (tx, keyInsights) => {
       await upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights);
       if (kept.length > 0) await replaceInsights(tx, ctx.userId, kept, sourceEntries, parts, citedDays);
     });

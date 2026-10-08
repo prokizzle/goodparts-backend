@@ -33,6 +33,26 @@ unread. The current set replaces the previous one when a new synthesis produces 
 insight that passes. When none passes, nothing new is written. The user's existing insights are
 re-checked against the same bar, and any that fail it are expired rather than kept.
 
+**When insights are synthesised** (GOO-1006). Insights come from a synthesis run on a cadence, not
+after every upload. A user is eligible once they have 6 enriched takes on at least 3 different UTC
+days spanning 7 days or more; imports are not counted, as for the evidence bar. Below that, no
+synthesis runs, and the app is to show progress toward it instead: "n of 6 entries · n of 3 days"
+(GOO-1007, not yet shipped). Once eligible, every run needs at least one take the last run did not see. Then it runs
+when at least 24 hours have passed and there are at least max(3, ceil(5% of takes)) new takes, or
+when 7 days have passed. Two cases run at once, inside the 24 hours: the first eligible run (no run
+recorded yet), and a set that was emptied under the user, where no insight is active and one
+expired after the last run. Having no active insights is not enough by itself. A run whose
+proposals all fail the bar stores no insight, but it still records the run and the number of takes
+it read (or a newer run's record is kept), so the account waits for the normal cadence rather than
+retrying on every upload.
+
+Every run decision is logged as one line, with whether the run happened or was skipped and why, and
+the account only as a short hash. A run's line is written only once its prompt is built, just before
+the model call, so a run that fails before calling the model is not logged as one that ran. Whether the cadence holds is checked from those lines and the
+synthesis model calls recorded in `llm_calls`. A run can record more than one call (a retry, a
+longer second attempt) or none, so the runs logged are compared with the distinct entries those
+calls belong to, not with the raw number of calls; both should fall well below one per upload.
+
 Both are explicitly reflective, not clinical. Neither diagnoses, assesses clinical risk, nor
 recommends treatment — they describe trends grounded in what the user actually wrote.
 
@@ -69,6 +89,13 @@ top. Wiring the bonus into the critical path would mean a slow or failed synthes
 break something the user was owed. Keeping the previous version on a failed refresh follows the same
 principle: a user who already had a memory should never lose it to a bad regeneration.
 
+Synthesis runs on a cadence because insights are trends, and a trend does not change with each new
+entry. Running after every upload spent a model call each time to restate the same cards. The bar
+for eligibility matches the evidence bar: below 6 takes over a week, no insight could pass, so a run
+would cost a call to produce nothing. Showing progress toward it (GOO-1007) is meant to tell the
+user why nothing is there yet. The immediate re-run is kept narrow for the same reason. It refills a set the user lost to an
+edit or deletion, and it does not repeat a run that just found nothing.
+
 ## Acceptance Criteria
 
 - [x] A user who has journaled enough is shown a read of their emotional trajectory — improving,
@@ -89,6 +116,17 @@ principle: a user who already had a memory should never lose it to a bad regener
 - [x] Every insight shown is a cross-entry trend: it cites at least clamp(ceil(5% of takes), 3, 6) of
       the user's takes, from 3 or more days spanning a week or more, with no day over half (GOO-1005).
 - [x] Insights are distinguished by kind, ordered by importance, and can be marked as read.
+- [x] Insights are synthesised only for a user with 6 enriched takes on 3 or more UTC days spanning
+      7 days or more, imports excluded (GOO-1006).
+- [x] After the first run, synthesis waits at least 24 hours and then needs max(3, ceil(5% of
+      takes)) new takes, or 7 days with at least one new take (GOO-1006).
+- [x] Synthesis runs at once, given a new take, only for the first run or when no insight is active
+      and one expired after the last run; no active insights alone does not trigger it (GOO-1006).
+- [x] A run in which no insight passes still counts as a run for the cadence (GOO-1006).
+- [x] Each run decision is logged, without the account's id or any journal text, so the run rate
+      can be checked against synthesis model calls (GOO-1006).
+- [ ] A user below the eligibility bar sees their progress toward it: "n of 6 entries · n of 3
+      days" (GOO-1007).
 - [x] Neither the forecast nor the memory diagnoses, assesses clinical risk, or recommends treatment.
 - [x] The user's entry analysis is complete and available before any of this longitudinal work
       begins, so they never wait on it.

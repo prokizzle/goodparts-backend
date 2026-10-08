@@ -36,8 +36,19 @@ interface ActiveInsightRow {
  * advisory lock, so no concurrent run can insert between this read and the expiry. Expires
  * (expires_at = now()), never deletes: the row and its evidence stay for audit. Already-expired
  * insights are neither read nor touched.
+ *
+ * GOO-1006: `expiredAt` dates the expiry instead of now(). The synthesize stage passes its stats
+ * read instant when its cadence stamp recorded that instant, so an expiry this run made is not
+ * "after the last run" and does not fire the insights_expired override on the next upload; it
+ * passes null (now()) when a newer run's stamp was kept. Either way an expiry is never dated before
+ * the insight's created_at: an insight a later-read run wrote cannot have expired before it existed.
  */
-export async function revalidateActiveInsights(db: Db, userId: string, thresholds: GateThresholds): Promise<string[]> {
+export async function revalidateActiveInsights(
+  db: Db,
+  userId: string,
+  thresholds: GateThresholds,
+  expiredAt: string | null = null,
+): Promise<string[]> {
   const active = await db<ActiveInsightRow[]>`
     select i.id, i.title,
            coalesce(array_agg(ie.entry_id::text) filter (where ie.entry_id is not null), '{}') as entry_ids
@@ -60,7 +71,7 @@ export async function revalidateActiveInsights(db: Db, userId: string, threshold
 
   if (failing.length > 0) {
     await db`
-      update public.insights set expires_at = now()
+      update public.insights set expires_at = greatest(coalesce(${expiredAt}::text::timestamptz, now()), created_at)
        where user_id = ${userId} and id = any(${failing}::uuid[])
          and (expires_at is null or expires_at > now())
     `;

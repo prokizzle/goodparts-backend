@@ -22,7 +22,8 @@ import { describeDb, importEntriesAs, seedUser, teardown, type Fixture } from ".
  * evidence. retrieval.integration.test.ts holds the dated echoes reflect-entry still reads.
  */
 
-const TAKES = 5;
+/** GOO-1006: six takes over eleven days, the least history memory synthesis runs for. */
+const TAKES = 6;
 const IMPORTS = 20;
 
 let fx: Fixture;
@@ -44,14 +45,14 @@ const ctx = (): StageContext => ({
 describeDb("recency windows read takes only (real database)", () => {
   beforeAll(async () => {
     fx = await seedUser();
-    // Five takes, one a day for the last five days, newest first in `ids`.
+    // Six takes, every other day over the last eleven days, newest first in `ids`.
     const ids: string[] = [];
     for (let i = 0; i < TAKES; i++) {
       const rows = await sql<{ id: string }[]>`
         insert into public.entries (user_id, status, transcript, summary, themes, mood_primary, mood_score,
                                     created_at, updated_at)
         values (${fx.userId}, 'enriched', 'take', ${`take summary ${i}`}, ${sql.array(["work"])}, 'calm', 6,
-                now() - (${i + 1} * interval '1 day'), now())
+                now() - (${2 * i + 1} * interval '1 day'), now())
         returning id
       `;
       ids.push(rows[0]!.id);
@@ -105,7 +106,7 @@ describeDb("recency windows read takes only (real database)", () => {
   });
 
   it("memory's recent window holds takes only", async () => {
-    // An empty answer writes nothing, so the stage leaves no memory row behind.
+    // An empty answer stores no reflection; since GOO-1006 it still records the run's cadence.
     vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [] }));
 
     await synthesizeMemoryStage.run(ctx());

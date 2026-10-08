@@ -1,8 +1,9 @@
 // GOO-1005: every synthesize eval case's HISTORY must be one production could send beside its own
-// numbered entries. loadHistory counts every enriched take, and LATEST, RECENT and the echoes are
-// all takes (retrieveSimilarEntries runs takesOnly), so takeCount covers every numbered entry and
-// firstDay..lastDay bounds each one's UTC day. A case that contradicts this tells the model one
-// history and shows it another, exactly where the evidence gate is exercised.
+// numbered entries. loadSynthesisStats (stages/synthesis-stats.ts) counts every enriched take, and
+// LATEST, RECENT and the echoes are all takes (retrieveSimilarEntries runs takesOnly), so takeCount
+// covers every numbered entry and firstDay..lastDay bounds each one's UTC day. A case that
+// contradicts this tells the model one history and shows it another, exactly where the evidence
+// gate is exercised.
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 
