@@ -191,17 +191,22 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   assert.match(posthog.purpose, /asks PostHog to delete the person and events recorded under your analytics ID/);
   assert.match(posthog.purpose, /on its own schedule/);
   // No content, no recordings, no replays; GeoIP is off in the app's options.
-  assert.match(posthog.data, /never journal content, recordings or session replays/);
+  assert.match(posthog.data, /Never journal content, recordings, transcripts, names, prices or session replays/);
   assert.match(appConfig, /disableGeoip: true as const,/);
   assert.match(appConfig, /enableSessionReplay: false as const,/);
-  assert.match(posthog.purpose, /turn off PostHog's IP-based location lookup/);
+  assert.match(posthog.purpose, /turns off PostHog's IP-based location lookup/);
 
-  // "No released version sends analytics" holds only while no build config carries the keys.
-  // EAS environments were checked by name on 2026-10-01 (no EXPO_PUBLIC_POSTHOG_*); eas.json is
-  // the part a repository can hold.
-  assert.match(posthog.data, /no released version of the app sends analytics to PostHog/);
-  assert.doesNotMatch(read('apps/goodparts/eas.json'), /POSTHOG/,
-    'a build profile sets PostHog keys; the PostHog entry says no released version sends analytics');
+  // Since GOO-969 the app sends analytics, but only after an analytics grant. The entry says so,
+  // and its event list and opt-in wording follow the signed in-app disclosure.
+  const disclosure = read('apps/goodparts/src/services/analyticsDisclosure.ts');
+  assert.match(posthog.data, /^Only if you allow usage analytics in the app/);
+  assert.match(posthog.purpose, /Off unless you allow it/);
+  assert.doesNotMatch(posthog.data, /no released version of the app sends analytics/);
+  for (const event of ['app opened', 'onboarding completed', 'first session started and completed',
+    'paywall viewed', 'purchase started, completed or restored']) {
+    assert.ok(posthog.data.includes(event), `the PostHog entry no longer lists "${event}"`);
+    assert.ok(disclosure.includes(event), `the signed disclosure no longer lists "${event}"`);
+  }
   // A DPA is claimed only once one is filed (GOO-862 gate); none is evidenced yet.
   assert.doesNotMatch(posthog.text, /\bDPA\b|data processing (?:agreement|addendum)/i);
 });
