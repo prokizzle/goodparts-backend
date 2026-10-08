@@ -65,7 +65,7 @@ values
 -- The cloud disclosure's hash, by name, so a sha mismatch below differs only in the hash.
 create temp table _sha on commit drop as
 select text_sha256 as sha, published_at from public.consent_disclosures
- where kind = 'collection' and app = 'goodparts' and version = '2026-10-07';
+ where kind = 'collection' and app = 'goodparts' and version = '2026-10-08';
 grant select on _sha to authenticated;
 
 -- One claim: the anonymous session mints, the destination session redeems (the pattern of
@@ -143,7 +143,7 @@ select is(
 
 set local role anon;
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', 'k', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', 'k', now()) $$,
   '42501', null, 'anon cannot grant');
 reset role;
 
@@ -153,13 +153,13 @@ reset role;
 set local role authenticated;
 set local "request.jwt.claims" = '{"role":"authenticated"}';
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', 'k', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', 'k', now()) $$,
   '28000', 'not_authenticated', 'a session with no uid cannot grant');
 
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000a1","role":"authenticated","is_anonymous":true}';
 set local request.headers = '{"x-goodparts-expected-uid":"c8930000-0000-0000-0000-0000000000b2"}';
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', 'k', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', 'k', now()) $$,
   '28000', 'session_mismatch', 'a grant started for another account is refused');
 set local request.headers = '{}';
 select throws_ok(
@@ -182,7 +182,7 @@ select throws_ok(
   $$ select public.grant_consent('collection', 'becomingone', '2026-10-01', null, 'app_settings', 'k', now()) $$,
   '22023', 'unknown_consent_disclosure', 'a version is per app: GoodParts'' text is not BecomingOne''s');
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', repeat('0', 64), 'app_settings', 'k', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', repeat('0', 64), 'app_settings', 'k', now()) $$,
   '22023', 'disclosure_mismatch', 'a hash that is not the registered text is refused');
 select throws_ok(
   $$ select public.grant_consent('collection', 'goodparts', 'test-retired', repeat('c', 64), 'app_settings', 'k', now()) $$,
@@ -191,40 +191,40 @@ select throws_ok(
   $$ select public.grant_consent('collection', 'goodparts', 'test-future', repeat('d', 64), 'app_settings', 'k', now()) $$,
   '22023', 'consent_disclosure_not_published', 'a version not yet published is refused, not a raw check failure');
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'operator', 'k', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'operator', 'k', now()) $$,
   '22023', 'unknown_consent_channel', 'the operator channel is not a client''s');
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', '', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', '', now()) $$,
   '22023', 'invalid_consent_client_key', 'an empty client key is refused');
 
 -- ---------------------------------------------------------------------------
 -- 4. Ana grants; idempotency; the clamp.
 -- ---------------------------------------------------------------------------
 create temp table _ana1 on commit drop as
-select public.grant_consent('collection', 'goodparts', '2026-10-07', (select upper(sha) from _sha),
-                            'app_onboarding', 'cloud:2026-10-07:1', now() - interval '10 years') as r;
+select public.grant_consent('collection', 'goodparts', '2026-10-08', (select upper(sha) from _sha),
+                            'app_onboarding', 'cloud:2026-10-08:1', now() - interval '10 years') as r;
 select is(
   (select (r->>'granted_at')::timestamptz from _ana1), (select published_at from _sha),
   'a grant claimed before the text existed is recorded at the text''s publication');
 select ok(
   (select (r->>'revoked_at') is null and r->>'kind' = 'collection' and r->>'app' = 'goodparts'
-          and r->>'version' = '2026-10-07' from _ana1),
+          and r->>'version' = '2026-10-08' from _ana1),
   'the receipt names the live grant');
 
 select is(
-  (select (public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_onboarding',
-                                'cloud:2026-10-07:1', now()))->>'id'),
+  (select (public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_onboarding',
+                                'cloud:2026-10-08:1', now()))->>'id'),
   (select r->>'id' from _ana1),
   'the same client key returns the same row');
 select is(
-  (select (public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings',
-                                'cloud:2026-10-07:2', now()))->>'granted_at'),
+  (select (public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings',
+                                'cloud:2026-10-08:2', now()))->>'granted_at'),
   (select r->>'granted_at' from _ana1),
   'a second key for a disclosure already granted live keeps the earlier grant');
 
 select results_eq(
   $$ select kind, app, version, channel, revoked_at is null, carried from public.my_consents() $$,
-  $$ values ('collection'::text, 'goodparts'::text, '2026-10-07'::text, 'app_onboarding'::text, true, false) $$,
+  $$ values ('collection'::text, 'goodparts'::text, '2026-10-08'::text, 'app_onboarding'::text, true, false) $$,
   'an anonymous session reads its one live grant, hash-checked case-insensitively');
 select is(
   (select disclosure_sha256 from public.my_consents()), (select sha from _sha),
@@ -238,8 +238,8 @@ select throws_ok(
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000b2","role":"authenticated"}';
 create temp table _ben1 on commit drop as
-select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings',
-                            'cloud:2026-10-07:b1', now() + interval '1 day') as r;
+select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings',
+                            'cloud:2026-10-08:b1', now() + interval '1 day') as r;
 select is(
   (select (r->>'granted_at')::timestamptz from _ben1), now(),
   'a grant claimed in the future is recorded at the server''s now');
@@ -262,25 +262,25 @@ select results_eq(
 set local role authenticated;
 
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', 'cloud:2026-10-07:b2', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', 'cloud:2026-10-08:b2', now()) $$,
   'P0001', 'processing_withdrawn', 'a grant is refused while collection is withdrawn');
 select lives_ok(
   $$ select public.reinstate_account_processing('collection') $$, 'Ben reinstates collection');
 select ok(
-  (select revoked_at is not null from public.my_consents() where version = '2026-10-07'),
+  (select revoked_at is not null from public.my_consents() where version = '2026-10-08'),
   'reinstating leaves the revoked row revoked');
 select ok(
-  (select (public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings',
-                                'cloud:2026-10-07:b1', now()))->>'revoked_at' is not null),
+  (select (public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings',
+                                'cloud:2026-10-08:b1', now()))->>'revoked_at' is not null),
   'the old client key still returns its revoked row, so a stale retry does not re-grant');
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'device_backfill',
-                                 'cloud:2026-10-07:b-stale', now() - interval '1 hour') $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'device_backfill',
+                                 'cloud:2026-10-08:b-stale', now() - interval '1 hour') $$,
   'P0001', 'processing_withdrawn',
   'a grant given before the withdrawal is refused after the reinstate: the withdrawal superseded it');
 create temp table _ben2 on commit drop as
-select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_record_prompt',
-                            'cloud:2026-10-07:b3', now()) as r;
+select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_record_prompt',
+                            'cloud:2026-10-08:b3', now()) as r;
 select ok(
   (select (r->>'id') <> (select r->>'id' from _ben1) and r->>'revoked_at' is null from _ben2),
   'a fresh grant after reinstating is a new live row');
@@ -320,7 +320,7 @@ values ('c8930000-0000-0000-0000-0000000000c3', 'consents', 30, current_date);
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000c3","role":"authenticated"}';
 select throws_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_settings', 'cloud:2026-10-07:c1', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_settings', 'cloud:2026-10-08:c1', now()) $$,
   'P0001', 'consent_rate_limited', 'the thirty-first new record of the day is refused');
 select is_empty(
   $$ select 1 from public.my_consents() $$, 'and stores nothing');
@@ -331,7 +331,7 @@ select is_empty(
 -- Dee grants collection and withdraws sharing; Eve grants sharing.
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000d4","role":"authenticated","is_anonymous":true}';
 select lives_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_onboarding', 'cloud:2026-10-07:d1', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_onboarding', 'cloud:2026-10-08:d1', now()) $$,
   'Dee grants collection while anonymous');
 select lives_ok(
   $$ select public.withdraw_account_processing('optional_sharing') $$, 'Dee withdraws sharing');
@@ -350,7 +350,7 @@ select results_eq(
   'Dee''s grant reaches Eve linked and live; Dee''s carried withdrawal revoked Eve''s sharing grant');
 reset role;
 select is(
-  (select user_id from public.consents where client_key = 'cloud:2026-10-07:d1'),
+  (select user_id from public.consents where client_key = 'cloud:2026-10-08:d1'),
   'c8930000-0000-0000-0000-0000000000d4'::uuid,
   'the carried row stays under the anonymous uid (decision 003): Eve holds no copy of it');
 
@@ -362,7 +362,7 @@ select lives_ok(
   $$ select public.withdraw_account_processing('collection') $$, 'Gus withdraws collection');
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000f6","role":"authenticated","is_anonymous":true}';
 select lives_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_onboarding', 'cloud:2026-10-07:f1', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_onboarding', 'cloud:2026-10-08:f1', now()) $$,
   'Fay grants collection while anonymous');
 -- claim_anonymous_data's working tables are dropped on commit, and this file is one transaction.
 reset role;
@@ -380,7 +380,7 @@ select lives_ok(
   $$ select public.reinstate_account_processing('collection') $$, 'Gus reinstates collection');
 set local "request.jwt.claims" = '{"sub":"c8930000-0000-0000-0000-0000000000b8","role":"authenticated","is_anonymous":true}';
 select lives_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-07', null, 'app_onboarding', 'cloud:2026-10-07:i1', now()) $$,
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', null, 'app_onboarding', 'cloud:2026-10-08:i1', now()) $$,
   'Ivy grants collection while anonymous');
 reset role;
 drop table if exists pg_temp._part_fold, pg_temp._person_fold;
@@ -396,7 +396,7 @@ select lives_ok(
   $$ select public.withdraw_account_processing('collection') $$, 'Gus withdraws collection again');
 reset role;
 select is(
-  (select revoked_by from public.consents where client_key = 'cloud:2026-10-07:i1'),
+  (select revoked_by from public.consents where client_key = 'cloud:2026-10-08:i1'),
   'withdrawal', 'the destination''s withdrawal revokes the rows carried to it');
 
 -- The invariant, over every account in this file and every row carried to one.
@@ -415,7 +415,7 @@ insert into public.consents (user_id, kind, app, version, channel, client_key, g
 values
   ('c8930000-0000-0000-0000-0000000000c3', 'sms_verification', 'goodparts', 'test-sms',
    'sms_phone_field', 'sms:1', now(), '{"phone_sha256":"x"}'),
-  ('c8930000-0000-0000-0000-0000000000c3', 'collection', 'goodparts', '2026-10-07',
+  ('c8930000-0000-0000-0000-0000000000c3', 'collection', 'goodparts', '2026-10-08',
    'operator', 'op:1', now(), '{"ticket":"893"}');
 delete from auth.users where id = 'c8930000-0000-0000-0000-0000000000c3';
 select results_eq(
@@ -430,22 +430,22 @@ select results_eq(
   $$ select client_key, revoked_by from public.consents
       where user_id in ('c8930000-0000-0000-0000-0000000000d4', 'c8930000-0000-0000-0000-0000000000e5')
       order by client_key $$,
-  $$ values ('cloud:2026-10-07:d1'::text, 'account_deleted'::text),
+  $$ values ('cloud:2026-10-08:d1'::text, 'account_deleted'::text),
             ('share:e1'::text, 'withdrawal'::text) $$,
   'deleting the destination stamps the rows carried to it; an earlier revoke keeps its cause');
 
 -- A claimed journal deleted with no session (an operator's cleanup): nothing to link it to, so
 -- it is stamped like any deleted account rather than left live under a uid that is gone.
 insert into public.consents (user_id, kind, app, version, channel, client_key, granted_at)
-values ('c8930000-0000-0000-0000-0000000000c9', 'collection', 'goodparts', '2026-10-07',
-        'app_onboarding', 'cloud:2026-10-07:j1', now());
+values ('c8930000-0000-0000-0000-0000000000c9', 'collection', 'goodparts', '2026-10-08',
+        'app_onboarding', 'cloud:2026-10-08:j1', now());
 insert into public.account_merge_claims (anon_user_id, consumed_at)
 values ('c8930000-0000-0000-0000-0000000000c9', now());
 set local "request.jwt.claims" = '{"role":"service_role"}';
 delete from auth.users where id = 'c8930000-0000-0000-0000-0000000000c9';
 select results_eq(
   $$ select revoked_by, account_deleted_at is not null, carried_to is null from public.consents
-      where client_key = 'cloud:2026-10-07:j1' $$,
+      where client_key = 'cloud:2026-10-08:j1' $$,
   $$ values ('account_deleted'::text, true, true) $$,
   'a claimed journal deleted with no destination session is stamped account_deleted, not left live');
 

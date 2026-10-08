@@ -1,7 +1,10 @@
 -- The GoodParts cloud collection disclosure 2026-10-07 (GOO-996), from
 -- 20261007000100_cloud_collection_disclosure_v2.sql:
 --   * the registry holds ('collection', 'goodparts', '2026-10-07') with the hash of the text that
---     names AWS as the worker host and the time it was written, and it is live;
+--     names AWS as the worker host and the time it was written; GOO-1003 (20261008000010) has
+--     since retired it, so the grant checks below re-open it inside this transaction to replay the
+--     window in which it was the live version (consents_cloud_disclosure_v3_test.sql covers its
+--     retirement);
 --   * 2026-10-01 stays in the registry with its hash, retired: a new grant of it is refused;
 --   * a grant already recorded under 2026-10-01 stays live as evidence; re-consent comes from
 --     the app's version bump, not from a server revoke (decision 023);
@@ -26,11 +29,15 @@ values ('c9960000-0000-0000-0000-0000000000a2', 'collection', 'goodparts', '2026
         'cloud:2026-10-01:1', '2026-10-03 12:00:00+00');
 
 select is(
-  (select text_sha256 || ' ' || published_at::text || ' ' || (retired_at is null)::text
+  (select text_sha256 || ' ' || published_at::text
      from public.consent_disclosures
     where kind = 'collection' and app = 'goodparts' and version = '2026-10-07'),
-  '471c35244fcbe46f5dbe0bc5e5f8f43eca5f9f14c7f374d1e57294e8408f64a7 2026-10-07 21:58:56+00 true',
-  'the AWS-worker cloud disclosure is seeded with its text''s hash and when it was written, live');
+  '471c35244fcbe46f5dbe0bc5e5f8f43eca5f9f14c7f374d1e57294e8408f64a7 2026-10-07 21:58:56+00',
+  'the AWS-worker cloud disclosure is seeded with its text''s hash and when it was written');
+
+-- Replay the window between 20261007000100 and 20261008000010, when 2026-10-07 was live.
+update public.consent_disclosures set retired_at = null
+ where kind = 'collection' and app = 'goodparts' and version = '2026-10-07';
 select is(
   (select text_sha256 || ' ' || (retired_at is not null)::text
           || ' ' || (retired_at >= published_at)::text

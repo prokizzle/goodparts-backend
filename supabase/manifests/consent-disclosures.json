@@ -1,5 +1,5 @@
 {
-  "why": "Every consent disclosure a person could have been shown, by kind, app and version, with the sha256 of its exact UTF-8 text (GOO-893). public.consent_disclosures holds the same rows: backend/scripts/consent-disclosures.test.mjs requires each row here to be seeded by a migration with this hash and publishedAt. The GoodParts app reads a generated copy (apps/goodparts/src/services/consent-disclosures.json), and its cloudDisclosure test holds the hash to the shipped CLOUD_DISCLOSURE text, so text edited without a version bump fails CI instead of producing grants nobody can verify. The ChatGPT connector's sharing row is held to the OAuth consent page's rendered text the same way, by apps/goodparts-web/src/lib/sharing-consent.test.ts (GOO-917). publishedAt is the earliest moment the text could have been seen; grant_consent never records a grant before it. A new version is a new row here, a new seed in a migration, and retired_at on the row it replaces.",
+  "why": "Every consent disclosure a person could have been shown, by kind, app and version, with the sha256 of its exact UTF-8 text (GOO-893). public.consent_disclosures holds the same rows: backend/scripts/consent-disclosures.test.mjs requires each row here to be seeded by a migration with this hash and publishedAt. The GoodParts app reads a generated copy (apps/goodparts/src/services/consent-disclosures.json), and its consentLedgerState test holds the hash to the shipped CLOUD_DISCLOSURE_TEXT (the consent screen's title and summary and the full text behind See details, GOO-1003), so text edited without a version bump fails CI instead of producing grants nobody can verify. The ChatGPT connector's sharing row is held to the OAuth consent page's rendered text the same way, by apps/goodparts-web/src/lib/sharing-consent.test.ts (GOO-917). publishedAt is the earliest moment the text could have been seen; grant_consent never records a grant before it. A new version is a new row here, a new seed in a migration, and retired_at on the row it replaces.",
   "disclosures": [
     {
       "kind": "collection",
@@ -28,6 +28,13 @@
       "version": "2026-10-07",
       "textSha256": "471c35244fcbe46f5dbe0bc5e5f8f43eca5f9f14c7f374d1e57294e8408f64a7",
       "publishedAt": "2026-10-07 21:58:56+00"
+    },
+    {
+      "kind": "collection",
+      "app": "goodparts",
+      "version": "2026-10-08",
+      "textSha256": "6b92866d019935433ce2685f6bdd4139eb97fa74917f52d3fc7d71c787a24583",
+      "publishedAt": "2026-10-08 01:11:49+00"
     }
   ]
 }

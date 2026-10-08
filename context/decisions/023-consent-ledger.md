@@ -141,6 +141,16 @@ flagged `carried`, so the export includes them; the app never restores from one.
     Sentry report per install, until the OTA reaches it. That text is inaccurate after the cutover,
     so refusing new evidence of it is intended. Never seed a version ahead with a future
     `published_at`: every grant would be refused until then.
+- GOO-1003: `20261008000010` seeds collection `2026-10-08`, the layered consent, and retires
+  `2026-10-07` for new grants. The app's first screen is a title and a summary naming categories
+  of data and recipients, the purpose and the withdrawal path, with the `2026-10-07` text one tap
+  away; the grant is given on the summary, so the registered hash is of the title, summary and
+  full text joined by blank lines (`CLOUD_DISCLOSURE_TEXT`), never the full text alone. The
+  `2026-10-07` text stays accurate, but a hash of it would not prove the screen the person
+  agreed on, so the retirement follows GOO-996's pattern: strict re-consent through the app's
+  version bump, no guard, recorded `2026-10-07` rows stay live as evidence, and the deploy-order
+  cases are the same (`unknown_consent_disclosure` for a new bundle before the seed,
+  `consent_disclosure_retired` for an old bundle after it).
 - An in-app ChatGPT disconnect (GOO-901) is a second door that closes a sharing row, and it is not
   a withdrawal. The app revokes the OAuth grant through Supabase Auth's user endpoint, then calls
   `revoke_connector_sharing(p_app)` (`20261002000014`), which stamps the caller's own

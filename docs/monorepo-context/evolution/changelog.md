@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-07 — Layered cloud-transcription consent; disclosure 2026-10-08 (GOO-1003)
+
+- The cloud consent's first screen is a title and a short summary naming the categories of data
+  and recipients, the purpose and how to withdraw, with "See details" opening the full text. The
+  ledger hashes title, summary and full text together, so the version moves to `2026-10-08` and
+  everyone consents again when the OTA loads. A migration seeds the new version and retires
+  `2026-10-07` for new grants.
+
 ## 2026-10-07 — Sessions record which app they belong to (GOO-855, PR 1)
 
 - Decision 022 option (a), server half. A session is bound to its app once, by verified evidence

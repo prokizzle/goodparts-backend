@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-07 — Cloud collection disclosure 2026-10-08 (layered consent); 2026-10-07 retired (GOO-1003)
+
+- `20261008000010_cloud_collection_disclosure_layered.sql` seeds `('collection', 'goodparts',
+  '2026-10-08')` with the hash of the app's title, summary and full text joined
+  (`6b92866d…a24583`, published 2026-10-08 01:11:49 UTC) and sets `retired_at` on `2026-10-07`.
+  One idempotent insert then one guarded update; recorded `2026-10-07` grants stay live as
+  evidence. Re-consent comes from the app's version bump (decision 023).
+- `manifests/consent-disclosures.json` carries the same row; its `why` names
+  `CLOUD_DISCLOSURE_TEXT` as the hashed text.
+- pgTAP: `consents_test.sql` and `revoke_connector_sharing_test.sql` grant `2026-10-08`.
+  `consents_cloud_disclosure_v2_test.sql` re-opens `2026-10-07` inside its transaction to replay
+  the window it was live. New `consents_cloud_disclosure_v3_test.sql` covers the seed, the
+  retirement, a surviving `2026-10-07` row, refusal of retired, mismatched and full-text-only
+  hashes, the `published_at` clamp and an idempotent retry.
+
 ## 2026-10-07 — bind-session, session_apps and the custom access token hook (GOO-855, PR 1)
 
 - Migration `20261007000110`:
