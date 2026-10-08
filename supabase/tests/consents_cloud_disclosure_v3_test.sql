@@ -1,7 +1,10 @@
 -- The GoodParts cloud collection disclosure 2026-10-08, the layered consent (GOO-1003), from
 -- 20261008000010_cloud_collection_disclosure_layered.sql:
 --   * the registry holds ('collection', 'goodparts', '2026-10-08') with the hash of the title,
---     summary and full text joined (the manifest's row) and the time it was written, and it is live;
+--     summary and full text joined (the manifest's row) and the time it was written; GOO-918
+--     (20261008000300) has since retired it, so the grant checks below re-open it inside this
+--     transaction to replay the window in which it was the live version
+--     (consents_cloud_disclosure_v4_test.sql covers its retirement);
 --   * 2026-10-07 stays in the registry with its hash, retired: a new grant of it is refused;
 --   * a grant already recorded under 2026-10-07 stays live as evidence; re-consent comes from
 --     the app's version bump, not from a server revoke (decision 023);
@@ -26,11 +29,15 @@ values ('c1003000-0000-0000-0000-0000000000a2', 'collection', 'goodparts', '2026
         'cloud:2026-10-07:1', '2026-10-07 23:00:00+00');
 
 select is(
-  (select text_sha256 || ' ' || published_at::text || ' ' || (retired_at is null)::text
+  (select text_sha256 || ' ' || published_at::text
      from public.consent_disclosures
     where kind = 'collection' and app = 'goodparts' and version = '2026-10-08'),
-  '6b92866d019935433ce2685f6bdd4139eb97fa74917f52d3fc7d71c787a24583 2026-10-08 01:11:49+00 true',
-  'the layered cloud disclosure is seeded with its text''s hash and when it was written, live');
+  '6b92866d019935433ce2685f6bdd4139eb97fa74917f52d3fc7d71c787a24583 2026-10-08 01:11:49+00',
+  'the layered cloud disclosure is seeded with its text''s hash and when it was written');
+
+-- Replay the window between 20261008000010 and 20261008000300, when 2026-10-08 was live.
+update public.consent_disclosures set retired_at = null
+ where kind = 'collection' and app = 'goodparts' and version = '2026-10-08';
 select is(
   (select text_sha256 || ' ' || (retired_at is not null)::text
           || ' ' || (retired_at >= published_at)::text

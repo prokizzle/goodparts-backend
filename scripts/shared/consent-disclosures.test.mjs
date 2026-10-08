@@ -13,6 +13,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 const manifest = JSON.parse(
   readFileSync(new URL('../supabase/manifests/consent-disclosures.json', import.meta.url), 'utf8'),
 );
+// A version is opaque text ("2026-10-08.2", GOO-918): match it literally, never as a pattern.
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const migrationsDir = new URL('../supabase/migrations/', import.meta.url);
 const seeds = readdirSync(migrationsDir)
   .filter((name) => name.endsWith('.sql'))
@@ -29,7 +31,7 @@ for (const d of manifest.disclosures) {
   test(`${d.kind}/${d.app}/${d.version} is seeded with its manifest hash and publication time`, () => {
     assert.match(d.textSha256, /^[0-9a-f]{64}$/);
     const row = new RegExp(
-      `\\('${d.kind}',\\s*'${d.app}',\\s*'${d.version}',\\s*'${d.textSha256}',\\s*'${d.publishedAt.replace(/[+]/g, '\\+')}'\\)`,
+      `\\('${d.kind}',\\s*'${d.app}',\\s*'${escapeRegExp(d.version)}',\\s*'${d.textSha256}',\\s*'${d.publishedAt.replace(/[+]/g, '\\+')}'\\)`,
     );
     assert.match(seeds, row, 'no migration seeds this row exactly; add one, never edit a landed one');
   });

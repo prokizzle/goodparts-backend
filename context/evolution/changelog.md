@@ -60,6 +60,28 @@
   - crypto-shredding on deletion.
 
   The 17-step implementation plan is filed as children of GOO-1012. Docs only.
+## 2026-10-08 — Collection disclosure 2026-10-08.2: store and analyse, not only transcribe (GOO-918)
+
+- New migration `*_collection_disclosure_2026_10_08_2.sql` seeds `('collection', 'goodparts',
+  '2026-10-08.2')` with sha256 `eab0d5c5…b36480` of the app's `CLOUD_DISCLOSURE_TEXT` and
+  `published_at` 2026-10-08 18:42:57+00, when Nick's signed decision was recorded on GOO-918. It
+  retires 2026-10-08 for new grants (`greatest(now(), published_at)`). One idempotent insert and
+  one idempotent update, as 20261008000010 did for 2026-10-07. `manifests/consent-disclosures.json`
+  has the same row, and so does the app copy generated from it. The manifest records no
+  retirement; only the migration does.
+- The title is now "Store and analyse your journal in the cloud?". Summary and full text are
+  unchanged byte for byte; the title alone moves the hash. Strict re-consent (decision 023): live
+  2026-10-08 grants stay live as evidence and stay verifiable.
+- `grant_consent` is unchanged. At the retired version it raises `consent_disclosure_retired`
+  (22023) and records nothing, for a new client key and for a resend of a grant already recorded,
+  because the retirement check runs before the idempotent lookup. The app classifies that as
+  `rejected` (kept on the device, reported once, never blocks processing).
+- Consent versions are opaque: grant_consent, my_consents, the app and goodparts-web compare them
+  only for equality, so `.2` orders nothing. `scripts/consent-disclosures.test.mjs` now matches a
+  manifest version literally (its `.` was a regex wildcard).
+- New `tests/consents_cloud_disclosure_v4_test.sql` (12 checks) pins the row, the retirement and
+  both refusals at 2026-10-08. The v3 test replays 2026-10-08's live window in its transaction;
+  `consents_test`, `consents_analytics_test` and `revoke_connector_sharing_test` grant 2026-10-08.2.
 
 ## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24)
 

@@ -99,8 +99,8 @@ select public.grant_consent('sharing', 'goodparts', 'test-901-settings', repeat(
   'app_settings', 'hal-settings', now());
 select public.grant_consent('sharing', 'becomingone', 'test-901-bo', repeat('f', 64),
   'web_oauth_consent', 'hal-bo', now());
-select public.grant_consent('collection', 'goodparts', '2026-10-08',
-  '6b92866d019935433ce2685f6bdd4139eb97fa74917f52d3fc7d71c787a24583', 'app_settings', 'hal-cloud', now());
+select public.grant_consent('collection', 'goodparts', '2026-10-08.2',
+  'eab0d5c5760bdd1ea879061b3f516b0d694f3e6a27764e32cf4b9fbb43b36480', 'app_settings', 'hal-cloud', now());
 
 select pg_temp.as_user('c9010000-0000-0000-0000-0000000000b2');
 select pg_temp.connect('auth-ivy');

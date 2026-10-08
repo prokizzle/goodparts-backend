@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-08 — Journal text leaves the device only with the collection grant (GOO-918)
+
+- Nick's decision (recorded on GOO-918): any journal text sent to our servers needs the collection
+  grant first, whatever the input. The collection disclosure gets a new version, `2026-10-08.2`,
+  titled "Store and analyse your journal in the cloud?" with the summary and full text unchanged
+  (sha256 `eab0d5c5…36480`, published 2026-10-08 18:42:57+00). The `2026-10-08` row is retired, so
+  every user is asked once more.
+- Onboarding asks once, on one card with two switches that start off: "Store and analyse your
+  journal in the cloud" and "Usage analytics (no content)", each with "Learn more" opening its
+  complete signed text. "Allow both" records both; "Continue" records only what is switched on.
+  The separate analytics and transcription consent steps are gone. Settings › Privacy & data holds
+  both switches.
+- One app predicate, `collectionGrantStatus` / `requireCollectionGrant`, gates every path that sends
+  journal text: typed letters, on-device and cloud transcripts, visits and self-finding notes, part
+  and person names, relationships, Ask, name suggestions and the onboarding prompt seed. Without
+  the grant, the screen shows a small inline note with the switch, sends nothing and keeps the
+  text. The record-tap consent modal is gone: a take is kept on the phone until the grant exists.
+- Server-side enforcement (GOO-1020) and the ChatGPT connector tools (GOO-1021) are follow-ups.
+
 ## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24, backend)
 
 - bind-session accepts `app=becomingone`: an asserted bind for an anonymous session, a

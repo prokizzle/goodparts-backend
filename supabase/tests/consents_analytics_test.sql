@@ -82,7 +82,7 @@ create temp table _sha on commit drop as
 select (select text_sha256 from public.consent_disclosures
          where kind = 'analytics' and app = 'goodparts' and version = '2026-10-08') as analytics,
        (select text_sha256 from public.consent_disclosures
-         where kind = 'collection' and app = 'goodparts' and version = '2026-10-08') as collection;
+         where kind = 'collection' and app = 'goodparts' and version = '2026-10-08.2') as collection;
 grant select on _sha to authenticated;
 
 -- One claim: the anonymous session mints, the destination session redeems.
@@ -170,7 +170,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 
 select lives_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08.2',
        (select collection from _sha), 'app_onboarding', 'cloud:a1', now()) $$,
   'Ana grants cloud collection');
 select lives_ok(
@@ -262,7 +262,7 @@ select is(
      'app_settings', 'analytics:b8:later', now() - interval '1 minute') ->> 'revoked_at') is not null,
   true, 'a resend of the recorded grant still returns its row, now revoked, and is not refused');
 select lives_ok(
-  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08', (select collection from _sha),
+  $$ select public.grant_consent('collection', 'goodparts', '2026-10-08.2', (select collection from _sha),
        'app_settings', 'cloud:b8:1', now() - interval '5 minutes') $$,
   'an analytics revoke does not govern another kind: an older collection grant is recorded');
 
