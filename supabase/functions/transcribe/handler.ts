@@ -15,6 +15,7 @@
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient } from '@supabase/supabase-js';
+import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 
 export const ASSEMBLYAI_BASE = 'https://api.eu.assemblyai.com';
 
@@ -485,6 +486,10 @@ export const handler = async (req: Request): Promise<Response> => {
   // failure both mean we can't establish the caller, so answer 401 either way.
   const { data: userData, error: userErr } = await supabase.auth.getUser();
   if (userErr || !userData?.user) return jsonError(401, 'unauthorized');
+
+  // GOO-856: a session bound to another app is refused before any audio is uploaded. The claim
+  // comes from the token getUser just accepted; see app-scope.ts.
+  if (!appAllowed(authHeader)) return jsonError(403, APP_NOT_ALLOWED);
 
   // GOO-678: the caller is established, so an expectation stated on the request can now be
   // checked. BEFORE any provider call, deliberately — a rejection here means no audio was

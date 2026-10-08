@@ -327,10 +327,17 @@ async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>):
   }
 }
 
-const search = () =>
+/** An unsigned JWT with these claims. getUser is stubbed, so only the payload matters. */
+function jwtWith(claims: Record<string, unknown>): string {
+  const segment = (value: unknown) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment(claims)}.sig`;
+}
+
+const search = (claims: Record<string, unknown> = {}) =>
   new Request('http://localhost/embed-query', {
     method: 'POST',
-    headers: { Authorization: 'Bearer caller-jwt' },
+    headers: { Authorization: `Bearer ${jwtWith({ sub: CALLER, ...claims })}` },
     body: JSON.stringify({ query: 'a search phrase' }),
   });
 
@@ -354,6 +361,54 @@ Deno.test('the handler records the caller and the request start through record_e
   assertEquals(rpcBodies[0].p_started_at, new Date(REQUEST_START).toISOString());
   assertEquals(rpcBodies[0].p_origin, 'edge:embed-query');
   assertEquals(rpcBodies[0].p_prompt_tokens, 7);
+});
+
+// --- App scope (GOO-856) ------------------------------------------------------------
+//
+// app-scope.ts is byte-identical to recall-answer's copy, whose suite tests it in full and holds
+// the four copies together. These cover the wiring: refused before Titan or any record.
+
+Deno.test('a GoodParts or unbound session is embedded', async () => {
+  for (const claims of [{}, { app: 'goodparts' }]) {
+    const clock = { now: REQUEST_START };
+    const { restore } = stubRoutes(clock);
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+        assertEquals((await handler(search(claims))).status, 200, JSON.stringify(claims));
+        await Promise.all(handed);
+      });
+    } finally {
+      restore();
+    }
+  }
+});
+
+Deno.test('another app\'s session is refused with 403 app_not_allowed, before Titan or a record', async () => {
+  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      urls.push(url);
+      if (url.endsWith('/auth/v1/user')) {
+        return Promise.resolve(new Response(JSON.stringify({ id: CALLER, aud: 'authenticated' }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('unexpected', { status: 599 }));
+    }) as typeof fetch;
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => REQUEST_START });
+        const res = await handler(search({ app }));
+        assertEquals(res.status, 403, app);
+        assertEquals(await res.json(), { error: 'app_not_allowed' });
+        assertEquals(handed.length, 0);
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    assertEquals(urls.map((url) => new URL(url).pathname), ['/auth/v1/user'], app);
+  }
 });
 
 Deno.test('a hanging or throwing recorder never changes the response', async () => {

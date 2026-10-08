@@ -21,6 +21,7 @@
 // Logs carry the uid and an error code at most. Never the question, a record, the model's output
 // or the request body (app decision 029); index.test.ts holds this.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { checkComposedAnswer, parseRecallRequest, type RecallReplyReason } from './contract.ts';
 import {
   bedrockChatConfigFrom,
@@ -208,6 +209,9 @@ export function createHandler(deps: RecallDeps): (req: Request) => Promise<Respo
     } catch {
       return json({ error: 'not_authenticated' }, 401);
     }
+    // GOO-856: a session bound to another app is refused before any read or model call. The
+    // claim comes from the token getUser just accepted; see app-scope.ts.
+    if (!appAllowed(authHeader)) return json({ error: APP_NOT_ALLOWED }, 403);
     if (isUnexpectedCaller(req.headers.get(EXPECTED_CALLER_HEADER), uid)) {
       return json({ error: 'caller_mismatch' }, 409);
     }

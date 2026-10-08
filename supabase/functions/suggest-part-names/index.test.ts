@@ -20,10 +20,18 @@ import {
   recordLlmCall,
 } from './handler.ts';
 
-const post = (body?: unknown, auth = false) =>
+/** An unsigned JWT with these claims. getUser is stubbed, so only the payload matters. */
+function jwtWith(claims: Record<string, unknown>): string {
+  const segment = (value: unknown) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment(claims)}.sig`;
+}
+
+/** `auth` true sends a caller token with no `app` claim; an object sends one with these claims. */
+const post = (body?: unknown, auth: boolean | Record<string, unknown> = false) =>
   new Request('http://localhost/suggest-part-names', {
     method: 'POST',
-    headers: auth ? { Authorization: 'Bearer test' } : {},
+    headers: auth ? { Authorization: `Bearer ${jwtWith({ sub: 'caller', ...(auth === true ? {} : auth) })}` } : {},
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 
@@ -555,5 +563,56 @@ Deno.test('a hanging or throwing recorder never changes the response', async () 
     } finally {
       restore();
     }
+  }
+});
+
+// --- App scope (GOO-856) ------------------------------------------------------------
+//
+// app-scope.ts is byte-identical to recall-answer's copy, whose suite tests it in full and holds
+// the four copies together. These cover the wiring: refused before the part is read or the
+// model is called.
+
+Deno.test('a GoodParts or unbound session gets suggestions', async () => {
+  for (const auth of [true, { app: 'goodparts' }]) {
+    const clock = { now: REQUEST_START };
+    const { restore } = stubRoutes(clock);
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+        const res = await handler(post({ partId: 'p1' }, auth));
+        assertEquals(res.status, 200, JSON.stringify(auth));
+        assertEquals(await suggestions(res), ['The List Keeper']);
+        await Promise.all(handed);
+      });
+    } finally {
+      restore();
+    }
+  }
+});
+
+Deno.test('another app\'s session is refused with 403 app_not_allowed, before any read or model call', async () => {
+  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+    const urls: string[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      urls.push(url);
+      if (url.endsWith('/auth/v1/user')) {
+        return Promise.resolve(new Response(JSON.stringify({ id: CALLER, aud: 'authenticated' }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('unexpected', { status: 599 }));
+    }) as typeof fetch;
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => REQUEST_START });
+        const res = await handler(post({ partId: 'p1' }, { app }));
+        assertEquals(res.status, 403, app);
+        assertEquals(await res.json(), { error: 'app_not_allowed' });
+        assertEquals(handed.length, 0);
+      });
+    } finally {
+      globalThis.fetch = original;
+    }
+    assertEquals(urls.map((url) => new URL(url).pathname), ['/auth/v1/user'], app);
   }
 });

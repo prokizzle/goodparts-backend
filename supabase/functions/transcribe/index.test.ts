@@ -535,10 +535,18 @@ function stubAuthedFetch(uid: string) {
 const providerCalls = (calls: StubbedCall[]) =>
   calls.filter((c) => c.url.startsWith(ASSEMBLYAI_BASE));
 
-function postAudio(headers: Record<string, string>): Request {
+/** An unsigned JWT with these claims. getUser is stubbed, so only the payload matters. */
+function jwtWith(claims: Record<string, unknown>): string {
+  const segment = (value: unknown) =>
+    btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment(claims)}.sig`;
+}
+
+/** A take sent with a caller token carrying `claims` (no `app` claim by default). */
+function postAudio(headers: Record<string, string>, claims: Record<string, unknown> = {}): Request {
   return new Request('http://localhost/transcribe', {
     method: 'POST',
-    headers: { Authorization: 'Bearer tok', ...headers },
+    headers: { Authorization: `Bearer ${jwtWith({ sub: 'caller', ...claims })}`, ...headers },
     body: new Uint8Array([1, 2, 3]),
   });
 }
@@ -615,6 +623,44 @@ Deno.test('no header at all behaves exactly as today: older bundles are unaffect
   } finally {
     restore();
     restoreEnv();
+  }
+});
+
+// --- App scope (GOO-856) ------------------------------------------------------------
+//
+// app-scope.ts is byte-identical to recall-answer's copy, whose suite tests it in full and holds
+// the four copies together. These cover the wiring: refused before any audio leaves the function.
+
+Deno.test('a GoodParts or unbound session is transcribed', async () => {
+  for (const claims of [{}, { app: 'goodparts' }]) {
+    const restoreEnv = withHandlerEnv();
+    const { calls, restore } = stubAuthedFetch('uid-A');
+    try {
+      const res = await handler(postAudio({}, claims));
+      assertEquals(res.status, 200, JSON.stringify(claims));
+      assertEquals((await res.json()).text, 'the words');
+      assertEquals(providerCalls(calls).length > 0, true);
+    } finally {
+      restore();
+      restoreEnv();
+    }
+  }
+});
+
+Deno.test('another app\'s session is refused with 403 app_not_allowed and no provider call', async () => {
+  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+    const restoreEnv = withHandlerEnv();
+    const { calls, restore } = stubAuthedFetch('uid-A');
+    try {
+      // The app check comes before the expected-caller check, so a matching header changes nothing.
+      const res = await handler(postAudio({ 'x-goodparts-expected-uid': 'uid-A' }, { app }));
+      assertEquals(res.status, 403, app);
+      assertEquals(await res.json(), { error: 'app_not_allowed' });
+      assertEquals(providerCalls(calls).length, 0, app);
+    } finally {
+      restore();
+      restoreEnv();
+    }
   }
 });
 

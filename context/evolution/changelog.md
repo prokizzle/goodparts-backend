@@ -137,6 +137,39 @@
   call; its reply was discarded anyway, so safety behaviour is unchanged.
 - Migration `20261008000100` adds the two nullable `public.memory` columns, with no default and no
   backfill, so every account is due once after deploy. pgTAP: `memory_synthesis_cadence_test.sql`.
+## 2026-10-08 — Definer RPCs check the session's app (GOO-856, SQL half)
+
+- Migration `20261008000130_definer_functions_require_app.sql` adds three helpers in `private`
+  (owner postgres, STABLE, invoker, empty `search_path`, no API role may execute them):
+  - `require_app(variadic text[])`: a null `app` claim passes (report-only until GOO-857);
+    any other claim not in the list is 42501 `app_not_allowed`.
+  - `require_app_arg(text)`: with a non-null claim, the RPC's app argument must equal it;
+    otherwise 42501 `app_mismatch`. Enforced now.
+  - `refuse_connector()`: 42501 `oauth_client_refused` for a token carrying `claims.client_id`.
+    Enforced now.
+- Each of the 58 client-callable SECURITY DEFINER functions is rewritten in place from its
+  current definition, as GOO-937 did. The app guards sit just before GOO-937's guard, so they
+  run first; the connector refusal sits just after it, so a disconnected connector still gets
+  `connector_session_revoked`. Owner, settings, grants and comments are unchanged (diffed
+  against a catalog dump: only the 86 guard lines differ).
+  - GoodParts-only (31) -> `require_app('goodparts')`. Account-wide (27) -> all four apps.
+  - `p_app` bound to the claim on the 10 RPCs that take it. The five overloads without `p_app`
+    act on GoodParts' rows (GOO-836), so they are bound to `'goodparts'`. Exceptions:
+    `withdraw_processing_all_apps` (ADR 021 D3) and `delete_account` (D2).
+  - `refuse_connector()` on 13 destructive or account RPCs. `delete_app_data`,
+    `export_account_data` and `revoke_connector_sharing` keep their own refusals.
+  - Exempt: `connector_session_live()` (liveness probe, no data) and `rls_auto_enable()`
+    (platform event-trigger helper, production only).
+- pgTAP: `definer_require_app_coverage_test.sql` pins the set, the classes, the bindings and the
+  helpers, and a probe function shows the check bites. `app_rpc_matrix_test.sql` (shared with
+  GOO-834) runs seven claim fixtures (none, the four apps, a public connector client, an
+  allowlisted confidential one stamped by the hook) through a read and a write per class, every
+  RPC of each class, every not-connector RPC and every `p_app` binding.
+- `scripts/definer-require-app.test.mjs` reads the migrations after this one and fails on a
+  client-callable SECURITY DEFINER function without `private.require_app(`, so CI catches it
+  without a database.
+- Edge functions (`transcribe`, `embed-query`, `recall-answer`, `suggest-part-names`) are a
+  separate change.
 
 ## 2026-10-08 — Insights must be cross-entry trends: evidence gate (GOO-1005, GOO-1004 PR 1)
 

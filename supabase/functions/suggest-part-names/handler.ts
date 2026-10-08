@@ -14,6 +14,7 @@
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient } from '@supabase/supabase-js';
+import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 const QUOTES_PER_PART = 5;
@@ -451,6 +452,9 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   // failure both mean we can't establish the caller, so answer 401 either way.
   const { data: userData, error: authErr } = await supabase.auth.getUser();
   if (authErr || !userData?.user) return json({ error: 'not_authenticated' }, 401);
+  // GOO-856: a session bound to another app is refused before the part is read or the model is
+  // called. The claim comes from the token getUser just accepted; see app-scope.ts.
+  if (!appAllowed(authHeader)) return json({ error: APP_NOT_ALLOWED }, 403);
 
   let parsed: unknown;
   try {

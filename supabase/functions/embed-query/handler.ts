@@ -6,6 +6,7 @@
 // from the same model at the same width, so neither is a deploy setting.
 // Exact pin lives in ./deno.json so this function deploys independently of the others.
 import { createClient } from '@supabase/supabase-js';
+import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { type BedrockEndpoint, bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 export { BedrockConfigError, TransientError } from './bedrock.ts';
@@ -244,6 +245,9 @@ async function handle(
   });
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) return json({ error: 'not_authenticated' }, 401);
+  // GOO-856: a session bound to another app is refused before the body is read or Titan is
+  // called. The claim comes from the token getUser just accepted; see app-scope.ts.
+  if (!appAllowed(authHeader)) return json({ error: APP_NOT_ALLOWED }, 403);
 
   let body: unknown;
   try {

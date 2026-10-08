@@ -30,6 +30,7 @@ import {
 } from './bedrock.ts';
 import { bedrockChatConfigFrom, buildRecallUserMessage, composeRecallAnswer, RECALL_SYSTEM } from './compose.ts';
 import { createHandler, isUnexpectedCaller, type RecallDeps } from './handler.ts';
+import { ALLOWED_APPS, APP_NOT_ALLOWED, appAllowed, appClaimFrom } from './app-scope.ts';
 import { RECALL_DAILY_CAP, releaseRecallQuota, utcDayKey } from './quota.ts';
 
 // ---------------------------------------------------------------------------------------------
@@ -54,6 +55,16 @@ const SUMMARY_2 = 'The deadline slipped and Juniper waited by the door';
 const ANSWER = 'You wrote that the quarterly deadline stretched into a long evening.';
 const NOW = Date.UTC(2026, 8, 30, 12, 0, 0);
 const TODAY = utcDayKey(NOW);
+
+/** An unsigned JWT with these claims. getUser is faked, so only the payload matters. */
+function jwtWith(claims: Record<string, unknown>): string {
+  const segment = (value: unknown) =>
+    btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${segment({ alg: 'HS256', typ: 'JWT' })}.${segment(claims)}.sig`;
+}
+/** The caller's token: no `app` claim, as every session carries until it is bound. */
+const JWT = jwtWith({ sub: UID, role: 'authenticated' });
 
 const ENV: Record<string, string> = {
   SUPABASE_URL: 'https://db.test',
@@ -252,7 +263,7 @@ const EVIDENCE = [
 function post(body: unknown = { question: QUESTION, evidence: EVIDENCE }, headers: Record<string, string> = {}) {
   return new Request('http://localhost/recall-answer', {
     method: 'POST',
-    headers: { Authorization: 'Bearer jwt', ...headers },
+    headers: { Authorization: `Bearer ${JWT}`, ...headers },
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
 }
@@ -549,6 +560,103 @@ Deno.test('handler refuses a request for another account with 409, before any re
 Deno.test('handler accepts a matching expected-caller header', async () => {
   const { handler } = setup();
   assertEquals((await reply(await handler(post(undefined, { 'x-goodparts-expected-uid': UID })))).status, 200);
+});
+
+// ---------------------------------------------------------------------------------------------
+// App scope (GOO-856, decision 022). app-scope.ts is byte-identical in transcribe, embed-query and
+// suggest-part-names; this suite tests it in full and holds the copies together.
+
+const bearer = (claims: Record<string, unknown>) => `Bearer ${jwtWith({ sub: UID, ...claims })}`;
+
+Deno.test('app-scope.ts is byte-identical in all four GoodParts functions', async () => {
+  const read = (fn: string) => Deno.readTextFile(new URL(`../${fn}/app-scope.ts`, import.meta.url));
+  const mine = await read('recall-answer');
+  for (const fn of ['transcribe', 'embed-query', 'suggest-part-names']) {
+    assertEquals(await read(fn), mine, `${fn}/app-scope.ts has drifted from recall-answer's`);
+  }
+});
+
+Deno.test('only GoodParts sessions are allowed', () => {
+  assertEquals([...ALLOWED_APPS], ['goodparts']);
+  assertEquals(APP_NOT_ALLOWED, 'app_not_allowed');
+});
+
+Deno.test('appClaimFrom reads the app claim, and reads an absent or JSON-null claim as null', () => {
+  assertEquals(appClaimFrom(bearer({ app: 'goodparts' })), { ok: true, app: 'goodparts' });
+  assertEquals(appClaimFrom(bearer({ app: 'becomingone' })), { ok: true, app: 'becomingone' });
+  assertEquals(appClaimFrom(bearer({})), { ok: true, app: null });
+  assertEquals(appClaimFrom(bearer({ app: null })), { ok: true, app: null });
+  // The scheme is case-insensitive, as GoTrue reads it.
+  assertEquals(appClaimFrom(`bearer ${jwtWith({ app: 'goodparts' })}`), { ok: true, app: 'goodparts' });
+});
+
+Deno.test('appClaimFrom decodes a base64url payload with UTF-8 text', () => {
+  assertEquals(appClaimFrom(bearer({ app: 'shanks', note: 'é?>~' })), { ok: true, app: 'shanks' });
+});
+
+Deno.test('appClaimFrom refuses a header that is not a bearer JWT with an object payload', () => {
+  const garbage = btoa('not json').replace(/=+$/, '');
+  for (const header of [
+    null,
+    '',
+    'Bearer',
+    'Bearer opaque-token',
+    'Basic dXNlcjpwYXNz',
+    `Bearer a.${garbage}.c`,
+    `Bearer a.${btoa('[1,2]')}.c`,
+    `Bearer a.${btoa('"goodparts"')}.c`,
+    `Bearer a.${btoa('null')}.c`,
+    `Bearer a.!!!.c`,
+    `Bearer a.b.c.d`,
+    `Bearer ${jwtWith({ app: 'goodparts' })} extra`,
+  ]) {
+    assertEquals(appClaimFrom(header), { ok: false }, String(header));
+  }
+});
+
+Deno.test('appAllowed passes no claim and goodparts, and refuses every other app', () => {
+  assertEquals(appAllowed(bearer({})), true);
+  assertEquals(appAllowed(bearer({ app: null })), true);
+  assertEquals(appAllowed(bearer({ app: 'goodparts' })), true);
+  for (const app of ['becomingone', 'shanks', 'simplerituals', 'GoodParts', 'goodparts ', '', 1, true, ['goodparts']]) {
+    assertEquals(appAllowed(bearer({ app })), false, JSON.stringify(app));
+  }
+  assertEquals(appAllowed('Bearer opaque-token'), false);
+  assertEquals(appAllowed(null), false);
+});
+
+Deno.test('handler answers a GoodParts or unbound session', async () => {
+  for (const claims of [{}, { app: 'goodparts' }]) {
+    const { handler } = setup();
+    const req = post();
+    req.headers.set('Authorization', bearer(claims));
+    assertEquals((await reply(await handler(req))).status, 200, JSON.stringify(claims));
+  }
+});
+
+Deno.test('handler refuses another app\'s session with 403 app_not_allowed, before any read or model call', async () => {
+  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+    const { handler, user, admin, bodies } = setup();
+    const req = post();
+    req.headers.set('Authorization', bearer({ app }));
+    assertEquals(await reply(await handler(req)), { status: 403, body: { error: 'app_not_allowed' } }, app);
+    assertEquals(user.ops.length + admin.ops.length + admin.rpcs.length + bodies.length, 0, app);
+  }
+});
+
+Deno.test('handler refuses a verified token whose payload it cannot read', async () => {
+  const { handler, user, admin, bodies } = setup();
+  const req = post();
+  req.headers.set('Authorization', 'Bearer opaque-token');
+  assertEquals(await reply(await handler(req)), { status: 403, body: { error: 'app_not_allowed' } });
+  assertEquals(user.ops.length + admin.ops.length + admin.rpcs.length + bodies.length, 0);
+});
+
+Deno.test('a caller getUser rejects is still 401, whatever its app claim', async () => {
+  const { handler } = setup({ user: { getUserFails: true } });
+  const req = post();
+  req.headers.set('Authorization', bearer({ app: 'becomingone' }));
+  assertEquals(await reply(await handler(req)), { status: 401, body: { error: 'not_authenticated' } });
 });
 
 // ---------------------------------------------------------------------------------------------

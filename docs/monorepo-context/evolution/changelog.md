@@ -18,6 +18,16 @@
   generated-copy pattern list it.
 - goodparts-web: `/help/parts-and-analysis` says when insights first appear; its test holds the
   numbers to the generated copy.
+## 2026-10-08 — Another app's token cannot call GoodParts' database functions (GOO-856)
+
+- Decision 022 option (a), step 3. Every database function a client can call now checks the
+  session's `app` claim before anything else. GoodParts-only functions refuse a BecomingOne,
+  Shanks or Simple Rituals session. Account-wide ones (consents, withdrawals, rights requests,
+  deletion) serve all four apps, and an RPC naming an app must name the session's own. A token
+  with no claim still passes until GOO-857 enforces.
+- The ChatGPT connector cannot call the destructive or account-level functions; its own calls
+  (save, resolve a prompt, the read budget, the withdrawal gate) are unchanged.
+- A pgTAP matrix (shared with GOO-834) and a migration lint keep new functions guarded.
 
 ## 2026-10-07 — Layered cloud-transcription consent; disclosure 2026-10-08 (GOO-1003)
 
