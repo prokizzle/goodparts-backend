@@ -6,20 +6,36 @@
 // `detect-rename-candidates` worker stage (which writes one suggestion per generic
 // part in the background); here the user asks for options for a specific part now.
 //
+// Two request shapes (GOO-1033, decision 031 step 12):
+//   - INLINE, when the body has a `part` key: `{ partId, limit?, part: { name, roleCategory?,
+//     description? }, quotes: string[] }`. The app sends the part and its recent quotes itself,
+//     so this path reads NO table: once content columns are encrypted the function needs no
+//     content from the database. Caps below (INLINE_*); a breach is 400 invalid_body. partId is
+//     still required, for parity, but is not looked up.
+//   - LEGACY, ids only: `{ partId, limit? }`. Reads `parts` and `entry_parts` as before. Shipped
+//     OTA bundles still send it; GOO-1036 removes it once they have aged out.
+//
 // Auth: the caller's JWT is forwarded to a per-request Supabase client, so every
-// read is RLS-scoped to the caller — a user can only get suggestions for their own
+// legacy read is RLS-scoped to the caller — a user can only get suggestions for their own
 // part. The Bedrock API key (BEDROCK_API_KEY) lives only in this edge function's
 // env (never the DB or the client), and ./bedrock.ts only ever sends it to Bedrock's
 // us-east-1 runtime host (GOO-873).
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 const QUOTES_PER_PART = 5;
 const DEFAULT_LIMIT = 3;
 const MAX_LIMIT = 5;
+
+/** Caps on the inline body (GOO-1033). Lengths are UTF-16 code units, as String.length counts. */
+export const INLINE_NAME_MAX = 200;
+export const INLINE_DESCRIPTION_MAX = 2000;
+export const INLINE_ROLE_CATEGORY_MAX = 40;
+/** Per quote, measured after trimming. At most QUOTES_PER_PART quotes. */
+export const INLINE_QUOTE_MAX = 1000;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -59,9 +75,11 @@ function clean(value: string): string {
 export function buildUser(part: PartRow, quotes: string[], limit: number): string {
   const description = part.description && part.description.trim() ? clean(part.description) : '(none)';
   const qs = quotes.length ? quotes.map((q) => `"${clean(q)}"`).join('; ') : '(none)';
+  // The role is cleaned like every other field: on the inline path (GOO-1033) it is caller text.
+  const role = part.role_category == null ? 'unknown' : clean(part.role_category);
   return (
     `Propose up to ${limit} candidate names for this part.\n` +
-    `PART: name: "${clean(part.name)}" (${part.role_category ?? 'unknown'}) — desc: ${description} — quotes: ${qs}`
+    `PART: name: "${clean(part.name)}" (${role}) — desc: ${description} — quotes: ${qs}`
   );
 }
 
@@ -127,6 +145,40 @@ export function parseSuggestions(raw: string, currentName: string, limit: number
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/** The part and its quotes, from the request (inline) or the tables (legacy). */
+export interface PartEvidence {
+  part: PartRow;
+  quotes: string[];
+}
+
+const isOptionalText = (value: unknown, max: number): value is string | null | undefined =>
+  value === undefined || value === null || (typeof value === 'string' && value.length <= max);
+
+/**
+ * Validate the inline body's `part` and `quotes` (GOO-1033). Returns null on any wrong type,
+ * missing field or cap breach, which the handler answers with 400 invalid_body. Quotes are
+ * trimmed and empty ones dropped, as the legacy read does with entry_parts.quote.
+ */
+export function parseInlineEvidence(part: unknown, quotes: unknown): PartEvidence | null {
+  if (typeof part !== 'object' || part === null || Array.isArray(part)) return null;
+  const p = part as { name?: unknown; roleCategory?: unknown; description?: unknown };
+  if (typeof p.name !== 'string' || !p.name.trim() || p.name.length > INLINE_NAME_MAX) return null;
+  if (!isOptionalText(p.roleCategory, INLINE_ROLE_CATEGORY_MAX)) return null;
+  if (!isOptionalText(p.description, INLINE_DESCRIPTION_MAX)) return null;
+  if (!Array.isArray(quotes) || quotes.length > QUOTES_PER_PART) return null;
+  const trimmed: string[] = [];
+  for (const quote of quotes) {
+    if (typeof quote !== 'string') return null;
+    const text = quote.trim();
+    if (text.length > INLINE_QUOTE_MAX) return null;
+    if (text) trimmed.push(text);
+  }
+  return {
+    part: { name: p.name, role_category: p.roleCategory ?? null, description: p.description ?? null },
+    quotes: trimmed,
+  };
 }
 
 /** Clamp the requested count into [1, MAX_LIMIT], defaulting when absent/invalid. */
@@ -467,12 +519,55 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
     return json({ error: 'invalid_body' }, 400);
   }
-  const body = parsed as { partId?: unknown; limit?: unknown };
+  const body = parsed as { partId?: unknown; limit?: unknown; part?: unknown; quotes?: unknown };
   const partId = typeof body.partId === 'string' ? body.partId : '';
   if (!partId) return json({ error: 'part_id_required' }, 400);
   const limit = clampLimit(body.limit);
 
-  // RLS scopes both reads to the caller — a user can't request another's part.
+  let evidence: PartEvidence;
+  if ('part' in body) {
+    // Inline: everything comes from the request; no table is read.
+    const inline = parseInlineEvidence(body.part, body.quotes);
+    if (!inline) return json({ error: 'invalid_body' }, 400);
+    evidence = inline;
+  } else {
+    const read = await readPartEvidence(supabase, partId);
+    if (read instanceof Response) return read;
+    evidence = read;
+  }
+  const { part, quotes } = evidence;
+
+  // Nothing for the model to ground a name in — let the client show its
+  // "journal more entries" empty state rather than inventing names.
+  if (quotes.length === 0 && !(part.description && part.description.trim())) {
+    return json({ suggestions: [], source: 'insufficient' });
+  }
+
+  try {
+    const raw = await callBedrock(
+      bedrock,
+      SYSTEM,
+      buildUser(part, quotes, limit),
+      userData.user.id,
+      requestStartedAt,
+      record,
+    );
+    return json({ suggestions: parseSuggestions(raw, part.name, limit), source: 'ai' });
+  } catch (e) {
+    const transient = e instanceof TransientError;
+    return json({ error: transient ? 'llm_unavailable' : 'suggest_failed' }, transient ? 503 : 500);
+  }
+}
+
+/**
+ * The legacy body's reads (GOO-1036: remove with the legacy path). RLS scopes both reads to the
+ * caller, so a user can't request another's part. Returns the error reply on a failed lookup.
+ */
+async function readPartEvidence(
+  supabase: SupabaseClient,
+  partId: string,
+): Promise<PartEvidence | Response> {
+  // GOO-1036: remove
   const { data: part, error: partErr } = await supabase
     .from('parts')
     .select('name, role_category, description')
@@ -481,6 +576,7 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   if (partErr) return json({ error: 'lookup_failed' }, 500);
   if (!part) return json({ error: 'part_not_found' }, 404);
 
+  // GOO-1036: remove
   const { data: quoteRows, error: quoteErr } = await supabase
     .from('entry_parts')
     // Order by created_at without selecting it — PostgREST doesn't require the sort
@@ -496,25 +592,5 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   const quotes = (quoteRows ?? [])
     .map((r) => (typeof r.quote === 'string' ? r.quote.trim() : ''))
     .filter(Boolean);
-
-  // Nothing for the model to ground a name in — let the client show its
-  // "journal more entries" empty state rather than inventing names.
-  if (quotes.length === 0 && !(part.description && part.description.trim())) {
-    return json({ suggestions: [], source: 'insufficient' });
-  }
-
-  try {
-    const raw = await callBedrock(
-      bedrock,
-      SYSTEM,
-      buildUser(part as PartRow, quotes, limit),
-      userData.user.id,
-      requestStartedAt,
-      record,
-    );
-    return json({ suggestions: parseSuggestions(raw, part.name, limit), source: 'ai' });
-  } catch (e) {
-    const transient = e instanceof TransientError;
-    return json({ error: transient ? 'llm_unavailable' : 'suggest_failed' }, transient ? 503 : 500);
-  }
+  return { part: part as PartRow, quotes };
 }

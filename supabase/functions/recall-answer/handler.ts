@@ -1,7 +1,7 @@
 // Grounded recall's answer path (GOO-788, under GOO-650; app decision 031).
 //
 // "Ask your journal": the app selects evidence from the user's own records by keyword, sends the
-// question and the selected ids, and this function composes a short, cited answer from the ids
+// question and the selected evidence, and this function composes a short, cited answer from the ids
 // that survive a server re-check. The client selection is authoritative for WHICH ids may be
 // cited (the app's answer gate rejects any other); the server confirms each id is the caller's,
 // of the claimed kind, and allowed, then composes from those alone.
@@ -10,10 +10,16 @@
 // compose; the answer check. A compose that answers nothing gives its quota slot back. Refusals are HTTP 200 `{reason}` so the app maps each to its own
 // outcome; transport faults are non-2xx and the app shows them as failed with a retry.
 //
+// Two request bodies (GOO-1033, decision 031 step 12). The INLINE body (`withheldNames` present)
+// carries each record's text and the names no answer may carry; the server applies the reader
+// rules to it and reads no content table. The LEGACY body carries ids only and the server reads
+// the records, as shipped OTA bundles expect, until GOO-1036 removes it. Withdrawal, the quota and
+// the llm_calls record run the same way in both.
+//
 // Two clients, the same split as suggest-part-names. The USER client (anon key plus the caller's
 // JWT) makes every read of user data, so RLS scopes it. The SERVICE-ROLE client does exactly four
 // things: has_withdrawn_processing (revoked from authenticated), entry_imports.source_kind (no app
-// grant), the rate_limits quota, and the fenced llm_calls record (record_edge_llm_call, GOO-974).
+// grant; legacy body only), the rate_limits quota, and the fenced llm_calls record (record_edge_llm_call, GOO-974).
 //
 // Not gated behind Pro, matching suggest-part-names and embed-query. The crisis check is the
 // app's: the question is checked before any fetch and the answer after, so it is not repeated here.
@@ -22,7 +28,7 @@
 // or the request body (app decision 029); index.test.ts holds this.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
-import { checkComposedAnswer, parseRecallRequest, type RecallReplyReason } from './contract.ts';
+import { checkComposedAnswer, type ParsedRecallBody, parseRecallBody, type RecallReplyReason } from './contract.ts';
 import {
   bedrockChatConfigFrom,
   type BedrockChatConfig,
@@ -32,7 +38,7 @@ import {
   recordLlmCall,
   TransientError,
 } from './compose.ts';
-import { verifyEvidence } from './evidence.ts';
+import { type VerifiedEvidence, verifyEvidence, verifyInlineEvidence } from './evidence.ts';
 import { releaseRecallQuota, reserveRecallQuota } from './quota.ts';
 
 /**
@@ -127,6 +133,15 @@ async function giveBack(admin: SupabaseClient, uid: string, reservedAt: number):
   if (!(await releaseRecallQuota(admin, uid, reservedAt))) logRefusal(uid, 'quota_release_failed');
 }
 
+/** The evidence that survives the reader rules: from the body itself, or (legacy) from the tables. */
+function verify(user: SupabaseClient, admin: SupabaseClient, uid: string, body: ParsedRecallBody): Promise<VerifiedEvidence> {
+  if (body.mode === 'inline') {
+    return Promise.resolve(verifyInlineEvidence(body.request.evidence, body.request.withheldNames));
+  }
+  // GOO-1036: remove (the legacy body's table reads)
+  return verifyEvidence(user, admin, uid, body.request.evidence);
+}
+
 async function answer(
   deps: RecallDeps,
   cfg: Config,
@@ -135,8 +150,9 @@ async function answer(
   req: Request,
   startedAt: number,
 ): Promise<Response> {
-  const request = parseRecallRequest(await readBody(req));
-  if (request === null) return refuse('invalid_input');
+  const body = parseRecallBody(await readBody(req));
+  if (body === null) return refuse('invalid_input');
+  const { request } = body;
 
   const admin = deps.serviceClient(cfg.url, cfg.serviceKey);
   const withdrawn = await isWithdrawn(admin, uid);
@@ -146,7 +162,7 @@ async function answer(
   }
   if (withdrawn) return refuse('withdrawn');
 
-  const verified = await verifyEvidence(user, admin, uid, request.evidence);
+  const verified = await verify(user, admin, uid, body);
   if (!verified.ok) {
     if (verified.reason === 'lookup_failed') logRefusal(uid, 'evidence_lookup_failed');
     return refuse(verified.reason);

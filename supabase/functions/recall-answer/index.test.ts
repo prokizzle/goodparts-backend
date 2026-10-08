@@ -13,6 +13,12 @@ import {
   extractJsonObject,
   mentionRecallKind,
   namesAny,
+  INLINE_MAX_NAME_LENGTH,
+  INLINE_MAX_SUMMARY_LENGTH,
+  INLINE_MAX_THEME_LENGTH,
+  INLINE_MAX_THEMES,
+  INLINE_MAX_WITHHELD_NAMES,
+  parseRecallBody,
   parseRecallRequest,
   RECALL_MAX_EVIDENCE,
   RECALL_MAX_QUESTION_LENGTH,
@@ -30,6 +36,7 @@ import {
 } from './bedrock.ts';
 import { bedrockChatConfigFrom, buildRecallUserMessage, composeRecallAnswer, RECALL_SYSTEM } from './compose.ts';
 import { createHandler, isUnexpectedCaller, type RecallDeps } from './handler.ts';
+import { verifyInlineEvidence } from './evidence.ts';
 import { ALLOWED_APPS, APP_NOT_ALLOWED, appAllowed, appClaimFrom } from './app-scope.ts';
 import { RECALL_DAILY_CAP, releaseRecallQuota, utcDayKey } from './quota.ts';
 
@@ -121,6 +128,8 @@ interface FakeOptions {
   getUserFails?: boolean;
   fail?: (op: Op) => Failure | undefined;
   rpc?: (name: string, args: unknown) => { data: unknown; error: unknown };
+  /** Tables whose `.from()` throws: the inline path must never reach them (GOO-1033). */
+  throwOn?: readonly string[];
 }
 
 function matches(row: Row, filters: Filter[]): boolean {
@@ -173,11 +182,14 @@ function fakeClient(db: Db, options: FakeOptions = {}) {
     return self;
   };
   const client = {
-    from: (table: string) => ({
+    from: (table: string) => {
+      if (options.throwOn?.includes(table)) throw new Error(`content table read: ${table}`);
+      return {
       select: () => builder({ table, kind: 'select', filters: [], single: false }),
       insert: (payload: Row) => builder({ table, kind: 'insert', payload, filters: [], single: false }),
       update: (payload: Row) => builder({ table, kind: 'update', payload, filters: [], single: false }),
-    }),
+      };
+    },
     rpc: (name: string, args: unknown) => {
       rpcs.push({ name, args });
       return Promise.resolve(options.rpc ? options.rpc(name, args) : { data: false, error: null });
@@ -1245,6 +1257,247 @@ Deno.test('no log line carries the question, a record or the answer', async () =
   assert(logged.length > 0, 'the failure paths log something');
   for (const line of logged) {
     for (const text of [QUESTION, SUMMARY_1, SUMMARY_2, ANSWER, 'quarterly']) {
+      assert(!line.includes(text), `a log line carried user text: ${line}`);
+    }
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// Inline evidence (GOO-1033, decision 031 step 12): the app sends the evidence text, and the
+// function reads no content table. The legacy ids-only body stays until GOO-1036.
+
+const CONTENT_TABLES = ['entries', 'parts', 'persons', 'entry_imports'] as const;
+
+/** The seed's E1, E2 and P1 as the app would send them inline. */
+const INLINE = [
+  { id: E1, kind: 'entry', summary: SUMMARY_1, themes: ['work'], provenance: 'take' },
+  { id: E2, kind: 'entry', summary: SUMMARY_2, provenance: 'chatgpt' },
+  { id: P1, kind: 'part', name: 'The Planner', roleCategory: 'MANAGER', summary: 'Keeps lists' },
+];
+const inlineBody = (overrides: Row = {}) => ({ question: QUESTION, evidence: INLINE, withheldNames: [], ...overrides });
+
+/** A setup whose clients throw on any content table, so a stray read fails the test loudly. */
+function inlineSetup(options: Setup = {}) {
+  return setup({
+    ...options,
+    user: { ...options.user, throwOn: CONTENT_TABLES },
+    admin: { ...options.admin, throwOn: CONTENT_TABLES },
+  });
+}
+
+Deno.test('parseRecallBody: no withheldNames key is the legacy body, parsed exactly as today', () => {
+  assertEquals(parseRecallBody({ question: QUESTION, evidence: EVIDENCE }), {
+    mode: 'legacy',
+    request: parseRecallRequest({ question: QUESTION, evidence: EVIDENCE })!,
+  });
+  // Text fields on a legacy item are ignored, as today.
+  assertEquals(parseRecallBody({ question: QUESTION, evidence: INLINE }), {
+    mode: 'legacy',
+    request: { question: QUESTION, evidence: INLINE.map(({ id, kind }) => ({ id, kind })) as never },
+  });
+  assertEquals(parseRecallBody({ question: QUESTION, evidence: [] }), null);
+});
+
+Deno.test('parseRecallBody: a withheldNames key makes the body inline', () => {
+  const parsed = parseRecallBody({ ...inlineBody({ withheldNames: ['Quiet One'] }), question: `  ${QUESTION} ` });
+  assertEquals(parsed, {
+    mode: 'inline',
+    request: {
+      question: QUESTION,
+      evidence: [
+        { id: E1, kind: 'entry', summary: SUMMARY_1, themes: ['work'], provenance: 'take' },
+        { id: E2, kind: 'entry', summary: SUMMARY_2, provenance: 'chatgpt' },
+        { id: P1, kind: 'part', name: 'The Planner', roleCategory: 'MANAGER', summary: 'Keeps lists' },
+      ],
+      withheldNames: ['Quiet One'],
+    },
+  });
+  const people = parseRecallBody(inlineBody({
+    evidence: [...INLINE, { id: M1, kind: 'person', name: 'Juniper' }, { id: S1, kind: 'situation', name: 'Review' }],
+  }));
+  assertEquals(people?.mode, 'inline');
+});
+
+Deno.test('parseRecallBody accepts inline values at every cap', () => {
+  const body = inlineBody({
+    evidence: [
+      { id: E1, kind: 'entry', summary: 's'.repeat(INLINE_MAX_SUMMARY_LENGTH), themes: Array(INLINE_MAX_THEMES).fill('t'.repeat(INLINE_MAX_THEME_LENGTH)), provenance: 'take' },
+      { id: E2, kind: 'entry', summary: SUMMARY_2, provenance: 'take' },
+      { id: P1, kind: 'part', name: 'n'.repeat(INLINE_MAX_NAME_LENGTH), roleCategory: null, summary: 's'.repeat(INLINE_MAX_SUMMARY_LENGTH) },
+      { id: M1, kind: 'person', name: 'n'.repeat(INLINE_MAX_NAME_LENGTH) },
+    ],
+    withheldNames: Array(INLINE_MAX_WITHHELD_NAMES).fill('w'.repeat(INLINE_MAX_NAME_LENGTH)),
+  });
+  assertEquals(parseRecallBody(body)?.mode, 'inline');
+  // The question cap is the legacy body's, counted after trimming.
+  const longest = parseRecallBody(inlineBody({ question: ` ${'q'.repeat(RECALL_MAX_QUESTION_LENGTH)} ` }));
+  assertEquals(longest?.mode, 'inline');
+  assertEquals(longest?.request.question.length, RECALL_MAX_QUESTION_LENGTH);
+  assertEquals(INLINE_MAX_SUMMARY_LENGTH, 2000);
+  assertEquals(INLINE_MAX_NAME_LENGTH, 200);
+  assertEquals(INLINE_MAX_THEMES, 12);
+  assertEquals(INLINE_MAX_THEME_LENGTH, 80);
+  assertEquals(INLINE_MAX_WITHHELD_NAMES, 100);
+});
+
+Deno.test('parseRecallBody refuses every malformed inline shape', () => {
+  const entry2 = INLINE[1];
+  const withFirst = (item: unknown) => inlineBody({ evidence: [item, entry2, INLINE[2]] });
+  const e1 = INLINE[0];
+  const cases: unknown[] = [
+    inlineBody({ withheldNames: null }),
+    inlineBody({ withheldNames: 'Quiet One' }),
+    inlineBody({ withheldNames: [7] }),
+    inlineBody({ withheldNames: Array(INLINE_MAX_WITHHELD_NAMES + 1).fill('w') }),
+    inlineBody({ withheldNames: ['w'.repeat(INLINE_MAX_NAME_LENGTH + 1)] }),
+    inlineBody({ question: '  ' }),
+    inlineBody({ question: 'q'.repeat(RECALL_MAX_QUESTION_LENGTH + 1) }),
+    inlineBody({ question: 7 }),
+    inlineBody({ question: undefined }),
+    inlineBody({ evidence: [] }),
+    inlineBody({ evidence: Array.from({ length: RECALL_MAX_EVIDENCE + 1 }, (_, i) => ({ ...e1, id: id(300 + i) })) }),
+    // A legacy-only item in an inline body.
+    withFirst({ id: E1, kind: 'entry' }),
+    withFirst({ ...e1, summary: undefined }),
+    withFirst({ ...e1, summary: 7 }),
+    withFirst({ ...e1, summary: 's'.repeat(INLINE_MAX_SUMMARY_LENGTH + 1) }),
+    withFirst({ ...e1, provenance: undefined }),
+    withFirst({ ...e1, provenance: 3 }),
+    withFirst({ ...e1, themes: 'work' }),
+    withFirst({ ...e1, themes: [1] }),
+    withFirst({ ...e1, themes: Array(INLINE_MAX_THEMES + 1).fill('t') }),
+    withFirst({ ...e1, themes: ['t'.repeat(INLINE_MAX_THEME_LENGTH + 1)] }),
+    withFirst({ ...e1, id: 'not-a-uuid' }),
+    withFirst({ ...e1, kind: 'insight' }),
+    inlineBody({ evidence: [e1, { ...entry2, id: E1 }] }),
+    inlineBody({ evidence: [e1, INLINE[2]] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part' }] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part', name: '  ' }] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part', name: 'n'.repeat(INLINE_MAX_NAME_LENGTH + 1) }] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part', name: 'The Planner', roleCategory: 4 }] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part', name: 'The Planner', summary: null }] }),
+    inlineBody({ evidence: [e1, entry2, { id: P1, kind: 'part', name: 'The Planner', summary: 's'.repeat(INLINE_MAX_SUMMARY_LENGTH + 1) }] }),
+    inlineBody({ evidence: [e1, entry2, { id: M1, kind: 'person' }] }),
+    inlineBody({ evidence: [e1, entry2, { id: M1, kind: 'person', name: '' }] }),
+    inlineBody({ evidence: [e1, entry2, { id: S1, kind: 'situation', name: 9 }] }),
+    inlineBody({ evidence: [e1, entry2, { id: S1, kind: 'situation', name: 'n'.repeat(INLINE_MAX_NAME_LENGTH + 1) }] }),
+  ];
+  for (const body of cases) assertEquals(parseRecallBody(body), null, JSON.stringify(body).slice(0, 200));
+});
+
+Deno.test('verifyInlineEvidence applies the reader rules the table reads apply', () => {
+  const parsed = parseRecallBody(inlineBody({
+    withheldNames: ['Quiet One'],
+    evidence: [
+      INLINE[0],
+      INLINE[1],
+      { id: E3, kind: 'entry', summary: '   ', provenance: 'take' },
+      { id: E4, kind: 'entry', summary: 'imported notes', provenance: 'therapy_notes' },
+      { id: P1, kind: 'part', name: 'The Planner', roleCategory: null, summary: '  ' },
+      { id: PX, kind: 'part', name: 'Little One', roleCategory: 'exile', summary: 'Carries old hurt' },
+      { id: M1, kind: 'person', name: 'Juniper' },
+      { id: S1, kind: 'situation', name: 'Quarterly review' },
+    ],
+  }));
+  assert(parsed?.mode === 'inline');
+  const verified = verifyInlineEvidence(parsed.request.evidence, parsed.request.withheldNames);
+  assertEquals(verified, {
+    ok: true,
+    records: [
+      { id: E1, kind: 'entry', summary: SUMMARY_1, themes: ['work'] },
+      { id: E2, kind: 'entry', summary: SUMMARY_2, themes: [] },
+      { id: P1, kind: 'part', name: 'The Planner' },
+      { id: M1, kind: 'person', name: 'Juniper' },
+      { id: S1, kind: 'situation', name: 'Quarterly review' },
+    ],
+    entryIds: new Set([E1, E2]),
+    withheldNames: ['Quiet One', 'Little One'],
+  });
+});
+
+Deno.test('verifyInlineEvidence is thin when fewer than the minimum entries survive', () => {
+  const parsed = parseRecallBody(inlineBody({
+    evidence: [INLINE[0], { ...INLINE[1], provenance: 'therapy_notes' }],
+  }));
+  assert(parsed?.mode === 'inline');
+  assertEquals(verifyInlineEvidence(parsed.request.evidence, []), { ok: false, reason: 'thin' });
+});
+
+Deno.test('an inline ask answers without reading any content table', async () => {
+  const { handler, user, admin, bodies, db } = inlineSetup();
+  assertEquals(await reply(await handler(post(inlineBody()))), { status: 200, body: { text: ANSWER, citeIds: [E1] } });
+  for (const op of [...user.ops, ...admin.ops]) {
+    assert(!(CONTENT_TABLES as readonly string[]).includes(op.table), op.table);
+  }
+  assertEquals(sentRecords(bodies[0]).map((r) => r.id), [E1, E2, P1]);
+  // Withdrawal, quota and the llm call record run exactly as on the legacy path.
+  assertEquals(admin.rpcs[0], { name: 'has_withdrawn_processing', args: { p_uid: UID, p_scope: 'collection' } });
+  assertEquals(quotaRow(db)?.count, 1);
+  await settle();
+  assertEquals(admin.rpcs.filter((call) => call.name === 'record_edge_llm_call').length, 1);
+});
+
+Deno.test('the model sees the same records from an inline ask as from the legacy ask', async () => {
+  const legacy = setup();
+  await legacy.handler(post());
+  const inline = inlineSetup();
+  await inline.handler(post(inlineBody()));
+  assertEquals(inline.bodies[0].messages, legacy.bodies[0].messages);
+});
+
+Deno.test('an inline ask still honours withdrawal, and refuses a bad body before any read', async () => {
+  const withdrawn = inlineSetup({ admin: { rpc: () => ({ data: true, error: null }) } });
+  assertEquals(await reply(await withdrawn.handler(post(inlineBody()))), { status: 200, body: { reason: 'withdrawn' } });
+  assertEquals(withdrawn.bodies.length, 0);
+
+  const bad = inlineSetup();
+  const body = inlineBody({ evidence: [{ id: E1, kind: 'entry' }, INLINE[1]] });
+  assertEquals(await reply(await bad.handler(post(body))), { status: 200, body: { reason: 'invalid_input' } });
+  assertEquals(bad.admin.rpcs.length + bad.admin.ops.length + bad.user.ops.length, 0);
+});
+
+Deno.test('an inline ask with too few usable entries is thin and costs nothing', async () => {
+  const { handler, bodies, db } = inlineSetup();
+  const body = inlineBody({ evidence: [INLINE[0], { ...INLINE[1], summary: ' ' }, INLINE[2]] });
+  assertEquals(await reply(await handler(post(body))), { status: 200, body: { reason: 'thin' } });
+  assertEquals(bodies.length, 0);
+  assertEquals(db.rate_limits.length, 0);
+});
+
+Deno.test('an inline EXILE part is withheld, and its name and the sent names make an answer ungrounded', async () => {
+  const exile = { id: PX, kind: 'part', name: 'Little One', roleCategory: 'EXILE', summary: 'Carries old hurt' };
+  const sent = inlineSetup();
+  await sent.handler(post(inlineBody({ evidence: [...INLINE, exile] })));
+  assertEquals(sentRecords(sent.bodies[0]).map((r) => r.id), [E1, E2, P1]);
+  assert(!JSON.stringify(sent.bodies[0]).includes('Little One'));
+
+  const cases: [string, Row][] = [
+    ['Little One showed up in your entries.', inlineBody({ evidence: [...INLINE, exile] })],
+    ['The Quiet One showed up in your entries.', inlineBody({ withheldNames: ['Quiet One'] })],
+  ];
+  for (const [text, body] of cases) {
+    const { handler } = inlineSetup({ replies: [{ body: answerJson(text, [E1, E2]) }] });
+    assertEquals(await reply(await handler(post(body))), { status: 200, body: { reason: 'ungrounded' } }, text);
+  }
+});
+
+Deno.test('no log line from an inline ask carries the question, evidence text or names', async () => {
+  const scenarios: Setup[] = [
+    {},
+    { replies: [{ body: answerJson(`${ANSWER} https://x.test`, [E1]) }] },
+    { replies: [{ body: completion(`not json ${SUMMARY_1}`) }] },
+    { replies: [{ status: 503, body: { echo: QUESTION } }] },
+    { admin: { rpc: () => ({ data: null, error: { message: QUESTION } }) } },
+  ];
+  const logged = await captureLogs(async () => {
+    for (const scenario of scenarios) {
+      await inlineSetup(scenario).handler(post(inlineBody({ withheldNames: ['Quiet One'] })));
+      await settle();
+    }
+  });
+  assert(logged.length > 0, 'the failure paths log something');
+  for (const line of logged) {
+    for (const text of [QUESTION, SUMMARY_1, SUMMARY_2, ANSWER, 'quarterly', 'Quiet One', 'The Planner']) {
       assert(!line.includes(text), `a log line carried user text: ${line}`);
     }
   }

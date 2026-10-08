@@ -5,6 +5,13 @@
 // backend/supabase/manifests/recall-contract.json (scripts/generate-app-contracts.mjs). The app
 // reads the same file, so the two sides cannot drift on the evidence cap, the question length,
 // the provenance allowlist or the reply reasons.
+//
+// Two request bodies (GOO-1033, decision 031 step 12). The LEGACY body carries evidence ids only
+// and the server reads the records from the content tables. The INLINE body carries the evidence
+// text itself, so the function reads no content table once those columns are encrypted. A body
+// with a `withheldNames` key is inline; any other body is legacy and is parsed exactly as before.
+// Shipped OTA bundles send the legacy body, so both are accepted until GOO-1036 removes it. The
+// inline caps below are this function's own, not part of recall-contract.json.
 import contract from './recall-contract.json' with { type: 'json' };
 
 export type RecallKind = 'entry' | 'part' | 'person' | 'situation';
@@ -55,6 +62,13 @@ function parseClaim(value: unknown): RecallEvidenceClaim | null {
   return { id, kind: kind as RecallKind };
 }
 
+/** The trimmed question, or null unless it is a string of 1 to maxQuestionLength characters. Both bodies use it. */
+function parseQuestion(question: unknown): string | null {
+  if (typeof question !== 'string') return null;
+  const trimmed = question.trim();
+  return trimmed.length === 0 || trimmed.length > RECALL_MAX_QUESTION_LENGTH ? null : trimmed;
+}
+
 /**
  * The request, or null when it breaks any rule: a trimmed question of 1 to maxQuestionLength
  * characters, and 1 to maxEvidence evidence items, each a lowercase uuid of a known kind, with no
@@ -62,10 +76,9 @@ function parseClaim(value: unknown): RecallEvidenceClaim | null {
  */
 export function parseRecallRequest(body: unknown): RecallRequest | null {
   if (!isRecord(body)) return null;
-  const { question, evidence } = body;
-  if (typeof question !== 'string') return null;
-  const trimmed = question.trim();
-  if (trimmed.length === 0 || trimmed.length > RECALL_MAX_QUESTION_LENGTH) return null;
+  const { evidence } = body;
+  const trimmed = parseQuestion(body.question);
+  if (trimmed === null) return null;
   if (!Array.isArray(evidence) || evidence.length === 0) return null;
   if (evidence.length > RECALL_MAX_EVIDENCE) return null;
 
@@ -75,6 +88,124 @@ export function parseRecallRequest(body: unknown): RecallRequest | null {
   if (new Set(valid.map((claim) => claim.id)).size !== valid.length) return null;
   if (valid.filter((claim) => claim.kind === 'entry').length < RECALL_MIN_ENTRY_EVIDENCE) return null;
   return { question: trimmed, evidence: valid };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The inline body (GOO-1033)
+
+/** Longest entry or part summary an inline item may carry. */
+export const INLINE_MAX_SUMMARY_LENGTH = 2000;
+/** Longest part, person or situation name, and longest withheld name. */
+export const INLINE_MAX_NAME_LENGTH = 200;
+/** Most themes on one inline entry. */
+export const INLINE_MAX_THEMES = 12;
+/** Longest single theme. */
+export const INLINE_MAX_THEME_LENGTH = 80;
+/** Most withheld names one inline ask may send. */
+export const INLINE_MAX_WITHHELD_NAMES = 100;
+
+export type InlineEvidenceItem =
+  | { id: string; kind: 'entry'; summary: string; themes?: string[]; provenance: string }
+  | { id: string; kind: 'part'; name: string; roleCategory?: string | null; summary?: string }
+  | { id: string; kind: 'person' | 'situation'; name: string };
+
+export interface InlineRecallRequest {
+  question: string;
+  evidence: InlineEvidenceItem[];
+  withheldNames: string[];
+}
+
+export type ParsedRecallBody =
+  | { mode: 'legacy'; request: RecallRequest }
+  | { mode: 'inline'; request: InlineRecallRequest };
+
+function isCappedString(value: unknown, max: number): value is string {
+  return typeof value === 'string' && value.length <= max;
+}
+
+/** A name: a string of 1 to INLINE_MAX_NAME_LENGTH characters, not blank. */
+function isName(value: unknown): value is string {
+  return isCappedString(value, INLINE_MAX_NAME_LENGTH) && value.trim() !== '';
+}
+
+function parseThemes(value: unknown): string[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > INLINE_MAX_THEMES) return null;
+  if (!value.every((theme) => isCappedString(theme, INLINE_MAX_THEME_LENGTH))) return null;
+  return value as string[];
+}
+
+function parseInlineEntry(id: string, value: Record<string, unknown>): InlineEvidenceItem | null {
+  const { summary, provenance } = value;
+  if (!isCappedString(summary, INLINE_MAX_SUMMARY_LENGTH) || typeof provenance !== 'string') return null;
+  const themes = parseThemes(value.themes);
+  if (themes === null) return null;
+  return { id, kind: 'entry', summary, ...(themes ? { themes } : {}), provenance };
+}
+
+function parseInlinePart(id: string, value: Record<string, unknown>): InlineEvidenceItem | null {
+  const { name, roleCategory, summary } = value;
+  if (!isName(name)) return null;
+  if (roleCategory !== undefined && roleCategory !== null && typeof roleCategory !== 'string') return null;
+  if (summary !== undefined && !isCappedString(summary, INLINE_MAX_SUMMARY_LENGTH)) return null;
+  return {
+    id,
+    kind: 'part',
+    name,
+    ...(roleCategory !== undefined ? { roleCategory } : {}),
+    ...(summary !== undefined ? { summary } : {}),
+  };
+}
+
+function parseInlineItem(value: unknown): InlineEvidenceItem | null {
+  if (!isRecord(value)) return null;
+  const { id, kind } = value;
+  if (typeof id !== 'string' || !UUID.test(id)) return null;
+  if (kind === 'entry') return parseInlineEntry(id, value);
+  if (kind === 'part') return parseInlinePart(id, value);
+  if (kind === 'person' || kind === 'situation') return isName(value.name) ? { id, kind, name: value.name } : null;
+  return null;
+}
+
+function parseWithheldNames(value: unknown): string[] | null {
+  if (!Array.isArray(value) || value.length > INLINE_MAX_WITHHELD_NAMES) return null;
+  if (!value.every((name) => isCappedString(name, INLINE_MAX_NAME_LENGTH))) return null;
+  return value as string[];
+}
+
+/**
+ * The inline request, or null when it breaks any rule: the legacy rules on the question, the item
+ * count, ids and the entry minimum, plus every item a complete inline item within the caps, and
+ * withheldNames an array of capped strings. A legacy-only item (an id and kind alone) is refused.
+ */
+function parseInlineRequest(body: Record<string, unknown>): InlineRecallRequest | null {
+  const { evidence } = body;
+  const trimmed = parseQuestion(body.question);
+  if (trimmed === null) return null;
+  if (!Array.isArray(evidence) || evidence.length === 0 || evidence.length > RECALL_MAX_EVIDENCE) return null;
+  const withheldNames = parseWithheldNames(body.withheldNames);
+  if (withheldNames === null) return null;
+
+  const items = evidence.map(parseInlineItem);
+  if (items.some((item) => item === null)) return null;
+  const valid = items as InlineEvidenceItem[];
+  if (new Set(valid.map((item) => item.id)).size !== valid.length) return null;
+  if (valid.filter((item) => item.kind === 'entry').length < RECALL_MIN_ENTRY_EVIDENCE) return null;
+  return { question: trimmed, evidence: valid, withheldNames };
+}
+
+/**
+ * Either body, or null when the body it claims to be is invalid. A `withheldNames` key marks the
+ * inline body; without it the body is legacy and goes through parseRecallRequest unchanged.
+ */
+export function parseRecallBody(body: unknown): ParsedRecallBody | null {
+  if (isRecord(body) && Object.hasOwn(body, 'withheldNames')) {
+    const request = parseInlineRequest(body);
+    return request === null ? null : { mode: 'inline', request };
+  }
+  // GOO-1036: remove the legacy body.
+  const request = parseRecallRequest(body);
+  return request === null ? null : { mode: 'legacy', request };
 }
 
 /**

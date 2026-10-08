@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-10-08 — Edge functions take their evidence in the request (GOO-1033, decision 031 step 12)
+
+- `recall-answer` and `suggest-part-names` accept the evidence TEXT in the request body, so once
+  content columns are encrypted (later steps of decision 031) neither needs content from the
+  database. The app adopts these shapes in step 13. Recall stays device-selected, and
+  `recall-contract.json` is unchanged.
+- **Both shapes until GOO-1036.** Shipped OTA bundles send today's ids-only bodies, so each
+  function still accepts the legacy body and reads its tables exactly as before. Every legacy
+  read carries a `// GOO-1036: remove` comment.
+- **`recall-answer` inline body**, selected when the body has a `withheldNames` key:
+  `{ question: string, evidence: InlineItem[], withheldNames: string[] }`, where an `InlineItem`
+  is one of
+  - `{ id, kind: 'entry', summary: string, themes?: string[], provenance: string }`
+  - `{ id, kind: 'part', name: string, roleCategory?: string | null, summary?: string }`
+  - `{ id, kind: 'person' | 'situation', name: string }`
+
+  Ids are lowercase UUIDs, unique, 1..`maxEvidence` items with at least `minEntryEvidence`
+  entries, as today. Caps (in `contract.ts`, not the manifest): summary <= 2000 characters,
+  name <= 200, themes <= 12 items of <= 80 each, withheldNames <= 100 items of <= 200 each. A
+  breach, wrong type or missing field is the existing HTTP 200 `{ reason: 'invalid_input' }`.
+  The server applies `verifyEvidence`'s rules to inline items: an entry whose provenance fails
+  `isRecallProvenance` or whose summary is empty is dropped; an EXILE part is dropped and its
+  name withheld. Too few surviving entries is `thin`. The inline path reads no content table.
+- **`suggest-part-names` inline body**, selected when the body has a `part` key:
+  `{ partId: string, limit?: number, part: { name: string, roleCategory?: string | null,
+  description?: string | null }, quotes: string[] }`. Caps: name <= 200 characters (and not
+  blank), description <= 2000, roleCategory <= 40, at most 5 quotes (`QUOTES_PER_PART`) of
+  <= 1000 characters each after trimming; empty quotes are dropped. A breach is 400
+  `{ error: 'invalid_body' }`. `partId` is still required but not looked up, and the inline path
+  reads neither `parts` nor `entry_parts`. roleCategory is free text and is not checked against
+  the role list, so the prompt builder neutralises its double quotes and newlines the way it
+  already did for the name, description and quotes. The insufficient rule, auth, app scope, the
+  Bedrock call, llm_calls recording and errors are unchanged. Tests now also pin the legacy
+  path's error replies (404 `part_not_found`, 500 `lookup_failed`), which had no test before.
+- Tests assert each inline path makes zero content-table reads. No deploy.
+
 ## 2026-10-08 — Content-key review fixes (GOO-1024)
 
 - **Break-glass alarm state.** `BreakGlassAssumedAlarm` now runs in

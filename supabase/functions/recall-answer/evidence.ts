@@ -1,4 +1,13 @@
-// Re-checking the evidence the app selected (GOO-788).
+// Re-checking the evidence the app selected (GOO-788), in either of the two request modes.
+//
+// INLINE (GOO-1033, decision 031 step 12): the app sends each record's text, and
+// verifyInlineEvidence applies the same reader rules to it with no I/O at all, so this function
+// needs no content-table read once those columns are encrypted. Every id is still the app's own
+// selection, and the app's answer gate rejects any cite outside the ids it sent.
+//
+// LEGACY (ids only; shipped OTA bundles send it until GOO-1036 removes this path): verifyEvidence
+// reads each record from its table, as below. Every content-table read is marked
+// `// GOO-1036: remove`.
 //
 // The app's keyword selection is authoritative for WHICH records back an answer: its answer gate
 // rejects any cite outside the ids it sent. The server's job is to confirm each id belongs to the
@@ -10,6 +19,7 @@
 // entry_imports, which the app has no grant for (decision 031), and it names the uid too.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  type InlineEvidenceItem,
   isRecallProvenance,
   mentionRecallKind,
   RECALL_MIN_ENTRY_EVIDENCE,
@@ -74,6 +84,7 @@ async function readEntries(
   ids: string[],
 ): Promise<Map<string, RecallRecord>> {
   const entries = rows<EntryRow>(
+    // GOO-1036: remove
     await user
       .from('entries')
       .select('id, summary, themes, source, import_id')
@@ -86,6 +97,7 @@ async function readEntries(
   const kinds = new Map<string, string | null>();
   if (importIds.length > 0) {
     const imports = rows<ImportRow>(
+      // GOO-1036: remove
       await admin.from('entry_imports').select('id, source_kind').eq('user_id', uid).in('id', importIds),
     );
     for (const row of imports) kinds.set(row.id, row.source_kind);
@@ -115,10 +127,11 @@ async function readParts(user: SupabaseClient, uid: string, ids: string[]): Prom
   const out = new Map<string, RecallRecord>();
   if (ids.length === 0) return out;
   const parts = rows<PartRow>(
+    // GOO-1036: remove
     await user.from('parts').select('id, name, role_category, summary').eq('user_id', uid).in('id', ids),
   );
   for (const part of parts) {
-    if ((part.role_category ?? '').toUpperCase() === 'EXILE') continue;
+    if (isExile(part.role_category)) continue;
     const summary = typeof part.summary === 'string' && part.summary.trim() ? part.summary : undefined;
     out.set(part.id, { id: part.id, kind: 'part', name: part.name, ...(summary ? { summary } : {}) });
   }
@@ -131,10 +144,11 @@ async function readParts(user: SupabaseClient, uid: string, ids: string[]): Prom
  */
 async function readWithheldNames(user: SupabaseClient, uid: string): Promise<string[]> {
   const parts = rows<Pick<PartRow, 'name' | 'role_category'>>(
+    // GOO-1036: remove
     await user.from('parts').select('name, role_category').eq('user_id', uid),
   );
   return parts
-    .filter((part) => (part.role_category ?? '').toUpperCase() === 'EXILE' && typeof part.name === 'string')
+    .filter((part) => isExile(part.role_category) && typeof part.name === 'string')
     .map((part) => part.name);
 }
 
@@ -143,6 +157,7 @@ async function readMentions(user: SupabaseClient, uid: string, ids: string[]): P
   const out = new Map<string, RecallRecord>();
   if (ids.length === 0) return out;
   const persons = rows<PersonRow>(
+    // GOO-1036: remove
     await user.from('persons').select('id, name, kind').eq('user_id', uid).in('id', ids),
   );
   for (const person of persons) {
@@ -151,11 +166,50 @@ async function readMentions(user: SupabaseClient, uid: string, ids: string[]): P
   return out;
 }
 
+/** Whether a part's role category withholds it: EXILE, in any letter case. */
+function isExile(roleCategory: string | null | undefined): boolean {
+  return (roleCategory ?? '').toUpperCase() === 'EXILE';
+}
+
+/** One inline item as the record the model sees, or undefined when a reader rule drops it. */
+function inlineRecord(item: InlineEvidenceItem): RecallRecord | undefined {
+  if (item.kind === 'entry') {
+    if (!isRecallProvenance(item.provenance) || item.summary.trim() === '') return undefined;
+    return { id: item.id, kind: 'entry', summary: item.summary, themes: item.themes ?? [] };
+  }
+  if (item.kind === 'part') {
+    if (isExile(item.roleCategory)) return undefined;
+    const summary = typeof item.summary === 'string' && item.summary.trim() ? item.summary : undefined;
+    return { id: item.id, kind: 'part', name: item.name, ...(summary ? { summary } : {}) };
+  }
+  return { id: item.id, kind: item.kind, name: item.name };
+}
+
+/**
+ * The inline evidence that survives, in the order it was sent, with the same rules and the same
+ * record shape as verifyEvidence: an entry needs a recall provenance and a non-blank summary, an
+ * EXILE part is dropped and its name joins the withheld names, and too few surviving entries is
+ * thin. Pure: it reads nothing.
+ */
+export function verifyInlineEvidence(
+  items: readonly InlineEvidenceItem[],
+  requestWithheldNames: readonly string[],
+): VerifiedEvidence {
+  const exileNames = items
+    .filter((item) => item.kind === 'part' && isExile(item.roleCategory))
+    .map((item) => (item as { name: string }).name);
+  const records = items.map(inlineRecord).filter((record): record is RecallRecord => record !== undefined);
+  const entryIds = new Set(records.filter((r) => r.kind === 'entry').map((r) => r.id));
+  if (entryIds.size < RECALL_MIN_ENTRY_EVIDENCE) return { ok: false, reason: 'thin' };
+  return { ok: true, records, entryIds, withheldNames: [...requestWithheldNames, ...exileNames] };
+}
+
 /**
  * The claimed evidence that survives, in the order it was claimed. Each id is looked up only in
  * the table for its claimed kind, and a record whose actual kind differs is dropped, so a spoofed
  * kind never reaches the model.
  */
+// GOO-1036: remove (the legacy, ids-only path)
 export async function verifyEvidence(
   user: SupabaseClient,
   admin: SupabaseClient,
