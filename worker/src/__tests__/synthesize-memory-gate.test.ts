@@ -692,3 +692,29 @@ describe("echo retrieval bound", () => {
     expect(query.values[at - 1]).toBe(true);
   });
 });
+
+describe("inline citations at the write (GOO-1010)", () => {
+  it("resolves a date citation against the insight's own verified evidence only", async () => {
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        summary: "You keep returning to rest.",
+        insights: [
+          {
+            type: "pattern",
+            title: "Rest keeps returning",
+            // e-new-1 (2026-09-19) is cited; e-new-2 (2026-09-17) was listed but not cited.
+            body: "You rested (2026-09-19). You paused (2026-09-17).",
+            detail: "It came back (entry 4; 2026-09-11).",
+            priority: 2,
+            sourceEntries: [1, 2, 4, 6],
+          },
+        ],
+      }),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    const insert = inner.find((r) => r.text.includes("insert into public.insights"))!;
+    expect(insert.values).toContain("You rested ([entry:e-new-1]). You paused.");
+    expect(insert.values).toContain("It came back ([entry:e-new-3]; [entry:e-new-5]).");
+  });
+});

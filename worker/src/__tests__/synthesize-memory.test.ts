@@ -411,14 +411,16 @@ describe("buildPrompt — source numbering", () => {
 describe("tokenizeEntryRefs (GOO-455)", () => {
   const entries = [{ id: "aaaa" }, { id: "bbbb" }, { id: "cccc" }];
 
-  it("rewrites resolvable inline citations to id tokens", () => {
+  // GOO-1010: the parentheses stay around the token, so the app's label reads "(Morning walk)"
+  // at the end of the clause instead of landing mid-sentence unpunctuated.
+  it("rewrites resolvable inline citations to id tokens, keeping the parentheses", () => {
     expect(tokenizeEntryRefs("felt close (entry 1), then crashed (entry 3).", entries)).toBe(
-      "felt close [entry:aaaa], then crashed [entry:cccc].",
+      "felt close ([entry:aaaa]), then crashed ([entry:cccc]).",
     );
   });
 
   it("is case-insensitive", () => {
-    expect(tokenizeEntryRefs("(Entry 2)", entries)).toBe("[entry:bbbb]");
+    expect(tokenizeEntryRefs("(Entry 2)", entries)).toBe("([entry:bbbb])");
   });
 
   it("leaves out-of-range and zero ordinals as written — degraded prose beats a wrong link", () => {
@@ -433,7 +435,8 @@ describe("tokenizeEntryRefs (GOO-455)", () => {
   // the model cited by prompt ordinal in PROSE, without the parentheses the system prompt
   // asks for, and the parenthesized-only regex let the raw ordinal reach the client. The
   // client renders an unresolved ordinal as meaningless text ("entry 11" is not a number
-  // the user has ever seen), so prose-form citations must tokenize too.
+  // the user has ever seen), so prose-form citations must tokenize too. A prose citation is a
+  // noun in the sentence, so its token stays bare.
   it("rewrites prose-form citations — the live leak shape", () => {
     expect(tokenizeEntryRefs("In entry 2, you compared conflict styles.", entries)).toBe(
       "In [entry:bbbb], you compared conflict styles.",
@@ -454,12 +457,98 @@ describe("tokenizeEntryRefs (GOO-455)", () => {
     expect(tokenizeEntryRefs("[entry:aaaa] stays; the entry itself was short.", entries)).toBe(
       "[entry:aaaa] stays; the entry itself was short.",
     );
+    expect(tokenizeEntryRefs("([entry:aaaa]) stays.", entries)).toBe("([entry:aaaa]) stays.");
     // "entry" followed by a year-like number in ordinary prose is still an ordinal by this
     // rule — acceptable: insight prose has no other legitimate "entry <digits>" reading.
+  });
+
+  it("keeps a group in one parenthesis, tokenizing each part", () => {
+    expect(tokenizeEntryRefs("it came back (entry 1; entry 3).", entries)).toBe(
+      "it came back ([entry:aaaa]; [entry:cccc]).",
+    );
+    expect(tokenizeEntryRefs("it came back (entry 1, entry 3).", entries)).toBe(
+      "it came back ([entry:aaaa]; [entry:cccc]).",
+    );
+  });
+
+  it("keeps an out-of-range part of a group as written and dedupes repeated parts", () => {
+    expect(tokenizeEntryRefs("again (entry 2; entry 9; entry 2).", entries)).toBe(
+      "again ([entry:bbbb]; entry 9).",
+    );
+  });
+
+  // GOO-1010: since GOO-1005 the model cites "(2026-10-08)" dates. The safety net resolves a date
+  // only to the insight's own verified evidence, and only when exactly one entry is on that day.
+  describe("date citations (GOO-1010)", () => {
+    const cited = [
+      { id: "aaaa", day: "2026-10-01" },
+      { id: "bbbb", day: "2026-10-08" },
+      { id: "cccc", day: "2026-10-08" },
+      { id: "dddd", day: "2026-10-03" },
+    ];
+
+    it("resolves a date that exactly one cited entry falls on", () => {
+      expect(tokenizeEntryRefs("you rested (2026-10-01).", entries, cited)).toBe("you rested ([entry:aaaa]).");
+      expect(tokenizeEntryRefs("you rested (2026-10-03).", entries, cited)).toBe("you rested ([entry:dddd]).");
+    });
+
+    it("drops an ambiguous date cleanly", () => {
+      expect(tokenizeEntryRefs("you rested (2026-10-08). Then more.", entries, cited)).toBe(
+        "you rested. Then more.",
+      );
+    });
+
+    it("drops a date no cited entry falls on cleanly", () => {
+      expect(tokenizeEntryRefs("you rested (2026-09-30), and then you slept.", entries, cited)).toBe(
+        "you rested, and then you slept.",
+      );
+      expect(tokenizeEntryRefs("you rested (2026-09-30) and slept.", entries, cited)).toBe("you rested and slept.");
+      expect(tokenizeEntryRefs("(2026-09-30) You rested.", entries, cited)).toBe("You rested.");
+      expect(tokenizeEntryRefs("One.\n(2026-09-30) Two.", entries, cited)).toBe("One.\nTwo.");
+    });
+
+    it("drops every date when the insight has no dated evidence", () => {
+      expect(tokenizeEntryRefs("you rested (2026-10-01).", entries)).toBe("you rested.");
+    });
+
+    it("tokenizes mixed groups part by part, dropping unresolved dates", () => {
+      expect(tokenizeEntryRefs("it recurred (2026-10-01; 2026-10-03).", entries, cited)).toBe(
+        "it recurred ([entry:aaaa]; [entry:dddd]).",
+      );
+      expect(tokenizeEntryRefs("it recurred (entry 3; 2026-10-08; 2026-10-01).", entries, cited)).toBe(
+        "it recurred ([entry:cccc]; [entry:aaaa]).",
+      );
+      // A date that resolves to an entry the group already cites adds nothing.
+      expect(tokenizeEntryRefs("it recurred (entry 1; 2026-10-01).", entries, cited)).toBe(
+        "it recurred ([entry:aaaa]).",
+      );
+      expect(tokenizeEntryRefs("it recurred (2026-10-08; 2026-09-30).", entries, cited)).toBe("it recurred.");
+      expect(tokenizeEntryRefs("it recurred (entry 9; 2026-09-30).", entries, cited)).toBe("it recurred (entry 9).");
+    });
+
+    it("leaves dates outside a citation parenthesis alone", () => {
+      expect(tokenizeEntryRefs("On 2026-10-08 you rested (at home).", entries, cited)).toBe(
+        "On 2026-10-08 you rested (at home).",
+      );
+    });
   });
 });
 
 // GOO-1005 ------------------------------------------------------------------------------------
+
+describe("SYSTEM — inline citations are entry ordinals only (GOO-1010)", () => {
+  it("asks for (entry N) at the end of the clause it supports", () => {
+    expect(SYSTEM).toContain("cite it inline ONLY as (entry N)");
+    expect(SYSTEM).toContain("at the end of the clause it supports and before that\nclause's punctuation");
+    expect(SYSTEM).toContain("(entry 2; entry 5)");
+  });
+
+  it("forbids dates and titles as citations", () => {
+    expect(SYSTEM).toContain("An inline citation is never a date and never a title");
+    expect(SYSTEM).toContain("never in parentheses");
+    expect(SYSTEM).not.toContain("Refer to an entry by its date");
+  });
+});
 
 describe("SYSTEM — insights are cross-entry patterns (GOO-1005)", () => {
   it("asks for 0-4 insights, each a pattern across entries", () => {

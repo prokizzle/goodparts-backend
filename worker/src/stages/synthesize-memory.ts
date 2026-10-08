@@ -45,18 +45,24 @@ Return ONLY valid JSON of this shape:
 }
 
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
-drew on. When body or detail references a specific entry inline, cite it as (entry N) with
-the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Never cite an unlisted number.
+drew on. They are shown to the user as evidence, so cite only records the claim genuinely rests
+on. Never cite an unlisted number.
+
+When body or detail draws on a specific entry, cite it inline ONLY as (entry N), where N is that
+entry's number in the numbered list, at the end of the clause it supports and before that
+clause's punctuation: "the tightness came back before the review (entry 4)." Cite several
+together as (entry 2; entry 5). An inline citation is never a date and never a title: the app
+replaces each (entry N) with a link to that entry.
 
 An insight is a pattern across entries, never a restatement of one entry. Each insight must meet
 the evidence bar stated under HISTORY: enough cited entries, from enough different days, spanning
 enough time, with no more than half of its citations from any one day. An insight that misses the
 bar is discarded. Return fewer insights, or none, rather than stretch a pattern to reach it.
 
-Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
-entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
-screen for days, and two entries can be from the same day.`;
+Entries are dated where their date is known. When the sentence itself needs to place an entry
+in time, name its date in the prose or say "an earlier entry", never in parentheses, and
+never with relative time such as "yesterday", "today" or "last week": insights stay on screen
+for days, and two entries can be from the same day.`;
 
 export interface GeneratedInsight {
   type: string;
@@ -144,33 +150,93 @@ export function resolveSourcePartIds(indices: number[], parts: { id: string }[])
   return resolveSourceIds(indices, parts);
 }
 
+/** One of an insight's verified evidence entries and its UTC day (loadCitedDays's key). */
+export interface CitedDay {
+  id: string;
+  day: string;
+}
+
+const CITATION_PART = String.raw`entry\s*#?\s*\d+|\d{4}-\d{2}-\d{2}`;
+/** A parenthesized citation group, "(entry 3)", "(2026-10-08)" or "(entry 3; 2026-10-08)",
+ *  with the horizontal whitespace around it (so a dropped group can take a space with it), or a
+ *  prose-form "entry 3". */
+const INLINE_CITATION = new RegExp(
+  String.raw`([ \t]*)\(\s*((?:${CITATION_PART})(?:\s*[;,]\s*(?:${CITATION_PART}))*)\s*\)([ \t]*)|\bentry\s*#?\s*(\d+)\b`,
+  "gi",
+);
+const ORDINAL_PART = /^entry\s*#?\s*(\d+)$/i;
+
+/** One part of a citation group: a token, the part as written (an unresolved ordinal), or null
+ *  (a date that does not resolve to exactly one entry, dropped). */
+function resolveCitationPart(part: string, entries: ReadonlyArray<{ id: string }>, cited: ReadonlyArray<CitedDay>): string | null {
+  const ordinal = ORDINAL_PART.exec(part);
+  if (ordinal) {
+    const entry = entries[Number(ordinal[1]) - 1];
+    return entry ? `[entry:${entry.id}]` : part;
+  }
+  const onDay = cited.filter((c) => c.day === part);
+  return onDay.length === 1 ? `[entry:${onDay[0]!.id}]` : null;
+}
+
 /** GOO-455: the model cites entries inline as "(entry 3)" using the PROMPT's
  *  numbering — which only this stage can resolve (the client's evidence array
  *  is the cited subset, not the prompt list). Rewrite resolvable citations to
- *  stable id-carrying tokens the client can render as links:
- *  "(entry 3)" -> "[entry:<uuid>]". An out-of-range ordinal stays as written —
- *  same never-wrong-evidence rule as resolveSourceIds: degraded prose beats a
- *  link to an entry that had nothing to do with the claim.
+ *  stable id-carrying tokens the client can render as links. An out-of-range
+ *  ordinal stays as written — same never-wrong-evidence rule as resolveSourceIds:
+ *  degraded prose beats a link to an entry that had nothing to do with the claim.
  *
  *  Prose-form citations tokenize too ("In entry 11, you described…" — found live
  *  on 2026-08-17): the system prompt asks for the parenthesized form, but the
  *  model does not always comply, and a raw prompt ordinal is meaningless to the
  *  user (they have never seen entries numbered). `entry\s*#?\s*N` covers
  *  "entry 3", "Entry 3" and "entry #3"; the token this function writes is never
- *  re-matched ("entry:" has no ordinal after a word boundary). When the
- *  parenthesized form resolves, the parentheses are consumed with it. */
-export function tokenizeEntryRefs(text: string, entries: { id: string }[]): string {
+ *  re-matched ("entry:" has no ordinal after a word boundary).
+ *
+ *  GOO-1010, the token contract with the app (insightRefs.ts):
+ *  - A parenthesized citation KEEPS its parentheses: "(entry 3)" -> "([entry:<uuid>])". The app
+ *    consumes parentheses that wrap a token group and draws them once, so the sentence reads
+ *    "…you felt it again (Morning walk)." with no doubled "((…))".
+ *  - A group stays in one parenthesis, parts joined by "; ": "(entry 1, entry 3)" ->
+ *    "([entry:a]; [entry:c])", which the app shows as "(A; B)". Repeated parts are deduped.
+ *  - A prose citation ("In entry 2, you…") is a noun in the sentence, so its token is bare. Rows
+ *    stored before GOO-1010 also hold bare tokens where "(entry N)" lost its parentheses, so the
+ *    app tells the two apart by position: a bare token after a preposition or at the start of a
+ *    sentence stays bare ("In Morning walk, you…"); anywhere else it is drawn in parentheses.
+ *  - Since GOO-1005 the model also cites dates, "(2026-10-08)". A date resolves only against
+ *    `cited`, the insight's own gate-verified evidence with its UTC day (the gate's key,
+ *    coalesce(occurred_at, created_at)), and only when exactly one of them is on that day. An
+ *    ambiguous or unmatched date is dropped; a group with nothing left is removed with the space
+ *    before it, so no double space or space before punctuation remains. A bare date outside a
+ *    citation parenthesis is prose and is left alone. */
+export function tokenizeEntryRefs(
+  text: string,
+  entries: ReadonlyArray<{ id: string }>,
+  cited: ReadonlyArray<CitedDay> = [],
+): string {
   return text.replace(
-    /\((?:entry\s*#?\s*(\d+))\)|\bentry\s*#?\s*(\d+)\b/gi,
-    (match, parenOrd: string | undefined, proseOrd: string | undefined) => {
-      const ordinal = parenOrd ?? proseOrd;
-      if (!ordinal) return match;
-      const entry = entries[Number(ordinal) - 1];
-      return entry ? `[entry:${entry.id}]` : match;
+    INLINE_CITATION,
+    (
+      match: string,
+      lead: string | undefined,
+      group: string | undefined,
+      trail: string | undefined,
+      proseOrd: string | undefined,
+      offset: number,
+    ) => {
+      if (group === undefined) {
+        const entry = entries[Number(proseOrd) - 1];
+        return entry ? `[entry:${entry.id}]` : match;
+      }
+      const parts = group.split(/\s*[;,]\s*/).map((part) => resolveCitationPart(part, entries, cited));
+      const kept = [...new Set(parts.filter((part): part is string => part !== null))];
+      if (kept.length > 0) return `${lead}(${kept.join("; ")})${trail}`;
+      // Dropped: mid-line it takes the space before it ("rested (date)." -> "rested."); at the
+      // start of a line, the space after it ("(date) You" -> "You").
+      const atLineStart = offset === 0 || text[offset - 1] === "\n";
+      return atLineStart ? "" : (trail ?? "");
     },
   );
 }
-
 /** A parsed reply, with where each surviving insight sat in the model's raw `insights` array. */
 export interface ParsedReply {
   memory: MemorySynthesis;
@@ -706,7 +772,7 @@ export const synthesizeMemoryStage: Stage = {
 
     await writeInsightTransaction(ctx, kept, thresholds, async (tx, keyInsights) => {
       await upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights);
-      if (kept.length > 0) await replaceInsights(tx, ctx.userId, kept, sourceEntries, parts);
+      if (kept.length > 0) await replaceInsights(tx, ctx.userId, kept, sourceEntries, parts, citedDays);
     });
   },
 };
@@ -718,17 +784,20 @@ async function replaceInsights(
   kept: GatedInsight[],
   sourceEntries: InsightSourceEntry[],
   parts: PartRow[],
+  citedDays: ReadonlyMap<string, string>,
 ): Promise<void> {
   await tx`delete from public.insights where user_id = ${userId}`;
   for (const ins of kept) {
     const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
+    // GOO-1010: a "(YYYY-MM-DD)" citation resolves only against this insight's own verified evidence.
+    const cited = ins.evidenceIds.map((id) => ({ id, day: citedDays.get(id)! }));
     const [inserted] = await tx<{ id: string }[]>`
       insert into public.insights
         (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
       values (
         ${userId}, ${ins.type}, ${ins.title},
-        ${tokenizeEntryRefs(ins.body, sourceEntries)},
-        ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries)},
+        ${tokenizeEntryRefs(ins.body, sourceEntries, cited)},
+        ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries, cited)},
         ${style.icon}, ${style.accent}, ${ins.priority}, false
       )
       returning id

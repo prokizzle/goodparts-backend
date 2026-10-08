@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-08 — Insight citations: ordinals only, parentheses kept, date safety net (GOO-1010)
+
+- The synthesize prompt (and its eval mirror, `evals/synthesize.prompt.js`) asks for inline
+  citations only as `(entry N)` from the numbered list, at the end of the clause they support,
+  combined as `(entry 2; entry 5)`. A citation is never a date or a title. Dates in prose are
+  still allowed, never in parentheses.
+- `tokenizeEntryRefs` keeps the parentheses: `(entry 3)` becomes `([entry:<uuid>])`, so the
+  app's label closes the clause instead of landing mid-sentence. A group stays in one
+  parenthesis, parts joined by `; ` and deduped. A prose citation ("In entry 2, …") stays a bare
+  token. Out-of-range ordinals are left as written, as before. The app renders a token as its
+  label and must not add parentheses of its own.
+- Safety net for the `(2026-10-08)` citations the model has written since GOO-1005: a date
+  resolves to a token only when exactly one of the insight's gate-verified evidence entries falls
+  on that UTC day (the gate's `coalesce(occurred_at, created_at)` key, from the `citedDays` map the
+  gate already loads; no new query). An ambiguous or unmatched date is dropped with its
+  parenthesis, leaving no double space or space before punctuation.
+- Worker only; no migration. Insights already stored keep their bare tokens until the next run
+  replaces them.
+
 ## 2026-10-08 — Insights must be cross-entry trends: evidence gate (GOO-1005, GOO-1004 PR 1)
 
 - `worker/src/stages/insight-gate.ts` holds `INSIGHT_GATE`. An insight needs at least

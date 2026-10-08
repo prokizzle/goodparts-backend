@@ -63,18 +63,24 @@ Return ONLY valid JSON of this shape:
 }
 
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
-drew on. When body or detail references a specific entry inline, cite it as (entry N) with
-the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Never cite an unlisted number.
+drew on. They are shown to the user as evidence, so cite only records the claim genuinely rests
+on. Never cite an unlisted number.
+
+When body or detail draws on a specific entry, cite it inline ONLY as (entry N), where N is that
+entry's number in the numbered list, at the end of the clause it supports and before that
+clause's punctuation: "the tightness came back before the review (entry 4)." Cite several
+together as (entry 2; entry 5). An inline citation is never a date and never a title: the app
+replaces each (entry N) with a link to that entry.
 
 An insight is a pattern across entries, never a restatement of one entry. Each insight must meet
 the evidence bar stated under HISTORY: enough cited entries, from enough different days, spanning
 enough time, with no more than half of its citations from any one day. An insight that misses the
 bar is discarded. Return fewer insights, or none, rather than stretch a pattern to reach it.
 
-Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
-entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
-screen for days, and two entries can be from the same day.`;
+Entries are dated where their date is known. When the sentence itself needs to place an entry
+in time, name its date in the prose or say "an earlier entry", never in parentheses, and
+never with relative time such as "yesterday", "today" or "last week": insights stay on screen
+for days, and two entries can be from the same day.`;
 
 export function buildInsightSourceEntries(latest, recent, echoes) {
   const seen = new Set();
