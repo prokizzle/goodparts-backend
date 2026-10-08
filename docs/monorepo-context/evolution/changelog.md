@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-08 — Root CLAUDE.md points at the company wiki
+
+- A new section, "Company knowledge: feeling-mindful-wiki", gives the wiki's location, read order and
+  GoodParts pages. The wiki is the authority on business context; this repo is the authority on
+  technical behaviour. Docs only.
+
 ## 2026-10-08 — Analysis failures are codes plus fixed copy (GOO-1039 PR A)
 
 - The worker writes `entries.analysis_error_code` and that code's fixed sentence to
