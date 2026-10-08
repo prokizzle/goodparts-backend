@@ -7,6 +7,18 @@
   `backend/supabase/manifests/analysis-error-codes.json`. The generator copies it to the worker
   and the app. Deploy the worker before PR B adds the CHECKs. Details are in
   `backend/context/evolution/changelog.md`.
+## 2026-10-08 — Bring in past writing, in the app and its help article (GOO-784, GOO-621)
+
+- GoodParts app: a new import screen brings in a Day One, Reflection or Rosebud export (picked or
+  pasted), reviews it on the phone against every server cap, and sends it to `import_entries` only
+  with the collection grant (GOO-918). Parts noticed in it are suggestions until kept. Imported
+  entries are marked "From your past writing", dated by when they were written, never shared, and
+  left out of lived-take counts; a part's appearances are ordered and limited by when written
+  (two client reads, merged; no migration). src/ and app/ only, OTA-safe.
+- goodparts-web: `/help/parts-and-analysis#past-writing` describes the flow, every quote held to
+  the app's copy by `help-articles.test.ts`.
+- Context: app intent `feature-journal-import.md`, web intent `feature-help-centre.md`, and the
+  root GoodParts journal intent now records the import.
 
 ## 2026-10-08 — The legacy 1536 embeddings are dropped (GOO-1023)
 
