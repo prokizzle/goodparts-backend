@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-08 — Shanks autolinks only its own node_modules; the CI guard checks it (PR #920)
+
+- `.github/workflows/becomingone.yml`: the Shanks leg installs BecomingOne's dependencies, runs
+  `scripts/check-meditation-shared-deps.mjs --require-live` (it fails if a native module resolves
+  from another app's node_modules), then removes them, so typecheck, export and jest run on the
+  same tree EAS sees. Cross-surface rule: an app that shares code with a sibling sets
+  `expo.autolinking.searchPaths` to its own `node_modules`, or its local and EAS fingerprints
+  differ (Shanks EAS build 55). Shanks decisions 004 and 006 carry the amendments.
+
 ## 2026-10-08 — Analytics consent: ledger kind and disclosure (GOO-969)
 
 - Backend: the consent ledger gains the `analytics` kind. A new migration seeds the GoodParts analytics
