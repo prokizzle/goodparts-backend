@@ -3,6 +3,7 @@ import { config } from "./config.ts";
 import { dbSocketOption } from "./db-socket.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
 import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
+import { analysisErrorCopy, type AnalysisErrorCode } from "./analysis-error.ts";
 // Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
 // imports nothing at all, so this cannot cycle. withdrawalGate.ts is the module that must NOT
 // be imported here: it imports `sql` from this file.
@@ -825,9 +826,14 @@ export interface TerminalGuard {
   entryStatus?: string;
 }
 
+/**
+ * `code` is what the entry gets: analysis_error_code is set to it and analysis_error to its fixed
+ * copy, never free text, because the app renders analysis_error to the user (GOO-1039).
+ * `jobError` is operator detail for pipeline_jobs.error and is unchanged by that.
+ */
 export async function failEntryAndJob(
   entryId: string,
-  entryError: string,
+  code: AnalysisErrorCode,
   jobError: string,
   guard: TerminalGuard,
 ): Promise<boolean> {
@@ -841,7 +847,7 @@ export async function failEntryAndJob(
     // whose guard is likewise part of the statement rather than a separate read (GOO-659).
     const rows = await tx`
       update public.entries
-         set status = 'failed', analysis_error = ${entryError}
+         set status = 'failed', analysis_error = ${analysisErrorCopy(code)}, analysis_error_code = ${code}
        where id = ${entryId}
          ${expectedOwner === undefined ? tx`` : tx`and user_id = ${expectedOwner}`}
          ${entryStatus === undefined ? tx`` : tx`and status = ${entryStatus}`}
@@ -928,7 +934,8 @@ const OWNER_RETARGET_ROUNDS = 3;
 export async function failTranscription(
   entryId: string,
   expectedProviderId: string,
-  entryError: string,
+  // The entry's code; its copy is what the app shows. See failEntryAndJob (GOO-1039).
+  code: AnalysisErrorCode,
   jobError: string,
 ): Promise<boolean> {
   for (let round = 0; round < OWNER_RETARGET_ROUNDS; round += 1) {
@@ -956,7 +963,7 @@ export async function failTranscription(
       if (locked[0].user_id !== owner[0].user_id) return "moved" as const;
       const rows = await tx<{ id: string; user_id: string }[]>`
         update public.entries
-           set status = 'failed', analysis_error = ${entryError}
+           set status = 'failed', analysis_error = ${analysisErrorCopy(code)}, analysis_error_code = ${code}
          where id = ${entryId}
            and status = 'transcribing'
            and transcript_provider_id = ${expectedProviderId}

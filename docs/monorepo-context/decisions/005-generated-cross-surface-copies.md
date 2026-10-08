@@ -20,12 +20,17 @@ writing anything.
 | `backend/supabase/manifests/admit-rejection-codes.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/services/admit-rejection-codes.json` |
 | `backend/worker/src/entry-stage-keys.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/entry-stage-keys.ts` |
 | `backend/supabase/manifests/account-deletion-scope.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/account-deletion-scope.json` |
+| `backend/supabase/manifests/analysis-error-codes.json` | `scripts/generate-app-contracts.mjs` | `backend/worker/src/analysis-error-codes.ts`, `apps/goodparts/src/services/analysis-error-codes.json` |
 | `SYNTHESIS_CADENCE.eligibility` in `backend/worker/src/stages/insight-gate.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/insight-eligibility.ts` |
 | `packages/crisis-signal/index.ts` | `scripts/sync-crisis-signal.mjs` | `apps/goodparts/src/services/crisisSignal.ts`, `backend/worker/src/crisisSignal.ts` |
 
 The entry-stage, insights-eligibility and crisis-signal copies open with a header naming their
 generator (the eligibility copy also names its source constant); the
 admission manifest copy carries no header, because it is the authority's bytes unchanged.
+The analysis error codes (GOO-1039) go to the worker as a TypeScript module with a header,
+because the worker image copies only `src/`, and to the app as the manifest's bytes unchanged;
+`backend/scripts/analysis-error-codes.test.mjs`, run by the required `ci` job, also holds the
+SQL sweeps' code and copy pairs to the manifest.
 `packages/crisis-signal/package.json` declares a private `@goodparts/crisis-signal` package,
 but no surface lists it as a dependency: the package directory is only the authority's home.
 

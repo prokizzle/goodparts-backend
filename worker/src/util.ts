@@ -1,3 +1,5 @@
+import type { AnalysisErrorCode } from "./analysis-error.ts";
+
 /** Strip trailing "(ROLE)" suffixes the model sometimes appends to a part name. */
 const ROLES = ["PROTECTOR", "EXILE", "FIREFIGHTER", "MANAGER", "SELF", "UNKNOWN"];
 
@@ -64,10 +66,12 @@ export function clampConfidence(value: unknown): number {
  * Until GOO-430 the worker matched `analysis_error` — 'Transcription timed out. Please
  * try again.' — byte-for-byte, which made a copy edit in a migration silently stop late
  * AssemblyAI webhooks from recovering their transcript: no row matched, so nothing was
- * updated and nothing was logged. The sentence still exists, in the migration, and is now
- * free to change without telling anyone. Do not reintroduce a copy of it here.
+ * updated and nothing was logged. The sentence still exists, in the migration, and its
+ * one authority is now backend/supabase/manifests/analysis-error-codes.json (GOO-1039),
+ * which backend/scripts/analysis-error-codes.test.mjs holds the migration to. Do not match
+ * on it here.
  */
-export const TRANSCRIPTION_TIMEOUT_CODE = "transcription_timeout";
+export const TRANSCRIPTION_TIMEOUT_CODE = "transcription_timeout" satisfies AnalysisErrorCode;
 
 /** Minimal entry shape for transcription webhook eligibility checks. */
 export interface TranscriptionCompletableEntry {

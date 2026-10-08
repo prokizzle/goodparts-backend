@@ -210,7 +210,7 @@ describe("an imported entry never pushes", () => {
     const res = await processEntry("e1", "u1", undefined, null, 1);
 
     expect(res).toEqual({ status: "failed", error: "stage failed" });
-    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "stage failed", "stage failed", {
+    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "analysis_failed", "stage failed", {
       owner: "u1",
       attempt: 1,
     });

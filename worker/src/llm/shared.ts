@@ -6,21 +6,18 @@ export class TransientLlmError extends Error {}
  * a second identical try — the budget ladder in http-port.ts is the retry for this, and it
  * has already run out by the time this is thrown.
  *
- * It carries a second message because its own is addressed to an operator: it names the
- * model, the serving provider and the token budget, none of which mean anything to the
- * person who recorded the entry. pipeline.ts writes `message` to pipeline_jobs.error and
- * `userMessage` to entries.analysis_error, which the app renders verbatim (entry/[id].tsx).
- * Before this split the user was shown "<provider> response truncated (finish_reason=length)
+ * Its message is addressed to an operator: it names the model, the serving provider and the
+ * token budget, none of which mean anything to the person who recorded the entry. pipeline.ts
+ * writes it to pipeline_jobs.error only. The entry gets the code `analysis_truncated`, chosen
+ * by THIS class (analysis-error.ts), and that code's fixed copy from the manifest (GOO-1039).
+ * Before 2026-09-23 the user was shown "<provider> response truncated (finish_reason=length)
  * for <model> — increase max_tokens (or disable reasoning)" — an instruction
  * addressed to someone with commit access, on a screen whose only control is "Try again".
  */
 export class LlmTruncationError extends Error {
-  readonly userMessage: string;
-
-  constructor(message: string, userMessage: string) {
+  constructor(message: string) {
     super(message);
     this.name = "LlmTruncationError";
-    this.userMessage = userMessage;
   }
 }
 

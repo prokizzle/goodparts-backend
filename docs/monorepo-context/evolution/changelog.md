@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-08 — Analysis failures are codes plus fixed copy (GOO-1039 PR A)
+
+- The worker writes `entries.analysis_error_code` and that code's fixed sentence to
+  `analysis_error`, and never exception text. The codes and copy live in
+  `backend/supabase/manifests/analysis-error-codes.json`. The generator copies it to the worker
+  and the app. Deploy the worker before PR B adds the CHECKs. Details are in
+  `backend/context/evolution/changelog.md`.
+
 ## 2026-10-08 — The legacy 1536 embeddings are dropped (GOO-1023)
 
 - Backend: an irreversible migration drops the 1536-wide embedding columns, their HNSW indexes and
@@ -7,7 +15,6 @@
   Titan V2 columns and `search_entries_1024` remain (GOO-874 step 7, decision 031 step 2).
 - goodparts-web: the ChatGPT connector's search accepts 1024-wide query vectors only.
 - Worker: the one-off 1024 backfill (`reembed-1024.ts` and its modules) is deleted.
-
 ## 2026-10-08 — Journal text leaves the device only with the collection grant (GOO-918)
 
 - Nick's decision (recorded on GOO-918): any journal text sent to our servers needs the collection

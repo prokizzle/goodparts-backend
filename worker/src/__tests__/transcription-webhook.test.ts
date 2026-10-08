@@ -366,7 +366,7 @@ describe("handleTranscriptionWebhook", () => {
     expect(failTranscription).toHaveBeenCalledWith(
       "11111111-1111-1111-1111-111111111111",
       "t_1",
-      "Transcription failed. Please try again.",
+      "transcription_failed",
       "assemblyai status: error",
     );
     expect(updateEntry).not.toHaveBeenCalled();

@@ -37,6 +37,7 @@ vi.mock("../notifications.ts", () => ({
 import { processEntry } from "../pipeline.ts";
 import { getEntry, failEntryAndJob } from "../db.ts";
 import { LlmTruncationError } from "../llm/shared.ts";
+import { analysisErrorCopy } from "../analysis-error.ts";
 import type { Stage } from "../stages/types.ts";
 
 beforeEach(() => vi.clearAllMocks());
@@ -52,12 +53,10 @@ const ENTRY = {
   analysis_error_code: null,
 };
 
-/** The exact pair http-port.ts throws when the budget ladder runs out. */
+/** The operator message http-port.ts throws when the budget ladder runs out. */
 const OPERATOR_MESSAGE =
   "AI Gateway response truncated (finish_reason=length) for deepseek/deepseek-v4-pro " +
   "at max_tokens=16384 via azure (reasoning_tokens=16390) — increase max_tokens (or disable reasoning)";
-const USER_MESSAGE =
-  "This one was too much for the analysis to finish in one pass. Your recording is safe — try again.";
 
 function throwingStage(err: unknown): Stage {
   return {
@@ -72,20 +71,18 @@ function throwingStage(err: unknown): Stage {
 // message — naming a model, a provider and a token budget — was written to BOTH
 // pipeline_jobs.error and entries.analysis_error. The app renders the latter verbatim under
 // "This one needs you", so the user was told to "increase max_tokens (or disable reasoning)"
-// on a screen whose only control is "Try again".
-describe("a truncated LLM response writes operator detail to the job and plain copy to the entry", () => {
-  it("splits the two messages", async () => {
+// on a screen whose only control is "Try again". Since GOO-1039 the entry gets a CODE, chosen
+// by error class, and failEntryAndJob writes that code's fixed copy; only the job keeps the
+// operator detail.
+describe("a terminal processEntry failure writes a code to the entry and detail to the job", () => {
+  it("writes analysis_truncated for a truncation", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
 
-    const res = await processEntry("e1", "u1", [
-      throwingStage(new LlmTruncationError(OPERATOR_MESSAGE, USER_MESSAGE)),
-    ]);
+    const res = await processEntry("e1", "u1", [throwingStage(new LlmTruncationError(OPERATOR_MESSAGE))]);
 
     expect(res).toEqual({ status: "failed", error: OPERATOR_MESSAGE });
-    // Argument order is (entryId, entryError, jobError, guard): the USER copy is the second
-    // argument. Getting these the wrong way round is silent — both are strings and both
-    // land — which is exactly why it is asserted positionally here.
-    expect(failEntryAndJob).toHaveBeenCalledWith("e1", USER_MESSAGE, OPERATOR_MESSAGE, {
+    // Argument order is (entryId, code, jobError, guard).
+    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "analysis_truncated", OPERATOR_MESSAGE, {
       owner: "u1",
       attempt: 1,
     });
@@ -94,39 +91,45 @@ describe("a truncated LLM response writes operator detail to the job and plain c
   it("keeps no model, provider or token budget in the copy the app renders", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
 
-    await processEntry("e1", "u1", [
-      throwingStage(new LlmTruncationError(OPERATOR_MESSAGE, USER_MESSAGE)),
-    ]);
+    await processEntry("e1", "u1", [throwingStage(new LlmTruncationError(OPERATOR_MESSAGE))]);
 
-    const entryError = vi.mocked(failEntryAndJob).mock.calls[0]![1];
+    const code = vi.mocked(failEntryAndJob).mock.calls[0]![1];
     for (const leak of [/max_tokens/i, /finish_reason/i, /deepseek/i, /azure/i, /gateway/i, /token/i]) {
-      expect(entryError).not.toMatch(leak);
+      expect(analysisErrorCopy(code)).not.toMatch(leak);
     }
   });
 
-  // The split is opt-in by error type. Every other terminal failure keeps the single message
-  // it has always had — "audio missing" and "transcript missing" read fine, and silently
-  // rewording them would be a behaviour change nobody asked for.
-  it("leaves an ordinary stage error writing one message to both columns", async () => {
+  // Every other exception used to be written to the entry verbatim: storage errors, config
+  // errors, Postgres errors that can echo a value. Now it is analysis_failed, and the message
+  // goes only to the job.
+  it("writes analysis_failed for an ordinary stage error, whatever it says", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
 
-    await processEntry("e1", "u1", [throwingStage(new Error("persons roster unavailable"))]);
+    await processEntry("e1", "u1", [throwingStage(new Error('invalid input syntax for type uuid: "x"'))]);
 
     expect(failEntryAndJob).toHaveBeenCalledWith(
       "e1",
-      "persons roster unavailable",
-      "persons roster unavailable",
+      "analysis_failed",
+      'invalid input syntax for type uuid: "x"',
       { owner: "u1", attempt: 1 },
     );
   });
 
-  // A non-Error throw must not reach `err.userMessage` and stringify as undefined.
+  // Chosen by class, never by matching the message (the GOO-430 anti-pattern).
+  it("does not read a truncation out of an ordinary error's message", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
+
+    await processEntry("e1", "u1", [throwingStage(new Error(OPERATOR_MESSAGE))]);
+
+    expect(vi.mocked(failEntryAndJob).mock.calls[0]![1]).toBe("analysis_failed");
+  });
+
   it("survives a thrown non-Error", async () => {
     vi.mocked(getEntry).mockResolvedValueOnce({ ...ENTRY });
 
     await processEntry("e1", "u1", [throwingStage("a bare string")]);
 
-    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "a bare string", "a bare string", {
+    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "analysis_failed", "a bare string", {
       owner: "u1",
       attempt: 1,
     });

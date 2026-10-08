@@ -83,7 +83,7 @@ describe("failTranscription anchors the vendor copy it registers", () => {
   });
 
   it("writes entry_id beside the uid it confirmed under the lock", async () => {
-    expect(await failTranscription(ENTRY, TRANSCRIPT, "entry error", "job error")).toBe(true);
+    expect(await failTranscription(ENTRY, TRANSCRIPT, "transcription_failed", "job error")).toBe(true);
 
     const insert = register();
     expect(insert).toBeDefined();
@@ -105,7 +105,7 @@ describe("failTranscription anchors the vendor copy it registers", () => {
   });
 
   it("anchors a row an earlier writer left unanchored rather than skipping it", async () => {
-    await failTranscription(ENTRY, TRANSCRIPT, "entry error", "job error");
+    await failTranscription(ENTRY, TRANSCRIPT, "transcription_failed", "job error");
 
     const insert = register();
     // `do nothing` over a pre-existing row is how an unanchored row survives a writer that

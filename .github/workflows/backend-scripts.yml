@@ -29,6 +29,8 @@ name: Scripts
 #     this workflow, is what blocks a merge. This workflow runs it again alongside the
 #     other script tests.
 #   - admit-manifest-copy.test: the app's copy of the admit manifest
+#   - analysis-error-codes.test: the app's copy of the analysis error codes; the manifest and the
+#     migrations it holds the SQL sweeps' sentences to are under backend/supabase/** (GOO-1039)
 #   - visit-prompt-ids.test: the app's self-finding prompts
 #   - visit-stances.test: the app's stance vocabulary for Visits
 #   - provider-disclosure.test: the worker's LLM routes and the published privacy pages, so
@@ -73,6 +75,7 @@ on:
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
+      - "apps/goodparts/src/services/analysis-error-codes.json"
       # expected-caller-contract.test.mjs reads the app's half of the header contract.
       - "apps/goodparts/src/supabase/expectedCaller.ts"
       # visit-prompt-ids.test.mjs reads the app's self-finding prompts (GOO-607).
@@ -145,6 +148,7 @@ on:
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
+      - "apps/goodparts/src/services/analysis-error-codes.json"
       # expected-caller-contract.test.mjs reads the app's half of the header contract.
       - "apps/goodparts/src/supabase/expectedCaller.ts"
       # visit-prompt-ids.test.mjs reads the app's self-finding prompts (GOO-607).

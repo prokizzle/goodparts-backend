@@ -17,7 +17,7 @@ import {
   updateEntryForGeneration,
   userExists,
 } from "./db.ts";
-import { LlmTruncationError } from "./llm/shared.ts";
+import { analysisErrorCodeFor } from "./analysis-error.ts";
 import { openAudioStream, deleteAudio } from "./storage.ts";
 import { submitTranscription, VendorUploadUnrecordedError } from "./assemblyai.ts";
 import { cleanupStage } from "./stages/cleanup.ts";
@@ -302,7 +302,7 @@ export async function processTranscription(
     // re-admits a failed entry by putting it back to 'transcribing' with a fresh job -- so
     // owner and status alone still match after a re-admit, and a stale worker would fail
     // the new attempt. The generation is what distinguishes them.
-    const applied = await failEntryAndJob(entryId, "audio missing", "audio_path missing", {
+    const applied = await failEntryAndJob(entryId, "audio_missing", "audio_path missing", {
       owner: userId,
       entryStatus: "transcribing",
       attempt: claim.attempt,
@@ -737,7 +737,7 @@ export async function processEntry(
     // read as "another run owns this" -- that returns skipped, the drain retires the only
     // message, and the entry is left unfinished with nothing to retry into. Let it throw:
     // the drain's catch leaves the message for visibility-timeout redelivery.
-    const applied = await failEntryAndJob(entryId, message, message, {
+    const applied = await failEntryAndJob(entryId, "transcript_missing", message, {
       owner,
       attempt: claim.attempt,
     }).catch((err: unknown) => {
@@ -922,12 +922,11 @@ export async function processEntry(
     const message = err instanceof Error ? err.message : String(err);
     // entries.analysis_error is rendered verbatim to the person who recorded the entry
     // (apps/goodparts/app/entry/[id].tsx), and pipeline_jobs.error is read by whoever is
-    // debugging. Those are different audiences and, for LLM-port failures, different
-    // strings: the operator one names the model, provider and token budget. Only errors
-    // that carry their own userMessage diverge — everything else keeps the single message
-    // it has always had, because the existing copy ("audio missing", "transcript missing")
-    // reads fine and inventing new wording for it is not this change's job.
-    const userMessage = err instanceof LlmTruncationError ? err.userMessage : message;
+    // debugging. Different audiences, so different values: the operator gets `message`, the
+    // entry gets a CODE chosen by the error's class and that code's fixed copy, never the
+    // message (GOO-1039). Any exception can reach this catch, including Postgres errors that
+    // echo a value, so nothing it says may reach the entry.
+    const code = analysisErrorCodeFor(err);
     // Report before we only leave a trace in entries.analysis_error — this is the
     // path that produced the invisible "empty content" / truncated-JSON failures.
     // A claim can delete the old owner while a stage is mid-flight, and the stages write
@@ -1007,7 +1006,7 @@ export async function processEntry(
     // read as "another run owns this" -- that returns skipped, the drain retires the only
     // message, and the entry is left unfinished with nothing to retry into. Let it throw:
     // the drain's catch leaves the message for visibility-timeout redelivery.
-    const applied = await failEntryAndJob(entryId, userMessage, message, {
+    const applied = await failEntryAndJob(entryId, code, message, {
       owner,
       attempt: claim.attempt,
     }).catch((err: unknown) => {

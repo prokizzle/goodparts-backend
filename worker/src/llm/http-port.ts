@@ -273,18 +273,14 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
         // genuinely longer than the cap" from "the model spent the cap thinking" — opposite fixes, identical message. reasoning_tokens ≈ budget on a
         // call that asked for suppression is the incident signal (observability.ts).
         // Counts and a provider slug only: this string lands in pipeline_jobs.error, so
-        // nothing derived from the journal may enter it. The user sees the second argument
-        // instead — see LlmTruncationError.
+        // nothing derived from the journal may enter it. The user sees the analysis_truncated
+        // code's copy instead — see LlmTruncationError.
         const spentReasoning =
           result.reasoningTokens === null ? "unknown" : String(result.reasoningTokens);
         throw new LlmTruncationError(
           `${cfg.label} response truncated (finish_reason=length) for ${opts.model} ` +
             `at max_tokens=${budget} via ${result.provider} ` +
             `(reasoning_tokens=${spentReasoning}) — increase max_tokens (or disable reasoning)`,
-          // Shown to the person who recorded the entry, whose only control is "Try again".
-          // Says what happened to their entry and that retrying is worth a go, and nothing
-          // about models or token budgets, which they cannot act on.
-          "This one was too much for the analysis to finish in one pass. Your recording is safe — try again.",
         );
       }
       if (typeof result.text !== "string" || result.text.length === 0) {

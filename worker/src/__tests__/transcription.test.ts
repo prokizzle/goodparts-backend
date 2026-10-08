@@ -197,7 +197,7 @@ describe("processTranscription", () => {
     // One guarded transaction. This path never claimed a job, so it has no generation —
     // but reanalyze_entry moves the entry to 'received' as part of the same reset, so the
     // entry status serves as one here (GOO-659).
-    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "audio missing", "audio_path missing", {
+    expect(failEntryAndJob).toHaveBeenCalledWith("e1", "audio_missing", "audio_path missing", {
       owner: OWNER,
       entryStatus: "transcribing",
       // submit_audio_entry re-admits a failed entry as 'transcribing' with a fresh job, so

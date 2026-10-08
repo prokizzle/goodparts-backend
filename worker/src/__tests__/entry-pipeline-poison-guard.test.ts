@@ -201,7 +201,7 @@ describe("drainEntryPipeline poison guard", () => {
     // healthy re-owned entry (GOO-659).
     expect(failEntryAndJob).toHaveBeenCalledWith(
       ENTRY_ID,
-      "Pipeline failed repeatedly. Please try again.",
+      "pipeline_delivery_exhausted",
       "max delivery attempts exceeded",
       // The generation rides along, so a newer claim or a reanalysis landing in between is
       // not failed by a decision about a run that is already over. This message carries
@@ -224,7 +224,7 @@ describe("drainEntryPipeline poison guard", () => {
 
     expect(failEntryAndJob).toHaveBeenCalledWith(
       ENTRY_ID,
-      "Pipeline failed repeatedly. Please try again.",
+      "pipeline_delivery_exhausted",
       "max delivery attempts exceeded",
       { owner: USER_ID, attempt: 3 },
     );
@@ -244,7 +244,7 @@ describe("drainEntryPipeline poison guard", () => {
     // being stranded non-terminal with nothing left to drive it.
     expect(failEntryAndJob).toHaveBeenCalledWith(
       ENTRY_ID,
-      "Pipeline failed repeatedly. Please try again.",
+      "pipeline_delivery_exhausted",
       "max delivery attempts exceeded",
       { owner: USER_ID },
     );
@@ -374,7 +374,7 @@ describe("drainTranscription poison guard", () => {
 
     expect(failEntryAndJob).toHaveBeenCalledWith(
       ENTRY_ID,
-      "Transcription failed repeatedly. Please try again.",
+      "transcription_delivery_exhausted",
       "max delivery attempts exceeded",
       { owner: USER_ID, entryStatus: "transcribing" },
     );
@@ -400,7 +400,7 @@ describe("drainTranscription poison guard", () => {
 
     expect(failEntryAndJob).toHaveBeenCalledWith(
       ENTRY_ID,
-      "Transcription failed repeatedly. Please try again.",
+      "transcription_delivery_exhausted",
       "max delivery attempts exceeded",
       { owner: USER_ID, entryStatus: "transcribing", attempt: 2 },
     );

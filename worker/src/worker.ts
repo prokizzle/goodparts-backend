@@ -220,7 +220,7 @@ async function transcribeOne(m: PipelineMessage): Promise<void> {
           // audio path, and no webhook can arrive. Fail it, as a missing upload.
           const failed = await failEntryAndJob(
             m.entryId,
-            "audio missing",
+            "audio_missing",
             "audio_path missing",
             { owner: audio?.userId || m.userId, entryStatus: "transcribing" },
           );
@@ -342,7 +342,7 @@ async function transcribeOne(m: PipelineMessage): Promise<void> {
         // healthy destination-owned take whose audio is already gone.
         const failed = await failEntryAndJob(
           m.entryId,
-          "Transcription failed repeatedly. Please try again.",
+          "transcription_delivery_exhausted",
           "max delivery attempts exceeded",
           m.generation === null
             ? { owner: m.userId, entryStatus: "transcribing" }
@@ -531,7 +531,7 @@ export async function drainEntryPipeline(): Promise<number> {
           // leaves the message for redelivery; only a clean false means the entry moved.
           const failed = await failEntryAndJob(
             m.entryId,
-            "Pipeline failed repeatedly. Please try again.",
+            "pipeline_delivery_exhausted",
             "max delivery attempts exceeded",
             // The generation the MESSAGE was enqueued for, preferred over the one the read
             // above happened to see. getJobStatus reports current state, so a reanalysis

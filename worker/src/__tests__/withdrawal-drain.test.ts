@@ -106,7 +106,7 @@ describe("drains stop a withdrawn account", () => {
     await drainTranscription();
 
     expect(processTranscription).not.toHaveBeenCalled();
-    expect(failEntryAndJob).toHaveBeenCalled();
+    expect(failEntryAndJob).toHaveBeenCalledWith(expect.any(String), "audio_missing", "audio_path missing", expect.any(Object));
     expect(retireMessage).toHaveBeenCalledWith(config.queues.transcription, 4);
   });
 

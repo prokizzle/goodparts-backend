@@ -93,7 +93,7 @@ describe("failTranscription re-reads the owner under the lock", () => {
       return [];
     });
 
-    expect(await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).toBe(true);
+    expect(await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).toBe(true);
 
     const lock = texts().findIndex((t) => t.includes("lock_account_for_write"));
     const confirm = ownerReadIndex(1);
@@ -121,7 +121,7 @@ describe("failTranscription re-reads the owner under the lock", () => {
       return [];
     });
 
-    expect(await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).toBe(true);
+    expect(await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).toBe(true);
 
     // Two transactions: the first locked the wrong account and rolled back without writing.
     expect(locks()).toHaveLength(2);
@@ -147,7 +147,7 @@ describe("failTranscription re-reads the owner under the lock", () => {
       return [];
     });
 
-    await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up");
+    await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up");
 
     const register = h.recorded.find((q) => q.text.includes("insert into public.deletion_register"))!;
     // The register row names the destination, and now so does the lock held while it is
@@ -161,7 +161,7 @@ describe("failTranscription re-reads the owner under the lock", () => {
   it("still writes nothing for an entry that no longer exists", async () => {
     h.setResponder(() => []);
 
-    expect(await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).toBe(false);
+    expect(await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).toBe(false);
 
     expect(texts().some((t) => t.includes("update public.entries"))).toBe(false);
   });
@@ -181,7 +181,7 @@ describe("failTranscription re-reads the owner under the lock", () => {
       return [];
     });
 
-    await expect(failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).rejects.toThrow(
+    await expect(failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).rejects.toThrow(
       /re-owned/,
     );
     expect(texts().some((t) => t.includes("update public.entries"))).toBe(false);

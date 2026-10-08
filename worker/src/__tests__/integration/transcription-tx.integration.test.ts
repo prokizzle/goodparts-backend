@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { completeTranscription, failTranscription, sql } from "../../db.ts";
+import { analysisErrorCopy } from "../../analysis-error.ts";
 import { TRANSCRIPTION_TIMEOUT_CODE } from "../../util.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
@@ -225,13 +226,18 @@ describeDb("transcription transactions (real database)", () => {
   it("fails the entry and its job together", async () => {
     const id = await seedEntry();
 
-    const applied = await failTranscription(id, "t_provider", "entry gave up", "job gave up");
+    const applied = await failTranscription(id, "t_provider", "transcription_failed", "job gave up");
 
     expect(applied).toBe(true);
-    const [entry] = await sql<{ status: string; analysis_error: string }[]>`
-      select status::text, analysis_error from public.entries where id = ${id}
+    const [entry] = await sql<{ status: string; analysis_error: string; analysis_error_code: string }[]>`
+      select status::text, analysis_error, analysis_error_code from public.entries where id = ${id}
     `;
-    expect(entry).toMatchObject({ status: "failed", analysis_error: "entry gave up" });
+    // A code and its fixed copy, never free text (GOO-1039).
+    expect(entry).toMatchObject({
+      status: "failed",
+      analysis_error: analysisErrorCopy("transcription_failed"),
+      analysis_error_code: "transcription_failed",
+    });
     const [job] = await sql<{ status: string; error: string }[]>`
       select status, error from public.pipeline_jobs where entry_id = ${id}
     `;
@@ -241,7 +247,7 @@ describeDb("transcription transactions (real database)", () => {
   it("does not fail an entry that has moved on", async () => {
     const id = await seedEntry({ status: "enriched" });
 
-    const applied = await failTranscription(id, "t_provider", "entry gave up", "job gave up");
+    const applied = await failTranscription(id, "t_provider", "transcription_failed", "job gave up");
 
     expect(applied).toBe(false);
     const [entry] = await sql<{ status: string }[]>`select status::text from public.entries where id = ${id}`;

@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-10-08 — The worker writes analysis error codes and fixed copy, never free text (GOO-1039 PR A, decision 031 item 4)
+
+- `entries.analysis_error` is rendered word for word to the person who recorded the entry. The
+  worker's `processEntry` catch wrote any exception's message there: storage, configuration and
+  Postgres errors (which can echo a value). Every worker failure now writes a CODE to
+  `analysis_error_code` and that code's fixed copy to `analysis_error`.
+- **The manifest** is `backend/supabase/manifests/analysis-error-codes.json`, eleven codes with
+  their copy: `transcription_timeout`, `transcription_retries_exhausted`,
+  `pipeline_retries_exhausted`, `transcription_failed`, `transcription_delivery_exhausted`,
+  `pipeline_delivery_exhausted`, `audio_missing`, `transcript_missing`, `analysis_truncated`,
+  `analysis_failed` and `unknown` (backfill only). `scripts/generate-app-contracts.mjs` generates
+  `backend/worker/src/analysis-error-codes.ts` (the worker's Docker context is `backend/worker`
+  alone, so it cannot read the manifest at build time) and a byte-for-byte app copy,
+  `apps/goodparts/src/services/analysis-error-codes.json`, which app code does not read yet.
+  `--check` covers both.
+- **Worker.** `failEntryAndJob` and `failTranscription` take `code: AnalysisErrorCode`, a union
+  derived from the generated module, so free text or an unlisted code fails typecheck.
+  `processEntry` picks the code by error class: `LlmTruncationError` gives `analysis_truncated`,
+  anything else `analysis_failed`. It never matches the message. `LlmTruncationError` no longer
+  carries a `userMessage`, because the copy lives in the manifest. A guard test fails if any
+  other source writes `analysis_error`.
+- **Copy changes users will see:** "audio missing" and "transcript missing" become sentences,
+  "Pipeline failed repeatedly" becomes "Analysis failed repeatedly", and a raw exception becomes
+  "Analysis failed. Please try again."
+- **SQL.** No migration in this PR. `backend/scripts/analysis-error-codes.test.mjs` reads the latest
+  definitions of `reconcile_stuck_transcriptions`, `recover_unsubmitted_transcriptions` and
+  `reconcile_abandoned_pipeline_jobs` and requires the (code, sentence) pairs they write to match
+  the manifest. It also checks that the manifest holds exactly the closed code set, which
+  `--check` does not: `--check` only proves the copies match the manifest. The required `ci` job
+  runs it unguarded ("Check analysis error codes"), not only optional Scripts, because auto-merge
+  waits only for ci, deps and actionlint; the test fails if that step goes missing or gains a
+  guard.
+- **Order: deploy the worker before PR B lands.** PR B adds the CHECKs on both columns and the
+  backfill. Migrations apply to prod on merge, so a CHECK that lands while the old worker is
+  serving would make every worker failure write fail.
+- `pipeline_jobs.error` still holds operator text (`err.message`, `assemblyai status: …`). It is
+  out of scope here, and its content-free guarantee still rests on each throw site.
+
 ## 2026-10-08 — Edge functions take their evidence in the request (GOO-1033, decision 031 step 12)
 
 - `recall-answer` and `suggest-part-names` accept the evidence TEXT in the request body, so once

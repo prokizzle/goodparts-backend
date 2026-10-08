@@ -52,7 +52,10 @@ Analysis runs in the background after the entry is saved, and its progress is
 visible on the entry as it advances. The mobile journey follows the same core
 stage order and ends at mapping; forecast and memory run after completion. If analysis fails at any point, the entry is
 marked as failed and carries the reason, so the user sees a real outcome instead
-of an entry that hangs in progress forever. The user can retry a failed entry,
+of an entry that hangs in progress forever. The reason is a closed error code with fixed,
+plain copy owned by `backend/supabase/manifests/analysis-error-codes.json` (GOO-1039); an
+exception message, model output or vendor status never reaches the entry. Operator detail
+stays on the pipeline job. The user can retry a failed entry,
 which clears the error and runs the analysis again from the start. Failed-entry retries
 remain free. Re-running a non-failed entry is limited to five times per user per day,
 separate from the trial allowance; a refused re-run leaves the entry unchanged.
@@ -115,6 +118,8 @@ work. A stated failure plus a retry keeps the user in control of their own journ
 - [x] The entry's progress through analysis is visible to the user as it advances.
 - [x] An entry whose analysis fails is marked failed and carries a readable reason,
       rather than remaining in progress indefinitely.
+- [x] That reason is one of the closed analysis error codes and its fixed copy, never
+      free text such as an exception message; operator detail stays on the pipeline job.
 - [x] A user can retry a failed entry, which clears the error and re-runs analysis.
 
 ## Related

@@ -47,6 +47,7 @@ const KNOWN_INPUTS = [
   { workflow: 'backend-scripts.yml', file: 'backend/supabase/manifests/auth-config-drift.json', readBy: 'check-auth-drift.test (GOO-922)' },
   { workflow: 'backend-scripts.yml', file: '.github/workflows/ci.yml', readBy: 'check-supabase-js-pins.test' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/admit-rejection-codes.json', readBy: 'admit-manifest-copy.test' },
+  { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/analysis-error-codes.json', readBy: 'analysis-error-codes.test (GOO-1039)' },
   { workflow: 'backend-scripts.yml', file: 'backend/worker/src/posthog-erasure.ts', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/posthogConfig.ts', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/eas.json', readBy: 'disclosure-claims.test (GOO-862)' },
@@ -57,6 +58,8 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/entry-stage-keys.ts', readBy: 'generate-app-contracts --check' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/admit-rejection-codes.json', readBy: 'generate-app-contracts --check' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/recall-contract.json', readBy: 'generate-app-contracts --check' },
+  { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/analysis-error-codes.json', readBy: 'generate-app-contracts --check (GOO-1039)' },
+  { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/analysis-error-codes.ts', readBy: 'generate-app-contracts --check (GOO-1039)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/stages/insight-gate.ts', readBy: 'generate-app-contracts --check (GOO-1007)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/migrations/20260101000000_example.sql', readBy: 'live-schema checks' },
   // The required job's own inputs: a bad edit to `ignore` would silently skip the app suite.

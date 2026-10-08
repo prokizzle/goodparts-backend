@@ -88,7 +88,7 @@ describe("processEntry with a null transcript (entries.transcript is nullable si
     // write from a stale run must land on neither (GOO-659).
     expect(failEntryAndJob).toHaveBeenCalledWith(
       "e1",
-      "transcript missing",
+      "transcript_missing",
       "transcript missing",
       { owner: "u1", attempt: 1 },
     );

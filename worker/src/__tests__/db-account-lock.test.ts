@@ -66,7 +66,7 @@ describe("failTranscription", () => {
       return [];
     });
 
-    expect(await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).toBe(true);
+    expect(await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).toBe(true);
 
     const lock = indexOfMatch("lock_account_for_write");
     const fail = indexOfMatch("update public.entries");
@@ -86,7 +86,7 @@ describe("failTranscription", () => {
   it("writes nothing for an entry that no longer exists", async () => {
     h.setResponder(() => []);
 
-    expect(await failTranscription(ENTRY, "t_9", "entry gave up", "job gave up")).toBe(false);
+    expect(await failTranscription(ENTRY, "t_9", "transcription_failed", "job gave up")).toBe(false);
 
     expect(indexOfMatch("update public.entries")).toBe(-1);
   });

@@ -331,7 +331,7 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
       await failTranscription(
         entryId,
         payload.transcriptId,
-        "Transcription failed. Please try again.",
+        "transcription_failed",
         `assemblyai status: ${payload.status}`,
       );
       await deleteTranscript(payload.transcriptId);

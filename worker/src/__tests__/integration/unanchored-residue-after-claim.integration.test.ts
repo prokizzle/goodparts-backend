@@ -125,7 +125,7 @@ describeDb("residue with no entry anchor (real database)", () => {
   it("counts a failed transcript the entry has stopped naming", async () => {
     // The AssemblyAI 'error' callback. The entry keeps its provider id, so for as long as
     // it does the confirming pass can still reach this row that way.
-    expect(await failTranscription(entryId, transcriptId, "failed", "assemblyai status: error")).toBe(
+    expect(await failTranscription(entryId, transcriptId, "transcription_failed", "assemblyai status: error")).toBe(
       true,
     );
 
