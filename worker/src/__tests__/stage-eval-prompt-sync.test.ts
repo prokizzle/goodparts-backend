@@ -6,7 +6,8 @@ import { SYSTEM as CLEANUP_SYSTEM } from "../stages/cleanup.ts";
 import { DEPTH_VERDICTS, depthReflectionInstruction } from "../stages/depthGate.ts";
 import { buildPartSummaryPrompt, SYSTEM as PART_SYSTEM, type PartSummaryInput } from "../stages/summarize-parts.ts";
 import { buildSummaryPrompt, buildSummarySystem, type SummaryPromptInput } from "../stages/summarize-persons.ts";
-import { buildPrompt, SYSTEM as SYNTH_SYSTEM, type InsightSourceEntry } from "../stages/synthesize-memory.ts";
+import { INSIGHT_GATE, gateThresholds, passesEvidenceGate, type CitedEntry } from "../stages/insight-gate.ts";
+import { buildPrompt, SYSTEM as SYNTH_SYSTEM, type InsightHistory, type InsightSourceEntry } from "../stages/synthesize-memory.ts";
 import { UNDATED_ENTRY as UNDATED } from "../stages/writtenDate.ts";
 
 type Message = { role: string; content: string };
@@ -122,5 +123,79 @@ describe("synthesize eval prompt mirrors stages/synthesize-memory.ts", () => {
     const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
     const messages = prompt({ vars: { memory: "", parts: "[]", recent: "[]", latest: JSON.stringify(latest), depth: "" } });
     expect(messages[1].content).toBe(buildPrompt(null, [], [], latest, [], null, depthReflectionInstruction("")));
+  });
+});
+
+// GOO-1005: the HISTORY line and its evidence bar, computed from the take count.
+describe("synthesize eval prompt mirrors the HISTORY line", () => {
+  const latest: InsightSourceEntry = { id: "e1", summary: "Latest", themes: [], created_at: "2026-09-20T08:30:00Z" };
+  const histories: InsightHistory[] = [
+    { takeCount: 0, firstDay: null, lastDay: null },
+    { takeCount: 1, firstDay: "2026-09-20", lastDay: "2026-09-20" },
+    { takeCount: 60, firstDay: "2026-07-06", lastDay: "2026-09-20" },
+    { takeCount: 61, firstDay: "2026-07-06", lastDay: "2026-09-20" },
+    { takeCount: 101, firstDay: "2026-01-02", lastDay: "2026-09-20" },
+  ];
+
+  test.each(histories)("matches buildPrompt for %o", async (history) => {
+    const { default: prompt } = await load<{ default: PromptFn }>("synthesize.prompt.js");
+    const messages = prompt({
+      vars: { memory: "", parts: "[]", recent: "[]", latest: JSON.stringify(latest), depth: "", history: JSON.stringify(history) },
+    });
+    const expected = buildPrompt(null, [], [], latest, [], null, depthReflectionInstruction(""), history);
+    expect(messages[1].content).toBe(expected);
+    expect(expected).toContain(`cite at least ${gateThresholds(history.takeCount).minEntries} entries`);
+  });
+});
+
+// GOO-1005: the eval's copy of the gate (evals/insight-gate.js) is insight-gate.ts, held by value.
+describe("eval insight gate mirrors stages/insight-gate.ts", () => {
+  type Gate = {
+    INSIGHT_GATE: unknown;
+    gateThresholds: typeof gateThresholds;
+    passesEvidenceGate: typeof passesEvidenceGate;
+  };
+
+  test("INSIGHT_GATE is equal", async () => {
+    const copy = await load<Gate>("insight-gate.js");
+    expect(copy.INSIGHT_GATE).toEqual(INSIGHT_GATE);
+  });
+
+  test("gateThresholds agrees for every take count", async () => {
+    const copy = await load<Gate>("insight-gate.js");
+    for (const n of [-1, Number.NaN, Number.POSITIVE_INFINITY, ...Array.from({ length: 202 }, (_, i) => i)]) {
+      expect(copy.gateThresholds(n), `N=${n}`).toEqual(gateThresholds(n));
+    }
+  });
+
+  const cases: CitedEntry[][] = [
+    [],
+    [{ id: "a", day: "2026-09-01" }],
+    [
+      { id: "a", day: "2026-09-01" },
+      { id: "b", day: "2026-09-04" },
+      { id: "c", day: "2026-09-08" },
+    ],
+    [
+      { id: "a", day: "2026-09-01" },
+      { id: "b", day: "2026-09-04" },
+      { id: "c", day: "2026-09-07" },
+    ],
+    [
+      { id: "a", day: "2026-09-01" },
+      { id: "a", day: "2026-09-02" },
+      { id: "b", day: "2026-09-01" },
+      { id: "c", day: "2026-09-01" },
+      { id: "d", day: "2026-09-09" },
+      { id: "e", day: "2026-09-05" },
+      { id: "x", day: "2026-02-30" },
+    ],
+  ];
+
+  test.each(cases)("passesEvidenceGate agrees on case %#", async (...cited) => {
+    const copy = await load<Gate>("insight-gate.js");
+    for (const n of [0, 61, 101]) {
+      expect(copy.passesEvidenceGate(cited, gateThresholds(n))).toEqual(passesEvidenceGate(cited, gateThresholds(n)));
+    }
   });
 });

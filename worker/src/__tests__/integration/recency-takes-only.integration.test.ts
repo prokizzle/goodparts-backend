@@ -18,7 +18,8 @@ import { describeDb, importEntriesAs, seedUser, teardown, type Fixture } from ".
  *
  * An import's created_at is the moment GoodParts admitted it, so twenty imported entries sort
  * ahead of every take the user has recorded. Forecast's mood history and memory's RECENT window
- * read takes only; imports reach memory only as dated echoes (retrieval.integration.test.ts).
+ * read takes only. Since GOO-1005 memory's echoes are takes only too: imports are not insight
+ * evidence. retrieval.integration.test.ts holds the dated echoes reflect-entry still reads.
  */
 
 const TAKES = 5;

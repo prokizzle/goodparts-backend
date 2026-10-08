@@ -2,13 +2,20 @@ import { describe, it, expect } from "vitest";
 import {
   tokenizeEntryRefs,
   parseMemory,
+  parseMemoryReply,
   clampPriority,
   buildPrompt,
   buildInsightSourceEntries,
   resolveSourceEntryIds,
   resolveSourcePartIds,
   SYSTEM,
+  shapeInsightPool,
+  echoRoom,
+  gateInsights,
+  gateLogLine,
+  type GeneratedInsight,
 } from "../stages/synthesize-memory.ts";
+import { INSIGHT_GATE, gateThresholds } from "../stages/insight-gate.ts";
 import { UNDATED_ENTRY } from "../stages/writtenDate.ts";
 
 describe("clampPriority", () => {
@@ -449,5 +456,198 @@ describe("tokenizeEntryRefs (GOO-455)", () => {
     );
     // "entry" followed by a year-like number in ordinary prose is still an ordinal by this
     // rule — acceptable: insight prose has no other legitimate "entry <digits>" reading.
+  });
+});
+
+// GOO-1005 ------------------------------------------------------------------------------------
+
+describe("SYSTEM — insights are cross-entry patterns (GOO-1005)", () => {
+  it("asks for 0-4 insights, each a pattern across entries", () => {
+    expect(SYSTEM).toContain("0-4 insights, each a pattern across entries");
+    expect(SYSTEM).not.toContain("2-4 gentle");
+  });
+
+  it("no longer permits an uncited insight", () => {
+    expect(SYSTEM).not.toContain("use [], when there is no source");
+    expect(SYSTEM).toContain("evidence bar stated under HISTORY");
+    expect(SYSTEM).toContain("Return fewer insights, or none, rather than stretch");
+  });
+});
+
+describe("buildPrompt — HISTORY (GOO-1005)", () => {
+  const latest = { id: "e1", summary: "Latest", themes: [], created_at: "2026-09-20T08:00:00Z" };
+
+  it("states the take count, the date range and the bar for that count", () => {
+    const prompt = buildPrompt(null, [], [], latest, [], null, undefined, { takeCount: 101, firstDay: "2026-01-02", lastDay: "2026-09-20" });
+    expect(prompt).toContain("HISTORY:\n- 101 journal entries, written 2026-01-02 to 2026-09-20.");
+    expect(prompt).toContain(
+      "cite at least 6 entries, from at least 3 different days, spanning at least 7 days from the oldest cited entry to the newest, with no more than half from any one day",
+    );
+    expect(prompt.indexOf("HISTORY:")).toBeLessThan(prompt.indexOf("RECENT ENTRIES:"));
+  });
+
+  it("says entry, singular, and omits the range when there are no days", () => {
+    expect(buildPrompt(null, [], [], latest, [], null, undefined, { takeCount: 1, firstDay: null, lastDay: null })).toContain(
+      "- 1 journal entry.\n",
+    );
+  });
+
+  it("omits the section without a history", () => {
+    expect(buildPrompt(null, [], [], latest)).not.toContain("HISTORY:");
+  });
+});
+
+describe("shapeInsightPool (GOO-1005)", () => {
+  const row = (id: string) => ({ id });
+  const ids = (rows: { id: string }[]) => rows.map((r) => r.id);
+  const many = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => row(`${prefix}${i + 1}`));
+
+  it("takes the newest six, then up to ten per-day entries, then echoes, within 24 with LATEST", () => {
+    const { recent, echoes } = shapeInsightPool("latest", many("n", 9), many("d", 14), many("s", 12));
+    expect(ids(recent)).toEqual([...ids(many("n", 6)), ...ids(many("d", 10))]);
+    expect(echoes).toHaveLength(INSIGHT_GATE.pool.maxPool - 1 - 16);
+    expect(1 + recent.length + echoes.length).toBe(INSIGHT_GATE.pool.maxPool);
+  });
+
+  it("caps echoes at similarMax when the pool has room", () => {
+    const { echoes } = shapeInsightPool("latest", many("n", 2), [], many("s", 12));
+    expect(echoes).toHaveLength(INSIGHT_GATE.pool.similarMax);
+  });
+
+  it("dedupes LATEST and ids already taken, skipping a day already in the newest", () => {
+    const { recent, echoes } = shapeInsightPool("latest", [row("latest"), row("a"), row("b")], [row("b"), row("c")], [row("a"), row("c"), row("z")]);
+    expect(ids(recent)).toEqual(["a", "b", "c"]);
+    expect(ids(echoes)).toEqual(["z"]);
+  });
+
+  it("echoRoom never goes negative", () => {
+    expect(echoRoom(0)).toBe(INSIGHT_GATE.pool.similarMax);
+    expect(echoRoom(16)).toBe(7);
+    expect(echoRoom(40)).toBe(0);
+  });
+});
+
+describe("gateInsights (GOO-1005)", () => {
+  const pool = ["a", "b", "c", "d", "e"].map((id) => ({ id, summary: null, themes: null, created_at: null }));
+  const days = new Map([
+    ["a", "2026-09-01"],
+    ["b", "2026-09-04"],
+    ["c", "2026-09-08"],
+    ["d", "2026-09-08"],
+  ]);
+  const insight = (title: string, sourceEntries: number[]): GeneratedInsight => ({
+    type: "pattern",
+    title,
+    body: "b",
+    detailBody: null,
+    priority: 3,
+    sourceEntries,
+    sourceParts: [],
+  });
+
+  it("keeps passing insights with their verified evidence ids and drops the rest by position", () => {
+    const outcome = gateInsights([insight("one", [1]), insight("spread", [1, 2, 3])], pool, days, gateThresholds(10));
+    expect(outcome.kept.map((k) => [k.title, k.evidenceIds])).toEqual([["spread", ["a", "b", "c"]]]);
+    expect(outcome.dropped).toEqual([{ index: 1, reasons: ["too_few_entries", "too_few_days", "span_too_short", "burst_dominated"] }]);
+  });
+
+  it("does not count a cited entry the database did not verify", () => {
+    // "e" is in the prompt pool but not a verified take (an import, say).
+    const outcome = gateInsights([insight("padded", [1, 2, 5])], pool, days, gateThresholds(10));
+    expect(outcome.kept).toEqual([]);
+    expect(outcome.dropped[0]!.reasons).toContain("too_few_entries");
+  });
+
+  it("keeps at most maxInsights, dropping the excess as over_limit", () => {
+    const five = Array.from({ length: 5 }, (_, i) => insight(`p${i}`, [1, 2, 3]));
+    const outcome = gateInsights(five, pool, days, gateThresholds(10));
+    expect(outcome.kept).toHaveLength(INSIGHT_GATE.maxInsights);
+    expect(outcome.dropped).toEqual([{ index: 5, reasons: ["over_limit"] }]);
+  });
+
+  it("logs counts and positions only", () => {
+    const outcome = gateInsights([insight("Private title", [1]), insight("spread", [1, 2, 3])], pool, days, gateThresholds(10));
+    const line = gateLogLine(outcome, 10, gateThresholds(10));
+    expect(JSON.parse(line)).toEqual({
+      event: "insight_gate",
+      takeCount: 10,
+      minEntries: 3,
+      proposed: 2,
+      kept: 1,
+      reasonCounts: { too_few_entries: 1, too_few_days: 1, span_too_short: 1, burst_dominated: 1 },
+      dropped: [{ index: 1, reasons: ["too_few_entries", "too_few_days", "span_too_short", "burst_dominated"] }],
+    });
+    expect(line).not.toContain("Private title");
+    expect(line).not.toContain("spread");
+  });
+});
+
+
+describe("parseMemoryReply (GOO-1005 telemetry)", () => {
+  it("reports each kept insight's 1-based position in the raw reply and the raw count", () => {
+    const r = parseMemoryReply(
+      '{"summary":"S","insights":[null,{"title":"","body":"b"},{"title":"t","body":"b"},"x",{"title":"u","body":"c"}]}',
+    );
+    expect(r.memory.insights.map((i) => i.title)).toEqual(["t", "u"]);
+    expect(r.replyIndices).toEqual([3, 5]);
+    expect(r.proposed).toBe(5);
+  });
+
+  it("reports zero proposals for a reply without an insights array, or not JSON", () => {
+    expect(parseMemoryReply('{"summary":"S"}')).toMatchObject({ replyIndices: [], proposed: 0 });
+    expect(parseMemoryReply('{"summary":"S","insights":"nope"}')).toMatchObject({ replyIndices: [], proposed: 0 });
+    expect(parseMemoryReply("not json")).toMatchObject({ replyIndices: [], proposed: 0 });
+  });
+
+  it("parseMemory is its memory", () => {
+    const raw = '{"summary":"S","insights":[null,{"title":"t","body":"b"}]}';
+    expect(parseMemory(raw)).toEqual(parseMemoryReply(raw).memory);
+  });
+});
+
+describe("gateInsights with raw reply positions (GOO-1005 telemetry)", () => {
+  const pool = ["a", "b", "c"].map((id) => ({ id, summary: null, themes: null, created_at: null }));
+  const days = new Map([
+    ["a", "2026-09-01"],
+    ["b", "2026-09-04"],
+    ["c", "2026-09-08"],
+  ]);
+  const insight = (title: string, sourceEntries: number[]): GeneratedInsight => ({
+    type: "pattern",
+    title,
+    body: "b",
+    detailBody: null,
+    priority: 3,
+    sourceEntries,
+    sourceParts: [],
+  });
+
+  it("numbers drops by raw position and adds the filtered positions as malformed, in order", () => {
+    const outcome = gateInsights([insight("one", [1]), insight("spread", [1, 2, 3])], pool, days, gateThresholds(10), {
+      indices: [2, 4],
+      proposed: 4,
+    });
+    expect(outcome.kept.map((k) => k.title)).toEqual(["spread"]);
+    expect(outcome.dropped).toEqual([
+      { index: 1, reasons: ["malformed"] },
+      { index: 2, reasons: ["too_few_entries", "too_few_days", "span_too_short", "burst_dominated"] },
+      { index: 3, reasons: ["malformed"] },
+    ]);
+    const line = JSON.parse(gateLogLine(outcome, 10, gateThresholds(10)));
+    expect(line).toMatchObject({ proposed: 4, kept: 1 });
+    expect(line.reasonCounts.malformed).toBe(2);
+  });
+
+  it("logs zeros for an empty reply", () => {
+    const outcome = gateInsights([], pool, days, gateThresholds(10), { indices: [], proposed: 0 });
+    expect(JSON.parse(gateLogLine(outcome, 10, gateThresholds(10)))).toEqual({
+      event: "insight_gate",
+      takeCount: 10,
+      minEntries: 3,
+      proposed: 0,
+      kept: 0,
+      reasonCounts: {},
+      dropped: [],
+    });
   });
 });

@@ -24,9 +24,14 @@ over — and a user has one current memory, not a history of versions.
 Alongside the memory, the app surfaces a small number of **insights** for the user to read: each has a
 brief headline and short card body plus an optional expanded, warm, non-clinical explanation about a
 pattern, a theme, a piece of growth, or something tender. The model cites the numbered entries and
-parts it relied on; only valid references are persisted. Insights are visually distinguished by kind,
-ordered by importance, and tracked as read or unread. The current set replaces the previous one when
-a new synthesis produces insights; a synthesis that produces none leaves the existing ones untouched.
+parts it relied on; only valid references are persisted. An insight is a trend across entries, never a
+reflection of one entry (GOO-1004). It must cite at least clamp(ceil(5% of the user's takes), 3, 6) of
+the user's own takes. Those takes must fall on at least 3 different days spanning a week or more, with
+no day supplying more than half. Imports are not counted. A proposed insight below that bar is
+dropped. Insights are visually distinguished by kind, ordered by importance, and tracked as read or
+unread. The current set replaces the previous one when a new synthesis produces at least one
+insight that passes. When none passes, nothing new is written. The user's existing insights are
+re-checked against the same bar, and any that fail it are expired rather than kept.
 
 Both are explicitly reflective, not clinical. Neither diagnoses, assesses clinical risk, nor
 recommends treatment — they describe trends grounded in what the user actually wrote.
@@ -81,14 +86,17 @@ principle: a user who already had a memory should never lose it to a bad regener
       warm, non-clinical sentences.
 - [x] An insight can include a longer explanation and explicit links to the entries and parts used
       to support it; invalid model references are discarded rather than stored.
+- [x] Every insight shown is a cross-entry trend: it cites at least clamp(ceil(5% of takes), 3, 6) of
+      the user's takes, from 3 or more days spanning a week or more, with no day over half (GOO-1005).
 - [x] Insights are distinguished by kind, ordered by importance, and can be marked as read.
 - [x] Neither the forecast nor the memory diagnoses, assesses clinical risk, or recommends treatment.
 - [x] The user's entry analysis is complete and available before any of this longitudinal work
       begins, so they never wait on it.
 - [x] A failure to produce a forecast, a memory, or insights leaves the user's analysed entry intact
       and unaffected.
-- [x] A refresh that produces nothing usable leaves the user's previous forecast, memory, and
-      insights in place rather than blanking them.
+- [x] A refresh that produces nothing usable leaves the user's previous forecast and memory in place
+      rather than blanking them. Previous insights stay only while they still pass the evidence bar;
+      those that no longer pass are expired (GOO-1005).
 - [x] A user only ever sees their own forecast, memory, and insights.
 
 ## Related

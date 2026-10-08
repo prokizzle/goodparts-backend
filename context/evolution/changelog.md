@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-08 — Insights must be cross-entry trends: evidence gate (GOO-1005, GOO-1004 PR 1)
+
+- `worker/src/stages/insight-gate.ts` holds `INSIGHT_GATE`. An insight needs at least
+  clamp(ceil(5% of N), 3, 6) cited entries, where N is the user's enriched takes (imports are
+  excluded and not citable). Those entries must fall on 3 or more UTC days spanning 7 or more
+  days, with no day supplying more than half. The synthesize stage drops failing insights after
+  parsing and logs content-free reasons (`insight_gate` JSON line). `key_insights` lists only
+  active, passing titles.
+- When at least one insight passes, the set is replaced under a per-user advisory lock. When none
+  passes (including a malformed reply or one with no summary), nothing new is written. Under the
+  same lock, the user's existing active insights are re-checked against the full gate. Those that
+  fail are expired; nothing is deleted. `key_insights` keeps only the survivors. In post-enrichment, LATEST gets its summary and themes
+  from `public.entries`; until now it reached the model as "(no summary)".
+- The prompt asks for 0-4 cross-entry insights, states the bar and adds a HISTORY line. The pool
+  is at most 24 takes: LATEST, the 6 newest, one per active day over 90 days, and up to 8
+  similar entries at least 7 days older with cosine distance ≤ 0.6. The eval mirrors this and
+  adds gate assertions plus burst and spread fixtures.
+- Migration `20261008000020`:
+  - `insight_meets_evidence_floor` (3 entries, 2 UTC days) is the backstop, deliberately looser
+    than the gate. A sync test pins it.
+  - An AFTER DELETE statement trigger on `insight_entries`, and a deferred commit-time trigger
+    on new `insights`, expire an insight that falls below the backstop. The commit-time trigger
+    covers the window between the auto-applied migration and the worker redeploy.
+  - A data step expires every current insight below the floor (all 22 in prod).
+  - Nothing is deleted.
+- Deploy order: merge (the migration auto-applies), redeploy the worker, then run the owner's
+  account once. Check every new insight cites at least minEntries entries over at least 3 days
+  spanning 7 or more. minEntries is clamp(ceil(0.05 × N), 3, 6) for the owner's enriched take
+  count N at run time, also read from that run's `insight_gate` log line. Do not assume a fixed
+  number.
+
 ## 2026-10-07 — Cloud collection disclosure 2026-10-08 (layered consent); 2026-10-07 retired (GOO-1003)
 
 - `20261008000010_cloud_collection_disclosure_layered.sql` seeds `('collection', 'goodparts',

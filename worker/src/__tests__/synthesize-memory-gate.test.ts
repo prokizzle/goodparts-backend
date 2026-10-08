@@ -1,0 +1,694 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vitest";
+
+/**
+ * GOO-1005: the synthesize stage stores only insights that pass the evidence gate, keeps the
+ * existing set when none pass, serialises its write per user, and sees the LATEST entry's own
+ * summary in post-enrichment. postgres.js is doubled at the tag and routed by query text.
+ *
+ * Every id, date and summary here is synthetic.
+ */
+vi.mock("../db.ts", () => ({ sql: vi.fn() }));
+vi.mock("../llm.ts", () => ({
+  chat: vi.fn(),
+  extractJsonObject: JSON.parse,
+  toVectorLiteral: (v: number[]) => `[${v.join(",")}]`,
+}));
+
+import { sql } from "../db.ts";
+import { chat } from "../llm.ts";
+import { synthesizeMemoryStage } from "../stages/synthesize-memory.ts";
+import type { StageContext } from "../stages/types.ts";
+import { TAKES_ONLY } from "./sql-predicates.ts";
+
+const sqlMock = sql as unknown as Mock & { begin: Mock };
+
+const USER = "user-synthetic";
+const LATEST = "e-latest";
+
+const ctx = (): StageContext => ({ entryId: LATEST, userId: USER, transcript: "a calm take", cleanedTranscript: null });
+
+/** Newest takes after LATEST, one per day going back from Sep 20. */
+const NEWEST: ReadonlyArray<{ id: string; summary: string; themes: string[]; created_at: string }> = Array.from({ length: 6 }, (_, i) => ({
+  id: `e-new-${i + 1}`,
+  summary: `Synthetic recent summary ${i + 1}`,
+  themes: ["work"],
+  created_at: `2026-09-${String(19 - i * 2).padStart(2, "0")}T08:00:00Z`,
+}));
+
+/** The UTC day public.entries holds for each citable take. Imports are absent: not citable. */
+const DAYS: Record<string, string> = {
+  [LATEST]: "2026-09-20",
+  "e-new-1": "2026-09-19",
+  "e-new-2": "2026-09-17",
+  "e-new-3": "2026-09-15",
+  "e-new-4": "2026-09-13",
+  "e-new-5": "2026-09-11",
+  "e-new-6": "2026-09-09",
+};
+
+interface Recorded {
+  text: string;
+  values: unknown[];
+}
+
+let newest: ReadonlyArray<(typeof NEWEST)[number]>;
+let outer: Recorded[];
+let inner: Recorded[];
+let stats: { take_count: number; first_day: string | null; last_day: string | null };
+let current: { summary: string; key_insights: string[]; recurring_themes: string[]; trigger_patterns: string[] } | null;
+let latestRow: { summary: string | null; themes: string[] | null; written_at: string | null };
+/** The user's insights as public.insights holds them, with the entry ids insight_entries cites. */
+interface StoredInsight {
+  id: string;
+  title: string;
+  entryIds: string[];
+  expired?: boolean;
+}
+let stored: StoredInsight[];
+/** Shorthand: stored insights that pass the full gate at N=64 (4 entries, 4 days, 9-day span). */
+const PASSING_EVIDENCE = [LATEST, "e-new-1", "e-new-3", "e-new-5"];
+const setActive = (titles: string[]) => {
+  stored = titles.map((title, i) => ({ id: `ins-old-${i + 1}`, title, entryIds: PASSING_EVIDENCE }));
+};
+const activeRows = () => stored.filter((s) => !s.expired);
+
+const ACTIVE_READ = /from public\.insights where user_id = \? and \(expires_at is null or expires_at > now\(\)\)/;
+/** GOO-1005 keep-on-fail: the active insights with their cited entry ids, read under the lock. */
+const EVIDENCE_READ = /from public\.insights i left join public\.insight_entries ie/;
+const EXPIRE = /update public\.insights set expires_at = now\(\)/;
+
+const flat = (strings: TemplateStringsArray) => strings.join("?").replace(/\s+/g, " ");
+
+function citedDays(values: unknown[]): unknown[] {
+  const ids = values.find((v) => Array.isArray(v)) as string[];
+  return ids.filter((id) => DAYS[id]).map((id) => ({ id, day: DAYS[id] }));
+}
+
+function routeOuter(text: string, values: unknown[]): unknown[] {
+  if (ACTIVE_READ.test(text)) return activeRows().map(({ title }) => ({ title }));
+  if (text.includes("from public.memory")) return current ? [current] : [];
+  if (text.includes("as written_at")) return [latestRow];
+  if (text.includes("as take_count")) return [stats];
+  if (text.includes("id <>") && text.includes("order by created_at desc")) return [...newest];
+  if (text.includes("as day") && text.includes("any(")) return citedDays(values);
+  return [];
+}
+
+function routeInner(text: string, values: unknown[]): unknown[] {
+  if (ACTIVE_READ.test(text)) return activeRows().map(({ title }) => ({ title }));
+  if (EVIDENCE_READ.test(text)) {
+    // The query's own filter decides what is active; an unfiltered read would see expired rows too.
+    const rows = /\(i\.expires_at is null or i\.expires_at > now\(\)\)/.test(text) ? activeRows() : stored;
+    return rows.map(({ id, title, entryIds }) => ({ id, title, entry_ids: entryIds }));
+  }
+  if (text.includes("as day") && text.includes("any(")) return citedDays(values);
+  if (text.includes("select 1 from public.entries")) return [{ "?column?": 1 }];
+  if (text.includes("insert into public.insights")) return [{ id: `ins-${inner.length}` }];
+  return [];
+}
+
+function insightReply(insights: { title: string; sourceEntries: number[] }[]): string {
+  return JSON.stringify({
+    summary: "You keep returning to rest.",
+    insights: insights.map((i) => ({ type: "pattern", body: "A synthetic card body.", priority: 2, ...i })),
+  });
+}
+
+const innerTexts = () => inner.map((r) => r.text);
+const memoryInsert = () => inner.find((r) => r.text.includes("insert into public.memory"))!;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  newest = NEWEST;
+  outer = [];
+  inner = [];
+  stats = { take_count: 64, first_day: "2026-07-06", last_day: "2026-09-20" };
+  current = { summary: "Before", key_insights: ["Old pattern"], recurring_themes: [], trigger_patterns: [] };
+  latestRow = { summary: "Synthetic latest summary", themes: ["rest", "sleep"], written_at: "2026-09-20T08:00:00Z" };
+  setActive(["Old pattern"]);
+  sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const text = flat(strings);
+    outer.push({ text, values });
+    return routeOuter(text, values);
+  });
+  sqlMock.begin = vi.fn(async (transaction: (tx: Mock) => Promise<void>) => {
+    const tx = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = flat(strings);
+      inner.push({ text, values });
+      return routeInner(text, values);
+    });
+    return transaction(tx as unknown as Mock);
+  });
+  vi.spyOn(console, "info").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("LATEST in post-enrichment (no ctx.analysis)", () => {
+  it("loads the entry's own summary and themes from public.entries", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    const latestBlock = user.slice(user.indexOf("LATEST ENTRY:"));
+    expect(latestBlock).toContain("Summary: Synthetic latest summary");
+    expect(latestBlock).not.toContain("(no summary)");
+    expect(latestBlock).toContain("- Themes: rest, sleep");
+  });
+
+  it("reads LATEST owner-scoped", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+    const read = outer.find((r) => r.text.includes("as written_at"))!;
+    expect(read.text).toContain("user_id =");
+    expect(read.values).toContain(USER);
+  });
+});
+
+describe("HISTORY and the stated bar", () => {
+  it("states the take count, first and last dates and the computed minEntries", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    expect(user).toContain("HISTORY:");
+    expect(user).toContain("64 journal entries, written 2026-07-06 to 2026-09-20");
+    expect(user).toContain("cite at least 4 entries");
+  });
+
+  it("says the earlier-day entries are a bounded sample, not every day", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    expect(user).toContain(
+      "- RECENT ENTRIES holds the newest entries, then one entry from each of up to 10 earlier days in the last 90 days.",
+    );
+    expect(user).not.toContain("each earlier day they wrote on");
+  });
+
+  it("counts takes only, enriched only, under this user", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run(ctx());
+    const count = outer.find((r) => r.text.includes("as take_count"))!;
+    expect(count.text).toMatch(TAKES_ONLY);
+    expect(count.text).toContain("status = 'enriched'");
+    expect(count.values).toContain(USER);
+  });
+});
+
+describe("the evidence gate", () => {
+  // Prompt numbering: [1] LATEST, [2..7] NEWEST. N=64 -> minEntries 4.
+  it("stores an insight that passes and drops one that fails", async () => {
+    vi.mocked(chat).mockResolvedValue(
+      insightReply([
+        { title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] },
+        { title: "One entry only", sourceEntries: [2] },
+      ]),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    const inserted = inner.filter((r) => r.text.includes("insert into public.insights"));
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0]!.values).toContain("Rest keeps returning");
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(true);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+
+    const evidence = inner.find((r) => r.text.includes("insert into public.insight_entries"))!;
+    expect(evidence.values).toContainEqual([LATEST, "e-new-1", "e-new-3", "e-new-5"]);
+  });
+
+  it("reads the cited days from enriched takes under this user", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+    const days = outer.find((r) => r.text.includes("as day") && r.text.includes("any("))!;
+    expect(days.text).toMatch(TAKES_ONLY);
+    expect(days.text).toContain("status = 'enriched'");
+    expect(days.text).toMatch(/at time zone 'UTC'/);
+    expect(days.values).toContain(USER);
+  });
+
+  it("keeps the existing set and deletes nothing when no insight passes", async () => {
+    vi.mocked(chat).mockResolvedValue(
+      insightReply([
+        { title: "Same afternoon", sourceEntries: [1, 2] },
+        { title: "Uncited", sourceEntries: [] },
+      ]),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+    expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
+    // The memory row still updates, and its key_insights stay the kept set's titles.
+    expect(memoryInsert().values).toContainEqual(["Old pattern"]);
+  });
+});
+
+describe("key_insights names passing insights only", () => {
+  // Migration A expired every pre-gate insight but left memory.key_insights naming them.
+  const failing = () => insightReply([{ title: "Same afternoon", sourceEntries: [1, 2] }]);
+
+  it("on keep-on-fail writes the still-active insights' titles, not the stored key_insights", async () => {
+    current = { summary: "Before", key_insights: ["Expired pre-gate title"], recurring_themes: [], trigger_patterns: [] };
+    setActive(["Still active pattern"]);
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(memoryInsert().values).toContainEqual(["Still active pattern"]);
+    expect(memoryInsert().values).not.toContainEqual(["Expired pre-gate title"]);
+  });
+
+  it("on keep-on-fail writes [] when the user has no active insight", async () => {
+    current = { summary: "Before", key_insights: ["Expired pre-gate title"], recurring_themes: [], trigger_patterns: [] };
+    setActive([]);
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(memoryInsert().values).toContainEqual([]);
+    expect(memoryInsert().values).not.toContainEqual(["Expired pre-gate title"]);
+  });
+
+  it("reads the active insights inside the transaction, after the lock, owner-scoped", async () => {
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    const read = texts.findIndex((t) => EVIDENCE_READ.test(t));
+    expect(read).toBeGreaterThan(lock);
+    expect(read).toBeLessThan(texts.findIndex((t) => t.includes("insert into public.memory")));
+    expect(inner[read]!.values).toContain(USER);
+  });
+
+  it("hands the model the active insights' titles as keyInsights, not the stored key_insights", async () => {
+    current = { summary: "Before", key_insights: ["Expired pre-gate title"], recurring_themes: [], trigger_patterns: [] };
+    setActive(["Still active pattern"]);
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    expect(user).toContain('"keyInsights":["Still active pattern"]');
+    expect(user).not.toContain("Expired pre-gate title");
+  });
+
+  it("hands the model no keyInsights when none are active", async () => {
+    current = { summary: "Before", key_insights: ["Expired pre-gate title"], recurring_themes: [], trigger_patterns: [] };
+    setActive([]);
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const user = vi.mocked(chat).mock.calls[0]![0].user;
+    expect(user).toContain('"keyInsights":[]');
+    expect(user).not.toContain("Expired pre-gate title");
+  });
+
+  it("does not count an entry the database does not hold as an enriched take (an import)", async () => {
+    // [1,2,4] pass on their own only with a 4th entry; the import-like id is not in DAYS.
+    newest = NEWEST.map((row, i) => (i === 5 ? { ...row, id: "e-import" } : row));
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Padded with an import", sourceEntries: [1, 2, 4, 7] }]));
+    await synthesizeMemoryStage.run(ctx());
+    expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
+  });
+
+  it("stores at most four insights", async () => {
+    const passing = [1, 2, 4, 6];
+    vi.mocked(chat).mockResolvedValue(
+      insightReply(Array.from({ length: 5 }, (_, i) => ({ title: `Pattern ${i + 1}`, sourceEntries: passing }))),
+    );
+    await synthesizeMemoryStage.run(ctx());
+    expect(inner.filter((r) => r.text.includes("insert into public.insights"))).toHaveLength(4);
+  });
+
+  it("logs drop reasons content-free: counts and indices, never titles or text", async () => {
+    vi.mocked(chat).mockResolvedValue(
+      insightReply([
+        { title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] },
+        { title: "Secret title", sourceEntries: [2] },
+      ]),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    const lines = vi.mocked(console.info).mock.calls.map((c) => String(c[0]));
+    const line = lines.find((l) => l.includes("insight_gate"));
+    expect(line).toBeDefined();
+    const parsed = JSON.parse(line!);
+    expect(parsed).toMatchObject({
+      event: "insight_gate",
+      takeCount: 64,
+      minEntries: 4,
+      proposed: 2,
+      kept: 1,
+      reasonCounts: { too_few_entries: 1, too_few_days: 1, span_too_short: 1, burst_dominated: 1 },
+    });
+    // index is the insight's 1-based position in the model's reply.
+    expect(parsed.dropped).toEqual([
+      { index: 2, reasons: ["too_few_entries", "too_few_days", "span_too_short", "burst_dominated"] },
+    ]);
+    expect(line).not.toContain("Secret title");
+    expect(line).not.toContain("Rest keeps returning");
+    expect(line).not.toContain("synthetic card body");
+    expect(line).not.toContain(USER);
+  });
+});
+
+describe("keep-on-fail re-validates the active set against the full gate", () => {
+  // An old worker's insight written between the migration and the redeploy passes the looser SQL
+  // backstop (3 entries, 2 days) but not the gate. Keep-on-fail must not keep it forever.
+  const failing = () => insightReply([{ title: "Same afternoon", sourceEntries: [1, 2] }]);
+  const BACKSTOP_ONLY = ["e-new-1", "e-new-2", "e-new-3"]; // 3 entries, 3 days, 4-day span: fails span
+
+  const expireCalls = () => inner.filter((r) => EXPIRE.test(r.text));
+
+  it("expires an active below-gate insight and leaves it out of key_insights", async () => {
+    stored = [
+      { id: "ins-good", title: "Spread pattern", entryIds: PASSING_EVIDENCE },
+      { id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY },
+    ];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const expire = expireCalls();
+    expect(expire).toHaveLength(1);
+    expect(expire[0]!.values).toContainEqual(["ins-weak"]);
+    expect(expire[0]!.values).toContain(USER);
+    expect(memoryInsert().values).toContainEqual(["Spread pattern"]);
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+  });
+
+  it("expires an insight with no cited evidence at all", async () => {
+    stored = [{ id: "ins-bare", title: "Uncited", entryIds: [] }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-bare"]);
+    expect(memoryInsert().values).toContainEqual([]);
+  });
+
+  it("does not count a cited id that is not this user's enriched take", async () => {
+    // e-import is absent from DAYS: the database does not hold it as an enriched take.
+    stored = [{ id: "ins-padded", title: "Padded", entryIds: [LATEST, "e-new-1", "e-new-3", "e-import"] }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-padded"]);
+    const days = inner.find((r) => r.text.includes("as day") && r.text.includes("any("))!;
+    expect(days.text).toMatch(TAKES_ONLY);
+    expect(days.text).toContain("status = 'enriched'");
+    expect(days.values).toContain(USER);
+  });
+
+  it("keeps and lists an active insight that passes, expiring nothing", async () => {
+    stored = [{ id: "ins-good", title: "Spread pattern", entryIds: PASSING_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()).toHaveLength(0);
+    expect(memoryInsert().values).toContainEqual(["Spread pattern"]);
+  });
+
+  it("uses this run's N for the bar", async () => {
+    // At N=101 minEntries is 6, so four well-spread entries no longer pass.
+    stats = { take_count: 101, first_day: "2026-05-01", last_day: "2026-09-20" };
+    stored = [{ id: "ins-four", title: "Four entries", entryIds: PASSING_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-four"]);
+    expect(memoryInsert().values).toContainEqual([]);
+  });
+
+  it("leaves already-expired insights untouched", async () => {
+    stored = [
+      { id: "ins-gone", title: "Expired earlier", entryIds: BACKSTOP_ONLY, expired: true },
+      { id: "ins-good", title: "Spread pattern", entryIds: PASSING_EVIDENCE },
+    ];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()).toHaveLength(0);
+    expect(memoryInsert().values).toContainEqual(["Spread pattern"]);
+  });
+
+  it("expires by id under this user, only rows still active, and never deletes", async () => {
+    stored = [{ id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const expire = expireCalls()[0]!;
+    expect(expire.text).toContain("user_id = ?");
+    expect(expire.text).toContain("id = any(");
+    expect(expire.text).toContain("(expires_at is null or expires_at > now())");
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+  });
+
+  it("re-validates after the lock and before the memory write, inside the transaction", async () => {
+    stored = [{ id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY }];
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    const read = texts.findIndex((t) => EVIDENCE_READ.test(t));
+    const days = texts.findIndex((t) => t.includes("as day") && t.includes("any("));
+    const expire = texts.findIndex((t) => EXPIRE.test(t));
+    const write = texts.findIndex((t) => t.includes("insert into public.memory"));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(read).toBeGreaterThan(lock);
+    expect(days).toBeGreaterThan(read);
+    expect(expire).toBeGreaterThan(days);
+    expect(write).toBeGreaterThan(expire);
+    expect(inner[read]!.values).toContain(USER);
+    expect(inner[read]!.text).toContain("i.user_id = ?");
+    // Nothing on the outer connection expires insights.
+    expect(outer.some((r) => EXPIRE.test(r.text))).toBe(false);
+  });
+
+  it("does not re-validate when an insight passed (the set is replaced instead)", async () => {
+    stored = [{ id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY }];
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(false);
+    expect(expireCalls()).toHaveLength(0);
+  });
+});
+
+describe("insight_gate telemetry", () => {
+  const gateLine = () => {
+    const line = vi
+      .mocked(console.info)
+      .mock.calls.map((c) => String(c[0]))
+      .find((l) => l.includes("insight_gate"));
+    return line === undefined ? undefined : JSON.parse(line);
+  };
+  const reply = (insights: unknown[], summary = "You keep returning to rest.") =>
+    JSON.stringify({ summary, insights });
+  const card = (title: string, sourceEntries: number[]) => ({ type: "pattern", title, body: "A synthetic card body.", sourceEntries });
+
+  it("numbers proposals by their position in the raw reply and counts filtered ones as malformed", async () => {
+    vi.mocked(chat).mockResolvedValue(
+      reply([null, card("", [1]), card("Rest keeps returning", [1, 2, 4, 6]), card("One entry", [2])]),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    const line = gateLine();
+    expect(line).toMatchObject({ proposed: 4, kept: 1 });
+    expect(line.reasonCounts).toEqual({
+      malformed: 2,
+      too_few_entries: 1,
+      too_few_days: 1,
+      span_too_short: 1,
+      burst_dominated: 1,
+    });
+    expect(line.dropped).toEqual([
+      { index: 1, reasons: ["malformed"] },
+      { index: 2, reasons: ["malformed"] },
+      { index: 4, reasons: ["too_few_entries", "too_few_days", "span_too_short", "burst_dominated"] },
+    ]);
+  });
+
+  it("logs when every proposal was filtered out", async () => {
+    vi.mocked(chat).mockResolvedValue(reply(["a string", { title: "No body" }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(gateLine()).toEqual({
+      event: "insight_gate",
+      takeCount: 64,
+      minEntries: 4,
+      proposed: 2,
+      kept: 0,
+      reasonCounts: { malformed: 2 },
+      dropped: [
+        { index: 1, reasons: ["malformed"] },
+        { index: 2, reasons: ["malformed"] },
+      ],
+    });
+  });
+
+  it("logs when every proposal was filtered out and the reply had no summary", async () => {
+    vi.mocked(chat).mockResolvedValue(reply([{ title: "No body" }], ""));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(gateLine()).toMatchObject({ proposed: 1, kept: 0, reasonCounts: { malformed: 1 } });
+  });
+
+  it("logs zeros when the reply proposed nothing", async () => {
+    vi.mocked(chat).mockResolvedValue(reply([]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(gateLine()).toEqual({
+      event: "insight_gate",
+      takeCount: 64,
+      minEntries: 4,
+      proposed: 0,
+      kept: 0,
+      reasonCounts: {},
+      dropped: [],
+    });
+  });
+
+  it("logs zeros when the reply was not JSON", async () => {
+    vi.mocked(chat).mockResolvedValue("not json at all");
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(gateLine()).toMatchObject({ proposed: 0, kept: 0, reasonCounts: {}, dropped: [] });
+  });
+
+  it("stays content-free with malformed proposals", async () => {
+    vi.mocked(chat).mockResolvedValue(reply([{ title: "Secret malformed title" }, card("Secret kept title", [1, 2, 4, 6])]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const raw = JSON.stringify(gateLine());
+    expect(raw).not.toContain("Secret");
+    expect(raw).not.toContain("synthetic card body");
+    expect(raw).not.toContain(USER);
+    expect(raw).not.toContain("e-new");
+  });
+});
+
+describe("the write", () => {
+  it("takes a per-user advisory lock inside the transaction before replacing insights", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    const remove = texts.findIndex((t) => t.includes("delete from public.insights"));
+    expect(lock).toBeGreaterThanOrEqual(0);
+    expect(lock).toBeLessThan(remove);
+    expect(inner[lock]!.values).toContain(USER);
+  });
+
+  it("takes the lock even when nothing passes", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "One entry", sourceEntries: [1] }]));
+    await synthesizeMemoryStage.run(ctx());
+    expect(innerTexts().some((t) => t.includes("pg_advisory_xact_lock(hashtext("))).toBe(true);
+  });
+});
+
+describe("a reply with nothing usable still re-validates the active set", () => {
+  // The early return for a malformed reply, or one with no summary and no passing insight, used to
+  // skip keep-on-fail's re-validation, so an old worker's backstop-only insight survived it.
+  const BACKSTOP_ONLY = ["e-new-1", "e-new-2", "e-new-3"];
+  const MEMORY_UPDATE = /update public\.memory set key_insights = \?/;
+  const memoryUpdates = () => inner.filter((r) => MEMORY_UPDATE.test(r.text));
+  const noSummary = () =>
+    JSON.stringify({ summary: "", insights: [{ type: "pattern", title: "Same afternoon", body: "A synthetic card body.", sourceEntries: [1, 2] }] });
+
+  beforeEach(() => {
+    stored = [
+      { id: "ins-good", title: "Spread pattern", entryIds: PASSING_EVIDENCE },
+      { id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY },
+    ];
+  });
+
+  for (const [name, reply] of [
+    ["a malformed reply", () => "not json at all"],
+    ["a reply with no summary and no passing insight", noSummary],
+  ] as const) {
+    describe(name, () => {
+      it("expires a below-gate active insight and writes the survivors to key_insights", async () => {
+        vi.mocked(chat).mockResolvedValue(reply());
+        await synthesizeMemoryStage.run(ctx());
+
+        const expire = inner.filter((r) => EXPIRE.test(r.text));
+        expect(expire).toHaveLength(1);
+        expect(expire[0]!.values).toContainEqual(["ins-weak"]);
+        const update = memoryUpdates();
+        expect(update).toHaveLength(1);
+        expect(update[0]!.values).toEqual([["Spread pattern"], USER]);
+        expect(update[0]!.text).toContain("where user_id = ?");
+      });
+
+      it("never overwrites the summary or any other memory field, and inserts no memory row", async () => {
+        vi.mocked(chat).mockResolvedValue(reply());
+        await synthesizeMemoryStage.run(ctx());
+
+        const memoryWrites = inner.filter((r) => /public\.memory/.test(r.text));
+        expect(memoryWrites).toHaveLength(1);
+        expect(memoryWrites[0]!.text).not.toMatch(/insert|summary|active_parts|recurring_themes|trigger_patterns|growth_areas/);
+      });
+
+      it("inserts nothing when the user has no memory row (an update, never an upsert)", async () => {
+        current = null;
+        vi.mocked(chat).mockResolvedValue(reply());
+        await synthesizeMemoryStage.run(ctx());
+
+        expect(innerTexts().some((t) => t.includes("insert into public.memory"))).toBe(false);
+        expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
+        expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+      });
+
+      it("takes the per-user lock first, then re-validates, then writes key_insights", async () => {
+        vi.mocked(chat).mockResolvedValue(reply());
+        await synthesizeMemoryStage.run(ctx());
+
+        const texts = innerTexts();
+        const owned = texts.findIndex((t) => t.includes("select 1 from public.entries"));
+        const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+        const read = texts.findIndex((t) => EVIDENCE_READ.test(t));
+        const expire = texts.findIndex((t) => EXPIRE.test(t));
+        const write = texts.findIndex((t) => MEMORY_UPDATE.test(t));
+        expect(owned).toBeGreaterThanOrEqual(0);
+        expect(lock).toBeGreaterThan(owned);
+        expect(read).toBeGreaterThan(lock);
+        expect(expire).toBeGreaterThan(read);
+        expect(write).toBeGreaterThan(expire);
+        expect(inner[lock]!.values).toContain(USER);
+        expect(outer.some((r) => EXPIRE.test(r.text) || MEMORY_UPDATE.test(r.text))).toBe(false);
+      });
+    });
+  }
+
+  it("still writes nothing for a crisis entry", async () => {
+    vi.mocked(chat).mockResolvedValue("not json at all");
+    await synthesizeMemoryStage.run({ ...ctx(), transcript: "I want to die" });
+    expect(sqlMock.begin).not.toHaveBeenCalled();
+  });
+
+  it("leaves the passing path a full upsert that replaces the set without re-validating", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(memoryUpdates()).toHaveLength(0);
+    expect(memoryInsert().values).toContain("You keep returning to rest.");
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(false);
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(true);
+  });
+});
+
+describe("echo retrieval bound", () => {
+  it("asks for takes written at least 7 days before LATEST, the bound itself included", async () => {
+    vi.mocked(chat).mockResolvedValue(insightReply([]));
+    await synthesizeMemoryStage.run({ ...ctx(), embedding: [0.1, 0.2] });
+
+    const query = inner.find((r) => r.text.includes("from public.entries") && r.text.includes("<=>"))!;
+    expect(query).toBeDefined();
+    const bound = new Date("2026-09-13T08:00:00Z").getTime();
+    expect(query.values.filter((v) => v instanceof Date && v.getTime() === bound).length).toBeGreaterThanOrEqual(2);
+    const parts = query.text.split("?");
+    const at = parts.findIndex((part, i) => i > 0 && part.startsWith("::boolean and (case"));
+    expect(query.values[at - 1]).toBe(true);
+  });
+});

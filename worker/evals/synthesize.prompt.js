@@ -5,6 +5,7 @@
 // as buildPrompt writes it, with depthGate.ts's reflection instructions. The checks live in
 // worker/src/__tests__/stage-eval-prompt-sync.test.ts: promptfoo cannot import the worker's .ts
 // modules, so the copy is checked rather than shared.
+import { INSIGHT_GATE, gateThresholds } from "./insight-gate.js";
 //
 // Production appends the user's parts roster to SYSTEM and the persons roster to the user turn
 // when the user has corrections. The eval runs without, which is a user with none.
@@ -15,6 +16,7 @@
 //   recent:  [{ id, summary, themes, created_at? }]      (newest first; dated when created_at is set)
 //   latest:  { id, summary, themes, created_at? }        (created_at: written date; absent = undated)
 //   echoes:  [{ id, summary, themes, created_at }]        (optional)
+//   history: { takeCount, firstDay, lastDay }              (optional; production always sends it)
 //   depth:   a depthGate verdict: self_led | blended | exile_forward | crisis
 export const SECOND_PERSON = `Write directly TO the user as "you" — this text is shown to them inside their own journal. Never refer to them as "the speaker", "the user", "the journaler", "the author", or in the third person.`;
 
@@ -41,8 +43,8 @@ context over time. Be compassionate and insightful. Keep the summary under 200 w
 
 ${SECOND_PERSON}
 
-When REFLECTION MODE is not crisis, also surface 2-4 gentle, specific insights about the
-user's patterns, written in that same second-person voice, for display in the app.
+When REFLECTION MODE is not crisis, also surface 0-4 insights, each a pattern across entries,
+written in that same second-person voice, for display in the app.
 
 ${CRISIS_REFLECTION_GUIDANCE}
 Return ONLY valid JSON of this shape:
@@ -63,7 +65,12 @@ Return ONLY valid JSON of this shape:
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
 drew on. When body or detail references a specific entry inline, cite it as (entry N) with
 the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.
+rests on. Never cite an unlisted number.
+
+An insight is a pattern across entries, never a restatement of one entry. Each insight must meet
+the evidence bar stated under HISTORY: enough cited entries, from enough different days, spanning
+enough time, with no more than half of its citations from any one day. An insight that misses the
+bar is discarded. Return fewer insights, or none, rather than stretch a pattern to reach it.
 
 Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
 entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
@@ -99,7 +106,26 @@ function recentDate(createdAt) {
   return date ? `(${date}) ` : "";
 }
 
-export function buildPrompt(current, parts, recent, latest, echoes = [], personsRoster = null, depth = DEPTH.self_led) {
+// synthesize-memory.ts's historySection, verbatim (GOO-1005).
+function historySection(history) {
+  if (!history) return "";
+  const t = gateThresholds(history.takeCount);
+  const n = history.takeCount;
+  const { pool } = INSIGHT_GATE;
+  const span = history.firstDay && history.lastDay ? `, written ${history.firstDay} to ${history.lastDay}` : "";
+  const share = t.maxShareOneDay === 0.5 ? "half" : `${Math.round(t.maxShareOneDay * 100)}%`;
+  const bar =
+    `cite at least ${t.minEntries} entries, from at least ${t.minDistinctDays} different days, spanning at least ` +
+    `${t.minSpanDays} days from the oldest cited entry to the newest, with no more than ${share} from any one day`;
+  return `HISTORY:
+- ${n} journal ${n === 1 ? "entry" : "entries"}${span}.
+- RECENT ENTRIES holds the newest entries, then one entry from each of up to ${pool.perDayMax} earlier days in the last ${pool.perDayDays} days.
+- Evidence bar for each insight: ${bar}.
+
+`;
+}
+
+export function buildPrompt(current, parts, recent, latest, echoes = [], personsRoster = null, depth = DEPTH.self_led, history = null) {
   const currentMemory = current
     ? JSON.stringify({
         summary: current.summary,
@@ -141,7 +167,7 @@ ${currentMemory}
 THEIR PARTS SYSTEM (${parts.length} parts total):
 ${partsList}
 
-RECENT ENTRIES:
+${historySection(history)}RECENT ENTRIES:
 ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
@@ -172,6 +198,7 @@ export default ({ vars }) => [
       json(vars.echoes, []),
       null,
       depthInstruction(vars.depth),
+      json(vars.history, null),
     ),
   },
 ];

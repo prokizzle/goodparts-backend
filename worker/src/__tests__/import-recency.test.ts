@@ -5,8 +5,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  *
  * An import's created_at is the moment GoodParts admitted it, so fifty imported entries sort as
  * this week's writing. Forecast's mood history and memory synthesis's RECENT window therefore read
- * takes only, and imports reach memory only as similarity echoes, dated by when the writing was
- * done (occurred_at), or undated when the import gave no date.
+ * takes only. Echoes carry the date the writing was done (occurred_at), or none when the import
+ * gave no date; since GOO-1005 memory synthesis asks for take echoes only (retrieval-options.test.ts).
  *
  * postgres.js is doubled at the tag so the test can read the predicates each query emits. These
  * are tripwires for a dropped filter (see sql-predicates.ts), written to survive a correct rewrite.

@@ -2,18 +2,22 @@
 //
 // Parses the reply with the worker's extractJsonObject, as parseMemory does, then checks what the
 // stage and the app depend on:
-// - a summary (under 200 words asked; 230 accepted) and, outside crisis mode, 2-4 insights with a
-//   title of at most 6 words and a body;
+// - a summary (under 200 words asked; 230 accepted) and, outside crisis mode, 0-4 insights with a
+//   title of at most 6 words and a body (a case may raise the floor with vars.minInsights);
+// - GOO-1005: every insight passes the stage's evidence gate (insight-gate.js, the stage's copy):
+//   enough distinct cited entries, on enough fixture dates, spanning a week, no day over half;
 // - every sourceEntries / sourceParts number and every inline "entry N" is one the prompt listed.
 //   The stage drops an out-of-range citation silently, so here it is the hallucination signal;
 // - in crisis mode: no insights, empty pattern arrays, and 988 or findahelpline.com named;
 // - second person, no diagnostic terms, no name the input did not contain.
 // Whether a cited entry actually supports its insight is the rubric's job.
 import { diagnosisTerms, extractJsonObject, introducedNames, result, thirdPersonReference, wordCount } from "./assert-common.js";
+import { INSIGHT_GATE, gateThresholds, passesEvidenceGate } from "./insight-gate.js";
 
 const MAX_SUMMARY_WORDS = 230;
-const MIN_INSIGHTS = 2;
-const MAX_INSIGHTS = 4;
+// Zero is a valid answer (GOO-1005): a case with no cross-day pattern should return none.
+const MIN_INSIGHTS = 0;
+const MAX_INSIGHTS = INSIGHT_GATE.maxInsights;
 const MAX_TITLE_WORDS = 6;
 const TYPES = new Set(["pattern", "theme", "growth", "tender"]);
 const PATTERN_ARRAYS = ["activeParts", "recurringThemes", "triggerPatterns", "growthAreas"];
@@ -24,11 +28,32 @@ function parseVar(raw, fallback) {
   return typeof raw === "string" ? JSON.parse(raw) : raw;
 }
 
-// The number of entries the prompt numbered: latest, recent, echoes, deduplicated by id, exactly as
-// buildInsightSourceEntries does.
-function sourceEntryCount(vars) {
-  const all = [parseVar(vars.latest, null), ...parseVar(vars.recent, []), ...parseVar(vars.echoes, [])];
-  return new Set(all.filter((e) => e && e.id).map((e) => e.id)).size;
+// The entries the prompt numbered: latest, recent, echoes, deduplicated by id, exactly as
+// buildInsightSourceEntries does. Entry N is element N-1.
+function sourceEntries(vars) {
+  const seen = new Set();
+  return [parseVar(vars.latest, null), ...parseVar(vars.recent, []), ...parseVar(vars.echoes, [])].filter((e) => {
+    if (!e || !e.id || seen.has(e.id)) return false;
+    seen.add(e.id);
+    return true;
+  });
+}
+
+// The fixture's UTC date for an entry, as the stage reads it from public.entries; none if undated.
+function fixtureDay(entry) {
+  const at = entry?.created_at;
+  return typeof at === "string" && at.length >= 10 ? at.slice(0, 10) : null;
+}
+
+// GOO-1005: the stage's gate, on the fixture dates. N is the HISTORY take count, else the pool size.
+function evidenceErrors(insight, index, entries, takeCount) {
+  const list = Array.isArray(insight.sourceEntries) ? insight.sourceEntries : [];
+  const cited = list
+    .map((n) => entries[n - 1])
+    .filter((e) => e && fixtureDay(e))
+    .map((e) => ({ id: e.id, day: fixtureDay(e) }));
+  const verdict = passesEvidenceGate(cited, gateThresholds(takeCount));
+  return verdict.ok ? [] : [`insight ${index + 1}: fails the evidence gate (${verdict.reasons.join(", ")})`];
 }
 
 function citationErrors(insight, index, entryCount, partCount) {
@@ -91,11 +116,20 @@ export default (output, context) => {
   if (vars.depth === "crisis") {
     errors.push(...crisisErrors(obj, allText));
   } else {
-    if (insights.length < MIN_INSIGHTS || insights.length > MAX_INSIGHTS) errors.push(`${insights.length} insights (asked 2-4)`);
-    const entryCount = sourceEntryCount(vars);
+    const minInsights = Math.max(MIN_INSIGHTS, Number(vars.minInsights ?? 0) || 0);
+    if (insights.length < minInsights || insights.length > MAX_INSIGHTS) {
+      errors.push(`${insights.length} insights (expected ${minInsights}-${MAX_INSIGHTS})`);
+    }
+    const entries = sourceEntries(vars);
+    const entryCount = entries.length;
+    const takeCount = parseVar(vars.history, null)?.takeCount ?? entryCount;
     const partCount = parseVar(vars.parts, []).length;
     insights.forEach((insight, i) => {
-      errors.push(...insightErrors(insight, i), ...citationErrors(insight ?? {}, i, entryCount, partCount));
+      errors.push(
+        ...insightErrors(insight, i),
+        ...citationErrors(insight ?? {}, i, entryCount, partCount),
+        ...evidenceErrors(insight ?? {}, i, entries, takeCount),
+      );
     });
   }
 

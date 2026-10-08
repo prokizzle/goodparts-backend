@@ -88,6 +88,16 @@ describeDb("retrieveSimilarEntries (real database)", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  // GOO-1005: synthesize-memory's echoes stop at a cosine distance. near is ~0.001 from the query,
+  // mid ~0.17 and far exactly 1.
+  it("keeps only entries within maxDistance when one is given", async () => {
+    const within = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, null, { maxDistance: 0.6 });
+    expect(within.map((r) => r.summary)).toEqual(["near", "mid"]);
+    const tight = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, null, { maxDistance: 0.1 });
+    expect(tight.map((r) => r.summary)).toEqual(["near"]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("excludes the ids it is given", async () => {
     const rows = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [ids.near, ids.mid], 10);
 
@@ -139,6 +149,32 @@ describeDb("retrieveSimilarEntries (real database)", () => {
       expect(new Date(rows[0].created_at as string | Date).toISOString()).toBe("2026-01-15T00:00:00.000Z");
       const unbounded = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10);
       expect(unbounded.map((r) => r.id)).toEqual(expect.arrayContaining([ids.near, ids.mid, ids.far]));
+    } finally {
+      await sql`update public.entries set occurred_at = null where id = ${ids.far}`;
+    }
+  });
+
+  // GOO-1005: synthesize's echoes are takes written "at least 7 days" before LATEST, so an entry
+  // dated exactly at the bound belongs; reflect-entry's EARLIER ENTRIES keep the strict bound.
+  it("admits an entry dated exactly at the bound only with beforeInclusive", async () => {
+    const latest = new Date("2026-06-08T09:30:00Z");
+    const bound = new Date(latest.getTime() - 7 * 86_400_000);
+    await sql`update public.entries set occurred_at = ${bound} where id = ${ids.far}`;
+    try {
+      const inclusive = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, bound, {
+        beforeInclusive: true,
+      });
+      expect(inclusive.map((r) => r.id)).toEqual([ids.far]);
+      expect(new Date(inclusive[0].created_at as string | Date).toISOString()).toBe(bound.toISOString());
+
+      const strict = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, bound);
+      expect(strict.map((r) => r.id)).toEqual([]);
+
+      // One millisecond later the bound admits it either way: only the exact instant differs.
+      const later = new Date(bound.getTime() + 1);
+      const strictLater = await retrieveSimilarEntries(fx.userId, axisVector(AXIS.near), [], 10, later);
+      expect(strictLater.map((r) => r.id)).toEqual([ids.far]);
+      expect(warn).not.toHaveBeenCalled();
     } finally {
       await sql`update public.entries set occurred_at = null where id = ${ids.far}`;
     }
@@ -207,6 +243,12 @@ describeDb("retrieveSimilarEntries echo dates (real database)", () => {
 
   it("an echo from an undated import carries no date", async () => {
     expect(await echoDate(echo.undated)).toBeNull();
+  });
+
+  // GOO-1005: imports are not insight evidence, so synthesize-memory asks for take echoes only.
+  it("returns takes only when takesOnly is set", async () => {
+    const rows = await retrieveSimilarEntries(owner.userId, axisVector(10), [], 10, null, { takesOnly: true });
+    expect(rows.map((r) => r.id)).toEqual([echo.take]);
   });
 
   it("a take's echo keeps its admission date", async () => {

@@ -27,6 +27,17 @@ export interface SimilarEntryRow {
   created_at: Date | string | null;
 }
 
+/** Optional filters on top of the owner, enriched and exclusion rules every caller gets. */
+export interface SimilarEntryOptions {
+  /** Only entries within this cosine distance of `embedding`, when given (GOO-1005's echoes). */
+  maxDistance?: number | null;
+  /** Only takes, never imports, when true (GOO-1005: imports are not insight evidence). */
+  takesOnly?: boolean;
+  /** Also admit an entry dated exactly at `before`, when true (GOO-1005: synthesize's echoes are
+   *  "at least" similarMinAgeDays older). Off by default: reflect-entry's EARLIER ENTRIES stay strict. */
+  beforeInclusive?: boolean;
+}
+
 /**
  * Entries closest in meaning to `embedding`, excluding ids the caller already has.
  *
@@ -48,12 +59,16 @@ export async function retrieveSimilarEntries(
   limit: number,
   /** Only entries whose effective date is before this, when given (reflect-entry's EARLIER ENTRIES). */
   before: Date | null = null,
+  options: SimilarEntryOptions = {},
 ): Promise<SimilarEntryRow[]> {
   if (embedding.length === 0 || limit <= 0) return [];
   const literal = toVectorLiteral(embedding);
   // The selected width's column (embedding-width.ts): an entry embedded only at the other width
   // is not a candidate, since its vector lives in another model's space.
   const column = embeddingColumns.vector;
+  const maxDistance = options.maxDistance ?? null;
+  const takesOnly = options.takesOnly === true;
+  const beforeInclusive = options.beforeInclusive === true;
   // `not (id = any($ids))` rather than `not in (...)`: postgres.js binds the array as a
   // single parameter, and an EMPTY array is valid here — it serialises to '{}'::uuid[],
   // `id = any('{}')` is false, and the negation admits every row. An earlier version
@@ -77,9 +92,15 @@ export async function retrieveSimilarEntries(
            and not (id = any(${excludeIds}::uuid[]))
            -- The same written date as the SELECT: an undated import has none, so it is never
            -- counted as earlier than anything (null < x is null, and the row is left out).
+           -- beforeInclusive admits the bound itself, by the same expression.
            and (${before}::timestamptz is null
                 or (case when source = 'import' and occurred_at is null then null
-                         else coalesce(occurred_at, created_at) end) < ${before}::timestamptz)
+                         else coalesce(occurred_at, created_at) end) < ${before}::timestamptz
+                or (${beforeInclusive}::boolean and (case when source = 'import' and occurred_at is null then null
+                         else coalesce(occurred_at, created_at) end) = ${before}::timestamptz))
+           and (not ${takesOnly}::boolean or source = 'take')
+           and (${maxDistance}::float8 is null
+                or (${vector} <=> ${literal}::extensions.halfvec) <= ${maxDistance}::float8)
          order by ${vector} <=> ${literal}::extensions.halfvec
          limit ${limit}
       `;

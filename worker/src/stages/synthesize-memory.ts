@@ -3,13 +3,21 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
 import { UNDATED_ENTRY, writtenDate } from "./writtenDate.ts";
+import {
+  INSIGHT_GATE,
+  gateThresholds,
+  passesEvidenceGate,
+  type GateReason,
+  type GateThresholds,
+} from "./insight-gate.ts";
+import { loadCitedDays } from "./insight-evidence.ts";
+import { type Tx, updateKeyInsightsOnly, upsertMemory, writeInsightTransaction } from "./insight-write.ts";
 
 export const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -17,8 +25,8 @@ context over time. Be compassionate and insightful. Keep the summary under 200 w
 
 ${SECOND_PERSON}
 
-When REFLECTION MODE is not crisis, also surface 2-4 gentle, specific insights about the
-user's patterns, written in that same second-person voice, for display in the app.
+When REFLECTION MODE is not crisis, also surface 0-4 insights, each a pattern across entries,
+written in that same second-person voice, for display in the app.
 
 ${CRISIS_REFLECTION_GUIDANCE}
 Return ONLY valid JSON of this shape:
@@ -39,7 +47,12 @@ Return ONLY valid JSON of this shape:
 "sourceEntries" and "sourceParts" cite the numbered entries and parts the insight actually
 drew on. When body or detail references a specific entry inline, cite it as (entry N) with
 the same numbering. They are shown to the user as evidence, so cite only records the claim genuinely
-rests on. Omit them, or use [], when there is no source. Never cite an unlisted number.
+rests on. Never cite an unlisted number.
+
+An insight is a pattern across entries, never a restatement of one entry. Each insight must meet
+the evidence bar stated under HISTORY: enough cited entries, from enough different days, spanning
+enough time, with no more than half of its citations from any one day. An insight that misses the
+bar is discarded. Return fewer insights, or none, rather than stretch a pattern to reach it.
 
 Entries are dated where their date is known. Refer to an entry by its date or as "an earlier
 entry", never with relative time such as "yesterday", "today" or "last week": insights stay on
@@ -114,7 +127,7 @@ export function parseSourceEntries(value: unknown): number[] {
  * `buildPrompt` numbered, so an index past the end of the source list is invention and is
  * discarded rather than clamped onto a neighbouring entry.
  */
-function resolveSourceIds(indices: number[], sources: { id: string }[]): string[] {
+function resolveSourceIds(indices: number[], sources: ReadonlyArray<{ id: string }>): string[] {
   const ids = new Set<string>();
   for (const i of indices) {
     const source = sources[i - 1];
@@ -123,7 +136,7 @@ function resolveSourceIds(indices: number[], sources: { id: string }[]): string[
   return [...ids];
 }
 
-export function resolveSourceEntryIds(indices: number[], entries: SimilarEntryRow[]): string[] {
+export function resolveSourceEntryIds(indices: number[], entries: ReadonlyArray<SimilarEntryRow>): string[] {
   return resolveSourceIds(indices, entries);
 }
 
@@ -158,7 +171,20 @@ export function tokenizeEntryRefs(text: string, entries: { id: string }[]): stri
   );
 }
 
+/** A parsed reply, with where each surviving insight sat in the model's raw `insights` array. */
+export interface ParsedReply {
+  memory: MemorySynthesis;
+  /** 1-based raw-reply position of each `memory.insights` entry, in the same order. */
+  replyIndices: number[];
+  /** How many proposals the raw reply's `insights` array held, malformed ones included. */
+  proposed: number;
+}
+
 export function parseMemory(raw: string): MemorySynthesis {
+  return parseMemoryReply(raw).memory;
+}
+
+export function parseMemoryReply(raw: string): ParsedReply {
   let obj: Record<string, unknown> = {};
   try {
     const parsed = extractJsonObject(raw);
@@ -169,30 +195,39 @@ export function parseMemory(raw: string): MemorySynthesis {
     /* malformed LLM output → empty synthesis (the stage then skips) */
   }
   const rawInsights = Array.isArray(obj.insights) ? (obj.insights as unknown[]) : [];
-  const insights: GeneratedInsight[] = rawInsights
-    .filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null)
-    .map((i) => {
-      const t = String(i.type ?? "pattern").toLowerCase();
-      const detail = typeof i.detail === "string" ? i.detail.trim() : "";
-      return {
-        type: KNOWN_INSIGHT_TYPES.has(t) ? t : "pattern",
-        title: String(i.title ?? "").trim(),
-        body: String(i.body ?? "").trim(),
-        detailBody: detail || null,
-        priority: clampPriority(i.priority),
-        sourceEntries: parseSourceEntries(i.sourceEntries),
-        sourceParts: parseSourceEntries(i.sourceParts),
-      };
-    })
-    .filter((i) => i.title.length > 0 && i.body.length > 0);
+  const parsed = rawInsights
+    .map((i, position) => ({ insight: parseInsight(i), index: position + 1 }))
+    .filter((p): p is { insight: GeneratedInsight; index: number } => p.insight !== null);
   return {
-    summary: String(obj.summary ?? ""),
-    insights,
-    activeParts: toStringArray(obj.activeParts),
-    recurringThemes: toStringArray(obj.recurringThemes),
-    triggerPatterns: toStringArray(obj.triggerPatterns),
-    growthAreas: toStringArray(obj.growthAreas),
+    memory: {
+      summary: String(obj.summary ?? ""),
+      insights: parsed.map((p) => p.insight),
+      activeParts: toStringArray(obj.activeParts),
+      recurringThemes: toStringArray(obj.recurringThemes),
+      triggerPatterns: toStringArray(obj.triggerPatterns),
+      growthAreas: toStringArray(obj.growthAreas),
+    },
+    replyIndices: parsed.map((p) => p.index),
+    proposed: rawInsights.length,
   };
+}
+
+/** One raw proposal as an insight, or null when it is not an object or lacks a title or body. */
+function parseInsight(value: unknown): GeneratedInsight | null {
+  if (typeof value !== "object" || value === null) return null;
+  const i = value as Record<string, unknown>;
+  const t = String(i.type ?? "pattern").toLowerCase();
+  const detail = typeof i.detail === "string" ? i.detail.trim() : "";
+  const insight = {
+    type: KNOWN_INSIGHT_TYPES.has(t) ? t : "pattern",
+    title: String(i.title ?? "").trim(),
+    body: String(i.body ?? "").trim(),
+    detailBody: detail || null,
+    priority: clampPriority(i.priority),
+    sourceEntries: parseSourceEntries(i.sourceEntries),
+    sourceParts: parseSourceEntries(i.sourceParts),
+  };
+  return insight.title.length > 0 && insight.body.length > 0 ? insight : null;
 }
 
 export interface InsightSourceEntry extends SimilarEntryRow {
@@ -202,10 +237,43 @@ export interface InsightSourceEntry extends SimilarEntryRow {
   created_at: Date | string | null;
 }
 
-// Small on purpose: these are added to an LLM prompt that already carries 10 recent
-// summaries and up to 50 parts, and the goal is a few genuine echoes rather than a
-// second recency window's worth of context.
-const SIMILAR_LIMIT = 5;
+/**
+ * GOO-1005: the entries the model may cite, LATEST excluded, shaped to INSIGHT_GATE.pool.
+ *
+ * The old pool (the 10 newest takes plus 5 echoes) could all come from one afternoon, so the
+ * model had nothing to build a cross-day pattern from. Now: the newest takes, then one take per
+ * earlier active day (newest day first), then echoes by meaning, deduped in that order and capped
+ * so the prompt numbers at most `maxPool` entries with LATEST. `perDay` is the newest take of each
+ * day; a day whose newest take is already in `newest` is simply skipped, so the sample spreads
+ * across days instead of reaching back into the same ones.
+ */
+export function shapeInsightPool<R extends { id: string }, E extends { id: string }>(
+  latestId: string,
+  newest: ReadonlyArray<R>,
+  perDay: ReadonlyArray<R>,
+  echoes: ReadonlyArray<E> = [],
+): { recent: R[]; echoes: E[] } {
+  const { pool } = INSIGHT_GATE;
+  const seen = new Set<string>([latestId]);
+  const pick = <T extends { id: string }>(rows: ReadonlyArray<T>, max: number): T[] => {
+    const out: T[] = [];
+    for (const row of rows) {
+      if (out.length >= max) break;
+      if (!row.id || seen.has(row.id)) continue;
+      seen.add(row.id);
+      out.push(row);
+    }
+    return out;
+  };
+  const recent = [...pick(newest, pool.newestTakes), ...pick(perDay, pool.perDayMax)];
+  return { recent, echoes: pick(echoes, echoRoom(recent.length)) };
+}
+
+/** How many echoes still fit: the pool cap, less LATEST and the recent entries, at most similarMax. */
+export function echoRoom(recentCount: number): number {
+  const { pool } = INSIGHT_GATE;
+  return Math.max(0, Math.min(pool.similarMax, pool.maxPool - 1 - recentCount));
+}
 
 interface PartRow {
   id: string;
@@ -234,6 +302,31 @@ interface MemoryRow {
   trigger_patterns: string[];
 }
 
+/** The user's enriched takes, for the HISTORY line and the gate's N. Days are UTC "YYYY-MM-DD". */
+export interface InsightHistory {
+  takeCount: number;
+  firstDay: string | null;
+  lastDay: string | null;
+}
+
+function historySection(history: InsightHistory | null): string {
+  if (!history) return "";
+  const t = gateThresholds(history.takeCount);
+  const n = history.takeCount;
+  const { pool } = INSIGHT_GATE;
+  const span = history.firstDay && history.lastDay ? `, written ${history.firstDay} to ${history.lastDay}` : "";
+  const share = t.maxShareOneDay === 0.5 ? "half" : `${Math.round(t.maxShareOneDay * 100)}%`;
+  const bar =
+    `cite at least ${t.minEntries} entries, from at least ${t.minDistinctDays} different days, spanning at least ` +
+    `${t.minSpanDays} days from the oldest cited entry to the newest, with no more than ${share} from any one day`;
+  return `HISTORY:
+- ${n} journal ${n === 1 ? "entry" : "entries"}${span}.
+- RECENT ENTRIES holds the newest entries, then one entry from each of up to ${pool.perDayMax} earlier days in the last ${pool.perDayDays} days.
+- Evidence bar for each insight: ${bar}.
+
+`;
+}
+
 export function buildPrompt(
   current: MemoryRow | null,
   parts: PartRow[],
@@ -242,6 +335,7 @@ export function buildPrompt(
   echoes: SimilarEntryRow[] = [],
   personsRoster: string | null = null,
   depthInstruction: string = depthReflectionInstruction("self_led"),
+  history: InsightHistory | null = null,
 ): string {
   const currentMemory = current
     ? JSON.stringify({
@@ -301,7 +395,7 @@ ${currentMemory}
 THEIR PARTS SYSTEM (${parts.length} parts total):
 ${partsList}
 
-RECENT ENTRIES:
+${historySection(history)}RECENT ENTRIES:
 ${recentSummaries}${echoSection}
 
 LATEST ENTRY:
@@ -313,6 +407,125 @@ REFLECTION MODE:
 ${depthInstruction}
 
 Update the reflection memory.`;
+}
+
+/** An insight that passed the gate, with the verified entry ids it may store as evidence. */
+export interface GatedInsight extends GeneratedInsight {
+  evidenceIds: string[];
+}
+
+/** `malformed`: a proposal parseMemory filtered out (not an object, or no title or body). */
+export type GateDropReason = GateReason | "over_limit" | "malformed";
+
+export interface GateOutcome {
+  kept: GatedInsight[];
+  /** `index` is the proposal's 1-based position in the model's raw reply, ascending. */
+  dropped: { index: number; reasons: GateDropReason[] }[];
+}
+
+/** Where the parsed insights sat in the raw reply; see ParsedReply. */
+export interface ReplyPositions {
+  indices: ReadonlyArray<number>;
+  proposed: number;
+}
+
+/**
+ * GOO-1005: which insights may be stored. `citedDays` maps every cited id that public.entries holds
+ * as this user's enriched take to its UTC day; an id missing from it (an import, another user's
+ * entry, a deleted one) is neither counted nor stored. The first `maxInsights` that pass are kept.
+ */
+export function gateInsights(
+  insights: ReadonlyArray<GeneratedInsight>,
+  sourceEntries: ReadonlyArray<SimilarEntryRow>,
+  citedDays: ReadonlyMap<string, string>,
+  thresholds: GateThresholds,
+  reply: ReplyPositions = { indices: insights.map((_, i) => i + 1), proposed: insights.length },
+): GateOutcome {
+  const kept: GatedInsight[] = [];
+  const dropped: GateOutcome["dropped"] = [];
+  insights.forEach((insight, i) => {
+    const index = reply.indices[i] ?? i + 1;
+    const evidenceIds = resolveSourceEntryIds(insight.sourceEntries, sourceEntries).filter((id) => citedDays.has(id));
+    const verdict = passesEvidenceGate(
+      evidenceIds.map((id) => ({ id, day: citedDays.get(id)! })),
+      thresholds,
+    );
+    if (!verdict.ok) dropped.push({ index, reasons: verdict.reasons });
+    else if (kept.length >= INSIGHT_GATE.maxInsights) dropped.push({ index, reasons: ["over_limit"] });
+    else kept.push({ ...insight, evidenceIds });
+  });
+  const parsed = new Set(reply.indices);
+  for (let index = 1; index <= reply.proposed; index++) {
+    if (!parsed.has(index)) dropped.push({ index, reasons: ["malformed"] });
+  }
+  return { kept, dropped: dropped.sort((a, b) => a.index - b.index) };
+}
+
+/**
+ * The gate's verdict as one structured log line. Content-free on purpose: counts, reason codes and
+ * reply positions only, never a title, a body, an id or the account. GOO-971's worker_job_runs row
+ * has no column that could carry it without a schema change, so it goes to the log.
+ */
+export function gateLogLine(outcome: GateOutcome, takeCount: number, thresholds: GateThresholds): string {
+  const reasonCounts: Partial<Record<GateDropReason, number>> = {};
+  for (const { reasons } of outcome.dropped) {
+    for (const reason of reasons) reasonCounts[reason] = (reasonCounts[reason] ?? 0) + 1;
+  }
+  return JSON.stringify({
+    event: "insight_gate",
+    takeCount,
+    minEntries: thresholds.minEntries,
+    proposed: outcome.kept.length + outcome.dropped.length,
+    kept: outcome.kept.length,
+    reasonCounts,
+    dropped: outcome.dropped,
+  });
+}
+
+interface LatestRow {
+  summary: string | null;
+  themes: string[] | null;
+  written_at: Date | string | null;
+}
+
+interface HistoryRow {
+  take_count: number | string | null;
+  first_day: string | null;
+  last_day: string | null;
+}
+
+/** The user's enriched takes: how many, and the first and last UTC day. Imports are not counted. */
+async function loadHistory(userId: string): Promise<InsightHistory> {
+  const [row] = await sql<HistoryRow[]>`
+    select count(*)::int as take_count,
+           to_char(min(day), 'YYYY-MM-DD') as first_day,
+           to_char(max(day), 'YYYY-MM-DD') as last_day
+      from (select (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
+              from public.entries
+             where user_id = ${userId} and status = 'enriched' and source = 'take') takes
+  `;
+  const count = Number(row?.take_count ?? 0);
+  return {
+    takeCount: Number.isFinite(count) ? count : 0,
+    firstDay: row?.first_day ?? null,
+    lastDay: row?.last_day ?? null,
+  };
+}
+
+/**
+ * GOO-1005: titles of the user's active insights (expires_at null or in the future, the app's
+ * read). memory.key_insights must name only insights that passed the gate, but migration
+ * 20261008000020 and its trigger expire insights without touching key_insights, so the stored
+ * array can name expired, ungated insights. The prompt reads this instead of the stored array; a
+ * keep-on-fail write uses revalidateActiveInsights, which also re-applies the full gate.
+ */
+async function loadActiveInsightTitles(db: typeof sql, userId: string): Promise<string[]> {
+  const rows = await db<{ title: string }[]>`
+    select title
+      from public.insights where user_id = ${userId} and (expires_at is null or expires_at > now())
+     order by created_at desc, priority desc
+  `;
+  return rows.map((r) => r.title);
 }
 
 /** GOO-454: roster failures degrade to no name corrections, never a failed stage. */
@@ -332,7 +545,9 @@ export const synthesizeMemoryStage: Stage = {
       select summary, key_insights, recurring_themes, trigger_patterns
       from public.memory where user_id = ${ctx.userId}
     `;
-    const current = currentRows[0] ?? null;
+    const stored = currentRows[0] ?? null;
+    // GOO-1005: the model is told only the titles of insights still active, never ones expired.
+    const current = stored ? { ...stored, key_insights: await loadActiveInsightTitles(sql, ctx.userId) } : null;
 
     const parts = await sql<PartRow[]>`
       select id, name, role_category, frequency
@@ -359,9 +574,19 @@ export const synthesizeMemoryStage: Stage = {
         where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
       `;
     }
-    const entrySummary = ctx.analysis?.summary ?? (await sql<{ summary: string | null }[]>`
-      select summary from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
-    `)[0]?.summary;
+    // The entry this run is for, owner-scoped (an entry a claim moved to another account yields
+    // nothing rather than crossing owner scopes into this user's prompt, Copilot on #795).
+    // GOO-927: its written date by retrieval.ts's expression, so the model dates it as it dates the
+    // echoes; an undated import stays undated. GOO-1005: its summary and themes too, because
+    // post-enrichment builds its StageContext without `analysis` (pipeline.ts), and LATEST used to
+    // reach the model as "(no summary)" with no themes: the newest entry was invisible.
+    const [latestRow] = await sql<LatestRow[]>`
+      select summary, themes,
+             case when source = 'import' and occurred_at is null then null
+                  else coalesce(occurred_at, created_at) end as written_at
+      from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
+    `;
+    const entrySummary = ctx.analysis?.summary ?? latestRow?.summary ?? null;
     const crisisDetected = detectCrisisSignal([
       ctx.cleanedTranscript,
       ctx.transcript,
@@ -373,45 +598,66 @@ export const synthesizeMemoryStage: Stage = {
       crisisDetected,
     });
 
+    const history = await loadHistory(ctx.userId);
+    const thresholds = gateThresholds(history.takeCount);
+    const { pool } = INSIGHT_GATE;
+
     // GOO-620: takes only. Recency is by created_at, so an import here would be presented as recent
-    // writing (017:28-30); imports reach memory through the dated echoes below instead.
-    const recent = await sql<InsightSourceEntry[]>`
+    // writing (017:28-30). GOO-1005: imports are not insight evidence at all, so no part of the
+    // pool reads them.
+    const newest = await sql<InsightSourceEntry[]>`
       select id, summary, themes, created_at
       from public.entries
       where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId}
       order by created_at desc
-      limit 10
+      limit ${pool.newestTakes}
     `;
 
-    // Hybrid retrieval: keep the recent window AND add older entries closest in meaning.
-    // Recency is not dropped — a memory needs to know what is happening now — but on its
-    // own it cannot see a pattern that last surfaced outside the last ten entries, which
-    // is exactly what "recurring themes" and "trigger patterns" are supposed to capture.
-    // Excludes the recent ids and this entry so the model never sees the same summary
-    // twice and mistakes a duplicate for a repetition.
-    const echoes = ctx.embedding
+    // GOO-1005: one take per active day, newest day first, so the model sees the user's spread of
+    // days and not one afternoon. Over-fetched by newestTakes because a day whose newest take is
+    // already in `newest` is skipped by shapeInsightPool.
+    const perDay = await sql<InsightSourceEntry[]>`
+      select id, summary, themes, written as created_at
+      from (
+        select distinct on (day) id, summary, themes, written, day
+        from (
+          select id, summary, themes, coalesce(occurred_at, created_at) as written,
+                 (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
+          from public.entries
+          where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId}
+            and coalesce(occurred_at, created_at) >= now() - make_interval(days => ${pool.perDayDays})
+        ) takes
+        order by day desc, written desc
+      ) per_day
+      order by day desc
+      limit ${pool.perDayMax + pool.newestTakes}
+    `;
+    const { recent } = shapeInsightPool(ctx.entryId, newest, perDay);
+
+    // Hybrid retrieval: older entries closest in meaning, for a pattern that last surfaced outside
+    // the sampled days. GOO-1005: only takes written at least similarMinAgeDays before this entry,
+    // and only within similarMaxDistance, so an echo is genuinely older and genuinely similar.
+    // Excludes the pool's ids so the model never sees the same summary twice and mistakes a
+    // duplicate for a repetition.
+    const latestWritten = latestRow?.written_at ? new Date(latestRow.written_at) : new Date();
+    const echoesBefore = new Date(latestWritten.getTime() - pool.similarMinAgeDays * 86_400_000);
+    const retrieved = ctx.embedding
       ? await retrieveSimilarEntries(
           ctx.userId,
           ctx.embedding,
           [ctx.entryId, ...recent.map((r) => r.id)],
-          SIMILAR_LIMIT,
+          echoRoom(recent.length),
+          echoesBefore,
+          { maxDistance: pool.similarMaxDistance, takesOnly: true, beforeInclusive: true },
         )
       : [];
+    const { echoes } = shapeInsightPool(ctx.entryId, newest, perDay, retrieved);
 
-    // GOO-927: this entry's own written date, by retrieval.ts's expression, so the model dates it
-    // as it dates the echoes. An undated import stays undated. Owner-scoped like the reads around
-    // it: an entry a claim has moved to another account yields no date rather than crossing owner
-    // scopes into this user's prompt (Copilot on #795).
-    const [written] = await sql<{ written_at: Date | string | null }[]>`
-      select case when source = 'import' and occurred_at is null then null
-                  else coalesce(occurred_at, created_at) end as written_at
-      from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
-    `;
     const latest = {
       id: ctx.entryId,
-      summary: ctx.analysis?.summary ?? null,
-      themes: ctx.analysis?.themes ?? [],
-      created_at: written?.written_at ?? null,
+      summary: ctx.analysis?.summary ?? latestRow?.summary ?? null,
+      themes: ctx.analysis?.themes ?? latestRow?.themes ?? [],
+      created_at: latestRow?.written_at ?? null,
     };
     const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
 
@@ -426,86 +672,84 @@ export const synthesizeMemoryStage: Stage = {
         echoes,
         await loadRosterSafe(ctx.userId),
         depthReflectionInstruction(depthVerdict),
+        history,
       ),
       temperature: 0.3,
       maxTokens: 2500,
       json: true,
     });
 
-    const memory = parseMemory(raw);
+    const { memory, replyIndices, proposed } = parseMemoryReply(raw);
     // Crisis entries must not rewrite the user's long-term reflection memory. The prompt
     // still receives the safe mode so the model output remains safe if this path is traced.
     if (crisisDetected) return;
-    // Nothing usable came back (malformed / empty LLM output) — keep the prior
-    // memory + insights rather than overwriting them with blanks.
-    if (!memory.summary && memory.insights.length === 0) return;
 
-    // Write the memory record + replace surfaced insights in ONE transaction so
-    // the two stay consistent. Insights are only replaced when this synthesis
-    // produced some (an LLM that omits them doesn't wipe the existing set).
-    await sql.begin(async (tx) => {
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-      await tx`
-        insert into public.memory
-          (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
-        values (
-          ${ctx.userId},
-          ${memory.summary || current?.summary || ""},
-          ${memory.insights.length > 0 ? memory.insights.map((i) => i.title) : (current?.key_insights ?? [])},
-          ${memory.activeParts},
-          ${memory.recurringThemes},
-          ${memory.triggerPatterns},
-          ${memory.growthAreas},
-          now()
-        )
-        on conflict (user_id) do update
-          set summary          = excluded.summary,
-              key_insights     = excluded.key_insights,
-              active_parts     = excluded.active_parts,
-              recurring_themes = excluded.recurring_themes,
-              trigger_patterns = excluded.trigger_patterns,
-              growth_areas     = excluded.growth_areas,
-              updated_at       = now()
-      `;
+    // GOO-1005: only insights that pass the evidence gate are stored. Dates come from
+    // public.entries, never from the prompt or the model. Logged on every non-crisis run, even when
+    // the reply proposed nothing or every proposal was malformed, so the rate is measurable.
+    const citedIds = [
+      ...new Set(memory.insights.flatMap((ins) => resolveSourceEntryIds(ins.sourceEntries, sourceEntries))),
+    ];
+    const citedDays = await loadCitedDays(sql, ctx.userId, citedIds);
+    const gate = gateInsights(memory.insights, sourceEntries, citedDays, thresholds, { indices: replyIndices, proposed });
+    console.info(gateLogLine(gate, history.takeCount, thresholds));
+    const kept = gate.kept;
+    // Nothing usable came back (malformed / empty LLM output): keep the prior memory and insights
+    // rather than overwriting them with blanks. The active set is still re-validated, in the same
+    // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
+    if (!memory.summary && kept.length === 0) {
+      await writeInsightTransaction(ctx, kept, thresholds, (tx, keyInsights) =>
+        updateKeyInsightsOnly(tx, ctx.userId, keyInsights),
+      );
+      return;
+    }
 
-      if (memory.insights.length > 0) {
-        await tx`delete from public.insights where user_id = ${ctx.userId}`;
-        for (const ins of memory.insights) {
-          const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
-          const [inserted] = await tx<{ id: string }[]>`
-            insert into public.insights
-              (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
-            values (
-              ${ctx.userId}, ${ins.type}, ${ins.title},
-              ${tokenizeEntryRefs(ins.body, sourceEntries)},
-              ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries)},
-              ${style.icon}, ${style.accent}, ${ins.priority}, false
-            )
-            returning id
-          `;
-
-          // Store only cited, resolvable records. An invented number degrades to no
-          // evidence rather than a false receipt for a claim it did not support.
-          const evidenceIds = resolveSourceEntryIds(ins.sourceEntries, sourceEntries);
-          if (inserted && evidenceIds.length > 0) {
-            await tx`
-              insert into public.insight_entries (insight_id, entry_id, user_id)
-              select ${inserted.id}::uuid, e, ${ctx.userId}::uuid
-                from unnest(${evidenceIds}::uuid[]) as e
-            `;
-          }
-
-          const partIds = resolveSourcePartIds(ins.sourceParts, parts);
-          if (inserted && partIds.length > 0) {
-            await tx`
-              insert into public.insight_parts (insight_id, part_id)
-              select ${inserted.id}::uuid, p
-                from unnest(${partIds}::uuid[]) as p
-            `;
-          }
-        }
-      }
+    await writeInsightTransaction(ctx, kept, thresholds, async (tx, keyInsights) => {
+      await upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights);
+      if (kept.length > 0) await replaceInsights(tx, ctx.userId, kept, sourceEntries, parts);
     });
   },
 };
+
+/** Replaces the user's insights with the ones that passed the gate, with their verified citations. */
+async function replaceInsights(
+  tx: Tx,
+  userId: string,
+  kept: GatedInsight[],
+  sourceEntries: InsightSourceEntry[],
+  parts: PartRow[],
+): Promise<void> {
+  await tx`delete from public.insights where user_id = ${userId}`;
+  for (const ins of kept) {
+    const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
+    const [inserted] = await tx<{ id: string }[]>`
+      insert into public.insights
+        (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
+      values (
+        ${userId}, ${ins.type}, ${ins.title},
+        ${tokenizeEntryRefs(ins.body, sourceEntries)},
+        ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries)},
+        ${style.icon}, ${style.accent}, ${ins.priority}, false
+      )
+      returning id
+    `;
+
+    // Only the verified citations the gate counted: every one is this user's enriched take.
+    if (inserted && ins.evidenceIds.length > 0) {
+      await tx`
+        insert into public.insight_entries (insight_id, entry_id, user_id)
+        select ${inserted.id}::uuid, e, ${userId}::uuid
+          from unnest(${ins.evidenceIds}::uuid[]) as e
+      `;
+    }
+
+    const partIds = resolveSourcePartIds(ins.sourceParts, parts);
+    if (inserted && partIds.length > 0) {
+      await tx`
+        insert into public.insight_parts (insight_id, part_id)
+        select ${inserted.id}::uuid, p
+          from unnest(${partIds}::uuid[]) as p
+      `;
+    }
+  }
+}

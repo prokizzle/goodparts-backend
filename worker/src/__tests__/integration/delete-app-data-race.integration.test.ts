@@ -49,6 +49,20 @@ async function seedJournal(uid: string): Promise<string> {
   return rows.at(-1)!.id;
 }
 
+/**
+ * GOO-1005: an insight is stored only when its citations span 3+ days over a week, so the memory
+ * tests move the seeded journal onto five days, three apart; the run's entry stays the newest.
+ */
+async function spreadJournal(uid: string): Promise<void> {
+  await sql`
+    update public.entries e
+       set created_at = now() - make_interval(days => (s.rn * 3)::int)
+      from (select id, row_number() over (order by created_at desc) - 1 as rn
+              from public.entries where user_id = ${uid}) s
+     where e.id = s.id
+  `;
+}
+
 const count = async (table: string, uid: string): Promise<number> => {
   const rows = await sql<{ n: number }[]>`select count(*)::int as n from ${sql(table)} where user_id = ${uid}`;
   return rows[0]!.n;
@@ -91,7 +105,11 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
   });
 
   const FORECAST = { moodTrajectory: "stable", predictedMood: 0.1, riskFactors: [], protectiveFactors: [], confidence: 0.6 };
-  const MEMORY = { summary: "you keep coming back to work", insights: [{ type: "pattern", title: "Work", body: "b" }] };
+  // Cites all five takes (LATEST, then the four before it), which pass the evidence gate once spread.
+  const MEMORY = {
+    summary: "you keep coming back to work",
+    insights: [{ type: "pattern", title: "Work", body: "b", sourceEntries: [1, 2, 3, 4, 5] }],
+  };
 
   it("writes a forecast when nothing was deleted (control)", async () => {
     vi.mocked(chat).mockResolvedValue(JSON.stringify(FORECAST));
@@ -106,6 +124,7 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
   });
 
   it("writes memory and insights when nothing was deleted (control)", async () => {
+    await spreadJournal(fx.userId);
     vi.mocked(chat).mockResolvedValue(JSON.stringify(MEMORY));
     await synthesizeMemoryStage.run(ctx());
     expect(await count("memory", fx.userId)).toBe(1);
@@ -113,6 +132,7 @@ describeDb("post-enrichment writes across delete_app_data('goodparts') (real dat
   });
 
   it("writes no memory or insights once the journal is deleted", async () => {
+    await spreadJournal(fx.userId);
     deleteDuringModelCall(MEMORY);
     await synthesizeMemoryStage.run(ctx());
     expect(await count("memory", fx.userId)).toBe(0);

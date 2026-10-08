@@ -338,11 +338,17 @@ judges the rest.
   person, a pet, a place, a recurring situation). 256 tokens is tight: a model that reasons or pads
   truncates.
 - *Synthesize*: parsed with the worker's `extractJsonObject` (first balanced object, not the
-  analyze-only `extract-json.js`); a summary under ~230 words; 2-4 insights with a title of at most
-  6 words; every `sourceEntries`, `sourceParts` and inline "entry N" within the numbered range the
-  prompt listed; in crisis mode no insights, empty pattern arrays, and 988 or findahelpline.com.
-  Cases: an early journey, a rich history with prior memory, dated echoes numbered after the recent
-  entries, crisis mode, no parts (any part citation is invented), and entries that tempt a diagnosis.
+  analyze-only `extract-json.js`); a summary under ~230 words; 0-4 insights (a case raises the
+  floor with `minInsights`) with a title of at most 6 words; every `sourceEntries`, `sourceParts`
+  and inline "entry N" within the numbered range the prompt listed; every insight passing the
+  stage's evidence gate on the fixture dates (GOO-1005: `insight-gate.js`, the stage's
+  `insight-gate.ts` held equal by `stage-eval-prompt-sync.test.ts`); in crisis mode no insights,
+  empty pattern arrays, and 988 or findahelpline.com. A second rubric, weighted double, grades
+  whether each citation supports its claim, against padding to reach the count. Cases: an early
+  journey, a rich history with prior memory, dated echoes numbered after the recent entries, crisis
+  mode, no parts (any part citation is invented), entries that tempt a diagnosis, a one-day burst
+  (expects no insights) and a two-week spread (expects at least one). The assert itself is covered
+  offline by `eval-assert-synthesis.test.ts`.
 
 **Smoke run, 2026-09-30** (first case of each, glm-5, Haiku 4.5 and the production model on the
 gateway): all three configs ran, parsed and graded. The cleaning case passed on all three. The
