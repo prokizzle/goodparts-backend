@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-08 — Insights keep their identity; the app shows progress toward the first one (GOO-1007)
+
+- Worker: a synthesis that restates an insight (same normalized title, or cited-entry overlap of
+  0.5 or more) refreshes it in place, keeping its id, `created_at` and read state; the rest are
+  inserted. Insights leave only by expiry: stale after 60 days not carried forward with evidence
+  over 60 days old, at most 5 active, never two active under one normalized title, including after
+  a run where none passes. Migration `20261008000120_insight_carried_forward_at.sql` adds
+  `insights.carried_forward_at`. Details in `backend/context/evolution/changelog.md`.
+- App: the Insights tab's empty state shows progress toward the cold-start bar ("n of 6 entries ·
+  n of 3 days"), or a neutral line when the loaded entries cannot tell, and each insight shows its
+  cited-entry count and date span, also in the card's accessibility label. JS only, OTA-safe.
+- New generated contract: `SYNTHESIS_CADENCE.eligibility` in
+  `backend/worker/src/stages/insight-gate.ts` → `apps/goodparts/src/data/insight-eligibility.ts`
+  via `scripts/generate-app-contracts.mjs`, enforced by `--check` in the required `ci` job.
+  `ci.yml`'s `$authority` pattern admits `insight-gate.ts`. Decision 005 and the
+  generated-copy pattern list it.
+- goodparts-web: `/help/parts-and-analysis` says when insights first appear; its test holds the
+  numbers to the generated copy.
+
 ## 2026-10-07 — Layered cloud-transcription consent; disclosure 2026-10-08 (GOO-1003)
 
 - The cloud consent's first screen is a title and a short summary naming the categories of data

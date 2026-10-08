@@ -10,6 +10,13 @@ test('committed app contracts match their backend sources', () => {
   generateAppContracts(true);
 });
 
+test('the app copy of the insights eligibility bar carries the worker values', async () => {
+  const { SYNTHESIS_CADENCE } = await import('../backend/worker/src/stages/insight-gate.ts');
+  const { INSIGHT_ELIGIBILITY } = await import('../apps/goodparts/src/data/insight-eligibility.ts');
+  assert.deepEqual({ ...INSIGHT_ELIGIBILITY }, { ...SYNTHESIS_CADENCE.eligibility });
+  assert.deepEqual({ ...INSIGHT_ELIGIBILITY }, { minTakes: 6, minDistinctDays: 3, minSpanDays: 7 });
+});
+
 test('generation refreshes both contracts; check detects drift without rewriting it', () => {
   const root = mkdtempSync(join(tmpdir(), 'app-contracts-'));
   const manifest = 'apps/goodparts/src/services/admit-rejection-codes.json';
@@ -19,6 +26,7 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const recallFunction = 'backend/supabase/functions/recall-answer/recall-contract.json';
   const deletionScope = 'apps/goodparts/src/data/account-deletion-scope.json';
   const consentDisclosures = 'apps/goodparts/src/services/consent-disclosures.json';
+  const eligibility = 'apps/goodparts/src/data/insight-eligibility.ts';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
@@ -28,7 +36,9 @@ test('generation refreshes both contracts; check detects drift without rewriting
       'backend/supabase/manifests/recall-contract.json',
       'backend/supabase/manifests/account-deletion-scope.json',
       'backend/supabase/manifests/consent-disclosures.json',
+      'backend/worker/src/stages/insight-gate.ts',
       manifest, stages, prompts, recallApp, recallFunction, deletionScope, consentDisclosures,
+      eligibility,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -88,6 +98,20 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.notEqual(run('--check').status, 0);
     assert.equal(run().status, 0);
     assert.equal(readFileSync(join(root, consentDisclosures), 'utf8'), readFileSync(disclosures, 'utf8'));
+    assert.equal(run('--check').status, 0);
+
+    // The insights cold-start bar (GOO-1007): the app's progress copy reads a generated copy of
+    // SYNTHESIS_CADENCE.eligibility, so a changed threshold must regenerate it.
+    const gate = join(root, 'backend/worker/src/stages/insight-gate.ts');
+    writeFileSync(gate, readFileSync(gate, 'utf8').replace('minTakes: 6,', 'minTakes: 9,'));
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(run().status, 0);
+    assert.match(readFileSync(join(root, eligibility), 'utf8'), /"minTakes": 9,/);
+    assert.equal(run('--check').status, 0);
+    writeFileSync(join(root, eligibility), '// stale\n');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(readFileSync(join(root, eligibility), 'utf8'), '// stale\n');
+    assert.equal(run().status, 0);
     assert.equal(run('--check').status, 0);
     assert.notEqual(run('--chek').status, 0);
   } finally {

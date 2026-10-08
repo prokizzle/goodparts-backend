@@ -90,9 +90,11 @@ From `.github/workflows/ci.yml`, where the contract check runs on every PR:
 
 ## Files Using This Pattern
 
-- `scripts/generate-app-contracts.mjs` — the admission manifest and entry-stage keys, from
-  the backend into the GoodParts app; `scripts/generate-app-contracts.test.mjs` runs
-  `--check` and proves a check never rewrites.
+- `scripts/generate-app-contracts.mjs` — the admission manifest, entry-stage keys and the
+  insights eligibility bar (`SYNTHESIS_CADENCE.eligibility` in
+  `backend/worker/src/stages/insight-gate.ts`, GOO-1007), among others, from the backend into the
+  GoodParts app; `scripts/generate-app-contracts.test.mjs` runs `--check` and proves a check never
+  rewrites.
 - `scripts/sync-crisis-signal.mjs` — `packages/crisis-signal/index.ts` and
   `packages/crisis-signal/part-terms.ts` into
   the app and the worker; checked in `ci.yml`, `backend-worker.yml` and
@@ -100,6 +102,7 @@ From `.github/workflows/ci.yml`, where the contract check runs on every PR:
 - `scripts/generate-notices.mjs` — `apps/goodparts/src/data/third-party-notices.json` from
   the app's lockfile and `node_modules`; checked in `ci.yml` after `npm ci`.
 - `apps/goodparts/src/data/entry-stage-keys.ts`,
+  `apps/goodparts/src/data/insight-eligibility.ts`,
   `apps/goodparts/src/services/admit-rejection-codes.json`,
   `apps/goodparts/src/services/crisisSignal.ts`, `backend/worker/src/crisisSignal.ts`,
   `apps/goodparts/src/services/partCrisisTerms.ts`, `backend/worker/src/partCrisisTerms.ts` —

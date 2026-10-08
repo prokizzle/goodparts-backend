@@ -20,7 +20,8 @@ import {
   type GateThresholds,
 } from "./insight-gate.ts";
 import { loadCitedDays } from "./insight-evidence.ts";
-import { type Tx, updateKeyInsightsOnly, upsertMemory, writeInsightTransaction } from "./insight-write.ts";
+import type { InsightWrite } from "./insight-carry-forward.ts";
+import { updateKeyInsightsOnly, upsertMemory, writeInsightTransaction } from "./insight-write.ts";
 
 export const SYSTEM = `You are maintaining a reflection memory for a parts-based (Internal Family
 Systems) journaling user. This summary should provide compassionate, consistent reflection
@@ -772,61 +773,46 @@ export const synthesizeMemoryStage: Stage = {
     // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
     // GOO-1006: writeInsightTransaction records the cadence stamp after its lock, on both paths.
     if (!memory.summary && kept.length === 0) {
-      await writeInsightTransaction(ctx, stats, kept, thresholds, (tx, keyInsights) =>
+      await writeInsightTransaction(ctx, stats, [], thresholds, (tx, keyInsights) =>
         updateKeyInsightsOnly(tx, ctx.userId, keyInsights),
       );
       return;
     }
 
-    await writeInsightTransaction(ctx, stats, kept, thresholds, async (tx, keyInsights) => {
-      await upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights);
-      if (kept.length > 0) await replaceInsights(tx, ctx.userId, kept, sourceEntries, parts, citedDays);
-    });
+    // GOO-1007: writeInsightTransaction carries the passing insights forward (refresh in place,
+    // insert, expire); this callback writes only the memory row. GOO-1010: each write's citations
+    // are resolved here, against its own verified evidence, so a refreshed row and an inserted one
+    // store the same tokenized prose.
+    const writes = kept.map((ins) => toInsightWrite(ins, sourceEntries, parts, citedDays));
+    await writeInsightTransaction(ctx, stats, writes, thresholds, (tx, keyInsights) =>
+      upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights),
+    );
   },
 };
 
-/** Replaces the user's insights with the ones that passed the gate, with their verified citations. */
-async function replaceInsights(
-  tx: Tx,
-  userId: string,
-  kept: GatedInsight[],
+/**
+ * A passing insight as stored: prose tokenized against the prompt numbering, style by type.
+ * GOO-1010: a "(YYYY-MM-DD)" citation resolves only against this insight's own verified evidence,
+ * whether the write refreshes an active row or inserts a new one (GOO-1007).
+ */
+function toInsightWrite(
+  ins: GatedInsight,
   sourceEntries: InsightSourceEntry[],
   parts: PartRow[],
   citedDays: ReadonlyMap<string, string>,
-): Promise<void> {
-  await tx`delete from public.insights where user_id = ${userId}`;
-  for (const ins of kept) {
-    const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
-    // GOO-1010: a "(YYYY-MM-DD)" citation resolves only against this insight's own verified evidence.
-    const cited = ins.evidenceIds.map((id) => ({ id, day: citedDays.get(id)! }));
-    const [inserted] = await tx<{ id: string }[]>`
-      insert into public.insights
-        (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read)
-      values (
-        ${userId}, ${ins.type}, ${ins.title},
-        ${tokenizeEntryRefs(ins.body, sourceEntries, cited)},
-        ${ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries, cited)},
-        ${style.icon}, ${style.accent}, ${ins.priority}, false
-      )
-      returning id
-    `;
-
+): InsightWrite {
+  const style = INSIGHT_STYLE[ins.type] ?? DEFAULT_INSIGHT_STYLE;
+  const cited = ins.evidenceIds.map((id) => ({ id, day: citedDays.get(id)! }));
+  return {
+    type: ins.type,
+    title: ins.title,
+    body: tokenizeEntryRefs(ins.body, sourceEntries, cited),
+    detailBody: ins.detailBody === null ? null : tokenizeEntryRefs(ins.detailBody, sourceEntries, cited),
+    icon: style.icon,
+    accent: style.accent,
+    priority: ins.priority,
     // Only the verified citations the gate counted: every one is this user's enriched take.
-    if (inserted && ins.evidenceIds.length > 0) {
-      await tx`
-        insert into public.insight_entries (insight_id, entry_id, user_id)
-        select ${inserted.id}::uuid, e, ${userId}::uuid
-          from unnest(${ins.evidenceIds}::uuid[]) as e
-      `;
-    }
-
-    const partIds = resolveSourcePartIds(ins.sourceParts, parts);
-    if (inserted && partIds.length > 0) {
-      await tx`
-        insert into public.insight_parts (insight_id, part_id)
-        select ${inserted.id}::uuid, p
-          from unnest(${partIds}::uuid[]) as p
-      `;
-    }
-  }
+    evidenceIds: ins.evidenceIds,
+    partIds: resolveSourcePartIds(ins.sourceParts, parts),
+  };
 }

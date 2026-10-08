@@ -58,6 +58,7 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/entry-stage-keys.ts', readBy: 'generate-app-contracts --check' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/admit-rejection-codes.json', readBy: 'generate-app-contracts --check' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/recall-contract.json', readBy: 'generate-app-contracts --check' },
+  { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/stages/insight-gate.ts', readBy: 'generate-app-contracts --check (GOO-1007)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/migrations/20260101000000_example.sql', readBy: 'live-schema checks' },
   // The required job's own inputs: a bad edit to `ignore` would silently skip the app suite.
   { workflow: 'ci.yml', job: 'ci', file: 'apps/goodparts/src/x.ts', readBy: 'app typecheck, tests and bundle' },
@@ -75,6 +76,7 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'deps', file: '.github/workflows/ci.yml', readBy: 'the job itself' },
   { workflow: 'goodparts-web.yml', file: 'backend/worker/src/push.ts', readBy: 'help-articles.test.ts (GOO-576)' },
   { workflow: 'goodparts-web.yml', file: 'apps/goodparts/src/data/appStance.ts', readBy: 'help-articles.test.ts (GOO-576)' },
+  { workflow: 'goodparts-web.yml', file: 'apps/goodparts/src/data/insight-eligibility.ts', readBy: 'help-articles.test.ts (GOO-1007)' },
   { workflow: 'goodparts-web.yml', file: 'apps/goodparts/app/_layout.tsx', readBy: 'help-articles.test.ts (GOO-576)' },
   { workflow: 'goodparts-web.yml', file: 'backend/supabase/migrations/20260917000003_mcp_entry_read_budget.sql', readBy: 'mcp-disclosure.test.ts' },
   { workflow: 'goodparts-web.yml', file: 'backend/supabase/manifests/consent-disclosures.json', readBy: 'sharing-consent.test.ts (GOO-917)' },

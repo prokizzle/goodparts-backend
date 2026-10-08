@@ -75,18 +75,31 @@ let latestRow: { summary: string | null; themes: string[] | null; written_at: st
 let entryOwned: boolean;
 /** GOO-1006 review: false when stampSynthesisRun's guard kept a newer run's stored pair. */
 let stampLands: boolean;
+/** GOO-1007: the matched row was expired by another path (a part rename) before the refresh ran. */
+let refreshLost: boolean;
 /** The user's insights as public.insights holds them, with the entry ids insight_entries cites. */
 interface StoredInsight {
   id: string;
   title: string;
   entryIds: string[];
   expired?: boolean;
+  priority?: number;
+  createdAt?: Date;
+  carriedForwardAt?: Date | null;
 }
 let stored: StoredInsight[];
+/** The database clock inside the write transaction (GOO-1007 staleness reads it). */
+let dbNow: Date;
 /** Shorthand: stored insights that pass the full gate at N=64 (4 entries, 4 days, 9-day span). */
 const PASSING_EVIDENCE = [LATEST, "e-new-1", "e-new-3", "e-new-5"];
+/**
+ * Also passes the full gate (4 entries, 4 days, 11-day span), and overlaps PASSING_EVIDENCE (what
+ * the replies below cite as [1, 2, 4, 6]) in one id of seven, so a default active insight is never
+ * carried forward by a reply unless a test says so.
+ */
+const KEPT_EVIDENCE = [LATEST, "e-new-2", "e-new-4", "e-new-6"];
 const setActive = (titles: string[]) => {
-  stored = titles.map((title, i) => ({ id: `ins-old-${i + 1}`, title, entryIds: PASSING_EVIDENCE }));
+  stored = titles.map((title, i) => ({ id: `ins-old-${i + 1}`, title, entryIds: KEPT_EVIDENCE }));
 };
 const activeRows = () => stored.filter((s) => !s.expired);
 
@@ -95,6 +108,9 @@ const ACTIVE_READ = /from public\.insights where user_id = \? and \(expires_at i
 const EVIDENCE_READ = /from public\.insights i left join public\.insight_entries ie/;
 const EXPIRE =
   /update public\.insights set expires_at = greatest\(coalesce\(\?::text::timestamptz, now\(\)\), created_at\)/;
+/** GOO-1007: the carry-forward's staleness and cap expiry, dated now(), never the stats read. */
+const CARRY_EXPIRE = /update public\.insights set expires_at = now\(\) where user_id = \?/;
+const anyExpire = (text: string) => EXPIRE.test(text) || CARRY_EXPIRE.test(text);
 
 const flat = (strings: TemplateStringsArray) => strings.join("?").replace(/\s+/g, " ");
 
@@ -118,12 +134,21 @@ function routeInner(text: string, values: unknown[]): unknown[] {
   if (EVIDENCE_READ.test(text)) {
     // The query's own filter decides what is active; an unfiltered read would see expired rows too.
     const rows = /\(i\.expires_at is null or i\.expires_at > now\(\)\)/.test(text) ? activeRows() : stored;
-    return rows.map(({ id, title, entryIds }) => ({ id, title, entry_ids: entryIds }));
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      entry_ids: row.entryIds,
+      priority: row.priority ?? 3,
+      created_at: row.createdAt ?? new Date("2026-09-01T00:00:00Z"),
+      carried_forward_at: row.carriedForwardAt ?? null,
+      read_at: dbNow,
+    }));
   }
   if (text.includes("as day") && text.includes("any(")) return citedDays(values);
   if (text.includes("select 1 from public.entries")) return entryOwned ? [{ "?column?": 1 }] : [];
   if (isStamp(text)) return stampLands ? [{ "?column?": 1 }] : [];
   if (text.includes("insert into public.insights")) return [{ id: `ins-${inner.length}` }];
+  if (/update public\.insights set type = \?/.test(text)) return refreshLost ? [] : [{ id: "refreshed" }];
   return [];
 }
 
@@ -158,6 +183,8 @@ beforeEach(() => {
   };
   entryOwned = true;
   stampLands = true;
+  refreshLost = false;
+  dbNow = new Date("2026-09-20T09:00:00Z");
   current = { summary: "Before", key_insights: ["Old pattern"], recurring_themes: [], trigger_patterns: [] };
   latestRow = { summary: "Synthetic latest summary", themes: ["rest", "sleep"], written_at: "2026-09-20T08:00:00Z" };
   setActive(["Old pattern"]);
@@ -246,8 +273,9 @@ describe("the evidence gate", () => {
     const inserted = inner.filter((r) => r.text.includes("insert into public.insights"));
     expect(inserted).toHaveLength(1);
     expect(inserted[0]!.values).toContain("Rest keeps returning");
-    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(true);
-    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+    // GOO-1007: never delete-and-replace. The unmatched active insight stays.
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning", "Old pattern"]);
 
     const evidence = inner.find((r) => r.text.includes("insert into public.insight_entries"))!;
     expect(evidence.values).toContainEqual([LATEST, "e-new-1", "e-new-3", "e-new-5"]);
@@ -313,6 +341,23 @@ describe("key_insights names passing insights only", () => {
     expect(read).toBeGreaterThan(lock);
     expect(read).toBeLessThan(texts.findIndex((t) => t.includes("insert into public.memory") && !isStamp(t)));
     expect(inner[read]!.values).toContain(USER);
+  });
+
+  it("takes the account lock before the insights lock and every insight read, so a part rename cannot interleave", async () => {
+    // GOO-1007: rename_part, merge_parts, undo_merge, claim and delete_app_data all take
+    // lock_account_for_write(uid) before their parts triggers reach expire_insights_naming. Holding
+    // it from the fence to commit is what serializes the writer with them; no row lock is taken.
+    vi.mocked(chat).mockResolvedValue(failing());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const account = texts.findIndex((t) => t.includes("lock_account_for_write("));
+    const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
+    expect(account).toBe(0);
+    expect(inner[account]!.values).toEqual([USER]);
+    expect(lock).toBeGreaterThan(account);
+    expect(texts.findIndex((t) => EVIDENCE_READ.test(t))).toBeGreaterThan(lock);
+    expect(texts.some((t) => /for update/i.test(t))).toBe(false);
   });
 
   it("hands the model the active insights' titles as keyInsights, not the stored key_insights", async () => {
@@ -516,13 +561,14 @@ describe("keep-on-fail re-validates the active set against the full gate", () =>
     expect(outer.some((r) => EXPIRE.test(r.text))).toBe(false);
   });
 
-  it("does not re-validate when an insight passed (the set is replaced instead)", async () => {
+  it("re-validates when an insight passed too: unmatched rows are no longer deleted (GOO-1007)", async () => {
     stored = [{ id: "ins-weak", title: "Old-worker pattern", entryIds: BACKSTOP_ONLY }];
     vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
     await synthesizeMemoryStage.run(ctx());
 
-    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(false);
-    expect(expireCalls()).toHaveLength(0);
+    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(true);
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-weak"]);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
   });
 });
 
@@ -620,15 +666,15 @@ describe("insight_gate telemetry", () => {
 });
 
 describe("the write", () => {
-  it("takes a per-user advisory lock inside the transaction before replacing insights", async () => {
+  it("takes a per-user advisory lock inside the transaction before writing insights", async () => {
     vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
     await synthesizeMemoryStage.run(ctx());
 
     const texts = innerTexts();
     const lock = texts.findIndex((t) => t.includes("pg_advisory_xact_lock(hashtext("));
-    const remove = texts.findIndex((t) => t.includes("delete from public.insights"));
+    const write = texts.findIndex((t) => t.includes("insert into public.insights"));
     expect(lock).toBeGreaterThanOrEqual(0);
-    expect(lock).toBeLessThan(remove);
+    expect(lock).toBeLessThan(write);
     expect(inner[lock]!.values).toContain(USER);
   });
 
@@ -720,15 +766,20 @@ describe("a reply with nothing usable still re-validates the active set", () => 
     expect(sqlMock.begin).not.toHaveBeenCalled();
   });
 
-  it("leaves the passing path a full upsert that replaces the set without re-validating", async () => {
+  it("leaves the passing path a full upsert that re-validates and carries forward, never deleting (GOO-1007)", async () => {
     vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
     await synthesizeMemoryStage.run(ctx());
 
     expect(memoryUpdates()).toHaveLength(0);
     expect(memoryInsert().values).toContain("You keep returning to rest.");
+    // "Spread pattern" cites exactly the reply's evidence (Jaccard 1): refreshed in place under the
+    // new title. The backstop-only row fails the re-check and is expired, not deleted.
     expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
-    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(false);
-    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(true);
+    expect(innerTexts().some((t) => EVIDENCE_READ.test(t))).toBe(true);
+    expect(inner.find((r) => /update public\.insights set type/.test(r.text))!.values).toContain("ins-good");
+    expect(inner.filter((r) => EXPIRE.test(r.text))[0]!.values).toContainEqual(["ins-weak"]);
+    expect(innerTexts().some((t) => t.includes("insert into public.insights"))).toBe(false);
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
   });
 });
 
@@ -1022,5 +1073,217 @@ describe("the cadence stamp: synthesized_at and synthesized_take_count", () => {
     vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [] }));
     await synthesizeMemoryStage.run(ctx());
     expect(bump()).toBeUndefined();
+  });
+});
+
+// GOO-1007: stable identity. A passing insight that matches an active one refreshes it in place.
+describe("carry-forward write", () => {
+  const REFRESH = /update public\.insights set type = \?/;
+  const passingReply = (title = "Rest keeps returning") => insightReply([{ title, sourceEntries: [1, 2, 4, 6] }]);
+  const refreshes = () => inner.filter((r) => REFRESH.test(r.text));
+  const inserts = () => inner.filter((r) => r.text.includes("insert into public.insights"));
+  const expireCalls = () => inner.filter((r) => anyExpire(r.text));
+  const DAY = 86_400_000;
+
+  it("refreshes a title-matched row in place, keeping id, created_at and is_read", async () => {
+    stored = [{ id: "ins-kept", title: "Rest keeps returning.", entryIds: KEPT_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(inserts()).toHaveLength(0);
+    expect(innerTexts().some((t) => t.includes("delete from public.insights"))).toBe(false);
+    const [refresh] = refreshes();
+    expect(refresh!.values).toEqual(expect.arrayContaining(["ins-kept", USER, "Rest keeps returning", "pattern", 2]));
+    // Every model-written column, styled by type, and the carry-forward stamp; never the identity.
+    for (const column of ["title", "body", "detail_body", "icon", "accent_color", "priority"]) {
+      expect(refresh!.text).toContain(`${column} = ?`);
+    }
+    expect(refresh!.values).toEqual(expect.arrayContaining(["🔄", "#c4956a"]));
+    expect(refresh!.text).toContain("carried_forward_at = now()");
+    // The SET clause never writes the identity; the WHERE clause only reads expires_at.
+    expect(refresh!.text.split(" where ")[0]).not.toMatch(/is_read|created_at|expires_at|\bid =/);
+    expect(refresh!.text).toContain("where id = ? and user_id = ?");
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+  });
+
+  it("resolves a refreshed row's citations against the new insight's own evidence (GOO-1010)", async () => {
+    // The stored row cites e-new-2 (2026-09-17); the reply cites e-new-1, e-new-3 and e-new-5 but
+    // not e-new-2. A date citation resolves only against the passing insight's verified evidence,
+    // so the old row's evidence never lends a date to the refreshed prose.
+    stored = [{ id: "ins-kept", title: "Rest keeps returning", entryIds: KEPT_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        summary: "You keep returning to rest.",
+        insights: [
+          {
+            type: "pattern",
+            title: "Rest keeps returning",
+            body: "You rested (2026-09-19). You paused (2026-09-17).",
+            detail: "It came back (entry 4; 2026-09-11).",
+            priority: 2,
+            sourceEntries: [1, 2, 4, 6],
+          },
+        ],
+      }),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(inserts()).toHaveLength(0);
+    const [refresh] = refreshes();
+    expect(refresh!.values).toContain("You rested ([entry:e-new-1]). You paused.");
+    expect(refresh!.values).toContain("It came back ([entry:e-new-3]; [entry:e-new-5]).");
+  });
+
+  it("refreshes only a row that is still active, and inserts the insight when the row was expired meanwhile", async () => {
+    stored = [{ id: "ins-kept", title: "Rest keeps returning", entryIds: KEPT_EVIDENCE }];
+    refreshLost = true;
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const [refresh] = refreshes();
+    expect(refresh!.text).toContain("and (expires_at is null or expires_at > now())");
+    expect(refresh!.text).toContain("returning id");
+    // The expired row's evidence and parts are left alone; the insight is stored as a new row.
+    const touchesKept = inner.filter((r) => /insight_(entries|parts)/.test(r.text) && r.values.includes("ins-kept"));
+    expect(touchesKept).toHaveLength(0);
+    const [insert] = inserts();
+    expect(insert!.values).toEqual(expect.arrayContaining([USER, "Rest keeps returning"]));
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+  });
+
+  it("refreshes a row whose evidence overlaps at least half, under the new title", async () => {
+    // Shares LATEST, e-new-1 and e-new-3 with the reply: 3 of 5 distinct ids (0.6). Its own evidence
+    // (4 days, an 11-day span) passes the full re-check, so it is still active to be matched.
+    stored = [{ id: "ins-kept", title: "An older wording", entryIds: [LATEST, "e-new-1", "e-new-3", "e-new-6"] }];
+    vi.mocked(chat).mockResolvedValue(passingReply("A newer wording"));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(inserts()).toHaveLength(0);
+    expect(refreshes()[0]!.values).toEqual(expect.arrayContaining(["ins-kept", "A newer wording"]));
+  });
+
+  it("replaces a refreshed row's evidence by inserting the new rows before deleting the old", async () => {
+    stored = [{ id: "ins-kept", title: "Rest keeps returning", entryIds: KEPT_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const add = texts.findIndex((t) => t.includes("insert into public.insight_entries"));
+    const drop = texts.findIndex((t) => t.includes("delete from public.insight_entries"));
+    expect(add).toBeGreaterThan(texts.findIndex((t) => REFRESH.test(t)));
+    expect(drop).toBeGreaterThan(add);
+    expect(inner[add]!.text).toContain("on conflict (insight_id, entry_id) do nothing");
+    expect(inner[add]!.values).toEqual(expect.arrayContaining(["ins-kept", USER]));
+    expect(inner[add]!.values).toContainEqual(PASSING_EVIDENCE);
+    expect(inner[drop]!.text).toContain("insight_id = ?");
+    expect(inner[drop]!.text).toContain("entry_id <> all(?::uuid[])");
+    expect(inner[drop]!.values).toContain("ins-kept");
+    expect(inner[drop]!.values).toContainEqual(PASSING_EVIDENCE);
+  });
+
+  it("replaces a refreshed row's parts", async () => {
+    stored = [{ id: "ins-kept", title: "Rest keeps returning", entryIds: KEPT_EVIDENCE }];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const drop = inner.find((r) => r.text.includes("delete from public.insight_parts"))!;
+    expect(drop.text).toContain("insight_id = ?");
+    expect(drop.values).toContain("ins-kept");
+  });
+
+  it("inserts an unmatched passing insight with the carry-forward stamp and keeps the unmatched active row", async () => {
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(refreshes()).toHaveLength(0);
+    const [insert] = inserts();
+    expect(insert!.text).toContain("carried_forward_at");
+    expect(insert!.text).toMatch(/false, now\(\)/);
+    expect(expireCalls()).toHaveLength(0);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning", "Old pattern"]);
+  });
+
+  it("matches only active insights that survive the full-gate re-check", async () => {
+    // Same title, but its evidence fails the gate: it is expired, and the reply is inserted fresh.
+    stored = [{ id: "ins-weak", title: "Rest keeps returning", entryIds: ["e-new-1", "e-new-2", "e-new-3"] }];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(refreshes()).toHaveLength(0);
+    expect(inserts()).toHaveLength(1);
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-weak"]);
+  });
+
+  it("expires a stale unmatched row and leaves it out of key_insights", async () => {
+    dbNow = new Date("2026-12-01T09:00:00Z"); // KEPT's newest evidence (Sep 20) is 72 days old
+    stored = [{ id: "ins-stale", title: "Long ago", entryIds: KEPT_EVIDENCE, createdAt: new Date("2026-09-25T00:00:00Z") }];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const [expire] = expireCalls();
+    // Dated now(), not the stats read: the plan leaves this run's insight active, so the expiry
+    // cannot empty the set and fire the insights_expired override.
+    expect(CARRY_EXPIRE.test(expire!.text)).toBe(true);
+    expect(expire!.values).toContainEqual(["ins-stale"]);
+    expect(expire!.values).toContain(USER);
+    expect(expire!.text).toContain("(expires_at is null or expires_at > now())");
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning"]);
+  });
+
+  it("keeps an unmatched row carried forward within 60 days", async () => {
+    dbNow = new Date("2026-12-01T09:00:00Z");
+    stored = [
+      {
+        id: "ins-recent",
+        title: "Still recent",
+        entryIds: KEPT_EVIDENCE,
+        createdAt: new Date("2026-06-01T00:00:00Z"),
+        carriedForwardAt: new Date(dbNow.getTime() - 59 * DAY),
+      },
+    ];
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()).toHaveLength(0);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning", "Still recent"]);
+  });
+
+  it("caps the active set at five, expiring the least recently carried forward", async () => {
+    stored = [1, 2, 3, 4, 5].map((i) => ({
+      id: `ins-${i}`,
+      title: `Kept ${i}`,
+      entryIds: KEPT_EVIDENCE,
+      carriedForwardAt: new Date(dbNow.getTime() - i * DAY),
+    }));
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()).toHaveLength(1);
+    expect(expireCalls()[0]!.values).toContainEqual(["ins-5"]);
+    expect(memoryInsert().values).toContainEqual(["Rest keeps returning", "Kept 1", "Kept 2", "Kept 3", "Kept 4"]);
+  });
+
+  it("writes the insights after the memory row, and expires after the writes", async () => {
+    stored = [1, 2, 3, 4, 5].map((i) => ({ id: `ins-${i}`, title: `Kept ${i}`, entryIds: KEPT_EVIDENCE }));
+    vi.mocked(chat).mockResolvedValue(passingReply());
+    await synthesizeMemoryStage.run(ctx());
+
+    const texts = innerTexts();
+    const memory = texts.findIndex((t) => t.includes("insert into public.memory"));
+    const insert = texts.findIndex((t) => t.includes("insert into public.insights"));
+    const expire = texts.length - 1 - [...texts].reverse().findIndex((t) => CARRY_EXPIRE.test(t));
+    expect(insert).toBeGreaterThan(memory);
+    expect(expire).toBeGreaterThan(insert);
+  });
+
+  it("keep-on-fail applies neither staleness nor the cap: the re-checked set stays", async () => {
+    dbNow = new Date("2026-12-01T09:00:00Z");
+    stored = [{ id: "ins-stale", title: "Long ago", entryIds: KEPT_EVIDENCE, createdAt: new Date("2026-09-25T00:00:00Z") }];
+    vi.mocked(chat).mockResolvedValue(insightReply([{ title: "One entry", sourceEntries: [1] }]));
+    await synthesizeMemoryStage.run(ctx());
+
+    expect(expireCalls()).toHaveLength(0);
+    expect(refreshes()).toHaveLength(0);
+    expect(memoryInsert().values).toContainEqual(["Long ago"]);
   });
 });

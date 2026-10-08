@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { sql } from "../../db.ts";
 import { gateThresholds } from "../../stages/insight-gate.ts";
+import { entryStillOwned } from "../../stages/entry-alive-fence.ts";
 import { revalidateActiveInsights } from "../../stages/insight-evidence.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
@@ -84,15 +85,55 @@ describeDb("insight keep-on-fail revalidation", () => {
   });
 
   it("keeps passing insights, expires the ones failing the full gate, and touches nothing else", async () => {
-    const survivors = await sql.begin((tx) =>
+    const { survivors } = await sql.begin((tx) =>
       revalidateActiveInsights(tx as unknown as typeof sql, owner.userId, gateThresholds(8)),
     );
 
-    expect(survivors).toEqual(["Passing pattern"]);
+    expect(survivors.map((s) => s.title)).toEqual(["Passing pattern"]);
+    // GOO-1007: what matchCarryForward pairs against, read from the real rows.
+    expect(survivors[0]).toMatchObject({ id: passing, carriedForwardAt: null, priority: 0 });
+    expect(survivors[0]!.entryIds).toHaveLength(4);
+    expect(survivors[0]!.newestEvidenceDay).toMatch(/^\d{4}-\d{2}-\d{2}$/);
     expect(await expiresAt(passing)).toBeNull();
     expect(await expiresAt(backstopOnly)).not.toBeNull();
     expect(await expiresAt(alreadyExpired)).toEqual(alreadyExpiredAt);
     // Another account's insight is outside the user scope, whatever its evidence.
     expect(await expiresAt(othersInsight)).toBeNull();
+  });
+
+  it("holds the account lock until commit, so a part rename's expiry waits for the write", async () => {
+    // GOO-1007: rename_part (like merge_parts, undo_merge, claim and delete_app_data) takes
+    // lock_account_for_write before its parts trigger reaches expire_insights_naming. The writer
+    // holds that lock from its entry fence to commit, so the rename cannot expire a survivor
+    // between this read and the commit whose key_insights names it.
+    const [part] = await sql<{ id: string }[]>`
+      insert into public.parts (user_id, name, canonical_name, role_category)
+      values (${owner.userId}, 'Passing', public.canonicalize_part_name('Passing'), 'MANAGER')
+      returning id
+    `;
+    const fenceEntry = await takeOnDay(owner.userId, 1);
+    const claims = JSON.stringify({ sub: owner.userId, role: "authenticated", is_anonymous: false });
+    const renameAsOwner = () =>
+      sql.begin(async (rename) => {
+        await rename`select set_config('request.jwt.claims', ${claims}, true)`;
+        await rename`set local lock_timeout = '200ms'`;
+        await rename`select * from public.rename_part(${part!.id}::uuid, 'Steady')`;
+      });
+
+    let renameError: unknown = null;
+    await sql.begin(async (tx) => {
+      expect(await entryStillOwned(tx, fenceEntry, owner.userId)).toBe(true);
+      const { survivors } = await revalidateActiveInsights(tx as unknown as typeof sql, owner.userId, gateThresholds(8));
+      expect(survivors.map((s) => s.id)).toEqual([passing]);
+      await renameAsOwner().catch((error: unknown) => {
+        renameError = error;
+      });
+    });
+    expect((renameError as { code?: string } | null)?.code).toBe("55P03");
+    expect(await expiresAt(passing)).toBeNull();
+
+    // Once the write has committed, the rename goes through and expires the insight naming the part.
+    await renameAsOwner();
+    expect(await expiresAt(passing)).not.toBeNull();
   });
 });

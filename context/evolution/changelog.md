@@ -1,5 +1,60 @@
 # Changelog
 
+## 2026-10-08 — Stable insight identity: carry forward, never replace (GOO-1007, GOO-1004 PR 3)
+
+- `worker/src/stages/insight-gate.ts` adds `INSIGHT_LIFECYCLE` (maxActive 5, staleDays 60,
+  minJaccard 0.5) and the pure `matchCarryForward`. A passing insight matches an active one when
+  their normalized titles are equal (NFKC, lower-case, punctuation and symbols to spaces,
+  whitespace collapsed; a title that normalizes to nothing never matches) or their entry-id
+  Jaccard is at least 0.5. Matching is one to one, greedy over pairs ranked by Jaccard, then an
+  equal title, then the oldest active row, then the lowest id, then the earliest passing insight.
+- `writeInsightTransaction` (`stages/insight-write.ts`) no longer deletes the user's insights.
+  Under the advisory lock and after the GOO-1006 cadence stamp it re-checks the active set
+  against the full gate (as keep-on-fail did), then, when at least one insight passed: matched
+  rows are updated in place (id, created_at, is_read kept; title, body, detail, style, priority
+  refreshed; insight_entries replaced insert-first so migration A's delete trigger never sees a
+  row below the floor; insight_parts replaced); unmatched passing insights are inserted; an
+  unmatched active row is expired when stale (not carried forward for 60 days AND newest cited
+  evidence more than 60 UTC days old); and the set is capped at 5 by expiring unmatched rows
+  least recently carried forward first, then oldest newest evidence, lowest priority, id. When
+  nothing passed, #904's keep-on-fail holds: no staleness, no cap; only title duplicates are
+  expired (below), so `key_insights` never names a title twice. `key_insights` names
+  the active set the transaction commits. `stages/insight-carry-forward.ts` applies the plan.
+- The active set never names one title twice (normalized; a title that normalizes to nothing
+  compares raw). A passing insight repeating an earlier passing title is skipped; an unmatched
+  row whose title a refreshed or inserted insight now carries (it matched another row on higher
+  overlap) is expired as `duplicate`; of unmatched rows sharing a title, the most recently carried
+  forward stays. Duplicates are expired before the cap is counted. A run where nothing passed
+  applies the same rule to the re-checked set (`duplicateTitleRows`), because rows written before
+  GOO-1007 can share a title; those expiries are dated `now()` and always leave one row per title
+  active, so they cannot fire the insights_expired override either.
+- Migration `20261008000120` adds nullable `insights.carried_forward_at`, stamped on insert and
+  refresh; a null reads as `created_at`. No backfill. The carry-forward's staleness and cap
+  expiries are dated `now()`, after the stats read GOO-1006 stamps as `synthesized_at`; the
+  insights_expired override still cannot fire on them, because it needs 0 active insights and a
+  plan runs only when an insight passed and always leaves it active. The re-check's own expiries
+  keep GOO-1006's dating (the stats read when this run's stamp landed, else `now()`, never before
+  `created_at`).
+- GOO-1010's citation resolution applies to every stored insight, refreshed or inserted: the
+  stage tokenizes body and detail per insight (`toInsightWrite`, with `citedDays`) before the
+  plan is applied, so a `(YYYY-MM-DD)` citation resolves only against the passing insight's own
+  verified evidence, never the refreshed row's old evidence.
+- A kept row (active, unmatched, not stale, under the cap) is not rewritten. It keeps whatever
+  prose was stored, including pre-GOO-1010 bare tokens and GOO-1005-era `(YYYY-MM-DD)` date
+  citations, until a later run refreshes it or staleness or the cap expires it. A kept row's
+  `carried_forward_at` and evidence do not change, so on a run where some insight passes it
+  expires as stale about 60 days after the later of its last write and its newest cited day. On
+  a run where nothing passes (keep-on-fail) no staleness or cap applies, so the stored prose
+  persists for as long as runs keep passing nothing. This supersedes GOO-1010's "until the next
+  run replaces them": runs no longer replace the set. No one-time rewrite is done.
+- A part rename or merge cannot expire a row between the re-check and the commit whose
+  `key_insights` names it: the account lock serializes them. The write transaction takes
+  `lock_account_for_write(uid)` in its entry fence and holds it to commit, and every path that
+  renames or deletes a part (`rename_part`, `merge_parts`, `undo_merge`, `claim_anonymous_data`,
+  `delete_app_data`, `delete_account`) takes it before the parts triggers reach
+  `expire_insights_naming`. No row lock is taken and `expire_insights_naming` is unchanged.
+  `insight-revalidation.integration.test.ts` shows a real `rename_part` waiting on the fence.
+
 ## 2026-10-08 — Insight citations: ordinals only, parentheses kept, date safety net (GOO-1010)
 
 - The synthesize prompt (and its eval mirror, `evals/synthesize.prompt.js`) asks for inline
@@ -18,6 +73,7 @@
   parenthesis, leaving no double space or space before punctuation.
 - Worker only; no migration. Insights already stored keep their bare tokens until the next run
   replaces them.
+
 ## 2026-10-08 — Synthesize insights on a cadence, not every upload (GOO-1006, GOO-1004 PR 2)
 
 - `worker/src/stages/insight-gate.ts` adds `SYNTHESIS_CADENCE` (separate from `INSIGHT_GATE`,

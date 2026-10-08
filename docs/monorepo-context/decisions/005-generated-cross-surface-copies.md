@@ -20,9 +20,11 @@ writing anything.
 | `backend/supabase/manifests/admit-rejection-codes.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/services/admit-rejection-codes.json` |
 | `backend/worker/src/entry-stage-keys.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/entry-stage-keys.ts` |
 | `backend/supabase/manifests/account-deletion-scope.json` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/account-deletion-scope.json` |
+| `SYNTHESIS_CADENCE.eligibility` in `backend/worker/src/stages/insight-gate.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/insight-eligibility.ts` |
 | `packages/crisis-signal/index.ts` | `scripts/sync-crisis-signal.mjs` | `apps/goodparts/src/services/crisisSignal.ts`, `backend/worker/src/crisisSignal.ts` |
 
-The entry-stage and crisis-signal copies open with a header naming their generator; the
+The entry-stage, insights-eligibility and crisis-signal copies open with a header naming their
+generator (the eligibility copy also names its source constant); the
 admission manifest copy carries no header, because it is the authority's bytes unchanged.
 `packages/crisis-signal/package.json` declares a private `@goodparts/crisis-signal` package,
 but no surface lists it as a dependency: the package directory is only the authority's home.
@@ -60,6 +62,14 @@ shape. Its PR (#521) includes a commit titled "make crisis package deployable".
   caught it, and the `$authority` pattern in `ci.yml` exists for that case.
 - The crisis signal's worker half shipped in #521 (`83a27be7`, 2026-09-22). Decision 016
   records the behaviour.
+- GOO-1007 (2026-10-08) added the insights cold-start bar: the GoodParts Insights tab shows
+  progress toward the worker's `isEligible`, so `generate-app-contracts.mjs` writes
+  `SYNTHESIS_CADENCE.eligibility` into `apps/goodparts/src/data/insight-eligibility.ts`, and
+  `--check` fails when either side moves alone. The authority is one constant inside a source
+  file, not a whole file, so the generator imports it. `ci.yml`'s `$authority` pattern admits
+  `backend/worker/src/stages/insight-gate.ts`, and `workflow-detect-coverage.test.mjs` pins it as a
+  known input of `ci` and the generated copy as one of `goodparts-web.yml` (its help-article test
+  reads the copy).
 
 ## Related
 

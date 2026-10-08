@@ -29,15 +29,32 @@ reflection of one entry (GOO-1004). It must cite at least clamp(ceil(5% of the u
 the user's own takes. Those takes must fall on at least 3 different days spanning a week or more, with
 no day supplying more than half. Imports are not counted. A proposed insight below that bar is
 dropped. Insights are visually distinguished by kind, ordered by importance, and tracked as read or
-unread. The current set replaces the previous one when a new synthesis produces at least one
-insight that passes. When none passes, nothing new is written. The user's existing insights are
-re-checked against the same bar, and any that fail it are expired rather than kept.
+unread. The user's existing insights are first re-checked against the same bar, and any that fail it
+are expired rather than kept.
+
+**Insights keep their identity** (GOO-1007). A synthesis with at least one passing insight carries
+the existing set forward rather than replacing it. A passing insight whose normalized title (case,
+punctuation and spacing ignored) equals an active one's, or whose cited entries overlap an active
+one's by a Jaccard of 0.5 or more, refreshes that row in place: its id, `created_at`, read state and
+expiry survive, its wording, evidence and parts are rewritten, and `carried_forward_at` records the
+run. Matching is one to one, best overlap first. The rest are inserted as new rows. Insights are
+retired only by expiry, never deleted: an active insight this run did not restate is expired as
+stale once it has not been carried forward for 60 days and its newest cited evidence is more than
+60 days old. No two active insights may share a normalized title, so an unrestated row whose title a
+stored insight now has is expired, and of unrestated rows sharing one only the most recently
+carried forward stays. A user has at most 5 active insights after a write; past that, unrestated
+rows are expired, least recently carried forward first. When none passes, nothing new is written
+and no staleness or cap applies: the re-checked set is kept, except that duplicate titles are still
+reduced to one row each, the most recently carried forward, because the memory names the active
+titles.
 
 **When insights are synthesised** (GOO-1006). Insights come from a synthesis run on a cadence, not
 after every upload. A user is eligible once they have 6 enriched takes on at least 3 different UTC
 days spanning 7 days or more; imports are not counted, as for the evidence bar. Below that, no
-synthesis runs, and the app is to show progress toward it instead: "n of 6 entries · n of 3 days"
-(GOO-1007, not yet shipped). Once eligible, every run needs at least one take the last run did not see. Then it runs
+synthesis runs, and the app shows progress toward it instead: "n of 6 entries · n of 3 days"
+(GOO-1007, shipped). It counts against a copy of this bar generated from the worker's own
+(`SYNTHESIS_CADENCE.eligibility`); when the entries it has loaded cannot settle where the account
+stands, it shows a neutral line with no counts instead. Once eligible, every run needs at least one take the last run did not see. Then it runs
 when at least 24 hours have passed and there are at least max(3, ceil(5% of takes)) new takes, or
 when 7 days have passed. Two cases run at once, inside the 24 hours: the first eligible run (no run
 recorded yet), and a set that was emptied under the user, where no insight is active and one
@@ -92,8 +109,8 @@ principle: a user who already had a memory should never lose it to a bad regener
 Synthesis runs on a cadence because insights are trends, and a trend does not change with each new
 entry. Running after every upload spent a model call each time to restate the same cards. The bar
 for eligibility matches the evidence bar: below 6 takes over a week, no insight could pass, so a run
-would cost a call to produce nothing. Showing progress toward it (GOO-1007) is meant to tell the
-user why nothing is there yet. The immediate re-run is kept narrow for the same reason. It refills a set the user lost to an
+would cost a call to produce nothing. Showing progress toward it (GOO-1007) tells the user why
+nothing is there yet. The immediate re-run is kept narrow for the same reason. It refills a set the user lost to an
 edit or deletion, and it does not repeat a run that just found nothing.
 
 ## Acceptance Criteria
@@ -125,8 +142,14 @@ edit or deletion, and it does not repeat a run that just found nothing.
 - [x] A run in which no insight passes still counts as a run for the cadence (GOO-1006).
 - [x] Each run decision is logged, without the account's id or any journal text, so the run rate
       can be checked against synthesis model calls (GOO-1006).
-- [ ] A user below the eligibility bar sees their progress toward it: "n of 6 entries · n of 3
+- [x] A user below the eligibility bar sees their progress toward it: "n of 6 entries · n of 3
       days" (GOO-1007).
+- [x] A synthesis that restates an insight refreshes it in place, keeping its id, creation date and
+      read state; insights leave only by expiry, never by delete (GOO-1007).
+- [x] An unrestated insight expires once it has not been carried forward for 60 days and its newest
+      evidence is more than 60 days old; a user has at most 5 active insights (GOO-1007).
+- [x] No two active insights share a normalized title, including after a run where none passes
+      (GOO-1007).
 - [x] Neither the forecast nor the memory diagnoses, assesses clinical risk, or recommends treatment.
 - [x] The user's entry analysis is complete and available before any of this longitudinal work
       begins, so they never wait on it.

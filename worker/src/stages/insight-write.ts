@@ -1,8 +1,9 @@
 import { sql } from "../db.ts";
 import { entryStillOwned } from "./entry-alive-fence.ts";
+import { activeTitlesAfter, applyCarryForward, expireInsights, type InsightWrite } from "./insight-carry-forward.ts";
 import { revalidateActiveInsights } from "./insight-evidence.ts";
-import type { GateThresholds, SynthesisStats } from "./insight-gate.ts";
-import type { GatedInsight, ParsedReply } from "./synthesize-memory.ts";
+import { duplicateTitleRows, matchCarryForward, type GateThresholds, type SynthesisStats } from "./insight-gate.ts";
+import type { ParsedReply } from "./synthesize-memory.ts";
 
 /** GOO-1005: synthesize-memory's write transaction and its memory-row writes. */
 
@@ -13,12 +14,27 @@ export type SynthesisStamp = Pick<SynthesisStats, "takeCount" | "readAt">;
 
 /**
  * The one transaction every non-crisis reply writes in, including a malformed or 0-pass one.
- * Keep-on-fail (GOO-1005): the insight set is replaced only when at least one insight passed the
- * gate. Otherwise the existing set stays, but only after the user's active insights are re-checked
- * against the full gate under the lock: the SQL backstop is looser, so an ungated insight an old
- * worker wrote would otherwise survive every later run. Failures are expired, and `write` gets the
- * survivors' titles as key_insights, never the stored array. Per-reply bookkeeping belongs here,
- * after the lock, so it lands on every reply.
+ *
+ * GOO-1005 keep-on-fail and GOO-1007 carry-forward. Under the lock, the user's active insights are
+ * re-checked against the full gate first (revalidateActiveInsights): the SQL backstop is looser, so
+ * an ungated insight an old worker wrote would otherwise survive every later run. Failures are
+ * expired. Then:
+ *  - when no insight passed (`writes` empty), the re-checked set stays, with no staleness and no
+ *    cap: #904's keep-on-fail. Only title duplicates go (duplicateTitleRows): rows written before
+ *    GOO-1007 can share a normalized title, and key_insights must never name one twice, so of each
+ *    such group the most recently carried forward row is kept and named, and the rest are expired
+ *    (dated now(); one row per title stays, so the set is never emptied by them);
+ *  - when at least one passed, matchCarryForward pairs them with the survivors. `write` gets the
+ *    titles of the set the plan leaves active, and the plan is applied after it: matched rows
+ *    refreshed in place (id, created_at and is_read kept), the rest inserted, stale and over-cap
+ *    rows expired (applyCarryForward). Nothing is deleted: the user's set is never replaced.
+ * The account lock the entry fence takes (lock_account_for_write) is held until commit, and every
+ * part rename or merge (rename_part, merge_parts, undo_merge, claim, delete_app_data) takes it
+ * before its parts triggers reach expire_insights_naming. So a rename's expiry is serialized with
+ * this writer: it lands before the re-check reads or after this commit, never in between, and
+ * key_insights names the active set this transaction commits, never the stored array. A rename
+ * committing afterwards can still expire a named insight; key_insights then names it until the
+ * next run. Per-reply bookkeeping belongs here, after the lock, so it lands on every reply.
  *
  * GOO-1006: the cadence stamp is that bookkeeping. It is written right after the lock, before the
  * re-validation and `write`, so every non-crisis reply that reaches this transaction records its
@@ -34,28 +50,44 @@ export type SynthesisStamp = Pick<SynthesisStats, "takeCount" | "readAt">;
  * before the stored synthesized_at (and possibly before the insight's own created_at, if that run
  * wrote it), hiding a set emptied after the recorded run from the override. Those expiries are
  * dated now() instead. revalidateActiveInsights also never dates one before the insight existed.
+ *
+ * GOO-1007: the carry-forward's own staleness and cap expiries are dated now(). They happen only
+ * when at least one insight passed, and the plan always leaves that insight active, so they can
+ * never leave the set empty: the override's "0 active" condition cannot hold after this run.
  */
 export async function writeInsightTransaction(
   ctx: { entryId: string; userId: string },
   stamp: SynthesisStamp,
-  kept: GatedInsight[],
+  writes: ReadonlyArray<InsightWrite>,
   thresholds: GateThresholds,
   write: (tx: Tx, keyInsights: string[]) => Promise<void>,
 ): Promise<void> {
   await sql.begin(async (rawTx) => {
     const tx = rawTx as unknown as Tx;
-    // GOO-835: the journal this run read may have been deleted during the model call.
+    // GOO-835: the journal this run read may have been deleted during the model call. The fence
+    // takes lock_account_for_write(user), which also serializes this write with part renames and
+    // merges (GOO-1007): it must stay before the insights lock and every insight read.
     if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
-    // GOO-1005: serialise this user's insight writes, so two runs cannot interleave a delete
-    // and an insert. Namespaced like lock_account_for_write's two-int key, so it cannot collide
-    // with an advisory lock taken elsewhere for another purpose.
+    // GOO-1005: serialise this user's insight writes, so two runs cannot interleave their reads
+    // and writes of the active set. Namespaced like lock_account_for_write's two-int key, so it
+    // cannot collide with an advisory lock taken elsewhere for another purpose.
     await tx`select pg_advisory_xact_lock(hashtext('goodparts.insights_write'), hashtext(${ctx.userId}::text))`;
     const stamped = await stampSynthesisRun(tx, ctx.userId, stamp);
-    const keyInsights =
-      kept.length > 0
-        ? kept.map((i) => i.title)
-        : await revalidateActiveInsights(tx, ctx.userId, thresholds, stamped ? stamp.readAt : null);
-    await write(tx, keyInsights);
+    const { survivors, now } = await revalidateActiveInsights(
+      tx,
+      ctx.userId,
+      thresholds,
+      stamped ? stamp.readAt : null,
+    );
+    if (writes.length === 0) {
+      const duplicate = duplicateTitleRows(survivors);
+      await write(tx, survivors.filter((s) => !duplicate.has(s.id)).map((s) => s.title));
+      await expireInsights(tx, ctx.userId, [...duplicate]);
+      return;
+    }
+    const plan = matchCarryForward(survivors, writes, now);
+    await write(tx, activeTitlesAfter(plan, survivors, writes));
+    await applyCarryForward(tx, ctx.userId, plan, writes);
   });
 }
 

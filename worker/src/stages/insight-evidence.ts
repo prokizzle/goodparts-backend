@@ -1,5 +1,5 @@
 import type { sql } from "../db.ts";
-import { passesEvidenceGate, type GateThresholds } from "./insight-gate.ts";
+import { passesEvidenceGate, type ActiveInsight, type GateThresholds } from "./insight-gate.ts";
 
 type Db = typeof sql;
 
@@ -24,18 +24,38 @@ interface ActiveInsightRow {
   id: string;
   title: string;
   entry_ids: string[] | null;
+  priority: number | null;
+  created_at: Date | string;
+  carried_forward_at: Date | string | null;
+  read_at: Date | string;
 }
+
+/** The active set after the re-check, and the transaction's clock (now()) it was read at. */
+export interface RevalidatedInsights {
+  survivors: ActiveInsight[];
+  /** The database's now(): staleness compares against it, so the plan and the expiry agree. */
+  now: Date;
+}
+
+const newestDay = (days: string[]): string | null => (days.length === 0 ? null : days.reduce((a, b) => (b > a ? b : a)));
 
 /**
  * GOO-1005 keep-on-fail: re-checks the user's ACTIVE insights against the full evidence gate,
- * expires every one that fails, and returns the survivors' titles for key_insights.
+ * expires every one that fails, and returns the survivors for key_insights. GOO-1007: every write
+ * that stores a reflection runs this, not only keep-on-fail, because unmatched active insights are
+ * no longer deleted by the next passing run; the survivors (with their evidence, their created_at
+ * and last carry-forward, and their newest cited day) are what matchCarryForward pairs against.
  *
  * The SQL backstop only enforces the looser `INSIGHT_GATE.backstop` floor, so an insight an old
- * worker wrote between the migration and the redeploy could pass it and then survive forever,
- * because keep-on-fail never replaces the set. Run inside the write transaction, after the per-user
- * advisory lock, so no concurrent run can insert between this read and the expiry. Expires
- * (expires_at = now()), never deletes: the row and its evidence stay for audit. Already-expired
- * insights are neither read nor touched.
+ * worker wrote between the migration and the redeploy could pass it and then survive forever.
+ * Run inside the write transaction, after the account lock (entryStillOwned's
+ * lock_account_for_write) and the per-user insights lock, so no concurrent run can insert between
+ * this read and the expiry, and no part rename or merge can expire a survivor the caller's
+ * key_insights then names: see the comment in the body.
+ * Expires, never deletes: the row and its evidence stay for audit. Already-expired insights are
+ * neither read nor touched, so an insight expired for any reason (a part rename, the floor) can
+ * never be carried forward again. Survivors keep the read's order: newest created_at first, then
+ * highest priority.
  *
  * GOO-1006: `expiredAt` dates the expiry instead of now(). The synthesize stage passes its stats
  * read instant when its cadence stamp recorded that instant, so an expiry this run made is not
@@ -48,25 +68,44 @@ export async function revalidateActiveInsights(
   userId: string,
   thresholds: GateThresholds,
   expiredAt: string | null = null,
-): Promise<string[]> {
+): Promise<RevalidatedInsights> {
+  // GOO-1007: no row lock is needed. The only other writer of a user's insights outside this
+  // transaction is expire_insights_naming, reached through the parts rename and delete triggers,
+  // and every path that renames or deletes a part (rename_part, merge_parts, undo_merge,
+  // claim_anonymous_data, delete_app_data, delete_account) takes lock_account_for_write(uid)
+  // first. The writer holds that same lock from its entry fence (entryStillOwned) to commit, so a
+  // rename either commits before this read or waits for this transaction's commit: key_insights
+  // names the active set as committed. Clients hold no UPDATE or DELETE on public.parts. A row
+  // lock here would add nothing on those paths, and only widen the lock set.
   const active = await db<ActiveInsightRow[]>`
-    select i.id, i.title,
+    select i.id, i.title, i.priority, i.created_at, i.carried_forward_at, now() as read_at,
            coalesce(array_agg(ie.entry_id::text) filter (where ie.entry_id is not null), '{}') as entry_ids
       from public.insights i left join public.insight_entries ie on ie.insight_id = i.id
      where i.user_id = ${userId} and (i.expires_at is null or i.expires_at > now())
      group by i.id
      order by i.created_at desc, i.priority desc
   `;
-  if (active.length === 0) return [];
+  if (active.length === 0) return { survivors: [], now: new Date() };
 
   const cited = [...new Set(active.flatMap((row) => row.entry_ids ?? []))];
   const days = await loadCitedDays(db, userId, cited);
-  const survivors: string[] = [];
+  const survivors: ActiveInsight[] = [];
   const failing: string[] = [];
   for (const row of active) {
     const evidence = (row.entry_ids ?? []).filter((id) => days.has(id)).map((id) => ({ id, day: days.get(id)! }));
-    if (passesEvidenceGate(evidence, thresholds).ok) survivors.push(row.title);
-    else failing.push(String(row.id));
+    if (!passesEvidenceGate(evidence, thresholds).ok) {
+      failing.push(String(row.id));
+      continue;
+    }
+    survivors.push({
+      id: String(row.id),
+      title: row.title,
+      entryIds: row.entry_ids ?? [],
+      priority: row.priority ?? 0,
+      createdAt: new Date(row.created_at),
+      carriedForwardAt: row.carried_forward_at === null ? null : new Date(row.carried_forward_at),
+      newestEvidenceDay: newestDay(evidence.map((e) => e.day)),
+    });
   }
 
   if (failing.length > 0) {
@@ -76,5 +115,5 @@ export async function revalidateActiveInsights(
          and (expires_at is null or expires_at > now())
     `;
   }
-  return survivors;
+  return { survivors, now: new Date(active[0]!.read_at) };
 }

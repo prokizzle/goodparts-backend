@@ -160,7 +160,12 @@ export function passesEvidenceGate(cited: ReadonlyArray<CitedEntry>, t: GateThre
  * model call) and the enriched takes created after synthesized_at; see newTakesSince.
  */
 export const SYNTHESIS_CADENCE = {
-  /** Cold start: no synthesis until the account has this much history. Span as in passesEvidenceGate. */
+  /**
+   * Cold start: no synthesis until the account has this much history. Span as in passesEvidenceGate.
+   * The app's Insights tab shows progress toward it from a generated copy
+   * (apps/goodparts/src/data/insight-eligibility.ts): run node scripts/generate-app-contracts.mjs
+   * after changing it (GOO-1007).
+   */
   eligibility: { minTakes: 6, minDistinctDays: 3, minSpanDays: 7 },
   /** Hours from synthesized_at before a normal run (the null and expired overrides skip it). */
   minHoursBetween: 24,
@@ -358,4 +363,271 @@ export function cadenceLogLine(decision: CadenceDecision, stats: SynthesisStats,
     hoursSince: decision.hoursSince,
     activeInsights: stats.activeInsights,
   });
+}
+
+/**
+ * GOO-1007 (PR 3 of GOO-1004): stable insight identity. A run no longer replaces the user's
+ * insight set; it carries matching insights forward in place (same id, created_at and is_read),
+ * inserts the rest, and retires old ones by expiry, never by delete.
+ *
+ * Kept apart from INSIGHT_GATE for the reason SYNTHESIS_CADENCE is: the eval mirrors INSIGHT_GATE
+ * by value and has no use for lifecycle numbers. `maxActive` is the most insights a user has active
+ * at once; INSIGHT_GATE.maxInsights is the most one run may store, and is smaller.
+ */
+export const INSIGHT_LIFECYCLE = {
+  /** The most active insights per user after a write. */
+  maxActive: 5,
+  /** Not carried forward for this many days AND newest cited evidence older than this: expired. */
+  staleDays: 60,
+  /** A passing insight carries an active one forward at this entry-id Jaccard overlap or more. */
+  minJaccard: 0.5,
+} as const;
+
+/** An active insight as the write reads it, after the full-gate re-check. */
+export interface ActiveInsight {
+  id: string;
+  title: string;
+  /** The entry ids its insight_entries rows cite. */
+  entryIds: ReadonlyArray<string>;
+  priority: number;
+  createdAt: Date;
+  /** When a run last wrote this row's content; null for rows older than the column (read as createdAt). */
+  carriedForwardAt: Date | null;
+  /** The UTC day "YYYY-MM-DD" of its newest cited enriched take, or null when none is readable. */
+  newestEvidenceDay: string | null;
+}
+
+/** An insight this run's gate kept, with its verified evidence ids. */
+export interface PassingInsight {
+  title: string;
+  evidenceIds: ReadonlyArray<string>;
+}
+
+export type ExpireReason = "stale" | "duplicate" | "over_cap";
+
+export interface CarryForwardPlan {
+  /** Active rows refreshed in place by the passing insight at `passingIndex`. */
+  update: { activeId: string; passingIndex: number }[];
+  /** Passing insights stored as new rows, in passing order. */
+  insert: number[];
+  /** Active rows left as they are and still active after the write, in input order. */
+  keep: string[];
+  /** Active rows to expire (expires_at = now()): stale ones, then duplicate titles, then over-cap ones in expiry order. */
+  expire: { id: string; reason: ExpireReason }[];
+  /**
+   * Passing insights not stored: a title an earlier passing insight already has, or past the cap
+   * (updates and inserts alone would pass it), in passing order.
+   */
+  skipped: number[];
+}
+
+/**
+ * The title key two insights are compared on: Unicode NFKC (full-width and compatibility forms
+ * fold to plain ones), lower-cased, every punctuation or symbol character (\p{P}, \p{S}: dashes,
+ * quotes, apostrophes, emoji) replaced by a space, runs of whitespace collapsed to one space, and
+ * trimmed. So "Rest keeps returning." and "rest  keeps-returning" are equal, and "don't" and
+ * "don’t" are equal to each other. A title of nothing but punctuation normalizes to "" and never
+ * title-matches anything.
+ */
+export function normalizeInsightTitle(title: string): string {
+  return title
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\p{P}\p{S}]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+/** |A ∩ B| / |A ∪ B| over distinct ids; 0 when both are empty. */
+export function evidenceJaccard(a: ReadonlyArray<string>, b: ReadonlyArray<string>): number {
+  const left = new Set(a);
+  const right = new Set(b);
+  let shared = 0;
+  for (const id of left) if (right.has(id)) shared++;
+  const union = left.size + right.size - shared;
+  return union === 0 ? 0 : shared / union;
+}
+
+/**
+ * The key no two active insights may share: the normalized title, or the raw title when that
+ * normalizes to nothing (so "..." and "!!!" stay distinct, as they never title-match either).
+ */
+const titleKey = (title: string): string => normalizeInsightTitle(title) || `raw:${title}`;
+
+const lastCarried = (row: ActiveInsight): number => (row.carriedForwardAt ?? row.createdAt).getTime();
+
+/** -Infinity for a missing or unreadable day, so it sorts (and ages) as the oldest. */
+const evidenceDayNumber = (row: ActiveInsight): number =>
+  (row.newestEvidenceDay === null ? null : dayNumber(row.newestEvidenceDay)) ?? Number.NEGATIVE_INFINITY;
+
+/**
+ * Stale, the GOO-1004 lifecycle rule word for word: "not carried forward for 60 days, and whose
+ * newest evidence is more than 60 days old". So both must hold:
+ *  - at least `staleDays` × 24h since the row was last carried forward (created_at when it never
+ *    was): exactly 60 days is long enough, a minute less is not;
+ *  - its newest cited evidence MORE than `staleDays` UTC days before today's UTC day: 61 days old
+ *    is stale, exactly 60 is not.
+ * A row with no readable evidence day counts as having old evidence (the SQL backstop expires a
+ * row with no evidence anyway).
+ */
+function isStale(row: ActiveInsight, now: Date): boolean {
+  const { staleDays } = INSIGHT_LIFECYCLE;
+  const today = Math.floor(now.getTime() / DAY_MS);
+  return now.getTime() - lastCarried(row) >= staleDays * DAY_MS && today - evidenceDayNumber(row) > staleDays;
+}
+
+interface Candidate {
+  active: ActiveInsight;
+  passingIndex: number;
+  jaccard: number;
+  titleEqual: boolean;
+}
+
+/** The pairs that may match, best first: Jaccard, then an equal title, then the oldest row, then id, then passing order. */
+function candidatePairs(
+  active: ReadonlyArray<ActiveInsight>,
+  passing: ReadonlyArray<PassingInsight>,
+  excluded: ReadonlySet<number>,
+): Candidate[] {
+  const pairs: Candidate[] = [];
+  passing.forEach((p, passingIndex) => {
+    if (excluded.has(passingIndex)) return;
+    const title = normalizeInsightTitle(p.title);
+    for (const a of active) {
+      const jaccard = evidenceJaccard(a.entryIds, p.evidenceIds);
+      const titleEqual = title !== "" && title === normalizeInsightTitle(a.title);
+      if (titleEqual || jaccard >= INSIGHT_LIFECYCLE.minJaccard) {
+        pairs.push({ active: a, passingIndex, jaccard, titleEqual });
+      }
+    }
+  });
+  return pairs.sort(
+    (x, y) =>
+      y.jaccard - x.jaccard ||
+      Number(y.titleEqual) - Number(x.titleEqual) ||
+      x.active.createdAt.getTime() - y.active.createdAt.getTime() ||
+      (x.active.id < y.active.id ? -1 : x.active.id > y.active.id ? 1 : 0) ||
+      x.passingIndex - y.passingIndex,
+  );
+}
+
+/** Over-cap expiry order: least recently carried forward, oldest newest evidence, lowest priority, id. */
+function capOrder(x: ActiveInsight, y: ActiveInsight): number {
+  return (
+    lastCarried(x) - lastCarried(y) ||
+    (evidenceDayNumber(x) === evidenceDayNumber(y) ? 0 : evidenceDayNumber(x) < evidenceDayNumber(y) ? -1 : 1) ||
+    x.priority - y.priority ||
+    (x.id < y.id ? -1 : x.id > y.id ? 1 : 0)
+  );
+}
+
+/** Indices of passing insights whose title key an earlier passing insight already has. */
+function repeatedPassingTitles(passing: ReadonlyArray<PassingInsight>): Set<number> {
+  const seen = new Set<string>();
+  const repeated = new Set<number>();
+  passing.forEach((p, i) => {
+    const key = titleKey(p.title);
+    if (seen.has(key)) repeated.add(i);
+    else seen.add(key);
+  });
+  return repeated;
+}
+
+/**
+ * Ids of unmatched rows to expire so no title key repeats: every row whose key a stored (refreshed
+ * or inserted) insight has, and of rows sharing a key among themselves, all but the last in
+ * capOrder (the most recently carried forward).
+ */
+function duplicateRows(rows: ReadonlyArray<ActiveInsight>, storedTitles: ReadonlySet<string>): Set<string> {
+  const taken = new Set(storedTitles);
+  const duplicate = new Set<string>();
+  for (const row of [...rows].sort(capOrder).reverse()) {
+    const key = titleKey(row.title);
+    if (taken.has(key)) duplicate.add(row.id);
+    else taken.add(key);
+  }
+  return duplicate;
+}
+
+/**
+ * The run where no insight passed (#904's keep-on-fail): the re-checked set is kept with no
+ * staleness and no cap, but key_insights names it, so its titles must still be distinct. Active
+ * rows written before GOO-1007 can share a normalized title. Returns the ids to expire so each
+ * title key keeps one row, the most recently carried forward (the last in capOrder), as
+ * matchCarryForward's step 3 does for unmatched rows.
+ */
+export function duplicateTitleRows(active: ReadonlyArray<ActiveInsight>): Set<string> {
+  return duplicateRows(active, new Set());
+}
+
+/**
+ * How one write turns the user's active insights and this run's passing insights into the next set.
+ *
+ *  1. Match. A passing insight carries an active one forward when their normalized titles are
+ *     equal (normalizeInsightTitle) or their entry-id Jaccard overlap is at least 0.5 (exactly
+ *     0.5 matches). Matching is one to one and greedy over the candidate pairs, best first:
+ *     highest Jaccard, then an equal title, then the oldest active row (created_at), then the
+ *     lowest id, then the earliest passing insight. Ties are therefore deterministic. A matched
+ *     row is refreshed in place; an unmatched passing insight is inserted. When unsure the
+ *     matcher inserts: a missed match costs one churned row, a wrong merge loses an insight.
+ *     A passing insight whose title (normalizeInsightTitle) repeats an earlier passing insight's
+ *     is skipped before matching.
+ *  2. Staleness. An unmatched active row is expired when it is stale (see isStale). A matched
+ *     row is never stale: this run carries it forward.
+ *  3. Duplicate titles. key_insights names the active set, so no two active rows may share a
+ *     normalized title. A refreshed row takes its passing insight's title, which an unmatched row
+ *     can already carry (the passing insight matched another row on higher overlap): that
+ *     unmatched row is expired. Of unmatched rows sharing a title among themselves, the most
+ *     recently carried forward (the last in capOrder) is kept and the rest are expired.
+ *  4. Cap. If matched + inserted + kept rows exceed maxActive, unmatched rows are expired in
+ *     capOrder (least recently carried forward first, then the oldest newest evidence, then the
+ *     lowest priority, then the id): the rows the model has gone longest without restating go
+ *     first. A row this run wrote is never expired. Passing insights beyond the cap on their own
+ *     are skipped, which cannot happen while INSIGHT_GATE.maxInsights <= maxActive.
+ *
+ * Pure: `now` is the database's transaction time, so staleness and the expiry agree.
+ */
+export function matchCarryForward(
+  active: ReadonlyArray<ActiveInsight>,
+  passing: ReadonlyArray<PassingInsight>,
+  now: Date,
+): CarryForwardPlan {
+  const duplicatePassing = repeatedPassingTitles(passing);
+  const matchedActive = new Set<string>();
+  const matchedPassing = new Set<number>();
+  const update: CarryForwardPlan["update"] = [];
+  for (const pair of candidatePairs(active, passing, duplicatePassing)) {
+    if (matchedActive.has(pair.active.id) || matchedPassing.has(pair.passingIndex)) continue;
+    matchedActive.add(pair.active.id);
+    matchedPassing.add(pair.passingIndex);
+    update.push({ activeId: pair.active.id, passingIndex: pair.passingIndex });
+  }
+  update.sort((x, y) => x.passingIndex - y.passingIndex);
+
+  const room = Math.max(0, INSIGHT_LIFECYCLE.maxActive - update.length);
+  const unmatchedPassing = passing.map((_, i) => i).filter((i) => !matchedPassing.has(i) && !duplicatePassing.has(i));
+  const insert = unmatchedPassing.slice(0, room);
+  const skipped = [...duplicatePassing, ...unmatchedPassing.slice(room)].sort((x, y) => x - y);
+
+  const expire: CarryForwardPlan["expire"] = [];
+  const fresh: ActiveInsight[] = [];
+  for (const row of active) {
+    if (matchedActive.has(row.id)) continue;
+    if (isStale(row, now)) expire.push({ id: row.id, reason: "stale" });
+    else fresh.push(row);
+  }
+
+  const storedTitles = new Set([...update.map((u) => u.passingIndex), ...insert].map((i) => titleKey(passing[i]!.title)));
+  const duplicate = duplicateRows(fresh, storedTitles);
+  for (const row of fresh) if (duplicate.has(row.id)) expire.push({ id: row.id, reason: "duplicate" });
+  const untouched = fresh.filter((row) => !duplicate.has(row.id));
+
+  const over = Math.max(0, update.length + insert.length + untouched.length - INSIGHT_LIFECYCLE.maxActive);
+  const overCap = new Set<string>();
+  for (const row of [...untouched].sort(capOrder).slice(0, over)) {
+    overCap.add(row.id);
+    expire.push({ id: row.id, reason: "over_cap" });
+  }
+  const keep = untouched.filter((row) => !overCap.has(row.id)).map((row) => row.id);
+  return { update, insert, keep, expire, skipped };
 }
