@@ -8,6 +8,20 @@
 - Not yet covered: BecomingOne's Android Google client is in no checked-in config, so its tokens
   are refused, and production's Apple provider does not list BecomingOne's bundle id. The client
   half (BOI-33) ships with its bind flag off.
+## 2026-10-08 — Sign in with Apple is revoked before a GoodParts account is deleted (GOO-837)
+
+- New edge function `apple-revoke`, ported from Simple Rituals' Firebase `simpleRitualsAppleRevoke`
+  and taking `client_id` as a parameter (ADR 021 D14d). The app sends a fresh Apple
+  `authorization_code`; the function exchanges it with that app's own `.p8` key, checks the
+  returned id_token's `sub` is the caller's Apple identity and its `aud` is the client, then
+  revokes. Only GoodParts (`com.feelingmindful.goodparts`) is registered. With no key configured
+  it answers 503 `apple_revoke_not_configured` before any call to Apple.
+- On iOS, deleting an account with an Apple identity now asks Apple to confirm first, and nothing
+  is deleted unless the revoke succeeds. Backing out of the Apple sheet deletes nothing. Android
+  cannot show the Apple sheet, so it skips the revoke and records that in Sentry. This closes the
+  App Store Guideline 5.1.1(v) gap.
+- Release order: the edge secrets and the function deploy must be live before the app change
+  ships, or Apple-linked iOS users cannot delete their account.
 
 ## 2026-10-08 — Shanks autolinks only its own node_modules; the CI guard checks it (PR #920)
 
