@@ -7,6 +7,7 @@ import {
   SURFACE_TEST,
   checkDrift,
   diffRows,
+  extractSequenceCheck,
   extractSurfaceChecks,
   parseValues,
   readOnlyQuery,
@@ -156,5 +157,121 @@ describe('checkDrift', () => {
     assert.deepEqual(await checkDrift(checks, 'ref', 'tok', fetchImpl), [
       { description: 'd', extra: ['x|y'], missing: ['a|b'] },
     ]);
+  });
+});
+
+
+// A synthetic surface file shaped like section 3b, for the cases the real file cannot show.
+const sequenceFixture = (allowlist) => `
+create temporary view client_sequence_grants as
+select c.relname::text as relname,
+       (case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end)::text as grantee,
+       a.privilege_type::text as privilege_type
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ cross join lateral aclexplode(c.relacl) a
+ where n.nspname = 'public'
+   and c.relkind = 'S'
+   and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated', 'service_role'))
+   -- Extension members are not ours; a comment with a semicolon; and (parens).
+   and not exists (select 1 from pg_depend d
+                    where d.classid = 'pg_class'::regclass and d.objid = c.oid
+                      and d.deptype = 'e')
+   -- ALLOWLIST: each with its reason.
+   and c.relname <> all (array[${allowlist}]::text[]);
+
+select is_empty(
+  $$ select relname, grantee, privilege_type from client_sequence_grants $$,
+  'no sequence grants'
+);
+`;
+
+const rowsResponse = (rows) => async () => ({ ok: true, status: 201, text: async () => JSON.stringify(rows) });
+const grantRow = (relname, grantee, privilege) => ({ c1: relname, c2: grantee, c3: privilege });
+
+describe('extractSequenceCheck', () => {
+  it('reads the real file: every public sequence, PUBLIC and all three API roles, no allowlisted names', () => {
+    const check = extractSequenceCheck(surfaceSql);
+    assert.equal(check.arity, 3);
+    assert.deepEqual(check.rows, []);
+    assert.deepEqual(check.allowlist, []);
+    assert.match(check.description, /hold nothing on any sequence in public/);
+    assert.match(check.query, /n\.nspname = 'public'/);
+    assert.match(check.query, /c\.relkind = 'S'/);
+    assert.match(check.query, /a\.grantee = 0/);
+    assert.match(check.query, /\('anon', 'authenticated', 'service_role'\)/);
+  });
+
+  it('asks production the view query itself, extension-owned sequences excluded by pg_depend', () => {
+    const { query } = extractSequenceCheck(surfaceSql);
+    assert.match(query, /from \(select c\.relname::text as relname[\s\S]*\) as client_sequence_grants$/);
+    assert.match(query, /d\.deptype = 'e'/);
+    assert.doesNotMatch(query, /--/, 'comments are stripped, so none can swallow the wrapper');
+    assert.doesNotMatch(query, /;/);
+  });
+
+  it('reads the allowlist names', () => {
+    assert.deepEqual(extractSequenceCheck(sequenceFixture("'goo_synthetic_a_seq', 'goo_synthetic_b_seq'")).allowlist, [
+      'goo_synthetic_a_seq',
+      'goo_synthetic_b_seq',
+    ]);
+  });
+
+  it('throws when the view is missing, rather than checking no sequences', () => {
+    assert.throws(() => extractSequenceCheck('select plan(1);'), /client_sequence_grants view not found/);
+  });
+
+  it('throws when the is_empty assertion over the view is missing', () => {
+    const sql = sequenceFixture('').replace(/select is_empty[\s\S]*$/, '');
+    assert.throws(() => extractSequenceCheck(sql), /no is_empty assertion over client_sequence_grants/);
+  });
+
+  it('throws when the allowlist clause is missing, rather than guessing it is empty', () => {
+    const sql = sequenceFixture('').replace(/and c\.relname <> all \(array\[\]::text\[\]\)/, 'and true');
+    assert.throws(() => extractSequenceCheck(sql), /allowlist clause not found/);
+  });
+});
+
+describe('checkDrift on the sequence check', () => {
+  const check = extractSequenceCheck(sequenceFixture("'goo_synthetic_allowed_seq'"));
+
+  it('passes when production returns no sequence grants', async () => {
+    assert.deepEqual(await checkDrift([check], 'ref', 'tok', rowsResponse([])), [
+      { description: 'no sequence grants', extra: [], missing: [] },
+    ]);
+  });
+
+  it('reports a grant to anon, authenticated, service_role or PUBLIC as drift', async () => {
+    const rows = [
+      grantRow('goo_synthetic_seq', 'anon', 'USAGE'),
+      grantRow('goo_synthetic_seq', 'authenticated', 'SELECT'),
+      grantRow('goo_synthetic_seq', 'service_role', 'UPDATE'),
+      grantRow('goo_synthetic_seq', 'PUBLIC', 'USAGE'),
+    ];
+    const [result] = await checkDrift([check], 'ref', 'tok', rowsResponse(rows));
+    assert.deepEqual(result.extra, [
+      'goo_synthetic_seq|PUBLIC|USAGE',
+      'goo_synthetic_seq|anon|USAGE',
+      'goo_synthetic_seq|authenticated|SELECT',
+      'goo_synthetic_seq|service_role|UPDATE',
+    ]);
+    assert.deepEqual(result.missing, []);
+  });
+
+  it('sends the extension exclusion to production, so an extension-owned sequence never comes back', async () => {
+    let sent;
+    const fetchImpl = async (_url, init) => {
+      sent = JSON.parse(init.body).query;
+      return { ok: true, status: 201, text: async () => '[]' };
+    };
+    await checkDrift([check], 'ref', 'tok', fetchImpl);
+    assert.match(sent, /d\.deptype = 'e'/);
+    assert.match(sent, /as q\(c1, c2, c3\)$/);
+  });
+
+  it('honours the allowlist, and only for the sequences it names', async () => {
+    const rows = [grantRow('goo_synthetic_allowed_seq', 'anon', 'USAGE'), grantRow('goo_synthetic_other_seq', 'anon', 'USAGE')];
+    const [result] = await checkDrift([check], 'ref', 'tok', rowsResponse(rows));
+    assert.deepEqual(result.extra, ['goo_synthetic_other_seq|anon|USAGE']);
   });
 });

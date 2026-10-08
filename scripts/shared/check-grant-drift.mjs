@@ -18,6 +18,16 @@
  * and the expected rows, which it diffs the result against. So "what production should look
  * like" and "what CI proves the migrations produce" cannot come apart: they are the same text.
  *
+ * SEQUENCES (GOO-1001). The file's section 3b holds every sequence in public to an empty ACL for
+ * PUBLIC, anon, authenticated and service_role, through a temporary view,
+ * client_sequence_grants, and an is_empty over it. extractSequenceCheck lifts that view's body
+ * out of the file -- the catalog query, the role list, the extension exclusion and the
+ * ALLOWLIST all included -- and asks production the is_empty's own question with the view
+ * inlined. Any row back is a sequence grant production holds and the migrations do not: the
+ * expectation is "no rows", exactly as in the test, so it is not restated here either. The
+ * allowlist is read out too and applied to the result as well as inside the query, so it is
+ * honoured even if production runs the query differently.
+ *
  * READ-ONLY BY CONSTRUCTION. Queries go to the Management API's read-only endpoint, which runs
  * them as supabase_read_only_user inside a read-only transaction; a write is refused with
  * 25006 (verified 2026-09-18). check-migration-drift.mjs promises that CI is never given
@@ -78,6 +88,65 @@ export function extractSurfaceChecks(sql) {
   }
   if (checks.length === 0) throw new Error(`no set_eq assertions found in ${SURFACE_TEST}`);
   return checks;
+}
+
+const SEQUENCE_VIEW_HEADER = /create temporary view client_sequence_grants as\b/i;
+const SEQUENCE_IS_EMPTY =
+  /select is_empty\(\s*\$\$((?:(?!\$\$)[\s\S])*?\bfrom client_sequence_grants\b(?:(?!\$\$)[\s\S])*?)\$\$\s*,\s*'((?:[^']|'')*)'\s*\)/;
+const SEQUENCE_ALLOWLIST = /c\.relname\s*<>\s*all\s*\(\s*array\[([^\]]*)\]/i;
+const SEQUENCE_REMEDY =
+  'A sequence grant to PUBLIC, anon, authenticated or service_role lets that role read the counter ' +
+  '(a row count RLS cannot hide) or advance it. Revoke it in a migration, or, if a role truly needs ' +
+  'it, add the sequence to the ALLOWLIST in section 3b of the surface test, with its reason.';
+
+/**
+ * The sequence assertion of section 3b, as a check with no expected rows: the view's query with
+ * the view inlined, plus the allowlisted sequence names.
+ *
+ * Throws when any piece is missing, rather than checking fewer sequences than the test does.
+ */
+export function extractSequenceCheck(sql) {
+  const header = SEQUENCE_VIEW_HEADER.exec(sql);
+  if (!header) throw new Error(`client_sequence_grants view not found in ${SURFACE_TEST}`);
+  const rest = stripComments(sql.slice(header.index + header[0].length));
+  const end = rest.indexOf(';');
+  if (end < 0) throw new Error('client_sequence_grants view has no terminating semicolon');
+  const body = rest.slice(0, end).trim();
+
+  const assertion = SEQUENCE_IS_EMPTY.exec(sql);
+  if (!assertion) throw new Error(`no is_empty assertion over client_sequence_grants in ${SURFACE_TEST}`);
+  const [, outer, description] = assertion;
+
+  const allowed = SEQUENCE_ALLOWLIST.exec(body);
+  if (!allowed) throw new Error('client_sequence_grants allowlist clause not found');
+  const allowlist = [...allowed[1].matchAll(/'((?:[^']|'')*)'/g)].map((m) => m[1].replace(/''/g, "'"));
+
+  const query = outer.trim().replace(/\bfrom client_sequence_grants\b/, `from (${body}) as client_sequence_grants`);
+  return {
+    description: description.replace(/''/g, "'"),
+    query,
+    rows: [],
+    arity: 3,
+    allowlist,
+    remedy: SEQUENCE_REMEDY,
+  };
+}
+
+/** SQL with its -- comments removed. Quote-aware: a -- inside a string literal stays. */
+export function stripComments(sql) {
+  let out = '';
+  let quoted = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'") quoted = !quoted;
+    if (!quoted && ch === '-' && sql[i + 1] === '-') {
+      while (i < sql.length && sql[i] !== '\n') i += 1;
+      out += '\n';
+      continue;
+    }
+    out += ch;
+  }
+  return out;
 }
 
 /**
@@ -159,12 +228,18 @@ export async function readOnlyQuery(ref, token, sql, fetchImpl = fetch) {
   return rows;
 }
 
-/** Every check's diff against production. */
+/**
+ * Every check's diff against production. A check with an allowlist drops production rows whose
+ * first column it names (the sequence check: relname).
+ */
 export async function checkDrift(checks, ref, token, fetchImpl = fetch) {
   const results = [];
   for (const check of checks) {
     const rows = await readOnlyQuery(ref, token, wrapQuery(check.query, check.arity), fetchImpl);
-    const actual = rows.map((row) => Array.from({ length: check.arity }, (_, i) => String(row[`c${i + 1}`])));
+    const allowlist = new Set(check.allowlist ?? []);
+    const actual = rows
+      .map((row) => Array.from({ length: check.arity }, (_, i) => String(row[`c${i + 1}`])))
+      .filter((row) => !allowlist.has(row[0]));
     results.push({ description: check.description, ...diffRows(check.rows, actual, PLATFORM_ROWS[check.description]) });
   }
   return results;
@@ -183,9 +258,12 @@ async function main(argv) {
     process.exit(1);
   }
   let results;
+  let remedies;
   try {
-    const checks = extractSurfaceChecks(readFileSync(SURFACE_TEST, 'utf8'));
+    const sql = readFileSync(SURFACE_TEST, 'utf8');
+    const checks = [...extractSurfaceChecks(sql), extractSequenceCheck(sql)];
     results = await checkDrift(checks, ref, token);
+    remedies = new Map(checks.filter((c) => c.remedy).map((c) => [c.description, c.remedy]));
   } catch (error) {
     // Could not verify. Not a pass.
     process.stderr.write(`grant drift check could not run: ${error.message}\n`);
@@ -198,6 +276,7 @@ async function main(argv) {
     process.stdout.write(`${state}: ${r.description}\n`);
     for (const row of r.extra) process.stdout.write(`    in production, not in the migrations: ${row}\n`);
     for (const row of r.missing) process.stdout.write(`    in the migrations, missing from production: ${row}\n`);
+    if (state === 'DRIFT' && remedies.has(r.description)) process.stdout.write(`    ${remedies.get(r.description)}\n`);
   }
   if (drifted.length > 0) {
     process.stderr.write(

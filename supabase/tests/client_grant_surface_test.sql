@@ -21,15 +21,16 @@
 -- WHAT THIS CANNOT SEE: production. It runs on a stack built from these migrations, and the
 -- four owner policies GOO-656 dropped were created out of band -- they never existed on such a
 -- stack. scripts/check-grant-drift.mjs covers that side (GOO-658): it extracts this file's
--- set_eq queries and expected rows, runs the queries against production through the
--- read-only Management API endpoint every day, and fails on any difference. So the rows below
--- are the expected state for BOTH checks, and changing one changes the other. Keep every
+-- set_eq queries and expected rows, and section 3b's sequence view (expected: no rows), runs
+-- the queries against production through the read-only Management API endpoint every day, and
+-- fails on any difference. So the rows below are the expected state for BOTH checks, and
+-- changing one changes the other. Keep every
 -- actual-side query schema-agnostic: it runs as supabase_read_only_user in production.
 --
 -- Extension-owned objects are excluded by pg_depend, not by name: the test runner installs
 -- pgTAP into public, and its views arrive carrying the same default grants.
 begin;
-select plan(18);
+select plan(27);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -329,25 +330,68 @@ select is_empty(
 );
 
 -- ---------------------------------------------------------------------------
--- 3b. Identity sequences of server-only tables. Supabase's default privileges also grant the
---     client roles SELECT, USAGE and UPDATE on every new sequence, and section 1 does not look at
---     sequences: a client could read or advance the counter even with no right on the table. A
---     migration that creates a server-only identity table revokes its sequence (as
---     20261002000003 does); these are the ones held to it here.
+-- 3b. Sequences (GOO-995, GOO-1001). Supabase's default privileges also grant the client roles
+--     SELECT, USAGE and UPDATE on every new sequence, and section 1 does not look at sequences:
+--     a client could read a counter (a row count of a table it cannot see) or advance it (burn
+--     ids) with no right on the table at all. No client needs any of them: an insert into a
+--     GENERATED identity column draws its value without the inserting role holding USAGE on the
+--     sequence (proved in section 5), and every client write goes through a SECURITY DEFINER RPC
+--     anyway. So the rule is not a list of names but EVERY sequence in public, found from the
+--     catalog, so a new table whose migration forgets the revoke fails here.
+--
+--     service_role is held to the same rule (GOO-1001 review). The default privileges grant it
+--     the same three privileges, and no server writer needs them: the worker connects as postgres
+--     (the owner), the server-side writers are SECURITY DEFINER functions owned by postgres, and
+--     an identity insert as service_role works without USAGE (section 5a). So a leaked service
+--     key gets no counter to read or burn either.
+--
+--     scripts/check-grant-drift.mjs runs this view's query, inlined, against production every
+--     day and reports every row it returns, so the role list and the ALLOWLIST below are its
+--     expectation too: change them here and the drift check follows. Keep the view's shape
+--     (one statement, the ALLOWLIST as `c.relname <> all (array[...])`); the script refuses to
+--     run rather than guess if it cannot find either.
+--
+--     The query lives in a temporary view so the probe below can run the very same text against
+--     a sequence that does carry the default grant. A temporary view is dropped at rollback.
 -- ---------------------------------------------------------------------------
+create temporary view client_sequence_grants as
+select c.relname::text as relname,
+       (case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end)::text as grantee,
+       a.privilege_type::text as privilege_type
+  from pg_class c
+  join pg_namespace n on n.oid = c.relnamespace
+ cross join lateral aclexplode(c.relacl) a
+ where n.nspname = 'public'
+   and c.relkind = 'S'
+   and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated', 'service_role'))
+   -- Extension members are not ours to grant (the pgTAP install lands in public).
+   and not exists (select 1 from pg_depend d
+                    where d.classid = 'pg_class'::regclass and d.objid = c.oid
+                      and d.deptype = 'e')
+   -- ALLOWLIST: a sequence one of these roles legitimately needs, each with its reason. None does,
+   -- and none should; add a name here only with a comment saying why.
+   and c.relname <> all (array[]::text[]);
+
 select is_empty(
-  $$ select c.relname::text,
-            (case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end)::text,
-            a.privilege_type::text
-       from pg_class c
-       join pg_namespace n on n.oid = c.relnamespace
-      cross join lateral aclexplode(c.relacl) a
-      where n.nspname = 'public'
-        and c.relkind = 'S'
-        and c.relname in ('worker_host_samples_id_seq')
-        and (a.grantee = 0 or pg_get_userbyid(a.grantee) in ('anon', 'authenticated')) $$,
-  'the client roles hold nothing on the server-only identity sequences (GOO-995)'
+  $$ select relname, grantee, privilege_type from client_sequence_grants $$,
+  'PUBLIC and the API roles hold nothing on any sequence in public (GOO-995, GOO-1001)'
 );
+
+-- The guard is not vacuous: it sees every sequence in public, not a list of names. A table
+-- created the way a forgetful migration would create one is born with the default grant, and the
+-- same query finds it. Dropped at once; the whole file rolls back regardless.
+create table public.goo1001_sequence_probe (id bigint generated always as identity primary key);
+select ok(
+  exists (select 1 from client_sequence_grants
+           where relname = 'goo1001_sequence_probe_id_seq' and grantee in ('anon', 'authenticated')),
+  'the sequence guard finds a new identity sequence that kept the default client grant'
+);
+select ok(
+  exists (select 1 from client_sequence_grants
+           where relname = 'goo1001_sequence_probe_id_seq' and grantee = 'service_role'),
+  'the sequence guard finds the default service_role grant on a new identity sequence'
+);
+drop table public.goo1001_sequence_probe;
 
 -- ---------------------------------------------------------------------------
 -- 4. The server-only tables carry no client policy. part_merge_history_owner is versioned
@@ -467,6 +511,43 @@ select set_eq(
 );
 
 -- ---------------------------------------------------------------------------
+-- 5a. The writers still insert (GOO-1001). An identity column draws its value without the
+--     inserting role holding USAGE on the sequence; service_role, holding INSERT on these tables
+--     but nothing on their sequences, stands in for any writer that is not the owner. Calling
+--     the sequence directly is what the revoke refuses.
+--
+--     No migration grants service_role INSERT on these tables. Production has it from the
+--     platform's default privileges at table creation, but those vary by image: on
+--     supabase/postgres 17.6.1.158 (the CLI CI pins) postgres's defaults in public give the API
+--     roles only DELETE, TRUNCATE, REFERENCES, TRIGGER and MAINTAIN, while newer images give all.
+--     So the INSERT is granted here, inside this rolled-back transaction, and the test asserts
+--     only the sequence property, on any image.
+-- ---------------------------------------------------------------------------
+grant insert on table public.worker_job_runs, public.vendor_erasure_inbox to service_role;
+set local role service_role;
+
+select lives_ok(
+  $$ insert into public.worker_job_runs
+       (queue, msg_id, read_ct, enqueued_at, started_at, finished_at, outcome, queue_length)
+     values ('transcription', 1001, 1, now(), now(), now(), 'retired', 0) $$,
+  'an identity insert into worker_job_runs works without USAGE on its sequence'
+);
+
+select lives_ok(
+  $$ insert into public.vendor_erasure_inbox (user_id, artifact_kind, artifact_ref)
+     values ('b2222222-2222-2222-2222-222222222222', 'posthog_person', 'goo1001-synthetic-ref') $$,
+  'an identity insert into vendor_erasure_inbox works without USAGE on its sequence'
+);
+
+select throws_ok(
+  $$ select nextval('public.worker_job_runs_id_seq') $$,
+  '42501', null,
+  'service_role cannot advance a server-only identity sequence directly'
+);
+
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- 5. Behaviour, as a signed-in client. Each of these worked against production before
 --    GOO-656; each is the concrete attack, not a restatement of the grant.
 -- ---------------------------------------------------------------------------
@@ -529,6 +610,32 @@ select throws_ok(
   $$ select private.custom_access_token_hook('{"claims":{}}'::jsonb) $$,
   '42501', null,
   'a client cannot call the access token hook'
+);
+
+-- GOO-1001: no client can read or advance a server-only counter, so row counts do not leak and
+-- ids cannot be burned.
+select throws_ok(
+  $$ select nextval('public.worker_job_runs_id_seq') $$,
+  '42501', null,
+  'a client cannot advance worker_job_runs_id_seq'
+);
+
+select throws_ok(
+  $$ select last_value from public.deletion_register_id_seq $$,
+  '42501', null,
+  'a client cannot read deletion_register_id_seq'
+);
+
+select throws_ok(
+  $$ select nextval('public.processing_withdrawals_id_seq') $$,
+  '42501', null,
+  'a client cannot advance processing_withdrawals_id_seq'
+);
+
+select throws_ok(
+  $$ select setval('public.vendor_erasure_inbox_id_seq', 1) $$,
+  '42501', null,
+  'a client cannot reset vendor_erasure_inbox_id_seq'
 );
 
 -- And the metered path still works: the budget is reachable through its RPC and nowhere else.

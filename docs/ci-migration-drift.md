@@ -102,6 +102,13 @@ against production through the Management API's **read-only** endpoint, and diff
 against the file's expected rows. One source of truth: the pgTAP rows are what production is
 expected to hold.
 
+Sequences too (GOO-1001): the file's section 3b view, `client_sequence_grants`, lists every grant
+to `PUBLIC`, `anon`, `authenticated` or `service_role` on a sequence in `public` (extension-owned
+ones excluded), and the test expects it empty. The script runs that view's query against
+production with the view inlined, and any row back is reported as drift with the sequence, the
+role and the privilege. A sequence a role truly needs goes in the view's ALLOWLIST, with its
+reason; the script reads it from there and honours it.
+
 It runs as `supabase_read_only_user` inside a read-only transaction, so it cannot change
 production even if the script is wrong (a write is refused with `25006`).
 

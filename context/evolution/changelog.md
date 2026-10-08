@@ -30,6 +30,18 @@
   spanning 7 or more. minEntries is clamp(ceil(0.05 × N), 3, 6) for the owner's enriched take
   count N at run time, also read from that run's `insight_gate` log line. Do not assume a fixed
   number.
+## 2026-10-08 — Server-only identity sequences lose their client grants (GOO-1001)
+
+- `20261008000060_revoke_server_only_sequence_grants.sql` revokes all privileges on
+  `worker_job_runs_id_seq`, `deletion_register_id_seq`, `processing_withdrawals_id_seq` and
+  `vendor_erasure_inbox_id_seq` from PUBLIC, anon, authenticated and service_role. Every writer
+  is the table owner or a SECURITY DEFINER function it owns, and identity inserts need no USAGE
+  on the sequence, so writes are unaffected. Clients could read the row counts and burn ids.
+- `client_grant_surface_test.sql` section 3b finds every sequence in public from the catalog and
+  asserts those four roles hold nothing on any of them, with an explicit empty allowlist; a probe
+  proves a new identity table's default grants are caught.
+- `scripts/check-grant-drift.mjs` runs the same catalog query against production in the daily
+  drift job and reports any grant as `DRIFT:`.
 
 ## 2026-10-07 — Cloud collection disclosure 2026-10-08 (layered consent); 2026-10-07 retired (GOO-1003)
 
