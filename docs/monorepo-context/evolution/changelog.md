@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-09 — Deletion response template: App Compliance edits (GOO-902)
+
+- Docs only. App Compliance reviewed the template (GRK-12). The backup line now says the data is
+  gone from "those" backups, not "every" backup, so it does not overclaim next to /privacy's
+  six-month outer limit. A new line tells the person that deleting the account does not cancel an
+  App Store or Google Play subscription, matching /privacy's In-App Purchases section.
+
 ## 2026-10-08 — System view handoffs (GOO-979)
 
 - GoodParts app only, OTA. The system view shows polarized pairs under their own heading. A

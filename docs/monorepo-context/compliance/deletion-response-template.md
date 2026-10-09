@@ -21,6 +21,11 @@ for confirmation or made a verified deletion request. It states only what we can
 - `[APPS]`: the apps the account was used with that this deletion covered (the shared account spans
   GoodParts, BecomingOne, Shanks Awareness Training and Simple Rituals data saved to it).
 
+Before sending, check that the account's `revenuecat_subscriber` row in `deletion_register` is
+confirmed. The subscription sentence says a web subscription "was cancelled", which is true only
+after that erasure lands. If the row is still pending, wait for the drain to confirm it rather than
+changing the wording; any other wording needs App Compliance's review first.
+
 ## Template
 
 > Subject: Your Feeling Mindful account has been deleted
@@ -34,11 +39,13 @@ for confirmation or made a verified deletion request. It states only what we can
 >
 > - Your journal, recordings, transcripts and everything derived from them are gone from our
 >   database and storage.
-> - Our database provider keeps backup copies for a short time. Your data will be gone from every
->   backup by [BACKUP ROLL-OFF DATE].
+> - Our database provider keeps backup copies for a short time. Your data will be gone from those
+>   backups by [BACKUP ROLL-OFF DATE].
 > - We asked the services that held data linked to your account to delete it: our transcription
 >   service (any recordings and transcripts it still held), our analytics service, and our
 >   subscription service.
+> - Deleting your account doesn't cancel an App Store or Google Play subscription. Cancel it in your
+>   device's subscription settings. A web subscription was cancelled with your account.
 > - Some records are kept by other parties under their own rules: payment and purchase records
 >   held by the App Store, Google Play or Stripe, and error reports already sent to our
 >   error-monitoring service, which are removed when that service's retention period ends. We filter
@@ -60,3 +67,7 @@ for confirmation or made a verified deletion request. It states only what we can
 - No vendor names beyond the categories the privacy policy already uses, so the reply cannot drift
   from the published recipient list.
 - No identifiers of any kind.
+- No period for the record of the request and what we deleted. /privacy keeps the record of what
+  we deleted for 5 years after deletion, but longer while a service provider has not confirmed its
+  deletion, and keeps the request record on a different clock (24 months, then a minimal record
+  until 5 years after the request closed). "For up to 5 years" would be wrong in both cases.
