@@ -85,7 +85,7 @@ select set_eq(
     'cancel_entry_delete(uuid)',
     'confirm_part_suggestion(uuid,text)',
     'consume_mcp_entry_read()',
-    'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text)',
+    'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)',
     'delete_entry(uuid)',
     'delete_part(uuid)',
     'dismiss_part_suggestion(uuid)',

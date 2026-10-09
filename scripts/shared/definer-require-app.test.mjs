@@ -216,12 +216,36 @@ export function laterTargets(migrations, known) {
   return [...new Set(added)];
 }
 
+/**
+ * The public functions migrations after the guard's drop and never create again, by signature: a
+ * guarded target that is gone is no longer a target (GOO-1045 replaced create_visit's 9-argument
+ * overload with a 10-argument one).
+ */
+export function laterDrops(migrations) {
+  const gone = new Set();
+  for (const { sql } of migrations.filter((m) => m.name > GUARD_MIGRATION).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    const events = [
+      ...[...sql.matchAll(/\bdrop\s+function\s+(?:if\s+exists\s+)?public\.([a-z0-9_]+)\s*\(([^)]*)\)/gi)]
+        .map((m) => ({ at: m.index, sig: `${m[1].toLowerCase()}(${signatureOf(m[2])})`, dropped: true })),
+      ...functionDefinitions(sql).map((def) => ({ at: def.offset, sig: `${def.name}(${def.signature})`, dropped: false })),
+    ].sort((a, b) => a.at - b.at);
+    for (const { sig, dropped } of events) {
+      if (dropped) gone.add(sig);
+      else gone.delete(sig);
+    }
+  }
+  return gone;
+}
+
 test("the guard migration's targets, and those added since, are the pgTAP coverage test's two classes", () => {
   const guard = readFileSync(new URL(GUARD_MIGRATION, MIGRATIONS), 'utf8');
   const guarded = [...guard.matchAll(/array\['public\.([^']+)', '(gp|all)'/g)];
-  const added = laterTargets(readMigrations(MIGRATIONS), new Set(guarded.map(([, sig]) => sig)));
+  const migrations = readMigrations(MIGRATIONS);
+  const added = laterTargets(migrations, new Set(guarded.map(([, sig]) => sig)));
+  const dropped = laterDrops(migrations);
   assert.equal(guarded.length, 58);
-  const targets = [...guarded.map(([, sig, cls]) => `${cls} ${sig}`), ...added].sort();
+  const targets = [...guarded.map(([, sig, cls]) => `${cls} ${sig}`), ...added]
+    .filter((target) => !dropped.has(target.slice(target.indexOf(' ') + 1))).sort();
   const coverage = readFileSync(COVERAGE_TEST, 'utf8');
   const classes = [...coverage.matchAll(/goo856_apps\(f\) = '([^$]*?)' \$\$,\s*array\[([\s\S]*?)\n\s*\]/g)];
   assert.equal(classes.length, 2, 'the coverage test pins two classes');
@@ -248,6 +272,15 @@ ${grants}`;
       fn('known', "'goodparts'", ''), fn('shut', "'goodparts'", closed)].join('\n') },
   ];
   assert.deepEqual(laterTargets(migrations, new Set(['known(text)'])).sort(), ['all wide(text)', 'gp narrow(text)']);
+});
+
+test('a function dropped after the guard leaves its class, unless a later migration creates it again', () => {
+  const body = 'returns int language sql as $$ select 1 $$;';
+  const migrations = [
+    { name: '20991231000001_drop.sql', sql: `drop function public.gone(text, timestamptz);\ndrop function if exists public.back(text);` },
+    { name: '20991231000002_back.sql', sql: `create function public.back(p text) ${body}` },
+  ];
+  assert.deepEqual([...laterDrops(migrations)], ['gone(text,timestamp with time zone)']);
 });
 
 // ---- The checker -------------------------------------------------------------------------------

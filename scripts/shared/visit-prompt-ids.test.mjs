@@ -33,3 +33,10 @@ test('self-finding prompt ids match the app\'s self-finding prompts', () => {
   assert.ok(ids.length > 0, 'no self-finding prompt ids found in selfFindingPrompts.ts');
   assert.deepEqual(idsFor(effectiveDefinition(), 'self_finding'), ids);
 });
+
+// GOO-1045: a both-sides note cites one fixed prompt, the both-sides screen's closing note. The app
+// keeps that screen reflection-only for now and sends no id; when it saves the note it must send
+// exactly this one.
+test('a both-sides note cites the one both-sides prompt', () => {
+  assert.deepEqual(idsFor(effectiveDefinition(), 'both_sides'), ['both-sides-note']);
+});

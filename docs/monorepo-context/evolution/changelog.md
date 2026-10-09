@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-09 — A Visit records the edge it was opened from (GOO-1045)
+
+- Backend migration only; no app change. `part_visits` gains `source_edge_id`, and `create_visit`
+  an optional `p_edge_id`, so a Visit opened from the system view can record its edge. A new
+  `both_sides` kind stores the both-sides note once the app saves it. Old bundles keep saving
+  unchanged. Details are in `backend/context/evolution/changelog.md` and decision 033.
+
 ## 2026-10-09 — Single-entry delete, backend half (GOO-1040 PR 1, decision 032)
 
 - Backend SQL only. Two migrations add the entry-delete schema (the `entry_deletions` tombstone,
@@ -33,7 +40,6 @@
   id, so quote cards, system rows, notifications and letters open older entries rather than
   "Entry not found". The Letters workaround is removed. Details are in
   `apps/goodparts/context/evolution/changelog.md`.
-
 ## 2026-10-09 — Deletion response template: App Compliance edits (GOO-902)
 
 - Docs only. App Compliance reviewed the template (GRK-12). The backup line now says the data is

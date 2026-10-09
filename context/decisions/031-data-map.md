@@ -60,7 +60,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
 
 **`part_merge_history`** (12 rows): `snapshot` jsonb 343 KB, the biggest single content blob. It holds full copies of the `primary` and `secondary` part rows, `entry_parts` (including quotes), `relationships` and `visits`.
 
-**`part_visits`** (4 rows; no policies and no `authenticated` grant, so it is reachable only through RPCs): `label` (self-finding, ≤80 chars), `note` (≤2000 chars).
+**`part_visits`** (4 rows; no policies and no `authenticated` grant, so it is reachable only through RPCs): `label` (self-finding, ≤80 chars), `note` (≤2000 chars; a both-sides note too, GOO-1045). `source_edge_id` is an id, not content.
 
 **`reflections`** (BecomingOne) and **`shanks_reflections`** (Shanks): `body` and `moods[]`. Both have 0 rows.
 

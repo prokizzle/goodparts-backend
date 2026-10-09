@@ -51,9 +51,16 @@ test('ignores a function that is only dropped, and a table statement with no CHE
 });
 
 test('fails, rather than falling back, when the newest definition cannot be read', () => {
-  const broken = { name: '20260101000004_broken.sql', sql: 'create function public.pick(p text) returns text language sql immutable begin atomic select p; end;\nalter table public.things add constraint s check (stance is not null);' };
+  const broken = { name: '20260101000004_broken.sql', sql: 'create function public.pick(p text) returns text language sql immutable begin atomic select p; end;\nalter table public.things add constraint s check (stance ~ \'^[a-z]+$\');' };
   assert.throws(() => newestFunctionBody([lower, broken], 'pick'), /20260101000004_broken\.sql defines public\.pick/);
   assert.throws(() => newestCheckValues([lower, broken], 'things', 'stance'), /20260101000004_broken\.sql checks things\.stance/);
+});
+
+test('skips a CHECK that names the column only to require it null or not null', () => {
+  // GOO-1045: part_visits_kind_shape says a self-finding Visit has no stance. That limits when a
+  // stance may be set, not which stances exist, so it is not the stance list.
+  const shape = { name: '20260101000005_shape.sql', sql: "alter table public.things add constraint shape check ((kind = 'x' and stance is null) or (kind = 'y' and stance is not null));" };
+  assert.deepEqual(newestCheckValues([lower, shape], 'things', 'stance'), ['a', 'b']);
 });
 
 test('fails when nothing defines it', () => {

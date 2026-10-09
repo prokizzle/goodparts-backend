@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-09 — A Visit records the edge it was opened from; a both-sides note is a Visit (GOO-1045)
+
+- New `part_visits.source_edge_id`: the system edge (a `part_relationships` id) a Visit was opened
+  from. Nullable, no default, no backfill, and no foreign key, so no merge, undo, claim, part or
+  entry delete ever deletes or rewrites a Visit. Readers join on `(id, user_id)`; no row means the
+  edge is gone (decision 033).
+- `create_visit` takes an optional last argument, `p_edge_id`. The 9-argument overload is
+  dropped, and old bundles keep saving through the default. A part Visit keeps the edge only when
+  it is the caller's and touches the part; otherwise it stores null and never refuses.
+- New kind `both_sides`: a note on a polarized pair, with no part, its edge required and a
+  missing or foreign edge refused with `edge_not_found`. The app does not save it yet.
+- A Visit follows its edge when a merge, a claim or single-entry delete removes the edge but the
+  pair survives on another row, as evidence and verdicts do. `undo_merge` moves it back.
+- Script fixes: `definer-require-app.test.mjs` removes a target a later migration drops, and
+  `newestCheckValues` skips a CHECK that names a column only as `is [not] null`.
+
 ## 2026-10-09 — 24h backstop for leftover entry delete stamps (GOO-1040, decision 032)
 
 - `private.expire_entry_delete_stamps`, on its own pg_cron job every 15 minutes, cancels each
@@ -134,7 +150,6 @@
   or answers something other than rows, is refused with 503 `withdrawal_check_unavailable`.
   Neither case calls Bedrock or records an `llm_calls` row. Edge function only: it ships when
   `embed-query` is next deployed.
-
 ## 2026-10-08 — Vendor erasure coverage and the deletion response template (GOO-902 part 1)
 
 - New `backend/context/knowledge/vendor-erasure-coverage.md`: every vendor that can hold

@@ -290,7 +290,7 @@ select set_eq(
        ('set_part_depth_consent(uuid,text)',                      'authenticated'),
        -- GOO-607: part_visits has no client table privileges; these are its only doors. The
        -- create is gated on collection withdrawal, the list is a read and stays open.
-       ('create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text)', 'authenticated'),
+       ('create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)', 'authenticated'),
        -- GOO-706: p_kind (20260926000011) replaced the two-argument list_visits; no overload.
        ('list_visits(uuid,integer,text)',                         'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),

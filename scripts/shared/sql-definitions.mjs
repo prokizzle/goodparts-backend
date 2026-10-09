@@ -33,11 +33,12 @@ export function newestFunctionBody(migrations, name, schema = 'public') {
 /**
  * The values of the newest CHECK on `table` that limits `column` to a list, as the table creates
  * it or a later `alter table` adds it. Reads `column in (...)` and Postgres's own
- * `column = any (array[...])`.
+ * `column = any (array[...])`. A CHECK that names the column only as `column is [not] null` limits
+ * when it may be set, not which values exist, so it is skipped (GOO-1045, part_visits_kind_shape).
  */
 export function newestCheckValues(migrations, table, column) {
   const statement = new RegExp(`\\b(?:create|alter)\\s+table\\s+(?:if\\s+not\\s+exists\\s+)?public\\.${table}\\b[^;]*`, 'gi');
-  const mentions = new RegExp(`\\bcheck\\b[\\s\\S]*\\b${column}\\b`, 'i');
+  const mentions = new RegExp(`\\bcheck\\b[\\s\\S]*\\b${column}\\b(?!\\s+is\\s+(?:not\\s+)?null\\b)`, 'i');
   const list = new RegExp(`\\b${column}\\s*(?:in\\s*\\(|=\\s*any\\s*\\(\\s*array\\s*\\[)([^)\\]]*)`, 'i');
   let found = null;
   for (const m of migrations) {
