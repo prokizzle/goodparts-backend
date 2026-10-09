@@ -21,7 +21,7 @@
 -- Simple Rituals' tables live in app_simplerituals, which 20261007000020 creates on every stack
 -- (GOO-848), so the guard sees them like any other account table.
 begin;
-select plan(7);
+select plan(8);
 
 create temporary table _exported (tbl text primary key) on commit drop;
 insert into _exported values
@@ -118,6 +118,21 @@ select is_empty(
         and format_type(a.atttypid, null) in ('extensions.vector', 'extensions.halfvec', 'vector', 'halfvec')
         and pg_temp.export_source() !~ ('''' || a.attname || '''') $$,
   'every vector column on an exported table is dropped from the export by name');
+
+-- A sealed sibling, blind index or key_version (decision 031, GOO-1026) is ciphertext or keyed
+-- bookkeeping, not the person's words: until the vault decrypts the export (step 13) it carries the
+-- plaintext only. A new one on an exported table must be named in the drop list too.
+-- encryption_expand_test.sql checks the output itself.
+select is_empty(
+  $$ select r.relname || '.' || a.attname
+       from pg_attribute a
+       join pg_class r on r.oid = a.attrelid
+      where ('public.' || r.relname) in (select tbl from _exported)
+        and r.relnamespace = 'public'::regnamespace
+        and a.attnum > 0 and not a.attisdropped
+        and (a.attname ~ '(_enc|_bidx)$' or a.attname = 'key_version')
+        and pg_temp.export_source() !~ ('''' || a.attname || '''') $$,
+  'every sealed, blind-index and key_version column on an exported table is dropped by name');
 
 -- The comment stripping itself.
 select ok(

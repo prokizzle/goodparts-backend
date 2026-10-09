@@ -16,6 +16,13 @@
   2026-10-09), so retiring the legacy keys needs no function change. What remains is the 72-hour
   legacy-traffic sweep and the owner's approval to disable them.
 - The web admin dashboard's error hint names the secret key instead of "the service-role key".
+## 2026-10-08 — Encryption expand: sealed columns and the seal guard (GOO-1026, decision 031 step 5)
+
+- Backend only. Nullable `_enc`, blind-index and `key_version` columns on the 13 GoodParts content
+  tables, a guard trigger that nulls stale ciphertext on plaintext writes, an idle `seal_backfill`
+  queue, and an unchanged export. No RPC or app change; nothing writes sealed values until step 6.
+  Details are in `backend/context/evolution/changelog.md`; the data map is now
+  `backend/context/decisions/031-data-map.md`.
 
 ## 2026-10-08 — Root CLAUDE.md points at the company wiki
 

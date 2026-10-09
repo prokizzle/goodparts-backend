@@ -31,7 +31,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 
 The database is the system of record. Clients never write domain tables directly — they call `security definer` RPCs that enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS and column-level grants are the backstop; the RPC is the intended door.
 
-Four PGMQ queues, drained in order by a single poll loop in the worker:
+Four PGMQ queues are drained in order by a single poll loop in the worker (`notifications` and `seal_backfill` also exist, with no consumer yet):
 
 ```text
                  ┌── text path ──────────────────────────────────┐

@@ -137,7 +137,7 @@ The gap between a migration and the worker code that needs it caused GOO-343/GOO
 
 The database is the authority. Clients never write domain tables directly: they call `security definer` RPCs (`submit_entry`, `submit_audio_entry`, `submit_letter_entry`, `submit_audio_letter_entry`, `rename_part`, `merge_parts`, `merge_persons`, `resolve_prompt`, `reanalyze_entry`, `delete_account`, …) which enforce the trial/subscription gate, write rows, and enqueue PGMQ work. RLS + column grants are the backstop; the RPC is the intended door.
 
-Four PGMQ queues, drained in order by one poll loop (`worker/src/worker.ts:runLoop`):
+Six PGMQ queues exist. Four are drained in order by one poll loop (`worker/src/worker.ts:runLoop`); `notifications` has never had a consumer, and `seal_backfill` (decision 031 step 5, GOO-1026) has neither a producer nor a consumer until steps 6/8. Retention covers every queue through `pgmq.list_queues()`; the withdrawal readiness check reads only the four drained ones.
 
 ```
 transcription    -> submit WAV to AssemblyAI, await webhook   (retryable)

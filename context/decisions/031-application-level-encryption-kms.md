@@ -203,3 +203,37 @@ arrive.
 key policy or `HostRole` (both are administrator updates), and every release leaves an ECR push
 and an SSM command in the account's history.
 
+
+*2026-10-08 (GOO-1026): the data map cited under Context is committed as
+[`031-data-map.md`](031-data-map.md).*
+
+## Implementation notes (GOO-1026) — 2026-10-08: step 5, the expand migration
+
+Step 5 shipped as `backend/supabase/migrations/…_encryption_expand.sql`; its header is the full
+specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, all as recommended:
+
+- **Storage.** 53 sealed siblings (`<col>_enc bytea`) on 13 tables, one `key_version integer` per
+  row, `name_bidx` on parts, persons and part_suggestions, `alias_bidx bytea[]` with GIN on parts
+  and persons, unique `(user_id, name_bidx)` on parts and `(user_id, name_bidx, kind)` on persons
+  (persons are unique per kind today). jsonb and arrays are sealed whole, so the vault codec's
+  `${column}_enc` rule holds for every column; `mood_score` and `predicted_mood` are sealed too.
+  `part_merge_history.snapshot` gets `snapshot_enc`. An empty array seals as `'[]'`; `_enc IS NULL`
+  means "not sealed yet". CHECKs fix the format byte, the 31-byte minimum and the header version
+  against `key_version`, with no upper bound. A blind index requires `key_version` too (k_bidx is
+  per version), except an empty alias index, which holds no key material.
+- **"RPCs accept both shapes" means storage plus a guard, with no signature change.** No RPC changes
+  shape in step 5; `reconcile_*` are untouched. A BEFORE trigger on each table,
+  `private.seal_guard`, keeps sealed values honest against plaintext-only writers: a plaintext
+  change nulls its stale sealed sibling, a re-own (`user_id` change) nulls every sealed value, blind
+  index and `key_version`, and a `key_version` change that keeps a sealed value raises.
+  `parts_preserve_user_corrections` keeps the sealed copy of what it keeps, and drops it instead
+  when the write changes `key_version` (the copy is under the old version).
+- **The `seal_backfill` queue exists with no producer.** Nothing enqueues on it until the consumer
+  ships (steps 6/8), and the step-8 sweep stays the safety net. Retention covers it through
+  `pgmq.list_queues()`. Sealing continues for users who have withdrawn processing.
+- **Step-14 constraint.** Because the guard nulls sealed values on a re-own, `claim_rekey` must
+  reseal after `claim_anonymous_data` re-owns the rows (or the claim must bypass the guard
+  explicitly). This refines "re-encrypts … before `claim_anonymous_data` folds them" above: the
+  key work can be prepared before, but the sealed writes land after the re-own.
+- `export_account_data` drops every new column, so the export is unchanged until the vault serves
+  it (step 13). `parts_knowledge_base`'s user-row CHECK is a separate ticket.

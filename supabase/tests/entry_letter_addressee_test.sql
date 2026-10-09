@@ -53,7 +53,10 @@ select col_is_null('public', 'entries', 'letter_addressee_name', 'letter_address
 
 select set_eq(
   $$ select conname::text from pg_constraint
-      where conrelid = 'public.entries'::regclass and conname like 'entries_letter_%' $$,
+      where conrelid = 'public.entries'::regclass and conname like 'entries_letter_%'
+        -- GOO-1026's per-column CHECK on the sealed addressee is the encryption format's, not a
+        -- letter rule: encryption_expand_test.sql holds it.
+        and conname <> 'entries_letter_addressee_name_enc_sealed' $$,
   $$ values ('entries_letter_kind_known'), ('entries_letter_shape'), ('entries_letter_name_length') $$,
   'the three letter constraints exist');
 

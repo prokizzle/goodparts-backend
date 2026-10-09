@@ -58,6 +58,58 @@
   changes 0 rows, then re-adds both CHECKs from their own definitions. pgTAP and worker
   integration fixtures that seeded free text, a code without its copy, or a code outside the
   manifest now seed valid pairs.
+## 2026-10-08 — Expand: sealed siblings, blind indexes and the seal guard (GOO-1026, decision 031 step 5)
+
+- **Storage.** Migration `…_encryption_expand.sql` adds 53 nullable `<col>_enc bytea` columns on 13
+  tables (entries, entry_parts, entry_persons, parts, persons, insights, memory, forecasts, prompts,
+  part_suggestions, part_relationships, part_visits, part_merge_history), one `key_version integer`
+  per table, `name_bidx` on parts, persons and part_suggestions, and `alias_bidx bytea[]` on parts
+  and persons with a GIN index each. jsonb and array columns are sealed whole (`payload_enc`,
+  `evidence_enc`, `snapshot_enc`), so the vault codec's `${column}_enc` rule holds everywhere.
+  `mood_score`, `predicted_mood`, `entry_parts.sentiment` and `persons.valence` (model-scored
+  affect) are sealed too. Nothing writes them yet (step 6). `private.bidx_array_ok`, which the
+  alias_bidx CHECKs call, is executable by anon, authenticated and service_role: a CHECK's
+  function runs as the writing role, so without the grant every service_role write to parts or
+  persons would fail with 42501.
+- **CHECKs**, NOT VALID then validated: a sealed value is at least 31 bytes, format byte 1, with
+  `key_version` present and equal to its header version; no upper bound and no fixed embedding
+  length. `key_version` is 1..65535. Blind indexes and every alias element are 16 bytes
+  (`private.bidx_array_ok`), and a blind index needs `key_version` (k_bidx is per version) unless it
+  is an empty alias index, which holds no key material. Unique `(user_id, name_bidx)` on parts and `(user_id, name_bidx, kind)`
+  on persons (persons are unique per kind today, so a person and a pet may share a name).
+- **The seal guard**, `private.seal_guard()` as trigger `zz_seal_guard` (the last BEFORE trigger) on
+  all 13 tables: a plaintext change nulls the sealed siblings the statement did not rewrite, a
+  re-own nulls every sealed value, blind index and `key_version`, a `key_version` change that keeps
+  a sealed value raises `seal_guard_partial_reseal`, and a row left with nothing sealed loses its
+  `key_version`, on INSERT as on UPDATE, so an unsealed row never arrives versioned. An empty `alias_bidx` is the same bytes under every version, so it counts for
+  neither of the last two. Status-only updates are untouched. No RPC changed signature: "both shapes" in
+  step 5 is storage plus this guard.
+- **`parts_preserve_user_corrections`** also puts back `description_enc` with a user's description,
+  and `name_aliases_enc` and `alias_bidx` with the aliases, NULL included, outside the
+  `app.part_corrections = 'rpc'` bypass. When the write changes `key_version` (a dual write after
+  a rotation), those restored sealed values are set to NULL instead, so the write is not refused;
+  the plaintext stays and the sealer reseals it under the bypass.
+- **`entries_letter_shape`** accepts an addressed letter whose addressee is sealed only, and still
+  refuses one with neither; an unaddressed letter carries neither.
+- **`seal_backfill`** queue, same ACL as the others, with no producer until steps 6/8. Retention
+  covers it through `pgmq.list_queues()`; the withdrawal readiness check does not wait for it.
+- **`export_account_data`** drops every new key from every exported row and merge-snapshot object,
+  so the export is unchanged. A merge snapshot that is not an object is exported as stored rather
+  than failing the export. Body restated from `pg_get_functiondef`, so the app guard stays.
+- **Step-14 constraint:** `claim_rekey` must reseal after `claim_anonymous_data` re-owns rows (the
+  guard nulls sealed values on a re-own). Recorded in the migration header, decision 031 and the
+  data map, which is now committed as `context/decisions/031-data-map.md` (amended for GOO-1023,
+  GOO-1039 and the gaps found here).
+- **Tests.** `encryption_expand_test.sql` (112): columns, every CHECK (the 53 `_enc` bodies pinned to one
+  canonical text), the unique and GIN indexes, the guard's trigger arguments decoded and held to
+  the storage set,
+  guard rules A/B/C on entries, parts, persons, memory, prompts, part_merge_history and
+  part_suggestions, an empty alias index across a reseal, the corrections trigger with the guard
+  (including a write at a new key version), the queue (grants, retention, no producer in any
+  function or trigger argument, nothing enqueued after writes to all 13 tables), the letter shape, and the export of all 13 tables. The export coverage guard now also
+  fails on a sealed, blind-index or key_version column the export does not drop by name. Worker
+  integration `seal-expand.integration.test.ts` writes `sealText` / `nameBlindIndex` output through
+  the CHECKs and opens it back with the vault codec.
 
 ## 2026-10-08 — The worker writes analysis error codes and fixed copy, never free text (GOO-1039 PR A, decision 031 item 4)
 
