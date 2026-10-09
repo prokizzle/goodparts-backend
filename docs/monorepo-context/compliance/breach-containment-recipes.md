@@ -13,28 +13,30 @@ Nothing here should need looking up at 2am.
 
 | System | Identifier | Region | Holds |
 |---|---|---|---|
-| Supabase project (all four apps) | `leedktubqleobkmejral` (`https://leedktubqleobkmejral.supabase.co`) | | Database, auth, storage, Edge Functions (`embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`), logs |
+| Supabase project (all four apps) | `leedktubqleobkmejral` (`https://leedktubqleobkmejral.supabase.co`) | | Database, auth, storage, Edge Functions (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`), logs |
 | GCP project | `goodparts-prod` | `us-central1` | Cloud Run `goodparts-worker`, since GOO-945 (2026-10-07) only a request-only relay: it forwards `POST /webhooks/transcription` and `/webhooks/revenuecat` to the AWS worker and holds no worker code, database access or credentials; Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager (the source the worker's secrets were copied from); Cloud Logging (relay request logs); Firebase |
 | AWS account | `063331380238` | `us-east-1` | The Supabase pipeline worker: one EC2 host in CloudFormation stack `goodparts-worker` (stack output `InstanceId`), container `goodparts-worker` run by systemd unit `goodparts-worker.service`, public at `https://worker.goodparts.ai`; its bounded Docker logs and encrypted EBS volume; SSM Parameter Store SecureStrings under `/goodparts-worker/`; ECR repository `goodparts-worker`; Amazon Bedrock through the host's instance role (the old federated role `goodparts-worker-bedrock` stays until the relay is retired); CloudTrail event history |
 | Sentry | organization `feeling-mindful` | | Errors and traces with user ids |
 | Vercel | the GoodParts web project (`apps/goodparts-web`) | | Web app, MCP connector, OAuth; env `SUPABASE_SECRET_KEY` |
 | EAS | one project per app (`apps/goodparts`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`) | | Builds and OTA updates; the production environment holds each app's `EXPO_PUBLIC_SUPABASE_*` key |
 
-Which surface reads which Supabase key (from the code on 2026-10-01):
+Which surface reads which Supabase key (from the code, and from `edge_logs`, on 2026-10-09; GOO-1022):
 
 | Surface | Variable | Key type it should hold |
 |---|---|---|
-| GoodParts, BecomingOne apps | `EXPO_PUBLIC_SUPABASE_ANON_KEY`, falling back to `EXPO_PUBLIC_SUPABASE_KEY` | Publishable (`sb_publishable_`). The local `apps/goodparts/.env` still holds a legacy HS256 `anon` JWT; whether EAS production builds do is **not confirmed** |
+| GoodParts, BecomingOne apps | `EXPO_PUBLIC_SUPABASE_ANON_KEY`, falling back to `EXPO_PUBLIC_SUPABASE_KEY` | Publishable (`sb_publishable_`). A 24-hour `edge_logs` sample on 2026-10-09 shows every current GoodParts, BecomingOne and Shanks build sending it; the local `apps/goodparts/.env.local` uses it too. An older installed build could still send the legacy `anon` JWT: the 72-hour sweep (GOO-1022 S6) checks before the legacy keys are disabled |
 | Shanks Awareness, Simple Rituals apps | `EXPO_PUBLIC_SUPABASE_KEY` | Publishable |
-| Worker (`goodparts-worker`, AWS host) | `SUPABASE_SERVICE_ROLE_KEY` from SSM parameter `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY`, read on the host only when a release activates; also `DATABASE_URL` (database password) from `/goodparts-worker/DATABASE_URL` | Secret (`sb_secret_`) or legacy `service_role` |
-| Web (Vercel) | `SUPABASE_SECRET_KEY` | Secret |
-| Edge Functions `embed-query`, `recall-answer`, `suggest-part-names` | `SUPABASE_SERVICE_ROLE_KEY`, injected by the platform | **Legacy `service_role`** (the platform injects the new keys as `SUPABASE_SECRET_KEYS`, which the code does not read yet) |
+| Worker (`goodparts-worker`, AWS host) | `SUPABASE_SERVICE_ROLE_KEY` from SSM parameter `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY`, read on the host only when a release activates; also `DATABASE_URL` (database password) from `/goodparts-worker/DATABASE_URL` | Secret (`sb_secret_`): moved from the legacy `service_role` JWT on 2026-10-09 (GOO-1022 S3, parameter version 2) |
+| Web (Vercel) | `SUPABASE_SECRET_KEY` | Secret (GOO-1022 S4, 2026-10-09; the unused legacy variables were removed) |
+| All six Edge Functions (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`) | `SUPABASE_SERVICE_ROLE_KEY` and, where a function makes a user-scoped client, `SUPABASE_ANON_KEY`, both injected by the platform | The new keys: in the 2026-10-09 `edge_logs` sample, every request the Edge Runtime made carried a secret (`sb_secret_`) or publishable (`sb_publishable_`) key and none carried a legacy JWT key, so the platform fills these variable names with the new keys. No code change is needed to retire the legacy keys |
 | Local scripts | `backend/scripts/seed-becomingone-content.mjs`, `tools/meditation-pipeline/publish.py` | Secret, from the operator's shell |
 
 Observed in a 24-hour sample of `edge_logs` on 2026-10-01: client requests used `sb_publishable_`
 with ES256 user tokens (so user sessions are already signed by an asymmetric JWT signing key, not
-the legacy secret); a few requests used `sb_secret_`; **one request still used the legacy HS256
-`service_role` key**. Something still depends on the legacy key. Identify it before step 2(b).
+the legacy secret); a few requests used `sb_secret_`; one request still used the legacy HS256
+`service_role` key. That was the worker, moved on 2026-10-09 (GOO-1022 S3). The 2026-10-09 sample
+shows no legacy-key request at all. Before disabling the legacy keys, GOO-1022 S6 confirms that over
+72 hours.
 
 ## 1. Evidence export (day 0)
 
@@ -220,16 +222,19 @@ re-run `./worker/deploy.sh` once the parameter is fixed.
 ### (b) A leaked legacy `service_role` key
 
 The legacy `anon` and `service_role` keys switch off **together**, and only together. Blast
-radius: every surface still sending the legacy `anon` key (possibly shipped app builds; see § 0)
-and the three Edge Functions that read `SUPABASE_SERVICE_ROLE_KEY`.
+radius: any surface still sending the legacy `anon` key (an old installed app build; see § 0). The
+worker, web, local scripts and all six Edge Functions already use the new keys (§ 0).
 
 1. Do (a) steps 1 to 4 first, so the worker, web and scripts no longer use the legacy key.
-2. Edge Functions: change `embed-query`, `recall-answer` and `suggest-part-names` to read
-   `JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS'))['default']` instead of
-   `SUPABASE_SERVICE_ROLE_KEY`, and deploy. Callers that send the new keys need `verify_jwt =
-   false` on those functions with authorization in code
-   (https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys, step 4).
-3. Apps: confirm from `edge_logs` which API-key prefixes the apps send. If any traffic still uses
+2. Edge Functions: nothing to change. All six read `SUPABASE_SERVICE_ROLE_KEY` and
+   `SUPABASE_ANON_KEY`, which the platform fills with the new keys (§ 0, verified in `edge_logs`
+   on 2026-10-09). At incident time, re-confirm in the § 1 export that requests from the Edge
+   Runtime (user agent `Deno/… SupabaseEdgeRuntime`) carry only `sb_secret_` or `sb_publishable_`
+   keys; if any carries a legacy JWT key, the injection changed and the function must read
+   `SUPABASE_SECRET_KEYS` before the legacy keys go off. Their gateway `verify_jwt` checks the
+   caller's ES256 user token, which the legacy-key switch does not touch.
+3. Apps: confirm from `edge_logs` which API-key prefixes the apps send. The 2026-10-09 sample shows
+   every current build on `sb_publishable_`. If any traffic still uses
    the legacy `anon` JWT (`request.sb.jwt.apikey.payload.role = 'anon'`), set each app's EAS
    production `EXPO_PUBLIC_SUPABASE_KEY` (and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, which wins when
    set) to the `sb_publishable_` key and publish OTAs in this order: **GoodParts** (most user data),
@@ -274,8 +279,8 @@ addresses.
 
 ### Before launch, so rotation stops breaking shipped binaries
 
-Runbook Gap 13: move every app's EAS production environment and every Edge Function off the
-legacy keys, confirm in `edge_logs` that no legacy `anon` or `service_role` traffic remains, then
-disable the legacy keys. After that, every leak in (a) to (c) is a no-user-impact revocation.
+Runbook Gap 13: the worker, web, scripts and all six Edge Functions are off the legacy keys
+(GOO-1022, 2026-10-09); confirm in `edge_logs` over 72 hours that no legacy `anon` or
+`service_role` traffic remains (S6), then disable the legacy keys (S7). After that, every leak in (a) to (c) is a no-user-impact revocation.
 Supabase says the legacy keys keep working only until the end of 2026
 (https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys).

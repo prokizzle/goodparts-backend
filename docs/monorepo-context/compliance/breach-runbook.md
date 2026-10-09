@@ -957,12 +957,17 @@ by this change.
     the remaining jurisdictions for content conflicts and clocks shorter than day 10", and get the
     owner decision under [Scope](#which-states-are-pre-loaded-and-the-catch-all-for-the-rest) signed
     before launch.
-13. **Legacy Supabase keys still live.** The legacy `anon` key may be inlined in shipped app
-    builds, and the three Edge Functions read the legacy `SUPABASE_SERVICE_ROLE_KEY`. Until both
-    move to the new keys, a leaked legacy `service_role` key cannot be revoked without breaking
-    shipped apps (`breach-containment-recipes.md` § 2(b)). Supabase also says the legacy keys keep
-    working only until the end of 2026. **Ticket to file:** "Move every app and Edge Function off
-    the legacy anon and service_role keys, then deactivate them".
+13. **Legacy Supabase keys still live.** Partly closed by GOO-1022 (2026-10-09): the worker and
+    web moved to the secret key, local tooling to the new keys, and all six Edge Functions
+    (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`,
+    `transcribe`) already use the new keys, because the platform fills `SUPABASE_SERVICE_ROLE_KEY`
+    and `SUPABASE_ANON_KEY` with them (verified in `edge_logs`). Every current app build sends the
+    publishable key. Still open: an older installed build could send the legacy `anon` key, so
+    the legacy keys stay enabled until a 72-hour `edge_logs` sweep shows no legacy traffic (S6) and
+    the owner approves disabling them (S7), then revoking the legacy HS256 secret (S8). Until then a
+    leaked legacy `service_role` key is revoked as in `breach-containment-recipes.md` § 2(b), at the
+    cost of any such old build. Supabase says the legacy keys keep working only until the end of
+    2026. Tracked in GOO-1022.
 14. **Vermont pre-breach affirmation (optional owner decision).** A data collector that swears in
     advance, on the AG's form, that it has written breach policies is excused from the 14-business-
     day preliminary notice but must still notify the AG before consumers

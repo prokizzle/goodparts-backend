@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-08 — Breach docs follow the move to the new Supabase keys (GOO-1022)
+
+- `breach-containment-recipes.md` § 0 and § 2(b) and `breach-runbook.md` Gap 13 now say what
+  GOO-1022 found and did: the worker and web use the secret key, every current app build sends the
+  publishable key, and all six Edge Functions already use the new keys because the platform fills
+  `SUPABASE_SERVICE_ROLE_KEY` and `SUPABASE_ANON_KEY` with them (verified in `edge_logs` on
+  2026-10-09), so retiring the legacy keys needs no function change. What remains is the 72-hour
+  legacy-traffic sweep and the owner's approval to disable them.
+- The web admin dashboard's error hint names the secret key instead of "the service-role key".
+
 ## 2026-10-08 — Root CLAUDE.md points at the company wiki
 
 - A new section, "Company knowledge: feeling-mindful-wiki", gives the wiki's location, read order and
