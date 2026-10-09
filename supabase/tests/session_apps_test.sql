@@ -25,7 +25,7 @@
 -- NOT HERE: the refresh path through GoTrue. No CI job starts Auth, so the PR records a scripted
 -- run against a full local `supabase start` instead (review item 12).
 begin;
-select plan(152);
+select plan(156);
 
 -- ---- Fixtures --------------------------------------------------------------------------------
 -- a1: anonymous. a2: anonymous, made permanent and bound with a token on the same young session
@@ -720,6 +720,38 @@ select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'goodparts', '... and stamp
 -- this test role cannot `set role` to it (pgmq_retention_test.sql meets the same limit). What that
 -- role needs is EXECUTE on the hook and USAGE on private (section A); the body runs as postgres.
 -- The PR records the same hook called over a direct supabase_auth_admin login instead.
+
+-- ---- F. The hook never changes amr (GOO-1042) -------------------------------------------------
+-- The vault (GOO-1028, decision 031 item 6) refuses tokens by their amr methods; that is what keeps a
+-- service-role-minted session (magiclink, otp, recovery) away from it. If this hook ever rewrote amr
+-- it would silently defeat that allowlist, so every event above, and amr shapes with several and
+-- denied methods, must come back with claims.amr byte-identical and nothing but claims.app changed.
+insert into _e
+select 'amr_multi_' || name,
+       jsonb_set(event, '{claims,amr}',
+         '[{"method":"password","timestamp":1791396000},{"method":"oauth","timestamp":1791396400}]')
+  from _e where name in ('unbound', 'goodparts', 'asserted_anon', 'asserted_perm', 'connector_row_app');
+insert into _e
+select 'amr_odd_' || name,
+       jsonb_set(event, '{claims,amr}', '[{"method":"magiclink","timestamp":1791396000,"provider":"x"},"otp",null]')
+  from _e where name in ('goodparts', 'connector_row_app');
+
+select is_empty(
+  $$ select name from _e
+      where jsonb_typeof(event -> 'claims') = 'object'
+        and (pg_temp.hook(event) #> '{claims,amr}')::text is distinct from (event #> '{claims,amr}')::text $$,
+  'the hook returns claims.amr byte-identical for every event: bound, unbound, asserted, connector, invalid');
+select is_empty(
+  $$ select name from _e
+      where jsonb_typeof(event -> 'claims') = 'object'
+        and ((pg_temp.hook(event) -> 'claims') - 'app') is distinct from ((event -> 'claims') - 'app') $$,
+  'the hook changes no claim but app');
+select is_empty(
+  $$ select name from _e where (pg_temp.hook(event) - 'claims') is distinct from (event - 'claims') $$,
+  'the hook changes nothing outside claims');
+
+select ok(obj_description('private.custom_access_token_hook(jsonb)'::regprocedure, 'pg_proc') like '%never amr%',
+          'the hook''s comment says it must never change amr');
 
 select * from finish();
 rollback;

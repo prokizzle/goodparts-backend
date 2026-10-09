@@ -110,6 +110,17 @@
   fails on a sealed, blind-index or key_version column the export does not drop by name. Worker
   integration `seal-expand.integration.test.ts` writes `sealText` / `nameBlindIndex` output through
   the CHECKs and opens it back with the vault codec.
+## 2026-10-08 — The access-token hook never changes amr, and a test says so (GOO-1042)
+
+- The vault (GOO-1028) admits a token only when every `amr` method is `anonymous` or `oauth`;
+  that keeps service-role-minted sessions (magiclink, otp, recovery) away from content. A hook
+  that rewrote `amr` would defeat it silently.
+- `session_apps_test.sql` section F runs every hook event in the suite (bound, unbound,
+  asserted, connector, invalid) plus `amr` arrays with several, denied and odd methods, and
+  requires `claims.amr` byte-identical, no claim but `app` changed and nothing outside
+  `claims` changed. A hook that rewrites `amr` fails it.
+- Comment-only migration `*_access_token_hook_keeps_amr.sql` restates the hook's function
+  comment with the rule; a test pins it. No behaviour, grant or owner change.
 
 ## 2026-10-08 — The worker writes analysis error codes and fixed copy, never free text (GOO-1039 PR A, decision 031 item 4)
 
