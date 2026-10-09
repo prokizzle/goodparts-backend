@@ -294,25 +294,40 @@ const HANDLER_ENV: Record<string, string> = {
   BEDROCK_API_KEY: 'bedrock-key',
 };
 
-function stubRoutes(clock: { now: number }) {
+/** What active_processing_withdrawals answers: no active episode, unless a test says otherwise. */
+interface WithdrawalAnswer {
+  status: number;
+  body: unknown;
+}
+const NO_WITHDRAWAL: WithdrawalAnswer = { status: 200, body: [] };
+
+function stubRoutes(clock: { now: number }, withdrawals: WithdrawalAnswer = NO_WITHDRAWAL) {
   const rpcBodies: Record<string, unknown>[] = [];
+  const withdrawalBodies: Record<string, unknown>[] = [];
+  const titanCalls: string[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
     const reply = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
     if (url.endsWith('/auth/v1/user')) return reply({ id: CALLER, aud: 'authenticated' });
+    if (url.includes('/rest/v1/rpc/active_processing_withdrawals')) {
+      const body = input instanceof Request ? null : init?.body;
+      withdrawalBodies.push(JSON.parse(String(body)));
+      return Promise.resolve(new Response(JSON.stringify(withdrawals.body), { status: withdrawals.status }));
+    }
     if (url.includes('/rest/v1/rpc/record_edge_llm_call')) {
       rpcBodies.push(JSON.parse(String(init?.body)));
       return reply(true);
     }
     if (url.includes('/model/')) {
+      titanCalls.push(url);
       // The model call takes a while, so a record stamped with the clock now would be later.
       clock.now += 5_000;
       return reply({ embedding: Array(EMBED_DIMENSIONS).fill(0.01), inputTextTokenCount: 7 });
     }
     return Promise.resolve(new Response('unexpected', { status: 599 }));
   }) as typeof fetch;
-  return { rpcBodies, restore: () => { globalThis.fetch = original; } };
+  return { rpcBodies, withdrawalBodies, titanCalls, restore: () => { globalThis.fetch = original; } };
 }
 
 async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
@@ -444,4 +459,72 @@ Deno.test('no service credentials: the record is skipped without a request', asy
     restore();
   }
   assertEquals(urls, []);
+});
+
+// --- Withdrawals (GOO-1021) ---------------------------------------------------------
+//
+// The query is journal-derived text on its way to Bedrock, so an account that has withdrawn
+// GoodParts processing in either scope is refused here too, not only by the connector before it
+// calls this function. A check that cannot answer refuses.
+
+Deno.test('an account with no active withdrawal is asked about by its own id and embedded', async () => {
+  const clock = { now: REQUEST_START };
+  const { withdrawalBodies, titanCalls, restore } = stubRoutes(clock);
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+      assertEquals((await handler(search())).status, 200);
+      await Promise.all(handed);
+    });
+  } finally {
+    restore();
+  }
+  assertEquals(withdrawalBodies, [{ p_expected_uid: CALLER, p_app: 'goodparts' }]);
+  assertEquals(titanCalls.length, 1);
+});
+
+Deno.test('an active withdrawal in either scope is refused with 403 before Titan or a record', async () => {
+  for (const scope of ['collection', 'optional_sharing']) {
+    const clock = { now: REQUEST_START };
+    const episode = { scope, app: 'goodparts', reinstated_at: null, requested_at: '2026-10-09T00:00:00+00:00' };
+    const { rpcBodies, titanCalls, restore } = stubRoutes(clock, { status: 200, body: [episode] });
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+        const res = await handler(search());
+        assertEquals(res.status, 403, scope);
+        assertEquals(await res.json(), { error: 'processing_withdrawn' });
+        assertEquals(handed.length, 0);
+      });
+    } finally {
+      restore();
+    }
+    assertEquals(titanCalls.length, 0, scope);
+    assertEquals(rpcBodies.length, 0, scope);
+  }
+});
+
+Deno.test('a withdrawal check that cannot answer refuses with 503 before Titan', async () => {
+  const answers: WithdrawalAnswer[] = [
+    { status: 500, body: { code: 'XX000', message: 'boom' } },
+    { status: 404, body: { code: 'PGRST202', message: 'not found' } },
+    { status: 200, body: { scope: 'collection' } },
+    { status: 200, body: null },
+  ];
+  for (const answer of answers) {
+    const clock = { now: REQUEST_START };
+    const { titanCalls, restore } = stubRoutes(clock, answer);
+    try {
+      await withWaitUntil(async (handed) => {
+        const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+        const res = await handler(search());
+        assertEquals(res.status, 503, JSON.stringify(answer));
+        assertEquals(await res.json(), { error: 'withdrawal_check_unavailable' });
+        assertEquals(handed.length, 0);
+      });
+    } finally {
+      restore();
+    }
+    assertEquals(titanCalls.length, 0, JSON.stringify(answer));
+  }
 });

@@ -17,6 +17,23 @@ test('the app copy of the insights eligibility bar carries the worker values', a
   assert.deepEqual({ ...INSIGHT_ELIGIBILITY }, { minTakes: 6, minDistinctDays: 3, minSpanDays: 7 });
 });
 
+// GOO-1021: the ChatGPT connector refuses journal text unless the account holds a live collection
+// grant at the disclosure version the app asks for. goodparts-web pins that version by hand, and its
+// own suite is not a required check, so the pin is held to the app here, on every PR.
+test('the connector asks for the collection disclosure version the app grants', () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8');
+  const pinned = (path, pattern) => {
+    const match = read(path).match(pattern);
+    assert.ok(match, `${path} no longer declares its collection consent version`);
+    return match[1];
+  };
+  const app = pinned('apps/goodparts/src/services/transcriptionPreferenceState.ts',
+    /^export const CLOUD_CONSENT_VERSION = '([^']+)';$/m);
+  const connector = pinned('apps/goodparts-web/src/lib/collection-grant.ts',
+    /^export const COLLECTION_CONSENT_VERSION = "([^"]+)";$/m);
+  assert.equal(connector, app, 'bump COLLECTION_CONSENT_VERSION in goodparts-web with CLOUD_CONSENT_VERSION');
+});
+
 test('generation refreshes both contracts; check detects drift without rewriting it', () => {
   const root = mkdtempSync(join(tmpdir(), 'app-contracts-'));
   const manifest = 'apps/goodparts/src/services/admit-rejection-codes.json';

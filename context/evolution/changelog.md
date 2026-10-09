@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-09 — embed-query refuses a withdrawn account (GOO-1021)
+
+- `embed-query` sends the caller's query to Bedrock, and its one caller is the ChatGPT connector.
+  It now asks `active_processing_withdrawals(uid, 'goodparts')` first, on the caller's own JWT. An
+  active withdrawal in either scope is refused with 403 `processing_withdrawn`. A read that fails,
+  or answers something other than rows, is refused with 503 `withdrawal_check_unavailable`.
+  Neither case calls Bedrock or records an `llm_calls` row. Edge function only: it ships when
+  `embed-query` is next deployed.
+
 ## 2026-10-08 — Vendor erasure coverage and the deletion response template (GOO-902 part 1)
 
 - New `backend/context/knowledge/vendor-erasure-coverage.md`: every vendor that can hold

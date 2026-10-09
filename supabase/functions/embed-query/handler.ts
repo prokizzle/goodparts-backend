@@ -209,6 +209,29 @@ export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3): Pro
   throw lastErr;
 }
 
+/** The one call processingWithdrawn makes; the anon+JWT client, so the RPC reads auth.uid(). */
+interface WithdrawalRpcClient {
+  rpc(fn: 'active_processing_withdrawals', args: { p_expected_uid: string; p_app: 'goodparts' }): PromiseLike<{
+    data: unknown;
+    error: unknown;
+  }>;
+}
+
+/**
+ * Whether the caller has an active GoodParts withdrawal in any scope, or null when that cannot be
+ * told: a failed or missing RPC, or an answer that is not rows. The RPC returns active episodes
+ * only (20261002000008), so any row at all is a refusal.
+ */
+export async function processingWithdrawn(client: WithdrawalRpcClient, uid: string): Promise<boolean | null> {
+  try {
+    const { data, error } = await client.rpc('active_processing_withdrawals', { p_expected_uid: uid, p_app: 'goodparts' });
+    if (error || !Array.isArray(data)) return null;
+    return data.length > 0;
+  } catch {
+    return null;
+  }
+}
+
 export function createHandler(deps: EmbedDeps): (req: Request) => Promise<Response> {
   const record = deps.record ?? ((row: LlmCallRow, startedAt: number) => recordLlmCall(row, startedAt, deps.env));
   return (req) => handle(req, deps, record);
@@ -248,6 +271,13 @@ async function handle(
   // GOO-856: a session bound to another app is refused before the body is read or Titan is
   // called. The claim comes from the token getUser just accepted; see app-scope.ts.
   if (!appAllowed(authHeader)) return json({ error: APP_NOT_ALLOWED }, 403);
+  // GOO-1021: the query is journal-derived text bound for Bedrock, so an account that has
+  // withdrawn GoodParts processing in EITHER scope is refused here, not only by the ChatGPT
+  // connector that calls this. Strictest reading: collection covers sending journal text, and the
+  // connector, this function's one caller, is optional sharing. A check that cannot answer refuses.
+  const withdrawn = await processingWithdrawn(supabase, data.user.id);
+  if (withdrawn === null) return json({ error: 'withdrawal_check_unavailable' }, 503);
+  if (withdrawn) return json({ error: 'processing_withdrawn' }, 403);
 
   let body: unknown;
   try {

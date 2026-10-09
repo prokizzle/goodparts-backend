@@ -239,7 +239,8 @@ test('while the ChatGPT connector is off, the inventory and pages say so and the
 
   const flag = read(`${WEB}lib/connector-flag.ts`);
   assert.match(flag, /export const CONNECTOR_FLAG = "MCP_CONNECTOR_ENABLED";/);
-  assert.match(flag, /return env\[CONNECTOR_FLAG\]\?\.trim\(\)\.toLowerCase\(\) === "true";/,
+  // GOO-1021 put the refusal-copy review in front of the comparison; it can only keep it off.
+  assert.match(flag, /return (?:copyReviewed && )?env\[CONNECTOR_FLAG\]\?\.trim\(\)\.toLowerCase\(\) === "true";/,
     'the connector must stay off unless the flag is set to true');
   assert.match(read(`${WEB}app/mcp/route.ts`), /export \{ gated as GET, gated as POST, gated as DELETE \};/);
   assert.match(read(`${WEB}app/.well-known/oauth-protected-resource/route.ts`), /export const GET = gateConnector\(/);

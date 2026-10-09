@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-09 — The ChatGPT connector's journal-text tools require the collection grant (GOO-1021)
+
+- goodparts-web: `search_entries` and `save_reflection` refuse unless the account holds a live
+  collection grant at the current disclosure version, read the way the app reads it. The refusal
+  copy is unreviewed, and until it is reviewed the connector cannot be turned on. The connector is
+  already off in production.
+- `embed-query` refuses an account with an active GoodParts withdrawal in either scope, before it
+  calls Bedrock. It needs a deploy of that one function.
+
 ## 2026-10-09 — Deletion response template: App Compliance edits (GOO-902)
 
 - Docs only. App Compliance reviewed the template (GRK-12). The backup line now says the data is

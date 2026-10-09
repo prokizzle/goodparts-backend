@@ -98,8 +98,13 @@ flagged `carried`, so the export includes them; the app never restores from one.
   the anonymous outbox before the merge claim is minted (app `supabase/auth.ts`).
 - `p_app` is client-supplied until 022 / GOO-857 puts an app claim in the JWT; it must then be
   checked against the claim. Today it can only name a registered disclosure.
-- No gate requires an active consent row. Making the admit RPCs or the MCP connector do so is
-  possible only after the backfill has run and a minimum supported app version is enforced.
+- No admit RPC requires an active consent row. GOO-1020 (Nick, 2026-10-09) decided they will:
+  refuse until re-granted, with no grandfathering, and the app waits for its grant to reach the
+  server.
+- The ChatGPT connector does require one (GOO-1021): before `search_entries` embeds a query or
+  `save_reflection` calls `submit_entry`, goodparts-web reads `my_consents()` and refuses unless
+  the account has its own live `collection` row for the app's current disclosure version, the
+  same rows the app's `reconcileWithLedger` restores from. A failed or unreadable read refuses too.
 - The ChatGPT connector's OAuth consent page records its sharing grant (GOO-917): the web renders
   the wording from a versioned constant, `20261002000005` seeds `('sharing', 'goodparts',
   '2026-10-01')`, and the page calls `grant_consent(..., 'web_oauth_consent', <authorization id>,
