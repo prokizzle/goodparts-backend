@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-08 — System view handoffs (GOO-979)
+
+- GoodParts app only, OTA. The system view shows polarized pairs under their own heading. A
+  protector row opens that protector's Visit with an opener, then offers the guarded part when its
+  going-deeper consent is granted. A polarized row opens a read-only both-sides screen. Both offer
+  Self-Finding to a user who is too blended. Routes carry ids only. Nick reviewed the handoff
+  copy on 2026-10-07 and the both-sides copy on 2026-10-08. Details are in `apps/goodparts/context/evolution/changelog.md`.
+
 ## 2026-10-08 — Vendor erasure coverage and a deletion response template (GOO-902 part 1)
 
 - `backend/context/knowledge/vendor-erasure-coverage.md` lists what each vendor holds about an
