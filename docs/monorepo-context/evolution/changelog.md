@@ -7,6 +7,15 @@
   `both_sides` kind stores the both-sides note once the app saves it. Old bundles keep saving
   unchanged. Details are in `backend/context/evolution/changelog.md` and decision 033.
 
+## 2026-10-09 — An analytics grant cannot slip past an unseen revoke (GOO-1015, database half)
+
+- Backend migration only; no app change yet. `grant_consent` takes an optional
+  `p_seen_revoked_at`, the newest revoke instant the device had seen, and refuses an analytics
+  grant past a newer one, comparing server times only. Bundles that send nothing, every bundle
+  today, keep the timestamp check. The app half, which sends the seen instant, follows once this
+  migration is applied in production. Details are in `backend/context/evolution/changelog.md` and
+  decision 023.
+
 ## 2026-10-09 — Single-entry delete, backend half (GOO-1040 PR 1, decision 032)
 
 - Backend SQL only. Two migrations add the entry-delete schema (the `entry_deletions` tombstone,

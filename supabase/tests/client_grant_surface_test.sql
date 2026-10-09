@@ -257,7 +257,7 @@ select set_eq(
        -- asserts the expected caller; the tables, the registry and both trigger functions stay
        -- closed. revoke_consent's collection and sharing kinds go through
        -- withdraw_account_processing, so it opens no second withdrawal door.
-       ('grant_consent(text,text,text,text,text,text,timestamp with time zone)', 'authenticated'),
+       ('grant_consent(text,text,text,text,text,text,timestamp with time zone,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
        -- GOO-969: turning analytics off, with its answer. Takes the account from auth.uid(),

@@ -35,6 +35,15 @@
 - Counts per run go to `entry_delete_backstop_runs` (no ids; `service_role` reads; every run drops rows past 90 days).
   Partial index `entries_deleting_at_idx`. Ships after #961 and before PR 3's `begin_entry_delete`
   grant.
+## 2026-10-09 — An analytics grant cannot slip past a revoke its maker had not seen (GOO-1015)
+
+- `grant_consent` takes an optional last argument, `p_seen_revoked_at`. It is the newest server
+  revoke instant the device had seen. An analytics grant is refused as `analytics_grant_superseded`
+  when an account_holder revoke, either the off marker or a revoked row, is newer at millisecond
+  precision. Both sides are server instants, so a fast device clock no longer lets a grant past an
+  off made on another device. Null keeps the timestamp check alone.
+- The 7-argument overload is dropped, and earlier bundles keep working through the default. The
+  body is main's effective definition plus the new check. Migration `*_analytics_grant_seen_revoke.sql`.
 
 ## 2026-10-09 — Delete a single entry everywhere, and check it is gone (GOO-1040 PR 1, decision 032)
 

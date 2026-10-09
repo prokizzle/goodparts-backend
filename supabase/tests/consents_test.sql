@@ -92,7 +92,7 @@ select has_table('public', 'consent_disclosures', 'the disclosure registry exist
 
 select is_empty(
   $$ select p.oid::regprocedure::text from pg_proc p
-      where p.oid in ('public.grant_consent(text,text,text,text,text,text,timestamptz)'::regprocedure,
+      where p.oid in ('public.grant_consent(text,text,text,text,text,text,timestamptz,timestamptz)'::regprocedure,
                       'public.revoke_consent(text,text)'::regprocedure,
                       'public.my_consents(uuid)'::regprocedure,
                       'public.stamp_consents_on_withdrawal()'::regprocedure,
@@ -102,12 +102,12 @@ select is_empty(
   'every function is SECURITY DEFINER with an empty search_path');
 
 select ok(
-  has_function_privilege('authenticated', 'public.grant_consent(text,text,text,text,text,text,timestamptz)', 'execute')
+  has_function_privilege('authenticated', 'public.grant_consent(text,text,text,text,text,text,timestamptz,timestamptz)', 'execute')
   and has_function_privilege('authenticated', 'public.revoke_consent(text,text)', 'execute')
   and has_function_privilege('authenticated', 'public.my_consents(uuid)', 'execute'),
   'authenticated, which includes an anonymous session, can execute the three RPCs');
 select ok(
-  not has_function_privilege('anon', 'public.grant_consent(text,text,text,text,text,text,timestamptz)', 'execute')
+  not has_function_privilege('anon', 'public.grant_consent(text,text,text,text,text,text,timestamptz,timestamptz)', 'execute')
   and not has_function_privilege('anon', 'public.revoke_consent(text,text)', 'execute')
   and not has_function_privilege('anon', 'public.my_consents(uuid)', 'execute')
   and not has_function_privilege('authenticated', 'public.stamp_consents_on_withdrawal()', 'execute')

@@ -215,8 +215,17 @@ flagged `carried`, so the export includes them; the app never restores from one.
     hides a grant made elsewhere between the two. A grant that replaced the device's own
     unrecorded off is ordered after it from the answer alone: only the rows it stamped count as
     seen, and the grant is re-timed past it only when `previous_at` was a marker the device knew.
-  - **Residual window (GOO-1015).** `granted_at` is the device's clock and the revoke instant the
-    server's. A grant given just before an off on another device, sent from a device whose clock
-    runs fast, can still land live. The app narrows it by refusing to send a grant when the ledger
-    shows a revoked row its maker had not seen; closing it needs a server-side comparison by row
-    id, tracked in GOO-1015.
+  - **The residual window, closed (GOO-1015, 2026-10-09).** `granted_at` is the device's clock and
+    the revoke instant the server's, so a grant given just before an off on another device, sent
+    from a device whose clock ran fast, could still land live. `grant_consent` now takes
+    `p_seen_revoked_at`: the newest server revoke instant the device had seen when the person said
+    yes. It covers the ledger's revoked rows, the `profiles.analytics_revoked_at` marker (read
+    alongside `my_consents()`), and the device's own recorded offs. An analytics grant is refused as
+    `analytics_grant_superseded` when an account_holder revoke is newer than that, whether it is
+    the marker or a revoked row, own or carried. Both are server instants, compared in milliseconds
+    because the app holds them in milliseconds. The issue proposed a row id. A revoke has no row
+    of its own, and an off that found nothing live stamps none, so the device echoes the server
+    instant instead. Null (every bundle before this, or a device whose ledger answer did not read
+    the marker) leaves the timestamp check alone. A grant replacing the device's own unrecorded off
+    moves its seen instant past that off only when nothing else came between, the same rule its
+    timestamp follows.
