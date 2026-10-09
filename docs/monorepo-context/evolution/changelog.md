@@ -8,6 +8,12 @@
   already off in production.
 - `embed-query` refuses an account with an active GoodParts withdrawal in either scope, before it
   calls Bedrock. It needs a deploy of that one function.
+## 2026-10-09 — Entry detail opens any entry by id (GOO-1047)
+
+- GoodParts app only, OTA (src/ only). Entry detail reads an entry the feed has not paged in by
+  id, so quote cards, system rows, notifications and letters open older entries rather than
+  "Entry not found". The Letters workaround is removed. Details are in
+  `apps/goodparts/context/evolution/changelog.md`.
 
 ## 2026-10-09 — Deletion response template: App Compliance edits (GOO-902)
 
