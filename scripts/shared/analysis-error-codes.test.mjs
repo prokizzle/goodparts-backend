@@ -5,8 +5,8 @@ import { newestFunctionBody, readMigrations } from './sql-definitions.mjs';
 
 // entries.analysis_error is codes plus fixed copy, never free text (GOO-1039, decision 031
 // item 4). The manifest is the one authority for both: the worker writes from a generated copy
-// of it, the app gets a byte-for-byte copy, and the three SQL sweeps that already write a code
-// and a sentence must write the manifest's sentence for their code.
+// of it, the app gets a byte-for-byte copy, and the SQL functions that write a code and a
+// sentence (the three sweeps, and cancel_entry_delete) must write the manifest's sentence for it.
 
 const manifestUrl = new URL('../supabase/manifests/analysis-error-codes.json', import.meta.url);
 const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
@@ -73,6 +73,8 @@ test('the SQL sweeps write the manifest sentence for each code they write', () =
     reconcile_stuck_transcriptions: ['transcription_timeout'],
     recover_unsubmitted_transcriptions: ['transcription_retries_exhausted'],
     reconcile_abandoned_pipeline_jobs: ['pipeline_retries_exhausted'],
+    // GOO-1040: a parked take whose recording the app removed before the delete was called off.
+    cancel_entry_delete: ['audio_missing'],
   };
   for (const [fn, codes] of Object.entries(expected)) {
     const pairs = writtenPairs(newestFunctionBody(migrations, fn));

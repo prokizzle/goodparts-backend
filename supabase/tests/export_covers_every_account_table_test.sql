@@ -44,6 +44,7 @@ insert into _excluded values
   ('public.claimed_analytics_ids', 'vendor erasure registry naming the claim destination; holds vendor ids, no journal content'),
   ('public.claimed_revenuecat_customers', 'vendor erasure registry naming the claim destination; holds vendor ids, no journal content'),
   ('public.deletion_register', 'the operator''s record of deleted accounts; a live account has no rows to export'),
+  ('public.entry_deletions', 'the tombstones of entries the account deleted (GOO-1040): ids, submit keys, timestamps and per-artifact statuses, never content; the entries themselves are gone'),
   ('public.live_activity_tokens', 'device delivery credentials, not content; a copy in a shared file would be a credential leak'),
   ('public.llm_calls', 'per-call token and cost telemetry: model name and counts, never the text sent or returned'),
   ('public.part_suggestion_run_entries', 'worker bookkeeping of which entries a suggestion run read; the suggestions themselves are exported'),

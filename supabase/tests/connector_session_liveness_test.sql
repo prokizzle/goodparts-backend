@@ -257,8 +257,10 @@ select lives_ok(
   $$ insert into storage.objects (bucket_id, name, owner)
      values ('entry-audio', '0a935000-0000-0000-0000-0000000000a1/live.wav', '0a935000-0000-0000-0000-0000000000a1') $$,
   'live connector can still upload under the user''s prefix');
-select is(public.goo935_rows_touched($$ update storage.objects set metadata = '{"by":"live"}' where name like '%/live.wav' $$), 1,
-  'live connector updates the user''s audio object as before');
+-- GOO-1040: objects_entry_audio_update_no_connector refuses every connector update of entry audio
+-- (a move or an overwrite would destroy a recording), live session or not.
+select is(public.goo935_rows_touched($$ update storage.objects set metadata = '{"by":"live"}' where name like '%/live.wav' $$), 0,
+  'live connector cannot update entry audio (GOO-1040: no move or overwrite)');
 
 -- What a revoke does to the session (measured: Auth deletes the row and its refresh tokens).
 reset role;

@@ -215,6 +215,14 @@ select set_eq(
        ('merge_parts(uuid,uuid,text,text)',                  'authenticated'),
        ('merge_persons(uuid,uuid,text)',                     'authenticated'),
        ('reanalyze_entry(uuid)',                             'authenticated'),
+       -- GOO-1040: single-entry delete. Each takes the account from auth.uid(), asserts the
+       -- expected caller, refuses a connector token and takes the account lock.
+       -- begin_entry_delete(uuid) is deliberately absent: it holds no client grant until PR3's
+       -- migration, merged only after the PR2 worker is deployed and verified (decision 032).
+       -- The other three act only on a delete already begun.
+       ('cancel_entry_delete(uuid)',                         'authenticated'),
+       ('delete_entry(uuid)',                                'authenticated'),
+       ('verify_entry_deleted(uuid)',                        'authenticated'),
        -- GOO-683. The account holder's own withdrawal controls. All three take the account
        -- from auth.uid(); the operator and drain siblings
        -- (operator_withdraw_account_processing, record_withdrawal_effective) and the shared
@@ -534,7 +542,10 @@ select set_eq(
        ('objects', 'entry-audio: update own prefix', 'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: delete own prefix', 'DELETE', 'authenticated', 'PERMISSIVE'),
        ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE'),
-       ('objects', 'objects_entry_audio_app_scope', 'ALL',    'authenticated', 'RESTRICTIVE')
+       ('objects', 'objects_entry_audio_app_scope', 'ALL',    'authenticated', 'RESTRICTIVE'),
+       -- GOO-1040 / GOO-629: a connector token cannot delete, move or overwrite entry audio.
+       ('objects', 'objects_entry_audio_delete_no_connector', 'DELETE', 'authenticated', 'RESTRICTIVE'),
+       ('objects', 'objects_entry_audio_update_no_connector', 'UPDATE', 'authenticated', 'RESTRICTIVE')
   $$,
   'storage carries exactly the policies the migrations create, and no others'
 );

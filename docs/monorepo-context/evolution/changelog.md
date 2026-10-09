@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-09 — Single-entry delete, backend half (GOO-1040 PR 1, decision 032)
+
+- Backend SQL only. Two migrations add the entry-delete schema (the `entry_deletions` tombstone,
+  `entries.deleting_at`, the `resynthesis` queue, admit guards) and four GoodParts-only RPCs:
+  `begin_entry_delete`, `cancel_entry_delete`, `delete_entry`, `verify_entry_deleted`.
+  `submit_entry` and `submit_audio_entry` refuse a deleted take's replay with `entry_deleted`.
+- `begin_entry_delete` has no client grant yet, so nothing can start a delete. Its grant ships in a
+  migration of its own with PR 3 (app and web), merged only after the PR 2 worker is deployed and
+  verified. Details are in `backend/context/evolution/changelog.md` and decision 032.
+- The app's generated contract copies gained the two new admission codes and the tombstone's
+  account column. No app behaviour changes; see `apps/goodparts/context/evolution/changelog.md`.
+
 ## 2026-10-09 — Connector refusal copy takes App Compliance's wording (GOO-1021, GRK-16)
 
 - goodparts-web only. The ChatGPT connector's refusal messages use App Compliance's GRK-16 text, and
@@ -7,7 +19,6 @@
   2026-10-09. The connector stays off: `MCP_CONNECTOR_ENABLED` is a separate launch decision.
   Details are in
   `apps/goodparts-web/context/evolution/changelog.md`.
-
 ## 2026-10-09 — The ChatGPT connector's journal-text tools require the collection grant (GOO-1021)
 
 - goodparts-web: `search_entries` and `save_reflection` refuse unless the account holds a live

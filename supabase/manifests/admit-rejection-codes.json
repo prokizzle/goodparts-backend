@@ -87,6 +87,28 @@
       "noEntryRowProof": "none",
       "why": "The insert hit the client_submit_key conflict \u2014 so a row existed \u2014 and the follow-up lookup then found none, which is a concurrent writer, not an absence."
     },
+    "entry_deleted": {
+      "sqlstate": "P0001",
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": false,
+      "noEntryRowProof": "ordering",
+      "why": "GOO-1040: the take's entry was deleted by delete_entry, and its tombstone (entry_deletions) holds the client key or the audio object key this call submitted under. Raised under the per-key or per-object advisory lock and the account lock, before the replay lookup and before any write, so this call created nothing and no entry references the object: the deleted entry's row is gone and every later admit of the key is refused here. provesNoEntryRow is nonetheless FALSE for now: the app's PRE_INSERT_SERVER_REJECTIONS set must equal the codes marked true and not recoverable, and adding it there is the app's half of GOO-1040 (PR 3), which flips this flag in the same change. Until then the client keeps the upload, which costs one orphaned object in a private bucket, the cheap side of the trade this manifest names."
+    },
+    "entry_deleting": {
+      "sqlstate": "P0001",
+      "raisedIn": [
+        "submit_entry",
+        "submit_audio_entry"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "none",
+      "why": "GOO-1040: a failed entry with this key or object is being deleted (begin_entry_delete stamped entries.deleting_at), so its re-admit is refused rather than putting it back in flight under the delete. The row exists and references the object, so the audio must be kept. Recoverable: if the delete is cancelled, the same take can be retried."
+    },
     "entry_readmit_failed": {
       "sqlstate": "40001",
       "raisedIn": [

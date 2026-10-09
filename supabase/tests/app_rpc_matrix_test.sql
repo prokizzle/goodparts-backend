@@ -188,8 +188,10 @@ select is(
     where v <> '42501 app_not_allowed'),
   '{}'::text[],
   'every GoodParts-only RPC refuses every meditation app with 42501 app_not_allowed');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 31,
-  'B covered all 31 GoodParts-only RPCs');
+-- GOO-1040 PR1 adds three: begin_entry_delete holds no client grant until PR3 (decision 032), so it
+-- is not client-callable yet; delete_entry_test.sql pins its app and connector guards meanwhile.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 34,
+  'B covered all 34 GoodParts-only RPCs (GOO-1040 PR1 added cancel_entry_delete, delete_entry, verify_entry_deleted)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(

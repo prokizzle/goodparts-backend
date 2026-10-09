@@ -554,6 +554,7 @@ insert into _not_signals values
   ('public.part_visits', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),
   ('public.part_depth_consents', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),
   ('public.entry_imports', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),
+  ('public.entry_deletions', 'written by an RPC only (delete_entry, GOO-1040); it needs a live access token, whose refresh auth.sessions records'),
   ('public.push_tokens', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),
   ('public.live_activity_tokens', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),
   ('public.rate_limits', 'written by an RPC only; it needs a live access token, whose refresh auth.sessions records'),

@@ -81,9 +81,12 @@ select is(
 select set_eq(
   $$ select f::text from pg_temp.goo856_targets() f where pg_temp.goo856_apps(f) = '''goodparts''' $$,
   array[
+    -- begin_entry_delete(uuid) joins this list with its client grant in GOO-1040 PR3 (decision 032).
+    'cancel_entry_delete(uuid)',
     'confirm_part_suggestion(uuid,text)',
     'consume_mcp_entry_read()',
     'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text)',
+    'delete_entry(uuid)',
     'delete_part(uuid)',
     'dismiss_part_suggestion(uuid)',
     'dismiss_part_suggestion_run(uuid)',
@@ -111,7 +114,8 @@ select set_eq(
     'system_edges()',
     'system_edges_for_part(uuid)',
     'undo_merge(uuid)',
-    'update_person_relationship(uuid,text)'
+    'update_person_relationship(uuid,text)',
+    'verify_entry_deleted(uuid)'
   ],
   'GoodParts-only: the journal, parts, persons, merges, visits, prompts, suggestions, system edges, '
   'import, reanalysis, submissions, depth consent, the MCP read budget, Live Activity tokens');
@@ -201,16 +205,19 @@ select set_eq(
   $$ select * from pg_temp.goo856_with('(?:^|\n)[ \t]*(?:goo856_no_connector constant boolean := |select )private\.refuse_connector\(\);') $$,
   array[
     'ack_security_notice(bigint)',
+    'cancel_entry_delete(uuid)',
     'claim_anonymous_data(uuid)',
     'create_merge_claim()',
     'delete_account()',
     'delete_claimed_anonymous_accounts(uuid[])',
+    'delete_entry(uuid)',
     'grant_consent(text,text,text,text,text,text,timestamp with time zone)',
     'reinstate_account_processing(text)',
     'reinstate_account_processing(text,text)',
     'revoke_analytics_consent(text,text)',
     'revoke_consent(text,text)',
     'submit_rights_request(text)',
+    'verify_entry_deleted(uuid)',
     'withdraw_account_processing(text)',
     'withdraw_account_processing(text,text)',
     'withdraw_processing_all_apps(text)'

@@ -1,5 +1,111 @@
 # Changelog
 
+## 2026-10-09 — Delete a single entry everywhere, and check it is gone (GOO-1040 PR 1, decision 032)
+
+- **Four RPCs**, each GoodParts-only, refusing a connector token, asserting the expected caller and
+  taking the account lock: `begin_entry_delete` (refuses in-flight entries, stamps
+  `entries.deleting_at`, registers the provider transcript, returns the audio key, `audio_path` for
+  takes older than `audio_object_key`), `cancel_entry_delete`, `delete_entry` (one transaction:
+  deletes and scrubs every artifact, charges an enriched take the worker never charged, clears and
+  queues the synthesis, re-reads every store including `storage.objects`, and rolls everything back
+  to `kept` on any residue; provider copies are reported, never blocking) and
+  `verify_entry_deleted` (`deleted` only under a completed tombstone of the caller's).
+- **Schema** (`*_entry_delete_schema.sql`): `entry_deletions` (the tombstone; RLS on, no client
+  grant, no content), `entries.deleting_at` with a trigger refusing any status change while it is
+  set, `memory.stale_since`, `profiles.content_epoch`, the `resynthesis` queue (also named in
+  `worker_job_runs`' check), `private.purge_pgmq_for_entry`,
+  `private.register_goodparts_entry_residue`, `parts.description_model_written_at` with the trigger
+  that stamps it, and restrictive `entry-audio` delete and update policies that refuse a
+  `client_id` token.
+- **Guards on other paths:** `submit_entry` and `submit_audio_entry` refuse a replay of a deleted
+  take (`entry_deleted`) before the failed/MCP/OAuth re-admit branch, and a re-admit under a begun
+  delete (`entry_deleting`); `reanalyze_entry` refuses `entry_deleting`. Both codes are in the admit
+  manifest; `entry_deleted` is `provesNoEntryRow: false` until PR 3 adds it to the app's whitelist.
+- `delete_app_data_goodparts` deletes the tombstones and bumps the epoch; `claim_anonymous_data`
+  re-owns the tombstones with the entries and re-sends queued `resynthesis` messages to the
+  destination (rewritten in place); `merge_persons` takes the account lock (rewritten in place);
+  `account-deletion-scope.json` and the coverage tests name `entry_deletions`.
+- **Owner decisions:** reflections on later entries are a documented gap (Q1); a part's description
+  is cleared only when provenance proves the model wrote it (amendment 2); AssemblyAI copies are
+  reported `removed` or `requested_unconfirmed` and never block (amendment 4). Trial and entry
+  accounting are never handed back.
+- **Amendments 4 and 7:** a begin re-sends an unconfirmed provider erase (its register row's
+  attempts are reset); the merge-snapshot scrub also nulls each `<key>_enc` sibling it finds, so it
+  works before and after GOO-1026 seals the columns (`embedding_1024_enc` of a model-described
+  part included, since the expand landed first); the queue purge walks `pgmq.list_queues()`. A
+  person rename keeps each part description's provenance (`propagate_person_rename` rewritten in
+  place), so it cannot mark a possibly user-written description as the model's.
+- **Review findings:** the merge-snapshot scrub decides which captured parts and edges the entry
+  fed from the snapshot's own `entry_parts` and `relationship_evidence` elements, read before they
+  are stripped, so an absorbed part's text, lists and embedding and the edges a merge deleted are
+  cleared, and `undo_merge` after the delete restores none of it (the residue re-read checks
+  snapshot text too). A claimed anonymous take's recording, under the anonymous prefix the owner
+  cannot delete, is registered for the drain and reported `requested_unconfirmed` instead of
+  holding the entry `kept` forever. Edges with no evidence provenance (pre-GOO-952) touching the
+  entry's parts lose their text and stay. Open part suggestions that drew on the entry are deleted;
+  confirmed and dismissed ones lose its evidence and their model text. The parts it mentioned lose
+  their triggers and beliefs, and a cleared description takes `embedding_1024` and its hash with
+  it. A take parked by a processing withdrawal can be deleted; the reinstatement skips a take under
+  a begun delete and a cancel re-drives it. `rename_person` takes the account lock before any row
+  lock (it could deadlock with `delete_entry`); `reinstate_account_processing` and `rename_person`
+  are rewritten in place.
+- **Second review:** `merge_parts`, `undo_merge` and the claim's fold carry a description's
+  provenance marker with the text they move (`app.description_provenance = 'inherit'`, each
+  rewritten in place), so a description the model wrote from the entry is cleared, with its
+  embedding, after a merge, an undo or a sign-in. Dismissed part suggestions that drew on the entry
+  are deleted like open ones. A parked take whose delete has begun stays deletable after the
+  withdrawal is reinstated: the reinstatement retires its queued messages, a worker claim of its
+  job is skipped (`pipeline_jobs_refuse_claim_while_deleting`), and the three recovery sweeps skip
+  `entries.deleting_at` instead of aborting their pass on its frozen status. A take submitted to the
+  provider is no longer treated as parked. `delete_entry` clears text on every live edge its
+  re-read checks.
+- **Third review:** `begin_entry_delete` locks the entry's job row before reading its blocker, so a
+  worker claim cannot commit a job into `running` between the blocker and the stamp. The recovery
+  sweeps skip `entries.deleting_at` only in the statements that write an entry's status; their
+  requeues release a job left `running` under a begun delete to `pending`, past the recovery cap,
+  so the delete is not refused as in flight forever.
+- **Fourth review:** `cancel_entry_delete` re-drives a parked transcription take only while its
+  recording is still in `storage.objects`; when the app already removed it, the cancel fails the
+  take with `audio_missing` (the manifest copy, held by `analysis-error-codes.test.mjs`) instead of
+  sending it into the missing-object loop.
+- **Fifth review:** a delete clears the prompts written from the parts it scrubs. Open part rename
+  and disambiguate prompts naming one are deleted; settled ones, and settled ones keyed to the
+  entry, stay as GOO-939 markers with neutral text and no `reason` or `suggestedName`. Settled
+  enrich and gap_fill prompts get the neutral text and no payload, except the one the entry answered
+  and role-category gap questions. A `post_enrichment` send under a begun delete stamps
+  `entries.post_enrichment_held_at` (trigger on the queue table) and `cancel_entry_delete` sends it
+  again. The cancel also fails a parked take with no recording key, and clears the failed take's
+  `audio_path` so Retry cannot send it back to transcription. Every scrub names the sealed copies
+  (GOO-1026) of what it clears, so none is left where the plaintext was already empty.
+- **Sixth review:** a delete also clears `persons.valence` (and its sealed copy) on the persons the
+  entry mentioned. A merge snapshot's edge that only the entry's evidence backed, with no verdict,
+  is dropped from the snapshot, so `undo_merge` cannot restore it with no provenance. Inside the
+  delete the re-read counts an open enrich or gap_fill prompt written since the scrub. The queue
+  purge and re-read match a `{table: 'entries', id}` message (the `seal_backfill` shape). A
+  cancelled delete of a failed, never-transcribed take whose recording is gone clears its
+  `audio_path`, and `reanalyze_entry` sends an untranscribed take to transcription only while its
+  recording is in Storage.
+- **Seventh review:** an `entry_parts` link removed while its entry and part stay (analyze's
+  crisis branch on a later generation, a re-run, a merge, a user unlink) is kept in
+  `entry_part_unlinks`, and a delete scrubs those parts too. Inside the delete the re-read counts
+  a settled prompt still holding a sealed copy of its text or payload.
+- **Eighth review:** a removed-link pair outlives its part, and `merge_parts` and a claim's fold
+  record it for the survivor, so a delete scrubs the survivor, the merge snapshot's copy and a
+  part an undo brings back.
+- **Ninth review:** a settled prompt another entry answered (`entries.prompt_id`) keeps its text
+  through a delete, since analyze reads it as that entry's context (an enrich or gap_fill one keeps
+  its payload too); a rename or disambiguate one loses its `reason` and `suggestedName`, and its
+  key if it is keyed to the deleted entry. The prompt the deleted entry itself answered is cleared. The post-enrichment re-send
+  comments and decision 032 record the one-extra-run window until PR 2's worker deploys.
+- **`begin_entry_delete` has no client grant in PR 1** (review): revoked from `public`, `anon`,
+  `authenticated` and `service_role`. Its `authenticated` grant ships in a migration of its own with
+  PR 3, merged only after the PR 2 worker is deployed and verified. Cancel, delete and verify keep
+  theirs; each acts only on a delete already begun. The GOO-856 matrix counts 34 GoodParts-only
+  RPCs until then, and the tests that drive begin grant it inside their rolled-back transaction.
+- Tests: `delete_entry_test.sql` (146 assertions, including one overload per GOO-1040 function), `delete_entry_review_test.sql` (47, one group per review finding), `delete_entry_review_2_test.sql` (26, the second review), `delete_entry_review_3_test.sql` (11, the third), `delete_entry_cancel_audio_test.sql` (20, the fourth and fifth), `delete_entry_review_4_test.sql` (9, the follow-ups), `delete_entry_prompts_test.sql` (26), `delete_entry_post_enrichment_test.sql` (12), `delete_entry_seal_guard_test.sql` (23), `delete_entry_review_5_test.sql` (29, the sixth), `delete_entry_review_6_test.sql` (16, the seventh), `delete_entry_review_7_test.sql` (17, the eighth), `delete_entry_review_8_test.sql` (16, the ninth), `claim_carries_resynthesis_test.sql`, plus the
+  definer coverage, grant surface, connector liveness, claim, per-app delete, export, retention and
+  service-role lists.
+
 ## 2026-10-09 — embed-query refuses a withdrawn account (GOO-1021)
 
 - `embed-query` sends the caller's query to Bedrock, and its one caller is the ChatGPT connector.

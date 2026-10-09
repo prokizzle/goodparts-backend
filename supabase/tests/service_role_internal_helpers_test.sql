@@ -62,12 +62,31 @@ select set_eq(
                       'public.try_lock_account_for_write(uuid)'::regprocedure,
                       'public.revoke_connector_sharing(text)'::regprocedure,
                       'public.connector_session_live()'::regprocedure,
-                      'public.revoke_analytics_consent(text, text)'::regprocedure)
+                      'public.revoke_analytics_consent(text, text)'::regprocedure,
+                      -- GOO-1040: the entry-delete helpers. Only the four RPCs call them, as owner.
+                      'private.purge_pgmq_for_entry(uuid)'::regprocedure,
+                      'private.register_goodparts_entry_residue(uuid, uuid)'::regprocedure,
+                      'private.entries_refuse_status_change_while_deleting()'::regprocedure,
+                      'private.entries_hold_post_enrichment_while_deleting()'::regprocedure,
+                      'private.parts_track_description_provenance()'::regprocedure,
+                      'private.entry_live_message_count(uuid)'::regprocedure,
+                      'private.entry_queue_message_count(uuid)'::regprocedure,
+                      'private.entry_delete_blocker(uuid)'::regprocedure,
+                      'private.entry_delete_residue(uuid, uuid, text, uuid[], uuid[], uuid[], uuid[], uuid[])'::regprocedure,
+                      'private.entry_delete_cleared_prompt_text()'::regprocedure,
+                      'private.entry_delete_answer(uuid, text, text, jsonb, jsonb, jsonb)'::regprocedure,
+                      'private.entry_delete_provider_statuses(uuid, uuid, boolean, text)'::regprocedure,
+                      'private.scrub_entry_artifacts(uuid, uuid, uuid[], uuid[], boolean)'::regprocedure,
+                      'private.mark_synthesis_stale(uuid, uuid[], uuid[])'::regprocedure,
+                      'private.entry_delete_snapshot_part_has_text(jsonb)'::regprocedure,
+                      'private.entry_delete_scrub_snapshot_part(jsonb)'::regprocedure,
+                      'private.entry_delete_snapshot_edge_fed(jsonb, jsonb, text[], text[])'::regprocedure,
+                      'private.entry_delete_snapshot_edge_unbacked(jsonb, jsonb, text, text[])'::regprocedure)
         and a.grantee <> p.proowner $$,
   $$ values ('revoke_connector_sharing(text)', 'authenticated'),
             ('connector_session_live()',       'authenticated'),
             ('revoke_analytics_consent(text,text)', 'authenticated') $$,
-  'the fifteen helpers and revoke_analytics_consent grant EXECUTE to no role but authenticated on the three caller-scoped ones');
+  'the fifteen helpers, the GOO-1040 entry-delete helpers and revoke_analytics_consent grant EXECUTE to no role but authenticated on the three caller-scoped ones');
 
 -- ---------------------------------------------------------------------------
 -- 2. Each revoked helper's definer caller, run by the account it acts on.

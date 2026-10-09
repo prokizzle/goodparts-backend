@@ -221,6 +221,9 @@ select is((select recoveries from pg_temp.job('76900000-0000-0000-0000-00000000e
 insert into public.entries (id, user_id, status, transcript, audio_path, audio_object_key)
 values ('76900000-0000-0000-0000-00000000e031', '76900000-0000-0000-0000-000000000003', 'transcribing',
         null, '76900000-0000-0000-0000-000000000003/take.wav', '76900000-0000-0000-0000-000000000003/take.wav');
+-- GOO-1040: reanalyze_entry reads that it is (a removed recording starts at entry_pipeline).
+insert into storage.objects (bucket_id, name, owner)
+values ('entry-audio', '76900000-0000-0000-0000-000000000003/take.wav', '76900000-0000-0000-0000-000000000003');
 insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt, recoveries)
 values ('76900000-0000-0000-0000-00000000e031', '76900000-0000-0000-0000-000000000003', 'transcribing', 'running', 7, 3);
 alter table public.pipeline_jobs disable trigger pipeline_jobs_updated_at;

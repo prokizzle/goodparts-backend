@@ -32,7 +32,8 @@ select plan(10);
 create temporary table _assigned (col text primary key, app text not null) on commit drop;
 insert into _assigned values
   -- GoodParts
-  ('public.entries.user_id', 'goodparts'), ('public.entry_imports.user_id', 'goodparts'),
+  ('public.entries.user_id', 'goodparts'), ('public.entry_deletions.user_id', 'goodparts'),
+  ('public.entry_imports.user_id', 'goodparts'),
   ('public.entry_parts.user_id', 'goodparts'), ('public.entry_persons.user_id', 'goodparts'),
   ('public.forecasts.user_id', 'goodparts'), ('public.insight_entries.user_id', 'goodparts'),
   ('public.insights.user_id', 'goodparts'), ('public.live_activity_tokens.user_id', 'goodparts'),

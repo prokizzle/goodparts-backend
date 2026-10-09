@@ -21,7 +21,7 @@ values
 -- The GoodParts tables with a user_id, which delete_app_data('goodparts') must empty for the caller.
 create temporary table _goodparts (t text primary key) on commit drop;
 insert into _goodparts values
-  ('entries'), ('entry_imports'), ('entry_parts'), ('entry_persons'), ('forecasts'),
+  ('entries'), ('entry_deletions'), ('entry_imports'), ('entry_parts'), ('entry_persons'), ('forecasts'),
   ('insight_entries'), ('insights'), ('live_activity_tokens'), ('memory'),
   ('part_depth_consents'), ('part_merge_history'), ('part_relationships'), ('part_relationship_evidence'),
   ('part_suggestion_run_entries'), ('part_suggestion_runs'), ('part_suggestions'),
@@ -79,6 +79,9 @@ begin
   insert into public.push_tokens (token, user_id, platform) values ('push-' || p_uid, p_uid, 'ios');
   insert into public.live_activity_tokens (token, user_id) values ('live-' || p_uid, p_uid);
   insert into public.llm_calls (user_id, stage, model, latency_ms) values (p_uid, 'analyze', 'm', 1);
+  -- GOO-1040: the tombstone of an entry deleted earlier on its own.
+  insert into public.entry_deletions (entry_id, user_id, client_submit_key, requested_at, completed_at)
+  values (gen_random_uuid(), p_uid, 'deleted-take', now(), now());
 
   insert into public.reflections (user_id, lesson_id) values (p_uid, 'lesson-1');
   insert into public.meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)

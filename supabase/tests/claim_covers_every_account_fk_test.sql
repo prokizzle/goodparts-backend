@@ -41,7 +41,8 @@ select plan(6);
 
 create temporary table _moved (col text primary key) on commit drop;
 insert into _moved values
-  ('public.entries.user_id'), ('public.entry_imports.user_id'), ('public.entry_parts.user_id'),
+  ('public.entries.user_id'), ('public.entry_deletions.user_id'), ('public.entry_imports.user_id'),
+  ('public.entry_parts.user_id'),
   ('public.entry_persons.user_id'), ('public.insight_entries.user_id'), ('public.insights.user_id'),
   ('public.live_activity_tokens.user_id'), ('public.meditation_sessions.user_id'),
   ('public.part_depth_consents.user_id'), ('public.part_merge_history.user_id'),
