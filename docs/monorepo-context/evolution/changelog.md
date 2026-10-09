@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-09 — Connector refusal copy takes App Compliance's wording (GOO-1021, GRK-16)
+
+- goodparts-web only. The ChatGPT connector's refusal messages use App Compliance's GRK-16 text, and
+  an account holding only an earlier grant is told the wording changed. Nick approved the copy on
+  2026-10-09. The connector stays off: `MCP_CONNECTOR_ENABLED` is a separate launch decision.
+  Details are in
+  `apps/goodparts-web/context/evolution/changelog.md`.
+
 ## 2026-10-09 — The ChatGPT connector's journal-text tools require the collection grant (GOO-1021)
 
 - goodparts-web: `search_entries` and `save_reflection` refuse unless the account holds a live
