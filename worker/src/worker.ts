@@ -2,6 +2,7 @@ import { recordPass } from "./loop-health.ts";
 import { config } from "./config.ts";
 import {
   retireMessage,
+  retireUnderBegunDelete,
   parkWithdrawnMessage,
   entryOwners,
   failEntryAndJob,
@@ -23,7 +24,7 @@ import {
 // three names here would break files that never call the sweep at all. A namespace access
 // resolves at the call instead, which only the sweep and its own tests reach.
 import * as db from "./db.ts";
-import type { PipelineMessage, SeedMessage, StrandedCompletion } from "./db.ts";
+import type { PipelineMessage, ResynthesisMessage, SeedMessage, StrandedCompletion } from "./db.ts";
 import {
   DB_CONNECTION_FINGERPRINT,
   createFailureStreak,
@@ -36,7 +37,10 @@ import { endLiveActivities } from "./apns-sender.ts";
 import { sendEntryPush } from "./push-sender.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
+import { handlePoisonResynthesis, processResynthesis, type ResynthesisOutcome } from "./resynthesis.ts";
 import { llmContext } from "./observability.ts";
+import { deferWhileDeleteBegun } from "./account-delete-gate.ts";
+import { DeleteBegunError } from "./stages/entry-alive-fence.ts";
 import { queueLength, timeJob } from "./job-telemetry.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 import { withLeases } from "./lease-keeper.ts";
@@ -127,6 +131,17 @@ function groupByUserId(
 async function ownersForBatch(messages: PipelineMessage[]): Promise<Map<string, string>> {
   const ids = messages.map((m) => m.entryId).filter(isUuid);
   return entryOwners(ids).catch(() => new Map<string, string>());
+}
+
+/** A pipeline message as queued: its read payload, or (hand-built) its own fields. */
+function pipelinePayload(m: PipelineMessage): Record<string, unknown> {
+  if (m.payload) return m.payload;
+  return {
+    entry_id: m.entryId,
+    user_id: m.userId,
+    ...(m.generation !== null ? { generation: m.generation } : {}),
+    ...((m.epochAborts ?? 0) > 0 ? { epoch_aborts: m.epochAborts } : {}),
+  };
 }
 
 /** The leases a batch was read under, for withLeases. */
@@ -230,9 +245,24 @@ async function transcribeOne(m: PipelineMessage): Promise<void> {
               console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
               return;
             }
-            // Already received or failed by an earlier delivery whose retire
-            // did not land. Retiring the message is what stops the loop.
-            if (row.status !== "failed" && row.status !== "received") {
+            // GOO-1040: a begun single-entry delete froze the status, so the fail above
+            // matched nothing. Left for redelivery, not retired: delete_entry purges the
+            // message. After a cancel, cancel_entry_delete has already failed a parked take with
+            // no audio key or a missing object (entry, then job), so the next delivery finds it
+            // 'failed' and retires below; if the cancel did not (an object it still found), that
+            // delivery fails it here. Bounded like every other stale delivery: a begun delete that
+            // is never finished nor cancelled would bring it back every visibility timeout, and
+            // keep a live transcription message beside the withdrawal, so past the delivery
+            // ceiling it is retired and the cancel's own handling is what is left.
+            if (row.deleting_at != null) {
+              if (m.readCt <= config.maxAttempts) {
+                console.warn("worker: unrecoverable take is under a begun delete, left for redelivery", m.entryId);
+                return;
+              }
+              console.warn("worker: unrecoverable take is under a begun delete past the delivery ceiling, retiring", m.entryId);
+            } else if (row.status !== "failed" && row.status !== "received") {
+              // Already received or failed by an earlier delivery whose retire
+              // did not land: retiring the message is what stops the loop. Anything else is stale.
               console.warn("worker: unrecoverable withdrawal write was stale, left for redelivery", m.entryId);
               return;
             }
@@ -355,6 +385,8 @@ async function transcribeOne(m: PipelineMessage): Promise<void> {
           // decision was about a run that is already over. Keeping the message then
           // redelivers a stale decision forever. Fall through to the retire: the entry
           // is not marked failed either way, so nothing is lost by retiring the message.
+          // GOO-1040: a begun single-entry delete also makes it false (the status is frozen),
+          // and retiring is right for it too: the delete purges the entry.
           console.warn("worker: ceiling decision no longer applies, retiring", m.entryId);
         }
       }
@@ -440,6 +472,15 @@ export async function drainEntryPipeline(): Promise<number> {
           );
           console.warn("worker: entry pipeline parked for withdrawn account", m.entryId);
         }
+        return;
+      }
+      // GOO-1040: no model work for an account with a begun delete (account-delete-gate.ts).
+      // Before the delivery ceiling, which fails the entry: a deferral is a fresh copy at read_ct 0.
+      const pipelineOwner = pipelineOwners.get(m.entryId) ?? m.userId;
+      if (
+        (await deferWhileDeleteBegun(config.queues.entryPipeline, m.msgId, pipelinePayload(m), pipelineOwner, m.entryId)) !==
+        "proceed"
+      ) {
         return;
       }
       if (m.readCt > config.maxAttempts) {
@@ -569,12 +610,30 @@ export async function drainEntryPipeline(): Promise<number> {
             throw err;
           });
           if (!failed && !staleDecision) {
-            // A false proves the owner-guarded write did not apply. It does NOT prove a
-            // replacement exists: a claim can move the entry after the owner snapshot above
-            // while this message is already leased, and then this is the only copy of the
-            // work. Leave it -- the next delivery re-resolves the owner and hands it over
-            // through the branch above, which is the path that creates a replacement.
-            console.warn("worker: poison-age entry moved, left for redelivery", m.entryId);
+            // GOO-1040: a begun single-entry delete freezes the status, so the guarded write
+            // matched nothing. That is a stale delivery, not a moved entry: delete_entry removes
+            // the entry and purges its messages, or cancel_entry_delete re-drives it. Retire.
+            // A failed read is not that answer, and keeps the message as below.
+            const row = await getEntry(m.entryId).catch(() => undefined);
+            if (row?.deleting_at == null) {
+              // A false proves the owner-guarded write did not apply. It does NOT prove a
+              // replacement exists: a claim can move the entry after the owner snapshot above
+              // while this message is already leased, and then this is the only copy of the
+              // work. Leave it -- the next delivery re-resolves the owner and hands it over
+              // through the branch above, which is the path that creates a replacement.
+              console.warn("worker: poison-age entry moved, left for redelivery", m.entryId);
+              return;
+            }
+            // Retired only under the account lock, re-checking the stamp: a cancel committing
+            // after the read above counted this leased message as queued and re-drove nothing, so
+            // it is then the take's only copy and stays for redelivery (retireUnderBegunDelete).
+            // A throw leaves it too, through the catch below.
+            const held = await retireUnderBegunDelete(config.queues.entryPipeline, m.entryId, m.msgId);
+            if (held === "reinstated") {
+              console.warn("worker: poison-age entry's delete was cancelled mid-retire, left for redelivery", m.entryId);
+              return;
+            }
+            console.warn("worker: poison-age entry is under a begun delete, retired", m.entryId);
             return;
           }
         }
@@ -586,6 +645,15 @@ export async function drainEntryPipeline(): Promise<number> {
       if (result.status === "withdrawn") {
         await parkWithdrawnMessage("entry_pipeline", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
         console.warn("worker: entry pipeline parked at the claim gate", m.entryId);
+        return;
+      }
+      if (result.status === "deferred") {
+        // GOO-1040: a delete was begun on the account after this run passed the gate, and its
+        // write fence refused (DeleteBegunError). The withdrawal park does exactly what is owed:
+        // release the claimed job to 'pending', put the entry back at 'received', and retire this
+        // delivery with a fresh one in the same transaction. The fresh one meets the gate above.
+        await parkWithdrawnMessage("entry_pipeline", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
+        console.warn("worker: entry pipeline released under a begun delete", m.entryId);
         return;
       }
       if (result.status === "retry") {
@@ -654,12 +722,29 @@ export async function drainPostEnrichment(): Promise<number> {
       if (enrichmentGate === "stop" && queueWithdrawalAction("post_enrichment") === "drop") {
         console.warn("worker: post-enrichment dropped for withdrawn account", m.entryId);
       } else {
-      const result = await processPostEnrichment(m.entryId, m.userId, undefined, m.msgId, m.generation);
+      // GOO-1040: no model work for an account with a begun delete (account-delete-gate.ts). A
+      // deferral re-sent it and a failed gate leaves it: neither may reach the retire below.
+      const enrichmentOwner = enrichmentOwners.get(m.entryId) ?? m.userId;
+      if (
+        (await deferWhileDeleteBegun(config.queues.postEnrichment, m.msgId, pipelinePayload(m), enrichmentOwner, m.entryId)) !==
+        "proceed"
+      ) {
+        return;
+      }
+      const result = await processPostEnrichment(
+        m.entryId,
+        m.userId,
+        undefined,
+        m.msgId,
+        m.generation,
+        m.epochAborts ?? 0,
+      );
       if (result.status === "withdrawn") {
         console.warn("worker: post-enrichment dropped at the owner gate", m.entryId);
       } else if (result.status === "retry") {
-        // The ONE case that is not best-effort: the run found the entry re-owned and could
-        // not enqueue a replacement, so this leased message is the only remaining copy of
+        // The cases that are not best-effort: the run found the entry re-owned and could
+        // not enqueue a replacement, or (GOO-1040) a cancelled entry delete counted this
+        // delivery as queued and sent none, so this leased message is the only remaining copy of
         // the work. Retiring it here would discard a live user's prompts, summaries and
         // memory over a transient pgmq failure. Left for visibility-timeout redelivery.
         console.warn("worker: post-enrichment left for redelivery", m.entryId);
@@ -751,6 +836,12 @@ async function seedOne(m: SeedMessage): Promise<void> {
         // replay it.
         console.warn("worker: seed dropped for withdrawn account", m.userId);
       } else {
+      // GOO-1040: no model work for an account with a begun delete (account-delete-gate.ts). A
+      // deferral re-sent it and a failed gate leaves it: neither may reach the retire below.
+      const seedPayload = m.payload ?? { user_id: m.userId, first_part: m.firstPart, focus: m.focus };
+      if ((await deferWhileDeleteBegun(config.queues.seedPrompts, m.msgId, seedPayload, m.userId, null)) !== "proceed") {
+        return;
+      }
       // Again, immediately before the model call. The gate above can be older
       // than a withdrawal that committed while we were checking the account exists.
       const seedAgain = await collectionGate(m.userId);
@@ -765,9 +856,17 @@ async function seedOne(m: SeedMessage): Promise<void> {
       // rows carry a null entry_id (buildLlmCallRow handles the missing field).
       // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
       // is attributed to the stage, matching the other pipeline stages.
-      await llmContext.run({ stage: "seeding_prompts", userId: m.userId, origin: "seed_prompts" }, () =>
-        processSeed(m.userId, m.firstPart, m.focus),
-      );
+      try {
+        await llmContext.run({ stage: "seeding_prompts", userId: m.userId, origin: "seed_prompts" }, () =>
+          processSeed(m.userId, m.firstPart, m.focus),
+        );
+      } catch (err) {
+        // GOO-1040: a delete begun during the model call is deferred like one begun before it,
+        // never retired. If it has ended since, the lease is left for redelivery, which re-runs it.
+        if (!(err instanceof DeleteBegunError)) throw err;
+        await deferWhileDeleteBegun(config.queues.seedPrompts, m.msgId, seedPayload, m.userId, null);
+        return;
+      }
       }
       }
     }
@@ -776,6 +875,70 @@ async function seedOne(m: SeedMessage): Promise<void> {
   }
   // Always retire — seeding is best-effort and must not loop.
   await retireMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
+}
+
+/**
+ * Drain the resynthesis queue (GOO-1040): rebuild what a single-entry delete cleared
+ * (resynthesis.ts). User-level and serial, like seed_prompts; held leased while it runs, like the
+ * entry queues, since a run is several model calls.
+ */
+export async function drainResynthesis(): Promise<number> {
+  // Through the namespace import, for the reason given at its import above.
+  const messages = await db.readResynthesisJobs(config.queues.resynthesis);
+  const length = messages.length > 0 ? await queueLength(config.queues.resynthesis) : null;
+  const leases = messages.map((m) => ({ msgId: m.msgId, readCt: m.readCt }));
+  await withLeases(config.queues.resynthesis, leases, async () => {
+    for (const m of messages) {
+      recordPass();
+      await timeJob(config.queues.resynthesis, m, length, () => resynthesizeOne(m));
+    }
+  });
+  return messages.length;
+}
+
+/** One resynthesis message, start to retire. A `return` before the retire leaves it for redelivery. */
+async function resynthesizeOne(m: ResynthesisMessage): Promise<void> {
+  // GOO-1040: no model work for an account with a begun delete (account-delete-gate.ts). Before
+  // the poison path: a deferral is a fresh copy at read_ct 0, and never the rebuild's retire.
+  const queued = m.payload ?? {
+    user_id: m.userId,
+    part_ids: m.partIds,
+    person_ids: m.personIds,
+    ...(m.epoch !== null ? { epoch: m.epoch } : {}),
+    ...(m.epochAborts > 0 ? { epoch_aborts: m.epochAborts } : {}),
+    ...((m.poisonResends ?? 0) > 0 ? { poison_resends: m.poisonResends } : {}),
+    ...((m.stepRetries ?? 0) > 0 ? { step_retries: m.stepRetries } : {}),
+  };
+  if ((await deferWhileDeleteBegun(config.queues.resynthesis, m.msgId, queued, m.userId, null)) !== "proceed") return;
+  let outcome: ResynthesisOutcome;
+  if (m.readCt > config.maxAttempts) {
+    // Past the read_ct ceiling. Not necessarily failing: a redeploy or a lost lease raises read_ct
+    // too, and nothing else rebuilds a cleared description, triggers or beliefs. The poison path
+    // re-sends a fresh copy a bounded number of times, then retires it with a Sentry report.
+    try {
+      outcome = await handlePoisonResynthesis(m);
+    } catch (err) {
+      console.error("worker: resynthesis poison handling failed (will retry)", m.userId, err);
+      return;
+    }
+  } else {
+    try {
+      outcome = await processResynthesis(m);
+    } catch (err) {
+      // A lookup failed outside the steps (each step reports its own failure and carries on).
+      // Left for redelivery, which the readCt ceiling above bounds.
+      console.error("worker: resynthesis error (will retry)", m.userId, err);
+      return;
+    }
+  }
+  if (outcome === "retry") {
+    console.warn("worker: resynthesis left for redelivery", m.userId);
+    return;
+  }
+  // handOffMessage retired it in the transaction that sent its replacement.
+  if (outcome === "resent") return;
+  if (outcome !== "done") console.warn("worker: resynthesis not run", m.userId, outcome);
+  await retireMessage(config.queues.resynthesis, m.msgId).catch(() => {});
 }
 
 /**
@@ -933,6 +1096,8 @@ export async function runLoop(): Promise<void> {
     config.queues.postEnrichment,
     "+",
     config.queues.seedPrompts,
+    "+",
+    config.queues.resynthesis,
   );
   // Passes that threw into the catch below for anything but a dropped connection (GOO-756);
   // dropped connections go into db-transient.ts's dbConnectionStreak. Either streak, once it
@@ -948,6 +1113,7 @@ export async function runLoop(): Promise<void> {
       processed += await drainEntryPipeline();
       processed += await drainPostEnrichment();
       processed += await drainSeedPrompts();
+      processed += await drainResynthesis();
       // The deletion-register drain (GOO-670) runs last and its count is deliberately NOT
       // added to `processed`. Two reasons, both about not letting departed users' cleanup
       // interfere with present users' work:

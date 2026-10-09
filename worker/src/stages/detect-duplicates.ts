@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { canonicalize, clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
@@ -412,11 +412,17 @@ async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
            set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
                ${sql(embeddingColumns.hash)} = ${hash}
          where id = ${item.id}
+           -- GOO-1040: only while the description it was embedded from is still the part's.
+           -- delete_entry clears a model-written description with its embedding; a run that
+           -- read it before the delete must not write the vector of the cleared text back.
+           and description is not distinct from ${item.description}
       `.catch((err: unknown) => {
         captureError(err, { flow: "detectDuplicates.cacheWrite", part: item.id });
       });
       return { index, vector };
     } catch (err) {
+      // GOO-1040: a begun delete aborts the stage; only a real failure degrades.
+      rethrowIfFenced(err);
       // A single embedding failure just degrades that part to heuristic-only.
       captureError(err, { flow: "detectDuplicates.embed", part: item.id });
       return { index, vector: null };
@@ -471,7 +477,7 @@ export const detectDuplicatesStage: Stage = {
     // prompt types and answered/dismissed history untouched).
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      if (!(await stageWriteFence(tx, ctx))) return;
       await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },

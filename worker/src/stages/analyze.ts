@@ -10,6 +10,7 @@ import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { ANALYZE_USER_LABEL_SOURCE, coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 import { CRISIS_ANALYSIS_GUIDANCE, CRISIS_SAFE_SUMMARY, detectCrisisSignal } from "../crisisSignal.ts";
 import { OWN_EXPERIENCE_GUIDE, ROLE_CATEGORY_GUIDE } from "./ifs-guides.ts";
+import { rethrowIfFenced } from "./entry-alive-fence.ts";
 
 // Re-exported: reclassify-parts.ts and the tests import them from here. They live in
 // ./ifs-guides.ts, a module with no I/O imports, so the part-suggestion prompt (GOO-785) can
@@ -653,6 +654,8 @@ export const analyzeStage: Stage = {
         json: true,
       });
     } catch (e) {
+      // GOO-1040: a begun delete aborts the run even for a crisis entry; the pipeline re-sends it.
+      rethrowIfFenced(e);
       if (!crisisDetected) throw e;
       // Swallowed ONLY here. The alternative is the pipeline's failure path, which leaves
       // the previous run's non-crisis summary and entry_parts standing on an entry the
@@ -715,6 +718,6 @@ export const analyzeStage: Stage = {
       // before they agreed to any of them; its parts are suggested in post-enrichment
       // (suggest-parts.ts) and reach `parts` only through confirm_part_suggestion.
       // ctx.analysis.parts stays in memory for detect-persons, which reads names only.
-    });
+    }, ctx.contentEpoch);
   },
 };

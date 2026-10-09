@@ -20,6 +20,7 @@ interface StatsRow {
   synthesized_take_count: number | string | null;
   takes_created_since?: number | string | null;
   read_at?: Date | string | null;
+  stale_since?: Date | string | null;
 }
 
 const count = (v: number | string | null | undefined): number => {
@@ -56,6 +57,7 @@ export function toSynthesisStats(row: StatsRow | undefined): SynthesisStats {
     lastExpiredAt: instant(row?.last_expired_at),
     takesCreatedSince: count(row?.takes_created_since),
     readAt: exactInstant(row?.read_at),
+    staleSince: instant(row?.stale_since),
   };
 }
 
@@ -66,7 +68,8 @@ export function toSynthesisStats(row: StatsRow | undefined): SynthesisStats {
  *    created after memory.synthesized_at (none when it is null);
  *  - their insights: how many are active (expires_at null or in the future, the app's read), and
  *    when one last expired;
- *  - memory's cadence columns, null when the user has no memory row yet;
+ *  - memory's cadence columns, null when the user has no memory row yet, and stale_since (GOO-1040);
+ *  - takes only while no delete is under way on them (deleting_at null, GOO-1040);
  *  - now(), the read time stampSynthesisRun records as synthesized_at and its guard compares with,
  *    as text with microseconds (a JS Date would round it to milliseconds).
  * The aggregates always yield one row, so the left join cannot drop it.
@@ -78,7 +81,7 @@ export async function loadSynthesisStats(db: Db, userId: string): Promise<Synthe
   const [row] = await db<StatsRow[]>`
     select t.take_count, t.distinct_days, t.first_day, t.last_day, t.takes_created_since,
            a.active_insights, a.last_expired_at,
-           m.synthesized_at, m.synthesized_take_count,
+           m.synthesized_at, m.synthesized_take_count, m.stale_since,
            to_char(now() at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as read_at
       from (select count(*)::int as take_count,
                    count(distinct day)::int as distinct_days,
@@ -89,7 +92,8 @@ export async function loadSynthesisStats(db: Db, userId: string): Promise<Synthe
                            e.created_at > mm.synthesized_at as after_run
                       from public.entries e
                       left join public.memory mm on mm.user_id = e.user_id
-                     where e.user_id = ${userId} and e.status = 'enriched' and e.source = 'take') takes) t
+                     where e.user_id = ${userId} and e.status = 'enriched' and e.source = 'take'
+                       and e.deleting_at is null) takes) t
      cross join (select (count(*) filter (where i.expires_at is null or i.expires_at > now()))::int as active_insights,
                         max(i.expires_at) filter (where i.expires_at <= now()) as last_expired_at
                    from public.insights i

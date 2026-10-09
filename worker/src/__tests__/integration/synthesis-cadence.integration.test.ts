@@ -5,8 +5,15 @@ vi.mock("../../llm.ts", () => ({ chat: vi.fn(), extractJsonObject: JSON.parse })
 
 import { sql } from "../../db.ts";
 import { chat } from "../../llm.ts";
-import { synthesizeMemoryStage } from "../../stages/synthesize-memory.ts";
-import { cadenceDecision, gateThresholds, newTakesSince, type SynthesisStats } from "../../stages/insight-gate.ts";
+import { DeleteBegunError } from "../../stages/entry-alive-fence.ts";
+import { MemoryRebuildUnusableError, synthesizeMemoryStage } from "../../stages/synthesize-memory.ts";
+import {
+  cadenceDecision,
+  gateThresholds,
+  isMemoryStale,
+  newTakesSince,
+  type SynthesisStats,
+} from "../../stages/insight-gate.ts";
 import { loadSynthesisStats } from "../../stages/synthesis-stats.ts";
 import { stampSynthesisRun, updateKeyInsightsOnly, writeInsightTransaction } from "../../stages/insight-write.ts";
 import type { StageContext } from "../../stages/types.ts";
@@ -140,6 +147,109 @@ describeDb("synthesis cadence (real database)", () => {
     const row = await memoryRow(fx.userId);
     expect(row).toMatchObject({ summary: null, synthesized_take_count: 6 });
     expect(row?.synthesized_at).toBeInstanceOf(Date);
+  });
+
+  it("GOO-1040: an unusable reply on a content_removed run stamps nothing, so the cleared memory stays due", async () => {
+    // delete_entry cleared the summary and stamped stale_since after the last recorded run.
+    ids = await seedTakes(fx.userId, 6);
+    await sql`
+      insert into public.memory (user_id, summary, synthesized_at, synthesized_take_count, stale_since)
+      values (${fx.userId}, null, now() - interval '2 hours', 7, now() - interval '1 minute')
+    `;
+    const before = await memoryRow(fx.userId);
+    vi.mocked(chat).mockResolvedValue("not json at all");
+    await expect(synthesizeMemoryStage.run(ctx())).rejects.toBeInstanceOf(MemoryRebuildUnusableError);
+    const after = await memoryRow(fx.userId);
+    expect(after?.summary).toBeNull();
+    expect(after?.synthesized_at?.getTime()).toBe(before?.synthesized_at?.getTime());
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(true);
+
+    // The next run with a usable reply rebuilds it and records the run.
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "you rest a lot", insights: [] }));
+    await synthesizeMemoryStage.run(ctx());
+    expect(await memoryRow(fx.userId)).toMatchObject({ summary: "you rest a lot", synthesized_take_count: 6 });
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(false);
+  });
+
+  it("GOO-1040: a content_removed reply with no summary but a kept insight stamps nothing either", async () => {
+    // Every seeded take, 0 to 10 days ago: the insight passes the evidence gate.
+    ids = await seedTakes(fx.userId, 6);
+    await sql`
+      insert into public.memory (user_id, summary, synthesized_at, synthesized_take_count, stale_since)
+      values (${fx.userId}, null, now() - interval '2 hours', 7, now() - interval '1 minute')
+    `;
+    const before = await memoryRow(fx.userId);
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        summary: "",
+        insights: [{ type: "pattern", title: "Rest", body: "b", sourceEntries: [1, 2, 3, 4, 5, 6] }],
+      }),
+    );
+    await expect(synthesizeMemoryStage.run(ctx())).rejects.toBeInstanceOf(MemoryRebuildUnusableError);
+    const after = await memoryRow(fx.userId);
+    expect(after?.summary).toBeNull();
+    expect(after?.synthesized_at?.getTime()).toBe(before?.synthesized_at?.getTime());
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(true);
+  });
+
+  it("GOO-1040: after a cancel the kept text stands, so a kept insight with no summary records the run", async () => {
+    ids = await seedTakes(fx.userId, 6);
+    await sql`
+      insert into public.memory (user_id, summary, synthesized_at, synthesized_take_count, stale_since)
+      values (${fx.userId}, 'you rest a lot', now() - interval '2 hours', 7, now() - interval '1 minute')
+    `;
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        summary: "",
+        insights: [{ type: "pattern", title: "Rest", body: "b", sourceEntries: [1, 2, 3, 4, 5, 6] }],
+      }),
+    );
+    await synthesizeMemoryStage.run(ctx());
+    expect(await memoryRow(fx.userId)).toMatchObject({ summary: "you rest a lot", synthesized_take_count: 6 });
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(false);
+    const [insight] = await sql<{ title: string }[]>`select title from public.insights where user_id = ${fx.userId}`;
+    expect(insight?.title).toBe("Rest");
+  });
+
+  /** delete_entry's state: the memory cleared and stale_since past the last recorded run. */
+  const clearedMemory = () => sql`
+    insert into public.memory (user_id, summary, synthesized_at, synthesized_take_count, stale_since)
+    values (${fx.userId}, null, now() - interval '2 hours', 7, now() - interval '1 minute')
+  `;
+  const rebuildCtx = (over: Partial<StageContext> = {}): StageContext => ({
+    ...ctx(),
+    contentEpoch: { userId: fx.userId, value: 0 },
+    accountScoped: true,
+    ...over,
+  });
+
+  it("GOO-1040: a resynthesis rebuild whose latest take came under a begun delete throws, so it is re-sent", async () => {
+    // Seven: the six left once the newest is under a delete keep the account eligible.
+    ids = await seedTakes(fx.userId, 7);
+    await clearedMemory();
+    await sql`update public.entries set deleting_at = now() where id = ${ids[0]!}`;
+    // A begun delete (option b), not a rebuild failure: re-sent without spending a step retry.
+    await expect(synthesizeMemoryStage.run(rebuildCtx())).rejects.toBeInstanceOf(DeleteBegunError);
+    expect(chat).not.toHaveBeenCalled();
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(true);
+  });
+
+  it("GOO-1040: a resynthesis rebuild on a crisis take throws before the model call, so it is re-sent", async () => {
+    ids = await seedTakes(fx.userId, 6);
+    await clearedMemory();
+    await expect(synthesizeMemoryStage.run(rebuildCtx({ transcript: "I want to die" }))).rejects.toBeInstanceOf(
+      MemoryRebuildUnusableError,
+    );
+    expect(chat).not.toHaveBeenCalled();
+    expect(isMemoryStale(await loadSynthesisStats(sql, fx.userId))).toBe(true);
+  });
+
+  it("GOO-1040: a post-enrichment run for a take under a begun delete still just skips", async () => {
+    ids = await seedTakes(fx.userId, 6);
+    await clearedMemory();
+    await sql`update public.entries set deleting_at = now() where id = ${ids[0]!}`;
+    await expect(synthesizeMemoryStage.run(ctx())).resolves.toBeUndefined();
+    expect(chat).not.toHaveBeenCalled();
   });
 
   it("records nothing for a crisis entry, though it reached the model", async () => {

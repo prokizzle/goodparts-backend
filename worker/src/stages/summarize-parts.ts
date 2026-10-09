@@ -3,6 +3,9 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { isContentEpochMoved, startContentEpoch } from "./entry-alive-fence.ts";
+import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
+import { PartRebuildUnusableError } from "./rederive-part-profile.ts";
 import type { Stage } from "./types.ts";
 
 // Cumulative part profile. analyze.ts overwrites parts.description with the
@@ -20,7 +23,7 @@ Return ONLY JSON of this shape: { "summary": "2-3 sentence cumulative profile" }
 const MAX_PARTS = 5;
 const MAX_APPEARANCES = 12;
 
-interface PartRow {
+export interface PartRow {
   id: string;
   user_id: string;
   name: string;
@@ -81,12 +84,24 @@ export function parsePartSummary(raw: string): string {
 /**
  * Synthesize + write a cumulative summary for one part from its appearances
  * across all entries. Returns true if a summary was written. Shared by the
- * per-entry stage and the one-off backfill.
+ * per-entry stage, the one-off backfill and the resynthesis.
+ *
+ * `requireSummary` (the resynthesis, GOO-1040): a reply with no usable summary throws
+ * PartRebuildUnusableError instead of returning false, so the summary delete_entry cleared is
+ * re-sent rather than left empty until some later entry names the part.
  */
-export async function summarizeOnePart(part: PartRow, roster?: string | null): Promise<boolean> {
+export async function summarizeOnePart(
+  part: PartRow,
+  roster?: string | null,
+  fence?: WriteFenceContext,
+  { requireSummary = false }: { requireSummary?: boolean } = {},
+): Promise<boolean> {
+  // GOO-1040: never from an entry being deleted (deleting_at set). A deleted entry's
+  // appearances are gone with it (entry_parts cascades), so the join keeps only the live ones.
   const appRows = await sql<AppearanceRow[]>`
     select ep.quote, ep.sentiment
     from public.entry_parts ep
+    join public.entries e on e.id = ep.entry_id and e.deleting_at is null
     where ep.part_id = ${part.id} and ep.quote is not null
     order by ep.created_at desc
     limit ${MAX_APPEARANCES}
@@ -124,18 +139,61 @@ export async function summarizeOnePart(part: PartRow, roster?: string | null): P
   });
 
   const summary = parsePartSummary(raw);
-  if (!summary) return false;
+  if (!summary) {
+    if (requireSummary) throw new PartRebuildUnusableError();
+    return false;
+  }
 
-  await sql`update public.parts set summary = ${summary}, updated_at = now() where id = ${part.id}`;
-  return true;
+  return writeFenced(fence, async (db) => {
+    await db`update public.parts set summary = ${summary}, updated_at = now() where id = ${part.id}`;
+  });
 }
 
-// A part is backfillable if it lacks a summary but has something to synthesize from.
+// A part is backfillable if it lacks a summary but has something to synthesize from. A quote
+// from an entry under a begun delete is not something (GOO-1040): summarizeOnePart skips it. Nor
+// is any part of an account with a begun delete: no model work runs for it until the delete is
+// finished or cancelled (account-delete-gate.ts), and the write fence refuses one begun mid-call.
 const BACKFILLABLE = sql`
   p.summary is null
+  and not exists (select 1 from public.entries d where d.user_id = p.user_id and d.deleting_at is not null)
   and (p.description is not null
-       or exists (select 1 from public.entry_parts ep where ep.part_id = p.id and ep.quote is not null))
+       or exists (select 1 from public.entry_parts ep
+                    join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+                   where ep.part_id = p.id and ep.quote is not null))
 `;
+
+/**
+ * One backfilled part, fenced on its account's content epoch (GOO-1040).
+ *
+ * BACKFILLABLE selects exactly the parts delete_entry leaves without a summary, so an unfenced
+ * write could put back a summary built from the deleted entry's quote: read before the delete,
+ * written after it cleared the summary, with nothing left to clear it again. The write is
+ * account-scoped (the backfill has no triggering entry). A moved epoch skips this part; the
+ * resynthesis the delete queued rebuilds it.
+ *
+ * The epoch is read FIRST, then the part row itself, then (in summarizeOnePart) its quotes, so
+ * every input is read under the epoch the write checks. The batch's row is only the part's id:
+ * the batch is read before minutes of one-at-a-time model calls, and a delete in that time can
+ * clear this part's model-written description (its LATEST NOTE) or let resynthesis write its
+ * summary. A stale row would pass the fence, since nothing moved after the epoch was read. A part
+ * that no longer qualifies is skipped.
+ */
+async function backfillOnePart(partId: string, userId: string): Promise<boolean> {
+  const contentEpoch = await startContentEpoch(sql, userId);
+  const [part] = await sql<PartRow[]>`
+    select p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
+    from public.parts p
+    where p.id = ${partId} and p.user_id = ${userId} and ${BACKFILLABLE}
+  `;
+  if (part === undefined) return false;
+  try {
+    return await summarizeOnePart(part, undefined, { entryId: "", userId: part.user_id, contentEpoch, accountScoped: true });
+  } catch (err) {
+    if (!isContentEpochMoved(err)) throw err;
+    console.warn("backfill: content epoch moved during a part summary, skipped", part.id);
+    return false;
+  }
+}
 
 /**
  * One-off backfill: summarize up to `limit` parts (any user) that have no summary
@@ -145,8 +203,8 @@ const BACKFILLABLE = sql`
 export async function backfillPartSummaries(limit: number): Promise<{ written: number; remaining: number }> {
   // Sanitize — this is exported; keep the batch a sane bounded integer.
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 25;
-  const parts = await sql<PartRow[]>`
-    select p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
+  const parts = await sql<{ id: string; user_id: string }[]>`
+    select p.id, p.user_id
     from public.parts p
     where ${BACKFILLABLE}
     order by p.frequency desc
@@ -155,7 +213,7 @@ export async function backfillPartSummaries(limit: number): Promise<{ written: n
 
   let written = 0;
   for (const part of parts) {
-    if (await summarizeOnePart(part)) written++;
+    if (await backfillOnePart(part.id, part.user_id)) written++;
   }
 
   const rem = await sql<{ n: number }[]>`select count(*)::int as n from public.parts p where ${BACKFILLABLE}`;
@@ -185,7 +243,7 @@ export const summarizePartsStage: Stage = {
     const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
 
     for (const part of parts) {
-      await summarizeOnePart(part, roster);
+      await summarizeOnePart(part, roster, ctx);
     }
   },
 };

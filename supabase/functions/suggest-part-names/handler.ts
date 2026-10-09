@@ -535,7 +535,9 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
     if (read instanceof Response) return read;
     evidence = read;
   }
-  const { part, quotes } = evidence;
+  const { quotes } = evidence;
+  const part = await withoutDescriptionUnderBegunDelete(supabase, userData.user.id, evidence.part);
+  if (part instanceof Response) return part;
 
   // Nothing for the model to ground a name in — let the client show its
   // "journal more entries" empty state rather than inventing names.
@@ -581,8 +583,10 @@ async function readPartEvidence(
     .from('entry_parts')
     // Order by created_at without selecting it — PostgREST doesn't require the sort
     // column in the projection, and we only use the quote text.
-    .select('quote')
+    // GOO-1040: never a quote from an entry under a begun delete; the inner join drops its rows.
+    .select('quote, entries!inner(deleting_at)')
     .eq('part_id', partId)
+    .is('entries.deleting_at', null)
     .not('quote', 'is', null)
     .order('created_at', { ascending: false })
     .limit(QUOTES_PER_PART);
@@ -593,4 +597,29 @@ async function readPartEvidence(
     .map((r) => (typeof r.quote === 'string' ? r.quote.trim() : ''))
     .filter(Boolean);
   return { part: part as PartRow, quotes };
+}
+
+/**
+ * GOO-1040 (decision 032, option b): the part as the model may see it. While a single-entry delete
+ * is begun on the caller's account (any entry with deleting_at set), no description is sent, from
+ * the request or the table: a description may be model text derived from the doomed entry, which
+ * parts it fed is not readable here (entry_part_unlinks has no client grant), and the inline body
+ * cannot say who wrote one. The worker does no model work for the account meanwhile either. An
+ * id-only read, made only when there is a description to withhold, scoped to the caller (and by RLS).
+ * Returns the error reply on a failed read.
+ */
+async function withoutDescriptionUnderBegunDelete(
+  supabase: SupabaseClient,
+  uid: string,
+  part: PartRow,
+): Promise<PartRow | Response> {
+  if (!(part.description && part.description.trim())) return part;
+  const { data, error } = await supabase
+    .from('entries')
+    .select('id')
+    .eq('user_id', uid)
+    .not('deleting_at', 'is', null)
+    .limit(1);
+  if (error) return json({ error: 'lookup_failed' }, 500);
+  return (data ?? []).length > 0 ? { ...part, description: null } : part;
 }

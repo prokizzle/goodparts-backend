@@ -1,0 +1,202 @@
+import { applyPartsRoster } from "./parts-roster.ts";
+import { config } from "../config.ts";
+import { SECOND_PERSON } from "./voice.ts";
+import { chat, extractJsonObject } from "../llm.ts";
+import { sql } from "../db.ts";
+import { cleanList, cleanText } from "../part-suggestions/normalize.ts";
+import { PART_LIST_CAP, SUGGESTION_LIMITS } from "../part-suggestions/types.ts";
+import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
+
+/**
+ * GOO-1040 (decision 032, design amendment 2): write again what delete_entry cleared on a part the
+ * deleted entry mentioned, from the entries that are left.
+ *
+ * delete_entry clears a part's description only when description_model_written_at proves the model
+ * wrote it, and clears its triggers and beliefs (only ever model-extracted). The resynthesis
+ * handler calls this for each part it names; nothing else re-derives them, since analyze writes a
+ * description only for the parts of the entry it is analysing.
+ *
+ * What is written, and only while it is still empty:
+ *  - the description, when it is null and still the model's (description_set_by = 'model'): a user
+ *    who wrote one since keeps it. The worker writes without app.part_corrections, so the
+ *    provenance trigger stamps description_model_written_at and a later delete can clear it again;
+ *  - triggers and beliefs, only on a part a confirmed part suggestion made or linked to (the one
+ *    source of those lists): a part that never had lists does not gain any here.
+ * Never from an entry being deleted (deleting_at set); a deleted entry's quotes cascaded with it.
+ *
+ * "Empty" includes the sealed copies (GOO-1026 expand): a field whose plaintext is empty but whose
+ * *_enc is not is left alone. Writing its plaintext would make the seal guard's rule A null that
+ * sealed copy, and delete_entry's scrub nulls both, so a cleared field has neither. The worker
+ * never writes key_version, so seal_guard_partial_reseal (rule C) cannot fire here.
+ */
+
+export const REDERIVE_SYSTEM = `You are an IFS-informed journaling assistant. From the quotes given, describe one of the
+user's internal "parts": in ONE short sentence, how it shows up; what sets it off, in a few words
+each; and what it seems to believe, in the user's own register. Ground every item in the quotes and
+omit what they do not show; don't be speculative or clinical. ${SECOND_PERSON}
+
+Return ONLY JSON of this shape: { "description": "one sentence", "triggers": ["string"], "beliefs": ["string"] }`;
+
+/** How many of the part's newest surviving appearances the model reads. */
+export const REDERIVE_APPEARANCES = 6;
+
+export interface RederivePart {
+  id: string;
+  name: string;
+  role_category: string;
+  description: string | null;
+  description_set_by: string | null;
+  triggers: string[] | null;
+  beliefs: string[] | null;
+  /** A confirmed part suggestion made or linked to this part, so its lists are model-extracted. */
+  has_suggestion_lists: boolean;
+  /** description_enc is set: the description is not empty, whatever its plaintext. */
+  description_sealed?: boolean;
+  /** triggers_enc or beliefs_enc is set: the lists are not empty, whatever their plaintext. */
+  lists_sealed?: boolean;
+}
+
+export interface RederivedProfile {
+  /** The reply was a JSON object. An unparsed reply (truncated, non-JSON) is never "nothing shown". */
+  parsed: boolean;
+  description: string | null;
+  triggers: string[];
+  beliefs: string[];
+}
+
+/**
+ * The model's reply gave nothing usable for a field the part needs (truncated or non-JSON output,
+ * or JSON with an empty description where a description is needed). Nothing else re-derives a
+ * cleared description, triggers or beliefs, so this throws instead of answering "nothing to write":
+ * the resynthesis handler records the part as failed and re-sends it (RESYNTHESIS_STEP_RETRIES),
+ * as MemoryRebuildUnusableError does for the memory. Content-free.
+ */
+export class PartRebuildUnusableError extends Error {
+  constructor() {
+    super("part rebuild after an entry delete got no usable reply; the cleared fields stay due");
+    this.name = "PartRebuildUnusableError";
+  }
+}
+
+/** Defensively coerce the model's JSON. Pure. */
+export function parseRederivedProfile(raw: string): RederivedProfile {
+  const unparsed: RederivedProfile = { parsed: false, description: null, triggers: [], beliefs: [] };
+  let value: unknown;
+  try {
+    value = extractJsonObject(raw);
+  } catch {
+    return unparsed;
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return unparsed;
+  const obj = value as Record<string, unknown>;
+  const listCap = Math.min(SUGGESTION_LIMITS.maxListItems, PART_LIST_CAP);
+  return {
+    parsed: true,
+    description: cleanText(obj.description, SUGGESTION_LIMITS.maxDescriptionChars),
+    triggers: cleanList(obj.triggers, listCap, SUGGESTION_LIMITS.maxItemChars),
+    beliefs: cleanList(obj.beliefs, listCap, SUGGESTION_LIMITS.maxItemChars),
+  };
+}
+
+/** Which of the part's fields are cleared and the worker's to fill. Pure. */
+export function rederiveNeeds(part: RederivePart): { description: boolean; lists: boolean } {
+  const empty = (list: string[] | null) => list === null || list.length === 0;
+  return {
+    description: part.description === null && part.description_set_by === "model" && !part.description_sealed,
+    lists: part.has_suggestion_lists && empty(part.triggers) && empty(part.beliefs) && !part.lists_sealed,
+  };
+}
+
+/** The parts the resynthesis names, scoped to the account. Ids that no longer exist are absent. */
+export async function loadRederiveParts(userId: string, partIds: readonly string[]): Promise<RederivePart[]> {
+  if (partIds.length === 0) return [];
+  return await sql<RederivePart[]>`
+    select p.id, p.name, p.role_category, p.description, p.description_set_by, p.triggers, p.beliefs,
+           exists (select 1 from public.part_suggestions s
+                    where s.user_id = p.user_id and s.status = 'confirmed'
+                      and (s.resolved_part_id = p.id or s.existing_part_id = p.id)) as has_suggestion_lists,
+           p.description_enc is not null as description_sealed,
+           (p.triggers_enc is not null or p.beliefs_enc is not null) as lists_sealed
+      from public.parts p
+     where p.user_id = ${userId} and p.id = any(${[...partIds]}::uuid[])
+  `;
+}
+
+/**
+ * Re-derive the cleared fields of one part. Returns whether anything was written. A moved epoch
+ * throws ContentEpochMovedError out of the fenced write (fenced-write.ts).
+ *
+ * "Nothing to derive" returns false: no cleared field, no surviving quote, or a write predicate
+ * that matched no row because the user wrote the field during the model call. A reply that gives
+ * nothing for a needed field throws PartRebuildUnusableError, after writing whatever it did give.
+ * A reply that did not parse is unusable whatever the part needs. A needed description is always
+ * expected (one sentence). Empty lists in a parsed reply are a usable answer, whether or not a
+ * description is also needed, since the prompt tells the model to omit what the quotes do not show:
+ * a part that needs only its lists and gets none back returns false and is not re-sent.
+ */
+export async function rederivePartProfile(
+  part: RederivePart,
+  roster: string | null,
+  fence: WriteFenceContext,
+): Promise<boolean> {
+  const needs = rederiveNeeds(part);
+  if (!needs.description && !needs.lists) return false;
+  const rows = await sql<{ quote: string | null }[]>`
+    select ep.quote
+      from public.entry_parts ep
+      join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+     where ep.part_id = ${part.id} and ep.quote is not null
+     order by ep.created_at desc
+     limit ${REDERIVE_APPEARANCES}
+  `;
+  const quotes = rows.map((r) => String(r.quote ?? "").trim()).filter((q) => q.length > 0);
+  if (quotes.length === 0) return false;
+
+  const raw = await chat({
+    model: config.models.analyze,
+    system: applyPartsRoster(REDERIVE_SYSTEM, roster),
+    user: [
+      `PART: ${part.name}`,
+      `ROLE: ${part.role_category}`,
+      "",
+      "MOST RECENT APPEARANCES (newest first):",
+      ...quotes.map((q, i) => `${i + 1}. "${q}"`),
+    ].join("\n"),
+    temperature: 0.4,
+    maxTokens: 400,
+    json: true,
+  });
+  const profile = parseRederivedProfile(raw);
+  const description = needs.description ? profile.description : null;
+  const lists = needs.lists && (profile.triggers.length > 0 || profile.beliefs.length > 0);
+  if (!profile.parsed) throw new PartRebuildUnusableError();
+  if (needs.description && description === null && !lists) throw new PartRebuildUnusableError();
+  if (description === null && !lists) return false;
+
+  let written = false;
+  await writeFenced(fence, async (db) => {
+    if (description !== null) {
+      // Re-checked in the predicate: the user may have written one during the model call.
+      const updated = await db`
+        update public.parts
+           set description = ${description}, updated_at = now()
+         where id = ${part.id} and description is null and description_set_by = 'model'
+           and description_enc is null
+        returning 1
+      `;
+      written ||= Array.isArray(updated) && updated.length > 0;
+    }
+    if (lists) {
+      const updated = await db`
+        update public.parts
+           set triggers = ${profile.triggers}::text[], beliefs = ${profile.beliefs}::text[], updated_at = now()
+         where id = ${part.id} and coalesce(cardinality(triggers), 0) = 0 and coalesce(cardinality(beliefs), 0) = 0
+           and triggers_enc is null and beliefs_enc is null
+        returning 1
+      `;
+      written ||= Array.isArray(updated) && updated.length > 0;
+    }
+  });
+  if (needs.description && description === null) throw new PartRebuildUnusableError();
+  return written;
+}

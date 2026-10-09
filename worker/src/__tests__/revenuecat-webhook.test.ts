@@ -19,6 +19,7 @@ vi.mock("../db.ts", () => ({
   closeDb: vi.fn(async () => {}),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   retireMessage: vi.fn(async () => {}),
   enqueue: vi.fn(async () => {}),
   getEntry: vi.fn(async () => null),

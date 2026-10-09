@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject, toVectorLiteral } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
 import { BLEND_WEIGHTS, blendScore, cosineSim, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
@@ -339,6 +339,8 @@ async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
       });
       return { index, vector };
     } catch (err) {
+      // GOO-1040: a begun delete aborts the stage; only a real failure degrades.
+      rethrowIfFenced(err);
       // A single embedding failure just degrades that person to heuristic-only.
       captureError(err, { flow: "detectPersonDuplicates.embed", person: item.id });
       return { index, vector: null };
@@ -396,7 +398,7 @@ export const detectPersonDuplicatesStage: Stage = {
       // is either visible to the check or waits for this transaction.
       await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
       // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      if (!(await stageWriteFence(tx, ctx))) return;
       await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },

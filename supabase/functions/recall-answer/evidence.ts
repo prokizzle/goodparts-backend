@@ -2,8 +2,9 @@
 //
 // INLINE (GOO-1033, decision 031 step 12): the app sends each record's text, and
 // verifyInlineEvidence applies the same reader rules to it with no I/O at all, so this function
-// needs no content-table read once those columns are encrypted. Every id is still the app's own
-// selection, and the app's answer gate rejects any cite outside the ids it sent.
+// needs no content-column read once those columns are encrypted. Its one read, GOO-1040's
+// deleteBegun, selects entries ids alone. Every id is still the app's own selection, and the
+// app's answer gate rejects any cite outside the ids it sent.
 //
 // LEGACY (ids only; shipped OTA bundles send it until GOO-1036 removes this path): verifyEvidence
 // reads each record from its table, as below. Every content-table read is marked
@@ -91,6 +92,8 @@ async function readEntries(
       .eq('user_id', uid)
       .in('id', ids)
       .eq('status', 'enriched')
+      // GOO-1040: an entry under a begun delete is on its way out; its summary goes to no model.
+      .is('deleting_at', null)
       .not('summary', 'is', null),
   );
   const importIds = [...new Set(entries.map((e) => e.import_id).filter((id): id is string => !!id))];
@@ -166,6 +169,19 @@ async function readMentions(user: SupabaseClient, uid: string, ids: string[]): P
   return out;
 }
 
+/**
+ * GOO-1040 (decision 032, option b): whether a single-entry delete is begun on the caller's account
+ * (any entry with deleting_at set). Every record here is model-derived text (summaries, themes), and
+ * which records a doomed entry fed is not readable from here (delete_entry's entry_part_unlinks has
+ * no client grant), so while one is begun nothing is sent: the answer is thin, as for no usable
+ * evidence, and the worker does no model work for the account either. An id-only read, so the
+ * inline path still reads no content column.
+ */
+async function deleteBegun(user: SupabaseClient, uid: string): Promise<boolean> {
+  const result = await user.from('entries').select('id').eq('user_id', uid).not('deleting_at', 'is', null);
+  return rows<{ id: string }>(result).length > 0;
+}
+
 /** Whether a part's role category withholds it: EXILE, in any letter case. */
 function isExile(roleCategory: string | null | undefined): boolean {
   return (roleCategory ?? '').toUpperCase() === 'EXILE';
@@ -205,6 +221,26 @@ export function verifyInlineEvidence(
 }
 
 /**
+ * The inline evidence that survives, after GOO-1040's id-only read of the caller's begun deletes: a
+ * copy cached on a device before the delete began must not reach the model. A failed read is
+ * lookup_failed, as on the legacy path.
+ */
+export async function verifyInlineEvidenceLive(
+  user: SupabaseClient,
+  uid: string,
+  items: readonly InlineEvidenceItem[],
+  requestWithheldNames: readonly string[],
+): Promise<VerifiedEvidence> {
+  try {
+    if (await deleteBegun(user, uid)) return { ok: false, reason: 'thin' };
+  } catch (error) {
+    if (error instanceof LookupFailed) return { ok: false, reason: 'lookup_failed' };
+    throw error;
+  }
+  return verifyInlineEvidence(items, requestWithheldNames);
+}
+
+/**
  * The claimed evidence that survives, in the order it was claimed. Each id is looked up only in
  * the table for its claimed kind, and a record whose actual kind differs is dropped, so a spoofed
  * kind never reaches the model.
@@ -217,6 +253,8 @@ export async function verifyEvidence(
   claims: readonly RecallEvidenceClaim[],
 ): Promise<VerifiedEvidence> {
   try {
+    // GOO-1040: before any content read. Under a begun delete nothing is sent (deleteBegun).
+    if (await deleteBegun(user, uid)) return { ok: false, reason: 'thin' };
     const [entries, parts, mentions, withheldNames] = await Promise.all([
       readEntries(user, admin, uid, idsOf(claims, ['entry'])),
       readParts(user, uid, idsOf(claims, ['part'])),

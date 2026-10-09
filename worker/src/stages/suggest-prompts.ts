@@ -3,7 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence } from "./entry-alive-fence.ts";
 import { detectCrisisSignal } from "../crisisSignal.ts";
 import { selectFollowUp, type FollowUpAppearance, type FollowUpSubject } from "./followUpSelection.ts";
 import type { Stage } from "./types.ts";
@@ -268,7 +268,7 @@ export const suggestPromptsStage: Stage = {
     // mid-insert failure can't wipe the open set without replacing it.
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      if (!(await stageWriteFence(tx, ctx))) return;
       await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type in ('enrich', 'gap_fill')`;
       for (const r of resolved) {
         await tx`
@@ -320,6 +320,7 @@ async function buildQuoteBackPrompt(
        where ep.user_id = ${userId} and e.user_id = ${userId} and p.user_id = ${userId}
          and ep.part_id = any(${partIds}::uuid[]) and e.id <> ${currentEntryId}::uuid
          and e.status = 'enriched' and e.letter_kind is null and e.import_id is null
+         and e.deleting_at is null
          and e.transcript is not null and ep.quote is not null
     )
     select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"
@@ -341,6 +342,7 @@ async function buildQuoteBackPrompt(
        where ep.user_id = ${userId} and e.user_id = ${userId} and p.user_id = ${userId}
          and e.id <> ${currentEntryId}::uuid and e.status = 'enriched'
          and e.letter_kind is null and e.import_id is null
+         and e.deleting_at is null
          and e.transcript is not null and ep.context is not null
     )
     select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"

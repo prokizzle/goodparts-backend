@@ -3,7 +3,7 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence } from "./entry-alive-fence.ts";
 import type { Stage } from "./types.ts";
 
 const VALID_TRAJECTORIES = new Set(["improving", "stable", "declining"]);
@@ -84,6 +84,8 @@ export const forecastStage: Stage = {
       select mood_primary, mood_score, themes, created_at
       from public.entries
       where user_id = ${ctx.userId} and status = 'enriched' and source = 'take'
+        -- GOO-1040: never an entry being deleted.
+        and deleting_at is null
       order by created_at desc
       limit 20
     `;
@@ -107,7 +109,7 @@ export const forecastStage: Stage = {
     // GOO-835: under the account lock, and only while the entry this run was started for still
     // exists — a per-app delete during the model call keeps the account, so no FK stops it.
     await sql.begin(async (tx) => {
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      if (!(await stageWriteFence(tx, ctx))) return;
       await tx`
         insert into public.forecasts
           (user_id, mood_trajectory, predicted_mood, risk_factors, protective_factors, confidence, based_on_entries, updated_at)

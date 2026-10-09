@@ -6,6 +6,7 @@
  */
 import { createLlmPort } from "./llm/factory.ts";
 import type { ChatOptions } from "./llm/port.ts";
+import { assertNoBegunDeleteForModelCall } from "./model-gate.ts";
 
 export type { ChatOptions } from "./llm/port.ts";
 export type { LlmPort, AdapterConfig } from "./llm/port.ts";
@@ -14,11 +15,14 @@ export { TransientLlmError, providerErrorDetail, extractJsonObject, toVectorLite
 const port = createLlmPort();
 
 /** One chat completion via the active adapter; returns the message content string. */
-export function chat(opts: ChatOptions): Promise<string> {
+export async function chat(opts: ChatOptions): Promise<string> {
+  // GOO-1040: never for an account with a begun delete (model-gate.ts).
+  await assertNoBegunDeleteForModelCall();
   return port.chat(opts);
 }
 
 /** One embedding vector for `text` via the active adapter. */
-export function embed(text: string): Promise<number[]> {
+export async function embed(text: string): Promise<number[]> {
+  await assertNoBegunDeleteForModelCall();
   return port.embed(text);
 }

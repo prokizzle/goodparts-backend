@@ -6,6 +6,7 @@ import { captureError } from "../sentry.ts";
 import { updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
+import { rethrowIfFenced } from "./entry-alive-fence.ts";
 
 export const SYSTEM = `You clean up raw voice-journal transcripts. Fix obvious speech-to-text
 errors, punctuation, and capitalization. Do NOT change meaning, add content, summarize,
@@ -72,6 +73,7 @@ async function cleanTranscript(ctx: { entryId: string; userId: string; transcrip
       })
     ).trim();
   } catch (err) {
+    rethrowIfFenced(err);
     if (!(err instanceof LlmTruncationError)) throw err;
     reportTruncationFallback(ctx, model, err);
     return null;

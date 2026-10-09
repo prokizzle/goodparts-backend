@@ -1,5 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 
+// GOO-1040: the begun-delete gate (account-delete-gate.ts) lets every message through here.
+vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async () => "proceed") }));
+
 // The drains hold their batch's leases for as long as the batch runs (GOO-751). The keeper
 // itself is covered by lease-keeper.test.ts; this pins that each drain wraps ALL of its
 // work in it, with the right queue and every leased id. Mock shape copied from
@@ -17,6 +20,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => ({ status: "running", attempt: 1 })),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),

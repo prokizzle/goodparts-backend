@@ -2,7 +2,7 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { canonicalize, resultsListBudget } from "../util.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
@@ -243,16 +243,20 @@ export const detectRenameCandidatesStage: Stage = {
     const candidateIds = candidates.map((p) => p.id);
     // Bounded in SQL to the most recent QUOTES_PER_PART quotes per candidate so a
     // long-lived user's entry_parts can't pull an unbounded result set per run.
+    // GOO-1040: never from an entry under a begun delete (deleting_at), as every other
+    // cross-entry read: the model's `reason` lands in a rename prompt keyed on THIS entry,
+    // which delete_entry's prompt scrub does not reach.
     const quoteRows = await sql<{ part_id: string; quote: string | null }[]>`
       select part_id, quote from (
         select
-          part_id,
-          quote,
-          row_number() over (partition by part_id order by created_at desc) as rn
-        from public.entry_parts
-        where user_id = ${ctx.userId}
-          and part_id in ${sql(candidateIds)}
-          and quote is not null
+          ep.part_id,
+          ep.quote,
+          row_number() over (partition by ep.part_id order by ep.created_at desc) as rn
+        from public.entry_parts ep
+        join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+        where ep.user_id = ${ctx.userId}
+          and ep.part_id in ${sql(candidateIds)}
+          and ep.quote is not null
       ) ranked
       where rn <= ${QUOTES_PER_PART}
     `;
@@ -269,6 +273,8 @@ export const detectRenameCandidatesStage: Stage = {
         const match = await nearestArchetype(vector);
         if (match) archetypeByPart.set(part.id, match);
       } catch (err) {
+        // GOO-1040: a begun delete aborts the stage; only a real failure degrades.
+        rethrowIfFenced(err);
         // One part losing its grounding is not worth failing the stage: the prompt
         // simply carries no resemblance for it, which is what shipped before this.
         console.warn("archetype grounding failed for one part (non-fatal)", err);
@@ -304,7 +310,7 @@ export const detectRenameCandidatesStage: Stage = {
     // renamed/deleted is filtered client-side by its missing target.
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+      if (!(await stageWriteFence(tx, ctx))) return;
       await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId);
     });
   },

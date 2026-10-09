@@ -12,7 +12,9 @@ import {
   getEntryAudio,
   getJobStatus,
   recordTranscriptionSubmission,
+  retireHeldPostEnrichment,
   setJobStage,
+  sql,
   updateEntry,
   updateEntryForGeneration,
   userExists,
@@ -48,6 +50,13 @@ import { sendEntryPush } from "./push-sender.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { isUserGoneFkError, stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
+import {
+  EPOCH_ABORT_REPORT_AT,
+  DeleteBegunError,
+  isContentEpochMoved,
+  startContentEpoch,
+  type ContentEpoch,
+} from "./stages/entry-alive-fence.ts";
 import { llmContext } from "./observability.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 
@@ -124,15 +133,20 @@ function postEnrichmentStagesFor(entry: { source?: "take" | "import"; import_sou
 export interface ProcessResult {
   /**
    * `retry` means: do NOT retire this message, leave it for visibility-timeout
-   * redelivery. It exists for one case — a re-owned entry whose replacement message could
-   * not be enqueued. Both entry-pipeline and post-enrichment retire unconditionally
+   * redelivery. It exists for two cases — a re-owned entry whose replacement message could
+   * not be enqueued, and (GOO-1040) a post-enrichment delivery whose entry's delete was
+   * cancelled while it was being skipped, so cancel_entry_delete counted it as queued. Both entry-pipeline and post-enrichment retire unconditionally
    * otherwise, so without it a transient pgmq failure silently discards the work.
    *
    * `handed-off` means the opposite: the leased message has ALREADY been retired, in the
    * same transaction that enqueued its replacement (`handOffMessage`). The drain must not
    * retire it a second time.
+   *
+   * `deferred` (GOO-1040, entry pipeline only): a delete was begun on the account mid-run and a
+   * write fence refused (DeleteBegunError). Like `withdrawn`, it carries the claimed attempt and
+   * owner, and the drain releases the job and re-sends the delivery.
    */
-  status: "done" | "skipped" | "failed" | "retry" | "handed-off" | "withdrawn";
+  status: "done" | "skipped" | "failed" | "retry" | "handed-off" | "withdrawn" | "deferred";
   error?: string;
   attempt?: number;
   ownerId?: string;
@@ -629,6 +643,55 @@ async function afterCompletion(
 }
 
 /**
+ * GOO-1040: the epoch a stage runs again under after a moved epoch aborted its write: read for the
+ * entry's owner NOW, not for `ctx.userId`. A claim that re-owned the entry mid-run moves the stage's
+ * writes to the destination (writeUnderEntryOwner), so the epoch they are checked against must be
+ * the destination's. A failed or empty read keeps the uid the run started under.
+ */
+async function epochForEntryOwner(ctx: StageContext): Promise<ContentEpoch> {
+  const owner = (await getEntry(ctx.entryId).catch(() => null))?.user_id ?? ctx.userId;
+  return startContentEpoch(sql, owner);
+}
+
+const sameEpoch = (a: ContentEpoch | undefined, b: ContentEpoch): boolean =>
+  a !== undefined && a.userId === b.userId && a.value === b.value;
+
+/**
+ * Run one entry-pipeline stage under its fence. The stages that write text read from more than
+ * this entry (analyze, detect-persons and mapping read the parts roster, which carries other
+ * entries' descriptions) write through writeUnderEntryOwner, which re-reads the content epoch
+ * under the account lock. A moved epoch rolls the write back, so the stage is run again, from
+ * its reads, under the epoch as it is now: the entry is the user's own live take and must not
+ * be failed for a delete of another one.
+ *
+ * NO COUNT BOUND, on purpose. A bound turned the third delete of another entry during a long
+ * analyze into a terminal failure of this take. Each re-run instead needs the epoch to have really
+ * advanced (a delete committed, or a claim moved the entry to another account), so the loop ends
+ * when the user stops deleting: an entry can be deleted once, and begin_entry_delete refuses this
+ * one while it runs. An abort that no such change explains is not a delete, and fails the stage
+ * like any other error rather than looping.
+ */
+async function runEntryStage(stage: Stage, ctx: StageContext): Promise<void> {
+  for (;;) {
+    try {
+      await llmContext.run(
+        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId, origin: "entry_pipeline" },
+        () => stage.run(ctx),
+      );
+      return;
+    } catch (err) {
+      // A begun delete is not a moved epoch to wait out: re-running the stage would send the model
+      // the derived text the gate keeps from it. processEntry releases the job instead.
+      if (!isContentEpochMoved(err) || err instanceof DeleteBegunError) throw err;
+      const fresh = await epochForEntryOwner(ctx);
+      if (sameEpoch(ctx.contentEpoch, fresh)) throw err;
+      console.warn("pipeline: content epoch moved during a stage, running it again", ctx.entryId, stage.name);
+      ctx.contentEpoch = fresh;
+    }
+  }
+}
+
+/**
  * Process one entry through the pipeline. Idempotent: a stale redelivery of an
  * already-finished job is skipped. Failures are recorded on the entry + job and
  * are terminal (the caller retires the message).
@@ -766,6 +829,8 @@ export async function processEntry(
     // GOO-785: analyze skips its part write for a suggest-only import. Read pre-claim with the
     // lane, and for the same reason: the batch's class never changes after admission.
     importSourceKind: entry.import_source_kind ?? null,
+    // GOO-1040: read after the claim and before any stage reads the journal (runEntryStage).
+    contentEpoch: await startContentEpoch(sql, owner),
   };
 
   try {
@@ -785,10 +850,7 @@ export async function processEntry(
         console.warn("pipeline: generation superseded mid-run, stopping", entryId, stage.name);
         return { status: "skipped" };
       }
-      await llmContext.run(
-        { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId, origin: "entry_pipeline" },
-        () => stage.run(ctx),
-      );
+      await runEntryStage(stage, ctx);
     }
 
     // Guarded for the same reason, and this is the write that mattered most: 'enriched' is
@@ -907,6 +969,13 @@ export async function processEntry(
     await endLiveActivities(current, entryId);
     return { status: "done" };
   } catch (err) {
+    // GOO-1040: a delete was begun on the account mid-run, and a stage's fenced write refused it.
+    // Not a failure of this take: the drain releases the job and re-sends the delivery, which waits
+    // at the gate until the delete is finished or cancelled (account-delete-gate.ts).
+    if (err instanceof DeleteBegunError) {
+      console.warn("pipeline: a delete was begun on the account mid-run, deferring", entryId);
+      return { status: "deferred", attempt: claim.attempt, ownerId: owner };
+    }
     // THIS IS THE SINK FOR pipeline_jobs.error, AND IT IS RENDERED ON AN OPS PAGE.
     // `message` is written verbatim to pipeline_jobs.error below, and the
     // admin operations dashboard reads that column and displays it to an operator
@@ -1077,15 +1146,19 @@ async function requeuePostEnrichment(
   userId: string,
   msgId: number | null,
   generation: number | null = null,
+  epochAborts = 0,
 ): Promise<boolean> {
   try {
     // The generation travels with the handoff: this moves the same run to a new owner, not
     // a new run, so dropping it would downgrade the replacement to an unchecked delivery
-    // and every later handoff of that entry with it (GOO-659).
-    const payload =
+    // and every later handoff of that entry with it (GOO-659). The epoch-abort count travels
+    // too (GOO-1040), so a handoff cannot reset the count Sentry reports a long chain at.
+    const payload: Record<string, unknown> =
       generation === null
         ? { entry_id: entryId, user_id: userId }
         : { entry_id: entryId, user_id: userId, generation };
+    if (epochAborts > 0) payload.epoch_aborts = epochAborts;
+    // Never delayed (GOO-1040): see requeueAfterEpochAbort.
     if (msgId === null) {
       await enqueue(config.queues.postEnrichment, payload);
     } else {
@@ -1099,6 +1172,43 @@ async function requeuePostEnrichment(
 }
 
 /**
+ * GOO-1040: re-enqueue post_enrichment for an entry whose run a moved content epoch aborted.
+ *
+ * The existing re-enqueue contract (requeuePostEnrichment: same entry, same owner, same
+ * generation, retired with its replacement in one transaction), plus `epoch_aborts`, one more than
+ * this delivery's, which only decides when Sentry hears of a long chain. It is never dropped: a
+ * bound here lost the entry's own reflection, prompts and insights to a burst of deletes
+ * elsewhere. An abort means a delete really committed during the run, so the chain ends when the
+ * deletes stop.
+ *
+ * The replacement is visible at once, never delayed. begin_entry_delete counts every
+ * q_post_enrichment row for the entry as in flight, whatever its vt, so a delayed re-send kept this
+ * entry undeletable for the whole delay, and each further delete elsewhere started a longer one.
+ * Sent at once, the entry is deletable again within one run, as before the fence. Resynthesis
+ * keeps its backoff (resynthesis.ts): it is account-level and blocks no delete.
+ */
+async function requeueAfterEpochAbort(
+  entryId: string,
+  owner: string,
+  msgId: number | null,
+  generation: number | null,
+  epochAborts: number,
+  epoch: ContentEpoch,
+): Promise<"requeued" | "failed"> {
+  const next = epochAborts + 1;
+  if (next === EPOCH_ABORT_REPORT_AT) {
+    // Once per chain: a burst of deletes is keeping this entry's post-enrichment waiting.
+    captureError(
+      new Error("post-enrichment aborted repeatedly by a moved content epoch"),
+      { flow: "postEnrichmentEpochAbort", entryId, userId: owner, epochAborts: String(next), epoch: String(epoch.value) },
+      "warning",
+    );
+  }
+  const sent = await requeuePostEnrichment(entryId, owner, msgId, generation, next);
+  return sent ? "requeued" : "failed";
+}
+
+/**
  * Run the post-enrichment stages for an already-enriched entry. Each stage is
  * non-fatal: a failure is logged but does not affect the entry's enriched state
  * (the user already has their analysis).
@@ -1109,9 +1219,40 @@ export async function processPostEnrichment(
   stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
+  epochAborts = 0,
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };
+  // GOO-1040: a single-entry delete has begun on this entry. Everything this run would derive
+  // from it is about to be removed. begin_entry_delete refuses an entry with a live message, so
+  // this message was sent after begin: in the gap between processEntry's completeJob and its
+  // enqueue. It cannot stay queued (a live message refuses delete_entry). The send stamped
+  // entries.post_enrichment_held_at (entries_hold_post_enrichment_while_deleting), and
+  // cancel_entry_delete sends post-enrichment again from that stamp, so a skip loses nothing.
+  // The retire is conditional (retireHeldPostEnrichment): a cancel committing after the read above
+  // sees this leased message as queued and sends none, so the message is left for redelivery then.
+  if (entry.deleting_at != null) {
+    if (msgId !== null) {
+      // A failed retire leaves the message too: the drain retires on a throw, which could remove
+      // the copy a cancel counted on.
+      const held = await retireHeldPostEnrichment(entryId, msgId).catch((err: unknown) => {
+        console.warn("pipeline: held post-enrichment retire failed, left for redelivery", entryId, err);
+        return "failed" as const;
+      });
+      if (held === "failed") return { status: "retry" };
+      if (held === "reinstated") {
+        console.warn("pipeline: post-enrichment delete was cancelled mid-skip, left for redelivery", entryId);
+        return { status: "retry" };
+      }
+    }
+    console.warn("pipeline: post-enrichment held, the entry is being deleted", entryId);
+    captureError(
+      new Error("post-enrichment held for an entry under a begun delete; a cancel re-sends it"),
+      { flow: "postEnrichmentDeleting", entryId, userId },
+      "info",
+    );
+    return { status: "skipped" };
+  }
   // GOO-620: embed only for an import (IMPORT_POST_ENRICHMENT_STAGES), from the row, as in processEntry;
   // GOO-785: plus suggest-parts for a suggest-only import.
   const stages = stagesOverride ?? postEnrichmentStagesFor(entry);
@@ -1172,7 +1313,7 @@ export async function processPostEnrichment(
     // POST_ENRICHMENT, not entry_pipeline. Requeueing onto the wrong queue would re-run the
     // whole entry pipeline AND try to retire this msgId from a queue it was never on, so
     // the handoff reports failure and the message loops until the poison guard eats it.
-    const handed = await requeuePostEnrichment(entryId, owner, msgId, generation);
+    const handed = await requeuePostEnrichment(entryId, owner, msgId, generation, epochAborts);
     console.warn("pipeline: post-enrichment entry re-owned since enqueue, handed back", entryId, owner);
     return { status: handed ? "handed-off" : "retry" };
   }
@@ -1180,12 +1321,18 @@ export async function processPostEnrichment(
     console.warn("pipeline: entry re-owned since enqueue, using the entry row", entryId, owner);
   }
 
+  // GOO-1040: the account content epoch, read before any stage reads the journal. Every write
+  // that derives text from more than this entry re-reads it under the account lock and throws
+  // ContentEpochMovedError when a delete moved it (entry-alive-fence.ts); runOne below turns that
+  // into one bounded re-enqueue of this entry.
+  const contentEpoch = await startContentEpoch(sql, owner);
   const ctx: StageContext = {
     entryId,
     userId: owner,
     transcript: entry.transcript,
     cleanedTranscript: entry.cleaned_transcript,
     importSourceKind: entry.import_source_kind ?? null,
+    contentEpoch,
     ...(generation !== null ? { deliveryGeneration: generation } : {}),
   };
 
@@ -1213,17 +1360,31 @@ export async function processPostEnrichment(
    * and a few seconds later is still the destination account.
    */
   let pendingHandoff: string | null = null;
+  /**
+   * GOO-1040: set when a stage's fenced write found the content epoch moved: a single-entry
+   * delete (or delete_app_data) committed after this run read the journal, so what it derived
+   * may hold the deleted entry's text and nothing was written. The remaining stages are skipped
+   * (their writes would abort too) and the entry is re-enqueued once every stage has settled.
+   */
+  let epochMoved = false;
 
   // One stage per call, catching exactly what the old serial loop caught, at the same
   // loudness (GOO-347 reasoning in the comment below is unchanged and still applies).
   const runOne = async (stage: Stage): Promise<void> => {
-    if (userGone) return;
+    if (userGone || epochMoved) return;
     try {
       await llmContext.run(
         { stage: stage.name, entryId: ctx.entryId, userId: ctx.userId, origin: "post_enrichment" },
         () => stage.run(ctx),
       );
     } catch (err) {
+      // GOO-1040: not a stage failure and not for Sentry. The write rolled back with nothing in
+      // it; the re-enqueue below re-runs the entry against the journal as it is now.
+      if (isContentEpochMoved(err)) {
+        if (!epochMoved) console.warn("pipeline: post-enrichment content epoch moved, stopping", entryId, stage.name);
+        epochMoved = true;
+        return;
+      }
       // A user_id FK violation from a CONFIRMED-deleted user is not a pipeline
       // failure — it is delete_account racing this run (GOO-510; observed live as
       // memory_user_id_fkey bursts). Quiet skip, no Sentry. The existence check is
@@ -1359,8 +1520,12 @@ export async function processPostEnrichment(
   // Doing it here rather than inside the stage is what keeps the replacement from being
   // consumed while this invocation is still running.
   if (pendingHandoff !== null) {
-    requeueFailed = !(await requeuePostEnrichment(entryId, pendingHandoff, msgId, generation));
+    requeueFailed = !(await requeuePostEnrichment(entryId, pendingHandoff, msgId, generation, epochAborts));
     handedOff = !requeueFailed && msgId !== null;
+  } else if (epochMoved && !userGone) {
+    const requeue = await requeueAfterEpochAbort(entryId, owner, msgId, generation, epochAborts, contentEpoch);
+    requeueFailed = requeue === "failed";
+    handedOff = requeue === "requeued" && msgId !== null;
   }
   // `retry` outranks `skipped`: the replacement never landed, so the leased message is the
   // only remaining copy of this work and must not be retired.

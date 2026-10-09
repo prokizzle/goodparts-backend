@@ -8,13 +8,26 @@ type Db = typeof sql;
  * of dates: what the prompt showed, or what the model claimed, is never trusted for this. An id
  * missing from the result (an import, another user's entry, a deleted one) is neither counted nor
  * stored.
+ *
+ * GOO-1040: `includeDeleting` decides whether an entry under a begun delete (deleting_at set)
+ * counts. A new insight never cites one (the default, synthesize-memory's gate). Re-validating an
+ * existing insight does count it: begin_entry_delete can still be cancelled, and an insight
+ * expired meanwhile is never carried forward again, so dropping the entry here would lose the
+ * insight to a delete the user never finished. delete_entry removes every insight that cites the
+ * entry it deletes, so a finished delete needs nothing from this check.
  */
-export async function loadCitedDays(db: Db, userId: string, ids: string[]): Promise<Map<string, string>> {
+export async function loadCitedDays(
+  db: Db,
+  userId: string,
+  ids: string[],
+  { includeDeleting = false }: { includeDeleting?: boolean } = {},
+): Promise<Map<string, string>> {
   if (ids.length === 0) return new Map();
   const rows = await db<{ id: string; day: string }[]>`
     select id, to_char((coalesce(occurred_at, created_at) at time zone 'UTC')::date, 'YYYY-MM-DD') as day
       from public.entries
      where user_id = ${userId} and status = 'enriched' and source = 'take'
+       and (${includeDeleting}::boolean or deleting_at is null)
        and id = any(${ids}::uuid[])
   `;
   return new Map(rows.map((r) => [String(r.id), r.day]));
@@ -88,7 +101,8 @@ export async function revalidateActiveInsights(
   if (active.length === 0) return { survivors: [], now: new Date() };
 
   const cited = [...new Set(active.flatMap((row) => row.entry_ids ?? []))];
-  const days = await loadCitedDays(db, userId, cited);
+  // An entry under a begun delete still counts: see loadCitedDays.
+  const days = await loadCitedDays(db, userId, cited, { includeDeleting: true });
   const survivors: ActiveInsight[] = [];
   const failing: string[] = [];
   for (const row of active) {

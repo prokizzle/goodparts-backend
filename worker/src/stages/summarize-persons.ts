@@ -6,7 +6,9 @@ import { sql } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { stageFailureLevel, stageFailureTags } from "../stage-health.ts";
 import { canonicalize, mapWithConcurrency } from "../util.ts";
-import type { Stage, StageContext } from "./types.ts";
+import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
+import type { Stage } from "./types.ts";
+import { rethrowIfFenced } from "./entry-alive-fence.ts";
 
 // GOO-459: register follows kind. Pets and places used to get the person
 // prompt ("a person's role in the user's inner world") — a dog summarized as
@@ -45,7 +47,7 @@ this shape: { "summary": "2-3 sentence summary" }`;
 const MAX_PERSONS = 5;
 const MAX_MENTIONS = 10;
 
-interface PersonRow {
+export interface PersonRow {
   id: string;
   name: string;
   kind: string;
@@ -102,16 +104,47 @@ export function parsePersonSummary(raw: string): string {
   }
 }
 
-/** Summarize + write a summary for one person mentioned in this entry. Extracted from
- *  the stage's loop body (unchanged) so it can be handed to mapWithConcurrency below. */
-async function summarizeOnePersonUnguarded(person: PersonRow, roster: string | null): Promise<void> {
-  const cn = canonicalize(person.name);
-  if (!cn) return; // skip non-canonicalizable names (matches the Firestore backend)
+/**
+ * GOO-1040: a resynthesis person rebuild got a reply with no usable summary for a person that still
+ * has mentions. Thrown under `requireSummary`, so the person is re-sent, as PartRebuildUnusableError
+ * re-sends a part. Content-free.
+ */
+export class PersonRebuildUnusableError extends Error {
+  constructor() {
+    super("person summary rebuild after an entry delete got no usable reply; the person is re-sent");
+    this.name = "PersonRebuildUnusableError";
+  }
+}
 
-  // Recent mention contexts for this person across all of the user's entries.
+/** Options for summarizePersons. */
+export interface SummarizePersonsOptions {
+  /** The resynthesis: a person with mentions whose reply has no usable summary is failed, not skipped. */
+  requireSummary?: boolean;
+}
+
+/** A person's new summary, ready to write. */
+interface PersonSummary {
+  personId: string;
+  summary: string;
+}
+
+/** Build the summary for one person mentioned in this entry, or null when there is none to
+ *  write. Extracted from the stage's loop body so it can be handed to mapWithConcurrency below.
+ *  It writes nothing: summarizePersons writes every summary in one fenced transaction. */
+async function summarizeOnePersonUnguarded(
+  person: PersonRow,
+  roster: string | null,
+  requireSummary: boolean,
+): Promise<PersonSummary | null> {
+  const cn = canonicalize(person.name);
+  if (!cn) return null; // skip non-canonicalizable names (matches the Firestore backend)
+
+  // Recent mention contexts for this person across all of the user's entries. GOO-1040: never
+  // from an entry being deleted (deleting_at set); a deleted one's mentions cascaded with it.
   const mentionRows = await sql<MentionRow[]>`
     select ep.context, ep.triggered_parts
     from public.entry_persons ep
+    join public.entries e on e.id = ep.entry_id and e.deleting_at is null
     where ep.person_id = ${person.id} and ep.context is not null
     order by ep.created_at desc
     limit ${MAX_MENTIONS}
@@ -124,7 +157,7 @@ async function summarizeOnePersonUnguarded(person: PersonRow, roster: string | n
       triggeredParts: Array.isArray(m.triggered_parts) ? m.triggered_parts : [],
     }));
 
-  if (mentions.length === 0) return;
+  if (mentions.length === 0) return null;
 
   const user = buildSummaryPrompt({
     subjectName: person.name,
@@ -144,12 +177,10 @@ async function summarizeOnePersonUnguarded(person: PersonRow, roster: string | n
   });
 
   const summary = parsePersonSummary(raw);
-  if (!summary) return;
-
-  await sql`
-    update public.persons set summary = ${summary}, updated_at = now()
-    where id = ${person.id}
-  `;
+  if (summary) return { personId: person.id, summary };
+  // A person with no surviving mention returned above: there is nothing to rebuild from.
+  if (requireSummary) throw new PersonRebuildUnusableError();
+  return null;
 }
 
 /**
@@ -182,10 +213,17 @@ async function summarizeOnePersonUnguarded(person: PersonRow, roster: string | n
  * chat() call, a malformed LLM response) does not cost the other persons in this
  * entry their summaries.
  */
-async function summarizeOnePerson(person: PersonRow, ctx: StageContext, roster: string | null): Promise<void> {
+async function summarizeOnePerson(
+  person: PersonRow,
+  ctx: WriteFenceContext,
+  roster: string | null,
+  requireSummary: boolean,
+): Promise<PersonSummary | null | typeof PERSON_FAILED> {
   try {
-    await summarizeOnePersonUnguarded(person, roster);
+    return await summarizeOnePersonUnguarded(person, roster, requireSummary);
   } catch (err) {
+    // GOO-1040: a begun delete or a moved epoch aborts the run; it is not this person's failure.
+    rethrowIfFenced(err);
     console.warn("worker: summarize-persons failed for person", person.id, err);
     captureError(
       err,
@@ -197,8 +235,12 @@ async function summarizeOnePerson(person: PersonRow, ctx: StageContext, roster: 
       },
       stageFailureLevel(err),
     );
+    return PERSON_FAILED;
   }
 }
+
+/** A person whose summary could not be built (reported above), told apart from one with nothing to write. */
+const PERSON_FAILED = Symbol("person summary failed");
 
 export const summarizePersonsStage: Stage = {
   // Was "detecting_persons" — a leftover from when this ran inside the entry pipeline,
@@ -234,6 +276,47 @@ export const summarizePersonsStage: Stage = {
     // benefit, not the reason.
     const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
 
-    await mapWithConcurrency(persons, 4, (person) => summarizeOnePerson(person, ctx, roster));
+    await summarizePersons(persons, roster, ctx);
   },
 };
+
+/**
+ * Summarize each person, bounded at 4 in flight, and never reject until every one has settled.
+ * Shared by the stage and the resynthesis handler.
+ *
+ * GOO-1040: the model calls fan out; the writes do not. Every summary is written in ONE fenced
+ * transaction after the map (writeFenced: the account lock, then the epoch re-read). One fenced
+ * transaction per person would hold up to four pooled connections queued on the same account lock
+ * while a delete holds it, starving the lease renewals and other users' drains of the pool. One
+ * transaction also makes a moved epoch all-or-nothing for the stage: it throws
+ * ContentEpochMovedError with no summary written, and the runner re-enqueues or re-sends the run.
+ *
+ * `requireSummary` (the resynthesis): a person with mentions whose reply has no usable summary is
+ * returned as failed (PersonRebuildUnusableError, reported), so the summary delete_entry cleared is
+ * re-sent rather than left empty until a later entry mentions the person. Post-enrichment leaves it
+ * off: there a missing summary waits for the next entry, as before.
+ */
+export async function summarizePersons(
+  persons: PersonRow[],
+  roster: string | null,
+  fence: WriteFenceContext,
+  { requireSummary = false }: SummarizePersonsOptions = {},
+): Promise<string[]> {
+  const built = await mapWithConcurrency(persons, 4, (person) =>
+    summarizeOnePerson(person, fence, roster, requireSummary),
+  );
+  // The ids whose model call failed: the resynthesis handler re-sends them (GOO-1040). The stage
+  // ignores them, as before; the next entry that mentions the person summarizes it again.
+  const failed = persons.filter((_, i) => built[i] === PERSON_FAILED).map((p) => p.id);
+  const summaries = built.filter((s): s is PersonSummary => s !== null && s !== PERSON_FAILED);
+  if (summaries.length === 0) return failed;
+  await writeFenced(fence, async (db) => {
+    for (const { personId, summary } of summaries) {
+      await db`
+        update public.persons set summary = ${summary}, updated_at = now()
+        where id = ${personId}
+      `;
+    }
+  });
+  return failed;
+}

@@ -255,10 +255,39 @@ export async function eraseTranscript(id: string): Promise<void> {
     headers: { authorization: requireApiKey() },
     signal: AbortSignal.timeout(ERASE_TIMEOUT_MS),
   });
-  // Only an explicit 404 is confirmation that the transcript is absent. Every other
-  // non-2xx throws, so the register row keeps erased_at null and is retried.
-  if (!res.ok && res.status !== 404) {
-    throw new Error(`assemblyai delete failed: ${res.status}`);
+  // An explicit 404 is confirmation that the transcript is absent, and so is a 410, or a 400
+  // carrying AssemblyAI's own JSON error that names this transcript as deleted (GOO-1040: a
+  // single-entry delete re-sends this DELETE for a transcript an earlier pass, or the webhook,
+  // may have erased; the request must be idempotent, so "already gone" counts as erased). Any
+  // other body, such as a proxy page or an auth error about another resource, is not
+  // confirmation. Every other non-2xx throws, so the register row keeps erased_at null and is
+  // retried.
+  if (res.ok || res.status === 404 || res.status === 410) return;
+  if (res.status === 400 && isTranscriptDeletedError(await readErrorText(res))) return;
+  throw new Error(`assemblyai delete failed: ${res.status}`);
+}
+
+/** AssemblyAI's wording for a transcript that is already deleted, as the whole error. */
+const TRANSCRIPT_DELETED = /^transcript\s+(has\s+already\s+been|has\s+been|was|is\s+already)\s+deleted\.?$/i;
+
+/** Whether the body is AssemblyAI's `{"error": "..."}` shape saying the transcript is deleted. */
+function isTranscriptDeletedError(body: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (parsed === null || typeof parsed !== "object") return false;
+    const error = (parsed as { error?: unknown }).error;
+    return typeof error === "string" && TRANSCRIPT_DELETED.test(error.trim());
+  } catch {
+    return false;
+  }
+}
+
+/** The error body's text, bounded; empty when it cannot be read. Never logged or stored. */
+async function readErrorText(res: Response): Promise<string> {
+  try {
+    return (await res.text()).slice(0, 2000);
+  } catch {
+    return "";
   }
 }
 

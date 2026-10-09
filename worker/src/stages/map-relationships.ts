@@ -191,6 +191,6 @@ export const mapRelationshipsStage: Stage = {
     // reports no error while doing it — see ./entry-owner-lock.ts.
     await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
       await upsertRelationships(tx, owner, ctx.entryId, relationships);
-    });
+    }, ctx.contentEpoch);
   },
 };

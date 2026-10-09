@@ -204,6 +204,13 @@ export interface SynthesisStats {
    * compares it with the stored one so a run that commits late cannot undo a run that read later.
    */
   readAt: string | null;
+  /**
+   * GOO-1040: memory.stale_since, set by delete_entry when it cleared the memory an entry may have
+   * fed, and by cancel_entry_delete (text kept) when a run may have left the reinstated entry out.
+   * Absent or null when nothing was stamped. Synthesis is due while it is later than
+   * synthesizedAt (or synthesizedAt is null), with no new-take requirement.
+   */
+  staleSince?: Date | null;
 }
 
 export type CadenceOutcome = "due" | "skipped_ineligible" | "skipped_cadence";
@@ -212,6 +219,7 @@ export type CadenceReason =
   | "cold_start"
   | "no_new_takes"
   | "first_run"
+  | "content_removed"
   | "insights_expired"
   | "too_soon"
   | "new_takes"
@@ -303,6 +311,11 @@ export function cadenceDecision(stats: SynthesisStats, now: Date): CadenceDecisi
   });
 
   if (!isEligible(stats)) return decide("skipped_ineligible", "cold_start");
+  // GOO-1040: a single-entry delete cleared the memory and stamped stale_since (or a cancel stamped
+  // it with the text kept). The rebuild is due
+  // whatever the take count did (a delete lowers it, so the new-take check would skip it), but
+  // never below eligibility: there the memory stays cleared, as delete_entry left it.
+  if (isMemoryStale(stats)) return decide("due", "content_removed");
   if (newTakes < SYNTHESIS_CADENCE.minNewTakes) return decide("skipped_cadence", "no_new_takes");
   if (stats.synthesizedAt === null || elapsed === null) return decide("due", "first_run");
   // The immediate override is expiry-only: 0 active insights AND one expired after the last run.
@@ -315,6 +328,13 @@ export function cadenceDecision(stats: SynthesisStats, now: Date): CadenceDecisi
   if (newTakes >= threshold) return decide("due", "new_takes");
   if (elapsed >= SYNTHESIS_CADENCE.staleDays * DAY_MS) return decide("due", "stale");
   return decide("skipped_cadence", "too_few_new_takes");
+}
+
+/** GOO-1040: stale_since later than the last recorded run (or no recorded run). */
+export function isMemoryStale(stats: SynthesisStats): boolean {
+  const stale = stats.staleSince ?? null;
+  if (stale === null) return false;
+  return stats.synthesizedAt === null || stale.getTime() > stats.synthesizedAt.getTime();
 }
 
 /** Whether synthesis is due now. See cadenceDecision. */

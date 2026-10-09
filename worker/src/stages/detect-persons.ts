@@ -378,6 +378,6 @@ export const detectPersonsStage: Stage = {
         console.log(`detect-persons dropped ${dropped} part-named subject(s)`, ctx.entryId);
       }
       await upsertPersons(tx, owner, ctx.entryId, kept);
-    });
+    }, ctx.contentEpoch);
   },
 };

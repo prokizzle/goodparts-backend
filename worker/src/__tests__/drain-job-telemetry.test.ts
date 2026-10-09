@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// GOO-1040: the begun-delete gate (account-delete-gate.ts) lets every message through here.
+vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async () => "proceed") }));
+
 // Every drain times each message it runs (GOO-971). job-telemetry.ts itself is covered by
 // job-telemetry.test.ts; this pins that all four drains wrap each message's work in timeJob,
 // with the right queue, the message's lease and the depth read once for the batch, and that an
@@ -15,6 +18,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => ({ status: "running", attempt: 1 })),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),

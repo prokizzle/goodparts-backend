@@ -1,5 +1,5 @@
 import { sql } from "../db.ts";
-import { entryStillOwned } from "./entry-alive-fence.ts";
+import { stageWriteFence, type ContentEpoch } from "./entry-alive-fence.ts";
 import { activeTitlesAfter, applyCarryForward, expireInsights, type InsightWrite } from "./insight-carry-forward.ts";
 import { revalidateActiveInsights } from "./insight-evidence.ts";
 import { duplicateTitleRows, matchCarryForward, type GateThresholds, type SynthesisStats } from "./insight-gate.ts";
@@ -41,7 +41,7 @@ export type SynthesisStamp = Pick<SynthesisStats, "takeCount" | "readAt">;
  * run (a 0-pass, empty or malformed one too) and commits it with whatever else the reply writes,
  * unless a run that read later already committed: that run's pair is kept (stampSynthesisRun).
  * A crisis run never calls this, and a run whose entry was deleted during the model call stamps
- * nothing, like it writes nothing.
+ * nothing, like it writes nothing. Nor does a run whose account content epoch moved (GOO-1040).
  *
  * The re-validation dates its expiries at this run's read instant only when this run's stamp
  * landed: then the stored synthesized_at is that instant, so the run's own expiries never read as
@@ -56,8 +56,8 @@ export type SynthesisStamp = Pick<SynthesisStats, "takeCount" | "readAt">;
  * never leave the set empty: the override's "0 active" condition cannot hold after this run.
  */
 export async function writeInsightTransaction(
-  ctx: { entryId: string; userId: string },
-  stamp: SynthesisStamp,
+  ctx: { entryId: string; userId: string; contentEpoch?: ContentEpoch; accountScoped?: boolean },
+  stamp: SynthesisStamp | null,
   writes: ReadonlyArray<InsightWrite>,
   thresholds: GateThresholds,
   write: (tx: Tx, keyInsights: string[]) => Promise<void>,
@@ -67,12 +67,17 @@ export async function writeInsightTransaction(
     // GOO-835: the journal this run read may have been deleted during the model call. The fence
     // takes lock_account_for_write(user), which also serializes this write with part renames and
     // merges (GOO-1007): it must stay before the insights lock and every insight read.
-    if (!(await entryStillOwned(tx, ctx.entryId, ctx.userId))) return;
+    // GOO-1040: the same fence re-reads the content epoch under that lock and throws when a delete
+    // moved it, so neither the memory text nor the cadence stamp lands over a cleared synthesis. A
+    // resynthesis run has no triggering entry and fences on the account and the epoch alone.
+    if (!(await stageWriteFence(tx, ctx))) return;
     // GOO-1005: serialise this user's insight writes, so two runs cannot interleave their reads
     // and writes of the active set. Namespaced like lock_account_for_write's two-int key, so it
     // cannot collide with an advisory lock taken elsewhere for another purpose.
     await tx`select pg_advisory_xact_lock(hashtext('goodparts.insights_write'), hashtext(${ctx.userId}::text))`;
-    const stamped = await stampSynthesisRun(tx, ctx.userId, stamp);
+    // GOO-1040: a null stamp records no run (a content_removed run whose reply had nothing usable),
+    // so memory.stale_since keeps the cleared memory due. Its expiries are then dated now().
+    const stamped = stamp !== null && (await stampSynthesisRun(tx, ctx.userId, stamp));
     const { survivors, now } = await revalidateActiveInsights(
       tx,
       ctx.userId,

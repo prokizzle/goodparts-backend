@@ -1,4 +1,5 @@
 import { sql } from "../db.ts";
+import { assertContentEpochFor, type ContentEpoch } from "./entry-alive-fence.ts";
 
 /**
  * The account-locked, generation-fenced write every entry stage that touches
@@ -135,12 +136,21 @@ async function generationHoldsJob(tx: any, entryId: string, attempt: number): Pr
  *
  * The lock is taken on whatever the read returned, unguarded by `isUuid`, which is what
  * these stages already did — a non-uuid owner only ever reaches here from a unit double.
+ *
+ * GOO-1040: `epoch`, when the caller read one at the start of its run, is re-read after the owner
+ * has settled and the generation still holds. A delete that committed since (delete_entry,
+ * delete_app_data) moved it, and the run's inputs may hold the deleted entry's text, so this
+ * throws ContentEpochMovedError and the transaction rolls back with nothing written. It is read
+ * for the account this transaction locked; an epoch the run read for another account (the
+ * anonymous one, before a claim re-owned the entry) is treated as moved, never checked under the
+ * wrong lock. The caller's runner owns the replacement (entry-alive-fence.ts).
  */
 export async function writeUnderEntryOwner(
   entryId: string,
   guessedOwner: string,
   attempt: number | undefined,
   write: (tx: any, owner: string) => Promise<void>,
+  epoch?: ContentEpoch,
 ): Promise<void> {
   for (let round = 0; round < STAGE_OWNER_RETARGET_ROUNDS; round += 1) {
     const lastRound = round === STAGE_OWNER_RETARGET_ROUNDS - 1;
@@ -166,6 +176,10 @@ export async function writeUnderEntryOwner(
       if (attempt !== undefined && !(await generationHoldsJob(tx, entryId, attempt))) {
         return "superseded" as const;
       }
+      // After the generation: a superseded run writes nothing either way, and a throw would only
+      // make its runner pay for the stage again. The epoch checked is the one for the account
+      // whose lock this holds; one read for another account (before a claim) counts as moved.
+      await assertContentEpochFor(tx, epoch, lockOn);
       await write(tx, owner);
       return "applied" as const;
     };

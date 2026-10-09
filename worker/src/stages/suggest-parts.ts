@@ -17,6 +17,7 @@ import {
 } from "../part-suggestions/types.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import type { Stage, StageContext } from "./types.ts";
+import { rethrowIfFenced } from "./entry-alive-fence.ts";
 
 /**
  * suggest-parts (GOO-785, decision 020): the post-enrichment stage that turns a suggest-only
@@ -135,6 +136,8 @@ async function extract(ctx: StageContext, batch: ImportBatch): Promise<Settlemen
       json: true,
     });
   } catch (e) {
+    // GOO-1040: a begun delete is an abort, not a failed read; settleAfterThrow handles it.
+    rethrowIfFenced(e);
     // Not 'unparseable': the text was never read. 'failed' says so, and lets a later delivery
     // of the entry try again.
     console.warn("suggest-parts: model call failed; settling the entry as failed", {
@@ -316,7 +319,7 @@ async function settle(ctx: StageContext, batch: ImportBatch, settlement: Settlem
         set outcome = excluded.outcome, created_at = now()
         where part_suggestion_run_entries.outcome = 'failed'
     `;
-  });
+  }, ctx.contentEpoch);
 }
 
 /**
@@ -335,7 +338,10 @@ async function settleAfterThrow(ctx: StageContext, batch: ImportBatch, err: unkn
     error: err instanceof Error ? err.message : String(err),
   });
   try {
-    await settle(ctx, batch, { outcome: "failed", drafts: [] });
+    // GOO-1040: unfenced on the epoch. A 'failed' settlement writes no derived text, and it is
+    // what a later delivery may replace; fencing it would leave the batch pending when the
+    // original error was a moved epoch (that run is re-enqueued and settles the entry again).
+    await settle({ ...ctx, contentEpoch: undefined }, batch, { outcome: "failed", drafts: [] });
   } catch (settleErr) {
     console.warn("suggest-parts: could not settle the failed entry; its batch stays pending", {
       code: "part_suggestions_settle_failed",

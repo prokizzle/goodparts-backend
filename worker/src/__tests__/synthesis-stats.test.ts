@@ -16,6 +16,7 @@ describe("toSynthesisStats", () => {
         synthesized_take_count: "60",
         takes_created_since: "3",
         read_at: "2026-09-20T09:00:00.123456Z",
+        stale_since: new Date("2026-09-19T09:00:00Z"),
       }),
     ).toEqual({
       takeCount: 64,
@@ -28,6 +29,7 @@ describe("toSynthesisStats", () => {
       synthesizedTakeCount: 60,
       takesCreatedSince: 3,
       readAt: "2026-09-20T09:00:00.123456Z",
+      staleSince: new Date("2026-09-19T09:00:00Z"),
     });
   });
 
@@ -43,6 +45,7 @@ describe("toSynthesisStats", () => {
       synthesizedTakeCount: null,
       takesCreatedSince: 0,
       readAt: null,
+      staleSince: null,
     });
   });
 

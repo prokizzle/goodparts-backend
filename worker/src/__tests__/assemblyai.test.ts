@@ -253,6 +253,54 @@ describe("eraseTranscript", () => {
     await expect(eraseTranscript("t_1")).rejects.toThrow(/503/);
   });
 
+  // GOO-1040 (amendment 4): a single-entry delete re-sends the DELETE for a transcript that may
+  // already be gone, so every "already gone" answer is confirmation.
+  it("treats a 410 as confirmation", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 410, text: async () => "" }));
+    await expect(eraseTranscript("t_gone")).resolves.toBeUndefined();
+  });
+
+  it("treats a 4xx saying the transcript was already deleted as confirmation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => '{"error":"Transcript has already been deleted"}' }),
+    );
+    await expect(eraseTranscript("t_gone")).resolves.toBeUndefined();
+  });
+
+  // Copilot (PR #967): only AssemblyAI's own JSON error naming the transcript counts. Another
+  // resource's deletion, a proxy page or an auth error must never mark the transcript erased.
+  it.each([
+    ["a proxy page about another resource", 400, "Resource was deleted"],
+    ["an auth error naming a deleted key", 401, '{"error":"API key has been deleted"}'],
+    ["a forbidden account", 403, '{"error":"Account was deleted"}'],
+    ["another resource in the provider's shape", 400, '{"error":"Upload has been deleted"}'],
+    ["the transcript wording outside the JSON shape", 400, "Transcript has been deleted"],
+    ["the transcript wording on a status other than 400", 422, '{"error":"Transcript has been deleted"}'],
+    ["a non-string error", 400, '{"error":{"message":"Transcript has been deleted"}}'],
+  ])("throws on %s", async (_label, status, body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status, text: async () => body }));
+    await expect(eraseTranscript("t_1")).rejects.toThrow(new RegExp(String(status)));
+  });
+
+  it("treats the provider's 'transcript was deleted' wording as confirmation", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => '{"error":"Transcript was deleted"}' }),
+    );
+    await expect(eraseTranscript("t_gone")).resolves.toBeUndefined();
+  });
+
+  it("still throws on any other 4xx, and when the error body cannot be read", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 400, text: async () => '{"error":"bad id"}' }));
+    await expect(eraseTranscript("t_1")).rejects.toThrow(/400/);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({ ok: false, status: 401, text: async () => { throw new Error("stream"); } }),
+    );
+    await expect(eraseTranscript("t_1")).rejects.toThrow(/401/);
+  });
+
   it("issues a DELETE with the bare authorization header", async () => {
     const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
     vi.stubGlobal("fetch", fetchMock);

@@ -66,6 +66,17 @@ export interface PipelineMessage {
    * hand-built message (handoffs, tests) needs none; job-telemetry.ts records it as null.
    */
   enqueuedAt?: Date | null;
+  /**
+   * GOO-1040: how many times a post_enrichment run for this entry has already been aborted by a
+   * moved content epoch and re-enqueued (the payload's `epoch_aborts`). Absent reads as 0. It only
+   * decides when Sentry hears of a long chain; the re-enqueue is never delayed (pipeline.ts).
+   */
+  epochAborts?: number;
+  /**
+   * GOO-1040: the payload as queued, so a deferral under a begun delete (account-delete-gate.ts)
+   * re-sends it unchanged. Optional: a hand-built message (handoffs, tests) has none.
+   */
+  payload?: Record<string, unknown>;
 }
 
 /**
@@ -103,10 +114,12 @@ export async function readJobs(
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${batch})
   `;
   return rows.map((r) => {
-    const payload = parsePgmqMessage(r.message) as {
+    const raw = parsePgmqMessage(r.message);
+    const payload = raw as {
       entry_id?: string;
       user_id?: string;
       generation?: number;
+      epoch_aborts?: number;
     };
     return {
       msgId: Number(r.msg_id),
@@ -119,6 +132,76 @@ export async function readJobs(
       // generation a freshly inserted job holds, so coercing a missing field to it would
       // retire every legacy message whose job had since been claimed.
       generation: typeof payload.generation === "number" ? payload.generation : null,
+      epochAborts: toEpochAborts(payload.epoch_aborts),
+      payload: raw,
+    };
+  });
+}
+
+/** A payload's count (aborts, re-sends): a non-negative integer, else 0 (a malformed field never loops). */
+function toEpochAborts(value: unknown): number {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
+}
+
+/**
+ * A resynthesis message (GOO-1040): sent by delete_entry in the transaction that cleared the
+ * synthesis an entry may have fed. User-level, like seed_prompts: no entry_id. `partIds` and
+ * `personIds` name what the entry mentioned (filtered to existing rows when sent; a merge or a
+ * delete can remove one before the worker reads it). `epoch` is the content epoch the delete
+ * committed; null when absent. `epochAborts` sets the backoff of the handler's own re-send on a
+ * moved epoch. `poisonResends` counts the fresh copies the poison path sent (resynthesis.ts,
+ * handlePoisonResynthesis); absent reads as 0.
+ */
+export interface ResynthesisMessage {
+  msgId: number;
+  readCt: number;
+  enqueuedAt?: Date | null;
+  userId: string;
+  partIds: string[];
+  personIds: string[];
+  epoch: number | null;
+  epochAborts: number;
+  poisonResends?: number;
+  /** Fresh copies a non-epoch step failure has sent (resynthesis.ts, RESYNTHESIS_STEP_RETRIES). */
+  stepRetries?: number;
+  /** As PipelineMessage.payload. */
+  payload?: Record<string, unknown>;
+}
+
+/** Only well-formed uuid strings survive; a malformed id would raise 22P02 in every query. */
+function uuidList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((v): v is string => typeof v === "string" && isUuid(v)))];
+}
+
+export async function readResynthesisJobs(queue: string): Promise<ResynthesisMessage[]> {
+  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+    select msg_id, read_ct, enqueued_at, message
+    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+  `;
+  return rows.map((r) => {
+    const raw = parsePgmqMessage(r.message);
+    const payload = raw as {
+      user_id?: string;
+      part_ids?: unknown;
+      person_ids?: unknown;
+      epoch?: unknown;
+      epoch_aborts?: unknown;
+      poison_resends?: unknown;
+      step_retries?: unknown;
+    };
+    return {
+      msgId: Number(r.msg_id),
+      readCt: Number(r.read_ct),
+      enqueuedAt: r.enqueued_at ?? null,
+      userId: typeof payload.user_id === "string" ? payload.user_id : "",
+      partIds: uuidList(payload.part_ids),
+      personIds: uuidList(payload.person_ids),
+      epoch: typeof payload.epoch === "number" && Number.isFinite(payload.epoch) ? payload.epoch : null,
+      epochAborts: toEpochAborts(payload.epoch_aborts),
+      poisonResends: toEpochAborts(payload.poison_resends),
+      stepRetries: toEpochAborts(payload.step_retries),
+      payload: raw,
     };
   });
 }
@@ -134,6 +217,8 @@ export interface SeedMessage {
   userId: string;
   firstPart: string | null;
   focus: string | null;
+  /** As PipelineMessage.payload. */
+  payload?: Record<string, unknown>;
 }
 
 export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
@@ -142,7 +227,8 @@ export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
   return rows.map((r) => {
-    const payload = parsePgmqMessage(r.message) as {
+    const raw = parsePgmqMessage(r.message);
+    const payload = raw as {
       user_id?: string;
       first_part?: string | null;
       focus?: string | null;
@@ -154,6 +240,7 @@ export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
       userId: payload.user_id ?? "",
       firstPart: payload.first_part ?? null,
       focus: payload.focus ?? null,
+      payload: raw,
     };
   });
 }
@@ -376,15 +463,73 @@ export async function handOffMessage(
   queue: string,
   msgId: number,
   payload: Record<string, unknown>,
+  delaySeconds = 0,
 ): Promise<boolean> {
   return await sql.begin(async (tx) => {
     const rows = await tx<{ retired: boolean | null }[]>`
       select pgmq.delete(${queue}, ${msgId}::bigint) as retired
     `;
     if (!rows[0]?.retired) return false;
-    await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::text::jsonb)`;
+    // `delaySeconds` holds the replacement invisible that long (GOO-1040's epoch-abort backoff).
+    if (delaySeconds > 0) {
+      await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::text::jsonb, ${delaySeconds}::integer)`;
+    } else {
+      await tx`select pgmq.send(${queue}, ${JSON.stringify(payload)}::text::jsonb)`;
+    }
     return true;
   });
+}
+
+/**
+ * GOO-1040: retire a delivery for an entry under a begun delete, only while the delete is still
+ * begun. Returns "retired" when this call removed it (or the entry is gone), and "reinstated" when
+ * it was left in place: the stamp was cleared, or the entry changed owner.
+ *
+ * cancel_entry_delete re-drives the entry's work (post_enrichment from post_enrichment_held_at, a
+ * parked take's entry_pipeline) unless a delivery is still queued. A plain retire after the worker
+ * read deleting_at loses the work when the cancel commits in between: the cancel sees this leased
+ * message as queued and sends none, then the retire removes the only copy. The cancel holds the
+ * account lock, so the re-check and the delete run under it too: either the delete lands first
+ * (the cancel then finds no message and re-sends), or the cancel does (the stamp is gone, and the
+ * message is left for redelivery, which runs it or fails it at the ceiling).
+ */
+export async function retireUnderBegunDelete(
+  queue: string,
+  entryId: string,
+  msgId: number,
+): Promise<"retired" | "reinstated"> {
+  return await sql.begin(async (tx) => {
+    const before = await tx<{ user_id: string }[]>`select user_id from public.entries where id = ${entryId}`;
+    if (before[0]) await tx`select public.lock_account_for_write(${before[0].user_id}::uuid)`;
+    const after = await tx<{ user_id: string; deleting_at: Date | string | null }[]>`
+      select user_id, deleting_at from public.entries where id = ${entryId}
+    `;
+    const row = after[0];
+    if (row && (row.deleting_at == null || row.user_id !== before[0]?.user_id)) return "reinstated";
+    await tx`select pgmq.delete(${queue}, ${msgId}::bigint)`;
+    return "retired";
+  });
+}
+
+/**
+ * GOO-1040: whether model work for this account waits on a begun delete (account-delete-gate.ts),
+ * as the earliest stamp's time, or null: an entry of the account has deleting_at set, and `entryId` (the message's own entry, null for an
+ * account-level message) is not one of them. A message for the stamped entry itself goes to its
+ * own handling, which does no model work for it; deferring it would hold delete_entry.
+ */
+export async function accountDeleteBegun(userId: string, entryId: string | null): Promise<Date | null> {
+  const rows = await sql<{ begun_at: Date | string | null }[]>`
+    select case when not exists (select 1 from public.entries where id = ${entryId}::uuid and deleting_at is not null)
+                then (select min(deleting_at) from public.entries where user_id = ${userId}::uuid and deleting_at is not null)
+           end as begun_at
+  `;
+  const at = rows[0]?.begun_at;
+  return at == null ? null : new Date(at);
+}
+
+/** retireUnderBegunDelete for a held post_enrichment delivery (entries_hold_post_enrichment_while_deleting). */
+export async function retireHeldPostEnrichment(entryId: string, msgId: number): Promise<"retired" | "reinstated"> {
+  return await retireUnderBegunDelete(config.queues.postEnrichment, entryId, msgId);
 }
 
 // ---------------------------------------------------------------------------
@@ -417,6 +562,9 @@ export interface EntryRow {
    *  journal_export). Null for a take. It never picks the core lane; it only turns a suggest-only
    *  class's part write into suggestions (part-suggestions/types.ts). Absent reads as null. */
   import_source_kind?: string | null;
+  /** GOO-1040: set by begin_entry_delete while a single-entry delete is under way. Absent reads
+   *  as null (unit fixtures that predate the column). */
+  deleting_at?: Date | string | null;
 }
 
 /**
@@ -483,7 +631,8 @@ export async function getEntry(entryId: string): Promise<EntryRow | null> {
   // The one join 20260929000001's header documents for per-entry provenance (GOO-785).
   const rows = await sql<EntryRow[]>`
     select e.id, e.user_id, e.transcript, e.cleaned_transcript, e.status, e.transcript_provider_id,
-           e.analysis_error, e.analysis_error_code, e.source, i.source_kind as import_source_kind
+           e.analysis_error, e.analysis_error_code, e.source, i.source_kind as import_source_kind,
+           e.deleting_at
     from public.entries e left join public.entry_imports i on i.id = e.import_id
     where e.id = ${entryId}
   `;
@@ -741,6 +890,12 @@ export async function completeTranscription(
            status = 'transcribing'
            or (status = 'failed' and analysis_error_code = ${TRANSCRIPTION_TIMEOUT_CODE})
          )
+         -- GOO-1040: never under a begun single-entry delete. Its status is frozen (the trigger
+         -- entries_refuse_status_change_while_deleting raises entry_deleting), so without this
+         -- a late completion for a take the stuck sweep timed out answered 500 and AssemblyAI
+         -- retried it until delete_entry removed the row. A non-match is a stale delivery: the
+         -- webhook acks it "ignored" and still erases the provider copy.
+         and deleting_at is null
       returning id
     `;
     // Re-check inside the transaction, not just in the caller. The webhook guard reads
@@ -851,6 +1006,10 @@ export async function failEntryAndJob(
        where id = ${entryId}
          ${expectedOwner === undefined ? tx`` : tx`and user_id = ${expectedOwner}`}
          ${entryStatus === undefined ? tx`` : tx`and status = ${entryStatus}`}
+         -- GOO-1040: a begun single-entry delete freezes the status (entry_deleting). The decision
+         -- to fail is about a run the delete has overtaken, so it is a non-match like any other
+         -- stale delivery; callers that must tell it apart read entries.deleting_at (worker.ts).
+         and deleting_at is null
       returning id
     `;
     if (rows.length === 0) return false;
@@ -967,6 +1126,9 @@ export async function failTranscription(
          where id = ${entryId}
            and status = 'transcribing'
            and transcript_provider_id = ${expectedProviderId}
+           -- GOO-1040: never under a begun delete (its status is frozen); the webhook acks it as
+           -- stale and erases the provider copy, which begin_entry_delete also registered.
+           and deleting_at is null
         returning id, user_id
       `;
       if (rows.length === 0) return "absent" as const;

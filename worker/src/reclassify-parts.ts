@@ -1,7 +1,9 @@
 import { config } from "./config.ts";
 import { sql } from "./db.ts";
 import { chat, extractJsonObject } from "./llm.ts";
+import { llmContext } from "./observability.ts";
 import { ROLE_CATEGORY_GUIDE } from "./stages/analyze.ts";
+import { DeleteBegunError } from "./stages/entry-alive-fence.ts";
 
 /**
  * One-off re-classification of stored `role_category` values (GOO-364).
@@ -143,19 +145,46 @@ export function decideReclassification(current: string | null, verdict: Verdict)
 
 interface PartRow {
   id: string;
+  user_id: string;
   name: string;
   role_category: string;
   description: string | null;
   summary: string | null;
 }
 
-/** Reviewable = not yet looked at, and with something to judge from. */
+/**
+ * Reviewable = not yet looked at, and with something to judge from. GOO-1040: never a part of an
+ * account with a begun delete, for which no model work runs until the delete is finished or
+ * cancelled (account-delete-gate.ts).
+ */
 const REVIEWABLE = sql`
   p.role_category_reviewed_at is null and p.role_category_set_by = 'model'
+  and not exists (select 1 from public.entries d where d.user_id = p.user_id and d.deleting_at is not null)
   and (p.description is not null
        or p.summary is not null
-       or exists (select 1 from public.entry_parts ep where ep.part_id = p.id and ep.quote is not null))
+       or exists (select 1 from public.entry_parts ep
+                    join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+                   where ep.part_id = p.id and ep.quote is not null))
 `;
+
+/**
+ * GOO-1040: run `write` in a transaction that holds the account's write lock, and only when no
+ * delete is begun on the account; null when one is. begin_entry_delete takes the same lock, so a
+ * begin that has stamped an entry but not committed is waited out and then seen: a NOT EXISTS
+ * predicate on the UPDATE alone would read past it. A begin that commits during the model call
+ * leaves the part as it was, unreviewed.
+ */
+async function writeUnlessDeleteBegun<T>(userId: string, write: (tx: any) => Promise<T>): Promise<T | null> {
+  return sql.begin(async (tx: any) => {
+    await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    const [row] = await tx`
+      select exists (select 1 from public.entries
+                      where user_id = ${userId}::uuid and deleting_at is not null) as delete_begun
+    `;
+    if (row?.delete_begun === true) return null;
+    return write(tx);
+  }) as Promise<T | null>;
+}
 
 export interface ReclassifyResult {
   reviewed: number;
@@ -175,7 +204,7 @@ export interface ReclassifyResult {
 export async function reclassifyParts(limit: number): Promise<ReclassifyResult> {
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 25;
   const parts = await sql<PartRow[]>`
-    select p.id, p.name, p.role_category, p.description, p.summary
+    select p.id, p.user_id, p.name, p.role_category, p.description, p.summary
     from public.parts p
     where ${REVIEWABLE}
     order by p.frequency desc
@@ -186,27 +215,48 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
   let changed = 0;
   const changes: ReclassifyResult["changes"] = [];
 
-  for (const part of parts) {
+  for (const batched of parts) {
+    // GOO-1040: re-read now, not trusted from the batch: a delete begun on the account since the
+    // batch was read (REVIEWABLE's account check) skips the part, and its text is read fresh.
+    const [part] = await sql<PartRow[]>`
+      select p.id, p.user_id, p.name, p.role_category, p.description, p.summary
+      from public.parts p
+      where p.id = ${batched.id} and ${REVIEWABLE}
+    `;
+    if (part === undefined) continue;
+    // GOO-1040: never a quote from an entry under a begun delete (deleting_at); nothing sends
+    // a deleting entry to a model.
     const quoteRows = await sql<{ quote: string | null }[]>`
       select ep.quote from public.entry_parts ep
+      join public.entries e on e.id = ep.entry_id and e.deleting_at is null
       where ep.part_id = ${part.id} and ep.quote is not null
       order by ep.created_at desc
       limit ${MAX_QUOTES}
     `;
 
-    const raw = await chat({
-      model: config.models.analyze,
-      system: SYSTEM,
-      user: buildReclassifyPrompt({
-        name: part.name,
-        description: part.description,
-        summary: part.summary,
-        quotes: quoteRows.map((r) => String(r.quote)),
-      }),
-      temperature: 0.2,
-      maxTokens: 256,
-      json: true,
-    });
+    // Attributed to the part's account, so the model call re-checks it for a begun delete (model-gate.ts).
+    const job = llmContext.getStore();
+    let raw: string;
+    try {
+      raw = await llmContext.run({ stage: job?.stage ?? "reclassify", origin: job?.origin, userId: part.user_id }, () => chat({
+        model: config.models.analyze,
+        system: SYSTEM,
+        user: buildReclassifyPrompt({
+          name: part.name,
+          description: part.description,
+          summary: part.summary,
+          quotes: quoteRows.map((r) => String(r.quote)),
+        }),
+        temperature: 0.2,
+        maxTokens: 256,
+        json: true,
+      }));
+    } catch (err) {
+      // GOO-1040: a delete begun on this part's account since the re-read above. The part is left
+      // unreviewed for a later pass; the other accounts' parts carry on.
+      if (err instanceof DeleteBegunError) continue;
+      throw err;
+    }
 
     const decision = decideReclassification(part.role_category, parseVerdict(raw));
     let applied = false;
@@ -218,14 +268,19 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
       // unconditionally would report a reclassification that never happened, and this
       // result is what the admin endpoint shows -- a wrong number here reads as evidence
       // that the pass worked (review catch on #482).
-      const written = await sql<{ id: string }[]>`
+      const to = decision.to;
+      const written = await writeUnlessDeleteBegun(part.user_id, (tx) => tx`
         update public.parts
-        set role_category = ${decision.to}::role_category,
+        set role_category = ${to}::role_category,
             role_category_reviewed_at = now(),
             updated_at = now()
         where id = ${part.id} and role_category_set_by = 'model'
         returning id
-      `;
+      ` as Promise<{ id: string }[]>);
+      if (written === null) {
+        reviewed++;
+        continue;
+      }
       applied = written.length > 0;
       if (applied) {
         changed++;
@@ -240,10 +295,10 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
       // which is the cheap direction. (set_part_overrides clears the stamp when the user
       // hands the field back, so a stray stamp is no longer permanent; it would still make
       // the part skip one review it was owed.)
-      await sql`
+      await writeUnlessDeleteBegun(part.user_id, (tx) => tx`
         update public.parts set role_category_reviewed_at = now()
         where id = ${part.id} and role_category_set_by = 'model'
-      `;
+      `);
     }
     reviewed++;
   }

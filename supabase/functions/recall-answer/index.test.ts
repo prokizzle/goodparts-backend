@@ -117,6 +117,8 @@ type Filter = [op: string, column: string, value: unknown];
 interface Op {
   table: string;
   kind: 'select' | 'insert' | 'update';
+  /** The select's column list, as given. */
+  columns?: string;
   payload?: Row;
   filters: Filter[];
   single: boolean;
@@ -128,7 +130,10 @@ interface FakeOptions {
   getUserFails?: boolean;
   fail?: (op: Op) => Failure | undefined;
   rpc?: (name: string, args: unknown) => { data: unknown; error: unknown };
-  /** Tables whose `.from()` throws: the inline path must never reach them (GOO-1033). */
+  /**
+   * Tables whose content the inline path must never read (GOO-1033): any select but an id-only
+   * one throws. GOO-1040's begun-delete check reads entries ids alone.
+   */
   throwOn?: readonly string[];
 }
 
@@ -183,9 +188,13 @@ function fakeClient(db: Db, options: FakeOptions = {}) {
   };
   const client = {
     from: (table: string) => {
-      if (options.throwOn?.includes(table)) throw new Error(`content table read: ${table}`);
+      const guarded = options.throwOn?.includes(table) === true;
+      if (guarded && options.throwOn !== undefined && table !== 'entries') throw new Error(`content table read: ${table}`);
       return {
-      select: () => builder({ table, kind: 'select', filters: [], single: false }),
+      select: (columns?: string) => {
+        if (guarded && columns !== 'id') throw new Error(`content table read: ${table}`);
+        return builder({ table, kind: 'select', columns, filters: [], single: false });
+      },
       insert: (payload: Row) => builder({ table, kind: 'insert', payload, filters: [], single: false }),
       update: (payload: Row) => builder({ table, kind: 'update', payload, filters: [], single: false }),
       };
@@ -734,7 +743,8 @@ Deno.test('handler answers from verified evidence, reading user data through the
 Deno.test('the entries read asks for completed entries with a summary only', async () => {
   const { handler, user } = setup();
   await handler(post());
-  const entries = user.ops.find((op) => op.table === 'entries')!;
+  // The content read, not GOO-1040's id-only begun-delete check that comes first.
+  const entries = user.ops.find((op) => op.table === 'entries' && op.columns !== 'id')!;
   assert(entries.filters.some(([o, c, v]) => o === 'eq' && c === 'status' && v === 'enriched'));
   assert(entries.filters.some(([o, c]) => o === 'not' && c === 'summary'));
 });
@@ -807,6 +817,15 @@ Deno.test('an import with no entry_imports row falls back to the entry source', 
   const { handler, bodies } = setup({ db });
   await handler(post());
   assertEquals(sentRecords(bodies[0]).map((r) => r.id), [E1, E2, P1]);
+});
+
+Deno.test('an entry under a begun delete is never sent to the model (GOO-1040)', async () => {
+  const db = seed();
+  db.entries[0].deleting_at = '2026-10-09T00:00:00Z';
+  const { handler, bodies } = setup({ db });
+  // Option (b): any begun delete on the account withholds every record, so nothing is asked at all.
+  assertEquals(await reply(await handler(post())), { status: 200, body: { reason: 'thin' } });
+  assertEquals(bodies.length, 0);
 });
 
 Deno.test('any evidence query error is lookup_failed', async () => {
@@ -1427,7 +1446,9 @@ Deno.test('an inline ask answers without reading any content table', async () =>
   const { handler, user, admin, bodies, db } = inlineSetup();
   assertEquals(await reply(await handler(post(inlineBody()))), { status: 200, body: { text: ANSWER, citeIds: [E1] } });
   for (const op of [...user.ops, ...admin.ops]) {
-    assert(!(CONTENT_TABLES as readonly string[]).includes(op.table), op.table);
+    // GOO-1040: the one read of a content table is the begun-delete check, entries ids only.
+    const idOnly = op.table === 'entries' && op.columns === 'id';
+    assert(idOnly || !(CONTENT_TABLES as readonly string[]).includes(op.table), op.table);
   }
   assertEquals(sentRecords(bodies[0]).map((r) => r.id), [E1, E2, P1]);
   // Withdrawal, quota and the llm call record run exactly as on the legacy path.
@@ -1501,4 +1522,58 @@ Deno.test('no log line from an inline ask carries the question, evidence text or
       assert(!line.includes(text), `a log line carried user text: ${line}`);
     }
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// GOO-1040, decision 032 option (b): while any delete is begun on the account, no derived text is
+// sent at all. Which records a doomed entry fed is not readable here, and withholding it record by
+// record kept leaking, so the answer is the one for no usable evidence: thin, with no model call.
+
+const DOOMED = id(6);
+const PART_SUMMARY = 'Keeps lists';
+
+function seedWithBegunDelete(): Db {
+  const db = seed();
+  db.entries.push({
+    id: DOOMED, user_id: UID, status: 'enriched', summary: 'a doomed summary', themes: null, source: 'take',
+    import_id: null, deleting_at: '2026-10-09T00:00:00Z',
+  });
+  return db;
+}
+
+Deno.test('legacy: nothing is sent while any delete is begun on the account (GOO-1040)', async () => {
+  const { handler, user, bodies } = setup({ db: seedWithBegunDelete() });
+  assertEquals(await reply(await handler(post())), { status: 200, body: { reason: 'thin' } });
+  assertEquals(bodies.length, 0);
+  // Checked before any content read: the one read is entries ids.
+  for (const op of user.ops.filter((o) => o.kind === 'select')) {
+    assert(op.table === 'entries' && op.columns === 'id', `${op.table}:${op.columns}`);
+  }
+});
+
+Deno.test('legacy: a part summary is sent when no delete is begun (control)', async () => {
+  const { handler, bodies } = setup();
+  await handler(post());
+  assert(JSON.stringify(bodies).includes(PART_SUMMARY));
+});
+
+Deno.test('inline: nothing is sent while any delete is begun on the account (GOO-1040)', async () => {
+  const { handler, bodies } = inlineSetup({ db: seedWithBegunDelete() });
+  // Even with the doomed entry left out of the request, the account's begun delete withholds it all.
+  assertEquals(await reply(await handler(post(inlineBody()))), { status: 200, body: { reason: 'thin' } });
+  assertEquals(bodies.length, 0);
+});
+
+Deno.test('inline: a failed begun-delete check is lookup_failed, and nothing is sent', async () => {
+  const fail = (op: Op) => (op.table === 'entries' ? { message: 'boom' } : undefined);
+  const { handler, bodies } = inlineSetup({ user: { fail } });
+  assertEquals(await reply(await handler(post(inlineBody()))), { status: 200, body: { reason: 'lookup_failed' } });
+  assertEquals(bodies.length, 0);
+});
+
+Deno.test('legacy: a failed begun-delete check is lookup_failed, and nothing is sent', async () => {
+  const fail = (op: Op) => (op.table === 'entries' && op.columns === 'id' ? { message: 'boom' } : undefined);
+  const { handler, bodies } = setup({ user: { fail } });
+  assertEquals(await reply(await handler(post())), { status: 200, body: { reason: 'lookup_failed' } });
+  assertEquals(bodies.length, 0);
 });

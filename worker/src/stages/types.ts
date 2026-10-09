@@ -1,3 +1,5 @@
+import type { ContentEpoch } from "./entry-alive-fence.ts";
+
 /** Shared state threaded through the pipeline stages for one entry. */
 export interface StageContext {
   entryId: string;
@@ -28,6 +30,19 @@ export interface StageContext {
    * its part write and post-enrichment runs suggest-parts; every other class is unaffected.
    */
   importSourceKind?: string | null;
+  /**
+   * GOO-1040: the account's content epoch, read when the run started and before any stage read the
+   * journal. Every write that derives text from more than its own entry re-reads it under the
+   * account lock and throws ContentEpochMovedError when a delete moved it (entry-alive-fence.ts).
+   * Absent only for callers that predate it (unit doubles, the admin backfill): no fence then.
+   */
+  contentEpoch?: ContentEpoch;
+  /**
+   * GOO-1040: a resynthesis run, which has no triggering entry to fence on. `entryId` then names
+   * the newest surviving take the memory synthesis reads as its latest entry (or is empty), and
+   * every write fences on the account lock and `contentEpoch` alone (stageWriteFence).
+   */
+  accountScoped?: boolean;
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;

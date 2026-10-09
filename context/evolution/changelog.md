@@ -45,6 +45,135 @@
 - The 7-argument overload is dropped, and earlier bundles keep working through the default. The
   body is main's effective definition plus the new check. Migration `*_analytics_grant_seen_revoke.sql`.
 
+## 2026-10-09 — One account-wide gate for a begun delete (GOO-1040 PR 2, decision 032 option b)
+
+- **Worker.** While any entry on an account has `deleting_at` set, `entry_pipeline`,
+  `post_enrichment`, `seed_prompts` and `resynthesis` messages for it are deferred at message start
+  (`account-delete-gate.ts`): re-sent unchanged and held 60 s in the transaction that retires them,
+  at `read_ct` 0, never dropped. A message for the stamped entry itself keeps its own handling.
+  Transcription is not gated. The admin reclassify and part-summary backfill skip such accounts.
+- **Fence.** The write fence also refuses under any begun delete (`DeleteBegunError`), since begin
+  moves no epoch: post-enrichment re-enqueues, resynthesis re-sends, and the entry pipeline releases
+  its job and re-sends (the withdrawal park) instead of failing the take.
+- **Every model call** made for an account re-checks it (`model-gate.ts`), so a run a begin
+  overtakes stops before its next call, not at its next write. Reclassify re-checks each part.
+- **Alert.** Past 30 minutes deferred, one Sentry warning per message chain
+  (`account-delete-gate-stuck`, queue and message id only); the message stays deferred.
+- **Readers.** recall-answer answers `thin`, suggest-part-names sends no description, and the
+  connector returns no part prose, insights or targeted prompts while a delete is begun on the
+  account. A failed check fails closed.
+- **Removed.** `begun-delete-text.ts` and every per-entry withholding of derived text (the prompt
+  part description and summary, the suggest-prompts and memory withholding, the memory deferral,
+  the insight-title filter), recall's per-record filter, the connector's `begunDeleteIds`.
+- **Open.** The app does not yet guarantee a `kept` or interrupted stamp is retried or cancelled on
+  next launch, so a stamp can hold an account's model work indefinitely (decision 032). Follow-ups
+  GOO-1048 and GOO-1049.
+
+## 2026-10-08 — The worker side of single-entry delete: the epoch fence and resynthesis (GOO-1040 PR 2, decision 032)
+
+- **Content epoch fence.** Every post-enrichment, import, entry-pipeline and resynthesis run reads
+  `profiles.content_epoch` before it reads the journal (`startContentEpoch`), and every write of
+  text built from more than its own entry re-reads it under `lock_account_for_write` and throws
+  `ContentEpochMovedError` when a delete moved it, writing nothing: `writeUnderEntryOwner`
+  (analyze, detect-persons, mapping, reflect-entry, suggest-parts), the `stageWriteFence` stages
+  (suggest-prompts with its `quote_back`, forecast, the insight and memory transaction with its
+  cadence stamp, the detect-* prompt writes) and `writeFenced` (part and person summaries, which
+  used to be written with no check at all). The part embedding cache is written only while the
+  description it embedded is still the part's.
+- **Re-enqueue, never drop.** An aborted post-enrichment run stops its remaining stages and
+  re-enqueues the entry through the existing contract (`requeuePostEnrichment`: same owner, same
+  generation, retired atomically), carrying `epoch_aborts` and visible at once: a delayed row would
+  count as the entry's live message and `begin_entry_delete` would refuse it for the whole delay.
+  Sentry gets one warning when a chain reaches three. Each abort needs a delete that committed during the run, so the chain
+  ends when the deletes stop. An entry-pipeline stage is run again, with no count bound, while the
+  epoch really advanced (re-read for the entry's current owner), so a burst of deletes of other
+  entries never fails the take being analysed; an abort no committed change explains fails the stage
+  like any other error. `writeUnderEntryOwner` checks the epoch of the account whose lock it holds
+  (after the generation fence): an epoch the run read for another account, before a claim re-owned
+  the entry, counts as moved.
+- **Resynthesis handler** (`resynthesis.ts`, queue `resynthesis`): fenced on the account lock and
+  the epoch (`accountScoped`), it re-derives each named part's cleared description (and, on a part
+  a confirmed suggestion made, its triggers and beliefs), re-summarises the named parts and
+  persons, rebuilds the forecast and runs memory synthesis, which is due while
+  `memory.stale_since > synthesized_at` with no new-take check (`content_removed`) and never below
+  eligibility. Missing ids are skipped; a moved epoch re-sends the message after a pgmq delay that
+  doubles per abort from 30 s to a 300 s cap (`epochAbortDelaySeconds`), never retiring it unrun
+  (nothing else re-derives a cleared description, triggers or beliefs). Past the read_ct ceiling it
+  is re-sent as a fresh copy up to `RESYNTHESIS_POISON_RESENDS` (3) times, then retired with a
+  Sentry warning naming the user, parts and persons. Each part is built on its own, so one part's
+  model error costs no other part; a step failure other than a moved epoch re-sends a copy naming
+  only what failed (a failed forecast or memory step re-sends one with no ids, which runs both
+  again), later each time, up to `RESYNTHESIS_STEP_RETRIES` (3), then retires it with a Sentry
+  warning naming what stays unbuilt. The latest take is read after the rebuild,
+  and synthesis skips a run whose entry is under a begun delete. Person summaries are written in
+  one fenced transaction per stage.
+- **A cleared memory stays due until it is rebuilt.** A `content_removed` synthesis run whose
+  reply has nothing usable records no run (`synthesized_at` is left, so `stale_since` still makes
+  the account due) and throws `MemoryRebuildUnusableError`, which the resynthesis handler retries.
+  Before, keep-on-fail stamped the run and the cleared memory stayed blank until the ordinary
+  cadence came round.
+  Registered in `config.queues`, the poll loop, job telemetry, the withdrawal action (dropped) and
+  the confirming pass's queue check.
+- **Inputs.** No rebuild reads an entry with `deleting_at` set: retrieval, recall evidence, the
+  synthesis stats and pools, the forecast history, part and person summaries, the re-derivation,
+  `quote_back`, cited-day verification for a new insight, the rename candidates' quotes and the
+  admin reclassify-part-categories pass. Re-validating an existing insight still counts such an
+  entry, so a cancelled delete expires nothing. A tombstoned entry has no row left to read. The
+  admin part summary backfill reads the epoch, then re-reads the part, writes through the
+  account-scoped fence and skips a part whose epoch moved.
+- **A begun delete is a stale delivery.** `failEntryAndJob`, `completeTranscription`,
+  `failTranscription` and `withholdCompletedTranscription` match nothing under `deleting_at`, so
+  the drains retire the message and the webhook acks `ignored` (and still erases the provider copy)
+  instead of looping on `entry_deleting`; `reserveTranscriptionSubmission` never sends a stamped
+  take's audio; a claim the PR 1 trigger refuses is reported `skipped` and retired. The one
+  exception is the withdrawn `unrecoverable` transcription path (no audio, no provider id): its
+  message is left for redelivery; `delete_entry` purges it, and after a cancel, which fails such a
+  take itself, the next delivery finds it failed and retires it. A post-enrichment delivery
+  skipped under a begun delete is retired only under the account lock while the stamp still
+  stands (`retireHeldPostEnrichment`), since `cancel_entry_delete` re-sends it from
+  `post_enrichment_held_at` unless a delivery is still queued; Sentry gets an `info` event.
+- **On PR 1's fold-ins and main's expand.** The resynthesis a cancel queues (epoch moved, memory
+  stale with its text kept, ids possibly empty) runs through the same handler. The part
+  re-derivation leaves a field with a sealed copy alone, so the seal guard's rule A never nulls
+  one; the worker never writes `key_version`. Two integration fixtures write the
+  `analysis_error` copy main's pairing check now requires.
+- **Ninth review.** A part re-derivation or part summary whose reply gives nothing usable for a
+  needed field throws (`PartRebuildUnusableError`), so the part is re-sent as a failed step instead
+  of retired as done. A resynthesis the withdrawal gate drops is reported to Sentry with its ids,
+  since reinstatement does not re-send it. The memory prompt's current key insights leave out an
+  insight citing an entry under a begun delete, by evidence row or `[entry:id]` token.
+- **Tenth review.** A `content_removed` memory reply with no summary is unusable whatever it kept
+  when the cleared memory has no text left; a person rebuild with no usable summary is re-sent
+  (`PersonRebuildUnusableError`); step re-sends are held 5 to 60 minutes, five times; the memory
+  rebuild passes over crisis takes for its latest entry and throws rather than skips. Text derived
+  from an entry under a begun delete (proven part descriptions, part and person summaries, the
+  memory text) stays out of model prompts, and recall-answer, suggest-part-names and the ChatGPT
+  connector leave such an entry out.
+- **Eleventh review.** A part that needs only its lists accepts a parsed reply with none, rather
+  than being re-sent five times and reported abandoned. The withdrawn `unrecoverable` transcription
+  message under a begun delete is retired past the delivery ceiling. The withdrawal confirming pass
+  drops unread (delayed) resynthesis copies instead of waiting out their delay. Rebased onto PR 1's
+  current history; the integration harness grants `begin_entry_delete` only inside its own
+  transaction, since PR 1 ships it with no client grant.
+- **On PR 1's tenth review.** A cancel's resynthesis now also names the parts unlinked from the
+  entry while it stayed; the handler needed no change, and an integration test pins that such a
+  part is named and re-summarised. `search_entries_1024` now skips a begun delete itself, so the
+  connector's search filter behind it is a second check. Decision 032's list of `deleting_at`
+  readers outside the worker is kept once, in PR 1's text.
+- **Twelfth review.** A part's model-proven description and summary from an entry under a begun
+  delete are kept out of the corrections roster (every stage that prepends it), detect-duplicates
+  and detect-rename-candidates (prompt and embedding text), reflect-entry and the reclassify pass,
+  through shared SQL (`PROMPT_PART_DESCRIPTION`, `PROMPT_PART_SUMMARY`). A memory run whose stored
+  text is withheld is deferred instead of overwriting the memory a cancel would need. The
+  entry-pipeline poison-age retire under a begun delete runs under the account lock
+  (`retireUnderBegunDelete`). Outside the worker, while a delete is begun: recall-answer sends no
+  part summary and drops an inline entry under it by an id-only read, suggest-part-names sends no
+  model-proven description, and the ChatGPT connector withholds part prose, insights citing the
+  entry and targeted prompts.
+- **Drain.** AssemblyAI's DELETE counts a 404, a 410 or a 4xx saying the transcript was already
+  deleted as erased, so the re-sent DELETE is idempotent and `erased_at` (what
+  `entry_delete_provider_statuses` reads) is written.
+
 ## 2026-10-09 — Delete a single entry everywhere, and check it is gone (GOO-1040 PR 1, decision 032)
 
 - **Four RPCs**, each GoodParts-only, refusing a connector token, asserting the expected caller and

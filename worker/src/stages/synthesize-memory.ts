@@ -1,3 +1,4 @@
+import { DeleteBegunError } from "./entry-alive-fence.ts";
 import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
@@ -557,6 +558,8 @@ interface LatestRow {
   summary: string | null;
   themes: string[] | null;
   written_at: Date | string | null;
+  /** GOO-1040: set while a single-entry delete of this entry is under way. */
+  deleting_at?: Date | string | null;
 }
 
 /**
@@ -565,6 +568,9 @@ interface LatestRow {
  * 20261008000020 and its trigger expire insights without touching key_insights, so the stored
  * array can name expired, ungated insights. The prompt reads this instead of the stored array; a
  * keep-on-fail write uses revalidateActiveInsights, which also re-applies the full gate.
+ *
+ * GOO-1040: no run starts while a delete is begun on the account (account-delete-gate.ts), and one
+ * that a begin overtakes cannot write (DeleteBegunError), so no insight is filtered here per entry.
  */
 async function loadActiveInsightTitles(db: typeof sql, userId: string): Promise<string[]> {
   const rows = await db<{ title: string }[]>`
@@ -582,6 +588,17 @@ async function loadRosterSafe(userId: string): Promise<string | null> {
   } catch (e) {
     console.warn("persons roster unavailable; synthesizing without name corrections", e);
     return null;
+  }
+}
+
+/**
+ * GOO-1040: a content_removed run (memory.stale_since after the last run) got a reply with nothing
+ * usable. Nothing was recorded, so the memory delete_entry cleared is still due. Content-free.
+ */
+export class MemoryRebuildUnusableError extends Error {
+  constructor() {
+    super("memory rebuild after an entry delete got no usable reply; the memory stays due");
+    this.name = "MemoryRebuildUnusableError";
   }
 }
 
@@ -642,18 +659,29 @@ export const synthesizeMemoryStage: Stage = {
     // echoes; an undated import stays undated. GOO-1005: its summary and themes too, because
     // post-enrichment builds its StageContext without `analysis` (pipeline.ts), and LATEST used to
     // reach the model as "(no summary)" with no themes: the newest entry was invisible.
+    // GOO-1040: deleting_at too. A delete begun on this take after the run passed the gate (the
+    // resynthesis handler picks its latest take minutes before this stage runs) aborts it as a
+    // begun delete: nothing goes to the model, and the runner re-sends rather than counting a failure.
     const [latestRow] = await sql<LatestRow[]>`
-      select summary, themes,
+      select summary, themes, deleting_at,
              case when source = 'import' and occurred_at is null then null
                   else coalesce(occurred_at, created_at) end as written_at
       from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
     `;
+    // A resynthesis rebuild (account-scoped, content_removed) that skips is not done: delete_entry
+    // left the memory blank and the run is its only rebuild. It throws instead, recording nothing,
+    // so the handler re-sends it and the next run picks another latest take (resynthesis.ts).
+    const rebuildOnly = ctx.accountScoped === true && cadence.reason === "content_removed";
+    if (latestRow?.deleting_at != null) throw new DeleteBegunError(ctx.userId, 0);
     const entrySummary = ctx.analysis?.summary ?? latestRow?.summary ?? null;
     const crisisDetected = detectCrisisSignal([
       ctx.cleanedTranscript,
       ctx.transcript,
       entrySummary,
     ]).detected;
+    // Nothing is written on crisis (below), so such a rebuild would retire with the memory blank.
+    // The handler passes over crisis takes for its latest; this is the case where none was left.
+    if (crisisDetected && rebuildOnly) throw new MemoryRebuildUnusableError();
     const depthVerdict = classifyDepth({
       text: ctx.cleanedTranscript ?? ctx.transcript,
       parts: entryParts,
@@ -669,7 +697,7 @@ export const synthesizeMemoryStage: Stage = {
     const newest = await sql<InsightSourceEntry[]>`
       select id, summary, themes, created_at
       from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId}
+      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId} and deleting_at is null
       order by created_at desc
       limit ${pool.newestTakes}
     `;
@@ -685,7 +713,7 @@ export const synthesizeMemoryStage: Stage = {
           select id, summary, themes, coalesce(occurred_at, created_at) as written,
                  (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
           from public.entries
-          where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId}
+          where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId} and deleting_at is null
             and coalesce(occurred_at, created_at) >= now() - make_interval(days => ${pool.perDayDays})
         ) takes
         order by day desc, written desc
@@ -772,10 +800,21 @@ export const synthesizeMemoryStage: Stage = {
     // rather than overwriting them with blanks. The active set is still re-validated, in the same
     // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
     // GOO-1006: writeInsightTransaction records the cadence stamp after its lock, on both paths.
-    if (!memory.summary && kept.length === 0) {
-      await writeInsightTransaction(ctx, stats, [], thresholds, (tx, keyInsights) =>
+    //
+    // GOO-1040: not on a content_removed run. delete_entry cleared the memory, so there is none to
+    // keep, and stamping synthesized_at past stale_since would end the rebuild with the memory
+    // blank until the ordinary cadence comes round. After a cancel_entry_delete the old text is
+    // still there and stays: the run is simply due again. The run records nothing and throws, so the
+    // resynthesis handler re-sends it, and any later run still finds the account due.
+    // A content_removed reply with no summary is unusable whatever insights it kept when the cleared
+    // memory has no text to fall back on: upsertMemory would keep it blank, and the stamp would end
+    // the rebuild. With text still stored (after a cancel), kept insights are written as usual.
+    const rebuilding = cadence.reason === "content_removed";
+    if (!memory.summary && (kept.length === 0 || (rebuilding && !current?.summary))) {
+      await writeInsightTransaction(ctx, rebuilding ? null : stats, [], thresholds, (tx, keyInsights) =>
         updateKeyInsightsOnly(tx, ctx.userId, keyInsights),
       );
+      if (rebuilding) throw new MemoryRebuildUnusableError();
       return;
     }
 

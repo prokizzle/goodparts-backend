@@ -5,6 +5,7 @@ import {
   cadenceDecision,
   cadenceLogLine,
   isEligible,
+  isMemoryStale,
   isSynthesisDue,
   newTakesSince,
   newTakesThreshold,
@@ -399,5 +400,39 @@ describe("cadenceLogLine", () => {
     const s = stats({ takeCount: 0, distinctDays: 0, firstDay: null, lastDay: null, synthesizedAt: null, synthesizedTakeCount: null });
     const parsed = JSON.parse(cadenceLogLine(cadenceDecision(s, NOW), s, UID));
     expect(parsed).toMatchObject({ outcome: "skipped_ineligible", hoursSince: null, spanDays: null });
+  });
+});
+
+describe("a delete's stale mark (GOO-1040)", () => {
+  // delete_entry clears the memory, stamps stale_since and lowers the take count, so the stored
+  // count can sit above the new one and the new-take check would skip the rebuild for good.
+  const afterDelete = (over: Partial<SynthesisStats> = {}) =>
+    stats({ takeCount: 59, synthesizedTakeCount: 60, staleSince: ago(HOUR), ...over });
+
+  it("is due as content_removed with no new take, however recent the last run", () => {
+    expect(cadenceDecision(afterDelete({ synthesizedAt: ago(2 * HOUR) }), NOW)).toMatchObject({
+      outcome: "due",
+      reason: "content_removed",
+    });
+  });
+
+  it("is due when the account was never synthesized and is stale", () => {
+    expect(isMemoryStale(afterDelete({ synthesizedAt: null }))).toBe(true);
+  });
+
+  it("a run that read after the delete clears it", () => {
+    expect(isMemoryStale(afterDelete({ synthesizedAt: ago(HOUR / 2) }))).toBe(false);
+    expect(cadenceDecision(afterDelete({ synthesizedAt: ago(HOUR / 2) }), NOW).reason).not.toBe("content_removed");
+  });
+
+  it("never below eligibility: the memory stays as delete_entry cleared it", () => {
+    expect(cadenceDecision(afterDelete({ takeCount: 2, distinctDays: 2, firstDay: "2026-10-07" }), NOW).outcome).toBe(
+      "skipped_ineligible",
+    );
+  });
+
+  it("no stale mark reads as before", () => {
+    expect(isMemoryStale(stats())).toBe(false);
+    expect(isMemoryStale(stats({ staleSince: null }))).toBe(false);
   });
 });

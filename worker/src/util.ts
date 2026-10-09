@@ -79,6 +79,8 @@ export interface TranscriptionCompletableEntry {
   status: string;
   transcript_provider_id: string | null;
   analysis_error_code: string | null;
+  /** GOO-1040: set while a single-entry delete is under way. Absent reads as null. */
+  deleting_at?: Date | string | null;
 }
 
 /** Whether a completed AssemblyAI webhook should apply to this entry row. */
@@ -87,6 +89,9 @@ export function canCompleteTranscription(
   transcriptId: string,
 ): boolean {
   if (entry.transcript !== null) return false;
+  // GOO-1040: a begun single-entry delete freezes the status; the delivery is stale, and the
+  // webhook acks it and erases the provider copy rather than fetching words it cannot store.
+  if (entry.deleting_at != null) return false;
   if (entry.transcript_provider_id !== transcriptId) return false;
   if (entry.status === "transcribing") return true;
   return entry.status === "failed" && entry.analysis_error_code === TRANSCRIPTION_TIMEOUT_CODE;

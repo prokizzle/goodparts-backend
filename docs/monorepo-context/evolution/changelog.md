@@ -15,6 +15,20 @@
   today, keep the timestamp check. The app half, which sends the seen instant, follows once this
   migration is applied in production. Details are in `backend/context/evolution/changelog.md` and
   decision 023.
+## 2026-10-09 — Single-entry delete, worker half (GOO-1040 PR 2, decision 032)
+
+- Worker: while any entry on an account is being deleted (`entries.deleting_at` set), the worker
+  runs no model work for that account (option b). Queued pipeline, post-enrichment, prompt-seeding
+  and resynthesis messages are re-sent with a 60-second delay, never dropped. Every write fence and
+  every `chat()` and `embed()` call refuses with `DeleteBegunError`. A gate held past 30 minutes
+  sends one Sentry warning and keeps deferring; the 24h backstop (#965) bounds it. Transcription is
+  not gated.
+- Edge functions `recall-answer` and `suggest-part-names` send no derived text for such an account.
+  goodparts-web's connector hides stamped entries and withholds derived text the same way; see
+  `apps/goodparts-web/context/evolution/changelog.md`.
+- Deploy order: the worker first, then the two functions. `begin_entry_delete` still has no client
+  grant, so nothing can start a delete until PR 3. Details are in
+  `backend/context/evolution/changelog.md` and decision 032.
 
 ## 2026-10-09 — Single-entry delete, backend half (GOO-1040 PR 1, decision 032)
 

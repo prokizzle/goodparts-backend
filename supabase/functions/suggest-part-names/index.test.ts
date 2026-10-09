@@ -485,7 +485,10 @@ interface TableReply {
   body: unknown;
 }
 
-function stubRoutes(clock: { now: number }, tables: { parts?: TableReply; entryParts?: TableReply } = {}) {
+function stubRoutes(
+  clock: { now: number },
+  tables: { parts?: TableReply; entryParts?: TableReply; entries?: TableReply } = {},
+) {
   const rpcBodies: Record<string, unknown>[] = [];
   const chatBodies: Record<string, unknown>[] = [];
   const urls: string[] = [];
@@ -507,6 +510,10 @@ function stubRoutes(clock: { now: number }, tables: { parts?: TableReply; entryP
     if (url.includes('/rest/v1/entry_parts')) {
       if (tables.entryParts) return canned(tables.entryParts);
       return reply([{ quote: 'I keep every list up to date' }]);
+    }
+    if (url.includes('/rest/v1/entries')) {
+      if (tables.entries) return canned(tables.entries);
+      return reply([]);
     }
     if (url.includes('/openai/v1/chat/completions')) {
       chatBodies.push(JSON.parse(String(init?.body)));
@@ -653,9 +660,19 @@ const inlineBody = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-/** Paths of the content tables the inline path must never read. */
+/**
+ * Paths of the content tables the inline path must never read. GOO-1040's begun-delete check
+ * (entries, ids only) reads no content and is left out; its own tests look for it.
+ */
+const isBegunDeleteCheck = (url: string) => {
+  const u = new URL(url);
+  return u.pathname === '/rest/v1/entries' && u.searchParams.get('select') === 'id';
+};
 const tableReads = (urls: string[]) =>
-  urls.map((url) => new URL(url).pathname).filter((path) => path.startsWith('/rest/v1/') && !path.startsWith('/rest/v1/rpc/'));
+  urls
+    .filter((url) => !isBegunDeleteCheck(url))
+    .map((url) => new URL(url).pathname)
+    .filter((path) => path.startsWith('/rest/v1/') && !path.startsWith('/rest/v1/rpc/'));
 
 /** Run one request through the handler against stubRoutes; returns the response and the traffic. */
 async function runInline(body: unknown, tables: Parameters<typeof stubRoutes>[1] = {}) {
@@ -695,6 +712,78 @@ Deno.test('the legacy ids-only body still reads parts and entry_parts (until GOO
   const out = await runInline({ partId: 'p1' });
   assertEquals(out.status, 200);
   assertEquals(tableReads(out.urls), ['/rest/v1/parts', '/rest/v1/entry_parts']);
+});
+
+Deno.test('legacy: the quotes read leaves out an entry under a begun delete (GOO-1040)', async () => {
+  const out = await runInline({ partId: 'p1' });
+  assertEquals(out.status, 200);
+  const quotes = decodeURIComponent(out.urls.find((u) => u.includes('/rest/v1/entry_parts'))!);
+  assertEquals(quotes.includes('entries!inner(deleting_at)'), true, quotes);
+  assertEquals(quotes.includes('entries.deleting_at=is.null'), true, quotes);
+});
+
+// GOO-1040, decision 032 option (b): while any delete is begun on the account, no part description
+// is sent, inline or legacy. Which parts a doomed entry fed is not readable here (entry_part_unlinks
+// has no grant), and the inline body cannot say who wrote a description. Quotes stay: raw text,
+// with a stamped entry's own left out by the legacy read.
+const DESC = 'Keeps the lists the doomed take described';
+const describedPart: TableReply = {
+  status: 200,
+  body: [{ name: 'Part', role_category: 'manager', description: DESC }],
+};
+const BEGUN: TableReply = { status: 200, body: [{ id: 'e1' }] };
+
+const begunCheck = (urls: string[]) => urls.filter(isBegunDeleteCheck).map((u) => decodeURIComponent(u));
+
+Deno.test('legacy: no description is sent while a delete is begun on the account (GOO-1040)', async () => {
+  const out = await runInline({ partId: 'p1' }, { parts: describedPart, entries: BEGUN });
+  assertEquals(out.status, 200);
+  assert(!out.userMessage.includes(DESC), out.userMessage);
+  assert(out.userMessage.includes('desc: (none)'), out.userMessage);
+  const [check] = begunCheck(out.urls);
+  assert(check?.includes('select=id') && check.includes('deleting_at=not.is.null'), String(check));
+  // Scoped to the caller by its own filter, not by RLS alone.
+  assert(/user_id=eq\./.test(check ?? ''), String(check));
+});
+
+Deno.test('legacy: the description is sent when no delete is begun (control)', async () => {
+  const out = await runInline({ partId: 'p1' }, { parts: describedPart });
+  assertEquals(out.status, 200);
+  assert(out.userMessage.includes(DESC), out.userMessage);
+});
+
+Deno.test('legacy: a failed begun-delete check is 500 lookup_failed, with no model call', async () => {
+  const out = await runInline({ partId: 'p1' }, { parts: describedPart, entries: POSTGREST_ERROR });
+  assertEquals(out.status, 500);
+  assertEquals(out.json, { error: 'lookup_failed' });
+  assertEquals(out.chatCalls, 0);
+});
+
+Deno.test('inline: no description is sent while a delete is begun on the account (GOO-1040)', async () => {
+  const out = await runInline(inlineBody(), { entries: BEGUN });
+  assertEquals(out.status, 200);
+  assert(!out.userMessage.includes('Sorts the shelves by colour'), out.userMessage);
+  assert(out.userMessage.includes('desc: (none)'), out.userMessage);
+  assertEquals(begunCheck(out.urls).length, 1);
+  assertEquals(tableReads(out.urls), []);
+});
+
+Deno.test('inline: a description alone under a begun delete is insufficient, with no model call', async () => {
+  const out = await runInline(inlineBody({ quotes: [] }), { entries: BEGUN });
+  assertEquals(out.json, { suggestions: [], source: 'insufficient' });
+  assertEquals(out.chatCalls, 0);
+});
+
+Deno.test('inline: a failed begun-delete check is 500 lookup_failed, with no model call', async () => {
+  const out = await runInline(inlineBody(), { entries: POSTGREST_ERROR });
+  assertEquals(out.status, 500);
+  assertEquals(out.json, { error: 'lookup_failed' });
+  assertEquals(out.chatCalls, 0);
+});
+
+Deno.test('inline: no description, no begun-delete check', async () => {
+  const out = await runInline(inlineBody({ part: { name: 'Part', description: null } }), { entries: BEGUN });
+  assertEquals(begunCheck(out.urls), []);
 });
 
 // The legacy reads moved into readPartEvidence (PartEvidence | Response); its error replies are

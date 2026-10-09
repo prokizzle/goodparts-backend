@@ -45,6 +45,7 @@ import { failEntryAndJob, sql } from "../db.ts";
 import { chat } from "../llm.ts";
 import { captureError } from "../sentry.ts";
 import type { StageContext } from "../stages/types.ts";
+import { DeleteBegunError } from "../stages/entry-alive-fence.ts";
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -244,6 +245,20 @@ describe("summarizePersonsStage.run — one person's chat() rejecting (I1)", () 
       userId: "u1",
     });
   });
+  // GOO-1040 (Copilot, PR #967): the model gate's refusal is not one person's failure. Degrading it
+  // to PERSON_FAILED let the stage carry on and reported a refusal as a stage failure.
+  it("rethrows a begun delete from one person's chat() instead of degrading it", async () => {
+    const writes: { personId: string; summary: string }[] = [];
+    installSqlMock(writes);
+    vi.mocked(chat).mockImplementation(async (opts) => {
+      if (opts.user.startsWith("SUBJECT: Bob")) throw new DeleteBegunError("u1", 0);
+      const name = opts.user.match(/^SUBJECT: (\S+)/)?.[1] ?? "?";
+      return JSON.stringify({ summary: `${name} shows up as a steady presence.` });
+    });
+    await expect(summarizePersonsStage.run(CTX)).rejects.toBeInstanceOf(DeleteBegunError);
+    expect(writes).toEqual([]);
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+  });
 });
 
 describe("the roster load is fatal, not per-person (review catch on #482)", () => {
@@ -291,5 +306,125 @@ describe("the roster load is fatal, not per-person (review catch on #482)", () =
     await summarizePersonsStage.run(CTX2);
 
     expect(rosterReads).toHaveLength(1);
+  });
+});
+
+describe("summarizePersons — the fenced writes (GOO-1040)", () => {
+  const PEOPLE = ["Alice", "Bob", "Carol", "Dave"].map((name, i) => ({
+    id: `p${i}`,
+    name,
+    kind: "person",
+    relationship: null,
+    frequency: 1,
+  }));
+
+  /** A fenced run: every write goes through sql.begin, the account lock and the epoch re-read. */
+  function installFencedSql(epochNow: () => number) {
+    const calls = { begins: 0, locks: 0, writes: [] as string[] };
+    (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("");
+      if (text.includes("lock_account_for_write")) {
+        calls.locks++;
+        return [];
+      }
+      if (text.includes("content_epoch")) return [{ content_epoch: epochNow() }];
+      if (text.includes("from public.entries where id")) return [{ "?column?": 1 }];
+      if (text.includes("ep.context, ep.triggered_parts")) return [{ context: "They called.", triggered_parts: [] }];
+      if (text.includes("update public.persons set summary")) {
+        calls.writes.push(values[1] as string);
+        return [];
+      }
+      return [];
+    }));
+    (sql as unknown as { begin: unknown }).begin = vi.fn(async (fn: (tx: unknown) => unknown) => {
+      calls.begins++;
+      return fn(sql);
+    });
+    return calls;
+  }
+
+  const FENCE = { entryId: "e1", userId: "u1", contentEpoch: { userId: "u1", value: 1 } };
+
+  it("writes every person's summary in one transaction: one account lock, one epoch check", async () => {
+    const calls = installFencedSql(() => 1);
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "steady" }));
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+
+    await summarizePersons(PEOPLE, null, FENCE);
+
+    expect(calls.writes.sort()).toEqual(["p0", "p1", "p2", "p3"]);
+    // Not one pooled transaction per person, each queued on the same account lock.
+    expect(calls.begins).toBe(1);
+    expect(calls.locks).toBe(1);
+  });
+
+  it("writes nothing at all once the epoch moved, and rethrows the abort", async () => {
+    const calls = installFencedSql(() => 2);
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "steady" }));
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+    const { ContentEpochMovedError } = await import("../stages/entry-alive-fence.ts");
+
+    await expect(summarizePersons(PEOPLE, null, FENCE)).rejects.toBeInstanceOf(ContentEpochMovedError);
+    expect(calls.writes).toEqual([]);
+    expect(vi.mocked(captureError)).not.toHaveBeenCalled();
+  });
+});
+
+describe("summarizePersons — requireSummary for the resynthesis (GOO-1040)", () => {
+  const PEOPLE = [
+    { id: "p-alice", name: "Alice", kind: "person", relationship: null, frequency: 1 },
+    { id: "p-bob", name: "Bob", kind: "person", relationship: null, frequency: 1 },
+  ];
+  const FENCE = { entryId: "", userId: "u1", contentEpoch: { userId: "u1", value: 1 }, accountScoped: true };
+
+  function installSql(mentionsFor: (personId: string) => { context: string; triggered_parts: string[] }[]) {
+    const writes: string[] = [];
+    (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray, ...values: unknown[]) => {
+      const text = strings.join("");
+      if (text.includes("content_epoch")) return [{ content_epoch: 1 }];
+      if (text.includes("ep.context, ep.triggered_parts")) return mentionsFor(values[0] as string);
+      if (text.includes("update public.persons set summary")) {
+        writes.push(values[1] as string);
+        return [];
+      }
+      return [];
+    }));
+    (sql as unknown as { begin: unknown }).begin = vi.fn(async (fn: (tx: unknown) => unknown) => fn(sql));
+    return writes;
+  }
+
+  it("returns a person with mentions but an unusable reply as failed, so the cleared summary is re-sent", async () => {
+    const writes = installSql(() => [{ context: "They called.", triggered_parts: [] }]);
+    vi.mocked(chat).mockImplementation(async (opts) =>
+      opts.user.startsWith("SUBJECT: Bob") ? "not json at all" : JSON.stringify({ summary: "steady" }),
+    );
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+
+    expect(await summarizePersons(PEOPLE, null, FENCE, { requireSummary: true })).toEqual(["p-bob"]);
+    expect(writes).toEqual(["p-alice"]);
+  });
+
+  it("treats an empty summary as unusable too", async () => {
+    installSql(() => [{ context: "They called.", triggered_parts: [] }]);
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "" }));
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+
+    expect((await summarizePersons(PEOPLE, null, FENCE, { requireSummary: true })).sort()).toEqual(["p-alice", "p-bob"]);
+  });
+
+  it("a person with no surviving mention has nothing to rebuild and is not failed", async () => {
+    installSql((id) => (id === "p-alice" ? [{ context: "They called.", triggered_parts: [] }] : []));
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "steady" }));
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+
+    expect(await summarizePersons(PEOPLE, null, FENCE, { requireSummary: true })).toEqual([]);
+  });
+
+  it("without the option an unusable reply stays best-effort, as in post-enrichment", async () => {
+    installSql(() => [{ context: "They called.", triggered_parts: [] }]);
+    vi.mocked(chat).mockResolvedValue("not json at all");
+    const { summarizePersons } = await import("../stages/summarize-persons.ts");
+
+    expect(await summarizePersons(PEOPLE, null, FENCE)).toEqual([]);
   });
 });

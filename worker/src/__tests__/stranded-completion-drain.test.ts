@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// GOO-1040: the begun-delete gate (account-delete-gate.ts) lets every message through here.
+vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async () => "proceed") }));
+
 /**
  * The worker half of the stranded-completion recovery (GOO-685).
  *
@@ -24,6 +27,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => null),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),

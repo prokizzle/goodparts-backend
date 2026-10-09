@@ -182,6 +182,8 @@ export async function readRecallEvidence(
           left join public.entry_imports i on i.id = e.import_id
          where e.user_id = ${userId}
            and e.status = 'enriched'
+           -- GOO-1040: an entry under a begun delete is never recall evidence.
+           and e.deleting_at is null
            and ${vector} is not null
            and e.summary is not null
            and coalesce(i.source_kind, e.source) = any(${provenance}::text[])

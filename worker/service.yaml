@@ -7,8 +7,8 @@
 # Until this file existed, the only thing in the repo describing the deployed service was a
 # Dockerfile ending in `EXPOSE 8080`, which makes it read like an HTTP service that scales on
 # request volume. It is not. It is a PGMQ **pull worker**: `worker/src/worker.ts:runLoop`
-# polls four queues in a fixed order (transcription, entry_pipeline, post_enrichment,
-# seed_prompts) and sleeps `IDLE_POLL_MS` (2s) whenever a pass drains nothing. The HTTP server
+# polls five queues in a fixed order (transcription, entry_pipeline, post_enrichment,
+# seed_prompts, resynthesis) and sleeps `IDLE_POLL_MS` (2s) whenever a pass drains nothing. The HTTP server
 # exists for `GET /health` and for two inbound webhooks it cannot function without; no request
 # ever drives the pipeline.
 #

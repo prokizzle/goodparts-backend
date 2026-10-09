@@ -38,7 +38,7 @@ import {
   recordLlmCall,
   TransientError,
 } from './compose.ts';
-import { type VerifiedEvidence, verifyEvidence, verifyInlineEvidence } from './evidence.ts';
+import { type VerifiedEvidence, verifyEvidence, verifyInlineEvidenceLive } from './evidence.ts';
 import { releaseRecallQuota, reserveRecallQuota } from './quota.ts';
 
 /**
@@ -136,7 +136,7 @@ async function giveBack(admin: SupabaseClient, uid: string, reservedAt: number):
 /** The evidence that survives the reader rules: from the body itself, or (legacy) from the tables. */
 function verify(user: SupabaseClient, admin: SupabaseClient, uid: string, body: ParsedRecallBody): Promise<VerifiedEvidence> {
   if (body.mode === 'inline') {
-    return Promise.resolve(verifyInlineEvidence(body.request.evidence, body.request.withheldNames));
+    return verifyInlineEvidenceLive(user, uid, body.request.evidence, body.request.withheldNames);
   }
   // GOO-1036: remove (the legacy body's table reads)
   return verifyEvidence(user, admin, uid, body.request.evidence);

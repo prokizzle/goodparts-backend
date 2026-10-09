@@ -1,5 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// GOO-1040: the begun-delete gate (account-delete-gate.ts) lets every message through here.
+vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async () => "proceed") }));
+
 // Same mock shape as worker-concurrency.test.ts: worker.ts's module graph pulls in db.ts
 // (directly and transitively via observability.ts), pipeline.ts, and stages/seed-prompts.ts,
 // so the db.ts mock must cover every binding any of them import or ESM named-import
@@ -17,6 +20,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => ({ status: "running", attempt: 1 })),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),

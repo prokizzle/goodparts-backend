@@ -11,6 +11,7 @@ vi.mock("../db.ts", () => ({
   closeDb: vi.fn(async () => {}),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   retireMessage: vi.fn(async () => {}),
   enqueue: vi.fn(async () => {}),
   // Default = an entry genuinely awaiting THIS transcription. transcript is `null`
@@ -627,5 +628,45 @@ describe("handleTranscriptionWebhook", () => {
     expect(failEntryAndJob).not.toHaveBeenCalled();
     expect(deleteTranscript).toHaveBeenCalledWith("t_1");
     expect(status()).toBe(200);
+  });
+});
+
+// GOO-1040: begin_entry_delete freezes the entry's status (entry_deleting, P0001). A late webhook
+// for it is a stale delivery: acked "ignored", never a 500 that AssemblyAI retries, and the
+// provider copy is still erased.
+describe("handleTranscriptionWebhook under a begun single-entry delete", () => {
+  const deleting = {
+    id: "11111111-1111-1111-1111-111111111111",
+    user_id: "u1",
+    transcript: null as string | null,
+    cleaned_transcript: null,
+    status: "failed",
+    transcript_provider_id: "t_1",
+    analysis_error: null,
+    analysis_error_code: "transcription_timeout",
+    deleting_at: "2026-10-08T00:00:00Z",
+  };
+
+  it("acks a late completion as ignored without fetching or writing, and erases the transcript", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce(deleting);
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"completed"}' });
+    const { res, status, body } = makeRes();
+    await handleTranscriptionWebhook(req, res);
+    expect(fetchTranscriptText).not.toHaveBeenCalled();
+    expect(completeTranscription).not.toHaveBeenCalled();
+    expect(deleteTranscript).toHaveBeenCalledWith("t_1");
+    expect(status()).toBe(200);
+    expect(body()).toBe("ignored");
+  });
+
+  it("acks a late error delivery as ignored without failing the frozen entry", async () => {
+    vi.mocked(getEntry).mockResolvedValueOnce({ ...deleting, status: "transcribing", analysis_error_code: null });
+    const req = makeReq({ headers: AUTH, body: '{"transcript_id":"t_1","status":"error"}' });
+    const { res, status, body } = makeRes();
+    await handleTranscriptionWebhook(req, res);
+    expect(failTranscription).not.toHaveBeenCalled();
+    expect(deleteTranscript).toHaveBeenCalledWith("t_1");
+    expect(status()).toBe(200);
+    expect(body()).toBe("ignored");
   });
 });

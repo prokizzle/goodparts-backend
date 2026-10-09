@@ -2,6 +2,7 @@ import { sql } from "./db.ts";
 import { embeddingColumns } from "./embedding-width.ts";
 import { embed, toVectorLiteral } from "./llm.ts";
 import { captureError } from "./sentry.ts";
+import { rethrowIfFenced } from "./stages/entry-alive-fence.ts";
 
 /**
  * Fill in the embeddings for the shared IFS archetype corpus (GOO-333).
@@ -85,6 +86,8 @@ export async function backfillCorpusEmbeddings(
       `;
       written++;
     } catch (err) {
+      // Runs for no account, so the model gate never refuses it; held to the rule all the same.
+      rethrowIfFenced(err);
       // One archetype that will not embed must not stop the other twenty. It stays null,
       // stays invisible to search, and is picked up by the next run.
       failed++;

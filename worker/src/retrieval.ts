@@ -87,6 +87,8 @@ export async function retrieveSimilarEntries(
           from public.entries
          where user_id = ${userId}
            and status = 'enriched'
+           -- GOO-1040: an entry being deleted is never an echo or a synthesis input.
+           and deleting_at is null
            and ${vector} is not null
            and summary is not null
            and not (id = any(${excludeIds}::uuid[]))

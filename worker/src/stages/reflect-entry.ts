@@ -4,6 +4,7 @@ import { sql } from "../db.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthConsent, type DepthVerdict } from "./depthGate.ts";
+import type { ContentEpoch } from "./entry-alive-fence.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { letterReflectionInstruction, normalizeLetter, type Letter, type LetterRow } from "./letterMode.ts";
 import type { Stage } from "./types.ts";
@@ -414,6 +415,7 @@ async function writeReflection(
   guessedOwner: string,
   reflection: string | null,
   generation: number | null,
+  epoch?: ContentEpoch,
 ): Promise<void> {
   await writeUnderEntryOwner(entryId, guessedOwner, undefined, async (tx) => {
     if (generation !== null) {
@@ -423,7 +425,7 @@ async function writeReflection(
       if (newer.length > 0) return;
     }
     await tx`update public.entries set reflection = ${reflection} where id = ${entryId}`;
-  });
+  }, epoch);
 }
 
 export const reflectEntryStage: Stage = {
@@ -487,6 +489,8 @@ export const reflectEntryStage: Stage = {
       console.warn("reflect-entry: dropped a reflection that named an unlisted part", ctx.entryId);
       reflection = null;
     }
-    await writeReflection(ctx.entryId, owner, reflection, generation);
+    // GOO-1040: the reflection is written from earlier entries' summaries (the echoes), so it is
+    // fenced on the epoch the run read. Clearing one (the two calls above) reads nothing and is not.
+    await writeReflection(ctx.entryId, owner, reflection, generation, ctx.contentEpoch);
   },
 };

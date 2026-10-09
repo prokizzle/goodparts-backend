@@ -1,4 +1,5 @@
 import { sql } from "./db.ts";
+import { captureError } from "./sentry.ts";
 import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 
 // The worker's half of processing_withdrawals (GOO-685). Gates read the same
@@ -488,6 +489,16 @@ export async function reserveTranscriptionSubmission(
         ) as withdrawn
       `;
       if (active[0]?.withdrawn) return "stop" as const;
+      // GOO-1040: a take under a begun single-entry delete is never sent to the provider. The
+      // claim trigger keeps the worker from claiming its job once the stamp has committed, and
+      // begin_entry_delete refuses a running job, so this is the last line: the audio is about
+      // to be removed and its entry deleted, and a submit would put a fresh copy at AssemblyAI.
+      // Stale, so the drain retires the message; the recovery sweep releases the job to
+      // 'pending' for delete_entry or for cancel_entry_delete to re-drive.
+      const deleting = await tx<{ deleting: boolean }[]>`
+        select deleting_at is not null as deleting from public.entries where id = ${entryId}
+      `;
+      if (deleting[0]?.deleting) return "stale" as const;
       // The reservation itself. Guarded on the generation this run claimed at, so a
       // reanalysis or the recovery sweep that reset the job in between is not re-stamped
       // as though this run still owned it.
@@ -597,6 +608,9 @@ export async function withholdCompletedTranscription(
            status = 'transcribing'
            or (status = 'failed' and analysis_error_code = ${TRANSCRIPTION_TIMEOUT_CODE})
          )
+         -- GOO-1040: as completeTranscription. A begun delete freezes the status, so a late
+         -- completion is stale: the webhook acks it and erases the provider copy.
+         and deleting_at is null
       returning id
     `;
     if (rows.length === 0) return "stale" as const;
@@ -685,6 +699,7 @@ export async function confirmEnforcedCollectionWithdrawals(): Promise<number> {
 }
 
 async function confirmOneCollectionWithdrawal(id: string, userId: string): Promise<boolean> {
+  let droppedResynthesis: { part_ids?: unknown; person_ids?: unknown }[] = [];
   const stamped = await sql.begin(async (tx) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
 
@@ -730,6 +745,22 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
 
     if (live[0].effective_at !== null) return false;
 
+    // GOO-1040: the drain drops every resynthesis for a withdrawn account (queueWithdrawalAction),
+    // but only once it can read it, and a step-retry or epoch-abort re-send waits under a pgmq
+    // delay of up to an hour (stepRetryDelaySeconds). The readiness check below sees that copy
+    // and would hold the episode unconfirmed for the whole delay. A copy no delivery has read
+    // (read_ct 0) is no work in flight, so it is dropped here, under the account lock, as the
+    // drain would drop it. A leased copy (read_ct > 0) may be a run in progress and still holds
+    // the episode until its drain retires it. pgmq.read locks rows it leases, so a lease racing
+    // this delete either wins (read_ct is 1 when the delete re-checks the row) or skips it.
+    const dropped = await tx<{ message: { part_ids?: unknown; person_ids?: unknown } }[]>`
+      delete from pgmq.q_resynthesis q
+       where q.read_ct = 0
+         and public.pgmq_payload(q.message)->>'user_id' = ${userId}
+      returning public.pgmq_payload(q.message) as message
+    `;
+    droppedResynthesis = Array.isArray(dropped) ? dropped.map((r) => r.message ?? {}) : [];
+
     const ready = await tx<{ id: string }[]>`
       select w.id
         from public.processing_withdrawals w
@@ -766,6 +797,13 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
          )
          and not exists (
            select 1 from pgmq.q_seed_prompts q
+            where public.pgmq_payload(q.message)->>'user_id' = w.user_id::text
+         )
+         -- GOO-1040: a queued resynthesis is LLM work for the account, like seed_prompts. Every
+         -- copy no delivery has read was dropped above, delayed or not; what is left is leased,
+         -- and its drain drops it (queueWithdrawalAction), so this clears on a later pass.
+         and not exists (
+           select 1 from pgmq.q_resynthesis q
             where public.pgmq_payload(q.message)->>'user_id' = w.user_id::text
          )
          -- The other half of reserveTranscriptionSubmission. A recently-touched job on an
@@ -942,5 +980,17 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
     }
     return true;
   });
+  // After the commit: the drops are what it made durable, whatever the readiness answer was.
+  for (const message of droppedResynthesis) reportDroppedResynthesis(userId, message);
   return stamped === true;
+}
+
+/** The same Sentry warning the drain sends when it drops a resynthesis for a withdrawn account. */
+function reportDroppedResynthesis(userId: string, message: { part_ids?: unknown; person_ids?: unknown }): void {
+  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").join(",") : "");
+  captureError(
+    new Error("resynthesis dropped under a collection withdrawal: what the delete cleared stays cleared"),
+    { flow: "resynthesisDropped", userId, partIds: ids(message.part_ids), personIds: ids(message.person_ids) },
+    "warning",
+  );
 }

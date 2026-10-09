@@ -291,7 +291,11 @@ export async function handleTranscriptionWebhook(req: http.IncomingMessage, res:
     // being discarded. Error deliveries stay strict ('transcribing' only) so a late
     // error callback cannot destroy a recovered or enriched entry.
     const awaitingError =
-      entry.status === "transcribing" && entry.transcript_provider_id === payload.transcriptId;
+      entry.status === "transcribing" &&
+      entry.transcript_provider_id === payload.transcriptId &&
+      // GOO-1040: a begun single-entry delete freezes the status, so the error delivery is
+      // stale: ack it and erase the provider copy rather than fail a frozen row (500 forever).
+      entry.deleting_at == null;
     const awaitingCompletion = canCompleteTranscription(entry, payload.transcriptId);
     if (payload.status !== "completed" && payload.status !== "error") {
       // NON-TERMINAL delivery. AssemblyAI's status vocabulary is

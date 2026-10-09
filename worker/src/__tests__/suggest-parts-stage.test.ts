@@ -248,7 +248,7 @@ describe("writing suggestions", () => {
     vi.mocked(chat).mockResolvedValue(answer([critic, dreamer]));
     await suggestPartsStage.run(ctx());
 
-    expect(writeUnderEntryOwner).toHaveBeenCalledWith("e-1", "u-1", undefined, expect.any(Function));
+    expect(writeUnderEntryOwner).toHaveBeenCalledWith("e-1", "u-1", undefined, expect.any(Function), undefined);
     const inserts = suggestionWrites();
     expect(inserts).toHaveLength(2);
     expect(inserts.every((c) => c.text.startsWith("insert into public.part_suggestions"))).toBe(true);

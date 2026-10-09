@@ -1,5 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 
+// GOO-1040: the begun-delete gate (account-delete-gate.ts) lets every message through here.
+vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async () => "proceed") }));
+
 // worker.ts's module graph pulls in db.ts (directly, and transitively via
 // observability.ts's `import { sql } from "./db.ts"`), pipeline.ts, and
 // stages/seed-prompts.ts. Mock pattern copied from transcription-webhook.test.ts,
@@ -22,6 +25,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => "running"),
   readJobs: vi.fn(async () => []),
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
@@ -243,7 +247,7 @@ describe("drainPostEnrichment concurrency", () => {
     await drainPostEnrichment();
 
     expect(processPostEnrichment).toHaveBeenCalledTimes(1);
-    expect(processPostEnrichment).toHaveBeenCalledWith(m1.entryId, USER_A, undefined, 7, 3);
+    expect(processPostEnrichment).toHaveBeenCalledWith(m1.entryId, USER_A, undefined, 7, 3, 0);
   });
 
   it("processes messages from DIFFERENT users with overlap, not serially", async () => {

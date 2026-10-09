@@ -35,6 +35,7 @@ vi.mock("../db.ts", () => ({
   getJobStatus: vi.fn(async () => "running"),
   readJobs: h.readJobs,
   readSeedJobs: vi.fn(async () => []),
+  readResynthesisJobs: vi.fn(async () => []),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
