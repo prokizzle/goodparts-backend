@@ -121,6 +121,17 @@
   `claims` changed. A hook that rewrites `amr` fails it.
 - Comment-only migration `*_access_token_hook_keeps_amr.sql` restates the hook's function
   comment with the rule; a test pins it. No behaviour, grant or owner change.
+## 2026-10-08 — The pgmq purges work on a mixed-case queue (GOO-1043)
+
+- `purge_pgmq_for_user` (account deletion), `purge_pgmq_archives` (hourly retention) and
+  `purge_pgmq_orphans` built a queue's table names as `'q_' || queue_name` and quoted them with
+  `%I`, which keeps the case. pgmq lowercases them (`pgmq.format_table_name`), so a queue named
+  with a capital letter made all three fail with 42P01. They now use `pgmq.format_table_name`.
+  Every queue today is lowercase, so production never hit it.
+- New migration `*_pgmq_purges_format_table_name.sql` restates the three from
+  `pg_get_functiondef` with only the table-name expressions changed, and restates their revokes
+  unchanged (the ACL stays the owner's). `pgmq_mixed_case_queue_test.sql` creates a mixed-case
+  queue and runs all three against it.
 
 ## 2026-10-08 — The worker writes analysis error codes and fixed copy, never free text (GOO-1039 PR A, decision 031 item 4)
 
