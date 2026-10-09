@@ -51,7 +51,7 @@ changing the wording; any other wording needs App Compliance's review first.
 >   error-monitoring service, which are removed when that service's retention period ends. We filter
 >   these reports to leave out your journal content.
 > - We keep a record that you asked for deletion and what we deleted, without any journal content,
->   so we can show we honoured your request.
+>   so we can show we honoured your request. Our privacy policy explains how long we keep it.
 >
 > Data an app keeps in its own storage on your device, or a separate cloud sync inside BecomingOne or
 > Simple Rituals, is not part of this account and is not affected. You can delete it from inside that
