@@ -338,6 +338,80 @@ person, while `delete_entry` runs.
 - A completed take's provider transcript: its id is cleared and the copy erased when the
   transcript is written, so nothing is left to re-check (`erased_at_processing`).
 
+### 24h stamp backstop
+
+PR 2's worker defers all model work for an account while any of its entries is stamped, so a stamp
+nobody finishes or cancels (the app killed between `begin_entry_delete` and `delete_entry`, a
+`kept` answer never retried, a user who never opens the app again to let its launch sweep run)
+would hold the account's processing indefinitely. `*_entry_delete_stamp_backstop.sql` bounds that.
+
+- **Path.** `cancel_entry_delete`'s body moved, unchanged, into `private.cancel_entry_delete_for(uid,
+  entry)`; the RPC keeps its checks, signature, grants and answers and calls it. The sweep
+  `private.expire_entry_delete_stamps(p_limit default 50)` cancels each stamp older than
+  `private.entry_delete_stamp_backstop_age()` (24 hours, the one place it is written) through that
+  same body, so a backstop cancel and a user's cancel cannot diverge: epoch bump, memory stale,
+  resynthesis of the entry's parts and persons, the held post-enrichment re-sent, a parked take
+  failed or re-driven.
+- **Locking.** Each account is taken with `try_lock_account_for_write` (GOO-685), never waited on:
+  an account `begin_entry_delete`, `delete_entry` or a claim holds is skipped this run, so the sweep
+  cannot deadlock with them or cancel under a running `delete_entry`. Under the lock it reads the
+  stamp again and skips an entry deleted or cancelled meanwhile. Account, then entry row, as
+  begin takes them. Each cancel runs in its own subtransaction: one that fails rolls back alone.
+  The account lock is taken outside that subtransaction (a rolled-back subtransaction releases the
+  locks taken inside it), so it is still held when the failure is recorded and no `delete_entry`
+  can remove the entry in between; the failure marker
+  (`private.record_entry_delete_backstop_failure`) records nothing for a gone entry and never raises,
+  so one entry cannot abort the run and roll back the cancels before it.
+- **Grace after a re-begin.** `begin_entry_delete` keeps the first stamp, so a user who begins
+  again on a stamp already past 24 hours would be cancelled while the app removes the audio and
+  calls `delete_entry`. The trigger `entries_record_delete_begin` (AFTER UPDATE OF `deleting_at`;
+  begin and cancel are the only statements that set it, and begin's SET names it even when it keeps
+  the stamp) records each begin in `private.entry_delete_begins`, and the sweep also waits until
+  an hour after the latest begin (`private.entry_delete_stamp_backstop_grace()`). The 24 hours
+  still count from the first begin.
+- **Absolute cap.** The grace alone would let repeated begins hold the account forever: the app's
+  launch sweep re-begins on every launch, so an app relaunched hourly would never be swept. 48 hours
+  after the first begin (`private.entry_delete_stamp_backstop_cap()`, defined beside the 24 h age)
+  the stamp is cancelled whatever later begins came; the grace holds only before the cap. One
+  predicate, `private.entry_delete_stamp_due`, decides for the scan and for the re-read under the
+  lock. **An account is held at most 48 hours plus one sweep interval (15 minutes)**, longer only
+  while its account stays busy at every run or its cancel keeps failing.
+- **Bound.** Oldest stamps first, at most 50 cancels attempted a run, every 15 minutes
+  (`expire-entry-delete-stamps`,
+  its own pg_cron job rather than a step of `reconcile-abandoned-pipeline-jobs`: a cron command is
+  one transaction, and pipeline recovery for every account must not roll back with it). A stamp is
+  cancelled 24 h to 24 h 15 min after begin, later only when its account stays busy or the user
+  began again within the hour (before the cap). A cancel that fails is recorded against the entry,
+  which then waits an hour before it is tried again, so it cannot hold newer stamps back run after
+  run. The deferral applies past the cap too: it paces retries of a failing cancel, and does not
+  move the bound for a cancel that works. `p_limit` caps the cancels attempted, not the candidates
+  read: the scan goes on past busy accounts and gone entries in due order, up to `p_limit * 40`
+  candidates (2000 at the default), so a busy head cannot starve the stamps behind it. 40 because
+  an account is busy only while a writer holds it (milliseconds to seconds), so 2000 due stamps of
+  busy accounts at one instant would need that many accounts writing at once, each with a stamp
+  over a day old, while a busy or gone candidate costs one try-lock or one indexed read. The
+  account locks a run takes are held until it commits (each cancel milliseconds; a row wait is
+  capped by the function's 5 s `lock_timeout`).
+- **Counter.** A run that cleared, failed or found gone a stamp writes one
+  `entry_delete_backstop_runs` row: `cleared`, `skipped_busy`, `skipped_gone`, `failed`,
+  `invoked_by`; a run that only met busy accounts writes none. Every run, logged or not, drops rows
+  older than 90 days. Never an entry or account id; RLS on, `service_role` reads. A failed cancel logs its
+  SQLSTATE only.
+- **Cost.** A user who leaves a begun delete for more than 24 hours and an hour finds it cancelled
+  (`delete_entry` answers `delete_not_begun`) and begins again; past 48 hours that happens even to a
+  user who began again within the hour.
+- **Tests.** The steps after the scan are their own function, `private.expire_entry_delete_stamp`,
+  so the test deletes an entry, or clears its stamp, after the scan and before the step, and sees
+  `gone` (counted as `skipped_gone`) without error. An advisory lock is re-entrant within one
+  session, so busy accounts are staged through the sweep's test-only `p_treat_as_busy` argument
+  (no API role may execute the sweep; pg_cron passes nothing): 60 busy accounts ahead of one free
+  due stamp, the scan cap, and the failed cancel that keeps its account lock are pinned
+  (`delete_entry_stamp_backstop_review_test.sql`). The try-lock itself was checked by hand from a
+  second session.
+- **Ordering.** Ships after #961 (PR 1, whose migrations it follows) and before PR 3's migration
+  granting `begin_entry_delete` to `authenticated`. Until that grant no client can stamp an entry,
+  so the backstop has nothing to act on in production.
+
 ## Consequences
 
 - **Order:** this merges before the encryption contract step (GOO-1036). Checklist for GOO-1036's

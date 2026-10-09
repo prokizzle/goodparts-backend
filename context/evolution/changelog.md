@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-09 — 24h backstop for leftover entry delete stamps (GOO-1040, decision 032)
+
+- `private.expire_entry_delete_stamps`, on its own pg_cron job every 15 minutes, cancels each
+  `entries.deleting_at` stamp older than 24 hours (`private.entry_delete_stamp_backstop_age()`),
+  oldest first, at most 50 cancels attempted a run (the scan reads past busy accounts, up to 40
+  times that), so PR 2's per-account deferral cannot hold an account forever.
+- It cancels through `private.cancel_entry_delete_for`, `cancel_entry_delete`'s body moved
+  unchanged; the RPC keeps its checks, signature and grants and calls it.
+- Accounts are try-locked (an account another writer holds is skipped, never waited on), the stamp
+  is re-read under the lock, and each cancel runs in its own subtransaction with the account lock
+  held outside it; a failed one waits an hour before it is tried again, and its marker never
+  raises.
+- A stamp is also left alone for an hour after its latest begin (`private.entry_delete_begins`,
+  written by the trigger `entries_record_delete_begin`), since begin keeps the first stamp, but
+  only until 48 hours after the first begin (`private.entry_delete_stamp_backstop_cap()`): an
+  account is held at most 48 h plus one 15-minute sweep interval.
+- Counts per run go to `entry_delete_backstop_runs` (no ids; `service_role` reads; every run drops rows past 90 days).
+  Partial index `entries_deleting_at_idx`. Ships after #961 and before PR 3's `begin_entry_delete`
+  grant.
+
 ## 2026-10-09 — Delete a single entry everywhere, and check it is gone (GOO-1040 PR 1, decision 032)
 
 - **Four RPCs**, each GoodParts-only, refusing a connector token, asserting the expected caller and

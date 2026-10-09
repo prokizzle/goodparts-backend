@@ -6,7 +6,8 @@ import { newestFunctionBody, readMigrations } from './sql-definitions.mjs';
 // entries.analysis_error is codes plus fixed copy, never free text (GOO-1039, decision 031
 // item 4). The manifest is the one authority for both: the worker writes from a generated copy
 // of it, the app gets a byte-for-byte copy, and the SQL functions that write a code and a
-// sentence (the three sweeps, and cancel_entry_delete) must write the manifest's sentence for it.
+// sentence (the three sweeps, and cancel_entry_delete's shared body) must write the manifest's
+// sentence for it.
 
 const manifestUrl = new URL('../supabase/manifests/analysis-error-codes.json', import.meta.url);
 const manifest = JSON.parse(readFileSync(manifestUrl, 'utf8'));
@@ -74,10 +75,14 @@ test('the SQL sweeps write the manifest sentence for each code they write', () =
     recover_unsubmitted_transcriptions: ['transcription_retries_exhausted'],
     reconcile_abandoned_pipeline_jobs: ['pipeline_retries_exhausted'],
     // GOO-1040: a parked take whose recording the app removed before the delete was called off.
-    cancel_entry_delete: ['audio_missing'],
+    // The body cancel_entry_delete and the 24 h stamp backstop share.
+    'private.cancel_entry_delete_for': ['audio_missing'],
+    // Its public door writes no status of its own.
+    cancel_entry_delete: [],
   };
-  for (const [fn, codes] of Object.entries(expected)) {
-    const pairs = writtenPairs(newestFunctionBody(migrations, fn));
+  for (const [qualified, codes] of Object.entries(expected)) {
+    const [schema, fn] = qualified.includes('.') ? qualified.split('.') : ['public', qualified];
+    const pairs = writtenPairs(newestFunctionBody(migrations, fn, schema));
     assert.deepEqual(pairs.map((p) => p.code).sort(), [...codes].sort(), `${fn} writes other codes`);
     for (const { code, copy } of pairs) {
       assert.ok(copyOf.has(code), `${fn} writes ${code}, which the manifest does not list`);
