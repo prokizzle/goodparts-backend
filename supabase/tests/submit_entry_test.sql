@@ -221,7 +221,8 @@ select set_config('test.text_failed_id',
 
 set local role postgres;
 update public.entries
-  set status = 'failed', analysis_error = 'analyze blew up'
+  set status = 'failed', analysis_error = 'Analysis failed. Please try again.',
+      analysis_error_code = 'analysis_failed'
   where id = current_setting('test.text_failed_id')::uuid;
 update public.pipeline_jobs
   set status = 'failed', error = 'analyze blew up'
@@ -409,7 +410,8 @@ select set_config('test.goo429_readmit_id',
 
 set local role postgres;
 update public.entries
-  set status = 'failed', analysis_error = 'analyze blew up'
+  set status = 'failed', analysis_error = 'Analysis failed. Please try again.',
+      analysis_error_code = 'analysis_failed'
   where id = current_setting('test.goo429_readmit_id')::uuid;
 
 set local role authenticated;

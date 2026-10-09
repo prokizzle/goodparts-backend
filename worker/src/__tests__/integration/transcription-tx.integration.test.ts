@@ -210,7 +210,7 @@ describeDb("transcription transactions (real database)", () => {
     // real, non-matching code is what makes it prove the thing it claims to.
     const id = await seedEntry({
       status: "failed",
-      analysisError: "something else entirely",
+      analysisError: analysisErrorCopy("analysis_failed"),
       analysisErrorCode: "analysis_failed",
     });
 

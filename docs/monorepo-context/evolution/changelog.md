@@ -5,6 +5,11 @@
 - A new section, "Company knowledge: feeling-mindful-wiki", gives the wiki's location, read order and
   GoodParts pages. The wiki is the authority on business context; this repo is the authority on
   technical behaviour. Docs only.
+## 2026-10-08 — The database refuses free text in analysis_error (GOO-1039 PR B)
+
+- Two CHECKs on `entries` hold `analysis_error_code` to the manifest's codes and `analysis_error`
+  to that code's copy, or both null. A backfill maps legacy rows to codes first. Details are in
+  `backend/context/evolution/changelog.md`.
 
 ## 2026-10-08 — Analysis failures are codes plus fixed copy (GOO-1039 PR A)
 

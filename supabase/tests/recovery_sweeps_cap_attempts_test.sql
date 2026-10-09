@@ -274,7 +274,9 @@ values ('76900000-0000-0000-0000-00000000e032', '76900000-0000-0000-0000-0000000
         null, null, 'tid-769-timed-out', 'Transcription timed out. Please try again.',
         'transcription_timeout'),
        ('76900000-0000-0000-0000-00000000e033', '76900000-0000-0000-0000-000000000003', 'failed',
-        null, null, null, 'audio missing', null);
+        null, null, null,
+        'We couldn''t find the recording for this entry, so it couldn''t be analysed.',
+        'audio_missing');
 insert into public.pipeline_jobs (entry_id, user_id, stage, status, attempt)
 values ('76900000-0000-0000-0000-00000000e032', '76900000-0000-0000-0000-000000000003', 'transcribing', 'failed', 3),
        ('76900000-0000-0000-0000-00000000e033', '76900000-0000-0000-0000-000000000003', 'transcribing', 'failed', 3);

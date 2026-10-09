@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-10-08 — The database refuses free text in analysis_error (GOO-1039 PR B, decision 031 item 4)
+
+- Migration `*_analysis_error_codes_only.sql` (slot renumbered at push). It lands after PR A's
+  worker (3604acac) was deployed, so every worker failure write already passes.
+- **`private.analysis_error_copy(code)`** restates the manifest in SQL: the copy for each of the
+  11 codes, NULL for anything else. IMMUTABLE, PARALLEL SAFE, `search_path = ''`, owned by
+  postgres. `analysis-error-codes.test.mjs` (run unguarded by the required `ci` job) now also
+  requires its newest definition to map exactly the manifest's codes to exactly its copy, so a
+  manifest change without a migration restating the function fails CI. `sql-definitions.mjs`'s
+  `newestFunctionBody` takes an optional schema for it.
+- **Two CHECKs on `entries`**, added NOT VALID if absent, then validated:
+  `entries_analysis_error_code_check` (the code is one of the 11, or null) and
+  `entries_analysis_error_copy_check` (both null, or a code with exactly its copy). The pairing
+  wraps the comparison in `coalesce(..., false)`: a CHECK passes on NULL, and without it a code
+  written with no copy would slip through.
+- **Grants.** A CHECK's function runs with the privileges of the role doing the write, and an
+  UPDATE evaluates every CHECK. service_role holds INSERT and UPDATE on `entries`, so it keeps
+  EXECUTE on `analysis_error_copy`; revoking it would make every service_role write to `entries`
+  fail with 42501. anon and authenticated have no EXECUTE (they write only through SECURITY
+  DEFINER RPCs). `private.analysis_error_legacy_code` has no grants at all.
+- **Backfill.** `private.analysis_error_legacy_code(text, code)` keeps a manifest code, maps the
+  legacy sentences (`audio missing`, `Pipeline failed repeatedly…`, the old
+  `response truncated (finish_reason=length)` text, …) and maps any other error to `unknown`.
+  Failed rows get the code and its copy; an error on a non-failed row is cleared. A second run
+  touches 0 rows. It fires `entries_updated_at` and realtime. Production held 0 rows with either
+  column set.
+- **Writer audit.** Every writer sets both or nulls both: the worker's `failEntryAndJob` and
+  `failTranscription`, and the three sweeps, set both. `submit_entry` and `submit_audio_entry`
+  re-admit, `reanalyze_entry`, `parkWithdrawnMessage`, `completeTranscription` and
+  `withholdCompletedTranscription` null both.
+- **Changing a code's copy later** is a three-step rollout, recorded in the comment on
+  `private.analysis_error_copy` and in the manifest's `why`. Postgres does not re-check existing
+  rows when a CHECK's function is redefined, so a row holding the old copy would fail the pairing
+  on its next UPDATE of any column, and the worker changes copy when deployed, not when the
+  migration applies. (a) A migration first widens the pairing check (one ALTER, old or new copy),
+  then restates the function, rewrites each changed code's rows and validates; (b) deploy the worker; (c) a follow-up migration rewrites stragglers and
+  restores the strict CHECK. `analysis-error-codes.test.mjs` fails a migration that changes or
+  drops a code's copy without an UPDATE of `entries` setting `analysis_error`.
+- Tests: `analysis_error_codes_only_test.sql` covers the functions, grants, mapping, both
+  constraints (each predicate pinned with `pg_get_constraintdef`), and refusals as postgres and as
+  service_role, each naming the constraint that refuses it. It also drops the CHECKs inside its
+  transaction, seeds legacy rows, runs the migration's two backfill UPDATEs (held verbatim to the
+  migration by `analysis-error-codes.test.mjs`), checks the mapped pairs and that a second run
+  changes 0 rows, then re-adds both CHECKs from their own definitions. pgTAP and worker
+  integration fixtures that seeded free text, a code without its copy, or a code outside the
+  manifest now seed valid pairs.
+
 ## 2026-10-08 — The worker writes analysis error codes and fixed copy, never free text (GOO-1039 PR A, decision 031 item 4)
 
 - `entries.analysis_error` is rendered word for word to the person who recorded the entry. The

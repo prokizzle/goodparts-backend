@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
+import { analysisErrorCopy } from "../../analysis-error.ts";
 import { sql } from "../../db.ts";
 import {
   admitVendorErasureKinds,
@@ -294,11 +295,11 @@ describeDb("deletion_register SQL helpers", () => {
         values (${fx.userId}, 'collection', 'account_holder')
       `;
       await sql`
-        insert into public.entries (user_id, transcript, status, transcript_provider_id, analysis_error_code)
+        insert into public.entries (user_id, transcript, status, transcript_provider_id, analysis_error, analysis_error_code)
         values
-          (${fx.userId}, '', 'failed', ${timeoutProvider}, 'transcription_timeout'),
-          (${fx.userId}, '', 'failed', ${legacyFailureProvider}, 'provider_error'),
-          (${other.userId}, '', 'failed', ${noWithdrawalProvider}, 'transcription_timeout')
+          (${fx.userId}, '', 'failed', ${timeoutProvider}, ${analysisErrorCopy("transcription_timeout")}, 'transcription_timeout'),
+          (${fx.userId}, '', 'failed', ${legacyFailureProvider}, ${analysisErrorCopy("transcription_failed")}, 'transcription_failed'),
+          (${other.userId}, '', 'failed', ${noWithdrawalProvider}, ${analysisErrorCopy("transcription_timeout")}, 'transcription_timeout')
       `;
 
       expect(await confirmEnforcedCollectionWithdrawals()).toBe(0);

@@ -22,7 +22,7 @@ select throws_ok($$select public.reanalyze_entry('65900000-0000-0000-0000-000000
 select is((select status::text from public.entries where id = '65900000-0000-0000-0000-000000000002'), 'enriched', 'refusal preserves entry status');
 set local role postgres;
 select is((select status from public.pipeline_jobs where entry_id = '65900000-0000-0000-0000-000000000002'), 'done', 'refusal preserves job status');
-update public.entries set status = 'failed', analysis_error = 'failure', analysis_error_code = 'transcription_timeout' where id = '65900000-0000-0000-0000-000000000002';
+update public.entries set status = 'failed', analysis_error = 'Transcription timed out. Please try again.', analysis_error_code = 'transcription_timeout' where id = '65900000-0000-0000-0000-000000000002';
 set local role authenticated;
 select lives_ok($$select public.reanalyze_entry('65900000-0000-0000-0000-000000000002')$$, 'failed retry is free even at the cap');
 select throws_ok($$select public.reanalyze_entry('65900000-0000-0000-0000-000000000002')$$, 'P0001', 'reanalyze_daily_quota_exceeded', 'the now-pending entry cannot claim the failed exemption again');

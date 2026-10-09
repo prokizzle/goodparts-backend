@@ -51,7 +51,8 @@ select lives_ok(
 );
 
 set local role postgres;
-update public.entries set status = 'failed', analysis_error = 'analysis failed'
+update public.entries set status = 'failed', analysis_error = 'Analysis failed. Please try again.',
+       analysis_error_code = 'analysis_failed'
  where user_id = '0a510000-0000-0000-0000-0000000000a1' and client_submit_key = '7-1700000000001';
 
 set local role authenticated;

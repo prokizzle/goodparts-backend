@@ -84,6 +84,157 @@ test('the SQL sweeps write the manifest sentence for each code they write', () =
   }
 });
 
+// The (code, copy) pairs of a CASE that maps codes to sentences: `when 'code' then 'copy'`.
+// Every `when` must be such a pair, so a branch this cannot read fails rather than slips past.
+export function copyTable(body) {
+  const pairs = [...body.matchAll(/\bwhen\s+'([^']*)'\s+then\s+'((?:[^']|'')*)'/gi)]
+    .map((m) => [m[1], m[2].replaceAll("''", "'")]);
+  const whens = [...body.matchAll(/\bwhen\b/gi)].length;
+  if (whens !== pairs.length) {
+    throw new Error("a branch of the copy CASE is not a `when '<code>' then '<copy>'` pair");
+  }
+  if (/\belse\b(?!\s+null\b)/i.test(body)) {
+    throw new Error('the copy CASE gives a code outside the manifest a sentence');
+  }
+  return pairs;
+}
+
+test('copyTable reads the pairs and refuses a branch it cannot read', () => {
+  assert.deepEqual(
+    copyTable("select case p_code when 'a_b' then 'It''s gone.' when 'c' then 'D.' else null end"),
+    [['a_b', "It's gone."], ['c', 'D.']],
+  );
+  assert.throws(() => copyTable("case when p_code like 'a%' then 'x' end"), /not a `when/);
+  assert.throws(() => copyTable("case p_code when 'a' then 'x' else 'y' end"), /outside the manifest/);
+});
+
+test('the newest private.analysis_error_copy maps exactly the manifest codes to exactly its copy', () => {
+  // The two entries CHECKs read this function, so it is the database's copy of the manifest. A
+  // manifest change without a migration restating the function would let the worker write a
+  // pair the CHECKs refuse, or keep accepting a sentence the manifest dropped.
+  const migrations = readMigrations(new URL('../supabase/migrations/', import.meta.url));
+  const pairs = copyTable(newestFunctionBody(migrations, 'analysis_error_copy', 'private'));
+  const codes = pairs.map(([code]) => code);
+  assert.equal(new Set(codes).size, codes.length, 'a code is mapped twice');
+  assert.deepEqual(Object.fromEntries(pairs), Object.fromEntries(copyOf));
+});
+
+// The migrations that redefine private.analysis_error_copy so that a code's copy changes, or a
+// code is dropped, without an UPDATE of public.entries that sets analysis_error. `definitions` is
+// each migration that defines the function, oldest first, with its copyTable pairs. A code new in
+// a definition has no rows yet, so it needs no rewrite.
+export function copyChangesWithoutRewrite(definitions) {
+  const setsCopy = /\bset\b[^;]*\banalysis_error\s*=/i;
+  const widen = /\badd\s+constraint\s+entries_analysis_error_copy_check\b/i;
+  const redefine = /\bcreate\s+(?:or\s+replace\s+)?function\s+private\.analysis_error_copy\s*\(/i;
+  const found = [];
+  for (let i = 1; i < definitions.length; i += 1) {
+    const { name, sql } = definitions[i];
+    const before = new Map(definitions[i - 1].pairs);
+    const after = new Map(definitions[i].pairs);
+    const codes = [...before].filter(([code, copy]) => after.get(code) !== copy).map(([code]) => code);
+    if (codes.length === 0) continue;
+    // The pairing check must accept the old copy before the function stops returning it, or the
+    // running worker's writes are refused from the moment the function is redefined.
+    const widenAt = sql.search(widen);
+    if (widenAt < 0 || widenAt > sql.search(redefine)) {
+      found.push({ migration: name, codes, problem: 'widen-first' });
+      continue;
+    }
+    // Each changed code needs its own rewrite: an UPDATE of public.entries that sets
+    // analysis_error and names that code.
+    const rewrites = backfillStatements(sql).filter((statement) => setsCopy.test(statement));
+    const missing = codes.filter((code) => !rewrites.some((statement) => statement.includes(`'${code}'`)));
+    if (missing.length > 0) found.push({ migration: name, codes: missing, problem: 'rewrite' });
+  }
+  return found;
+}
+
+// Each `update public.entries ... ;` in a SQL text, whitespace collapsed, ending at the first
+// semicolon outside a quoted literal.
+export function backfillStatements(sql) {
+  const statements = [];
+  for (const match of sql.matchAll(/\bupdate\s+public\.entries\b/gi)) {
+    let quoted = false;
+    let end = match.index;
+    while (end < sql.length && (quoted || sql[end] !== ';')) {
+      if (sql[end] === "'") quoted = !quoted;
+      end += 1;
+    }
+    statements.push(sql.slice(match.index, end).replace(/\s+/g, ' ').trim());
+  }
+  return statements;
+}
+
+test('copyChangesWithoutRewrite flags each changed code its migration does not rewrite, and a check not widened first', () => {
+  const widen = 'alter table public.entries drop constraint entries_analysis_error_copy_check, '
+    + 'add constraint entries_analysis_error_copy_check check (true) not valid;\n';
+  const fn = 'create or replace function private.analysis_error_copy(p_code text) returns text;\n';
+  const rewriteA = "update public.entries set analysis_error = 'New.' where analysis_error_code = 'a';\n";
+  const rewriteB = "update public.entries set analysis_error = 'B2.' where analysis_error_code = 'b';\n";
+  const v1 = { name: '1_a.sql', sql: fn, pairs: [['a', 'Old.'], ['b', 'B.']] };
+  const same = { name: '2_b.sql', sql: fn, pairs: [['a', 'Old.'], ['b', 'B.']] };
+  const changed = { name: '3_c.sql', sql: widen + fn, pairs: [['a', 'New.'], ['b', 'B.']] };
+  const rewritten = { name: '3_c.sql', sql: widen + fn + rewriteA, pairs: [['a', 'New.'], ['b', 'B.']] };
+  const otherCodeOnly = { name: '3_c.sql', sql: widen + fn + rewriteB, pairs: [['a', 'New.'], ['b', 'B.']] };
+  const notWidenedFirst = { name: '3_c.sql', sql: fn + widen + rewriteA, pairs: [['a', 'New.'], ['b', 'B.']] };
+  const neverWidened = { name: '3_c.sql', sql: fn + rewriteA, pairs: [['a', 'New.'], ['b', 'B.']] };
+  const both = { name: '3_c.sql', sql: widen + fn + rewriteA, pairs: [['a', 'New.'], ['b', 'B2.']] };
+  const dropped = { name: '4_d.sql', sql: widen + fn, pairs: [['a', 'Old.']] };
+  const added = { name: '5_e.sql', sql: fn, pairs: [['a', 'Old.'], ['b', 'B.'], ['c', 'C.']] };
+  assert.deepEqual(copyChangesWithoutRewrite([v1]), []);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, same]), []);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, changed]), [{ migration: '3_c.sql', codes: ['a'], problem: 'rewrite' }]);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, rewritten]), []);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, otherCodeOnly]), [{ migration: '3_c.sql', codes: ['a'], problem: 'rewrite' }],
+    'a rewrite of another code does not count');
+  assert.deepEqual(copyChangesWithoutRewrite([v1, notWidenedFirst]), [{ migration: '3_c.sql', codes: ['a'], problem: 'widen-first' }],
+    'the pairing check must be widened before the function is redefined');
+  assert.deepEqual(copyChangesWithoutRewrite([v1, neverWidened]), [{ migration: '3_c.sql', codes: ['a'], problem: 'widen-first' }]);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, both]), [{ migration: '3_c.sql', codes: ['b'], problem: 'rewrite' }]);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, dropped]), [{ migration: '4_d.sql', codes: ['b'], problem: 'rewrite' }]);
+  assert.deepEqual(copyChangesWithoutRewrite([v1, added]), [], 'a new code has no rows to rewrite');
+});
+
+test('a migration that changes a code\'s copy also rewrites the entries rows holding the old one', () => {
+  // Postgres does not re-check existing rows when a CHECK's function is redefined. A row still
+  // holding a code's old copy then fails entries_analysis_error_copy_check on its next UPDATE,
+  // of any column. The procedure is in the comment on private.analysis_error_copy and in the
+  // manifest's why; this holds the migration that narrows the copy to rewriting those rows.
+  const migrations = readMigrations(new URL('../supabase/migrations/', import.meta.url));
+  const header = /\bcreate\s+(?:or\s+replace\s+)?function\s+private\.analysis_error_copy\s*\(/i;
+  const definitions = migrations.filter((m) => header.test(m.sql)).map((m) => ({
+    name: m.name,
+    sql: m.sql,
+    pairs: copyTable(newestFunctionBody([m], 'analysis_error_copy', 'private')),
+  }));
+  assert.ok(definitions.length > 0, 'no migration defines private.analysis_error_copy');
+  assert.deepEqual(copyChangesWithoutRewrite(definitions), []);
+});
+
+test('backfillStatements reads each UPDATE of public.entries, whitespace collapsed', () => {
+  assert.deepEqual(
+    backfillStatements("select 1;\nupdate public.entries\n   set a = 'x;y'\n where b;\nupdate public.other set c = 1;"),
+    ["update public.entries set a = 'x;y' where b"],
+  );
+});
+
+test('the pgTAP suite runs the migration\'s backfill verbatim', () => {
+  // analysis_error_codes_only_test.sql seeds legacy rows and runs the backfill twice. It restates
+  // the two UPDATEs, so a change to either in the migration must be made there too.
+  const dir = new URL('../supabase/migrations/', import.meta.url);
+  const migration = readMigrations(dir).find((m) => m.name.endsWith('_analysis_error_codes_only.sql'));
+  assert.ok(migration, 'no *_analysis_error_codes_only.sql migration');
+  const statements = backfillStatements(migration.sql);
+  assert.equal(statements.length, 2, 'the backfill is two UPDATEs of public.entries');
+  const suite = readFileSync(
+    new URL('../supabase/tests/analysis_error_codes_only_test.sql', import.meta.url), 'utf8');
+  const inSuite = backfillStatements(suite);
+  for (const statement of statements) {
+    assert.ok(inSuite.includes(statement), `the pgTAP suite does not run: ${statement}`);
+  }
+});
+
 test('the required ci job runs this file on every PR, with no skip condition', () => {
   // backend-scripts.yml is path-filtered and optional, and auto-merge waits only for ci, deps
   // and actionlint. generate-app-contracts --check proves the copies match the manifest, not

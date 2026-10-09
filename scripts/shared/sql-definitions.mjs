@@ -19,14 +19,14 @@ function lastMatch(pattern, sql) {
   return [...sql.matchAll(pattern)].at(-1) ?? null;
 }
 
-/** The body of the newest `create [or replace] function public.<name>(`. */
-export function newestFunctionBody(migrations, name) {
-  const header = new RegExp(`\\bcreate\\s+(?:or\\s+replace\\s+)?function\\s+public\\.${name}\\s*\\(`, 'i');
+/** The body of the newest `create [or replace] function <schema>.<name>(`; schema defaults to public. */
+export function newestFunctionBody(migrations, name, schema = 'public') {
+  const header = new RegExp(`\\bcreate\\s+(?:or\\s+replace\\s+)?function\\s+${schema}\\.${name}\\s*\\(`, 'i');
   const newest = migrations.filter((m) => header.test(m.sql)).at(-1);
-  if (!newest) throw new Error(`no migration defines public.${name}`);
+  if (!newest) throw new Error(`no migration defines ${schema}.${name}`);
   const definition = new RegExp(`${header.source}[\\s\\S]*?\\bas\\s+(\\$\\w*\\$)([\\s\\S]*?)\\1`, 'gi');
   const match = lastMatch(definition, newest.sql);
-  if (!match) throw new Error(`${newest.name} defines public.${name}, but its body could not be read`);
+  if (!match) throw new Error(`${newest.name} defines ${schema}.${name}, but its body could not be read`);
   return match[2];
 }
 

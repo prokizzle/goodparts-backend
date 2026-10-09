@@ -467,6 +467,7 @@ select set_config('test.frank_failed_id',
 set local role postgres;
 update public.entries
   set status = 'failed', analysis_error = 'Transcription failed. Please try again.',
+      analysis_error_code = 'transcription_failed',
       audio_path = null, transcript_provider_id = 'aai-dead'
   where id = current_setting('test.frank_failed_id')::uuid;
 select set_config('test.failed_retry_pgmq_after_first',
@@ -616,6 +617,7 @@ select set_config('test.goo429_readmit_id',
 set local role postgres;
 update public.entries
   set status = 'failed', analysis_error = 'Transcription failed. Please try again.',
+      analysis_error_code = 'transcription_failed',
       audio_path = null, transcript_provider_id = 'aai-dead'
   where id = current_setting('test.goo429_readmit_id')::uuid;
 

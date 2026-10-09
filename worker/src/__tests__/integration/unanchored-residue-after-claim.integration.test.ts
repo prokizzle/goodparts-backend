@@ -135,7 +135,8 @@ describeDb("residue with no entry anchor (real database)", () => {
     // and the vendor still holds the transcript the drain could not delete.
     await sql`
       update public.entries
-         set status = 'transcribing', transcript_provider_id = null, analysis_error = null
+         set status = 'transcribing', transcript_provider_id = null, analysis_error = null,
+             analysis_error_code = null
        where id = ${entryId}
     `;
     await claimEntryTo(dest.userId);
