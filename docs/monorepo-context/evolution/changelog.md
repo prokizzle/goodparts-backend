@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-08 — Vendor erasure coverage and a deletion response template (GOO-902 part 1)
+
+- `backend/context/knowledge/vendor-erasure-coverage.md` lists what each vendor holds about an
+  account, how long and how it is erased; unverified retention is marked as such.
+- `context/compliance/deletion-response-template.md` is the reply confirming a deletion. Its only
+  date is the verified backup roll-off date (deletion date plus 8 days).
+
 ## 2026-10-08 — Breach docs follow the move to the new Supabase keys (GOO-1022)
 
 - `breach-containment-recipes.md` § 0 and § 2(b) and `breach-runbook.md` Gap 13 now say what

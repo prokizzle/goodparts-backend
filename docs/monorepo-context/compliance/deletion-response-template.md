@@ -1,0 +1,62 @@
+# Deletion response template (GOO-902)
+
+The reply sent when we confirm an account deletion, whether the person deleted in the app and asked
+for confirmation or made a verified deletion request. It states only what we can stand behind:
+
+- **Dates come only from verified retention.** The one date in the template is the backup roll-off
+  date, computed from Supabase's verified backup configuration
+  (`backend/context/knowledge/vendor-erasure-coverage.md`, "Backup roll-off date"). Every other
+  vendor is named without a date, because its retention is either "until we delete it" (and we have)
+  or unverified. Never add a date for a vendor the coverage table marks unverified.
+- **Recompute before sending** if the coverage table's backup section has changed.
+- **Fill only the bracketed slots.** Change nothing else without App Compliance (GRK).
+
+## Computing the slots
+
+- `[DELETION DATE]`: the date the account was deleted (`rights_requests` record, or the deletion
+  time the app recorded), in the person's time zone if known, else UTC.
+- `[BACKUP ROLL-OFF DATE]`: `[DELETION DATE]` + 8 days (7 daily backups kept, PITR off, plus one day
+  of schedule drift). If the coverage table no longer says 7 daily backups with PITR off, stop and
+  recompute.
+- `[APPS]`: the apps the account was used with that this deletion covered (the shared account spans
+  GoodParts, BecomingOne, Shanks Awareness Training and Simple Rituals data saved to it).
+
+## Template
+
+> Subject: Your Feeling Mindful account has been deleted
+>
+> Hello,
+>
+> We deleted your Feeling Mindful account and the data saved to it on [DELETION DATE]. This covers
+> what you saved through [APPS].
+>
+> Here is what that means:
+>
+> - Your journal, recordings, transcripts and everything derived from them are gone from our
+>   database and storage.
+> - Our database provider keeps backup copies for a short time. Your data will be gone from every
+>   backup by [BACKUP ROLL-OFF DATE].
+> - We asked the services that held data linked to your account to delete it: our transcription
+>   service (any recordings and transcripts it still held), our analytics service, and our
+>   subscription service.
+> - Some records are kept by other parties under their own rules: payment and purchase records
+>   held by the App Store, Google Play or Stripe, and error reports already sent to our
+>   error-monitoring service, which are removed when that service's retention period ends. We filter
+>   these reports to leave out your journal content.
+> - We keep a record that you asked for deletion and what we deleted, without any journal content,
+>   so we can show we honoured your request.
+>
+> Data an app keeps in its own storage on your device, or a separate cloud sync inside BecomingOne or
+> Simple Rituals, is not part of this account and is not affected. You can delete it from inside that
+> app, or reply to this email and we will help.
+>
+> If you have questions, reply to this email or write to privacy@feelingmindful.com.
+>
+> Feeling Mindful
+
+## What the template deliberately does not say
+
+- No date for any vendor other than the database backups: those retention periods are unverified.
+- No vendor names beyond the categories the privacy policy already uses, so the reply cannot drift
+  from the published recipient list.
+- No identifiers of any kind.

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-08 — Vendor erasure coverage and the deletion response template (GOO-902 part 1)
+
+- New `backend/context/knowledge/vendor-erasure-coverage.md`: every vendor that can hold
+  account-linked data, built from the code and configuration on `origin/main`, with what it holds,
+  its retention and how it is erased (a drain kind, or a retention bound). Figures not read from
+  our own configuration or code are marked unverified with their source.
+- Verified: Supabase keeps 7 daily physical backups with PITR off, so the backup roll-off date for
+  a deletion is the deletion date plus 8 days (7 backups plus one day of schedule drift).
+- New `context/compliance/deletion-response-template.md`, user-facing, sent to App Compliance as an
+  FYI. Part 2 (new `deletion_register` kinds if a vendor gains an erasure API; a roll-off column on
+  `rights_requests`) needs migrations and waits.
+
 ## 2026-10-08 — The database refuses free text in analysis_error (GOO-1039 PR B, decision 031 item 4)
 
 - Migration `*_analysis_error_codes_only.sql` (slot renumbered at push). It lands after PR A's
