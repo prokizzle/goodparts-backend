@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
+
+- Migration `*_shanks_chunk_tags.sql`: `shanks_chunks` gains `source` (recorded|ai_voice), `phase`,
+  `themes`, `depth` (standard|deeper), `wrap_group`/`wrap_role`, `stretchable`, `course_only` and
+  `health_flag` (claim|topic), with row checks; every theme is a lower-case word
+  (`private.shanks_themes_valid`, IMMUTABLE, EXECUTE for service_role only).
+  `shanks_meditations` gains `source` as well. All three catalog tables gain `tenant` (default
+  `shanks`) and a restrictive `<table>_tenant_scope` policy: a token whose `app` claim is set reads
+  only its own teacher's rows (null passes until GOO-857).
+- Deferred `*_content_rules` triggers: chunk and course tenancy, a chunk of its meditation's
+  source, depth wrapping of published meditations (check_in and permission before a deeper chunk,
+  grounding after), and no mixed sources across a published course's meditations and chunks;
+  errcode 23514, `shanks_content_rules`.
+- `shanks_chunk_tags_test.sql` (41). `app_scope_policies_test` excludes tenant scopes from the
+  owner-app checks and admits them on the catalog allowlist; `client_grant_surface_test` lists them.
+- The content-rules trigger takes the same advisory lock as the publish-order checks before it
+  reads, so concurrent commits are checked in turn; repeatable read is refused (0A000).
+
 ## 2026-10-09 — Open single-entry delete to the app (GOO-1040 PR 3, decision 032)
 
 - `*_entry_delete_begin_grant.sql` grants `begin_entry_delete(uuid)` to `authenticated`, and

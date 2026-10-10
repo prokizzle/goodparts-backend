@@ -57,7 +57,10 @@ select n.nspname as schema_name, c.relname as table_name, p.polname, p.polpermis
   from pg_policy p
   join pg_class c on c.oid = p.polrelid
   join pg_namespace n on n.oid = c.relnamespace
- where pg_get_expr(p.polqual, p.polrelid) like '%''app''::text%';
+ where pg_get_expr(p.polqual, p.polrelid) like '%''app''::text%'
+   -- SAT-124's teacher scope on the Shanks catalog compares the claim with a tenant column, not a
+   -- fixed owner app; shanks_chunk_tags_test.sql pins its shape.
+   and p.polname not like '%\_tenant\_scope';
 
 grant select on scoped_tables, app_policies to authenticated;
 
@@ -219,12 +222,13 @@ select is_empty(
          or has_any_column_privilege('authenticated', t.rel, 'INSERT,UPDATE')
          or has_table_privilege('anon', t.rel, 'DELETE,TRUNCATE')
          or has_table_privilege('authenticated', t.rel, 'DELETE,TRUNCATE')
-         -- A RESTRICTIVE policy only narrows a read. GOO-834's connector refusal is the one allowed
-         -- (the Shanks catalog carries it since its reads depend on the reader, SAT-126).
+         -- A RESTRICTIVE policy only narrows a read. Two are allowed on the Shanks catalog: GOO-834's
+         -- connector refusal (SAT-126) and the teacher's tenant scope (SAT-124).
          or exists (select 1 from pg_policy p where p.polrelid = t.rel
                      and (p.polcmd <> 'r' or not p.polpermissive)
-                     and not (not p.polpermissive and p.polname = t.table_name || '_no_oauth_client')) $$,
-  'allowlisted tables are read-only catalog content: no user_id, SELECT only, PERMISSIVE FOR SELECT policies plus the connector refusal');
+                     and not (not p.polpermissive
+                              and p.polname in (t.table_name || '_no_oauth_client', t.table_name || '_tenant_scope'))) $$,
+  'allowlisted tables are read-only catalog content: no user_id, SELECT only, PERMISSIVE FOR SELECT policies plus the connector refusal and tenant scope');
 
 select is_empty(
   $$ select n.nspname || '.' || c.relname

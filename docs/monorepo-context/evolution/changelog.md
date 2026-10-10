@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
+
+- Spans the backend, the meditation pipeline and Shanks' docs; no app code changes. Migration
+  `20261009011000` gives `shanks_chunks` its content tags (source, phase, themes, depth, wrap
+  group and role, stretchable, course-only, health flag), `shanks_meditations` a `source`, and
+  every Shanks catalog table a `tenant` column with a restrictive tenant-scope policy. Themes are
+  lower-case words. Deferred content-rules triggers check tenancy, that a meditation's chunks
+  share its source, deeper-chunk wrapping and unmixed course sources at commit, under the
+  publish-order lock.
+  Details are in `backend/context/evolution/changelog.md` and Shanks decision 021.
+- `publish.py` writes the tags, each meditation's `source` (overriding the bundle's) and the
+  manifest's `tenant`, and refuses content that breaks the rules before any upload.
+- Rollout: the migration applies on merge. Every new column is nullable or has a default
+  (`tenant` defaults to `shanks`), and a token with no `app` claim still passes the tenant scope
+  until GOO-857, so existing readers are unaffected. The session-length app half follows once
+  this is applied in production.
+
 ## 2026-10-09 — Shanks audio is private, signed per reader (SAT-126, PR 2)
 
 - Spans the backend, BecomingOne's shared playback code, Shanks and the meditation pipeline.
