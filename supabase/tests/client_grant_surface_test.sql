@@ -222,6 +222,9 @@ select set_eq(
        ('begin_entry_delete(uuid)',                          'authenticated'),
        ('cancel_entry_delete(uuid)',                         'authenticated'),
        ('delete_entry(uuid)',                                'authenticated'),
+       -- GOO-1050: the stamp-token forms, so a delete clears only a stamp its own begin set.
+       ('begin_entry_delete(uuid,uuid)',                     'authenticated'),
+       ('cancel_entry_delete(uuid,uuid)',                    'authenticated'),
        ('verify_entry_deleted(uuid)',                        'authenticated'),
        -- GOO-683. The account holder's own withdrawal controls. All three take the account
        -- from auth.uid(); the operator and drain siblings

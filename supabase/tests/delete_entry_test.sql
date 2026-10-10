@@ -840,7 +840,8 @@ select is((select count(*)::text || '/' || count(distinct p.proname)::text
               'private.entry_delete_snapshot_part_has_text', 'private.entry_delete_scrub_snapshot_part',
               'private.entry_delete_snapshot_edge_fed', 'private.queue_resynthesis',
               'private.entry_delete_cleared_prompt_text', 'private.entries_hold_post_enrichment_while_deleting'])),
-  '22/22', 'each of the twenty-two GOO-1040 functions exists with exactly one overload');
+  '24/22', 'each of the twenty-two GOO-1040 functions exists with exactly one overload, but begin '
+           'and cancel, which have two: GOO-1050''s stamp-token forms');
 select is((select string_agg(proname || ':' || n, ',' order by proname)
              from (select p.proname, count(*) as n
                      from pg_proc p join pg_namespace n on n.oid = p.pronamespace

@@ -430,6 +430,52 @@ would hold the account's processing indefinitely. `*_entry_delete_stamp_backstop
   granting `begin_entry_delete` to `authenticated`. Until that grant no client can stamp an entry,
   so the backstop has nothing to act on in production.
 
+### Stamp ownership (GOO-1050, 2026-10-10)
+
+App decision 038 accepted a race for v1: two phones delete one entry, and when either delete
+fails, its `cancel_entry_delete` clears the stamp the other phone's delete still relies on.
+`20261010000000_entry_delete_stamp_ownership.sql` makes the latest begin the stamp's owner.
+
+- **The token.** `private.entry_delete_begins.stamp`, beside `begun_at`: the latest begin's token,
+  gone with the row when the stamp is cleared. `record_entry_delete_begin` writes a fresh one on
+  every begin, so every begin takes the stamp over, the one-argument begin included, whose token no
+  caller holds. `deleting_at` keeps the first begin's time, so the backstop's 24 h and 48 h still
+  count from it. Private: a phone holds only its own token.
+- **Two overloads.** `begin_entry_delete(id, stamp)` runs the one-argument begin, then records
+  the caller's token over the fresh one and answers it as `stamp`. A refusal records nothing.
+  `cancel_entry_delete(id, stamp)` clears the stamp only while the token is the latest begin's;
+  under another it answers `{outcome: 'cancelled', superseded: true}` and changes nothing, since the
+  caller's stamp is gone either way. A stamp with no token (begun before GOO-1050) has no owner to
+  protect, so any token cancels it.
+- **`delete_entry` takes no token.** The first build refused a superseded delete as
+  `delete_superseded`; PR #978's review showed that regresses on v1. The phone removes the
+  recording from Storage before it calls `delete_entry`: A removes, B begins and takes the stamp
+  over, A's delete is refused, then B cancels or fails, and a live entry is left without its
+  recording. Every begin's intent is the delete, so whichever phone sends it first finishes it;
+  the other's `delete_entry` re-scrubs, and its cancel finds nothing to keep. Blocking takeover
+  once an owner is in its destructive phase was the alternative, at the cost of a phase marker set
+  before Storage removal and one more round trip per delete. Ownership guards only the cancel, which
+  is what the v1 race was: a stale cancel clearing a live delete's stamp.
+- **The app makes the token.** It is a uuid the app creates before begin, so a begin whose answer
+  was lost can still be cancelled under it. The server does not need to trust it: it orders one
+  account's own attempts at one entry, and that account can clear its own stamp anyway.
+- **Wrappers, not copies.** Each overload repeats the checks (app, connector, expected caller, the
+  account lock), reads the token under the lock (`private.entry_delete_stamp_owner`, which also
+  locks the entry row), then calls the one-argument form. The checks are re-entrant in one call.
+  begin, cancel, `delete_entry` and the backstop all hold the account lock while they write the
+  stamp, so the token read is the one the call acts under.
+- **Compatibility.** A null token acts as the one-argument form. The one-argument forms stay
+  unchanged for builds before GOO-1050, which ignore tokens and so keep v1's race and no more.
+  The backstop ignores tokens too: a stamp past its age has no live owner. The migration merges
+  before the OTA; a build that sends a token before it is applied gets `PGRST202` and sends the
+  call again without it.
+- **Tests.** `delete_entry_stamp_ownership_test.sql`: takeover, a superseded cancel, A removes, B
+  begins, A deletes (the row is gone and B's delete and cancel keep nothing), the owner's cancel,
+  the one-argument forms, a null token, a stamp with no token, the backstop's cancel and failure
+  marker, the grants, and no `delete_entry` token overload. The surface pins (`app_rpc_matrix`,
+  `client_grant_surface`, `definer_require_app_coverage`, `delete_entry_test`) list the two new
+  signatures.
+
 ## PR 2: the worker (2026-10-08)
 
 - **The fence.** A run reads `profiles.content_epoch` before it reads the journal; each write of

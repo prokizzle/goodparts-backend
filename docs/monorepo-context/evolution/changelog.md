@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-10 — A delete stamp belongs to the begin that set it (GOO-1050)
+
+- Spans the backend and GoodParts. Migration `20261010000000` adds a stamp token beside each
+  delete stamp and token forms of `begin_entry_delete` and `cancel_entry_delete`: cancel acts only
+  under the latest begin's token. `delete_entry` takes no token, so a phone that removed the
+  recording always finishes its delete. The app makes one token per attempt and carries it through
+  the flow and the owed-cancel ledger. When two phones delete one entry, the earlier phone's
+  failure no longer clears the later phone's stamp. No copy changes.
+- Details are in `backend/context/evolution/changelog.md`, the app's changelog, backend decision
+  032 and app decision 038.
+
 ## 2026-10-09 — Shanks session length, built and hidden (SAT-124, app half)
 
 - Spans Shanks and BecomingOne's shared player. Shanks' meditation screen can offer the

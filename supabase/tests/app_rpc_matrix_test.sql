@@ -189,9 +189,10 @@ select is(
   '{}'::text[],
   'every GoodParts-only RPC refuses every meditation app with 42501 app_not_allowed');
 -- GOO-1040 adds four: PR1 cancel_entry_delete, delete_entry and verify_entry_deleted; PR3's grant
--- migration makes begin_entry_delete client-callable (decision 032, rollout).
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 35,
-  'B covered all 35 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted)');
+-- migration makes begin_entry_delete client-callable (decision 032, rollout). GOO-1050 adds the
+-- stamp-token overloads of begin_entry_delete, cancel_entry_delete and delete_entry.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 37,
+  'B covered all 37 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(

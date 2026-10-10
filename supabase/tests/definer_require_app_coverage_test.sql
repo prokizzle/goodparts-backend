@@ -82,7 +82,9 @@ select set_eq(
   $$ select f::text from pg_temp.goo856_targets() f where pg_temp.goo856_apps(f) = '''goodparts''' $$,
   array[
     'begin_entry_delete(uuid)',
+    'begin_entry_delete(uuid,uuid)',
     'cancel_entry_delete(uuid)',
+    'cancel_entry_delete(uuid,uuid)',
     'confirm_part_suggestion(uuid,text)',
     'consume_mcp_entry_read()',
     'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)',
@@ -206,7 +208,9 @@ select set_eq(
   array[
     'ack_security_notice(bigint)',
     'begin_entry_delete(uuid)',
+    'begin_entry_delete(uuid,uuid)',
     'cancel_entry_delete(uuid)',
+    'cancel_entry_delete(uuid,uuid)',
     'claim_anonymous_data(uuid)',
     'create_merge_claim()',
     'delete_account()',

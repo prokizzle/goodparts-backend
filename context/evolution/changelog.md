@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-10 — A delete stamp belongs to the begin that set it (GOO-1050)
+
+- `private.entry_delete_begins.stamp`: the latest begin's token. `record_entry_delete_begin`
+  writes a fresh one on every begin, so every begin takes the stamp over; `deleting_at` still keeps
+  the first begin's time for the 24 h backstop.
+- New overloads, authenticated-only and GoodParts-only like their one-argument forms:
+  `begin_entry_delete(id, stamp)` records and answers the caller's token;
+  `cancel_entry_delete(id, stamp)` clears only under the latest token, otherwise answers
+  `cancelled` with `superseded: true`. A null token acts as the one-argument form, and a stamp with
+  no token (begun before GOO-1050) is cancelled under any token. Each reads the token under the
+  account lock (`private.entry_delete_stamp_owner`) and calls the one-argument form.
+- `delete_entry` gets no token form (PR #978 review): the phone removes the recording before it
+  calls it, so refusing a taken-over phone could leave a live entry without its recording. A
+  delete finishes whichever phone sends it; the other's re-scrubs.
+- The one-argument forms and the backstop are unchanged and ignore tokens, for builds before
+  GOO-1050. New pgTAP `delete_entry_stamp_ownership_test.sql`, including A removes, B begins, A
+  deletes; four surface pins list the two signatures. Decision 032, *Stamp ownership*.
+
 ## 2026-10-09 — The PostHog analytics id is per app (GOO-1017)
 
 - New `app_analytics_ids (user_id, app, analytics_id)`: one random PostHog id per account and app
