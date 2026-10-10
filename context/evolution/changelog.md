@@ -34,6 +34,18 @@
   pair survives on another row, as evidence and verdicts do. `undo_merge` moves it back.
 - Script fixes: `definer-require-app.test.mjs` removes a target a later migration drops, and
   `newestCheckValues` skips a CHECK that names a column only as `is [not] null`.
+
+## 2026-10-09 — Shanks audio is private (SAT-126 PR 2)
+
+- Migration `*_shanks_private_audio.sql` creates `shanks-content` as a private, MP3-only bucket and
+  a `storage.objects` SELECT policy for authenticated: an object is readable (and signable) only
+  when a `shanks_chunks` or `shanks_meditations` row the reader can read names it as
+  `storage://shanks-content/<key>`. The draft stage therefore carries over to audio; a connector
+  token and anon read none. `audio_url` is indexed on both tables.
+- Production had no such bucket and no Shanks rows on 2026-10-09, so nothing live changes.
+- `shanks_private_audio_test.sql` (15), including index use and the service-role bypass;
+  `client_grant_surface_test.sql` lists the new policy.
+
 ## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126)
 
 - `shanks_meditations`, `shanks_chunks` and `shanks_courses` gain `status` (`draft` or

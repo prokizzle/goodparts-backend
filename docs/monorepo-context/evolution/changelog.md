@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-09 — Shanks audio is private, signed per reader (SAT-126, PR 2)
+
+- Spans the backend, BecomingOne's shared playback code, Shanks and the meditation pipeline.
+  Migration `20261009010000` creates `shanks-content` as a private, MP3-only bucket, and a
+  `storage.objects` policy lets a signed-in reader read an object only when a Shanks catalog row
+  they can read names it. PR 1's draft stage therefore covers audio too. Details are in
+  `backend/context/evolution/changelog.md` and Shanks decision 020.
+- The app signs a session's `storage://` values in one call and re-signs once when a session of
+  signed audio fails, per opened lesson. A result that arrives after the reader has moved to
+  another lesson is dropped, and the screen stays on "loading" until the new session reports.
+  `publish.py` uploads to the private bucket and writes `storage://` values.
+- Rollout: the migration applies on merge. Production had no such bucket and no Shanks rows on
+  2026-10-09, so nothing live changes. BecomingOne's own URLs resolve as before.
+
 ## 2026-10-09 — Single-entry delete, app and web (GOO-1040 PR 3)
 
 - The app's **Delete entry** action and the web's policy and help paragraphs are built behind a

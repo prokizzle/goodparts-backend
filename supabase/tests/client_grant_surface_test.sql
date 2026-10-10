@@ -544,6 +544,8 @@ select set_eq(
        ('objects', 'entry-audio: read own prefix',   'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: update own prefix', 'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: delete own prefix', 'DELETE', 'authenticated', 'PERMISSIVE'),
+       -- SAT-126 PR 2: Shanks audio is readable where a catalog row the reader can read names it.
+       ('objects', 'shanks-content: read catalog audio', 'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE'),
        ('objects', 'objects_entry_audio_app_scope', 'ALL',    'authenticated', 'RESTRICTIVE'),
        -- GOO-1040 / GOO-629: a connector token cannot delete, move or overwrite entry audio.
