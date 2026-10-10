@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-10 — Worker dual-write for content encryption, off by default (GOO-1027, encryption 6/17)
+
+- Spans the worker and CI. The worker can seal what it and the app write, as decision 031
+  step 6: KMS and DynamoDB adapters, a per-user sweep after each user's work, and keyed
+  embedding hashes. It does nothing until `CONTENT_SEALING_ENABLED=true`. The seal-only
+  migration it relies on landed first, in its own PR. Details are in the backend changelog and
+  decision 031's step-6 notes.
+- CI: `backend-worker.yml` now also runs on changes to the expand migration, which a new worker
+  unit test reads. Its detect step and `workflow-detect-coverage.test.mjs` list it too.
+- Rollout: deploy the worker with sealing off, then switch it on as an operator step once the
+  GOO-1024 stack update is live (`backend/worker/aws/README.md`). No app change and no OTA.
+
 ## 2026-10-10 — A delete stamp belongs to the begin that set it (GOO-1050)
 
 - Spans the backend and GoodParts. Migration `20261010000000` adds a stamp token beside each
@@ -21,6 +33,7 @@
 - Hidden: `SESSION_LENGTH_ENABLED` stays false until SAT-127 is signed. The copy is approved
   (`SESSION_LENGTH_COPY_REVIEWED`, Nick, 2026-10-09). JS only, and no catalog read changes: the
   picker needs only the meditation's duration, so the database half's new columns are not read.
+
 ## 2026-10-09 — The PostHog analytics id is per app (GOO-1017)
 
 - Spans the backend, the worker and GoodParts' generated deletion-scope copy; no app code
@@ -107,6 +120,7 @@
   today, keep the timestamp check. The app half, which sends the seen instant, follows once this
   migration is applied in production. Details are in `backend/context/evolution/changelog.md` and
   decision 023.
+
 ## 2026-10-09 — Single-entry delete, worker half (GOO-1040 PR 2, decision 032)
 
 - Worker: while any entry on an account is being deleted (`entries.deleting_at` set), the worker
@@ -141,6 +155,7 @@
   2026-10-09. The connector stays off: `MCP_CONNECTOR_ENABLED` is a separate launch decision.
   Details are in
   `apps/goodparts-web/context/evolution/changelog.md`.
+
 ## 2026-10-09 — The ChatGPT connector's journal-text tools require the collection grant (GOO-1021)
 
 - goodparts-web: `search_entries` and `save_reflection` refuse unless the account holds a live
@@ -149,12 +164,14 @@
   already off in production.
 - `embed-query` refuses an account with an active GoodParts withdrawal in either scope, before it
   calls Bedrock. It needs a deploy of that one function.
+
 ## 2026-10-09 — Entry detail opens any entry by id (GOO-1047)
 
 - GoodParts app only, OTA (src/ only). Entry detail reads an entry the feed has not paged in by
   id, so quote cards, system rows, notifications and letters open older entries rather than
   "Entry not found". The Letters workaround is removed. Details are in
   `apps/goodparts/context/evolution/changelog.md`.
+
 ## 2026-10-09 — Deletion response template: App Compliance edits (GOO-902)
 
 - Docs only. App Compliance reviewed the template (GRK-12). The backup line now says the data is
@@ -186,6 +203,7 @@
   2026-10-09), so retiring the legacy keys needs no function change. What remains is the 72-hour
   legacy-traffic sweep and the owner's approval to disable them.
 - The web admin dashboard's error hint names the secret key instead of "the service-role key".
+
 ## 2026-10-08 — Encryption expand: sealed columns and the seal guard (GOO-1026, decision 031 step 5)
 
 - Backend only. Nullable `_enc`, blind-index and `key_version` columns on the 13 GoodParts content
@@ -199,6 +217,7 @@
 - A new section, "Company knowledge: feeling-mindful-wiki", gives the wiki's location, read order and
   GoodParts pages. The wiki is the authority on business context; this repo is the authority on
   technical behaviour. Docs only.
+
 ## 2026-10-08 — The database refuses free text in analysis_error (GOO-1039 PR B)
 
 - Two CHECKs on `entries` hold `analysis_error_code` to the manifest's codes and `analysis_error`
@@ -212,6 +231,7 @@
   `backend/supabase/manifests/analysis-error-codes.json`. The generator copies it to the worker
   and the app. Deploy the worker before PR B adds the CHECKs. Details are in
   `backend/context/evolution/changelog.md`.
+
 ## 2026-10-08 — Bring in past writing, in the app and its help article (GOO-784, GOO-621)
 
 - GoodParts app: a new import screen brings in a Day One, Reflection or Rosebud export (picked or
@@ -232,6 +252,7 @@
   Titan V2 columns and `search_entries_1024` remain (GOO-874 step 7, decision 031 step 2).
 - goodparts-web: the ChatGPT connector's search accepts 1024-wide query vectors only.
 - Worker: the one-off 1024 backfill (`reembed-1024.ts` and its modules) is deleted.
+
 ## 2026-10-08 — Journal text leaves the device only with the collection grant (GOO-918)
 
 - Nick's decision (recorded on GOO-918): any journal text sent to our servers needs the collection
@@ -259,6 +280,7 @@
 - Not yet covered: BecomingOne's Android Google client is in no checked-in config, so its tokens
   are refused, and production's Apple provider does not list BecomingOne's bundle id. The client
   half (BOI-33) ships with its bind flag off.
+
 ## 2026-10-08 — Sign in with Apple is revoked before a GoodParts account is deleted (GOO-837)
 
 - New edge function `apple-revoke`, ported from Simple Rituals' Firebase `simpleRitualsAppleRevoke`
@@ -344,6 +366,7 @@
   generated-copy pattern list it.
 - goodparts-web: `/help/parts-and-analysis` says when insights first appear; its test holds the
   numbers to the generated copy.
+
 ## 2026-10-08 — Another app's token cannot call GoodParts' database functions (GOO-856)
 
 - Decision 022 option (a), step 3. Every database function a client can call now checks the
@@ -354,6 +377,7 @@
 - The ChatGPT connector cannot call the destructive or account-level functions; its own calls
   (save, resolve a prompt, the read budget, the withdrawal gate) are unchanged.
 - A pgTAP matrix (shared with GOO-834) and a migration lint keep new functions guarded.
+
 ## 2026-10-08 — Shanks Awareness Training sessions bind to app=shanks (GOO-1009)
 
 - bind-session (GOO-855) bound only GoodParts sessions, so once GOO-857 removes the `app is null`
@@ -373,6 +397,7 @@
   ledger hashes title, summary and full text together, so the version moves to `2026-10-08` and
   everyone consents again when the OTA loads. A migration seeds the new version and retires
   `2026-10-07` for new grants.
+
 ## 2026-10-08 — Existing GoodParts sessions are bound, and every app table names its app (GOO-854)
 
 - Decision 022, steps 1 and 3 of its order of work. Existing production sessions with GoodParts
@@ -425,6 +450,7 @@
   set nothing can be granted: the row shows only for a part already granted, as a one-tap revoke
   with no (i) and no sheet, and the hint stays hidden too. Setting the flag is the sign-off step.
 - Consent read, write and change notification are unchanged. JS only, OTA-safe.
+
 ## 2026-10-07 — Breach runbook: security-notice acknowledgements are purged at 5 years (GOO-933)
 
 - In-app security notice, step 6: `purge_expired_rights_records` deletes acknowledgement rows 5
@@ -437,6 +463,7 @@
 - The required `ci` job's detect step now ignores `tools/meditation-pipeline/` and
   `.github/workflows/copilot-code-review.yml`. The app reads neither, so a PR touching only
   them no longer runs the full app suite. `workflow-detect-coverage.test.mjs` pins both as skipped.
+
 ## 2026-10-06 — Breach runbook: provider-notice log and vendor breach terms (GOO-970)
 
 - The runbook's processor table records the § 318.3(b) PHR-vendor notices sent under GOO-667:
@@ -497,6 +524,7 @@
 - The first card uses the same seeded prompt generator and local-day selection as Home;
   the other two are examples from the same starter pool.
   No native configuration, dependency or runtime fingerprint changed.
+
 ## 2026-10-03 — Real names out of the tree, and a hashed denylist keeps them out (GOO-943)
 
 - Real names from the owner's journal had leaked into test fixtures, SQL tests, comments and
@@ -510,6 +538,7 @@
   `node scripts/check-name-denylist.mjs --hash` (reads stdin).
 - No app code change; test-only and comment-only edits elsewhere. Two migrations change only in
   comments, so nothing new applies on merge.
+
 ## 2026-10-03 — Sentry scrubber preserves untouched event arrays
 
 - The four parity-locked Sentry scrubber copies now route exception values, request query pairs,
@@ -552,6 +581,7 @@
   The manifest and the app's generated copy carry the new row.
 - No app code change: the generated registry copy gains a row no app code reads. Expo
   fingerprint unchanged (`fa6ad6bd…a45f`, 286 sources, before and after).
+
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - Backend `20261002000018` revokes `service_role` from 13 internal helpers that take a user id and only
@@ -802,9 +832,11 @@
   any of its distinct ids, and otherwise settles the row as covered. Needs a worker redeploy and
   `person:read` on the PostHog key; until then the rows wait in the inbox.
 - App decision 032 records the rule, the admit-by-kind change and the remaining Open edge.
+
 ## 2026-10-01 — Vercel AI Gateway retired (GOO-887)
 
 - Cross-surface: the worker, the edge functions, the evals and the web disclosure now name a single LLM route, Amazon Bedrock (us-east-1). `llm/gateway.ts`, the `AI_GATEWAY_API_KEY` mount and every `ai-gateway.vercel.sh` provider are removed. `LLM_PROVIDER=vercel` fails the boot. The root README and the backend and web records describe Bedrock only. Pulled forward from 2026-10-15 under the GOO-862 release-gate decision. The stacked PR rewrites the Vercel platform entry for the connector-off state.
+
 ## 2026-10-01 — ChatGPT connector off by default; recipient disclosures corrected (GOO-862)
 
 - Web: `/mcp`, its OAuth metadata and the consent page are gated by `MCP_CONNECTOR_ENABLED`.
@@ -957,6 +989,7 @@
 - Configuration only. Dependabot alerts, security updates and the "Grouped security
   updates" setting are repository settings, and this change does not turn them on.
   dependabot-core #16319 reports alert-triggered PRs arriving ungrouped despite groups.
+
 ## 2026-09-30 — Biome phase 1: lint-only Biome over the TypeScript surfaces, no app manifest touched
 
 - `tools/biome/` pins `@biomejs/biome` 2.5.15 (npm `latest`, MIT OR Apache-2.0) in its own

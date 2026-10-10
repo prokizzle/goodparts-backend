@@ -8,6 +8,8 @@ import { captureError } from "../sentry.ts";
 import { BLEND_WEIGHTS, blendScore, cosineSim, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
+import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
+import { embedHasherFor } from "../sealing/hook.ts";
 import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 
@@ -313,10 +315,13 @@ export async function replaceOpenPersonDisambiguations(
  * so a warm cache keeps full embedding quality for people with long histories instead of
  * dropping the whole batch to heuristic-only.
  */
-async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
-  const plan = planEmbeddings(people, personEmbedText, EMBED_CAP, embeddingColumns.dimensions);
+async function embedPeople(people: DupPerson[], userId: string): Promise<(number[] | null)[]> {
+  // Keyed while sealing is on (GOO-1027); no await between this and the plan, which hashes.
+  const hasher = await embedHasherFor(userId);
+  const plan = planEmbeddings(people, personEmbedText, EMBED_CAP, embeddingColumns.dimensions, hasher);
+  if (plan.rehash.length > 0) await rewriteLegacyHashes(sql, "persons", embeddingColumns.hash, userId, plan.rehash);
   if (plan.skipped > 0) {
-    console.warn(`detect-person-duplicates: ${plan.skipped} person(s) over the embed budget, heuristic-only`);
+    console.warn(`detect-person-duplicates: ${plan.skipped} person(s) not embedded (over the budget, or no keys), heuristic-only`);
   }
   if (plan.toEmbed.length === 0) return plan.cached;
 
@@ -334,6 +339,9 @@ async function embedPeople(people: DupPerson[]): Promise<(number[] | null)[]> {
            set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
                ${sql(embeddingColumns.hash)} = ${hash}
          where id = ${item.id}
+           -- GOO-1027: a keyed hash is under this user's k_hash; a row claim_anonymous_data
+           -- moved to another account meanwhile must not get it.
+           and user_id = ${userId}::uuid
       `.catch((err: unknown) => {
         captureError(err, { flow: "detectPersonDuplicates.cacheWrite", person: item.id });
       });
@@ -373,7 +381,7 @@ export const detectPersonDuplicatesStage: Stage = {
     `;
     if (people.length < 2) return;
 
-    const embeddings = await embedPeople(people);
+    const embeddings = await embedPeople(people, ctx.userId);
     const settled = await loadSettledPairKeys(sql, ctx.userId, "person");
     const candidates = selectCandidatePairs(people, embeddings, PERSON_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
     if (candidates.length === 0) return;

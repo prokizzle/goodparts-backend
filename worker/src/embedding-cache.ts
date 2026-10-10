@@ -48,6 +48,32 @@ export function embedHash(text: string): string {
 }
 
 /**
+ * How a stage keys its cache (decision 031 step 6, GOO-1027). The plain sha256 above lets anyone
+ * holding the table confirm a guessed name or description; with sealing on, the stages key on
+ * HMAC(k_hash, text) instead (sealing/hook.ts, `embedHasherFor`).
+ *
+ * `matches` may accept more than `hash` produces: the keyed hasher still accepts a row's legacy
+ * sha256, so switching sealing on re-embeds nothing, and the plan lists those rows in `rehash` so
+ * the stage can replace the legacy hash with the keyed one.
+ */
+export interface EmbedHasher {
+  hash(text: string): string;
+  matches(stored: string | null, text: string): boolean;
+  /** False for a hasher that cannot tell a keyed hash from a stale one: list no rehash. */
+  readonly rehashes?: boolean;
+  /**
+   * False for a hasher whose `hash` must not be stored: the plan embeds no miss, and every miss
+   * is `skipped` (heuristic-only for this run).
+   */
+  readonly embedsMisses?: boolean;
+}
+
+export const legacyHasher: EmbedHasher = {
+  hash: embedHash,
+  matches: (stored, text) => stored !== null && stored === embedHash(text),
+};
+
+/**
  * Parse a pgvector/halfvec literal (`'[0.1,0.2,...]'`) back into numbers.
  *
  * Returns null for anything malformed rather than throwing or yielding a partly-parsed
@@ -83,9 +109,14 @@ export function parseVectorLiteral(raw: string | null): number[] | null {
  * the stages' cosineSim returns 0 for vectors of different lengths, and a pair would quietly fall
  * back to the heuristic score instead of being re-embedded.
  */
-export function lookupCached(row: EmbeddingCacheRow, text: string, dimensions?: number): CacheLookup {
-  const hash = embedHash(text);
-  if (row.embedding_hash !== hash) return { hash, cached: null };
+export function lookupCached(
+  row: EmbeddingCacheRow,
+  text: string,
+  dimensions?: number,
+  hasher: EmbedHasher = legacyHasher,
+): CacheLookup {
+  const hash = hasher.hash(text);
+  if (!hasher.matches(row.embedding_hash, text)) return { hash, cached: null };
   const cached = parseVectorLiteral(row.embedding);
   if (cached && dimensions !== undefined && cached.length !== dimensions) return { hash, cached: null };
   return { hash, cached };
@@ -104,8 +135,16 @@ export interface EmbedPlan<T> {
    * Carrying the value is simply correct instead.
    */
   toEmbed: { index: number; item: T; text: string; hash: string }[];
-  /** Misses left unembedded because the budget ran out; these stay heuristic-only. */
+  /**
+   * Misses left unembedded because the budget ran out, or all of them for a hasher that embeds
+   * none (`embedsMisses: false`); these stay heuristic-only.
+   */
   skipped: number;
+  /**
+   * Hits whose stored hash is not the one `hasher.hash` gives (a legacy sha256 the keyed hasher
+   * accepted). The vector is reused; only the stored hash should be rewritten.
+   */
+  rehash: { index: number; item: T; hash: string }[];
 }
 
 /**
@@ -129,23 +168,28 @@ export function planEmbeddings<T extends EmbeddingCacheRow>(
   budget: number,
   /** The width a usable cached vector must have; see lookupCached. */
   dimensions?: number,
+  hasher: EmbedHasher = legacyHasher,
 ): EmbedPlan<T> {
   const cached: (number[] | null)[] = [];
   const hashes: string[] = [];
   const misses: { index: number; item: T; text: string; hash: string }[] = [];
+  const rehash: { index: number; item: T; hash: string }[] = [];
 
   items.forEach((item, index) => {
     const text = toText(item);
-    const { hash, cached: hit } = lookupCached(item, text, dimensions);
+    const { hash, cached: hit } = lookupCached(item, text, dimensions, hasher);
     hashes.push(hash);
     cached.push(hit);
     if (!hit) misses.push({ index, item, text, hash });
+    else if (hasher.rehashes !== false && item.embedding_hash !== hash) rehash.push({ index, item, hash });
   });
 
+  const embeddable = hasher.embedsMisses === false ? 0 : budget;
   return {
     cached,
     hashes,
-    toEmbed: misses.slice(0, budget),
-    skipped: Math.max(0, misses.length - budget),
+    toEmbed: misses.slice(0, embeddable),
+    skipped: Math.max(0, misses.length - embeddable),
+    rehash,
   };
 }

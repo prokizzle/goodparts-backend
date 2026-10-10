@@ -33,6 +33,7 @@ const KNOWN_INPUTS = [
   { workflow: 'backend-worker.yml', file: 'backend/supabase/manifests/recall-contract.json', readBy: 'worker recallContract.test.ts' },
   { workflow: 'backend-worker.yml', file: 'apps/goodparts/src/services/sentryScrub.ts', readBy: 'worker sentry-scrub.test.ts (GOO-865)' },
   { workflow: 'backend-worker.yml', file: 'backend/supabase/migrations/20260806000004_seed_parts_corpus.sql', readBy: 'worker titan-similarity-thresholds.test.ts' },
+  { workflow: 'backend-worker.yml', file: 'backend/supabase/migrations/20261008000700_encryption_expand.sql', readBy: 'worker sealing-columns.test.ts' },
   { workflow: 'backend-worker.yml', file: 'packages/crisis-signal/index.ts', readBy: 'sync-crisis-signal.mjs --check' },
   { workflow: 'backend-worker.yml', file: 'packages/crisis-signal/part-terms.ts', readBy: 'sync-crisis-signal.mjs --check' },
   { workflow: 'backend-worker.yml', file: 'scripts/sync-crisis-signal.mjs', readBy: 'Check generated crisis signal' },

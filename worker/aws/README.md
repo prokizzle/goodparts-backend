@@ -211,7 +211,25 @@ aws sns subscribe --region us-east-1 --protocol email --notification-endpoint <o
 - `aws kms get-key-rotation-status` should show rotation enabled.
 - `aws dynamodb describe-continuous-backups --table-name goodparts-user-keys` should show PITR
   `ENABLED` with a 7-day period.
-- No worker code reads the key yet; the crypto library is step 4.
+- No worker code reads the key until sealing is switched on (below).
+
+**Switching sealing on (decision 031 step 6, GOO-1027).** The worker seals content only when
+`CONTENT_SEALING_ENABLED` is exactly `true`. Do this only after the update above is applied and
+`GoodPartsContentKey` is attached to `HostRole`:
+
+1. Add `"CONTENT_SEALING_ENABLED": "true"` to `environment` in `runtime.json` and run a code
+   release.
+2. Check the first sweeps. The worker logs `sealing: swept` with counts. A refused KMS or
+   DynamoDB call logs `sealing: sweep failed (reported once)` with an error type, and raises one
+   Sentry issue per type. A refusal never fails a job; rows stay unsealed until it is fixed.
+3. Check that one user's DEK item exists:
+   `aws dynamodb get-item --table-name goodparts-user-keys --consistent-read --key '{"user_id":{"S":"<uuid>"}}' --projection-expression 'user_id,#s,current_version' --expression-attribute-names '{"#s":"status"}'`.
+   The projection leaves out the wraps.
+
+To switch it off, remove the line and release again. Values already sealed stay valid, and the
+database's seal guard nulls any sealed value that a later plaintext write makes stale. While
+sealing is off, the duplicate stages cannot check keyed embedding hashes. They re-embed those
+parts and persons, within each run's embed budget.
 
 **Rollback.** Removing these resources from the template deletes the alias, topic and rules,
 but leaves the key and table in place, because both are retained. A key scheduled for deletion

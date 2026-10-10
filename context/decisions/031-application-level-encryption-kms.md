@@ -251,3 +251,11 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **Seal-only writes** (`…_seal_only_writes.sql`): the sealer marks its transaction with
   `app.seal_only = 'on'`, and the guard then refuses any change to a column that is not sealed and
   keeps `updated_at`, so sealing is never mistaken for an edit.
+- **Keyed writes name their owner.** Every write of a value made with a user's keys matches that
+  user: the sealer's UPDATE matches `user_id` and `xmin`, and the duplicate stages' embedding-hash
+  writes match `user_id`. claim_anonymous_data can move a row to another account mid-run, and the
+  claimer's row must never hold a value under the anonymous user's key.
+- **No keys, no new embedding hashes.** With sealing on and the keys unavailable, the duplicate
+  stages reuse stored vectors and embed nothing. A row with no usable vector stays heuristic-only
+  until the keys are back, because a fresh plaintext sha256 would bring back the guessed-text oracle
+  that k_hash removes.

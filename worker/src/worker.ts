@@ -45,6 +45,7 @@ import { queueLength, timeJob } from "./job-telemetry.ts";
 import { isUuid, mapWithConcurrency } from "./util.ts";
 import { withLeases } from "./lease-keeper.ts";
 import { captureError } from "./sentry.ts";
+import { sealAfterWork } from "./sealing/hook.ts";
 import {
   collectionGate,
   confirmEnforcedCollectionWithdrawals,
@@ -149,6 +150,15 @@ function leasesOf(messages: PipelineMessage[]): { msgId: number; readCt: number 
   return messages.map((m) => ({ msgId: m.msgId, readCt: m.readCt }));
 }
 
+/**
+ * The account a group belongs to, as groupByUserId keyed it: the current owner, else the
+ * payload's. A singleton group of a malformed message gives a non-uuid, which sealAfterWork skips.
+ */
+function groupOwner(group: PipelineMessage[], owners: Map<string, string>): string | undefined {
+  const first = group[0];
+  return first ? (owners.get(first.entryId) ?? first.userId) : undefined;
+}
+
 /** Run one group's messages through `processOne` serially, in arrival order. */
 async function processGroupSerially(
   group: PipelineMessage[],
@@ -177,6 +187,7 @@ async function transcribeBatch(messages: PipelineMessage[], length: number | nul
   for (const m of messages) {
     recordPass();
     await timeJob(config.queues.transcription, m, length, () => transcribeOne(m));
+    await sealAfterWork(m.userId);
   }
 }
 
@@ -687,10 +698,12 @@ export async function drainEntryPipeline(): Promise<number> {
   // Kept leased for the whole batch, including a user's messages still waiting their turn
   // in processGroupSerially (GOO-751, lease-keeper.ts).
   await withLeases(config.queues.entryPipeline, leasesOf(messages), async () => {
-    const groups = groupByUserId(messages, await ownersForBatch(messages));
-    await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-      processGroupSerially(group, (m) => timeJob(config.queues.entryPipeline, m, length, () => processOne(m))),
-    );
+    const owners = await ownersForBatch(messages);
+    const groups = groupByUserId(messages, owners);
+    await mapWithConcurrency(groups, config.entryConcurrency, async (group) => {
+      await processGroupSerially(group, (m) => timeJob(config.queues.entryPipeline, m, length, () => processOne(m)));
+      await sealAfterWork(groupOwner(group, owners));
+    });
   });
   return messages.length;
 }
@@ -771,10 +784,12 @@ export async function drainPostEnrichment(): Promise<number> {
   // Kept leased for the whole batch, including a user's messages still waiting their turn
   // in processGroupSerially (GOO-751, lease-keeper.ts).
   await withLeases(config.queues.postEnrichment, leasesOf(messages), async () => {
-    const groups = groupByUserId(messages, await ownersForBatch(messages));
-    await mapWithConcurrency(groups, config.entryConcurrency, (group) =>
-      processGroupSerially(group, (m) => timeJob(config.queues.postEnrichment, m, length, () => processOne(m))),
-    );
+    const owners = await ownersForBatch(messages);
+    const groups = groupByUserId(messages, owners);
+    await mapWithConcurrency(groups, config.entryConcurrency, async (group) => {
+      await processGroupSerially(group, (m) => timeJob(config.queues.postEnrichment, m, length, () => processOne(m)));
+      await sealAfterWork(groupOwner(group, owners));
+    });
   });
   return messages.length;
 }
@@ -785,6 +800,7 @@ export async function drainSeedPrompts(): Promise<number> {
   const length = messages.length > 0 ? await queueLength(config.queues.seedPrompts) : null;
   for (const m of messages) {
     await timeJob(config.queues.seedPrompts, m, length, () => seedOne(m));
+    await sealAfterWork(m.userId);
   }
   return messages.length;
 }
@@ -891,6 +907,7 @@ export async function drainResynthesis(): Promise<number> {
     for (const m of messages) {
       recordPass();
       await timeJob(config.queues.resynthesis, m, length, () => resynthesizeOne(m));
+      await sealAfterWork(m.userId);
     }
   });
   return messages.length;

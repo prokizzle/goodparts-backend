@@ -1,5 +1,44 @@
 # Changelog
 
+## 2026-10-10 — Worker dual-write, off by default (GOO-1027, encryption 6/17, worker half)
+
+- **Adapters.** `crypto/aws-json.ts` signs KMS and DynamoDB JSON calls with the worker's own
+  SigV4, with no AWS SDK. Hosts are pinned to us-east-1, and errors carry type and status, never a
+  body. `crypto/aws-adapters.ts` implements the keyring's ports. KMS calls name
+  `alias/goodparts-content` and the user-dek encryption context. The `goodparts-user-keys` item is
+  `user_id`, `status`, `current_version` and a `wrapped_deks` map. Reads are strongly consistent;
+  the create is conditional on `attribute_not_exists`; the tombstone is one UpdateItem that
+  REMOVEs the map.
+- **Sealer.** `sealing/columns.ts` lists the expand migration's 53 sealed columns, and a unit test
+  holds it to the seal guard's trigger arguments. How each column is sealed:
+  - text as UTF-8;
+  - arrays, jsonb and numeric scores as `to_jsonb()::text`;
+  - halfvec as `extensions.halfvec_send` bytes, the stored f16 bits exactly.
+
+  `sealing/sealer.ts` seals one user's pending rows, meaning plaintext with no sealed sibling or a
+  name with no blind index. Each row is resealed in full from what Postgres stores. Keys are
+  fetched first, outside any lock; every AWS call has a 5s deadline. Rows are then written in
+  chunks of 25, one short transaction each, holding the account write lock with 2s lock and 5s
+  statement timeouts, so the sealer gives way to the user's own writes. Nothing is sealed once a
+  delete is begun. Each write uses `app.seal_only`, an xmin compare-and-set and a savepoint per
+  row. Blind indexes come from the stored `canonical_name` and
+  the canonicalized aliases.
+- **Dual-write.** The five drains call `sealAfterWork` after each user's work. Sealing never
+  fails a job, and failures are reported once, by error class and code.
+- **Embedding hashes.** With sealing on, `parts`/`persons.embedding_1024_hash` is
+  HMAC(k_hash, text). A legacy sha256 still counts as a cache hit, and is rewritten to the keyed
+  hash. When the keys are unavailable, a run reuses the stored vectors as they are and embeds
+  nothing: a row with no usable vector stays heuristic-only until the keys are back, so no
+  plaintext sha256 is stored. A keyed hash is written only while the row still belongs to the
+  user whose k_hash made it (`user_id` in the predicate), so a part or person that
+  claim_anonymous_data moves mid-stage never gets the anonymous user's HMAC.
+- **Guard.** `no-plaintext-derived-output.test.ts` holds three rules:
+  - only the vault codec decrypts;
+  - the sealer core never logs;
+  - the `llm_calls` and `worker_job_runs` inserts write only their pinned, content-free columns.
+- **Off unless `CONTENT_SEALING_ENABLED=true`.** Switching it on is an operator step after the
+  GOO-1024 stack update (`worker/aws/README.md`).
+
 ## 2026-10-10 — Seal-only writes keep updated_at (GOO-1027, encryption 6/17, migration half)
 
 - Migration `*_seal_only_writes.sql` restates `private.seal_guard()` with one rule, S, for a

@@ -7,6 +7,8 @@ import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embeddi
 import { captureError } from "../sentry.ts";
 import { canonicalize, clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
+import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
+import { embedHasherFor } from "../sealing/hook.ts";
 import { ANALYZE_USER_LABEL_SOURCE, type Stage } from "./types.ts";
 import { mayBeMergeSuggested } from "./part-merge-eligibility.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
@@ -389,10 +391,13 @@ const EMBED_CONCURRENCY = 4; // don't burst the AI Gateway with up to EMBED_CAP 
  * history got the worst duplicate detection. With vectors persisted, a warm cache costs
  * nothing and only new or edited parts spend budget.
  */
-async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
-  const plan = planEmbeddings(parts, partEmbedText, EMBED_CAP, embeddingColumns.dimensions);
+async function embedParts(parts: DupPart[], userId: string): Promise<(number[] | null)[]> {
+  // Keyed while sealing is on (GOO-1027); no await between this and the plan, which hashes.
+  const hasher = await embedHasherFor(userId);
+  const plan = planEmbeddings(parts, partEmbedText, EMBED_CAP, embeddingColumns.dimensions, hasher);
+  if (plan.rehash.length > 0) await rewriteLegacyHashes(sql, "parts", embeddingColumns.hash, userId, plan.rehash);
   if (plan.skipped > 0) {
-    console.warn(`detect-duplicates: ${plan.skipped} part(s) over the embed budget, heuristic-only`);
+    console.warn(`detect-duplicates: ${plan.skipped} part(s) not embedded (over the budget, or no keys), heuristic-only`);
   }
   if (plan.toEmbed.length === 0) return plan.cached;
 
@@ -412,6 +417,9 @@ async function embedParts(parts: DupPart[]): Promise<(number[] | null)[]> {
            set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
                ${sql(embeddingColumns.hash)} = ${hash}
          where id = ${item.id}
+           -- GOO-1027: a keyed hash is under this user's k_hash; a row claim_anonymous_data
+           -- moved to another account meanwhile must not get it.
+           and user_id = ${userId}::uuid
            -- GOO-1040: only while the description it was embedded from is still the part's.
            -- delete_entry clears a model-written description with its embedding; a run that
            -- read it before the delete must not write the vector of the cleared text back.
@@ -451,7 +459,7 @@ export const detectDuplicatesStage: Stage = {
     `;
     if (parts.length < 2) return;
 
-    const embeddings = await embedParts(parts);
+    const embeddings = await embedParts(parts, ctx.userId);
     const settled = await loadSettledPairKeys(sql, ctx.userId, "part");
     const candidates = selectCandidatePairs(parts, embeddings, PART_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
     if (candidates.length === 0) return;
