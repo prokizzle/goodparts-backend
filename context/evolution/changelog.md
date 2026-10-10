@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-10 — Account deletion reports the provider's copies (GOO-1046)
+
+- `private.account_delete_provider_statuses(uid)`: the account's provider register rows as
+  `{provider_transcript, provider_upload}`, each `{status, count}`, in
+  `entry_delete_provider_statuses`' shape.
+- `public.delete_account(p_with_providers boolean)`: the no-argument form, then `{residue,
+  providers}`. Account-wide (all four apps), never a connector, authenticated only; the
+  no-argument form is unchanged for older builds.
+- New pgTAP `delete_account_provider_status_test.sql`. The account-wide count (28 to 29), the grant
+  surface and the require-app coverage list the new signature; three tests that read
+  `delete_account`'s body by name now name the no-argument form. Decision 032, *Account delete
+  provider status*.
+
 ## 2026-10-10 — Worker dual-write, off by default (GOO-1027, encryption 6/17, worker half)
 
 - **Adapters.** `crypto/aws-json.ts` signs KMS and DynamoDB JSON calls with the worker's own
@@ -193,6 +206,7 @@
 - Counts per run go to `entry_delete_backstop_runs` (no ids; `service_role` reads; every run drops rows past 90 days).
   Partial index `entries_deleting_at_idx`. Ships after #961 and before PR 3's `begin_entry_delete`
   grant.
+
 ## 2026-10-09 — An analytics grant cannot slip past a revoke its maker had not seen (GOO-1015)
 
 - `grant_consent` takes an optional last argument, `p_seen_revoked_at`. It is the newest server
@@ -447,6 +461,7 @@
   or answers something other than rows, is refused with 503 `withdrawal_check_unavailable`.
   Neither case calls Bedrock or records an `llm_calls` row. Edge function only: it ships when
   `embed-query` is next deployed.
+
 ## 2026-10-08 — Vendor erasure coverage and the deletion response template (GOO-902 part 1)
 
 - New `backend/context/knowledge/vendor-erasure-coverage.md`: every vendor that can hold
@@ -505,6 +520,7 @@
   changes 0 rows, then re-adds both CHECKs from their own definitions. pgTAP and worker
   integration fixtures that seeded free text, a code without its copy, or a code outside the
   manifest now seed valid pairs.
+
 ## 2026-10-08 — Expand: sealed siblings, blind indexes and the seal guard (GOO-1026, decision 031 step 5)
 
 - **Storage.** Migration `…_encryption_expand.sql` adds 53 nullable `<col>_enc bytea` columns on 13
@@ -557,6 +573,7 @@
   fails on a sealed, blind-index or key_version column the export does not drop by name. Worker
   integration `seal-expand.integration.test.ts` writes `sealText` / `nameBlindIndex` output through
   the CHECKs and opens it back with the vault codec.
+
 ## 2026-10-08 — The access-token hook never changes amr, and a test says so (GOO-1042)
 
 - The vault (GOO-1028) admits a token only when every `amr` method is `anonymous` or `oauth`;
@@ -568,6 +585,7 @@
   `claims` changed. A hook that rewrites `amr` fails it.
 - Comment-only migration `*_access_token_hook_keeps_amr.sql` restates the hook's function
   comment with the rule; a test pins it. No behaviour, grant or owner change.
+
 ## 2026-10-08 — The pgmq purges work on a mixed-case queue (GOO-1043)
 
 - `purge_pgmq_for_user` (account deletion), `purge_pgmq_archives` (hourly retention) and
@@ -669,6 +687,7 @@
   column's ciphertext is 500 `decrypt_failed`, a shredded user 410 `gone`. `/export` returns the
   RPC's document unchanged; once columns are sealed it has to be rebuilt in the vault.
 - Logs carry an event name and at most the uid and a code; never a token, key, row or content.
+
 ## 2026-10-08 — Edge functions take their evidence in the request (GOO-1033, decision 031 step 12)
 
 - `recall-answer` and `suggest-part-names` accept the evidence TEXT in the request body, so once
@@ -704,6 +723,7 @@
   Bedrock call, llm_calls recording and errors are unchanged. Tests now also pin the legacy
   path's error replies (404 `part_not_found`, 500 `lookup_failed`), which had no test before.
 - Tests assert each inline path makes zero content-table reads. No deploy.
+
 ## 2026-10-08 — The 1536 embedding objects are dropped (GOO-1023, GOO-874 step 7, decision 031 step 2)
 
 - New migration `*_embedding_1536_contract.sql`, from the GOO-874 contract draft. Irreversible.
@@ -863,6 +883,7 @@
   - crypto-shredding on deletion.
 
   The 17-step implementation plan is filed as children of GOO-1012. Docs only.
+
 ## 2026-10-08 — Collection disclosure 2026-10-08.2: store and analyse, not only transcribe (GOO-918)
 
 - New migration `*_collection_disclosure_2026_10_08_2.sql` seeds `('collection', 'goodparts',
@@ -907,6 +928,7 @@
 - Production's Apple provider does not list `com.feelingmindful.becomingone` yet, so GoTrue
   refuses a BecomingOne Apple id_token before bind-session sees it. That is an owner step; the
   drift manifest's reason now says so. The function is deployed by hand after merge.
+
 ## 2026-10-08 — Edge function `apple-revoke` (GOO-837)
 
 - New edge function `supabase/functions/apple-revoke/` ports the Firebase
@@ -1105,6 +1127,7 @@
   call; its reply was discarded anyway, so safety behaviour is unchanged.
 - Migration `20261008000100` adds the two nullable `public.memory` columns, with no default and no
   backfill, so every account is due once after deploy. pgTAP: `memory_synthesis_cadence_test.sql`.
+
 ## 2026-10-08 — Definer RPCs check the session's app (GOO-856, SQL half)
 
 - Migration `20261008000130_definer_functions_require_app.sql` adds three helpers in `private`
@@ -1138,6 +1161,7 @@
   without a database.
 - Edge functions (`transcribe`, `embed-query`, `recall-answer`, `suggest-part-names`) are a
   separate change.
+
 ## 2026-10-08 — bind-session binds Shanks Awareness Training sessions (GOO-1009)
 
 - `functions/bind-session` accepts `app='shanks'`. An asserted bind works only for an anonymous
@@ -1188,6 +1212,7 @@
   spanning 7 or more. minEntries is clamp(ceil(0.05 × N), 3, 6) for the owner's enriched take
   count N at run time, also read from that run's `insight_gate` log line. Do not assume a fixed
   number.
+
 ## 2026-10-08 — Server-only identity sequences lose their client grants (GOO-1001)
 
 - `20261008000060_revoke_server_only_sequence_grants.sql` revokes all privileges on
@@ -1215,6 +1240,7 @@
   the window it was live. New `consents_cloud_disclosure_v3_test.sql` covers the seed, the
   retirement, a surviving `2026-10-07` row, refusal of retired, mismatched and full-text-only
   hashes, the `published_at` clamp and an idempotent retry.
+
 ## 2026-10-07 — Typed Jev client behind a default-off flag, mocked and cost-tracked (GOO-973)
 
 - Part 2 of GOO-957. `worker/src/jev/`: `contract.ts` pins `jev-1.13.0`, holds `buildJevRequest`,
@@ -1231,6 +1257,7 @@
   `pipeline.ts`, `worker.ts` and `index.ts` and fails on any path into `src/jev/`. Tests mock
   fetch only. The response shape and endpoint path are assumptions until the vendor's reference
   exists; GOO-997 still blocks any live call.
+
 ## 2026-10-08 — Session backfill and report-only app policies (GOO-854)
 
 - Migration `20261008000110`:
@@ -1291,6 +1318,7 @@
 - `backend/CLAUDE.md`, `backend/AGENTS.md`, `backend/README.md` and `worker/aws/README.md` describe the
   worker on AWS EC2 (us-east-1) after the GOO-945 cutover. The README's stack table marks the
   cutover complete (2026-10-07). Decision 026 gets a dated amendment. Docs only.
+
 ## 2026-10-07 — The GoodParts delete fence is stamped at the delete's end (GOO-998)
 
 - `delete_app_data_goodparts` stamped `profiles.goodparts_data_deleted_at` with `now()`, the delete
@@ -1323,6 +1351,7 @@
 - The record runs under `EdgeRuntime.waitUntil`, as transcribe's does: the RPC can wait up to 2s
   on the account lock, and the response never waits on it. A refused record (`false`) is logged
   as refused, with no request content.
+
 ## 2026-10-07 — Worker host telemetry (GOO-995)
 
 - Part (b) of GOO-948. The worker samples its EC2 host once a minute from inside its own process
@@ -1350,6 +1379,7 @@
   client cannot read the row count; pgTAP and the grant-surface test hold it there.
 - The migration is additive. Writes are best-effort: the running worker writes nothing until it is
   redeployed, and a worker deployed before the migration warns once.
+
 ## 2026-10-07 — Cloud collection disclosure 2026-10-07; 2026-10-01 retired (GOO-996)
 
 - `20261007000100_cloud_collection_disclosure_v2.sql` seeds `('collection', 'goodparts',
@@ -1395,6 +1425,7 @@
   only, with evidence unioned and deduplicated across both directed rows. A verdict on either row
   applies to the pair. A pair whose other direction carries another type is hidden, so the union
   does not widen GOO-975 (evidence rows record no type).
+
 ## 2026-10-07 — Retention purge of the records that outlive an account (GOO-933)
 
 - Migration `20261007000060` (renumbered from `…040` so it lands after GOO-975's `…050`): `purge_expired_rights_records(p_dry_run default true, p_limit default
@@ -1450,6 +1481,7 @@
 - No vendor call, key or database. The shipped answers are hand-written and say so; the report
   marks every derived cutoff "not a recommendation". A recorded run (GOO-973's client, after a
   key and a DPA) replaces them via `--answers`.
+
 ## 2026-10-07 — Worker job telemetry: queue wait, run time, outcome and depth (GOO-971)
 
 - Part (a) of GOO-948. Each drain wraps every message in `timeJob`
@@ -1463,6 +1495,7 @@
 - Best-effort like `llm_calls`: a failure to ask the queue or write the row warns once per process
   and never changes a job. The running worker revision writes nothing; this worker deployed
   before `20261007000005` warns once. Host CPU/memory (part b) waits for the GOO-945 cutover.
+
 ## 2026-10-07 — Adopt app_simplerituals into the backend migrations (GOO-848)
 
 - `20261007000020` creates Simple Rituals' schema as production already has it: three tables, RLS,
@@ -1492,6 +1525,7 @@
 - A read-only scan of a `supabase db dump` of schema public with the name-denylist matcher found
   this function and nothing else. `supabase_migrations.schema_migrations.statements` still holds
   the original migration text; the owner decision on that is recorded on GOO-944.
+
 ## 2026-10-07 — LLM egress origin and synchronous transcription records (GOO-861)
 
 - `llm_calls.origin` (additive, nullable) names the job behind each call; admin endpoints and the
@@ -1566,6 +1600,7 @@
   floor and show/hide bars. The eval fixture, measured output and run instructions are in
   [`worker/evals/system-view-relationships/`](../../worker/evals/system-view-relationships/README.md).
   
+
 ## 2026-10-05 — Quote-back follow-up prompts (GOO-757)
 
 - `suggest-prompts` can select an older, transcript-verified line after three distinct subject
@@ -1626,6 +1661,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - Worker disambiguation and rename prompts now include `payload.entryId`, including analyze's
   user-label question. A new additive migration adds it to `reconcile_person` relationship-guard
   prompts. The existing Needs you card links to the entry; old prompts remain valid without a link.
+
 ## 2026-10-03 — Sentry scrubber preserves untouched event arrays
 
 - `worker/src/sentry-scrub.ts` takes the GoodParts authority's internal array mapper. Its parity
@@ -1730,6 +1766,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - Decision 023: older grants may stay live only when a new version purely narrows; a version that
   names more must revoke or re-consent them, or gate MCP on a current grant. It also records the
   deploy-order window (Allow fails closed until the migration and the web deploy have both landed).
+
 ## 2026-10-02 — service_role loses EXECUTE on the internal uid helpers (GOO-926)
 
 - `20261002000018` revokes `service_role` from 13 helpers that take a user id and are called only by
@@ -1804,6 +1841,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - **Tests.** pgTAP `relationship_class_test.sql` (18) and `reconcile_person_relationship_guard_test.sql`
   (102); worker unit `detect-person-duplicates-guard-prompts.test.ts` and integration
   `detect-person-duplicates-keeps-guard-prompts.integration.test.ts` (7, including the account lock).
+
 ## 2026-10-02 — Definer RPCs refuse a disconnected ChatGPT connector token (GOO-937)
 
 - GOO-935 made RLS refuse a connector token whose OAuth session is gone, but SECURITY DEFINER
@@ -1973,6 +2011,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   so it stops carrying the empty keys. `sharing-consent.ts`'s consent text still names emotions,
   behaviours, strategies and sensations: it now over-discloses, and is left for a consent-text
   revision rather than edited in place.
+
 ## 2026-10-02 — Mood score has a defined scale; mood labels are lowercase (GOO-930)
 
 - `mood.score` had no definition, so the models disagreed: DeepSeek V4 scored intensity
@@ -2069,6 +2108,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   screen for days.
 - Eval mirrors and sync tests follow; `reflect-entry.eval.yaml` gains a same-day echo case.
   Takes effect on the next worker deploy.
+
 ## 2026-10-02 — Operator deletion on a rights request: operator_delete_account (GOO-895, GOO-668 C7)
 
 - The gap: a deletion done from the dashboard (Delete user, `auth.admin.deleteUser`) is a plain
@@ -2233,6 +2273,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   and confirm it with `eas workflow:runs`.
 - Ordering: this lands before GOO-892, which was renumbered to `20261002000009` so it sorts after
   `20261002000008`. No migration uses `20261002000007`.
+
 ## 2026-10-02 — Per-app deletion: `delete_app_data(p_app)` (GOO-835)
 
 - `20261002000006_delete_app_data.sql`: `delete_app_data(p_app text) returns jsonb`, SECURITY

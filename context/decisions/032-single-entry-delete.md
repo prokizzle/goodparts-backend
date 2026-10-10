@@ -476,6 +476,28 @@ fails, its `cancel_entry_delete` clears the stamp the other phone's delete still
   `client_grant_surface`, `definer_require_app_coverage`, `delete_entry_test`) list the two new
   signatures.
 
+### Account delete provider status (GOO-1046, 2026-10-10)
+
+The single-entry delete reports each provider copy's status; `delete_account` returned only the
+count of outstanding `deletion_register` rows, so the account receipt could not say whether a
+provider copy was still unconfirmed. `20261010002000_account_delete_provider_status.sql` adds:
+
+- `private.account_delete_provider_statuses(uid)`: the account's `assemblyai_transcript` and
+  `assemblyai_upload` register rows as `{provider_transcript, provider_upload}`, each
+  `{status, count}`, a key only for a kind the account has rows of. `removed` once the drain
+  confirmed every erase of that kind, `requested_unconfirmed` until then, as
+  `entry_delete_provider_statuses` reads them. Rows a claim registered for an anonymous source sit
+  under the destination uid, so they count.
+- `public.delete_account(p_with_providers boolean)`: the no-argument form, then `{residue,
+  providers}`, read after the delete so it includes what the delete registered. The register has no
+  FK to `auth.users`, so the rows outlive the account. A wrapper, not a copy: it repeats the app
+  guard (all four apps), the connector refusals, the expected caller and the account lock, which are
+  re-entrant, then calls the no-argument form. The argument only selects the overload.
+- The no-argument form stays for builds before GOO-1046; a build that sends the new form first
+  gets `PGRST202` and falls back. Tests that read `delete_account`'s body by name now name the
+  no-argument form (`pronargs = 0`). New pgTAP `delete_account_provider_status_test.sql`; the
+  surface pins list `delete_account(boolean)` as account-wide and authenticated-only.
+
 ## PR 2: the worker (2026-10-08)
 
 - **The fence.** A run reads `profiles.content_epoch` before it reads the journal; each write of

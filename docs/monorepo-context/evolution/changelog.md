@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-10 — Account deletion reports the provider's copies (GOO-1046)
+
+- Spans the backend and GoodParts. Migration `20261010002000` adds `delete_account(p_with_providers)`,
+  which answers the residue count beside each transcription-provider copy's status (`removed` or
+  `requested_unconfirmed`). The app calls it, falls back on `PGRST202`, and can append an
+  account-level provider sentence to the partial-deletion alert only while a copy is unconfirmed.
+  The sentence is hidden (`DELETE_ACCOUNT_PROVIDER_COPY_REVIEWED = false`) until App Compliance
+  (GRK-19) and Nick approve it; no user-visible change yet.
+- Details are in `backend/context/evolution/changelog.md`, the app's changelog, backend decision
+  032 and app decision 038.
+
 ## 2026-10-10 — Worker dual-write for content encryption, off by default (GOO-1027, encryption 6/17)
 
 - Spans the worker and CI. The worker can seal what it and the app write, as decision 031
@@ -20,8 +31,6 @@
   recording always finishes its delete. The app makes one token per attempt and carries it through
   the flow and the owed-cancel ledger. When two phones delete one entry, the earlier phone's
   failure no longer clears the later phone's stamp. No copy changes.
-- Details are in `backend/context/evolution/changelog.md`, the app's changelog, backend decision
-  032 and app decision 038.
 
 ## 2026-10-09 — Shanks session length, built and hidden (SAT-124, app half)
 

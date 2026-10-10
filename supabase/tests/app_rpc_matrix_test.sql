@@ -202,8 +202,8 @@ select is(
     where v = '42501 app_not_allowed'),
   '{}'::text[],
   'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 28,
-  'B covered all 28 account-wide RPCs');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 29,
+  'B covered all 29 account-wide RPCs (GOO-1046 added delete_account(boolean))');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);

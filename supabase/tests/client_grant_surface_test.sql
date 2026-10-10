@@ -202,6 +202,7 @@ select set_eq(
        ('create_merge_claim()',                              'authenticated'),
        ('consume_mcp_entry_read()',                          'authenticated'),
        ('delete_account()',                                  'authenticated'),
+       ('delete_account(boolean)',                           'authenticated'),  -- GOO-1046: answers the provider statuses
        -- GOO-835: one app's data, keyed on auth.uid(), pinned, under the account lock. Its four
        -- per-app functions and the residue helper hold no client grant.
        ('delete_app_data(text)',                             'authenticated'),

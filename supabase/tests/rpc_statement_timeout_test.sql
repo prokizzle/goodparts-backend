@@ -33,7 +33,7 @@ select is(
 
 select is(
   (select array_to_string(proconfig, ',') from pg_proc
-    where proname = 'delete_account' and pronamespace = 'public'::regnamespace) ~ 'statement_timeout=60s',
+    where proname = 'delete_account' and pronargs = 0 and pronamespace = 'public'::regnamespace) ~ 'statement_timeout=60s',
   true,
   'delete_account still declares statement_timeout=60s');
 

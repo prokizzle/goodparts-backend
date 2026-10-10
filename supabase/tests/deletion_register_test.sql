@@ -115,7 +115,7 @@ set local role postgres;
 create temp table delete_account_body on commit drop as
   select regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g') as src
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-   where n.nspname = 'public' and p.proname = 'delete_account';
+   where n.nspname = 'public' and p.proname = 'delete_account' and p.pronargs = 0;  -- not GOO-1046's (boolean) wrapper
 
 select ok(
   (select src ~ 'lock_account_for_write' from delete_account_body),

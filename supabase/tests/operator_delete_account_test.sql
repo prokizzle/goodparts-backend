@@ -545,7 +545,8 @@ create temp table bodies on commit drop as
          regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g') as src
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public'
-     and p.proname in ('delete_account', 'operator_delete_account', 'delete_account_core');
+     and p.proname in ('delete_account', 'operator_delete_account', 'delete_account_core')
+     and not (p.proname = 'delete_account' and p.pronargs > 0);  -- GOO-1046's (boolean) wrapper calls the no-argument form
 
 select ok(
   (select src ~ 'delete_account_core\(' and src !~ 'deletion_register' and src !~ 'auth\.users'
