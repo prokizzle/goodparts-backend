@@ -62,7 +62,7 @@
     }
   ],
   "account": {
-    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the records of withdrawals of consent, one per app since GOO-836 (whose history is copied to public.rights_request_withdrawal_history before the cascade, and which delete_app_data keeps for every app, because deleting an app's withdrawal would lift that app's gate), the analytics ids and RevenueCat customer ids of anonymous journals claimed into the account (GOO-867, GOO-881), an operator's retention hold keeping the account from the anonymous retention sweep (GOO-898), and which app each of the account's sessions belongs to (GOO-855), which a per-app delete keeps because it keeps the sessions. Deleted with the account; the dialog covers them by saying the whole account goes. nonFkColumns are the per-user columns with no foreign key that a per-app delete (delete_app_data) also leaves alone: the consent ledger, the erasure register and inbox, the rights records and security notice acknowledgements, and the retention sweep's hold events and per-account log (GOO-898), all of which outlive even delete_account by design, and the RevenueCat app user id of a claimed customer, which goes with its row when the account does.",
+    "why": "Account-level rows shared by every app: the profile with subscription status and quotas, rate-limit counters, the store's subscription events, the records of withdrawals of consent, one per app since GOO-836 (whose history is copied to public.rights_request_withdrawal_history before the cascade, and which delete_app_data keeps for every app, because deleting an app's withdrawal would lift that app's gate), the analytics ids and RevenueCat customer ids of anonymous journals claimed into the account (GOO-867, GOO-881), an operator's retention hold keeping the account from the anonymous retention sweep (GOO-898), the operator's list of accounts that review draft Shanks content (SAT-126), and which app each of the account's sessions belongs to (GOO-855), which a per-app delete keeps because it keeps the sessions. Deleted with the account; the dialog covers them by saying the whole account goes. nonFkColumns are the per-user columns with no foreign key that a per-app delete (delete_app_data) also leaves alone: the consent ledger, the erasure register and inbox, the rights records and security notice acknowledgements, and the retention sweep's hold events and per-account log (GOO-898), all of which outlive even delete_account by design, and the RevenueCat app user id of a claimed customer, which goes with its row when the account does.",
     "columns": [
       "private.session_apps.user_id",
       "public.account_retention_holds.user_id",
@@ -71,7 +71,8 @@
       "public.processing_withdrawals.user_id",
       "public.profiles.user_id",
       "public.rate_limits.user_id",
-      "public.rc_webhook_events.user_id"
+      "public.rc_webhook_events.user_id",
+      "public.shanks_content_reviewers.user_id"
     ],
     "nonFkColumns": [
       "public.account_retention_hold_events.user_id",

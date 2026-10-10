@@ -219,9 +219,12 @@ select is_empty(
          or has_any_column_privilege('authenticated', t.rel, 'INSERT,UPDATE')
          or has_table_privilege('anon', t.rel, 'DELETE,TRUNCATE')
          or has_table_privilege('authenticated', t.rel, 'DELETE,TRUNCATE')
+         -- A RESTRICTIVE policy only narrows a read. GOO-834's connector refusal is the one allowed
+         -- (the Shanks catalog carries it since its reads depend on the reader, SAT-126).
          or exists (select 1 from pg_policy p where p.polrelid = t.rel
-                     and (not p.polpermissive or p.polcmd <> 'r')) $$,
-  'allowlisted tables are read-only catalog content: no user_id, SELECT only, PERMISSIVE FOR SELECT policies only');
+                     and (p.polcmd <> 'r' or not p.polpermissive)
+                     and not (not p.polpermissive and p.polname = t.table_name || '_no_oauth_client')) $$,
+  'allowlisted tables are read-only catalog content: no user_id, SELECT only, PERMISSIVE FOR SELECT policies plus the connector refusal');
 
 select is_empty(
   $$ select n.nspname || '.' || c.relname

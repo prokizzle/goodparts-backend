@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126, PR 1)
+
+- Spans the backend, BecomingOne's shared catalog reads, Shanks, the meditation pipeline and its
+  skills. Migration `20261009005000` gives every Shanks catalog row a `status`; listeners read
+  published rows only, a listed reviewer reads drafts too. Publish order is checked at commit and
+  serialized by one advisory lock. Details in `backend/context/evolution/changelog.md` and Shanks
+  decision 019.
+- Rollout: the migration applies on merge. A BecomingOne or Shanks bundle that reads `status` and
+  reaches a database without it retries the read without the column, so the app may ship either
+  side of the migration. `publish.py --live` now writes drafts; `--promote` publishes.
+- Contracts: the account-deletion manifest gains `shanks_content_reviewers`, and its generated
+  GoodParts copy changes with it (no GoodParts behaviour change).
+
 ## 2026-10-09 — A Visit records the edge it was opened from (GOO-1045)
 
 - Backend migration only; no app change. `part_visits` gains `source_edge_id`, and `create_visit`

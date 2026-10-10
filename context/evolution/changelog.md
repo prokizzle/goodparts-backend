@@ -15,6 +15,29 @@
   pair survives on another row, as evidence and verdicts do. `undo_merge` moves it back.
 - Script fixes: `definer-require-app.test.mjs` removes a target a later migration drops, and
   `newestCheckValues` skips a CHECK that names a column only as `is [not] null`.
+## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126)
+
+- `shanks_meditations`, `shanks_chunks` and `shanks_courses` gain `status` (`draft` or
+  `published`; existing rows backfilled `published`, new rows default `draft`) and `reviewed_by`.
+- The read policies now return published rows only, plus drafts for accounts in the new
+  service-role-only `shanks_content_reviewers`, asked through `private.is_shanks_content_reviewer()`
+  (SECURITY DEFINER; EXECUTE for authenticated so the policy can call it). anon still reads nothing.
+- The three tables gain GOO-834's restrictive `<table>_no_oauth_client` refusal, since their read
+  is no longer a plain `true`: a connector token reads no Shanks content. The reviewer table is
+  operator data, named in the claim, export, retention and deletion-scope coverage lists (and
+  `account-deletion-scope.json`, with the app copy regenerated).
+- Deferred constraint triggers (`private.shanks_publish_order()`) refuse at commit a published
+  course with a draft meditation, a published meditation with a draft section, and a meditation
+  in a published course going back to draft alone (errcode 23514, `shanks_publish_order`).
+- Production held no Shanks catalog rows and no `shanks-content` bucket on 2026-10-09, so no
+  published content changes state. A Shanks build that reads `status` falls back to the old
+  column list until it is applied.
+- Every publish-order check first takes one transaction-level advisory lock, so two concurrent
+  commits (say, publishing a course while unpublishing a meditation in it) are checked one after
+  the other under read committed, and the second sees the first. Repeatable read is refused.
+  `publish.py --live` locks the rows its published-content guard reads before checking them.
+- `shanks_draft_stage_test.sql` (22); `shanks_awareness_rls_test.sql` fixtures now publish their
+  rows explicitly.
 
 ## 2026-10-09 — 24h backstop for leftover entry delete stamps (GOO-1040, decision 032)
 

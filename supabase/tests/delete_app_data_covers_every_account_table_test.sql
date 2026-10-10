@@ -78,6 +78,9 @@ insert into _assigned values
   ('public.account_retention_holds.user_id', 'account'),
   ('public.account_retention_hold_events.user_id', 'account'),
   ('public.account_retention_sweep_accounts.user_id', 'account'),
+  -- SAT-126: the operator's list of accounts that read draft Shanks content; a role on the whole
+  -- account, set by the operator, not data any app collected.
+  ('public.shanks_content_reviewers.user_id', 'account'),
   -- Retained even by delete_account
   ('public.account_merge_claims.anon_user_id', 'retained');
 

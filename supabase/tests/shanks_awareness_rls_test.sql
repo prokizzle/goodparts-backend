@@ -8,7 +8,8 @@ values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'alice@bo.dev', now(), now()),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'bob@bo.dev', now(), now());
 
-insert into public.shanks_meditations (id, title) values ('m1', 'Meditation One');
+-- Published: since SAT-126 a row written without a status is a draft, which listeners do not read.
+insert into public.shanks_meditations (id, title, status) values ('m1', 'Meditation One', 'published');
 insert into public.shanks_reflections (user_id, lesson_id, body) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 'alice reflection'),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'm1', 'bob reflection');
@@ -26,7 +27,7 @@ select is(
 
 select is(
   (select count(*)::int from public.shanks_meditations),
-  1, 'alice can read shared content (shanks_meditations)');
+  1, 'alice can read published shared content (shanks_meditations)');
 
 set local role anon;
 select throws_ok(
