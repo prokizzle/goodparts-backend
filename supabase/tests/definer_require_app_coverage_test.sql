@@ -134,6 +134,7 @@ select set_eq(
     'claim_anonymous_data(uuid)',
     'create_merge_claim()',
     'current_processing_withdrawals()',
+    'current_kill_switches(text)',
     'current_processing_withdrawals(text)',
     'current_security_notice(text)',
     'delete_account()',
@@ -156,7 +157,7 @@ select set_eq(
     'withdraw_account_processing(text,text)',
     'withdraw_processing_all_apps(text)'
   ],
-  'account-wide: consents, withdrawals, rights requests, security notices, merge claims, export, '
+  'account-wide: consents, withdrawals, rights requests, security notices, kill switches, merge claims, export, '
   'analytics identity, push tokens, account and app deletion');
 
 select is(
@@ -170,6 +171,7 @@ select set_eq(
   $$ select * from pg_temp.goo856_with('(?:^|\n)[ \t]*(?:goo856_app_arg constant boolean := |select )private\.require_app_arg\(p_app\);') $$,
   array[
     'active_processing_withdrawals(uuid,text)',
+    'current_kill_switches(text)',
     'current_processing_withdrawals(text)',
     'current_security_notice(text)',
     'delete_app_data(text)',

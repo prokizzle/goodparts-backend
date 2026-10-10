@@ -202,8 +202,8 @@ select is(
     where v = '42501 app_not_allowed'),
   '{}'::text[],
   'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 29,
-  'B covered all 29 account-wide RPCs (GOO-1046 added delete_account(boolean))');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 30,
+  'B covered all 30 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches)');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);
@@ -263,6 +263,7 @@ select is(
      from unnest(array[
             $$ select * from public.active_processing_withdrawals('0a856000-0000-0000-0000-0000000000a1', 'goodparts') $$,
             $$ select * from public.current_processing_withdrawals('goodparts') $$,
+            $$ select * from public.current_kill_switches('goodparts') $$,
             $$ select * from public.current_security_notice('goodparts') $$,
             $$ select public.delete_app_data('goodparts') $$,
             $$ select public.grant_consent('collection', 'goodparts', null, null, null, null, null) $$,
@@ -274,7 +275,7 @@ select is(
           lateral (select public.goo856_under(array['becomingone'], s) ->> 'becomingone') x(o)
     where o <> '42501 app_mismatch'),
   '{}'::text[],
-  'a becomingone token naming p_app goodparts is refused by all 10 p_app RPCs with 42501 app_mismatch');
+  'a becomingone token naming p_app goodparts is refused by all 11 p_app RPCs with 42501 app_mismatch');
 select is(
   (select coalesce(array_agg(s || ' -> ' || o order by s), '{}')
      from unnest(array[

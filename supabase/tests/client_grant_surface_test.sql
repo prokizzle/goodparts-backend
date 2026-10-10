@@ -281,6 +281,9 @@ select set_eq(
        -- and assert the expected caller; both tables and the operator RPCs stay closed.
        ('ack_security_notice(bigint)',                       'authenticated'),
        ('current_security_notice(text)',                     'authenticated'),
+       -- GOO-1019: the kill switches' read. Takes no account; auth.uid() only gates the call, and the
+       -- table itself stays closed to clients.
+       ('current_kill_switches(text)',                       'authenticated'),
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),

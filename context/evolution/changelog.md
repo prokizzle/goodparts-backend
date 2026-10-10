@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-10 — Server-side kill switches (GOO-1019, migration)
+
+- Decision: [034 — Kill switches live in Supabase, not in PostHog flags](../decisions/034-server-side-kill-switches.md)
+  (Nick, 2026-10-10). The subscription-and-trial and voice-journaling intents state the
+  exceptions.
+- New `public.kill_switches (app, key, enabled, reason, updated_at)`, seeded for GoodParts with
+  `paywall`, `recording` and `cloud_voice` all on. RLS is on and clients hold nothing.
+  `service_role` may only read, so a leaked service key cannot flip a switch. Operators flip a
+  switch with an UPDATE as postgres; `backend/docs/kill-switches.md` has the line for each switch.
+- `current_kill_switches(p_app)`: the client read, for authenticated users. It is app-bound like
+  `current_security_notice`, and registered in the grant, require-app and RPC matrix tests.
+  `private.feature_enabled(app, key)` is the server read; a missing row counts as on.
+- `submit_entry` and `submit_audio_entry` are restated with one change: the trial check also
+  requires `feature_enabled('goodparts', 'paywall')`. With the paywall switch off, every account
+  gets past the 5-take trial, old bundles included.
+- Owner decisions (Nick, 2026-10-10):
+  - recording off blocks only new starts in the app;
+  - cloud voice off pauses AssemblyAI in the app, the edge function and the worker; those changes
+    ship next;
+  - when unread, cloud voice counts as off; the paywall and recording count as on.
+
 ## 2026-10-10 — Account deletion reports the provider's copies (GOO-1046)
 
 - `private.account_delete_provider_statuses(uid)`: the account's provider register rows as

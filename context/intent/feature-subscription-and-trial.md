@@ -25,6 +25,11 @@ paid or not, as a ceiling on runaway usage.
 Subscription state and trial usage are entirely server-owned. A user can read their own
 status but cannot set it, and cannot alter how much of their trial they have consumed.
 
+One operational exception (GOO-1019): while the `paywall` kill switch is off, every account gets
+past the trial, whether or not it has used its allowance. The server skips the check and the app
+skips its paywall, so entries keep saving while the paywall or the store is broken. The daily
+cap still applies.
+
 ## Why
 
 The product's core value — turning a journal entry into analysis, parts, forecasts and
@@ -86,6 +91,7 @@ product — so an event that cannot be applied yet is retried rather than discar
 - [Decision: Database as Authority](../decisions/002-database-as-authority.md)
 - [Decision: Fail-Closed Configuration](../decisions/007-fail-closed-configuration.md)
 - [Decision: Webhook Retry Semantics](../decisions/012-webhook-retry-semantics.md)
+- [Decision: Server-Side Kill Switches](../decisions/034-server-side-kill-switches.md)
 - [Pattern: Webhook Idempotency Guard](../knowledge/patterns/webhook-idempotency-guard.md)
 
 ## Status

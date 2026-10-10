@@ -39,6 +39,13 @@ user cannot bypass their limits by speaking instead of typing. A voice entry can
 also be recorded as the answer to a suggestion the app offered, exactly like a
 written one.
 
+Operational exceptions (GOO-1019):
+- While the `cloud_voice` kill switch is off, no audio is sent for cloud transcription. Takes
+  are held, never failed: on the device for short takes, and on the queue for long ones. They
+  are transcribed once the switch is back on.
+- While the `recording` switch is off, the app refuses new recordings. Takes already recorded
+  still save.
+
 ## Why
 
 Speaking is how people actually process feelings out loud. Typing forces
@@ -98,6 +105,7 @@ and nobody is watching.
 - [Decision: Fail-Closed Configuration](../decisions/007-fail-closed-configuration.md)
 - [Decision: Webhook Retry Semantics](../decisions/012-webhook-retry-semantics.md)
 - [Decision: Scheduled Reconciliation](../decisions/013-scheduled-reconciliation.md)
+- [Decision: Server-Side Kill Switches](../decisions/034-server-side-kill-switches.md)
 - [Pattern: Idempotent Queue Consumer](../knowledge/patterns/idempotent-queue-consumer.md)
 - [Pattern: Webhook Idempotency Guard](../knowledge/patterns/webhook-idempotency-guard.md)
 - [Pattern: Transactional Write and Enqueue](../knowledge/patterns/transactional-write-and-enqueue.md)
