@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-10 — Seal-only writes keep updated_at (GOO-1027, encryption 6/17, migration half)
+
+- Migration `*_seal_only_writes.sql` restates `private.seal_guard()` with one rule, S, for a
+  transaction that sets `app.seal_only = 'on'` (the worker's sealer, decision 031 step 6):
+  an INSERT raises `seal_only_write_inserts`; an UPDATE that changes any column other than the
+  sealed values, blind indexes, `key_version` and `updated_at` raises
+  `seal_only_write_changed_plaintext`; and `updated_at` keeps its old value. Rules A to D are
+  unchanged and still apply.
+- Why: the sealer rewrites only sealed siblings of rows that already exist, and the tables'
+  `set_updated_at` triggers would otherwise make every sealed row look freshly edited to
+  suggest-prompts' follow-up cadence, the stranded-completion sweep and the app.
+- Without the mark nothing changes. No grant changes; nothing sets the mark until the worker
+  half ships with sealing switched off by default.
+
 ## 2026-10-10 — A delete stamp belongs to the begin that set it (GOO-1050)
 
 - `private.entry_delete_begins.stamp`: the latest begin's token. `record_entry_delete_begin`
@@ -4355,7 +4369,6 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - App, worker, edge and SQL integration suites pass. The real upgraded client's
   expected-caller header reaches the fetch boundary. Run the production header verifier
   after deployment; this change has not deployed the backend.
-
 
 ## 2026-09-20 — Reanalysis daily allowance (GOO-659)
 

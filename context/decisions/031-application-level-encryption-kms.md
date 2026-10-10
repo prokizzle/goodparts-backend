@@ -237,3 +237,17 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
   key work can be prepared before, but the sealed writes land after the re-own.
 - `export_account_data` drops every new column, so the export is unchanged until the vault serves
   it (step 13). `parts_knowledge_base`'s user-row CHECK is a separate ticket.
+
+## Implementation notes (GOO-1027) — 2026-10-10: step 6, dual-write
+
+- **Seal after the write, from what is stored.** The worker's sealer reseals whole rows from the
+  plaintext Postgres holds, after each user's work in the drains, rather than at each of the
+  ~40 write sites. Every writer, including `reconcile_part`/`reconcile_person` and the app's
+  RPCs, keeps its plaintext path unchanged; the seal guard nulls any sibling a later plaintext
+  write makes stale, and the sealer's compare-and-set on `xmin` leaves a row that changed in
+  between for the next sweep. Blind indexes come from the stored `canonical_name` (the key the
+  existing unique constraints use) and the canonicalized aliases, so they are computed in one
+  place instead of passed from the reconcile callers.
+- **Seal-only writes** (`…_seal_only_writes.sql`): the sealer marks its transaction with
+  `app.seal_only = 'on'`, and the guard then refuses any change to a column that is not sealed and
+  keeps `updated_at`, so sealing is never mistaken for an edit.

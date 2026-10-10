@@ -295,7 +295,8 @@ stored instead of failing the export.
   worker write at a new key_version outside the bypass succeeds, and leaves those sealed values
   NULL for the sealer.
 - **Step 8 (backfill):** fills under the bypass for parts; reseals a whole row when it changes
-  key_version. Merge snapshots taken after step 6 hold both plaintext and sealed siblings until
+  key_version. *(GOO-1027)* Writes under `app.seal_only = 'on'` like the step-6 sealer, so
+  `updated_at` is kept and only sealed columns may change (`…_seal_only_writes.sql`). Merge snapshots taken after step 6 hold both plaintext and sealed siblings until
   contract strips the plaintext paths.
 - **Step 10:** `(run_id, name_bidx)` uniqueness for part_suggestions; the bidx path for the
   relationship guard (item 15).
