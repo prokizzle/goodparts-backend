@@ -230,11 +230,14 @@ drop table public.goo854_probe_other;
 -- Every per-user table or ledger that records an app (an app column beside user_id) is probed
 -- for app <> 'goodparts'. rights_request_withdrawal_history is exempt: it is keyed by
 -- account_uid and written only when the account is deleted, when no session can remain.
+-- app_analytics_ids is exempt: analytics_identity() writes a row only for a session whose app
+-- claim is already set, so it never reveals the app of a session the backfill must bind (GOO-1017).
 select is_empty(
   $$ select format('%I.%I', c.table_schema, c.table_name)
        from information_schema.columns c
       where c.column_name = 'app'
         and c.table_schema in ('public', 'private', 'app_simplerituals')
+        and format('%I.%I', c.table_schema, c.table_name) <> 'public.app_analytics_ids'
         and exists (select 1 from information_schema.columns u
                      where u.table_schema = c.table_schema and u.table_name = c.table_name
                        and u.column_name = 'user_id')

@@ -217,6 +217,32 @@ describeDb("deletion_register SQL helpers", () => {
     }
   });
 
+  // GOO-1017. Each app but GoodParts has its own PostHog id for the account. Deleting the account
+  // registers every one beside the GoodParts id, under the kind the drain already erases, so the
+  // worker deletes each person by its ref with no code of its own for apps.
+  it("admits a PostHog row for every per-app analytics id of a deleted account (GOO-1017)", async () => {
+    const gone = await seedUser(); // with a profile, so it has the GoodParts id
+    await sql`insert into public.app_analytics_ids (user_id, app) values
+                (${gone.userId}, 'becomingone'), (${gone.userId}, 'shanks')`;
+    const ids = await sql<{ id: string }[]>`
+      select analytics_id::text as id from public.profiles where user_id = ${gone.userId}
+      union all
+      select analytics_id::text from public.app_analytics_ids where user_id = ${gone.userId}
+    `;
+    expect(await analyticsIdsOwned([ids[2]!.id])).toBe(true);
+    await sql`delete from auth.users where id = ${gone.userId}`;
+    try {
+      await admitVendorErasureKinds(["posthog_person", "revenuecat_subscriber", "posthog_person_if_orphan"], 10_000);
+      const refs = (await readOutstandingDeletions(10_000, 1_000))
+        .filter((r) => r.userId === gone.userId && r.artifactKind === "posthog_person")
+        .map((r) => r.artifactRef);
+      expect(refs.sort()).toEqual(ids.map((r) => r.id).sort());
+      expect(await analyticsIdsOwned([ids[2]!.id])).toBe(false);
+    } finally {
+      await deleteUser(gone.userId);
+    }
+  });
+
   it("asks the database who owns an analytics id (GOO-882)", async () => {
     const [{ analytics_id: live }] = await sql<{ analytics_id: string }[]>`
       select analytics_id::text from public.profiles where user_id = ${fx.userId}

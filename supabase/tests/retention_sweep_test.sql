@@ -563,6 +563,7 @@ insert into _not_signals values
   ('public.account_merge_claims', 'its own exclusion (pending or consumed claim), not a signal'),
   ('public.account_retention_holds', 'its own exclusion (hold), not a signal'),
   ('public.shanks_content_reviewers', 'the operator''s reviewer list (SAT-126), not a signal of use; a reviewer account that goes inactive and anonymous is swept like any other'),
+  ('public.app_analytics_ids', 'written by an RPC only (analytics_identity, GOO-1017); it needs a live access token, whose refresh auth.sessions records'),
   ('public.claimed_analytics_ids', 'names a claim destination, a signed-in account the sweep never selects'),
   ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects'),
   ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal');

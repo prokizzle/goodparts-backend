@@ -58,6 +58,7 @@ insert into _assigned values
   ('app_simplerituals.profile.user_id', 'simplerituals'),
   ('app_simplerituals.rituals.user_id', 'simplerituals'),
   -- The account: rows every app shares
+  ('public.app_analytics_ids.user_id', 'account'),
   ('public.claimed_analytics_ids.destination_user_id', 'account'),
   ('public.claimed_revenuecat_customers.destination_user_id', 'account'),
   -- RevenueCat's app user id for a claimed customer: account-level, like the subscriber.

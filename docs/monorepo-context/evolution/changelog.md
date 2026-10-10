@@ -10,6 +10,17 @@
 - Hidden: `SESSION_LENGTH_ENABLED` stays false until SAT-127 is signed. The copy is approved
   (`SESSION_LENGTH_COPY_REVIEWED`, Nick, 2026-10-09). JS only, and no catalog read changes: the
   picker needs only the meditation's duration, so the database half's new columns are not read.
+## 2026-10-09 — The PostHog analytics id is per app (GOO-1017)
+
+- Spans the backend, the worker and GoodParts' generated deletion-scope copy; no app code
+  changes. Migration `20261009012000` adds `app_analytics_ids`, one random PostHog id per account
+  for each app other than GoodParts, which keeps `profiles.analytics_id`. `analytics_identity()`
+  returns the id for the token's app claim, and a goodparts claim or none returns the profile's
+  id, so GoodParts' PostHog persons and old bundles are unchanged.
+- Account deletion and erasure on behalf cover every per-app id; the worker erases each by its
+  ref as before. `export_account_data()` adds `analytics_ids`. Details are in
+  `backend/context/evolution/changelog.md` and GoodParts decision 032.
+- Rollout: the migration applies on merge, and the RPC keeps its signature.
 
 ## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
 

@@ -90,6 +90,7 @@ begin
   insert into public.consents (user_id, kind, app, version, channel, client_key, granted_at, evidence)
     values (v_uid, 'collection', 'goodparts', '2026-10-01', 'app_settings', label || '-live', now(),
             jsonb_build_object('ip', label || '-ip'));
+  insert into public.app_analytics_ids (user_id, app, analytics_id) values (v_uid, 'shanks', (id_ || '21')::uuid);
 end;
 $$;
 
@@ -131,7 +132,7 @@ select set_eq(
             ('insight_parts'), ('prompts'), ('forecast'), ('memory'), ('parts_knowledge_base'),
             ('reflections'), ('meditation_sessions'), ('shanks_reflections'),
             ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
-            ('security_notice_acks'), ('simplerituals'), ('consents') $$,
+            ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids') $$,
   'the export has the account, the profile and every exported table, and nothing else');
 
 select is(

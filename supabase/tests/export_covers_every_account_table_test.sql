@@ -30,6 +30,7 @@ insert into _exported values
   ('public.meditation_sessions'), ('public.memory'), ('public.part_depth_consents'),
   ('public.part_merge_history'), ('public.part_relationships'), ('public.part_relationship_evidence'), ('public.part_suggestions'),
   ('public.part_visits'), ('public.parts'), ('public.parts_knowledge_base'), ('public.persons'),
+  ('public.app_analytics_ids'),
   ('public.processing_withdrawals'), ('public.profiles'), ('public.prompts'),
   ('public.reflections'), ('public.rights_requests'), ('public.security_notice_acks'),
   ('public.shanks_meditation_sessions'), ('public.shanks_reflections'),

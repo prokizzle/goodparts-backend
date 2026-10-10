@@ -2,8 +2,9 @@ import { config } from "./config.ts";
 
 // PostHog person erasure for the deletion_register drain (GOO-867).
 //
-// The ref is a profiles.analytics_id: the random distinct id the app identified with, never
-// the journal uid (decision 032 in apps/goodparts). One call deletes the person that distinct
+// The ref is a profiles.analytics_id (GoodParts) or an app_analytics_ids.analytics_id (each
+// other app, one per account and app, GOO-1017): the random distinct id the app identified
+// with, never the journal uid (decision 032 in apps/goodparts). One call deletes the person that distinct
 // id resolves to, with every distinct id merged into it (the anonymous ids the app aliased in)
 // and the events captured before the request.
 //

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-09 — The PostHog analytics id is per app (GOO-1017)
+
+- New `app_analytics_ids (user_id, app, analytics_id)`: one random PostHog id per account and app
+  for BecomingOne, Shanks and Simple Rituals. Server-only. GoodParts keeps
+  `profiles.analytics_id`, so no GoodParts person in PostHog changes.
+- `analytics_identity()` keeps its signature and returns the id for the token's app claim. A
+  goodparts claim, or none (GoodParts builds before the session bind), returns the profile's id,
+  so old bundles get exactly what they got before.
+- Account deletion registers every per-app id as `posthog_person` beside the GoodParts one (or
+  `posthog_person_if_orphan` on an operator sweep). A claimed or erased-on-behalf source's
+  per-app ids are kept against the destination in `claimed_analytics_ids`, and
+  `analytics_ids_owned` counts live per-app ids. The worker erases each row by its ref, unchanged.
+- `export_account_data()` adds `analytics_ids`. `delete_app_data` is unchanged: analytics ids go
+  with the account. Disclosure and subprocessor text are unchanged.
+
 ## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
 
 - Migration `*_shanks_chunk_tags.sql`: `shanks_chunks` gains `source` (recorded|ai_voice), `phase`,
