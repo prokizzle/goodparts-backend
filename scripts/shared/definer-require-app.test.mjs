@@ -206,14 +206,33 @@ test('every client-callable SECURITY DEFINER function a later migration defines 
  * class their guard names (`all` when it admits becomingone, else `gp`).
  */
 export function laterTargets(migrations, known) {
-  const added = migrations.filter((m) => m.name > GUARD_MIGRATION).flatMap(({ sql }) =>
-    functionDefinitions(sql).flatMap((def) => {
+  // sig -> { name, signature, cls, open }, in migration order. A later migration that does not
+  // redefine a function can still open it with a grant or close it with a revoke (GOO-1040's
+  // begin_entry_delete is revoked where it is defined and granted by a migration of its own).
+  const defs = new Map();
+  const later = migrations.filter((m) => m.name > GUARD_MIGRATION).sort((a, b) => a.name.localeCompare(b.name));
+  for (const { sql } of later) {
+    const defined = new Set();
+    for (const def of functionDefinitions(sql)) {
       const sig = `${def.name}(${def.signature})`;
       const apps = /private\.require_app\(([^)]*)\)/i.exec(def.body)?.[1];
-      if (!apps || known.has(sig) || !clientCallable(sql, def.name, def.signature, def.offset)) return [];
-      return [`${apps.includes('becomingone') ? 'all' : 'gp'} ${sig}`];
-    }));
-  return [...new Set(added)];
+      defined.add(sig);
+      if (!apps || known.has(sig)) { defs.delete(sig); continue; }
+      defs.set(sig, {
+        name: def.name, signature: def.signature, cls: apps.includes('becomingone') ? 'all' : 'gp',
+        open: clientCallable(sql, def.name, def.signature, def.offset),
+      });
+    }
+    for (const [sig, def] of defs) {
+      if (defined.has(sig)) continue;
+      const granted = rolesFor(sql, 'grant', def.name, def.signature, 0);
+      const revoked = rolesFor(sql, 'revoke', def.name, def.signature, 0);
+      const clientRoles = ['anon', 'authenticated', 'public'];
+      if (clientRoles.some((role) => granted.has(role))) defs.set(sig, { ...def, open: true });
+      else if (clientRoles.every((role) => revoked.has(role))) defs.set(sig, { ...def, open: false });
+    }
+  }
+  return [...defs].filter(([, def]) => def.open).map(([sig, def]) => `${def.cls} ${sig}`);
 }
 
 /**
@@ -265,13 +284,19 @@ begin
 end;
 $$;
 ${grants}`;
-  const closed = 'revoke all on function public.shut(text) from public, anon, authenticated;';
+  const closed = (name) => `revoke all on function public.${name}(text) from public, anon, authenticated;`;
   const migrations = [
     { name: '00000000000000_early.sql', sql: fn('early', "'goodparts'", '') },
     { name: '20991231000000_later.sql', sql: [fn('wide', "'goodparts', 'becomingone'", ''), fn('narrow', "'goodparts'", ''),
-      fn('known', "'goodparts'", ''), fn('shut', "'goodparts'", closed)].join('\n') },
+      fn('known', "'goodparts'", ''), fn('shut', "'goodparts'", closed('shut')),
+      fn('opened', "'goodparts'", closed('opened')), fn('reshut', "'goodparts'", '')].join('\n') },
+    // GOO-1040: a function closed where it is defined and opened by a later grant-only migration
+    // (begin_entry_delete), and one a later migration closes.
+    { name: '20991231000001_grant.sql', sql: 'grant execute on function public.opened(text) to authenticated;\n'
+      + 'revoke execute on function public.reshut(text) from public, anon, authenticated;' },
   ];
-  assert.deepEqual(laterTargets(migrations, new Set(['known(text)'])).sort(), ['all wide(text)', 'gp narrow(text)']);
+  assert.deepEqual(laterTargets(migrations, new Set(['known(text)'])).sort(),
+    ['all wide(text)', 'gp narrow(text)', 'gp opened(text)']);
 });
 
 test('a function dropped after the guard leaves its class, unless a later migration creates it again', () => {

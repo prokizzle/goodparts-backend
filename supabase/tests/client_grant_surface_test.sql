@@ -217,9 +217,9 @@ select set_eq(
        ('reanalyze_entry(uuid)',                             'authenticated'),
        -- GOO-1040: single-entry delete. Each takes the account from auth.uid(), asserts the
        -- expected caller, refuses a connector token and takes the account lock.
-       -- begin_entry_delete(uuid) is deliberately absent: it holds no client grant until PR3's
-       -- migration, merged only after the PR2 worker is deployed and verified (decision 032).
-       -- The other three act only on a delete already begun.
+       -- begin_entry_delete's grant is PR3's own migration, merged only after the PR2 worker
+       -- is deployed and verified (decision 032, rollout).
+       ('begin_entry_delete(uuid)',                          'authenticated'),
        ('cancel_entry_delete(uuid)',                         'authenticated'),
        ('delete_entry(uuid)',                                'authenticated'),
        ('verify_entry_deleted(uuid)',                        'authenticated'),

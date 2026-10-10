@@ -81,7 +81,7 @@ select is(
 select set_eq(
   $$ select f::text from pg_temp.goo856_targets() f where pg_temp.goo856_apps(f) = '''goodparts''' $$,
   array[
-    -- begin_entry_delete(uuid) joins this list with its client grant in GOO-1040 PR3 (decision 032).
+    'begin_entry_delete(uuid)',
     'cancel_entry_delete(uuid)',
     'confirm_part_suggestion(uuid,text)',
     'consume_mcp_entry_read()',
@@ -205,6 +205,7 @@ select set_eq(
   $$ select * from pg_temp.goo856_with('(?:^|\n)[ \t]*(?:goo856_no_connector constant boolean := |select )private\.refuse_connector\(\);') $$,
   array[
     'ack_security_notice(bigint)',
+    'begin_entry_delete(uuid)',
     'cancel_entry_delete(uuid)',
     'claim_anonymous_data(uuid)',
     'create_merge_claim()',

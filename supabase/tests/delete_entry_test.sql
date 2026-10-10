@@ -289,21 +289,13 @@ select ok(not has_table_privilege('authenticated', 'public.entry_deletions', 'se
           and not has_table_privilege('anon', 'public.entry_deletions', 'select'),
   'clients cannot read the tombstones');
 
--- PR1 ships begin_entry_delete with no client grant (decision 032, rollout): no app build may start
--- a delete before the PR2 worker that honours the tombstone is deployed and verified. The grant
--- lands in its own migration with PR3. The other three act only on a delete already begun.
-select ok(not has_function_privilege('authenticated', 'public.begin_entry_delete(uuid)', 'execute')
-          and not has_function_privilege('service_role', 'public.begin_entry_delete(uuid)', 'execute'),
-  'PR1: neither authenticated nor service_role can execute begin_entry_delete');
-set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"0a104000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a104000-0000-0000-0000-0000000005a1","app":"goodparts"}';
-select throws_ok($$ select public.begin_entry_delete('0a104000-0000-0000-0000-0000000000e1') $$,
-  '42501', 'permission denied for function begin_entry_delete',
-  'PR1: begin_entry_delete as authenticated is refused before its body runs');
-reset role;
--- The rest of this file drives begin as the app will once PR3 grants it. The grant is made here,
--- inside the test transaction, and rolls back with it.
-grant execute on function public.begin_entry_delete(uuid) to authenticated;
+-- PR1 shipped begin_entry_delete with no client grant; PR3's entry_delete_begin_grant migration
+-- grants it to authenticated, merged only after the PR2 worker that honours the tombstone is
+-- deployed and verified (decision 032, rollout). service_role still holds none.
+select ok(has_function_privilege('authenticated', 'public.begin_entry_delete(uuid)', 'execute'),
+  'PR3: authenticated can execute begin_entry_delete');
+select ok(not has_function_privilege('service_role', 'public.begin_entry_delete(uuid)', 'execute'),
+  'service_role cannot execute begin_entry_delete');
 
 set local role authenticated;
 
@@ -337,8 +329,7 @@ select is(:connector_audio_move, 0, 'a connector token cannot move or overwrite 
 set local "request.jwt.claims" = '{"sub":"0a104000-0000-0000-0000-0000000000a1","role":"authenticated","app":"becomingone"}';
 select throws_ok($$ select public.delete_entry('0a104000-0000-0000-0000-0000000000e1') $$,
   '42501', 'app_not_allowed', 'a BecomingOne token cannot delete a GoodParts entry');
--- begin is outside the GOO-856 matrix while it holds no client grant (PR3 restores it), so its app
--- guard is pinned here.
+-- begin is in the GOO-856 matrix too (app_rpc_matrix_test.sql); its app guard is also pinned here.
 select throws_ok($$ select public.begin_entry_delete('0a104000-0000-0000-0000-0000000000e1') $$,
   '42501', 'app_not_allowed', 'a BecomingOne token cannot begin a GoodParts entry delete');
 

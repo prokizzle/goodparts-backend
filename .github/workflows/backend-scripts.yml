@@ -54,6 +54,8 @@ name: Scripts
 #     above), holding the published periods to the purge's windows and cutoffs (GOO-933)
 #   - workflow-detect-coverage.test: every file in .github/workflows, holding each path filter to
 #     its detect step and the cross-surface inputs above to both (GOO-886)
+#   - remove-person-runbook-copy.test: the web runbook GOO-654-LAUNCH.md, whose remove-a-person SQL
+#     block remove_person_runbook_test.sql (under backend/supabase/**) must copy as written (GOO-1040)
 # `backend/supabase/**` is deliberately broad. A test that starts reading a new path outside this
 # list must add it here, on both triggers, or it stops running on the PRs that can break it.
 on:
@@ -131,6 +133,8 @@ on:
       - "apps/goodparts/eas.json"
       - "apps/goodparts-web/src/lib/connector-flag.ts"
       - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
+      # remove-person-runbook-copy.test.mjs holds the pgTAP copy to the runbook's block (GOO-1040).
+      - "apps/goodparts-web/GOO-654-LAUNCH.md"
   push:
     branches:
       - main
@@ -207,6 +211,8 @@ on:
       - "apps/goodparts/eas.json"
       - "apps/goodparts-web/src/lib/connector-flag.ts"
       - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
+      # remove-person-runbook-copy.test.mjs holds the pgTAP copy to the runbook's block (GOO-1040).
+      - "apps/goodparts-web/GOO-654-LAUNCH.md"
 
 concurrency:
   group: scripts-${{ github.event.pull_request.number || github.ref }}

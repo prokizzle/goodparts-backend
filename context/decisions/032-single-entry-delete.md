@@ -315,14 +315,25 @@ person, while `delete_entry` runs.
       summaries, model-proven descriptions and targeted prompts. These readers cannot see which
       parts the entry fed (`entry_part_unlinks` has no client grant), so they withhold under any
       begun delete, as the worker does for the memory text.
-    - Neither PR: the app's own entry list and detail reads, which PR 3 (the app) owns; until its
-      migration grants `begin_entry_delete`, no client can stamp an entry.
-    - Neither PR, in goodparts-web's `letter-privacy.ts`: `letterIdsAmong` and `earliestLetterAt`
-      read letters only and return ids or a date that widen what the connector withholds, so a
-      letter under a begun delete only withholds more. `letterAppearances` is open: its
-      ordinary-appearances read (`entries!inner(created_at)`) still counts an entry under a begun
-      delete, so a roster row's first or last date can be that entry's, and a row it alone shares
-      with a letter is not marked letter-only.
+    - PR 3, in goodparts-web's `letter-privacy.ts`: `letterAppearances`' ordinary-appearances read
+      (`entries!inner(created_at)`) filters `entries.deleting_at`, so a roster row's first or last
+      date is never that of an entry under a begun delete, and a row it alone shares with a letter
+      is letter-only. Its letter read keeps such a letter, which only withholds more. A second
+      read finds a row's appearances in such entries (letters excluded, so none counts twice) and
+      withholds the row as it would a letter's: its description and summary, its count and dates
+      from the rest, and targeted prompts about it. Insights need no per-entry lookup: PR 2's
+      `deleteBegun` already withholds every insight while any delete is begun. A `kept` stamp has
+      no end until the owner retries, so these reads cannot wait for the delete to finish.
+    - Unfiltered on purpose, in goodparts-web: `letterIdsAmong` and `earliestLetterAt` read
+      letters only and return ids or a date that widen what the connector withholds, so a letter
+      under a begun delete only withholds more.
+    - Unfiltered on purpose, PR 3: the app's own reads (`loadEntries`, `loadMoreEntries`, the
+      entry screen's reads and the realtime seed). The app keeps showing an entry under a begun
+      delete: a `kept` answer leaves the stamp so the delete can be retried, and an owed cancel is
+      lost on a relaunch, so a hidden stamped entry could not be reached, retried or cancelled
+      from the app. The app's search filters what it loaded and never calls
+      `search_entries_1024`; Ask your journal goes through `recall-answer`, which PR 2 filters
+      (app decision 038).
 
     A blanket RLS change would affect every client read path at once, and wants its own review.
 
@@ -626,17 +637,22 @@ under a begun delete* above, and the memory deferral it describes.
   (`delete_entry` refuses `delete_not_begun` without the stamp, or rescrubs under a completed
   tombstone; `cancel_entry_delete` on an unstamped entry changes nothing and answers `cancelled`;
   `verify_entry_deleted` only reads), so with begin closed they have nothing to act on. The
-  `authenticated` grant on `begin_entry_delete` ships in a tiny migration of its own with PR 3,
-  merged only after the PR 2 worker is deployed and verified. That migration also puts begin back
-  in `client_grant_surface_test.sql`, the GOO-856 matrix (`app_rpc_matrix_test.sql`, 34 to 35) and
-  `definer_require_app_coverage_test.sql`; until then `delete_entry_test.sql` pins that
-  `authenticated` cannot execute it, and the tests that drive begin grant it inside their own
-  rolled-back transaction.
-- **`entry_deleted` is not yet in the app's discard whitelist.** It proves no row references the
-  object, but `provesNoEntryRow` stays false until PR 3 adds it to `PRE_INSERT_SERVER_REJECTIONS`
-  in the same change, because the app's manifest test holds the two equal. Until then a replayed
-  deleted take keeps its upload (one orphaned object). Builds older than PR 3 do not know the code
-  and keep retrying a tombstoned take, harmlessly.
+  `authenticated` grant on `begin_entry_delete` ships in a tiny migration of its own with PR 3
+  (`*_entry_delete_begin_grant.sql`, a re-runnable `grant execute ... to authenticated` and nothing
+  else), merged only after the PR 2 worker is deployed and verified. The same change puts begin
+  back in `client_grant_surface_test.sql`, the GOO-856 matrix (`app_rpc_matrix_test.sql`, 34 to
+  35), `definer_require_app_coverage_test.sql` (its GoodParts-only class and its
+  `refuse_connector()` set), turns `delete_entry_test.sql`'s check into "authenticated can execute
+  begin, service_role cannot", and drops the grant the tests that drive begin made inside their own
+  rolled-back transaction. PR 3's app build hides the action on the PR 1 refusal (42501 permission
+  denied for function begin_entry_delete), so a build that ships before the migration merges shows
+  no delete until it does (app decision 038).
+- **`entry_deleted` joins the app's discard whitelist in PR 3.** It proves no row references the
+  object. PR 3 flips its `provesNoEntryRow` to true and adds it to `PRE_INSERT_SERVER_REJECTIONS`
+  in the same change, because the app's manifest test holds the two equal; from then a replayed
+  deleted take discards its upload. Between PR 1 and PR 3 the flag is false and such a take keeps
+  its upload (one orphaned object). Builds older than PR 3 do not know the code and keep retrying a
+  tombstoned take, harmlessly.
 - A failed take's provider transcript is usually still `requested_unconfirmed` when
   `delete_entry` answers; the app shows the provider disclosure only then. A register row that
   reached the drain's attempts ceiling stays `requested_unconfirmed` until another begin for its

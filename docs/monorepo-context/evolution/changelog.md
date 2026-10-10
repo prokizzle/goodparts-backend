@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-09 — Single-entry delete, app and web (GOO-1040 PR 3)
+
+- The app's **Delete entry** action and the web's policy and help paragraphs are built behind a
+  review flag (GRK-10). Both flags are now true: approved by Nick, 2026-10-09 (owner session),
+  with App Compliance's edits from GRK-13. The web pages' dates are placeholders, set to the day
+  the OTA is verified. The app runs the delete flow against PR 1's four RPCs. The backend admission manifest
+  marks `entry_deleted` as proving that no entry row exists, and the app discards that take's
+  upload. The fingerprint is unchanged. Details are in each surface's changelog and in app
+  decision 038.
+- PR 3 also carries the migration that grants `begin_entry_delete` to `authenticated`, so it
+  merges only after the PR 2 worker is deployed and verified (backend decision 032, rollout). The
+  connector's roster dates leave out an entry under a begun delete, the app keeps showing one so a
+  kept delete can be retried, and the runbook's remove-a-person SQL is now a block a pgTAP test
+  runs as written.
+
 ## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126, PR 1)
 
 - Spans the backend, BecomingOne's shared catalog reads, Shanks, the meditation pipeline and its

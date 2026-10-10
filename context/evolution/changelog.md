@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-09 — Open single-entry delete to the app (GOO-1040 PR 3, decision 032)
+
+- `*_entry_delete_begin_grant.sql` grants `begin_entry_delete(uuid)` to `authenticated`, and
+  nothing else; a repeated grant is a no-op. It is the switch PR 1 held back: merge it only after
+  the PR 2 worker is deployed and verified. Rollback is a migration that revokes it.
+- Begin is back in `client_grant_surface_test.sql`, the GOO-856 matrix (34 to 35 GoodParts-only
+  RPCs) and `definer_require_app_coverage_test.sql` (GoodParts-only class and the
+  `refuse_connector()` set). `delete_entry_test.sql` now checks that `authenticated` can execute
+  begin and `service_role` cannot; the twelve tests that granted begin inside their transaction
+  no longer do.
+- `remove_person_runbook_test.sql` runs `GOO-654-LAUNCH.md`'s remove-a-person block as written
+  against a synthetic account and checks what the runbook says it does: the person, its linked and
+  unlinked mentions and every prompt targeting it gone, the summaries of the parts and persons in
+  its entries cleared, memory stamped stale and one resynthesis queued under the next epoch,
+  another account untouched. `scripts/remove-person-runbook-copy.test.mjs` holds its copy to the
+  runbook's block, and the Scripts workflow filters on `GOO-654-LAUNCH.md`.
+- `entry_deleted` flips to `provesNoEntryRow: true` in the admit manifest, as the app adds it to
+  its whitelist.
+
 ## 2026-10-09 — A Visit records the edge it was opened from; a both-sides note is a Visit (GOO-1045)
 
 - New `part_visits.source_edge_id`: the system edge (a `part_relationships` id) a Visit was opened
@@ -217,7 +236,8 @@
 - **Guards on other paths:** `submit_entry` and `submit_audio_entry` refuse a replay of a deleted
   take (`entry_deleted`) before the failed/MCP/OAuth re-admit branch, and a re-admit under a begun
   delete (`entry_deleting`); `reanalyze_entry` refuses `entry_deleting`. Both codes are in the admit
-  manifest; `entry_deleted` is `provesNoEntryRow: false` until PR 3 adds it to the app's whitelist.
+  manifest; PR 3 flips `entry_deleted` to `provesNoEntryRow: true` as it adds it to the app's
+  whitelist.
 - `delete_app_data_goodparts` deletes the tombstones and bumps the epoch; `claim_anonymous_data`
   re-owns the tombstones with the entries and re-sends queued `resynthesis` messages to the
   destination (rewritten in place); `merge_persons` takes the account lock (rewritten in place);

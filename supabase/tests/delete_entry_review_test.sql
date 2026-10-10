@@ -21,10 +21,6 @@
 -- All names and text are synthetic. Text derived from take X carries the words "from x".
 begin;
 select plan(47);
--- begin_entry_delete holds no client grant until PR3 (decision 032, rollout); delete_entry_test.sql
--- pins that. This file drives begin as the app will, so it grants it here; the grant rolls back.
-grant execute on function public.begin_entry_delete(uuid) to authenticated;
-
 -- Fixtures -----------------------------------------------------------------------------------------
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)

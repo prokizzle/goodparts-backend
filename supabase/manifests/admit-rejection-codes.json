@@ -93,10 +93,10 @@
         "submit_entry",
         "submit_audio_entry"
       ],
-      "provesNoEntryRow": false,
+      "provesNoEntryRow": true,
       "recoverable": false,
       "noEntryRowProof": "ordering",
-      "why": "GOO-1040: the take's entry was deleted by delete_entry, and its tombstone (entry_deletions) holds the client key or the audio object key this call submitted under. Raised under the per-key or per-object advisory lock and the account lock, before the replay lookup and before any write, so this call created nothing and no entry references the object: the deleted entry's row is gone and every later admit of the key is refused here. provesNoEntryRow is nonetheless FALSE for now: the app's PRE_INSERT_SERVER_REJECTIONS set must equal the codes marked true and not recoverable, and adding it there is the app's half of GOO-1040 (PR 3), which flips this flag in the same change. Until then the client keeps the upload, which costs one orphaned object in a private bucket, the cheap side of the trade this manifest names."
+      "why": "GOO-1040: the take's entry was deleted by delete_entry, and its tombstone (entry_deletions) holds the client key or the audio object key this call submitted under. Raised under the per-key or per-object advisory lock and the account lock, before the replay lookup and before any write, so this call created nothing and no entry references the object: the deleted entry's row is gone and every later admit of the key is refused here. The app lists it in PRE_INSERT_SERVER_REJECTIONS (GOO-1040 PR 3), so a take refused here discards its upload: no retry can admit the key again."
     },
     "entry_deleting": {
       "sqlstate": "P0001",
