@@ -7,6 +7,8 @@ vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async
 // (directly and transitively via observability.ts), pipeline.ts, and stages/seed-prompts.ts,
 // so the db.ts mock must cover every binding any of them import or ESM named-import
 // validation throws before a test runs.
+// GOO-1019: every switch on; kill-switches.test.ts covers the reads.
+vi.mock("../kill-switches.ts", () => ({ CLOUD_VOICE_PAUSE_SECONDS: 300, cloudVoiceEnabled: vi.fn(async () => true) }));
 vi.mock("../db.ts", () => ({
   // Required by the wholesale mock: the drain CALLS this, so a missing binding is
   // `undefined is not a function` at drain time, not a module-init failure.

@@ -7,6 +7,8 @@ vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async
 // itself is covered by lease-keeper.test.ts; this pins that each drain wraps ALL of its
 // work in it, with the right queue and every leased id. Mock shape copied from
 // entry-pipeline-poison-guard.test.ts.
+// GOO-1019: every switch on; kill-switches.test.ts covers the reads.
+vi.mock("../kill-switches.ts", () => ({ CLOUD_VOICE_PAUSE_SECONDS: 300, cloudVoiceEnabled: vi.fn(async () => true) }));
 vi.mock("../db.ts", () => ({
   // Required by the wholesale mock: the drain CALLS this, so a missing binding is
   // `undefined is not a function` at drain time, not a module-init failure.

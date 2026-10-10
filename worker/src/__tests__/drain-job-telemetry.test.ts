@@ -7,6 +7,8 @@ vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: vi.fn(async
 // job-telemetry.test.ts; this pins that all four drains wrap each message's work in timeJob,
 // with the right queue, the message's lease and the depth read once for the batch, and that an
 // empty batch asks nothing. Mock shape copied from drain-leases.test.ts.
+// GOO-1019: every switch on; kill-switches.test.ts covers the reads.
+vi.mock("../kill-switches.ts", () => ({ CLOUD_VOICE_PAUSE_SECONDS: 300, cloudVoiceEnabled: vi.fn(async () => true) }));
 vi.mock("../db.ts", () => ({
   entryOwners: vi.fn(async () => new Map<string, string>()),
   enqueue: vi.fn(async () => {}),

@@ -46,6 +46,7 @@ import { isUuid, mapWithConcurrency } from "./util.ts";
 import { withLeases } from "./lease-keeper.ts";
 import { captureError } from "./sentry.ts";
 import { sealAfterWork } from "./sealing/hook.ts";
+import { CLOUD_VOICE_PAUSE_SECONDS, cloudVoiceEnabled } from "./kill-switches.ts";
 import {
   collectionGate,
   confirmEnforcedCollectionWithdrawals,
@@ -290,6 +291,25 @@ async function transcribeOne(m: PipelineMessage): Promise<void> {
         console.warn("worker: transcription stopped for withdrawn account", m.entryId, action);
         return;
       }
+    }
+    // GOO-1019: the cloud_voice kill switch, after the withdrawal gate (a withdrawal still parks)
+    // and before the delivery ceiling. A paused take is re-sent as a fresh message with a delay,
+    // in the same transaction as the retire, so a long pause never spends its delivery attempts
+    // and nothing is sent to AssemblyAI until the switch is back on.
+    const cloudVoice = await cloudVoiceEnabled();
+    if (cloudVoice === "unknown") {
+      console.warn("worker: cloud_voice switch read failed, left for redelivery", m.entryId);
+      return;
+    }
+    if (!cloudVoice) {
+      const held = await handOffMessage(
+        config.queues.transcription,
+        m.msgId,
+        pipelinePayload(m),
+        CLOUD_VOICE_PAUSE_SECONDS,
+      );
+      console.warn("worker: cloud_voice is off, transcription held", m.entryId, held ? "requeued" : "already handed off");
+      return;
     }
     if (m.readCt > config.maxAttempts) {
       // Repeated redelivery does NOT imply a poison message. A take that was

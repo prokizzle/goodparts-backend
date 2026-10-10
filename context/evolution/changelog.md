@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-10 — The cloud_voice kill switch on the server (GOO-1019, edge function and worker)
+
+- `transcribe` reads `current_kill_switches('goodparts')` with the caller's own token, after the
+  app and expected-caller checks and before any upload.
+  - With `cloud_voice` off, it answers 503 `cloud_voice_paused`, and no audio reaches AssemblyAI.
+  - A failed read answers the same, because `cloud_voice` is the safety switch.
+  - A database without the RPC (PGRST202), or with no row, counts as on.
+- The worker's transcription drain reads `private.feature_enabled('goodparts', 'cloud_voice')`
+  after the withdrawal gate and before the delivery ceiling.
+  - Off: the take is re-sent as a fresh message delayed 300 s, in the same transaction as the
+    retire (`handOffMessage`). Nothing is submitted, and a pause of any length never spends
+    delivery attempts or fails a take.
+  - A failed read leaves the message for redelivery.
+- `backend/docs/kill-switches.md` rollout status updated.
+
 ## 2026-10-10 — Server-side kill switches (GOO-1019, migration)
 
 - Decision: [034 — Kill switches live in Supabase, not in PostHog flags](../decisions/034-server-side-kill-switches.md)

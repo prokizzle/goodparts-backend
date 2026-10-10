@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // GOO-1040, decision 032 option (b): every model-work queue checks the account for a begun delete
 // when a message starts, and defers it (account-delete-gate.ts) rather than running or dropping it.
+// GOO-1019: every switch on; kill-switches.test.ts covers the reads.
+vi.mock("../kill-switches.ts", () => ({ CLOUD_VOICE_PAUSE_SECONDS: 300, cloudVoiceEnabled: vi.fn(async () => true) }));
 vi.mock("../db.ts", () => ({
   sql: vi.fn(),
   retireMessage: vi.fn(async () => {}),

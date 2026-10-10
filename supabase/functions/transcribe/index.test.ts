@@ -14,6 +14,8 @@ import {
   handler,
   isUnexpectedCaller,
   EXPECTED_CALLER_HEADER,
+  CLOUD_VOICE_PAUSED,
+  cloudVoicePaused,
   type TranscribeEgressRow,
 } from './handler.ts';
 
@@ -498,8 +500,14 @@ function withHandlerEnv(): () => void {
   };
 }
 
-/** Answers Supabase's getUser() with `uid`, plus the full AssemblyAI happy path. */
-function stubAuthedFetch(uid: string) {
+/**
+ * Answers Supabase's getUser() with `uid`, the kill switches (GOO-1019; all on unless `switches`
+ * says otherwise, or a status to fail the read), plus the full AssemblyAI happy path.
+ */
+function stubAuthedFetch(
+  uid: string,
+  switches: { status: number; body: unknown } = { status: 200, body: [{ key: 'cloud_voice', enabled: true }] },
+) {
   const calls: StubbedCall[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -516,6 +524,12 @@ function stubAuthedFetch(uid: string) {
     if (url.startsWith(`${EXPECTED_ENV.SUPABASE_URL}/auth/v1/user`)) {
       return new Response(JSON.stringify({ id: uid, aud: 'authenticated' }), {
         status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+    if (url.startsWith(`${EXPECTED_ENV.SUPABASE_URL}/rest/v1/rpc/current_kill_switches`)) {
+      return new Response(JSON.stringify(switches.body), {
+        status: switches.status,
         headers: { 'content-type': 'application/json' },
       });
     }
@@ -808,3 +822,49 @@ Deno.test('a recorder that throws synchronously never changes the response', asy
   }
 });
 
+
+Deno.test('cloudVoicePaused: the switch row off pauses, on or missing does not', () => {
+  assertEquals(cloudVoicePaused([{ key: 'cloud_voice', enabled: false }], null), true);
+  assertEquals(cloudVoicePaused([{ key: 'cloud_voice', enabled: true }, { key: 'paywall', enabled: false }], null), false);
+  assertEquals(cloudVoicePaused([{ key: 'recording', enabled: false }], null), false);
+  assertEquals(cloudVoicePaused([], null), false);
+  assertEquals(cloudVoicePaused(null, null), false);
+});
+
+Deno.test('cloudVoicePaused: an unreadable switch pauses (safety switch), a missing RPC does not', () => {
+  assertEquals(cloudVoicePaused(null, { code: '57014' }), true);
+  assertEquals(cloudVoicePaused(null, {}), true);
+  assertEquals(cloudVoicePaused(null, { code: 'PGRST202' }), false);
+});
+
+Deno.test('CLOUD_VOICE_PAUSED is the code the app matches', () => {
+  assertEquals(CLOUD_VOICE_PAUSED, 'cloud_voice_paused');
+});
+
+Deno.test('cloud_voice off: 503 cloud_voice_paused, and no audio reaches the provider', async () => {
+  const restoreEnv = withHandlerEnv();
+  const { calls, restore } = stubAuthedFetch('uid-A', { status: 200, body: [{ key: 'cloud_voice', enabled: false }] });
+  try {
+    const res = await handler(postAudio({}));
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).error, CLOUD_VOICE_PAUSED);
+    assertEquals(providerCalls(calls), []);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});
+
+Deno.test('an unreadable kill switch is the safety default: paused, no provider call', async () => {
+  const restoreEnv = withHandlerEnv();
+  const { calls, restore } = stubAuthedFetch('uid-A', { status: 500, body: { code: 'XX000', message: 'boom' } });
+  try {
+    const res = await handler(postAudio({}));
+    assertEquals(res.status, 503);
+    assertEquals((await res.json()).error, CLOUD_VOICE_PAUSED);
+    assertEquals(providerCalls(calls), []);
+  } finally {
+    restore();
+    restoreEnv();
+  }
+});

@@ -41,7 +41,8 @@ the user base is not a kill switch.
 - **Fail-safe defaults** for a switch that cannot be read:
   - The app keeps the last switches it read, stored on the device. With nothing read yet,
     `cloud_voice` counts as off and the paywall and recording count as on.
-  - `cloud_voice` is the safety switch: an unknown value means no audio leaves.
+  - `cloud_voice` is the safety switch: an unknown value means nothing is forwarded to
+    AssemblyAI. With the app OTA, a held take also stays on the device.
   - The paywall and recording are availability switches: an outage or a lost read must never
     block a user from recording or saving.
   - On the server, the edge function also treats an unreadable `cloud_voice` as off. A database
@@ -64,5 +65,6 @@ the user base is not a kill switch.
   function, the worker and the app OTA. The runbook tracks the rollout.
 - The app reads the switches at launch, on foreground and on reconnect, so a flip reaches an open
   app at its next foreground.
-- Bundles older than the app OTA show `cloud_voice` off as a transcription outage, though no audio
-  leaves the device.
+- Bundles older than the app OTA show `cloud_voice` off as a transcription outage. Their audio
+  still reaches the edge function, or the long-take upload reaches storage, but nothing is
+  forwarded to AssemblyAI. The guarantee is at the provider, not the device.

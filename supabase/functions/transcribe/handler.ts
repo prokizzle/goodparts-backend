@@ -92,6 +92,31 @@ export const EXPECTED_CALLER_HEADER = 'x-goodparts-expected-uid';
 export const SESSION_MISMATCH = 'session_mismatch';
 
 /**
+ * GOO-1019: the error code while the `cloud_voice` kill switch is off. The app keeps the take
+ * and defers it, as offline; an older bundle sees a 503 and keeps the take for its Retry.
+ */
+export const CLOUD_VOICE_PAUSED = 'cloud_voice_paused';
+
+/**
+ * Whether the `cloud_voice` switch stops this request, from `current_kill_switches('goodparts')`
+ * read with the caller's own token.
+ *
+ * - The switch row says off: paused.
+ * - The read failed: paused. cloud_voice is the safety switch (Nick, 2026-10-10): when it cannot
+ *   be read, no audio goes to the vendor. The app keeps the take and retries.
+ * - No such RPC (PGRST202, a database from before the migration) or no row: not paused. No
+ *   switch exists, so none is off, as `private.feature_enabled` reads a missing row.
+ */
+export function cloudVoicePaused(
+  rows: ReadonlyArray<{ key?: unknown; enabled?: unknown }> | null,
+  error: { code?: string } | null,
+): boolean {
+  if (error) return error.code !== 'PGRST202';
+  const row = (rows ?? []).find((r) => r.key === 'cloud_voice');
+  return row?.enabled === false;
+}
+
+/**
  * Whether the request states an expected account that is NOT the authenticated caller.
  *
  * GOO-557 closed this window on the RPC path (the signed upload URL and `submit_audio_entry`);
@@ -496,6 +521,13 @@ export const handler = async (req: Request): Promise<Response> => {
   // uploaded to AssemblyAI and no credit was spent, and nothing to discard afterwards.
   if (isUnexpectedCaller(req.headers.get(EXPECTED_CALLER_HEADER), userData.user.id)) {
     return jsonError(403, SESSION_MISMATCH);
+  }
+
+  // GOO-1019: the cloud_voice kill switch, read with the caller's token, before any audio leaves.
+  const switches = await supabase.rpc('current_kill_switches', { p_app: 'goodparts' });
+  if (cloudVoicePaused(switches.data, switches.error)) {
+    if (switches.error) console.warn(`transcribe: kill switch read failed: ${switches.error.code ?? 'unknown'}`);
+    return jsonError(503, CLOUD_VOICE_PAUSED);
   }
 
   // Streamed, not buffered — see byteCappedStream. The Content-Length pre-check above
