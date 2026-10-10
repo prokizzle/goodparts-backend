@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-09 — Shanks session length, built and hidden (SAT-124, app half)
+
+- Spans Shanks and BecomingOne's shared player. Shanks' meditation screen can offer the
+  recording's length, then 10, 15, 20 and 30 minutes where longer, remembered per account on the
+  device; BecomingOne's `PlayerRoute` reads an optional `minutes` param and pads silence evenly,
+  never below the recording. BecomingOne passes no param, so its sessions play as recorded.
+  Details are in each app's changelog and Shanks decision 021.
+- Hidden: `SESSION_LENGTH_ENABLED` stays false until SAT-127 is signed. The copy is approved
+  (`SESSION_LENGTH_COPY_REVIEWED`, Nick, 2026-10-09). JS only, and no catalog read changes: the
+  picker needs only the meditation's duration, so the database half's new columns are not read.
+
 ## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
 
 - Spans the backend, the meditation pipeline and Shanks' docs; no app code changes. Migration
