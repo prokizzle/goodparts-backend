@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-10 — The kill-switch runbook covers the app half (GOO-1019, app)
+
+- `backend/docs/kill-switches.md` now describes the app half, which ships with the GoodParts OTA
+  after its merge. The app reads the switches at launch, on every foreground and on reconnect, and
+  keeps the last values it read. `recording` off refuses new starts, and `paywall` off skips the
+  app's trial gate. `cloud_voice` off holds cloud takes on the phone as "Transcription paused".
+- On the edge function's 503 `cloud_voice_paused` the app holds the take too. The edge function
+  also gives that 503 when its own switch read fails, so the app reads the switch again after
+  30 s, 2 min and 10 min. Decision 034's consequences say so.
+- No server change: the runbook and decision 034 are the only backend files.
+
 ## 2026-10-10 — The cloud_voice kill switch on the server (GOO-1019, edge function and worker)
 
 - `transcribe` reads `current_kill_switches('goodparts')` with the caller's own token, after the

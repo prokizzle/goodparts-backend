@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-10 — Kill switches in the app (GOO-1019, app half)
+
+- Spans GoodParts and the backend's docs. The app reads `current_kill_switches` and gates on
+  three switches. With `recording` off it refuses new starts with a message. With `paywall` off it
+  skips its trial gate. With `cloud_voice` off it holds cloud takes on the phone, audio kept, as it
+  does offline, and it handles the `transcribe` function's 503 `cloud_voice_paused` the same way.
+  The app keeps the last switches it read. With nothing read, cloud voice is off and the others are
+  on.
+- After a 503 `cloud_voice_paused`, which a failed switch read in the edge function also gives,
+  the app reads the switch again after 30 s, 2 min and 10 min, so a database blip does not hold
+  takes until the next foreground.
+- `backend/docs/kill-switches.md` now says the app half ships with this OTA, and decision 034 notes
+  the recheck. The app's rollback runbook gains a row for the switches. The app intents for voice
+  journaling and subscription and trial state the kill-switch exceptions.
+- OTA-safe: JS only, with no package.json, dependency or native change.
+- The new copy was approved by Nick on 2026-10-10: "Recording isn’t available right now. Please try
+  again later." and the card "Transcription paused" / "Saved. We’ll transcribe this as soon as
+  transcription is back.", all in `apps/goodparts/src/services/recordingFlowMessages.ts`.
+- Details are in the app's changelog and `backend/context/evolution/changelog.md`.
+
 ## 2026-10-10 — Account deletion reports the provider's copies (GOO-1046)
 
 - Spans the backend and GoodParts. Migration `20261010002000` adds `delete_account(p_with_providers)`,

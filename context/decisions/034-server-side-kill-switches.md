@@ -64,7 +64,9 @@ the user base is not a kill switch.
 - The paywall switch works on the server as soon as the migration lands. The others need the edge
   function, the worker and the app OTA. The runbook tracks the rollout.
 - The app reads the switches at launch, on foreground and on reconnect, so a flip reaches an open
-  app at its next foreground.
+  app at its next foreground. After a 503 `cloud_voice_paused`, which a failed switch read in the
+  edge function also gives, it reads them again 30 s, 2 min and 10 min later, so a transient
+  database failure does not hold takes until the next foreground.
 - Bundles older than the app OTA show `cloud_voice` off as a transcription outage. Their audio
   still reaches the edge function, or the long-take upload reaches storage, but nothing is
   forwarded to AssemblyAI. The guarantee is at the provider, not the device.

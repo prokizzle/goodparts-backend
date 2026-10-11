@@ -42,7 +42,15 @@ select app, key, enabled, reason, updated_at from public.kill_switches order by 
     it cannot read the switch, because `cloud_voice` is the safety switch.
   - The worker holds each long take: it re-sends the message every 5 minutes without spending
     delivery attempts.
-- The app half of all three ships with the GoodParts OTA that reads `current_kill_switches`.
-  Until then, `recording` does nothing. Bundles older than that OTA see `cloud_voice` off as a
-  transcription outage: the edge function's 503 shows as the existing "service is unavailable"
-  failure on the take.
+- The app half of all three (GOO-1019, app) ships with the GoodParts OTA that follows its merge.
+  - The app reads the switches at launch, on every foreground and on reconnect, and keeps the
+    last values it read.
+  - `recording` off refuses new starts with a short message.
+  - `paywall` off skips the app's trial gate.
+  - `cloud_voice` off holds each cloud take on the phone as "Transcription paused". The app also
+    holds a take on the edge function's 503, and sends the held takes once it reads the switch as
+    on again. The 503 also comes from a failed switch read in the edge function, so the app reads
+    the switch again 30 s, 2 min and 10 min later rather than waiting for the next foreground.
+  - Until a device runs that OTA, `recording` does nothing on it. Older bundles see `cloud_voice`
+    off as a transcription outage: the edge function's 503 shows as the existing "service is
+    unavailable" failure on the take.
