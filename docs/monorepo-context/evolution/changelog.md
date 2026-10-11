@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-10 — Account deletion's partial alert, corrected (GRK-19)
+
+- Spans GoodParts and goodparts-web. Nick approved new wording on 2026-10-10 (GRK-19). The app's
+  partial-deletion alert no longer says "nothing you wrote remains": backups still hold typed
+  entries, and a voice user's transcripts are what they wrote. Its signed-out title is now
+  "Journal deleted". The help page `help/account-and-devices` quotes the new text.
+- The provider sentence now reads "We’ll ask it to delete them where we can", because the drain
+  sends the requests after the alert shows. It stays hidden
+  (`DELETE_ACCOUNT_PROVIDER_COPY_REVIEWED = false`) until Nick has seen it on TestFlight.
+- When the server could not count the residue (the legacy fallback), the alert drops "We’ve
+  recorded them and will remove the ones we can": nothing proves it then. The help page quotes only
+  "Some recordings or transcripts couldn’t be confirmed as removed." (#986 review).
+
 ## 2026-10-10 — Kill switches in the app (GOO-1019, app half)
 
 - Spans GoodParts and the backend's docs. The app reads `current_kill_switches` and gates on
