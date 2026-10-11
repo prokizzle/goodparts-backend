@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-10 — The delete sweep waits out a re-begun delete, and cancels re-read held entries (GOO-1052, GOO-1053)
+
+- Spans the backend and GoodParts. Migration `20261010004000` adds `entry_delete_latest_begins()`,
+  which answers when each stamped entry of the account was last begun. The app's launch sweep
+  counts its 10-minute grace from that time, so a kept delete the user began again on an old stamp
+  is no longer cancelled at once. `deleting_at`, and the 24 h / 48 h backstop that counts from it,
+  do not move. The sweep reads the list again before each entry.
+- After owed delete cancels go through, the app re-reads each cancelled entry it holds outside the
+  feed, so a cleared stamp shows without reopening it.
+- Details are in `backend/context/evolution/changelog.md`, the app's changelog, backend decision
+  032 and app decision 038.
+
 ## 2026-10-11 — BecomingOne deletion requests notify Sentry and Expo (BOI-35)
 
 - Nick decided on 2026-10-11 that every BecomingOne deletion request is passed to Sentry and

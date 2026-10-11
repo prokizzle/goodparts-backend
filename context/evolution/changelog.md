@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-10 — The app's delete sweep reads each stamp's latest begin (GOO-1052)
+
+- `20261010004000_entry_delete_latest_begins.sql` adds `public.entry_delete_latest_begins()`:
+  `(entry_id, begun_at)` for the caller's stamped entries, from `private.entry_delete_begins`. Ids
+  and times only. GoodParts only, no connector, expected caller, authenticated only; no lock.
+- The app's launch sweep counts its grace from it instead of `deleting_at`, which keeps the first
+  begin for the 24 h backstop and its 48 h cap. Re-stamping `deleting_at` on every begin was
+  rejected: it would move the backstop's clock. Decision 032 has the reasoning.
+- New pgTAP `delete_entry_latest_begins_test.sql`; `app_rpc_matrix` (38 GoodParts-only RPCs),
+  `client_grant_surface` and `definer_require_app_coverage` list the new signature.
+
 ## 2026-10-11 — AssemblyAI's 1-day retention setting, in the erasure inventory (GOO-1056)
 
 - `context/knowledge/vendor-erasure-coverage.md`: the AssemblyAI row records the Data Controls

@@ -498,6 +498,32 @@ provider copy was still unconfirmed. `20261010002000_account_delete_provider_sta
   no-argument form (`pronargs = 0`). New pgTAP `delete_account_provider_status_test.sql`; the
   surface pins list `delete_account(boolean)` as account-wide and authenticated-only.
 
+### The latest begin, read by the app (GOO-1052, 2026-10-10)
+
+The app's launch sweep (app decision 038) re-runs a stamped entry's delete once the stamp is past a
+10-minute grace, and cancels it if that is kept. It counted from `deleting_at`, the first begin's
+time, so a kept delete the user began again on an old stamp was due at once, and the sweep cleared
+the stamp the user had left to retry. `20261010004000_entry_delete_latest_begins.sql` adds
+`public.entry_delete_latest_begins()`: `(entry_id, begun_at)` for each stamped entry of the caller's
+account, from `private.entry_delete_begins`. The sweep's grace counts from the later of the two.
+
+- **Why not re-stamp `deleting_at` on every begin.** The issue's first idea. `deleting_at` keeps
+  the first begin on purpose (*Stamp ownership*): the 24-hour backstop and its 48-hour cap count
+  from it, and an app relaunched hourly re-begins on every launch, so a moving `deleting_at` would
+  never reach the cap. `begun_at` is already the latest begin's time, and the backstop's own
+  one-hour grace counts from it; the app now reads the same column. Nothing about the backstop
+  changes.
+- **Why not on the phone alone.** A record of this phone's own begins would miss a relaunch within
+  the grace and another phone's begin. The server has the time already.
+- **Shape.** Ids and times only, no content. GoodParts only, never a connector, the expected
+  caller asserted, authenticated only, as begin and cancel. A read, so no account lock.
+- **Compatibility.** The migration merges before the OTA. A build that calls it first gets
+  `PGRST202` and counts from `deleting_at`, as before.
+- **Tests.** `delete_entry_latest_begins_test.sql`: an old stamp's latest begin, a re-begin moving
+  it to now while `deleting_at` stays, another account's stamps and unstamped entries left out, a
+  cancel dropping the entry, the grants. The surface pins (`app_rpc_matrix`,
+  `client_grant_surface`, `definer_require_app_coverage`) list the new signature.
+
 ## PR 2: the worker (2026-10-08)
 
 - **The fence.** A run reads `profiles.content_epoch` before it reads the journal; each write of
