@@ -3,7 +3,8 @@ import { blindIndex, nameBlindIndex } from "../../crypto/blind-index.ts";
 import { open, openText, readKeyVersion } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { SEALED_TABLES } from "../../sealing/columns.ts";
-import { type PlainRow, sealRowValues } from "../../sealing/seal-values.ts";
+import { type PlainRow, sealPendingRows, sealRowValues } from "../../sealing/seal-values.ts";
+import { KeySetDestroyedError } from "../../crypto/errors.ts";
 import { FIXED_DEK, USER_A } from "../crypto/fakes.ts";
 
 const keys = KeySet.fromDek(FIXED_DEK, USER_A, 1);
@@ -28,6 +29,23 @@ function partRow(overrides: Partial<PlainRow> = {}): PlainRow {
     ...overrides,
   };
 }
+
+describe("sealPendingRows", () => {
+  it("seals each row in order, every value opening to its plaintext", () => {
+    const a = partRow();
+    const b = partRow({ pk: "00000000-0000-4000-8000-0000000000c2", bytes: { ...partRow().bytes, name: utf8("Synthetic Critic") } });
+    const out = sealPendingRows(keys, SEALED_TABLES.parts, [a, b]);
+    expect(out.map((o) => o.row)).toEqual([a, b]);
+    const second = out[1] as { values: { sealed: Record<string, Buffer | null> } };
+    expect(openText(keys, { table: "parts", column: "name" }, second.values.sealed.name_enc as Buffer)).toBe("Synthetic Critic");
+  });
+
+  it("lets an error other than a failed round trip through: the chunk cannot seal without keys", () => {
+    const evicted = KeySet.fromDek(FIXED_DEK, USER_A, 1);
+    evicted.destroy();
+    expect(() => sealPendingRows(evicted, SEALED_TABLES.parts, [partRow()])).toThrow(KeySetDestroyedError);
+  });
+});
 
 describe("sealRowValues", () => {
   it("seals every column of the table, and only those, under the row's table and column", () => {

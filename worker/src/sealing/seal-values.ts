@@ -1,5 +1,6 @@
 import { blindIndex, nameBlindIndex } from "../crypto/blind-index.ts";
-import { seal } from "../crypto/field.ts";
+import { FieldSealVerifyError } from "../crypto/errors.ts";
+import { sealVerified } from "../crypto/field.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import type { SealedTable } from "./columns.ts";
 
@@ -36,12 +37,15 @@ export const ENC_SUFFIX = "_enc";
 /**
  * Seal one row. Synchronous on purpose: a KeySet may be zeroed by a cache eviction after any
  * await (crypto/keyring.ts), so the caller fetches keys and calls this with no await between.
+ *
+ * Every value is checked before it is returned (decision 031 step 8): it is opened again and
+ * compared with the plaintext it was sealed from, and a mismatch throws FieldSealVerifyError.
  */
 export function sealRowValues(keys: KeySet, spec: SealedTable, row: PlainRow): SealedRow {
   const sealed: Record<string, Buffer | null> = {};
   for (const column of Object.keys(spec.columns)) {
     const plain = row.bytes[column] ?? null;
-    sealed[`${column}${ENC_SUFFIX}`] = plain === null ? null : seal(keys, { table: spec.table, column }, plain);
+    sealed[`${column}${ENC_SUFFIX}`] = plain === null ? null : sealVerified(keys, { table: spec.table, column }, plain);
   }
   if (!spec.nameIndex) return { sealed, keyVersion: keys.version };
 
@@ -67,4 +71,25 @@ export function sealRowValues(keys: KeySet, spec: SealedTable, row: PlainRow): S
     }
   }
   return { sealed, nameBidx, aliasBidx, keyVersion: keys.version };
+}
+
+/** One pending row's outcome: its sealed values, or why it is left pending. */
+export type SealAttempt =
+  | { readonly row: PlainRow; readonly values: SealedRow }
+  | { readonly row: PlainRow; readonly failure: "verify_failed" };
+
+/**
+ * Seal a chunk's rows. A row whose values fail the round trip is left out (`verify_failed`), so it
+ * stays pending and the rest of the chunk is still written. Any other error throws: without
+ * usable keys nothing in the chunk can be sealed.
+ */
+export function sealPendingRows(keys: KeySet, spec: SealedTable, rows: readonly PlainRow[]): SealAttempt[] {
+  return rows.map((row) => {
+    try {
+      return { row, values: sealRowValues(keys, spec, row) };
+    } catch (err) {
+      if (err instanceof FieldSealVerifyError) return { row, failure: "verify_failed" as const };
+      throw err;
+    }
+  });
 }

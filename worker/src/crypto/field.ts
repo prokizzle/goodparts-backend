@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { FieldOpenError } from "./errors.ts";
+import { FieldOpenError, FieldSealVerifyError } from "./errors.ts";
 import type { KeySet } from "./keyset.ts";
 import { assertIdentifier, assertKeyVersion } from "./validate.ts";
 
@@ -91,6 +91,34 @@ export function open(keys: KeySet, ctx: FieldContext, field: Uint8Array): Buffer
     // more than this, and nothing it could say should reach a log.
     throw new FieldOpenError("auth_failed");
   }
+}
+
+/**
+ * Whether `field` opens, under these keys and this column, to exactly `plaintext`. Answers yes or
+ * no and returns nothing it decrypted, so a caller learns only what it could already compare: it
+ * must hold the plaintext to ask.
+ */
+export function verifySealed(keys: KeySet, ctx: FieldContext, field: Uint8Array, plaintext: Uint8Array): boolean {
+  let opened: Buffer;
+  try {
+    opened = open(keys, ctx, field);
+  } catch {
+    return false;
+  }
+  const same = opened.equals(plaintext);
+  opened.fill(0);
+  return same;
+}
+
+/**
+ * `seal`, then the round trip decision 031 step 8 requires before any sealed value is written:
+ * open it again and compare with the plaintext. Throws `FieldSealVerifyError` on a mismatch,
+ * so a value that would not open is never stored beside the plaintext it claims to hold.
+ */
+export function sealVerified(keys: KeySet, ctx: FieldContext, plaintext: Uint8Array): Buffer {
+  const field = seal(keys, ctx, plaintext);
+  if (!verifySealed(keys, ctx, field, plaintext)) throw new FieldSealVerifyError(ctx);
+  return field;
 }
 
 /** `seal` for text, encoded as UTF-8. */

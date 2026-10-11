@@ -1,13 +1,16 @@
 import { createDynamoKeyStore, createKmsPort } from "../crypto/aws-adapters.ts";
-import { AwsJsonError, createAwsJsonClient } from "../crypto/aws-json.ts";
+import { createAwsJsonClient } from "../crypto/aws-json.ts";
 import { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { sql } from "../db.ts";
 import { type EmbedHasher, legacyHasher } from "../embedding-cache.ts";
 import { keyedHasher, keylessHasher } from "./embed-hasher.ts";
+import { failureCode } from "./failure-code.ts";
 import { captureError } from "../sentry.ts";
 import { isUuid } from "../util.ts";
-import { sealUser, type UserSealResult } from "./sealer.ts";
+import { backfillEncrypt } from "./backfill.ts";
+import type { BackfillHttpDeps } from "./backfill-http.ts";
+import { pendingCounts, pendingUsers, sealUser, type UserSealResult } from "./sealer.ts";
 
 /**
  * The drains' entry point to dual-write (decision 031 step 6, GOO-1027).
@@ -40,13 +43,7 @@ function sharedKeyring(): Keyring {
   return keyring;
 }
 
-/** What a failure may say about itself: its class, and an AWS type or SQLSTATE. */
-export function failureCode(err: unknown): string {
-  if (err instanceof AwsJsonError) return `${err.name}:${err.type ?? err.status}`;
-  const code = (err as { code?: unknown } | null)?.code;
-  const name = err instanceof Error ? err.name : "unknown";
-  return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? `${name}:${code}` : name;
-}
+export { failureCode };
 
 /** Codes already reported this process, so a KMS outage logs once, not once per job. */
 const reported = new Set<string>();
@@ -109,6 +106,23 @@ export async function embedHasherFor(userId: string, deps: EmbedHasherDeps = {})
     report("embedding hash keys unavailable", failureCode(err), err);
     return keylessHasher;
   }
+}
+
+/**
+ * The backfill's dependencies against the live database and the shared keyring (decision 031 step
+ * 8, GOO-1029). The admin route answers a dry run whatever `enabled` says, and seals only when it
+ * is true (backfill-http.ts).
+ */
+export function backfillHttpDeps(env: SealingEnv = process.env): BackfillHttpDeps {
+  return {
+    enabled: isSealingEnabled(env),
+    run: (options) =>
+      backfillEncrypt(options, {
+        pendingUsers: (after, limit) => pendingUsers(sql, after, limit),
+        seal: (userId) => sealUser(sql, sharedKeyring(), userId),
+      }),
+    counts: () => pendingCounts(sql),
+  };
 }
 
 /** For tests: forget what was reported and drop the shared keyring. */

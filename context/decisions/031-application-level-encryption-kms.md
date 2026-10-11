@@ -259,3 +259,26 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
   stages reuse stored vectors and embed nothing. A row with no usable vector stays heuristic-only
   until the keys are back, because a fresh plaintext sha256 would bring back the guessed-text oracle
   that k_hash removes.
+
+## Implementation notes (GOO-1029) — 2026-10-10: step 8, the backfill
+
+- **The job is the step-6 sweep, per user.** `POST /admin/backfill-encrypt` runs `sealUser` for each
+  user with a pending row, in id order after a cursor, until a sweep seals nothing. It needs no
+  queue and no migration, and it keeps the same lock, `xmin` and seal-only rules. `seal_backfill`
+  still has no producer.
+- **Verified before written, everywhere.** `sealVerified` opens each new value and compares it with
+  its plaintext before it is returned. The check runs in dual-write too, at negligible cost. It
+  sits in `crypto/field.ts` and answers only yes or no, so decryption stays confined, as the
+  no-plaintext-derived-output guard requires.
+- **Open question 2, as decided.** The orphaned anonymous test accounts are purged first,
+  from a list Nick confirms, through `delete_account_core` under the retention sweep's re-check.
+  The job does not purge anything itself. Runbook: `backend/docs/encryption-backfill.md`.
+- **Logging check, prod on 2026-10-10.** `log_statement = ddl` and `log_min_duration_statement = -1`,
+  as expected. `auto_explain.log_min_duration = 10000` with `auto_explain.log_parameter_max_length
+  = -1`, so a statement slower than 10 s is logged with its parameters. That is a residual plaintext
+  path in the database log. **Decided (Nick, 2026-10-10):** Supabase sets
+  `auto_explain.log_parameter_max_length = 0` before the backfill runs, so slow plans are logged without
+  their parameters. Nick files the support request; the runbook's step 0 gates on it.
+- **A failure that is not about keys stops the run.** The backfill counts a user's key failures
+  (AWS refusals, shredded, missing or unreadable keys) and moves on. Any other error (database,
+  connection, network, timeout) fails the call with a 500 before the cursor moves.

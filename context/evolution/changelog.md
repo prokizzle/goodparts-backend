@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-10 — The encryption backfill job and runbook (GOO-1029, encryption 8/17)
+
+- `POST /admin/backfill-encrypt` on the worker, behind `ADMIN_SECRET`.
+  - It runs the step-6 sweep (`sealUser`) per user until a sweep seals nothing, a page of users
+    per call in id order after a cursor. It is idempotent and resumable.
+  - `{"dry_run": true}` returns pending counts per table and fetches no key.
+  - Sealing answers `409 sealing_disabled` unless `CONTENT_SEALING_ENABLED` is `true`.
+  - Results are counts and codes only.
+- Every sealed value is now opened again and compared with its plaintext before it is written
+  (`sealVerified`). This covers dual-write as well as the backfill. A row that fails is not written
+  and stays pending, counted as `verify_failed`.
+- `backend/docs/encryption-backfill.md` is the runbook. It puts the purge of the orphaned anonymous
+  test accounts first (Nick, 2026-10-10, on GOO-1029):
+  1. a read-only candidate list;
+  2. Nick confirms it;
+  3. `delete_account_core` under the retention sweep's re-check;
+  4. the backfill, a dry-run check, `VACUUM FULL`, and the logging check.
+- The logging check found `auto_explain.log_min_duration = 10000` with unlimited parameter length
+  on prod. Any statement slower than 10 s is logged with its parameters. The runbook leaves that to
+  Nick; `log_statement` (`ddl`) and `log_min_duration_statement` (`-1`) are as expected.
+- No migration. Nothing runs in prod until Nick approves the run.
+- Review fixes (#985):
+  - Only key failures are counted per user. Any other error stops the call with a 500, so the
+    cursor never passes a user that was never tried.
+  - The runbook loop uses `curl --fail-with-body` and stops unless each page is a page with empty
+    `failed` and `keyFailures`.
+  - The admin handler has boundary tests: 401 without the secret, and 200, 409, 400 and 500, the
+    500 logging a code only.
+  - Runbook step 0 waits for Supabase to set `auto_explain.log_parameter_max_length = 0` (Nick,
+    2026-10-10).
+
 ## 2026-10-10 — The kill-switch runbook covers the app half (GOO-1019, app)
 
 - `backend/docs/kill-switches.md` now describes the app half, which ships with the GoodParts OTA

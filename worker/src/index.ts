@@ -15,6 +15,9 @@ import { canCompleteTranscription, isUuid } from "./util.ts";
 import { isUserGoneFkError } from "./stage-health.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
 import { createVaultFromEnv, vaultRoute } from "./vault/http.ts";
+import { backfillEncryptResponse } from "./sealing/backfill-http.ts";
+import { failureCode } from "./sealing/failure-code.ts";
+import { backfillHttpDeps } from "./sealing/hook.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -540,6 +543,25 @@ async function handleReclassifyParts(req: http.IncomingMessage, res: http.Server
   }
 }
 
+// Decision 031 step 8 (GOO-1029): seal what dual-write has not reached, a page of users per call,
+// verified value by value. Same admin secret as the backfills above. backfill-http.ts owns the
+// body and the answer; the runbook (backend/docs/encryption-backfill.md) owns when it runs.
+// Failures are logged by code only (failure-code.ts): a Postgres message can quote a value.
+export async function handleBackfillEncrypt(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  res.on("error", () => {});
+  if (!authorizeWebhook(req.headers.authorization, config.adminSecret)) {
+    return safeRespond(res, 401);
+  }
+  try {
+    const body = await readBody(req);
+    const answer = await runAsJob("admin:backfill-encrypt", () => backfillEncryptResponse(body, backfillHttpDeps()));
+    return safeRespond(res, answer.status, answer.body);
+  } catch (err) {
+    console.error(JSON.stringify({ severity: "ERROR", message: "backfill-encrypt: failed", code: failureCode(err) }));
+    return safeRespond(res, 500);
+  }
+}
+
 // admin backfill. Skipped under Vitest — see shouldStartServer above for the
 // exact predicate and why it's fail-safe — so unit tests can import route
 // handlers from this module without binding a real port or kicking off the
@@ -575,6 +597,10 @@ if (shouldStartServer(process.env.VITEST)) {
         console.error("reclassify-parts: handler crashed", err);
         safeRespond(res, 500);
       });
+      return;
+    }
+    if (req.method === "POST" && req.url === "/admin/backfill-encrypt") {
+      handleBackfillEncrypt(req, res).catch(() => safeRespond(res, 500));
       return;
     }
     // Reports the poll loop, not just the listener: 503 once no pass has completed within the

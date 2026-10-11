@@ -27,6 +27,17 @@ export class FieldOpenError extends Error {
   }
 }
 
+/**
+ * A value just sealed did not open back to the plaintext it was sealed from (decision 031 step 8:
+ * every sealed value is checked before it is written). Names the column, never the value.
+ */
+export class FieldSealVerifyError extends Error {
+  constructor(ctx: { readonly table: string; readonly column: string }) {
+    super(`crypto: sealed value did not open to its plaintext (${ctx.table}.${ctx.column})`);
+    this.name = "FieldSealVerifyError";
+  }
+}
+
 /** A caller passed something the library refuses to encode (bad id, table, version...). */
 export class CryptoInputError extends Error {
   constructor(message: string) {

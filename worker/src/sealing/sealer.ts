@@ -1,6 +1,6 @@
 import type { Keyring } from "../crypto/keyring.ts";
 import { SEALED_TABLE_NAMES, SEALED_TABLES, type SealedTable } from "./columns.ts";
-import { ENC_SUFFIX, type PlainRow, sealRowValues } from "./seal-values.ts";
+import { ENC_SUFFIX, type PlainRow, sealPendingRows } from "./seal-values.ts";
 
 /**
  * Dual-write (decision 031 step 6, GOO-1027): seal what the worker and the app wrote in
@@ -26,6 +26,9 @@ import { ENC_SUFFIX, type PlainRow, sealRowValues } from "./seal-values.ts";
  *   change to any column that is not sealed and keeps `updated_at`, so sealing never reads as an
  *   edit (`…_seal_only_writes.sql`).
  * - **One savepoint per row**, so one bad row cannot undo the rest of the batch.
+ * - **Verified before written** (step 8, GOO-1029): every sealed value is opened again and
+ *   compared with its plaintext first (`sealVerified`). A row that fails is not written and
+ *   stays pending, counted as `verify_failed`.
  *
  * Nothing here returns or logs plaintext: rows are read as bytes, sealed and written back, and
  * the result is counts and error codes only.
@@ -48,7 +51,10 @@ export interface TableSealResult {
   readonly sealed: number;
   /** The row changed between read and write; it stays pending. */
   readonly raced: number;
-  /** Postgres refused the write; SQLSTATE per row, nothing else. */
+  /**
+   * Rows left pending, one code each and nothing else: the SQLSTATE Postgres refused the write
+   * with, or `verify_failed` when a sealed value did not open back to its plaintext.
+   */
   readonly failed: readonly string[];
 }
 
@@ -138,14 +144,19 @@ async function sealChunk(db: Db, keyring: Keyring, spec: SealedTable, userId: st
   // once control leaves this tick. sealUser fetched them before taking the lock, so this is a
   // cache hit and makes no network call under the lock.
   const keys = await keyring.currentKeys(userId);
-  const sealedRows = pending.map((row) => ({ row, values: sealRowValues(keys, spec, row) }));
+  const attempts = sealPendingRows(keys, spec, pending);
 
   if (spec.correctionsBypass) await db`select set_config('app.part_corrections', 'rpc', true)`;
 
   let sealed = 0;
   let raced = 0;
   const failed: string[] = [];
-  for (const { row, values } of sealedRows) {
+  for (const attempt of attempts) {
+    if ("failure" in attempt) {
+      failed.push(attempt.failure);
+      continue;
+    }
+    const { row, values } = attempt;
     const set: Record<string, unknown> = { ...values.sealed, key_version: values.keyVersion };
     if (values.nameBidx !== undefined) set.name_bidx = values.nameBidx;
     const aliasHex = values.aliasBidx === undefined ? undefined : (values.aliasBidx?.map((b) => b.toString("hex")) ?? null);
@@ -190,6 +201,47 @@ async function precheck(sql: Db, userId: string): Promise<{ deleteBegun: boolean
            (${join(sql, checks, "or")}) as pending
   `;
   return { deleteBegun: row?.delete_begun === true, pending: row?.pending === true };
+}
+
+/**
+ * Users with any pending row, in id order, after `after` (exclusive), at most `limit`: the
+ * backfill's work list (backfill.ts). Ids only.
+ */
+export async function pendingUsers(sql: Db, after: string | null, limit: number): Promise<string[]> {
+  const perTable = SEALED_TABLE_NAMES.map((name) => {
+    const spec = SEALED_TABLES[name];
+    return sql`select user_id from ${sql("public")}.${sql(spec.table)} where ${pendingPredicate(sql, spec)}`;
+  });
+  const union = perTable.reduce((acc, q) => sql`${acc} union ${q}`);
+  // Order by the uuid column itself, not the text alias: a bare `order by user_id` binds to
+  // the output alias (text, sorted by collation) while the cursor compares as uuid, so pages
+  // could skip or repeat users.
+  const rows: { user_id: string }[] = await sql`
+    select pending.user_id::text as user_id from (${union}) pending
+     where ${after === null} or pending.user_id > ${after}::uuid
+     order by pending.user_id
+     limit ${limit}
+  `;
+  return rows.map((r) => r.user_id);
+}
+
+export interface PendingTableCount {
+  readonly table: string;
+  readonly rows: number;
+  readonly users: number;
+}
+
+/** Pending rows and users per table, for the backfill's dry run and its final check. Counts only. */
+export async function pendingCounts(sql: Db): Promise<PendingTableCount[]> {
+  const perTable = SEALED_TABLE_NAMES.map((name) => {
+    const spec = SEALED_TABLES[name];
+    return sql`select ${spec.table}::text as table_name, count(*)::int as rows, count(distinct user_id)::int as users
+                 from ${sql("public")}.${sql(spec.table)} where ${pendingPredicate(sql, spec)}`;
+  });
+  const rows: { table_name: string; rows: number; users: number }[] = await sql`
+    ${perTable.reduce((acc, q) => sql`${acc} union all ${q}`)}
+  `;
+  return rows.map((r) => ({ table: r.table_name, rows: r.rows, users: r.users }));
 }
 
 type ChunkOutcome = ChunkResult | "delete_begun" | "busy";

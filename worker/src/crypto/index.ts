@@ -14,6 +14,7 @@ export {
   CryptoInputError,
   FieldOpenError,
   type FieldOpenReason,
+  FieldSealVerifyError,
   KeyNotFoundError,
   KeySetDestroyedError,
   KeyShreddedError,
@@ -30,6 +31,8 @@ export {
   readKeyVersion,
   seal,
   sealText,
+  sealVerified,
+  verifySealed,
 } from "./field.ts";
 export { DEFAULT_KEY_CACHE_ENTRIES, DEFAULT_KEY_CACHE_TTL_MS, Keyring, type KeyringOptions } from "./keyring.ts";
 export { KEY_BYTES, KeySet } from "./keyset.ts";
