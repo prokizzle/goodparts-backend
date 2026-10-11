@@ -212,6 +212,8 @@ select set_eq(
        -- claim_anonymous_data, and it refuses any token whose account is not still anonymous.
        ('delete_claimed_anonymous_accounts(uuid[])',          'authenticated'),
        ('delete_part(uuid)',                                 'authenticated'),
+       -- GOO-1041: the user deletes one of their people and its mention rows.
+       ('delete_person(uuid)',                               'authenticated'),
        ('get_undoable_merge(uuid)',                          'authenticated'),
        ('merge_parts(uuid,uuid,text,text)',                  'authenticated'),
        ('merge_persons(uuid,uuid,text)',                     'authenticated'),

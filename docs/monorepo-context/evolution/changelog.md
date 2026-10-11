@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-11 — delete_person, fenced against a run in flight (GOO-1041 PR A)
+
+- Backend, with a generated copy in GoodParts. `public.delete_person` deletes one of the caller's
+  people and fences each name they answered to (`public.person_delete_fences`, digests only, kept
+  30 days), so a detect-persons run already reading an older entry cannot create them again. The
+  account-deletion manifest lists the new table under the account, and
+  `scripts/generate-app-contracts.mjs` regenerated the app's copy; the delete dialog's text is
+  unchanged.
+- Details are in `backend/context/evolution/changelog.md` and backend decision 032.
+
 ## 2026-10-11 — A resynthesis dropped under a withdrawal is re-sent once it is lifted (GOO-1048)
 
 - Backend and worker, with a generated copy in GoodParts. A summary rebuild the worker drops while

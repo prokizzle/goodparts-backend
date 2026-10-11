@@ -44,7 +44,14 @@ than letting it fragment:
   directory, the app offers to merge into that person instead of failing;
 - **merging** folds one entry into the other: mention counts sum, the earliest and latest mention
   dates widen to cover both, all past mentions repoint to the survivor, and the merged-away name is
-  kept as an alias. An entry that mentioned both never ends up showing the same person twice.
+  kept as an alias. An entry that mentioned both never ends up showing the same person twice;
+- the user can **delete** a person (Decision 032, *Delete a person*): the record goes, with its
+  name, aliases, relationship, summary and feeling reading, every link to the entries that
+  mentioned them, and any open prompt about them. What the user wrote keeps the name, and insights,
+  reflections and past prompts may still mention them. A run already reading an entry when the
+  delete lands cannot bring them back: the delete fences each name they answered to, and an entry
+  written before the delete does not create them again. An entry written afterwards can, as a new
+  mention. The fence holds digests of those names, not the names, and is kept 30 days.
 
 Duplicate suggestions are only ever raised between two people — a pet and a person are never proposed
 as the same subject. Suggestions are capped at a handful at a time so the user is never buried in
@@ -110,6 +117,10 @@ attributed to someone's relationship with their mother would be worse than no re
 - [x] After a merge, an entry that mentioned both people shows that person only once.
 - [x] Repeating a merge that has already happened does not double-count anything.
 - [x] A user can only ever see, rename, or merge people from their own directory.
+- [x] A user can delete a person: the record and every link to their entries go, the entries'
+      text stays, and only the user's own people can be deleted.
+- [x] A person deleted while an entry that mentions them is being processed stays deleted; an
+      entry written after the delete that names them adds them again.
 
 ## Related
 
@@ -117,6 +128,8 @@ attributed to someone's relationship with their mother would be worse than no re
 - [Decision: Queue Architecture](../decisions/003-queue-architecture.md)
 - [Decision: LLM Provider Routing](../decisions/005-llm-provider-routing.md)
 - [Decision: Person duplicate name evidence](../decisions/030-person-duplicate-name-evidence.md)
+- [Decision: Single-entry delete](../decisions/032-single-entry-delete.md) (*Delete a person*,
+  *The person-delete fence*)
 - [Pattern: Pipeline Stage Module](../knowledge/patterns/pipeline-stage-module.md)
 
 ## Status

@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-11 — delete_person (GOO-1041 PR A)
+
+- `20261011001000_delete_person.sql` adds `public.delete_person(uuid)`: deletes one of the caller's
+  people, every `entry_persons` row naming it and the open prompts targeting it. Entries' text,
+  insights and closed prompts stay (Nick, 2026-10-11). GoodParts only, no connector, expected
+  caller, account lock; `person_not_found` (P0002) otherwise. The app half is PR B.
+- The person-delete fence (Nick, 2026-10-11): `delete_person` writes `public.person_delete_fences`
+  (sha256 of account and canonical name, per name and alias; kind; `deleted_at`), and the restated
+  `reconcile_person` does not create a fenced person from an entry written before the delete, so a
+  detect-persons run in flight cannot undo it. Kept 30 days (`purge-person-delete-fences`, hourly).
+  The claim, export, per-app delete and retention guards and the account-deletion manifest (and its
+  app copy) classify the table. `person-delete-fence.integration.test.ts` runs the interleaving.
+- New pgTAP `delete_person_test.sql`; `app_rpc_matrix` (39 GoodParts-only RPCs),
+  `client_grant_surface` and `definer_require_app_coverage` list it. Decision 032, *Delete a person*.
+
 ## 2026-10-11 — delete_entry records the derived fields it cleared (GOO-1049)
 
 - `20261011000000_entry_delete_cleared_fields.sql` restates `delete_entry` so the tombstone's

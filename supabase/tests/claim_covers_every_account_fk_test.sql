@@ -78,6 +78,7 @@ create temporary table _excluded (col text primary key, reason text not null) on
 insert into _excluded values
   ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
+  ('public.person_delete_fences.user_id', 'keys of names a deleted person answered to (GOO-1041), worker-read; keyed with the source''s uid, so they would not match under the destination''s; the source is deleted and they go with it, like its other 30-day fences'),
   ('public.resynthesis_owed.user_id', 'ids of rebuilds a collection withdrawal dropped (GOO-1048), worker-only; a claimed source is deleted and its row goes with it, so the destination rebuilds those parts only when a later entry names them'),
   ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
   ('public.app_analytics_ids.user_id', 'a per-app PostHog id belongs to the account that used the app and is never moved: when a claimed or erased-on-behalf source is deleted, the vendor trigger keeps its ids against the destination in claimed_analytics_ids, before they cascade away (GOO-1017)'),

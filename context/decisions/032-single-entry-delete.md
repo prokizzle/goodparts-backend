@@ -745,6 +745,62 @@ drops, and the worker re-sends it once the withdrawal is lifted.
   confirming pass's owe, release only after reinstatement, the cascade), `resynthesis_owed_test.sql`
   (RLS, grants, cascade), and the unit tests for the handler, the drain and the sweep's pacing.
 
+### Delete a person (GOO-1041 PR A, 2026-10-11)
+
+People could only be renamed, re-related or merged; a privacy request was the only way to remove
+one. `20261011001000_delete_person.sql` adds `public.delete_person(id)`, which the app's v2 review
+after a single-entry delete and the person screen call (Nick's decisions of 2026-10-11).
+
+- **What goes.** The person row (name, aliases, relationship, summary, valence, their sealed
+  copies); every `entry_persons` row naming it, deleted outright rather than left by the
+  `ON DELETE SET NULL` foreign key with its name and context snippet; and open prompts that target
+  it as either target, which would otherwise point at nothing.
+- **What stays.** The entries' text, which keeps the name as typed or transcribed; insights and
+  reflections that name the person (Nick: deleting a person does not delete insights that cite
+  them; the copy says they may still mention them); prompts no longer open. A later mention of the
+  name in an entry written after the delete creates a person again (see the fence below), and a
+  queued resynthesis skips the gone id.
+- **Guards.** GoodParts only, never a connector, the expected caller, the account lock (the worker
+  writes people and mentions under it). `person_not_found` (P0002) for another account's or no
+  person, as `delete_part`. The app confirms first and re-reads to verify.
+- **Tests.** `delete_person_test.sql`; the surface pins list the new signature.
+
+### The person-delete fence (GOO-1041 PR A, Nick, 2026-10-11)
+
+detect-persons reads the roster and calls the model before it takes the account lock to write
+(`writeUnderEntryOwner`), so a `delete_person` that committed while the model was answering was
+undone: `reconcile_person` found no row and created the person again from the entry it was reading.
+
+- **The fence.** `delete_person` writes `public.person_delete_fences` in its transaction: one row
+  per name the person answered to (the canonical name and each alias's canonical form), with the
+  kind and `deleted_at`. The key is `private.person_fence_key`, sha256 of the account id and the
+  canonical name: `reconcile_person` matches on `canonical_name` in plaintext (the GOO-1026 expand
+  left it so), so the fence keys on the same thing, and a digest rather than the name, because the
+  person is gone. RLS on, no policy, no client grant; cascades with the account.
+- **What it stops.** `reconcile_person` does not *create* a person whose name is fenced from an
+  entry whose `created_at` is before `deleted_at`; it returns no row and writes no mention. Kind is
+  not compared (the model's reading of a kind is not what the user deleted). A mention that lands
+  on a live row of the same name is not the deleted person and still lands. Both writers take the
+  account lock, so the fence is either committed before the run's write or the run's write is
+  removed by the delete.
+- **What it allows.** An entry written after the delete that names the person creates them again,
+  as any new mention does; the copy says so.
+- **Retention: 30 days.** `private.purge_person_delete_fences()`, hourly by pg_cron
+  (`purge-person-delete-fences`). The fence only has to outlive the runs of entries written before
+  the delete: retries and recovery finish within a day (queue messages do not outlive the day,
+  GOO-859; abandoned jobs are reclaimed after 15 minutes), and a failed entry the user retries
+  (`reanalyzeEntry`) is usually retried within days. Past 30 days, re-analysing an entry written
+  before the delete may bring the person back, as a new entry naming them would; keeping digests of
+  a deleted person's names longer was not worth that edge.
+- **Guards.** The claim (`_excluded`: keys carry the source's uid and go with it), export
+  (`_excluded`: digests, operational), per-app delete (`account`: a key left after the entries
+  it fences are gone fences nothing), retention sweep (not a use signal) and the account-deletion
+  manifest classify the table.
+- **Tests.** `delete_person_test.sql` (keys for the name and alias, digests, no grant, the
+  before/after entries, a live row still landing, the purge) and
+  `person-delete-fence.integration.test.ts` (the delete inside the model call, the run finishing,
+  the person staying gone, a later entry bringing them back; it fails with fence writes disabled).
+
 ## Consequences
 
 - **Order:** this merges before the encryption contract step (GOO-1036). Checklist for GOO-1036's

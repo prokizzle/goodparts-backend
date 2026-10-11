@@ -77,6 +77,9 @@ insert into _assigned values
   -- GOO-1048: GoodParts rebuilds a withdrawal dropped. Ids only; it names parts a per-app delete
   -- removes, and the resynthesis then skips ids that no longer exist.
   ('public.resynthesis_owed.user_id', 'account'),
+  -- GOO-1041: name keys of deleted GoodParts people. Digests only, kept 30 days; a per-app delete
+  -- removes the entries they fence, so a key left behind fences nothing.
+  ('public.person_delete_fences.user_id', 'account'),
   -- The retention sweep's operator records (GOO-898): a hold is on the whole account, and the
   -- hold events and sweep log name accounts the sweep deleted.
   ('public.account_retention_holds.user_id', 'account'),
