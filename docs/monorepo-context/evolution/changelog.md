@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-11 — Policy and help copy for Delete Person and the review (GOO-1041, web half)
+
+- DRAFT for App Compliance and Nick, ships with GOO-1041 PR B (one PR). Spans
+  goodparts-web. /privacy, /consumer-health-privacy and the account help article no longer say
+  "Parts and people it mentioned stay until you change them" or route people only to a privacy
+  request: they say the app may offer a review after a delete, with none chosen; describe Delete
+  Person and what stays; and keep the privacy request for installs without Delete Person. The
+  correction paragraphs add "or delete them" for people; the parts-and-analysis help article names
+  Delete Person. The three dated pages carry the publish day (2026-10-12 placeholder).
+
 ## 2026-10-11 — delete_person, fenced against a run in flight (GOO-1041 PR A)
 
 - Backend, with a generated copy in GoodParts. `public.delete_person` deletes one of the caller's
