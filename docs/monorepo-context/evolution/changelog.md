@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-11 — The account-deletion alert names the provider's copies (GOO-1046)
+
+- Spans GoodParts and goodparts-web. Nick turned on the provider sentence on 2026-10-11: when the
+  server reports a transcription-provider copy as unconfirmed, the partial-deletion alert adds "Our
+  transcription provider may still hold copies of some of your recordings or transcripts until its
+  own retention period ends. We’ll ask it to delete them where we can." Ships by OTA. The account
+  help page quotes it.
+
 ## 2026-10-10 — The single-entry provider sentence promises a request, not one sent (GRK-19)
 
 - Spans GoodParts and goodparts-web. Nick decided on 2026-10-10 (GRK-19): the sentence a delete
