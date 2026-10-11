@@ -1,5 +1,5 @@
 import { sql } from "./db.ts";
-import { captureError } from "./sentry.ts";
+import { oweResynthesis, reportOwedAtCap } from "./resynthesisOwed.ts";
 import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 
 // The worker's half of processing_withdrawals (GOO-685). Gates read the same
@@ -700,6 +700,7 @@ export async function confirmEnforcedCollectionWithdrawals(): Promise<number> {
 
 async function confirmOneCollectionWithdrawal(id: string, userId: string): Promise<boolean> {
   let droppedResynthesis: { part_ids?: unknown; person_ids?: unknown }[] = [];
+  let droppedOwedAtCap = false;
   const stamped = await sql.begin(async (tx) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
 
@@ -760,6 +761,16 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
       returning public.pgmq_payload(q.message) as message
     `;
     droppedResynthesis = Array.isArray(dropped) ? dropped.map((r) => r.message ?? {}) : [];
+    // GOO-1048: owed to the account in this transaction, so the owed sweep re-sends them once the
+    // withdrawal is lifted. The ids are filtered to well-formed uuids, as the drain reads them.
+    if (droppedResynthesis.length > 0) {
+      droppedOwedAtCap = await oweResynthesis(
+        tx,
+        userId,
+        droppedResynthesis.flatMap((m) => uuidStrings(m.part_ids)),
+        droppedResynthesis.flatMap((m) => uuidStrings(m.person_ids)),
+      );
+    }
 
     const ready = await tx<{ id: string }[]>`
       select w.id
@@ -980,17 +991,12 @@ async function confirmOneCollectionWithdrawal(id: string, userId: string): Promi
     }
     return true;
   });
-  // After the commit: the drops are what it made durable, whatever the readiness answer was.
-  for (const message of droppedResynthesis) reportDroppedResynthesis(userId, message);
+  // After the commit: the owed row is what it made durable, whatever the readiness answer was.
+  if (droppedOwedAtCap) reportOwedAtCap(userId);
   return stamped === true;
 }
 
-/** The same Sentry warning the drain sends when it drops a resynthesis for a withdrawn account. */
-function reportDroppedResynthesis(userId: string, message: { part_ids?: unknown; person_ids?: unknown }): void {
-  const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x) => typeof x === "string").join(",") : "");
-  captureError(
-    new Error("resynthesis dropped under a collection withdrawal: what the delete cleared stays cleared"),
-    { flow: "resynthesisDropped", userId, partIds: ids(message.part_ids), personIds: ids(message.person_ids) },
-    "warning",
-  );
+/** A payload's id list, well-formed uuids only (a malformed one would raise 22P02 in the upsert). */
+function uuidStrings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === "string" && isUuid(v)) : [];
 }

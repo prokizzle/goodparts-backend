@@ -203,7 +203,7 @@ describe("drainResynthesis (GOO-1040)", () => {
     expect(retireMessage).toHaveBeenCalledWith(config.queues.resynthesis, 9);
   });
 
-  it.each(["dropped", "gone", "malformed"] as const)("retires on %s", async (outcome) => {
+  it.each(["gone", "malformed"] as const)("retires on %s", async (outcome) => {
     vi.mocked(readResynthesisJobs).mockResolvedValueOnce([resynthesis()]);
     vi.mocked(processResynthesis).mockResolvedValueOnce(outcome);
     await drainResynthesis();
@@ -213,6 +213,10 @@ describe("drainResynthesis (GOO-1040)", () => {
   it("leaves it on retry, and does not retire twice after a re-send", async () => {
     vi.mocked(readResynthesisJobs).mockResolvedValueOnce([resynthesis(), resynthesis({ msgId: 10 })]);
     vi.mocked(processResynthesis).mockResolvedValueOnce("retry").mockResolvedValueOnce("resent");
+    // GOO-1048: a parked run was retired with its ids owed.
+    vi.mocked(readResynthesisJobs).mockResolvedValueOnce([resynthesis({ msgId: 11 })]);
+    vi.mocked(processResynthesis).mockResolvedValueOnce("parked");
+    await drainResynthesis();
     await drainResynthesis();
     expect(retireMessage).not.toHaveBeenCalled();
   });

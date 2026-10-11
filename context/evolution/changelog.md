@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-11 — A resynthesis dropped under a withdrawal is re-sent once it is lifted (GOO-1048)
+
+- `20261010005000_resynthesis_owed.sql` adds `public.resynthesis_owed`: per account, the part and
+  person ids of resyntheses the worker dropped under a GoodParts collection withdrawal. Ids only,
+  worker-only (RLS on, no client grant), cascades with the account.
+- The worker's drop (`processResynthesis`, now outcome `parked`) retires the message and owes its
+  ids in one transaction (`resynthesisOwed.ts`); the withdrawal confirming pass owes the ids of a
+  delayed copy it deletes in its own transaction. The "stays cleared" Sentry warning is gone; a row
+  reaching the 200-id cap is reported instead.
+- `sweepOwedResynthesis` runs on the poll loop once a minute: for up to 25 accounts whose
+  withdrawal has been lifted it sends one resynthesis with every owed id and deletes the row.
+- The claim, export, per-app delete and retention guards classify the new table. Decision 032,
+  *Owed resyntheses*.
+
 ## 2026-10-10 — The app's delete sweep reads each stamp's latest begin (GOO-1052)
 
 - `20261010004000_entry_delete_latest_begins.sql` adds `public.entry_delete_latest_begins()`:

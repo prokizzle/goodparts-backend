@@ -21,6 +21,7 @@ import type { StageContext } from "./stages/types.ts";
 import { isUuid } from "./util.ts";
 import { collectionGate } from "./withdrawalGate.ts";
 import { queueWithdrawalAction } from "./withdrawalQueue.ts";
+import { parkResynthesis } from "./resynthesisOwed.ts";
 
 /**
  * The resynthesis handler (GOO-1040, decision 032).
@@ -49,8 +50,8 @@ import { queueWithdrawalAction } from "./withdrawalQueue.ts";
  *
  * A reply with nothing usable for a part's needed field throws (PartRebuildUnusableError), so the
  * part is re-sent as a failed step; a person with mentions and no usable summary is re-sent the same
- * way (PersonRebuildUnusableError). A run the withdrawal gate drops is reported (reportDropped):
- * reinstatement does not re-send it.
+ * way (PersonRebuildUnusableError). A run the withdrawal gate drops is retired with its ids owed to
+ * the account (resynthesisOwed.ts, GOO-1048), and re-sent once the withdrawal is lifted.
  *
  * THE FENCE. A run started because an entry stopped existing has no triggering entry, so
  * entryStillOwned cannot fence it. Every write takes the account lock and re-reads the content
@@ -73,8 +74,11 @@ export type ResynthesisOutcome =
   | "malformed"
   /** The account is gone (deleted, or claimed: the claim re-sends the queue under the destination). Retire. */
   | "gone"
-  /** The account has withdrawn collection; new derivation is dropped. Retire. */
-  | "dropped"
+  /**
+   * The account has withdrawn collection; new derivation is dropped. Already retired, in the
+   * transaction that owed its ids for a re-send after reinstatement (GOO-1048).
+   */
+  | "parked"
   /** The epoch moved, or a step failed: the message was retired with its delayed replacement in one transaction. */
   | "resent"
   /** A poison message past its last fresh copy (handlePoisonResynthesis), reported. Retire. */
@@ -383,22 +387,19 @@ export async function handlePoisonResynthesis(m: ResynthesisMessage): Promise<Re
 }
 
 /**
- * A run dropped because the account has withdrawn collection. What delete_entry cleared stays
- * cleared: reinstatement re-drives only parked takes, and nothing else re-derives a part's
- * triggers and beliefs (a description or summary comes back only when a later entry names the
- * part). Tell Sentry which ids, as the step-retry and poison abandon paths do. Content-free.
+ * A run dropped because the account has withdrawn collection (GOO-1048). Nothing else re-derives a
+ * cleared part's triggers and beliefs, so the message is retired with its ids owed to the account,
+ * in one transaction, and the owed sweep re-sends them once the withdrawal is lifted. A failure
+ * changes nothing and leaves the message for redelivery.
  */
-function reportDropped(m: ResynthesisMessage): void {
-  captureError(
-    new Error("resynthesis dropped under a collection withdrawal: what the delete cleared stays cleared"),
-    {
-      flow: "resynthesisDropped",
-      userId: m.userId,
-      partIds: m.partIds.join(","),
-      personIds: m.personIds.join(","),
-    },
-    "warning",
-  );
+async function holdForReinstatement(m: ResynthesisMessage): Promise<ResynthesisOutcome> {
+  try {
+    await parkResynthesis(m.msgId, m.userId, m.partIds, m.personIds);
+    return "parked";
+  } catch (err) {
+    console.warn("resynthesis: could not owe a dropped run, left for redelivery", m.userId, err);
+    return "retry";
+  }
 }
 
 /** Process one resynthesis message. The caller retires it unless the answer says otherwise. */
@@ -412,10 +413,7 @@ export async function processResynthesis(m: ResynthesisMessage): Promise<Resynth
   if (!exists) return "gone";
   const gate = await collectionGate(m.userId);
   if (gate === "unknown") return "retry";
-  if (gate === "stop" && queueWithdrawalAction("resynthesis") === "drop") {
-    reportDropped(m);
-    return "dropped";
-  }
+  if (gate === "stop" && queueWithdrawalAction("resynthesis") === "drop") return holdForReinstatement(m);
 
   const epoch = await startContentEpoch(sql, m.userId);
   let failures: RebuildFailures;

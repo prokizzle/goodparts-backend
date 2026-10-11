@@ -57,7 +57,8 @@ insert into _excluded values
   ('public.rc_webhook_events', 'raw RevenueCat webhook payloads; the subscription state they set is exported in profile'),
   ('public.rights_request_withdrawal_history', 'the operator''s restricted record of withdrawals (GOO-668 C2); the account''s own withdrawals are exported from processing_withdrawals'),
   ('private.session_apps', 'which app each session belongs to and how that was proven (GOO-855): session bookkeeping for the access token''s app claim, gone with the session; nothing the account said or chose'),
-  ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted');
+  ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted'),
+  ('public.resynthesis_owed', 'the worker''s ids of summary rebuilds a collection withdrawal dropped (GOO-1048); operational, ids only, nothing the account said or chose');
 
 -- Every account table, as schema.table.
 create function pg_temp.account_tables() returns setof text language sql stable as $$

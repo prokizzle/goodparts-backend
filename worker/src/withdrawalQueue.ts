@@ -18,11 +18,10 @@ export type QueueWithdrawalAction = "park" | "drop";
  * retire on any error, and neither is holding the only copy of a recording.
  * Re-running them later is a new derivation, not a recovery.
  *
- * resynthesis (GOO-1040) is dropped too: it re-derives what a delete cleared, which is new
- * collection. Dropping it leaves that text cleared, the conservative side, and nothing re-sends it
- * after a reinstatement: a cleared part's triggers and beliefs stay empty, and its description and
- * summary (or a person's summary) come back only when a later entry names it. The handler reports
- * each drop to Sentry with the ids. It is not parked: confirming a withdrawal waits on its queue.
+ * resynthesis (GOO-1040) is dropped from its queue too: it re-derives what a delete cleared, which
+ * is new collection, and confirming a withdrawal waits until the queue holds nothing for the
+ * account. Its ids are owed instead (resynthesisOwed.ts, GOO-1048), in the transaction that retires
+ * it, and the owed sweep re-sends them once the withdrawal is lifted.
  */
 export function queueWithdrawalAction(
   queue: "entry_pipeline" | "post_enrichment" | "seed_prompts" | "resynthesis",

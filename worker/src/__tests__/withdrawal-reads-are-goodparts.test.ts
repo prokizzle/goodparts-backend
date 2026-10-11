@@ -36,7 +36,7 @@ describe("worker reads of processing_withdrawals", () => {
   const reads = withdrawalReads();
 
   it("finds the reads it is meant to hold", () => {
-    expect(new Set(reads.map((r) => r.rel))).toEqual(new Set(["withdrawalGate.ts", "db.ts", "recallEvidence.ts"]));
+    expect(new Set(reads.map((r) => r.rel))).toEqual(new Set(["withdrawalGate.ts", "db.ts", "recallEvidence.ts", "resynthesisOwed.ts"]));
     expect(reads.length).toBeGreaterThanOrEqual(10);
   });
 

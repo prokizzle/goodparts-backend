@@ -565,10 +565,8 @@ account, from `private.entry_delete_begins`. The sweep's grace counts from the l
   showed none); only a reply that did not parse is unusable there. The step infers "cleared" from an empty field with
   model provenance, so it also fills a model-owned description that was never written, or empty
   lists on a suggestion-linked part, on any delete or cancel that names the part.
-  A run the gate drops while a collection withdrawal stands is retired with a Sentry warning naming
-  the parts and persons: reinstatement does not re-send it, so their cleared triggers and beliefs
-  stay empty, and a cleared description or summary comes back only when a later entry names the
-  part.
+  A run the gate drops while a collection withdrawal stands is retired with its part and person ids
+  owed to the account, and re-sent once the withdrawal is lifted (*Owed resyntheses*, GOO-1048).
 - **Insight evidence.** A new insight never cites an entry under a begun delete; re-validating an
   existing one still counts it, so a delete the user cancels expires no insight. `delete_entry`
   removes the insights that cite the entry it deletes.
@@ -693,9 +691,39 @@ under a begun delete* above, and the memory deferral it describes.
   an app killed between begin and delete, or on another device holds the account indefinitely
   (the 30-minute alert fires). PR 3 must resolve stamps at launch, or the backend must time them
   out, before begin gets its client grant.
-- **Follow-ups.** GOO-1048: re-send a resynthesis dropped while a collection withdrawal stands.
-  GOO-1049: `delete_entry` records the fields it cleared, so withholding can be exact again rather
+- **Follow-ups.** GOO-1048 (done, *Owed resyntheses*): re-send a resynthesis dropped while a
+  collection withdrawal stands. GOO-1049: `delete_entry` records the fields it cleared, so withholding can be exact again rather
   than account-wide.
+
+### Owed resyntheses (GOO-1048, 2026-10-11)
+
+A resynthesis the worker drops under a GoodParts collection withdrawal (rebuilding is new
+collection) was gone for good: a cleared part's description, triggers and beliefs, and the
+summaries, stayed empty until a later entry named them. It cannot wait in its queue instead, since
+confirming a withdrawal waits until the account has nothing queued. So the drop now records what it
+drops, and the worker re-sends it once the withdrawal is lifted.
+
+- **The record.** `public.resynthesis_owed` (`20261010005000_resynthesis_owed.sql`): one row per
+  account with the part and person ids owed. Ids only. Worker-only: RLS on, no policy, no client
+  grant. It goes with the account (`on delete cascade`).
+- **Both drops owe.** The drain's drop (`processResynthesis`, outcome `parked`) deletes the message
+  and upserts the ids in one transaction (`parkResynthesis`), so a crash loses neither. The
+  withdrawal confirming pass, which deletes an unread delayed copy under the account lock, owes its
+  ids in the same transaction. The upsert merges in one statement, so two drops at once keep both.
+- **The re-send.** `sweepOwedResynthesis`, on the poll loop once a minute, takes up to 25 accounts
+  with no standing GoodParts collection withdrawal, oldest drop first, `for update skip locked`,
+  and in one transaction deletes each row and sends one resynthesis with its ids. The handler then
+  runs as for any delete: ids that no longer exist are skipped, and a withdrawal made again before
+  the run is read drops it into a new row.
+- **Bounded.** At most 200 part ids and 200 person ids a row. A row at the cap is reported to
+  Sentry (`resynthesisOwedAtCap`), and ids past it are left to a later entry, as before.
+- **Not carried by a claim.** A claimed anonymous source is deleted, and its row with it; the
+  destination rebuilds those parts only when a later entry names them. `claim_covers_every_account_fk`
+  lists the column as excluded with that reason. The export, per-app delete and retention guards
+  list the table as operational.
+- **Tests.** `resynthesis-owed.integration.test.ts` (the drain's park, the merge, the cap, the
+  confirming pass's owe, release only after reinstatement, the cascade), `resynthesis_owed_test.sql`
+  (RLS, grants, cascade), and the unit tests for the handler, the drain and the sweep's pacing.
 
 ## Consequences
 

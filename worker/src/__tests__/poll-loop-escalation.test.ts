@@ -73,6 +73,8 @@ vi.mock("../withdrawalGate.ts", () => ({
   confirmEnforcedCollectionWithdrawals: vi.fn(async () => 0),
 }));
 vi.mock("../sentry.ts", () => ({ captureError: h.captureError }));
+// GOO-1048: the owed-resynthesis sweep runs every pass; it never throws and is not under test here.
+vi.mock("../resynthesisOwed.ts", () => ({ sweepOwedResynthesis: vi.fn(async () => 0) }));
 
 /**
  * The idle sleep between passes, pinned into the environment before each import of

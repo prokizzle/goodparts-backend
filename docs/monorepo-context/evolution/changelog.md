@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-11 — A resynthesis dropped under a withdrawal is re-sent once it is lifted (GOO-1048)
+
+- Backend and worker, with a generated copy in GoodParts. A summary rebuild the worker drops while
+  a GoodParts collection withdrawal stands is now owed to the account (`public.resynthesis_owed`,
+  migration `20261010005000`) and re-sent once the withdrawal is lifted. The account-deletion
+  manifest lists the new table under the account, and `scripts/generate-app-contracts.mjs`
+  regenerated the app's copy; the delete dialog's text is unchanged.
+- Details are in `backend/context/evolution/changelog.md` and backend decision 032.
+
 ## 2026-10-10 — The delete sweep waits out a re-begun delete, and cancels re-read held entries (GOO-1052, GOO-1053)
 
 - Spans the backend and GoodParts. Migration `20261010004000` adds `entry_delete_latest_begins()`,

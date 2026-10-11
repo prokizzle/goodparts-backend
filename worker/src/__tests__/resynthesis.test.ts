@@ -21,6 +21,7 @@ vi.mock("../db.ts", () => ({
 }));
 vi.mock("../withdrawalGate.ts", () => ({ collectionGate: vi.fn(async () => "proceed") }));
 vi.mock("../sentry.ts", () => ({ captureError: vi.fn() }));
+vi.mock("../resynthesisOwed.ts", () => ({ parkResynthesis: vi.fn(async () => "parked") }));
 vi.mock("../stages/parts-roster.ts", () => ({
   loadPartsRoster: vi.fn(async () => []),
   partsRosterBlock: vi.fn(() => null),
@@ -54,6 +55,7 @@ vi.mock("../stages/synthesize-memory.ts", () => ({
 
 import { config } from "../config.ts";
 import { handOffMessage, userExists, type ResynthesisMessage } from "../db.ts";
+import { parkResynthesis } from "../resynthesisOwed.ts";
 import {
   RESYNTHESIS_POISON_RESENDS,
   RESYNTHESIS_STEP_RETRIES,
@@ -217,20 +219,27 @@ describe("processResynthesis (GOO-1040)", () => {
 
   it("drops the run for a withdrawn account, and leaves it on an unknown gate", async () => {
     vi.mocked(collectionGate).mockResolvedValueOnce("stop" as never);
-    expect(await processResynthesis(message())).toBe("dropped");
+    expect(await processResynthesis(message())).toBe("parked");
     vi.mocked(collectionGate).mockResolvedValueOnce("unknown" as never);
     expect(await processResynthesis(message())).toBe("retry");
     expect(h.steps).toEqual([]);
   });
 
-  it("tells Sentry which cleared parts and persons a withdrawal-dropped run leaves unbuilt", async () => {
+  // GOO-1048: retired with its ids owed, in one transaction, so a reinstatement re-sends it.
+  it("owes a withdrawal-dropped run's parts and persons to the account, retiring it", async () => {
     vi.mocked(collectionGate).mockResolvedValueOnce("stop" as never);
-    expect(await processResynthesis(message())).toBe("dropped");
-    expect(captureError).toHaveBeenCalledWith(
-      expect.any(Error),
-      expect.objectContaining({ flow: "resynthesisDropped", userId: USER, partIds: P1, personIds: Q1 }),
-      "warning",
-    );
+    const m = message();
+    expect(await processResynthesis(m)).toBe("parked");
+    expect(parkResynthesis).toHaveBeenCalledWith(m.msgId, USER, m.partIds, m.personIds);
+    expect(captureError).not.toHaveBeenCalled();
+  });
+
+  it("leaves a dropped run for redelivery when its ids could not be owed", async () => {
+    vi.mocked(collectionGate).mockResolvedValueOnce("stop" as never);
+    vi.mocked(parkResynthesis).mockRejectedValueOnce(new Error("db down"));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await processResynthesis(message())).toBe("retry");
+    expect(h.steps).toEqual([]);
   });
 
   it("asks the part summary to throw on an unusable reply, so a cleared summary is re-sent", async () => {

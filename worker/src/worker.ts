@@ -38,6 +38,7 @@ import { sendEntryPush } from "./push-sender.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { handlePoisonResynthesis, processResynthesis, type ResynthesisOutcome } from "./resynthesis.ts";
+import { sweepOwedResynthesis } from "./resynthesisOwed.ts";
 import { llmContext } from "./observability.ts";
 import { deferWhileDeleteBegun } from "./account-delete-gate.ts";
 import { DeleteBegunError } from "./stages/entry-alive-fence.ts";
@@ -972,8 +973,9 @@ async function resynthesizeOne(m: ResynthesisMessage): Promise<void> {
     console.warn("worker: resynthesis left for redelivery", m.userId);
     return;
   }
-  // handOffMessage retired it in the transaction that sent its replacement.
-  if (outcome === "resent") return;
+  // handOffMessage retired it in the transaction that sent its replacement; parkResynthesis in
+  // the one that owed its ids (GOO-1048).
+  if (outcome === "resent" || outcome === "parked") return;
   if (outcome !== "done") console.warn("worker: resynthesis not run", m.userId, outcome);
   await retireMessage(config.queues.resynthesis, m.msgId).catch(() => {});
 }
@@ -1160,6 +1162,9 @@ export async function runLoop(): Promise<void> {
       //   - it never throws (best-effort by contract), so a failure here cannot reach the
       //     catch below and cannot disturb the queue drains above.
       await drainDeletionRegister();
+      // GOO-1048: re-send the resyntheses a collection withdrawal dropped, once it is lifted. Paced
+      // on a clock and never throws, so, like the drains around it, it is not counted.
+      await sweepOwedResynthesis();
       // The stranded-completion sweep (GOO-685) is likewise NOT counted into `processed`,
       // and for the first of drainDeletionRegister's two reasons: it paces itself on a
       // clock, so counting the entries it finished would suppress the idle sleep on the one
