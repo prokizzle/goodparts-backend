@@ -692,8 +692,28 @@ under a begun delete* above, and the memory deferral it describes.
   (the 30-minute alert fires). PR 3 must resolve stamps at launch, or the backend must time them
   out, before begin gets its client grant.
 - **Follow-ups.** GOO-1048 (done, *Owed resyntheses*): re-send a resynthesis dropped while a
-  collection withdrawal stands. GOO-1049: `delete_entry` records the fields it cleared, so withholding can be exact again rather
-  than account-wide.
+  collection withdrawal stands. GOO-1049 (done, *Cleared fields*): `delete_entry` records the fields
+  it cleared, as an audit trail; withholding stays account-wide (Nick, 2026-10-11).
+
+### Cleared fields (GOO-1049, 2026-10-11)
+
+`delete_entry` recorded only counts of what it cleared, so nothing could say which part lost which
+field. `20261011000000_entry_delete_cleared_fields.sql` restates its body (unchanged otherwise; no
+later migration had rewritten it) so the tombstone's report carries `cleared`: ids and field names,
+never content.
+
+- `parts`: `[{id, fields}]`, fields from `summary`, `description` (model-written only),
+  `triggers`, `beliefs`. `persons`: `[{id, fields}]` from `summary`, `valence`. `relationships`:
+  the ids whose evidence text was cleared. `memory` and `forecast`: whether a row was cleared.
+- Each part's and person's fields are read under the account lock just before the update that
+  clears them, by that update's own tests, so a field is listed only when it held text. The
+  relationship ids come from the update's `returning`.
+- The client's answer is unchanged. **The record is an audit trail only** (Nick, 2026-10-11): it
+  is not used for per-field withholding, and *Option (b)*, the account-wide hold while any delete
+  is begun, stays. (b) replaced per-field withholding after review rounds kept finding leaks, and a
+  narrower rule would reopen that.
+- Tests: `delete_entry_cleared_fields_test.sql` (listed fields, an empty part and person left out,
+  the user's description never listed, no content in the report, the answer unchanged).
 
 ### Owed resyntheses (GOO-1048, 2026-10-11)
 

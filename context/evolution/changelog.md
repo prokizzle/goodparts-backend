@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-11 — delete_entry records the derived fields it cleared (GOO-1049)
+
+- `20261011000000_entry_delete_cleared_fields.sql` restates `delete_entry` so the tombstone's
+  `report.cleared` names, by id, the derived fields it cleared: parts (`summary`, model-written
+  `description`, `triggers`, `beliefs`), persons (`summary`, `valence`), the relationships whose
+  evidence text went, and whether memory and the forecast were cleared. Ids and field names only.
+- Fields are read just before the update that clears them, by its own tests. The client's answer
+  is unchanged. The record is an audit trail only: withholding stays the account-wide hold
+  (option (b)), as Nick ruled on 2026-10-11. Decision 032, *Cleared fields*.
+- New pgTAP `delete_entry_cleared_fields_test.sql`.
+
 ## 2026-10-11 — A resynthesis dropped under a withdrawal is re-sent once it is lifted (GOO-1048)
 
 - `20261010005000_resynthesis_owed.sql` adds `public.resynthesis_owed`: per account, the part and
