@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-10 — The single-entry provider sentence promises a request, not one sent (GRK-19)
+
+- Spans GoodParts and goodparts-web. Nick decided on 2026-10-10 (GRK-19): the sentence a delete
+  shows while a provider copy is unconfirmed now ends "We’ll ask it to delete it where we can."
+  instead of "We’ve asked it to delete it." The drain sends the transcript request after the
+  receipt shows, and an orphaned upload has no delete call. The app, the web copy, the account
+  help article and the operator reply line in `GOO-654-LAUNCH.md` all carry the new words.
+
 ## 2026-10-10 — Account deletion's partial alert, corrected (GRK-19)
 
 - Spans GoodParts and goodparts-web. Nick approved new wording on 2026-10-10 (GRK-19). The app's
