@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-11 — AssemblyAI's 1-day retention setting, in the erasure inventory (GOO-1056)
+
+- `context/knowledge/vendor-erasure-coverage.md`: the AssemblyAI row records the Data Controls
+  TTL Nick set on 2026-10-11. Deletion of audio and transcripts starts 1 day after each request
+  made from that date, and it can lag. The TTL is owner-confirmed and must be re-checked in the
+  dashboard before a response cites it. Earlier requests stay on AssemblyAI's unverified defaults.
+
 ## 2026-10-10 — The encryption backfill job and runbook (GOO-1029, encryption 8/17)
 
 - `POST /admin/backfill-encrypt` on the worker, behind `ADMIN_SECRET`.

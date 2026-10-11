@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-10-11 — BecomingOne deletion requests notify Sentry and Expo (BOI-35)
+
+- Nick decided on 2026-10-11 that every BecomingOne deletion request is passed to Sentry and
+  Expo. BecomingOne's new Consumer Health Data Privacy Policy, on feelingmindful.com, says so.
+- `apps/goodparts-web/GOO-654-LAUNCH.md` gains the operator steps:
+  - Sentry: email compliance@sentry.io for org `feeling-mindful`, project `becoming-one`, and
+    delete the issues of an installation id if the person gives one;
+  - Expo: submit expo.dev/contact while logged in to the owning account, because Expo publishes no
+    privacy email;
+  - record each notice before responding.
+- The steps say plainly that neither provider holds an account id, and that the app shows no
+  installation id. So each notice normally goes without an identifier, and the providers'
+  retention removes the rest.
+- `context/compliance/deletion-response-template.md` points to these steps for BecomingOne
+  requests.
+
+## 2026-10-11 — AssemblyAI's 1-day retention setting, recorded (GOO-1056)
+
+- Covers goodparts-web, the backend knowledge base and the compliance templates. Nick set
+  AssemblyAI's Data Controls TTL to 1 day on 2026-10-11.
+- The /privacy inventory carries the wording Nick approved. The details are in
+  `apps/goodparts-web/context/evolution/changelog.md`.
+- `backend/context/knowledge/vendor-erasure-coverage.md` records the new bound.
+- `context/compliance/deletion-response-template.md`: the template text is unchanged.
+
 ## 2026-10-11 — The account-deletion alert names the provider's copies (GOO-1046)
 
 - Spans GoodParts and goodparts-web. Nick turned on the provider sentence on 2026-10-11: when the

@@ -61,9 +61,18 @@ changing the wording; any other wording needs App Compliance's review first.
 >
 > Feeling Mindful
 
+## BecomingOne requests
+
+A deletion that covers BecomingOne also needs the Sentry and Expo notices in
+`apps/goodparts-web/GOO-654-LAUNCH.md` ("BecomingOne deletion requests: notify Sentry and
+Expo", BOI-35). Send them before this reply.
+
 ## What the template deliberately does not say
 
 - No date for any vendor other than the database backups: those retention periods are unverified.
+  The one exception in waiting is AssemblyAI. Its Data Controls TTL is 1 day for requests from
+  2026-10-11 (GOO-1056), but the template still gives no date for it. The transcription sentence
+  is true as it stands, and adding a date is new wording that needs App Compliance.
 - No vendor names beyond the categories the privacy policy already uses, so the reply cannot drift
   from the published recipient list.
 - No identifiers of any kind.
