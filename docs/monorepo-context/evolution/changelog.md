@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-11 — The person-delete fence is per entry, kept as long as it is needed (GOO-1041)
+
+- Backend, with a generated copy in GoodParts. `delete_person` now fences a deleted person's names
+  only on the entries that mentioned them (kept as long as the entry) and on entries still being
+  analysed (kept a day); any other entry may add someone of that name. The account-deletion
+  manifest restates why the table goes with the account, and the app's copy was regenerated; the
+  delete dialog's text is unchanged.
+- Details are in `backend/context/evolution/changelog.md` and backend decision 032.
+
 ## 2026-10-11 — Policy and help copy for Delete Person and the review (GOO-1041, web half)
 
 - DRAFT for App Compliance and Nick, ships with GOO-1041 PR B (one PR). Spans

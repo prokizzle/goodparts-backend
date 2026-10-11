@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-10-11 — The person-delete fence is per entry (GOO-1041)
+
+- `20261011002000_person_delete_fence_per_entry.sql` (Nick, 2026-10-11): a name is not a person,
+  so the account-wide fence from `20261011001000` also blocked a different "Sam" in an unrelated
+  older entry. `person_delete_fences` gains `entry_id` (cascades with the entry) and the key
+  (user_id, entry_id, name_key). `delete_person` fences the names on the entries linked to the
+  person and on those still being analysed (`private.person_fence_in_flight()`: statuses up to
+  `detecting_persons`); the restated `reconcile_person` neither creates nor links a name fenced on
+  the entry it reads, and any other entry may create it. Rows from the first version would be
+  deleted first; production had none. A `reason` column (`linked` or `in_flight`) sets retention
+  (Nick, 2026-10-11): a linked fence lasts as long as its entry (entry and account cascades, no
+  purge); an in-flight one is purged after a day by the restated `purge_person_delete_fences`
+  (hourly); an entry that is both is fenced linked. Hashing, RLS, no grant and the guard
+  classifications are unchanged; their reasons and the account-deletion manifest (with its app
+  copy) restate the retention.
+- The migration is ordered expand, switch, contract, because the runner applies it statement by
+  statement: nullable columns and the new key's index first; the old key dropped and the new
+  `delete_person` installed in one DO block; then rows with no entry deleted, NOT NULL set and the
+  index promoted to the primary key. It adds an `entry_id` index for the cascade and a partial
+  `deleted_at` index for the in-flight purge, and drops the old `deleted_at` index.
+- `delete_person_test.sql` (33: also the in-flight purge at a day, a linked fence past 30 days
+  and gone with its entry, and the fence on a name the alias redirect resolves to) and `person-delete-fence.integration.test.ts` cover the linked
+  entry re-analysed, the entry in flight and the unrelated older entry. Decision 032, the people
+  intent.
+
 ## 2026-10-11 — delete_person (GOO-1041 PR A)
 
 - `20261011001000_delete_person.sql` adds `public.delete_person(uuid)`: deletes one of the caller's

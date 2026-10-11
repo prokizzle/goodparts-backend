@@ -758,48 +758,72 @@ after a single-entry delete and the person screen call (Nick's decisions of 2026
 - **What stays.** The entries' text, which keeps the name as typed or transcribed; insights and
   reflections that name the person (Nick: deleting a person does not delete insights that cite
   them; the copy says they may still mention them); prompts no longer open. A later mention of the
-  name in an entry written after the delete creates a person again (see the fence below), and a
+  name in an entry the fence does not cover creates a person again (see the fence below), and a
   queued resynthesis skips the gone id.
 - **Guards.** GoodParts only, never a connector, the expected caller, the account lock (the worker
   writes people and mentions under it). `person_not_found` (P0002) for another account's or no
   person, as `delete_part`. The app confirms first and re-reads to verify.
 - **Tests.** `delete_person_test.sql`; the surface pins list the new signature.
 
-### The person-delete fence (GOO-1041 PR A, Nick, 2026-10-11)
+### The person-delete fence (GOO-1041 PR A, Nick, 2026-10-11; narrowed to entries the same day)
 
 detect-persons reads the roster and calls the model before it takes the account lock to write
 (`writeUnderEntryOwner`), so a `delete_person` that committed while the model was answering was
 undone: `reconcile_person` found no row and created the person again from the entry it was reading.
 
-- **The fence.** `delete_person` writes `public.person_delete_fences` in its transaction: one row
-  per name the person answered to (the canonical name and each alias's canonical form), with the
-  kind and `deleted_at`. The key is `private.person_fence_key`, sha256 of the account id and the
-  canonical name: `reconcile_person` matches on `canonical_name` in plaintext (the GOO-1026 expand
-  left it so), so the fence keys on the same thing, and a digest rather than the name, because the
-  person is gone. RLS on, no policy, no client grant; cascades with the account.
-- **What it stops.** `reconcile_person` does not *create* a person whose name is fenced from an
-  entry whose `created_at` is before `deleted_at`; it returns no row and writes no mention. Kind is
-  not compared (the model's reading of a kind is not what the user deleted). A mention that lands
-  on a live row of the same name is not the deleted person and still lands. Both writers take the
-  account lock, so the fence is either committed before the run's write or the run's write is
-  removed by the delete.
-- **What it allows.** An entry written after the delete that names the person creates them again,
-  as any new mention does; the copy says so.
-- **Retention: 30 days.** `private.purge_person_delete_fences()`, hourly by pg_cron
-  (`purge-person-delete-fences`). The fence only has to outlive the runs of entries written before
-  the delete: retries and recovery finish within a day (queue messages do not outlive the day,
-  GOO-859; abandoned jobs are reclaimed after 15 minutes), and a failed entry the user retries
-  (`reanalyzeEntry`) is usually retried within days. Past 30 days, re-analysing an entry written
-  before the delete may bring the person back, as a new entry naming them would; keeping digests of
-  a deleted person's names longer was not worth that edge.
-- **Guards.** The claim (`_excluded`: keys carry the source's uid and go with it), export
+- **The fence.** `delete_person` writes `public.person_delete_fences` in its transaction, keyed
+  (user_id, entry_id, name_key): each name the person answered to (the canonical name and each
+  alias's canonical form) on each fenced entry, with the kind, `deleted_at` and `reason`
+  (`linked` or `in_flight`, below). `name_key` is
+  `private.person_fence_key`, sha256 of the account id and the canonical name: `reconcile_person`
+  matches on `canonical_name` in plaintext (the GOO-1026 expand left it so), so the fence keys on
+  the same thing, and a digest rather than the name, because the person is gone. RLS on, no
+  policy, no client grant; cascades with the account and with the entry.
+- **Which entries (Nick, 2026-10-11, `20261011002000`).** (a) Every entry linked to the person in
+  `entry_persons` at the delete; (b) every entry of the account still being analysed:
+  `entries.status` in `private.person_fence_in_flight()`, the statuses up to and including
+  `detecting_persons`. The pipeline sets an entry's status to a stage's name as the stage starts
+  (`pipeline.ts`), so a status past `detecting_persons` means the persons stage has committed and
+  one before it means the stage is still to run. Both writers take the account lock, so the fence
+  is either committed before the run's write or the run's write is removed by the delete. An entry
+  that is both is fenced `linked`.
+- **What it stops.** `reconcile_person` neither creates nor links a name fenced on the entry it is
+  reading, as detected and again as the alias redirect or the relationship guard resolves it; it
+  returns no row and writes no mention. Kind is not compared (the model's reading of a kind is not
+  what the user deleted). A linked entry re-analysed later stays fenced.
+- **What it allows.** Every other entry, older or newer, may create the name: a name is not a
+  person, and a "Sam" in an unrelated entry may be someone else. The first version
+  (`20261011001000`) fenced the name account-wide for any entry written before the delete; it
+  over-blocked exactly that case and was withdrawn the same day, before any fence was written in
+  production (count 0). Telling two people of one name apart is its own problem, filed for Nick.
+- **Retention (Nick, 2026-10-11).** A `linked` fence lasts as long as its entry: it goes when the
+  entry does (the foreign key cascade) or with the account, never by age, so re-analysing an entry
+  that mentioned the person never brings them back. It costs no privacy: the entry's own text still
+  holds the name. An `in_flight` fence lasts a day, which the run it guards finishes within (queue
+  messages do not outlive the day, GOO-859; abandoned jobs are reclaimed after 15 minutes).
+  `private.purge_person_delete_fences()`, hourly by pg_cron (`purge-person-delete-fences`), deletes
+  only `in_flight` rows older than a day. (The first version purged every fence after 30 days.)
+- **Cutover.** Migrations apply statement by statement, so `20261011002000` expands (nullable
+  `entry_id` and `reason`, the new key's unique index, an `entry_id` index for the cascade, a
+  partial index on `deleted_at` where `in_flight` for the purge; the old `deleted_at` index goes),
+  switches in one DO block (lock the table, drop the old key, install the new `delete_person`) and
+  then `reconcile_person`, and contracts (delete rows with no entry, set NOT NULL, promote the
+  index to the primary key). No call sees a function without the key it needs.
+- **Guards.** The claim (`_excluded`: keys carry the source's uid and go with it; so a claimed
+  entry the person was linked to is unfenced under the destination, and re-analysing it after the
+  claim may add them back, an accepted edge), export
   (`_excluded`: digests, operational), per-app delete (`account`: a key left after the entries
   it fences are gone fences nothing), retention sweep (not a use signal) and the account-deletion
   manifest classify the table.
-- **Tests.** `delete_person_test.sql` (keys for the name and alias, digests, no grant, the
-  before/after entries, a live row still landing, the purge) and
+- **Tests.** `delete_person_test.sql` (keys for the name and alias on the linked and the in-flight
+  entry and no other, digests, no grant; neither creating nor linking from either fenced entry;
+  an unrelated older entry and a later one creating the name; an entry both linked and in flight
+  fenced `linked`; the purge keeping an in-flight fence under a day and dropping it past one, and
+  never dropping a linked fence, which outlives 30 days and goes with its entry; a name the alias
+  redirect resolves to a fenced name not linked) and
   `person-delete-fence.integration.test.ts` (the delete inside the model call, the run finishing,
-  the person staying gone, a later entry bringing them back; it fails with fence writes disabled).
+  the person staying gone, a later entry bringing them back; a re-analysed linked entry staying
+  fenced while an unrelated older entry creates the name; both fail with fence writes disabled).
 
 ## Consequences
 

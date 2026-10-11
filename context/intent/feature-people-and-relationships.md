@@ -48,10 +48,12 @@ than letting it fragment:
 - the user can **delete** a person (Decision 032, *Delete a person*): the record goes, with its
   name, aliases, relationship, summary and feeling reading, every link to the entries that
   mentioned them, and any open prompt about them. What the user wrote keeps the name, and insights,
-  reflections and past prompts may still mention them. A run already reading an entry when the
-  delete lands cannot bring them back: the delete fences each name they answered to, and an entry
-  written before the delete does not create them again. An entry written afterwards can, as a new
-  mention. The fence holds digests of those names, not the names, and is kept 30 days.
+  reflections and past prompts may still mention them. The delete fences each name they answered
+  to on the entries that mentioned them and on the entries still being analysed, so neither a run
+  already reading an entry nor a later re-analysis of an entry that mentioned them brings them
+  back. Any other entry, older or newer, may still add someone of that name: a name is not a
+  person. The fence holds digests of those names, not the names. On an entry that mentioned them
+  it lasts as long as that entry; on an entry that was only being analysed it lasts a day.
 
 Duplicate suggestions are only ever raised between two people — a pet and a person are never proposed
 as the same subject. Suggestions are capped at a handful at a time so the user is never buried in
@@ -119,8 +121,11 @@ attributed to someone's relationship with their mother would be worse than no re
 - [x] A user can only ever see, rename, or merge people from their own directory.
 - [x] A user can delete a person: the record and every link to their entries go, the entries'
       text stays, and only the user's own people can be deleted.
-- [x] A person deleted while an entry that mentions them is being processed stays deleted; an
-      entry written after the delete that names them adds them again.
+- [x] A person deleted while an entry that mentions them is being processed stays deleted, and
+      re-analysing an entry that mentioned them does not add them back; any other entry, older
+      or newer, that names someone of that name adds them.
+- [x] Re-analysing an entry that mentioned a deleted person never adds them back, however long
+      after the delete, for as long as the entry exists.
 
 ## Related
 

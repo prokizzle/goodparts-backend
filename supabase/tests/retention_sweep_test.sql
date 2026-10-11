@@ -562,7 +562,7 @@ insert into _not_signals values
   ('public.rc_webhook_events', 'the store''s events; a live subscription is its own exclusion and profiles.subscription_updated_at is a signal'),
   ('public.account_merge_claims', 'its own exclusion (pending or consumed claim), not a signal'),
   ('public.account_retention_holds', 'its own exclusion (hold), not a signal'),
-  ('public.person_delete_fences', 'written when the account deletes a person (GOO-1041), and swept after 30 days; not counted as use'),
+  ('public.person_delete_fences', 'written when the account deletes a person (GOO-1041), in-flight fences swept after a day, linked ones kept with their entry; not counted as use'),
   ('public.resynthesis_owed', 'written by the worker when a collection withdrawal drops a rebuild (GOO-1048); not the account''s use'),
   ('public.shanks_content_reviewers', 'the operator''s reviewer list (SAT-126), not a signal of use; a reviewer account that goes inactive and anonymous is swept like any other'),
   ('public.app_analytics_ids', 'written by an RPC only (analytics_identity, GOO-1017); it needs a live access token, whose refresh auth.sessions records'),

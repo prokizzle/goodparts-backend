@@ -18,15 +18,17 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
  * takes the account lock to write, so a delete_person that commits while the model is answering
  * used to be undone: reconcile_person found no row and created the person again. Here the delete
  * runs inside the stubbed model call, the run then finishes, and the person stays gone; a later
- * entry can still bring them back. Synthetic names only.
+ * entry can still bring them back. The fence is per entry (Nick, 2026-10-11): an entry that
+ * mentioned the person stays fenced when re-analysed, and an unrelated older entry naming someone
+ * else of that name may create them. Synthetic names only.
  */
 describeDb("the person-delete fence against a run in flight (real database)", () => {
   let fx: Fixture;
 
-  async function entryWithJob(): Promise<{ entryId: string; attempt: number }> {
+  async function entryWithJob(status = "analyzing"): Promise<{ entryId: string; attempt: number }> {
     const rows = await sql<{ id: string }[]>`
-      insert into public.entries (user_id, status, transcript)
-      values (${fx.userId}, 'analyzing', 'a synthetic walk with Sam')
+      insert into public.entries (user_id, status, transcript, created_at)
+      values (${fx.userId}, ${status}::public.entry_status, 'a synthetic walk with Sam', now() - interval '1 day')
       returning id
     `;
     const entryId = rows[0]!.id;
@@ -108,5 +110,36 @@ describeDb("the person-delete fence against a run in flight (real database)", ()
     expect(back[0]!.id).not.toBe(sam!.id);
     const laterMentions = await sql`select 1 from public.entry_persons where entry_id = ${later.entryId}`;
     expect(laterMentions).toHaveLength(1);
+  });
+
+  it("keeps a re-analysed linked entry fenced, and lets an unrelated older entry create the name", async () => {
+    await sql`
+      insert into public.persons (user_id, name, canonical_name, kind, frequency, relationship)
+      values (${fx.userId}, 'Sam', 'sam', 'person', 1, 'friend')
+    `;
+    const [sam] = await samRows();
+    const linked = await entryWithJob("enriched");
+    const unrelated = await entryWithJob("enriched");
+    await sql`
+      insert into public.entry_persons (entry_id, person_id, user_id, name, context)
+      values (${linked.entryId}, ${sam!.id}, ${fx.userId}, 'Sam', 'a synthetic walk')
+    `;
+    await asGoodPartsUser(fx.userId, (tx) => tx`select public.delete_person(${sam!.id})`);
+
+    // The unrelated settled entry is about a different Sam: analysing it creates them.
+    await sql`update public.entries set status = 'analyzing' where id = ${unrelated.entryId}`;
+    vi.mocked(chat).mockResolvedValueOnce(samDetected);
+    await detectPersonsStage.run(ctx(unrelated.entryId, unrelated.attempt));
+    const other = await samRows();
+    expect(other).toHaveLength(1);
+    expect(other[0]!.id).not.toBe(sam!.id);
+
+    // The entry that mentioned the deleted Sam, re-analysed, neither re-creates nor links them.
+    await sql`update public.entries set status = 'analyzing' where id = ${linked.entryId}`;
+    vi.mocked(chat).mockResolvedValueOnce(samDetected);
+    await detectPersonsStage.run(ctx(linked.entryId, linked.attempt));
+    const linkedMentions = await sql`select 1 from public.entry_persons where entry_id = ${linked.entryId}`;
+    expect(linkedMentions).toHaveLength(0);
+    expect(await samRows()).toHaveLength(1);
   });
 });

@@ -5,13 +5,17 @@
 --   3. the entries, other people, their mentions and insights stay;
 --   4. another account's person, or none, is person_not_found (P0002), and nothing changes;
 --   5. authenticated only, GoodParts only;
---   6. the fence: a key per name it answered to (canonical name and alias), digests not names, no
---      client grant; reconcile_person does not create it again from an entry written before the
---      delete, does from one written after, and still lands a mention on a live row of that name;
---      the purge drops a fence past 30 days.
+--   6. the fence, per entry: a key per name it answered to (canonical name and alias) on each entry
+--      that mentioned it and each entry still being analysed, none on a settled unrelated entry;
+--      digests not names, no client grant. reconcile_person neither creates nor links the name
+--      from a fenced entry (re-analysed later, or in flight), as detected or under the alias; an
+--      unrelated older entry and a later one may. Retention: an entry linked and in flight is
+--      fenced as linked; the purge drops in_flight fences past a day and never a linked one, which
+--      outlives 30 days and goes with its entry. The fence is tested again on the name the alias
+--      redirect resolves to.
 -- All names and text are synthetic.
 begin;
-select plan(23);
+select plan(33);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values ('0a104110-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000',
@@ -23,7 +27,15 @@ insert into public.profiles (user_id) values ('0a104110-0000-0000-0000-000000000
 
 insert into public.entries (id, user_id, transcript, status, source, created_at)
 values ('0a104110-0000-0000-0000-000000000e01', '0a104110-0000-0000-0000-0000000000a1',
-        'synthetic take about sam and robin', 'enriched', 'take', now());
+        'synthetic take about sam and robin', 'enriched', 'take', now()),
+       -- e03: still being analysed at the delete. e04: settled, never linked to Sam, about another Sam.
+       ('0a104110-0000-0000-0000-000000000e03', '0a104110-0000-0000-0000-0000000000a1',
+        'synthetic take still in analysis about sam', 'analyzing', 'take', now()),
+       ('0a104110-0000-0000-0000-000000000e04', '0a104110-0000-0000-0000-0000000000a1',
+        'an older synthetic take about a different sam', 'enriched', 'take', now() - interval '3 days'),
+       -- e05: linked to Sam and being analysed again at the delete.
+       ('0a104110-0000-0000-0000-000000000e05', '0a104110-0000-0000-0000-0000000000a1',
+        'synthetic take about sam being re-analysed', 'analyzing', 'take', now());
 
 -- Alice: Sam (deleted) and Robin (kept). Bob: Casey.
 insert into public.persons (id, user_id, name, canonical_name, kind, summary, name_aliases)
@@ -36,6 +48,8 @@ values ('0a104110-0000-0000-0000-0000000000c1', '0a104110-0000-0000-0000-0000000
 insert into public.entry_persons (entry_id, user_id, person_id, name, context)
 values ('0a104110-0000-0000-0000-000000000e01', '0a104110-0000-0000-0000-0000000000a1',
         '0a104110-0000-0000-0000-0000000000c1', 'Sam', 'context about sam'),
+       ('0a104110-0000-0000-0000-000000000e05', '0a104110-0000-0000-0000-0000000000a1',
+        '0a104110-0000-0000-0000-0000000000c1', 'Sam', 'context about sam again'),
        ('0a104110-0000-0000-0000-000000000e01', '0a104110-0000-0000-0000-0000000000a1',
         '0a104110-0000-0000-0000-0000000000c2', 'Robin', 'context about robin');
 
@@ -89,12 +103,21 @@ select ok(exists (select 1 from public.persons where id = '0a104110-0000-0000-00
 select ok(not has_function_privilege('anon', 'public.delete_person(uuid)', 'execute'), '5: anon may not call it');
 
 -- 6. The fence.
-select is((select array_agg(name_key order by name_key) from public.person_delete_fences
-            where user_id = '0a104110-0000-0000-0000-0000000000a1'),
-  (select array_agg(k order by k) from unnest(array[
-     private.person_fence_key('0a104110-0000-0000-0000-0000000000a1', 'sam'),
-     private.person_fence_key('0a104110-0000-0000-0000-0000000000a1', public.canonicalize_part_name('Sammy'))]) k),
-  '6: a fence for the canonical name and for the alias');
+create function pg_temp.k(p_cn text) returns bytea language sql immutable as $$
+  select private.person_fence_key('0a104110-0000-0000-0000-0000000000a1', p_cn)
+$$;
+select is((select array_agg(entry_id::text || ' ' || encode(name_key, 'hex') order by entry_id, name_key)
+             from public.person_delete_fences where user_id = '0a104110-0000-0000-0000-0000000000a1'),
+  (select array_agg(e || ' ' || encode(pg_temp.k(c), 'hex') order by e, pg_temp.k(c))
+     from unnest(array['0a104110-0000-0000-0000-000000000e01', '0a104110-0000-0000-0000-000000000e03',
+                       '0a104110-0000-0000-0000-000000000e05']) e,
+          unnest(array['sam', public.canonicalize_part_name('Sammy')]) c),
+  '6: name and alias fenced on the linked entries and the entry in analysis, and on no other');
+select is((select array_agg(distinct entry_id::text || ' ' || reason order by entry_id::text || ' ' || reason)
+             from public.person_delete_fences where user_id = '0a104110-0000-0000-0000-0000000000a1'),
+  array['0a104110-0000-0000-0000-000000000e01 linked', '0a104110-0000-0000-0000-000000000e03 in_flight',
+        '0a104110-0000-0000-0000-000000000e05 linked'],
+  '6: linked, in flight, and linked when an entry is both');
 select ok((select bool_and(position(convert_to('sam', 'UTF8') in name_key) = 0 and octet_length(name_key) = 32)
              from public.person_delete_fences where user_id = '0a104110-0000-0000-0000-0000000000a1'),
   '6: the keys are digests, not the name');
@@ -103,30 +126,57 @@ select ok(not exists (select 1 from public.person_delete_fences where user_id = 
 select ok(not has_table_privilege('authenticated', 'public.person_delete_fences', 'select'),
   '6: no client may read the fences');
 
--- e01 was written before the delete; e02 after it.
+create function pg_temp.rec(p_name text, p_kind public.mention_kind, p_entry text) returns int language sql as $$
+  select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', p_name, p_kind,
+    null, null, 0.9, 0, p_entry::uuid, 'ctx', '{}')
+$$;
+select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e01'), 0,
+  '6: the linked entry, re-analysed, does not create Sam again');
+select is(pg_temp.rec('Sammy', 'pet', '0a104110-0000-0000-0000-000000000e01'), 0,
+  '6: nor under the alias, nor as another kind');
+select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e03'), 0,
+  '6: the entry in analysis at the delete does not create Sam again');
+select ok(not exists (select 1 from public.persons where user_id = '0a104110-0000-0000-0000-0000000000a1'
+                        and canonical_name in ('sam', public.canonicalize_part_name('Sammy'))),
+  '6: no row came back');
+select is(pg_temp.rec('Robin', 'person', '0a104110-0000-0000-0000-000000000e01'), 1,
+  '6: a name not fenced still lands from the linked entry');
+select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e04'), 1,
+  '6: an unrelated older entry about another Sam creates them');
+select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e01'), 0,
+  '6: the linked entry does not link to that other Sam either');
+select is((select count(*)::int from public.entry_persons ep join public.persons p on p.id = ep.person_id
+            where p.user_id = '0a104110-0000-0000-0000-0000000000a1' and p.canonical_name = 'sam'), 1,
+  '6: that Sam has only the unrelated entry''s mention');
+-- The second check: "Sambo" is not fenced, but the alias redirect resolves it to that Sam's
+-- canonical name, which is fenced on the linked entry.
+update public.persons set name_aliases = '{"Sambo"}'
+ where user_id = '0a104110-0000-0000-0000-0000000000a1' and canonical_name = 'sam';
+select is(pg_temp.rec('Sambo', 'person', '0a104110-0000-0000-0000-000000000e01'), 0,
+  '6: a name resolved by the alias redirect to a fenced name is not linked from the fenced entry');
+
 insert into public.entries (id, user_id, transcript, status, source, created_at)
 values ('0a104110-0000-0000-0000-000000000e02', '0a104110-0000-0000-0000-0000000000a1',
         'a later synthetic take about sam', 'enriched', 'take', clock_timestamp() + interval '1 second');
+select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e02'), 1,
+  '6: an entry written after the delete may name Sam');
 
-select is((select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', 'Sam', 'person',
-             null, null, 0.9, 0, '0a104110-0000-0000-0000-000000000e01', 'ctx', '{}')), 0,
-  '6: an entry written before the delete does not create Sam again');
-select is((select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', 'Sammy', 'pet',
-             null, null, 0.9, 0, '0a104110-0000-0000-0000-000000000e01', 'ctx', '{}')), 0,
-  '6: nor under the alias, nor as another kind');
-select ok(not exists (select 1 from public.persons where user_id = '0a104110-0000-0000-0000-0000000000a1'
-                        and canonical_name in ('sam', public.canonicalize_part_name('Sammy'))),
-  '6: no row and so no mention came back');
-select is((select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', 'Robin', 'person',
-             null, null, 0.9, 0, '0a104110-0000-0000-0000-000000000e01', 'ctx', '{}')), 1,
-  '6: a name not fenced still lands from the same entry');
-select is((select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', 'Sam', 'person',
-             null, null, 0.9, 0, '0a104110-0000-0000-0000-000000000e02', 'ctx', '{}')), 1,
-  '6: an entry written after the delete creates Sam again');
-
+update public.person_delete_fences set deleted_at = now() - interval '23 hours'
+ where user_id = '0a104110-0000-0000-0000-0000000000a1';
+select is(private.purge_person_delete_fences(), 0, '6: the purge keeps an in-flight fence under a day');
+update public.person_delete_fences set deleted_at = now() - interval '25 hours'
+ where user_id = '0a104110-0000-0000-0000-0000000000a1';
+select is(private.purge_person_delete_fences(), 2, '6: and drops it past a day, with no linked fence');
 update public.person_delete_fences set deleted_at = now() - interval '31 days'
  where user_id = '0a104110-0000-0000-0000-0000000000a1';
-select is(private.purge_person_delete_fences(), 2, '6: the purge drops fences past 30 days');
+select is(private.purge_person_delete_fences(), 0, '6: a linked fence survives 30 days and more');
+select is((select count(*)::int from public.person_delete_fences
+            where user_id = '0a104110-0000-0000-0000-0000000000a1' and reason = 'linked'), 4,
+  '6: both linked entries keep their name and alias fences');
+delete from public.entries where id = '0a104110-0000-0000-0000-000000000e05';
+select is((select array_agg(distinct entry_id) from public.person_delete_fences
+            where user_id = '0a104110-0000-0000-0000-0000000000a1'),
+  array['0a104110-0000-0000-0000-000000000e01'::uuid], '6: a linked fence goes with its entry');
 
 select * from finish();
 rollback;
