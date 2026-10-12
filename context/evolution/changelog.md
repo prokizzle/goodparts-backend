@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-12 — Encryption backfill run on prod (GOO-1029, runbook steps 3–10)
+
+- **Purge (step 3):** 28 orphaned anonymous accounts deleted through `delete_account_core`. None held entries. The runbook's 30-day `retention_sweep_assess` list was a subset of the 69 Nick confirmed; ids were only dropped, never added.
+- **Sealing (steps 4–6):** sealing was switched on (#1011, worker image `sha256:57a38761…`) once GOO-1024's content-key infrastructure was applied. The backfill sealed **741 rows across 13 tables** in two pages (27 users) with no refused rows and no key failures.
+- **Final count (step 7):** 0 pending. Checked directly in the DB as plaintext present with an empty `_enc` twin, table by table, matching the dry run: entries 101, entry_parts 224, entry_persons 72, parts 53, persons 28, insights 22, memory 13, prompts 140, part_relationships 71, part_merge_history 12.
+- **`VACUUM FULL` (step 8):** all 13 tables were rewritten (new relfilenodes), with 0 dead tuples left.
+- **Logging (step 9):** `auto_explain.log_parameter_max_length` = `0` (source `user`) on `authenticator` and `postgres` (#1008). `log_statement` = `ddl`, `log_min_duration_statement` = `-1`, `log_parameter_max_length_on_error` = `0`. No per-role setting raises logging. Plaintext stays in the live columns until the step-15 contract migration (GOO-1036).
+
 ## 2026-10-12 — Content sealing is switched on in prod (GOO-1029)
 
 - `backend/worker/aws/runtime.json` sets `CONTENT_SEALING_ENABLED=true`. This is backfill runbook step 4
