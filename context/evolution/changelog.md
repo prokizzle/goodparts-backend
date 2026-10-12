@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-12 — Content sealing is switched on in prod (GOO-1029)
+
+- `backend/worker/aws/runtime.json` sets `CONTENT_SEALING_ENABLED=true`. This is backfill runbook step 4
+  (`backend/docs/encryption-backfill.md`), approved by Nick on 2026-10-12. After the next code release,
+  dual-write seals each user after that user's next job. The backfill covers everyone else.
+- Step 0's gates passed first:
+  - the auto_explain migration (#1008) is applied, with T = 2026-10-12 16:27:24Z;
+  - the three pooled backends older than T (two PostgREST, one Supavisor) were terminated and reconnected,
+    and a re-check found none left;
+  - a new connection reads `0`, source `user`;
+  - the purge of orphaned anonymous accounts (step 3) is done.
+- To switch it off, remove the line and release again. Values already sealed stay valid
+  (`backend/worker/aws/README.md`).
+
 ## 2026-10-12 — Slow plans are logged without their parameters (GOO-1029)
 
 - `20261012000000_auto_explain_parameter_length.sql` (Nick, 2026-10-12) sets
