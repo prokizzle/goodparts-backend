@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-12 — GoodParts drops its Firestore fallback (GOO-1082)
+
+- GoodParts only. Supabase is the app's only backend; the `EXPO_PUBLIC_USE_SUPABASE` flag and the
+  Firebase/Firestore path are gone. The root `CLAUDE.md` contracts section no longer describes the
+  fallback's forecast and synthesis stages.
+- The `firebase` package itself stays installed until a store build; see the app changelog.
+- Simple Rituals, BecomingOne and `backend/firebase/` still use Firebase and are unchanged.
+
 ## 2026-10-11 — The person-delete fence is per entry, kept as long as it is needed (GOO-1041)
 
 - Backend, with a generated copy in GoodParts. `delete_person` now fences a deleted person's names
