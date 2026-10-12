@@ -53,13 +53,54 @@ A page result looks like this:
 - [ ] The worker running in prod includes this change. `GET /health` answers, and the release
       commit is at or after the GOO-1029 merge.
 - [ ] Nick has approved this run.
-- [ ] **Supabase has confirmed that `auto_explain.log_parameter_max_length` is `0` on prod.**
-  - Nick decided this on 2026-10-10 and is filing the support request.
-  - Supabase sets this value in its own configuration file, so we cannot change it ourselves.
-  - Until it is `0`, any statement slower than 10 s is logged with its full parameters, which
-    can include content (step 9).
-  - Confirm it yourself with the step-9 query; a support reply alone is not enough. Do not start
-    step 4 until it reads `0`.
+- [ ] **`auto_explain.log_parameter_max_length` reads `0` on prod.**
+  - Migration `*_auto_explain_parameter_length.sql` (GOO-1029, Nick, 2026-10-12) sets it as a role
+    setting on `authenticator` (PostgREST) and `postgres` (worker, migrations, SQL editor).
+    Supabase support confirmed (SU-502715) that supautils lets `postgres` set it.
+  - A role setting loads only at login. A backend opened before the migration keeps `-1` for as
+    long as it lives. The ones that matter are pooled and long-lived: PostgREST's `authenticator`
+    connections, and Supavisor's transaction-mode `postgres` connections, which the worker uses.
+    A new connection reading `0` proves only that new logins are covered.
+  - Until every one of those backends is recycled, a statement slower than 10 s on one of them
+    is logged with its full parameters, which can include content (step 9).
+  - Do these in order. Do not start step 4 until all four pass.
+    1. **Confirm the migration is applied, and note the time.** Run this in the SQL editor:
+
+       ```sql
+       select now() as confirmed_at,
+              (select count(*) from supabase_migrations.schema_migrations
+                where name = 'auto_explain_parameter_length') as migration_rows,
+              (select string_agg(r.rolname, ', ' order by r.rolname)
+                 from pg_db_role_setting s join pg_roles r on r.oid = s.setrole
+                where s.setdatabase = 0
+                  and 'auto_explain.log_parameter_max_length=0' = any (s.setconfig)) as roles;
+       ```
+
+       It must show `migration_rows` = 1 and `roles` = `authenticator, postgres`. Write down
+       `confirmed_at`; it is T below. `schema_migrations` records no applied-at time, so T stands
+       in for it. Every backend that started after T logged in with the setting in place.
+    2. **Restart the project:** Dashboard → Settings → General → Restart project, or the
+       Management API's restart endpoint. A restart is the one clean way to recycle PostgREST,
+       Supavisor and the worker's pooled connections together. Wait until the project reports
+       healthy and the worker's `GET /health` answers.
+    3. **Prove that no backend is older than T.** Run this with T from step 1:
+
+       ```sql
+       select usename, backend_type, count(*)
+         from pg_stat_activity
+        where usename in ('authenticator', 'postgres')
+          and backend_type = 'client backend'
+          and backend_start < '<T>'::timestamptz
+          and pid <> pg_backend_pid()
+        group by 1, 2;
+       ```
+
+       It must return **no rows**. This is the check that covers both login paths: each
+       `authenticator` and `postgres` session still open must have logged in after the setting
+       existed, so each one loaded `0`. If a row remains, find out what holds that connection,
+       recycle it, and run the query again.
+    4. **Read the setting from a new connection.** Run the step-9 `pg_settings` query:
+       `auto_explain.log_parameter_max_length` must read `0`, source `user`.
 
 ## 1. List the purge candidates (read-only)
 
@@ -315,11 +356,13 @@ passes plaintext as a parameter.
 Such statements are rare: the app's RPCs time out at 8 s. They are not impossible: the worker and
 the `postgres` role have longer timeouts.
 
-**Decided (Nick, 2026-10-10):** `auto_explain.log_parameter_max_length = 0`, set by Supabase on
-request, before the backfill (step 0). Slow plans stay logged, but without their parameters. The
-decision is recorded in decision 031.
+**Decided (Nick, 2026-10-10):** `auto_explain.log_parameter_max_length = 0` before the backfill
+(step 0). Slow plans stay logged, but without their parameters. **How (Nick, 2026-10-12):** a
+migration sets it on the two login roles, `authenticator` and `postgres`. The per-role query above
+lists both. The decision is recorded in decision 031.
 
-At this step, check that it still reads `0`. If it does not, stop and tell Nick.
+At this step, check from a new connection that it still reads `0`. If it does not, stop and tell
+Nick.
 
 ## 10. Record it
 

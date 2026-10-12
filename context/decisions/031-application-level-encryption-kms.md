@@ -276,9 +276,13 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **Logging check, prod on 2026-10-10.** `log_statement = ddl` and `log_min_duration_statement = -1`,
   as expected. `auto_explain.log_min_duration = 10000` with `auto_explain.log_parameter_max_length
   = -1`, so a statement slower than 10 s is logged with its parameters. That is a residual plaintext
-  path in the database log. **Decided (Nick, 2026-10-10):** Supabase sets
+  path in the database log. **Decided (Nick, 2026-10-10):**
   `auto_explain.log_parameter_max_length = 0` before the backfill runs, so slow plans are logged without
-  their parameters. Nick files the support request; the runbook's step 0 gates on it.
+  their parameters; the runbook's step 0 gates on it. **How (Nick, 2026-10-12):** Supabase support
+  (SU-502715) confirmed that supautils lets `postgres` set it, so migration
+  `*_auto_explain_parameter_length.sql` sets it on the two roles that log in: `authenticator`
+  (PostgREST) and `postgres` (worker, migrations). A setting on `authenticated` or `service_role`
+  would do nothing, because `SET ROLE` does not load a role's settings.
 - **A failure that is not about keys stops the run.** The backfill counts a user's key failures
   (AWS refusals, shredded, missing or unreadable keys) and moves on. Any other error (database,
   connection, network, timeout) fails the call with a 500 before the cursor moves.

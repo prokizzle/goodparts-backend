@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-12 — Slow plans are logged without their parameters (GOO-1029)
+
+- `20261012000000_auto_explain_parameter_length.sql` (Nick, 2026-10-12) sets
+  `auto_explain.log_parameter_max_length = 0` as a role setting on `authenticator` (PostgREST) and
+  `postgres` (worker, migrations, SQL editor). On prod, a statement slower than 10 s was logged with
+  its parameters in full (`-1`), and an RPC that writes content passes plaintext as a parameter.
+  Slow plans are still logged, now without parameters.
+- Supabase support (SU-502715) confirmed that supautils lets `postgres` set it, so no support
+  request is needed. Role settings apply at login, so these are the two roles that log in.
+  `authenticated` and `service_role` would do nothing, because `SET ROLE` does not load their
+  settings. A session opened before the migration keeps the old value until it reconnects.
+- `auto_explain_parameter_length_test.sql` (3) reads `pg_db_role_setting` for both roles. It also
+  checks that no per-database setting for either role overrides it.
+- Runbook step 0 (`backend/docs/encryption-backfill.md`) now gates on this migration, in four steps:
+  1. Confirm the migration and both role settings, and note the time, T. `schema_migrations` has
+     no applied-at column, so T stands in for it.
+  2. Restart the project, which recycles PostgREST, Supavisor and the worker's pooled backends.
+  3. Check that no `authenticator` or `postgres` client backend in `pg_stat_activity` started
+     before T.
+  4. Read `0` from a new connection.
+
+  A new connection alone proves nothing about the pooled, long-lived backends: they keep `-1`
+  until they log in again. Shown locally on 2026-10-12: a session opened before the setting read
+  `-1` while a new one read `0`. The step-3 query returned that session while it lived, and no
+  rows once it ended. Decision 031 records how the setting is set.
+
 ## 2026-10-11 — The person-delete fence is per entry (GOO-1041)
 
 - `20261011002000_person_delete_fence_per_entry.sql` (Nick, 2026-10-11): a name is not a person,
