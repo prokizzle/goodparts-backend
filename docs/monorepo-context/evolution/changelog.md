@@ -24,6 +24,12 @@
   Backend and Shanks changelogs have the detail. The app reads sessions in PR 2, after SAT-135;
   the migration lands first, so the new tables exist before any client selects them. A sessioned
   course is not promoted until that client is the minimum supported build.
+## 2026-10-13 — Consumer health withdrawal wording for Shanks' on-phone data (SAT-129)
+
+- goodparts-web /consumer-health-privacy no longer says a withdrawal naming no app reaches every
+  app's own storage: Shanks' practice data is on the phone (SAT-135). A backend scripts test holds
+  the wording (goodparts-web and backend changelogs).
+
 ## 2026-10-13 — Account copy: Shanks practice data stays on the phone (SAT-135, GoodParts side)
 
 - SAT-135 moves Shanks reflections and meditation history to on-device storage. The account

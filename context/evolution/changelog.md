@@ -34,6 +34,11 @@
 - pgTAP: new `shanks_course_sessions_test.sql` (66), including an unfiltered listener read of
   `shanks_meditations` that returns no talk; `shanks_private_audio_test.sql` expects the wider MIME
   list. Client reads of the new tables come in PR 2.
+## 2026-10-13 — Deletion-scope test: on-device data in the withdrawal paragraph (SAT-129)
+
+- `scripts/account-deletion-scope.test.mjs` checks that /consumer-health-privacy does not claim a
+  withdrawal reaches an on-device app's data, and says where Shanks' practice data is. No schema
+  or manifest change.
 
 ## 2026-10-13 — Deletion scope: Shanks keeps practice data on the device (SAT-137)
 

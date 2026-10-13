@@ -193,6 +193,19 @@ test('each page says where an on-device app keeps its data (SAT-135)', () => {
   }
 });
 
+test('a withdrawal for every app does not claim to reach an on-device app\'s data (SAT-129)', () => {
+  // Shanks keeps practice data only on the phone, which no request to us can reach.
+  const source = read(`${WEB}consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
+  assert.ok(!source.includes('applied to all of them, including data an app keeps in its own storage'),
+    'the withdrawal paragraph claims a request reaches every app\'s own storage');
+  // The whole approved sentence (Nick, SAT-129), so dropping its scope or its instruction fails.
+  const approved = 'a request that does not name an app is applied to all of them, including data '
+    + 'BecomingOne or Simple Rituals keeps in its own storage. Shanks Awareness Training keeps its '
+    + 'practice data only on your phone, where no request to us can reach it; delete it in that '
+    + 'app’s Settings, or by deleting the app.';
+  assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved Shanks sentence');
+});
+
 // ---- delete_app_data (GOO-835, ADR 021 D2) ----------------------------------------------------
 
 /** The (column, app) pairs of `insert into _assigned values ... );` in the per-app guard. */
