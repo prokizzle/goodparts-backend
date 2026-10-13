@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-12 — GoodParts uninstalls firebase (GOO-1082)
+
+- GoodParts only. With the Firestore fallback gone, the `firebase` package is uninstalled, the
+  licence sweep loses its firebase texts and the bundled notices are regenerated. It moves the app
+  fingerprint (bundled licence notices), so it ships in the GOO-1077 store build. Details are in
+  `apps/goodparts/context/evolution/changelog.md`.
+- Simple Rituals, BecomingOne and `backend/firebase/` still use Firebase and are unchanged.
+
 ## 2026-10-12 — Expo 57 patch refresh and react-native-purchases 10.12.2 in GoodParts and Simple Rituals (GOO-1077)
 
 - GoodParts and Simple Rituals move to expo 57.0.28 and react-native-purchases 10.12.2 in one native
