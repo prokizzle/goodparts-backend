@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-13 — Shanks is anonymous-only (SAT-139)
+
+- Cross-surface: BecomingOne's shared code gains an account-linking switch and an
+  anonymous-account "Delete my data" flow. Shanks drops Sign in with Apple, its entitlement and
+  `EmailAddress` from its privacy manifest, and replaces its on-phone delete with "Delete my
+  data". Supersedes the Shanks half of SAT-118. Shanks' fingerprint moves (store build);
+  BecomingOne's does not. Detail in the Shanks changelog and decision 025.
+
 ## 2026-10-13 — Shanks course sessions, client half (SAT-130)
 
 - Cross-surface: BecomingOne's shared catalog, player and session lifecycle learn course sessions
@@ -16,7 +24,6 @@
   Backend and Shanks changelogs have the detail. The app reads sessions in PR 2, after SAT-135;
   the migration lands first, so the new tables exist before any client selects them. A sessioned
   course is not promoted until that client is the minimum supported build.
-
 ## 2026-10-13 — Account copy: Shanks practice data stays on the phone (SAT-135, GoodParts side)
 
 - SAT-135 moves Shanks reflections and meditation history to on-device storage. The account
