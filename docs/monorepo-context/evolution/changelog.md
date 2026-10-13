@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-10-13 — Native audio cache: signed-URL keys and iOS status check (SAT-128)
+
+- Cross-surface: BecomingOne's `packages/meditation-audio` serves both BecomingOne and Shanks
+  Awareness. Both apps' fingerprints move; each app's changelog records them. No backend change.
+
 ## 2026-10-12 — @supabase/supabase-js 2.116.0 → 2.117.3 (GOO-1080)
 
 - Cross-surface. Every pinned home moves together, and `check-supabase-js-pins.mjs` reports
