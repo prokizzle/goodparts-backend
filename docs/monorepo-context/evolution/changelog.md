@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-10-12 — @supabase/supabase-js 2.116.0 → 2.117.3 (GOO-1080)
+
+- Cross-surface. Every pinned home moves together, and `check-supabase-js-pins.mjs` reports
+  "2.117.3 in all 24 homes":
+  - the manifest and lockfile of GoodParts, goodparts-web, BecomingOne, Shanks Awareness, Simple
+    Rituals and the worker
+  - `deno.json` + `deno.lock` of the six edge functions
+- Each lockfile changes only the six `@supabase/*` packages. GoodParts' third-party notices are
+  regenerated. goodparts-web's and the worker's lockfiles are regenerated with npm 11.11.0:
+  npm 10 drops the `libc` selectors on their native optional binaries (sharp/libvips, Next SWC,
+  rolldown, lightningcss), and no `libc` line is removed. npm 11 would drop fsevents'
+  `dev: true` in GoodParts, so the other four keep their npm 10 output, which differs from main
+  only in the six packages.
+- The docs that named 2.116.0 now say 2.117.3: backend Decision 001 (a GOO-1080 Outcomes entry
+  ends the GOO-793 hold), the `check-supabase-js-pins.mjs` header, the two Dependabot comments, and
+  the BecomingOne and Shanks Awareness tech-stack decisions.
+- Relevant upstream changes:
+  - auth returns the stored session when another tab or instance wins a token refresh
+  - PostgREST type-depth fixes
+  - `TimeoutError` counts as an abort in the retry guard
+  - functions send a Blob/File body with its own content type
+  - storage sends multipart fields before files
+- The transcribe upload is unaffected by the functions change. It sends an `ArrayBuffer` with an
+  explicit `content-type` header, and 2.117.3 forwards that body unchanged. The other invokes
+  send JSON. No security advisories in the range.
+- Fingerprints (before → after):
+  - **GoodParts:** iOS `cbff9820` → `f56b2bcd`, Android `8b379f7c` → `18119add`, measured on top
+    of GOO-1077 and the firebase uninstall. Store build: the bundled licence notices hash every
+    lockfile record.
+  - **BecomingOne:** iOS `cffdb7d2` → `26eb72f2`, Android `2c95b623` → `d0b4a614`. Rides its next
+    store build (BOI-41).
+  - **Shanks Awareness:** iOS `ca31fbdc` → `6fc4c4db`, Android `c39a3a22` → `944fd063`. Rides its
+    next store build.
+  - **Simple Rituals:** unchanged by this change (iOS `20409e5b`, Android `0ae7dffb`, as GOO-1077
+    left them); it ships in GOO-1077's store build.
+- Edge functions must be redeployed after merge to pick up 2.117.3.
+
 ## 2026-10-12 — GoodParts uninstalls firebase (GOO-1082)
 
 - GoodParts only. With the Firestore fallback gone, the `firebase` package is uninstalled, the

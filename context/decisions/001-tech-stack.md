@@ -39,7 +39,7 @@ create extension if not exists pgmq;                                  -- durable
 **Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
 TypeScript 7, ESM. `worker/package.json` declares `"type": "module"`,
 `"engines": { "node": ">=24.13.0" }`, and pins `typescript ^7.0.2`,
-`vitest ^5.0.2`, `@sentry/node 10.75.3` (exact), `@supabase/supabase-js 2.116.0` (exact),
+`vitest ^5.0.2`, `@sentry/node 10.75.3` (exact), `@supabase/supabase-js 2.117.3` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"types": ["node"]`, `"allowImportingTsExtensions": true`, and
@@ -68,12 +68,13 @@ so a server-side prepared statement created on one connection is not there on th
 Functions live in `supabase/functions/` (`transcribe/`, `suggest-part-names/`,
 `embed-query/`, `recall-answer/`), each split into `handler.ts`, a one-line `index.ts`, and
 `index.test.ts`, with an isolated `deno.json` pinning `@supabase/supabase-js` exact
-`2.116.0` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
+`2.117.3` (GOO-411 converged the pins at 2.112.2; GOO-471 moved them together to 2.112.3
 and added `scripts/check-supabase-js-pins.mjs`, run by `backend-scripts.yml`, so the worker
 and every function must name the same version or CI fails; GOO-568 moved every home to
-2.116.0 and added the GoodParts app).
+2.116.0 and added the GoodParts app; GOO-1080 moved all 24 homes to 2.117.3, see Outcomes).
 
-**supabase-js pin: hold at 2.116.0 (GOO-793, 2026-09-30).** The guard's homes are the
+**supabase-js pin: hold at 2.116.0 (GOO-793, 2026-09-30; ended by GOO-1080, see Outcomes).**
+The guard's homes are the
 worker, every deployable edge function (enumerated from the directory, so a new function
 is covered automatically), the GoodParts app and goodparts-web, each manifest plus its
 lockfile. A `package.json` home must be an exact version; a range fails the check.
@@ -254,6 +255,23 @@ the runtime's existing 431 response path without custom parsing.
   vulnerabilities before and after. Verified on real Node 24.13.1 and 24.19.0 (typecheck,
   654 tests, build) and the `node:24-slim` image imports both bumped packages and reaches
   the config guard.
+
+### supabase-js moved to 2.117.3 in all 24 homes (2026-10-12, GOO-1080)
+
+The GOO-793 hold above said to revisit with the next store build or an advisory, and to bump
+every home in one PR. GOO-1080 did that, riding the GoodParts store build that GOO-1077 and the
+GOO-1082 firebase uninstall already needed. Every home moved together:
+
+- the exact pin and lockfile of GoodParts, goodparts-web, BecomingOne, Shanks Awareness, Simple
+  Rituals and the worker;
+- the `deno.json` and `deno.lock` of each of the six edge functions.
+
+The guard's homes are now those 24, not the four listed in the hold. Dependabot still ignores the
+package in every app directory, so it moves by hand, everywhere at once. Each lockfile changes
+only the six `@supabase/*` packages. No advisory drove it: the upstream changes are auth
+(stored session returned when another tab wins a refresh), PostgREST typing, the retry guard,
+and Blob/File and multipart body handling. The transcribe upload sends an `ArrayBuffer` with an
+explicit `content-type`, which 2.117.3 forwards unchanged.
 
 ### CI pins moved: Supabase CLI 2.113.0, Deno 2.9.5 (2026-08-13, GOO-407)
 

@@ -4,13 +4,13 @@
  *
  * The client library is pinned exactly across the app, worker and edge functions, on purpose:
  *
- *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.116.0"   (exact)
- *   ../apps/goodparts-web/package.json       "@supabase/supabase-js": "2.116.0"   (exact)
- *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.116.0"   (exact)
- *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.116.0"   (exact)
- *   ../apps/simplerituals/package.json       "@supabase/supabase-js": "2.116.0"   (exact)
- *   worker/package.json                      "@supabase/supabase-js": "2.116.0"   (exact)
- *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.116.0"
+ *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.117.3"   (exact)
+ *   ../apps/goodparts-web/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
+ *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.117.3"   (exact)
+ *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.117.3"   (exact)
+ *   ../apps/simplerituals/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
+ *   worker/package.json                      "@supabase/supabase-js": "2.117.3"   (exact)
+ *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.117.3"
  *
  * plus the lockfiles that freeze each of those (each `package-lock.json`, each
  * function's `deno.lock`). Decision 010 keeps the edge-function pins per function rather
@@ -32,11 +32,10 @@
  * Edge functions are enumerated from supabase/functions/, not listed, so a new function
  * (recall-answer was the fourth) is a home the moment it has an index.ts.
  *
- * HOLDING at 2.116.0 (GOO-793, 2026-09-30). 2.117.x changes auth (passkeys on by default,
- * cross-tab refresh) and postgrest typing only: nothing for the service-role worker or the
- * functions, and the app bump moves the Expo fingerprint (lockfile package@version feeds the
- * bundled-license-notices extraSource), so it would cost a store build. Revisit with the next
- * store build or an advisory; bump every home in one PR.
+ * At 2.117.3 since GOO-1080 (2026-10-12), which ended the GOO-793 hold at 2.116.0. The app
+ * bump moves the Expo fingerprint (lockfile package@version feeds the bundled-license-notices
+ * extraSource), so a bump waits for a store build or an advisory, and moves every home in one
+ * PR. Decision 001 (backend/context/decisions/001-tech-stack.md) records both.
  *
  * Wired into the REQUIRED `ci` job in .github/workflows/ci.yml, which runs this test file and
  * then this script on every PR with no skip condition. A bump that misses a home therefore

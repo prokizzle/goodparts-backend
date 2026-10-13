@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-12 — @supabase/supabase-js 2.116.0 → 2.117.3 (GOO-1080)
+
+- The worker's exact pin and lockfile, and each edge function's `deno.json` + `deno.lock`
+  (regenerated with `deno install --entrypoint index.ts`), move to 2.117.3 with the app homes
+  (root changelog). Redeploy the six functions after merge.
+
 ## 2026-10-12 — Encryption backfill run on prod (GOO-1029, runbook steps 3–10)
 
 - **Purge (step 3):** 28 orphaned anonymous accounts deleted through `delete_account_core`. None held entries. The runbook's 30-day `retention_sweep_assess` list was a subset of the 69 Nick confirmed; ids were only dropped, never added.
