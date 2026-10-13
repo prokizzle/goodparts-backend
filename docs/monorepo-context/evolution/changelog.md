@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
+
+- New surface `apps/shanks-web/`: the static Next.js marketing site for Shanks Awareness
+  Training, with its own lockfile, `AGENTS.md` and Context Mesh. No data capture, no
+  environment variables, no supabase-js; `noindex` on a `vercel.app` subdomain until a domain is
+  chosen (SAT-70).
+- `scripts/check-licenses.mjs`: `WEB_LOCKFILES` widens to `apps/shanks-web/package-lock.json`, so
+  the sharp/libvips LGPL exceptions (server-side only) cover it; the repo test expects the new
+  lockfile.
+- `ci.yml`: the `ci` job's detect step ignores `apps/shanks-web/` and `shanks-web.yml`, so a
+  Shanks Web-only PR skips the app suite. Triggers stay unfiltered; `deps` is unchanged.
+- New optional workflow `shanks-web.yml` (job `shanks-web`): typecheck, test and build,
+  path-filtered identically on `pull_request` and `push`; `workflow-detect-coverage.test.mjs`
+  pins the ci-job skip.
+- Dependabot: weekly grouped npm entry for `/apps/shanks-web`. Biome: `apps/shanks-web/src/**`
+  in `biome.json` (react and next domains) and in both `biome.yml` trigger lists.
+
 ## 2026-10-13 — Native audio cache: signed-URL keys and iOS status check (SAT-128)
 
 - Cross-surface: BecomingOne's `packages/meditation-audio` serves both BecomingOne and Shanks

@@ -172,7 +172,7 @@ test('the readers find the gates this guard depends on', () => {
   assert.deepEqual(byName['becomingone.yml'].detects.map((d) => d.job), ['ci']);
   assert.deepEqual(byName['ci.yml'].detects.map((d) => d.job), ['ci', 'deps']);
   assert.ok(byName['ci.yml'].detects[0].patterns.ignore, 'ci job detect has an ignore list');
-  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'simplerituals.yml']) {
+  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'shanks-web.yml', 'simplerituals.yml']) {
     assert.ok(byName[name].paths.pull_request?.length > 0, `${name} has a pull_request filter`);
   }
 });
@@ -212,7 +212,12 @@ test('known cross-surface inputs start their workflow and pass its detect step',
 test('the ci job skips paths the app never reads', () => {
   // A PR touching only these ran the full app suite on the self-hosted pool (GOO-889).
   const [ci] = byName['ci.yml'].detects;
-  for (const file of ['tools/meditation-pipeline/publish.py', '.github/workflows/copilot-code-review.yml']) {
+  for (const file of [
+    'tools/meditation-pipeline/publish.py',
+    '.github/workflows/copilot-code-review.yml',
+    'apps/shanks-web/src/app/page.tsx',
+    '.github/workflows/shanks-web.yml',
+  ]) {
     assert.ok(!detectRuns(ci, file), `ci detect step runs for ${file}`);
   }
 });
