@@ -6,6 +6,15 @@
   00:00 UTC (`anonymous_account_sweep_live_from()`, 30 days after the last notice) and live from
   then, so the 12-month promise GoodParts, BecomingOne and Shanks make to anonymous users is kept.
   The goodparts-web runbook (`GOO-654-LAUNCH.md`) changes with it; no app or page copy changes.
+## 2026-10-13 — Shanks practice data stays on the phone (SAT-135)
+
+- Cross-surface: BecomingOne's shared code gains a practice-log switch (`PRACTICE_STORE`,
+  `src/practiceLog/`), and Shanks registers a device store, so Shanks reflections and session
+  history no longer reach Supabase. BecomingOne's behavior is unchanged. Each app's changelog
+  records the detail; Shanks decision 022 records the decision.
+- Not in this change: revoking client INSERT/UPDATE on the Shanks tables (after this build
+  ships), and the GoodParts and goodparts-web copy that still describes Shanks data as
+  server-side.
 
 ## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
 
