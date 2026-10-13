@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-13 — Impeccable tooling: Shanks product record and build path
+
+- New `.impeccable/config.json` at the root (`buildPath: comp`, Nick's choice): Impeccable starts
+  showcase surfaces from an image comp; app screens stay code-first. It is a workflow setting read by
+  the Impeccable skill, not product truth.
+- `apps/shanks-awareness/PRODUCT.md` is the first Impeccable product record (Shanks app and site).
+
 ## 2026-10-13 — Shanks is anonymous-only (SAT-139)
 
 - Cross-surface: BecomingOne's shared code gains an account-linking switch and an
