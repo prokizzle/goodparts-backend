@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-12 — Expo 57 patch refresh and react-native-purchases 10.12.2 in GoodParts and Simple Rituals (GOO-1077)
+
+- GoodParts and Simple Rituals move to expo 57.0.28 and react-native-purchases 10.12.2 in one native
+  move, and both need store builds. GoodParts also carries GOO-1076's lockfile-only advisory fixes,
+  which were held back because they move its fingerprint. Each app's changelog has the versions and
+  the before and after fingerprints.
+- The RevenueCat bump is the core SDK only (PurchasesHybridCommon 19.10.0 pins `RevenueCat` 5.94.0).
+  Neither app installs `react-native-purchases-ui`, so RevenueCatUI fixes such as the paywall crash
+  on logout (purchases-ios #7836) are not part of it.
+- `scripts/licence-text-sweep.json` re-keys five entries to the installed versions: @expo/ui,
+  expo-router, expo-updates and the two @revenuecat/purchases-* packages. Each was re-fetched at
+  its exact ref, and the texts are unchanged. The expo/expo and purchases-hybrid-common resolution
+  records now name those versions and refs (57.0.23 / 57.0.26 at `58da4eda`, tag 19.10.0).
+- @expo/devcert 1.2.2, @expo/ws-tunnel 2.0.1 and @expo/xcpretty 4.4.6 now ship a LICENSE in their
+  npm tarballs, and the notices harvest it. The sweep drops them from `noUpstreamText`, and each
+  resolution record notes the new install.
+
 ## 2026-10-12 — GoodParts drops its Firestore fallback (GOO-1082)
 
 - GoodParts only. Supabase is the app's only backend; the `EXPO_PUBLIC_USE_SUPABASE` flag and the
