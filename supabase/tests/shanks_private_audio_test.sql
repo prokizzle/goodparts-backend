@@ -15,8 +15,8 @@ insert into public.shanks_content_reviewers (user_id, note) values ('5a126200-00
 
 select ok(exists (select 1 from storage.buckets where id = 'shanks-content' and not public),
   'the Shanks audio bucket exists and is private');
-select is((select allowed_mime_types from storage.buckets where id = 'shanks-content'), array['audio/mpeg'],
-  'and takes MP3 only');
+select is((select allowed_mime_types from storage.buckets where id = 'shanks-content'), array['audio/mpeg', 'image/png'],
+  'and takes MP3 audio and PNG cover art only (SAT-130)');
 
 insert into storage.objects (bucket_id, name) values
   ('shanks-content', 'shanks/live-chunk.mp3'), ('shanks-content', 'shanks/live-single.mp3'),

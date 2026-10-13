@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-13 — Shanks course sessions and talks (SAT-130, PR 1 of 2)
+
+- New migration `*_shanks_course_sessions.sql` (find it by suffix; the slot may be renumbered).
+  `shanks_course_sessions` holds a course's ordered sessions: title, description, optional
+  `talk_id`, meditation, required non-blank notice, cover, with `status`/`reviewed_by` (SAT-126)
+  and `tenant` (SAT-124). Unique `(course_id, order_index)`, deferred so a reorder passes in one
+  transaction.
+- `shanks_talks` holds talks: one recording played whole, `audio_url` required. Talks are kept out
+  of `shanks_meditations` on purpose: shipped Shanks builds list every readable meditation in no
+  course as a standalone meditation, so a published talk there would play alone, without its
+  session notice.
+- Read surface of both mirrors `shanks_courses`: `course_sessions_read` / `talks_read` (published,
+  or a listed reviewer), the GOO-834 `_no_oauth_client` refusal and the `_tenant_scope` policy.
+  authenticated holds SELECT only; anon nothing. `client_grant_surface_test.sql` and the
+  `app_scope_policies_test.sql` allowlist gain both tables, so `check-grant-drift` expects them
+  once the migration applies.
+- Checked at commit, under the publish-order lock: a session's meditation is in its course's
+  `meditation_ids` and a talk never is, so builds that read `meditation_ids` alone keep working;
+  teacher matches; a session and its course are published together, with the session's talk and
+  meditation published. `shanks_check_course`, `shanks_check_meditation` and
+  `shanks_content_rules` are redefined to add these and to count talks in the one-source rule,
+  which still holds unchanged.
+- `shanks-content` also takes `image/png`; its read policy admits an object named by a readable
+  `cover_asset` (course, session, talk or meditation) or a readable talk's `audio_url`. Indexes on
+  those columns.
+- Gate (migration header, README): old builds play a sessioned course's meditations flat, without
+  the notice; do not promote one until the SAT-135 client is the minimum supported build.
+- One id, one row: `shanks_catalog_id_guard()`, a BEFORE INSERT OR UPDATE OF id trigger on all
+  five catalog tables under a per-id advisory lock, refuses an id another catalog table holds
+  (23505, `shanks_catalog_id_taken`), since publish.py promotes and unpublishes by id (Sentry on
+  #1033). Production held no row in any of them on 2026-10-13. Revoked from every API role.
+- pgTAP: new `shanks_course_sessions_test.sql` (66), including an unfiltered listener read of
+  `shanks_meditations` that returns no talk; `shanks_private_audio_test.sql` expects the wider MIME
+  list. Client reads of the new tables come in PR 2.
+
 ## 2026-10-13 — Deletion scope: Shanks keeps practice data on the device (SAT-137)
 
 - `manifests/account-deletion-scope.json` gains `keepsDataOnDeviceOnly`, set on Shanks Awareness

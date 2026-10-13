@@ -19,6 +19,14 @@ everyone, editable by nobody using the app. Reflections and session history are 
 personal — visible only to the user who created them, and never attributable to anyone
 else.
 
+A Shanks course can also be an ordered list of sessions (SAT-130): each an optional talk played
+whole, then one of the course's meditations, with its own title, notice and cover. Talks live in
+their own table, never among the meditations, so builds that list every meditation never show a
+talk alone, and a session's meditation stays in its course's meditation list so older builds
+keep playing it. A catalog id names one row across meditations, segments, courses, talks and
+sessions. Shanks keeps its listeners' reflections and session history on the phone rather than
+here (SAT-135).
+
 The library content itself was carried over from a predecessor product rather than being
 authored fresh here.
 
@@ -63,10 +71,18 @@ content they already valued instead of starting from an empty shelf.
       never receives another user's changes.
 
 - Separate apps do not show each other’s catalog or personal practice history.
+- [x] A Shanks course of sessions publishes and unpublishes as one unit: its sessions, their
+      talks and its meditations, never a talk outside a session's course; a published session
+      sits in a published course with its talk and meditation published.
+- [x] No two catalog rows of different kinds share an id, so a status change by id moves one row.
 
 ## Related
 
 - [Separate Meditation Catalogs](../decisions/014-separate-meditation-catalogs.md)
+- [Shanks: Content Production and Publishing](../../../apps/shanks-awareness/context/intent/feature-content-production-and-publishing.md)
+  — the publisher that writes course sessions and talks (Shanks mesh)
+- [Shanks: Transactional Catalog Publisher](../../../apps/shanks-awareness/context/decisions/016-transactional-catalog-publisher.md)
+- [Shanks: Catalog Table Map](../../../apps/shanks-awareness/context/knowledge/patterns/catalog-table-map.md)
 
 - [Project Intent](project-intent.md)
 - [Decision: Database as Authority](../decisions/002-database-as-authority.md)

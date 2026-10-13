@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-13 — Shanks course sessions: schema and publisher (SAT-130, PR 1 of 2)
+
+- Cross-surface: the backend gains `shanks_course_sessions` and `shanks_talks` (talks kept out of
+  the meditations shipped builds list), and `tools/meditation-pipeline/publish.py` writes them,
+  with whole-audio talks and PNG cover art.
+  Backend and Shanks changelogs have the detail. The app reads sessions in PR 2, after SAT-135;
+  the migration lands first, so the new tables exist before any client selects them. A sessioned
+  course is not promoted until that client is the minimum supported build.
+
 ## 2026-10-13 — Account copy: Shanks practice data stays on the phone (SAT-135, GoodParts side)
 
 - SAT-135 moves Shanks reflections and meditation history to on-device storage. The account
@@ -15,6 +24,7 @@
   00:00 UTC (`anonymous_account_sweep_live_from()`, 30 days after the last notice) and live from
   then, so the 12-month promise GoodParts, BecomingOne and Shanks make to anonymous users is kept.
   The goodparts-web runbook (`GOO-654-LAUNCH.md`) changes with it; no app or page copy changes.
+
 ## 2026-10-13 — Shanks practice data stays on the phone (SAT-135)
 
 - Cross-surface: BecomingOne's shared code gains a practice-log switch (`PRACTICE_STORE`,
@@ -24,6 +34,7 @@
 - Not in this change: revoking client INSERT/UPDATE on the Shanks tables (after this build
   ships), and the GoodParts and goodparts-web copy that still describes Shanks data as
   server-side.
+
 ## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
 
 - New surface `apps/shanks-web/`: the static Next.js marketing site for Shanks Awareness

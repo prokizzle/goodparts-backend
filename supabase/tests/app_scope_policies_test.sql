@@ -145,7 +145,9 @@ insert into app_scope_allowlist values
   ('public', 'chunks', 'BecomingOne meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
   ('public', 'shanks_meditations', 'Shanks meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
   ('public', 'shanks_courses', 'Shanks course catalog: no user rows, SELECT-only, courses_read USING (true)'),
-  ('public', 'shanks_chunks', 'Shanks meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)');
+  ('public', 'shanks_chunks', 'Shanks meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
+  ('public', 'shanks_course_sessions', 'Shanks course sessions (SAT-130): no user rows, SELECT-only, course_sessions_read published or reviewer'),
+  ('public', 'shanks_talks', 'Shanks course talks (SAT-130): no user rows, SELECT-only, talks_read published or reviewer');
 
 create function pg_temp.client_reachable(p_rel oid) returns boolean language sql stable as $$
   select has_any_column_privilege('anon', p_rel, 'SELECT,INSERT,UPDATE,REFERENCES')
