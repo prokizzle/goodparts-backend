@@ -16,7 +16,8 @@
 --   F. Idempotence: once the eligible set is gone, a run deletes nothing.
 --   G. Holds are audited, including a held account deleted by another path.
 --   H. Grants and guards: neither the sweep nor its seam is callable by any API role, the body
---      refuses a client JWT whatever the grants say, and no schedule exists.
+--      refuses a client JWT whatever the grants say, and no job but GOO-1099's schedule runs it
+--      (retention_sweep_schedule_test.sql tests that job).
 --   I. Structure: every table with a foreign key to auth.users is a signal of use or is listed
 --      with the reason it is not; the live path locks the auth.users row before its re-check.
 begin;
@@ -457,7 +458,7 @@ select throws_ok(
      values ('a8980000-0000-0000-0000-000000000002', '  ', 'nick') $$,
   '23514', null, 'a hold needs a reason');
 
--- ---- H. Grants, guards, no schedule --------------------------------------------------------------
+-- ---- H. Grants, guards, one schedule -------------------------------------------------------------
 
 select throws_ok(
   $$ select public.sweep_orphaned_anonymous_accounts(true, 0) $$,
@@ -518,8 +519,9 @@ select set_config('request.jwt.claims', '', true);
 
 select is(
   (select count(*)::int from cron.job
-    where command ilike '%sweep_orphaned_anonymous_accounts%'),
-  0, 'no schedule runs the sweep: enabling it is an operator step');
+    where command ilike '%sweep_orphaned_anonymous_accounts%'
+      and jobname <> 'sweep-orphaned-anonymous-accounts'),
+  0, 'no job but the GOO-1099 schedule runs the sweep');
 
 select is(public.anonymous_account_retention_window(), interval '12 months',
   'the retention window is twelve months (Nick''s decision, recorded on GOO-898 on 2026-10-02)');

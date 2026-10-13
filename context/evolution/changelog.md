@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-13 — The orphaned anonymous account sweep is scheduled (GOO-1099)
+
+- BecomingOne, Shanks and GoodParts tell anonymous users an account unused for 12 months is
+  deleted (GOO-934, BOI-32), but production had no job running GOO-898's sweep, so nothing was.
+  Migration `20261013000000` adds pg_cron job `sweep-orphaned-anonymous-accounts`: daily at 04:43
+  UTC, `sweep_orphaned_anonymous_accounts(p_dry_run => now() <
+  anonymous_account_sweep_live_from(), p_limit => 25)` as postgres. Each account goes through
+  `delete_account_core`, as a user's own `delete_account` does. The app copy is unchanged.
+- GOO-898's notice contract (no live deletion until the window has been published 30 days) is
+  enforced by the job: `anonymous_account_sweep_live_from()` is 2026-11-02 00:00 UTC, 30 days
+  after the last notice (BOI-32, 2026-10-02 22:30 UTC) rounded up. Runs before it are dry runs;
+  from it the same job runs live, with no operator step. On 2026-10-13 nothing was eligible
+  anyway (59 orphan-shaped accounts, 0 eligible, 1 held: the demo account's hold).
+- `retention_sweep_schedule_test.sql` runs the job's own command with `now()` fixed on each side
+  of the date: the day before, a dry run that deletes nothing; from the date, it deletes an anonymous account
+  idle 13 months with the same residue `delete_account` registers for its twin, and keeps a
+  recent, an email, an identity and a held account. `retention_sweep_test.sql` now allows only
+  this job to run the sweep. Pause with `select cron.unschedule('sweep-orphaned-anonymous-accounts')`.
+
 ## 2026-10-12 — @supabase/supabase-js 2.116.0 → 2.117.3 (GOO-1080)
 
 - The worker's exact pin and lockfile, and each edge function's `deno.json` + `deno.lock`

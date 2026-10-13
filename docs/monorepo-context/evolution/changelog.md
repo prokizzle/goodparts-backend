@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-13 — The anonymous-account sweep is scheduled (GOO-1099)
+
+- Backend migration `20261013000000` schedules GOO-898's sweep daily, dry until 2026-11-02
+  00:00 UTC (`anonymous_account_sweep_live_from()`, 30 days after the last notice) and live from
+  then, so the 12-month promise GoodParts, BecomingOne and Shanks make to anonymous users is kept.
+  The goodparts-web runbook (`GOO-654-LAUNCH.md`) changes with it; no app or page copy changes.
+
 ## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
 
 - New surface `apps/shanks-web/`: the static Next.js marketing site for Shanks Awareness
