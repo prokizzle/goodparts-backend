@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-13 — Shanks course sessions, client half (SAT-130)
+
+- Cross-surface: BecomingOne's shared catalog, player and session lifecycle learn course sessions
+  and talks for the Shanks catalog, and Shanks' course page lists sessions (talk whole, then
+  meditation, with the notice). Stacked on the SAT-130 backend change. BecomingOne behaviour is
+  unchanged; both apps' fingerprints are unchanged, so it ships by OTA. Detail in the Shanks
+  changelog and decision 024.
+
 ## 2026-10-13 — Shanks course sessions: schema and publisher (SAT-130, PR 1 of 2)
 
 - Cross-surface: the backend gains `shanks_course_sessions` and `shanks_talks` (talks kept out of
@@ -17,7 +25,6 @@
   and deletion now say Shanks keeps them only on the phone. Lands after SAT-135's client PR (#1030).
 - `backend/scripts/account-deletion-scope.test.mjs` and the app's copy tests hold every page and
   the dialog to that sentence; the app change is `src/` only (OTA-safe).
-
 ## 2026-10-13 — The anonymous-account sweep is scheduled (GOO-1099)
 
 - Backend migration `20261013000000` schedules GOO-898's sweep daily, dry until 2026-11-02
