@@ -45,6 +45,8 @@
       "app": "Shanks Awareness Training",
       "key": "shanks",
       "onlyWhatWasSavedToThisAccount": true,
+      "keepsDataOnDeviceOnly": true,
+      "keepsDataElsewhere": "SAT-135 (apps/shanks-awareness decision 023): the app keeps reflections and meditation history only on the phone, encrypted at rest, and never writes these tables, so delete_account and delete_app_data('shanks') find nothing in them and export_account_data returns them empty. The copy says Shanks keeps them only on the phone.",
       "holds": ["reflections", "meditation history"],
       "columns": ["public.shanks_meditation_sessions.user_id", "public.shanks_reflections.user_id"]
     },

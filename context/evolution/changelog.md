@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-13 — Deletion scope: Shanks keeps practice data on the device (SAT-137)
+
+- `manifests/account-deletion-scope.json` gains `keepsDataOnDeviceOnly`, set on Shanks Awareness
+  Training: its app keeps reflections and meditation history only on the phone (SAT-135, #1030,
+  apps/shanks-awareness decision 023) and never writes `shanks_reflections` or
+  `shanks_meditation_sessions`. The columns stay in the manifest, so `delete_account`,
+  `delete_app_data('shanks')` and `export_account_data` still cover them and find nothing.
+- The flag is a copy contract: the GoodParts delete dialog and every public page describing
+  export and deletion must say the app keeps that data only on the phone, never "saved to this
+  account". `scripts/account-deletion-scope.test.mjs` checks the pages; the app's copy tests check
+  the dialog. Regenerated into the app with `scripts/generate-app-contracts.mjs`.
+
 ## 2026-10-13 — The orphaned anonymous account sweep is scheduled (GOO-1099)
 
 - BecomingOne, Shanks and GoodParts tell anonymous users an account unused for 12 months is

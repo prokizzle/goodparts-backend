@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-13 — Account copy: Shanks practice data stays on the phone (SAT-135, GoodParts side)
+
+- SAT-135 moves Shanks reflections and meditation history to on-device storage. The account
+  deletion scope manifest marks Shanks `keepsDataOnDeviceOnly` (regenerated into the app), and
+  the GoodParts delete dialog, the export list and the four web pages that describe account export
+  and deletion now say Shanks keeps them only on the phone. Lands after SAT-135's client PR (#1030).
+- `backend/scripts/account-deletion-scope.test.mjs` and the app's copy tests hold every page and
+  the dialog to that sentence; the app change is `src/` only (OTA-safe).
+
 ## 2026-10-13 — The anonymous-account sweep is scheduled (GOO-1099)
 
 - Backend migration `20261013000000` schedules GOO-898's sweep daily, dry until 2026-11-02
@@ -15,7 +24,6 @@
 - Not in this change: revoking client INSERT/UPDATE on the Shanks tables (after this build
   ships), and the GoodParts and goodparts-web copy that still describes Shanks data as
   server-side.
-
 ## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
 
 - New surface `apps/shanks-web/`: the static Next.js marketing site for Shanks Awareness

@@ -179,6 +179,20 @@ test('each page claims another app only for what was saved to this account', () 
   }
 });
 
+test('each page says where an on-device app keeps its data (SAT-135)', () => {
+  // Shanks never writes reflections or meditation history to the account, so a page that claims
+  // the delete or export reaches them overstates what the server holds.
+  const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly);
+  assert.deepEqual(onDevice.map(({ app }) => app), ['Shanks Awareness Training']);
+  for (const page of PAGES) {
+    const source = read(page).replace(/\s+/g, ' ');
+    for (const { app } of onDevice) {
+      assert.ok(source.includes(`${app} keeps your reflections and meditation history only on your phone`),
+        `${page} does not say ${app} keeps its data on the phone`);
+    }
+  }
+});
+
 // ---- delete_app_data (GOO-835, ADR 021 D2) ----------------------------------------------------
 
 /** The (column, app) pairs of `insert into _assigned values ... );` in the per-app guard. */
