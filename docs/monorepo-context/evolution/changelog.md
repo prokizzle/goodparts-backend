@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-13 — BecomingOne is anonymous-only, with practice data on the phone (BOI-42)
+
+- Cross-surface:
+  - BecomingOne follows Shanks. The device practice log moves into the shared code, and both apps
+    keep practice data on the phone.
+  - Sign-in and merge claims are removed from the shared code, and both sign-in packages are
+    uninstalled from both apps.
+  - BecomingOne gets "Delete my data" (Supabase builds) and a privacy manifest.
+  - goodparts.ai's privacy, consumer health, Your data and help pages say a GoodParts account is
+    shared only with Simple Rituals.
+- Both apps' fingerprints move (store builds). Nick approved the copy on 2026-10-13. Supersedes the account
+  half of BOI-22.
+
 ## 2026-10-13 — Impeccable tooling: Shanks product record and build path
 
 - New `.impeccable/config.json` at the root (`buildPath: comp`, Nick's choice): Impeccable starts
@@ -31,6 +44,7 @@
   Backend and Shanks changelogs have the detail. The app reads sessions in PR 2, after SAT-135;
   the migration lands first, so the new tables exist before any client selects them. A sessioned
   course is not promoted until that client is the minimum supported build.
+
 ## 2026-10-13 — Consumer health withdrawal wording for Shanks' on-phone data (SAT-129)
 
 - goodparts-web /consumer-health-privacy no longer says a withdrawal naming no app reaches every
@@ -45,6 +59,7 @@
   and deletion now say Shanks keeps them only on the phone. Lands after SAT-135's client PR (#1030).
 - `backend/scripts/account-deletion-scope.test.mjs` and the app's copy tests hold every page and
   the dialog to that sentence; the app change is `src/` only (OTA-safe).
+
 ## 2026-10-13 — The anonymous-account sweep is scheduled (GOO-1099)
 
 - Backend migration `20261013000000` schedules GOO-898's sweep daily, dry until 2026-11-02

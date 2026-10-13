@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-13 — Deletion-scope page guards follow the anonymous-only wording (BOI-42)
+
+- `account-deletion-scope.test.mjs`: the check that each page names every other app now ignores
+  line wrapping, and the on-device check matches the app named before "keep(s) your reflections and
+  meditation history only on your phone" in one sentence. The goodparts.ai pages now name
+  BecomingOne and Shanks together, in wording Nick approved. The manifest is unchanged; whether it
+  should mark BecomingOne as on-device is a follow-up.
+
 ## 2026-10-13 — Shanks course sessions and talks (SAT-130, PR 1 of 2)
 
 - New migration `*_shanks_course_sessions.sql` (find it by suffix; the slot may be renumbered).

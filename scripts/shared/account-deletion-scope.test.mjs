@@ -161,7 +161,8 @@ test('each public page that describes account deletion names every other app it 
   const others = scope.apps.filter(({ app }) => app !== 'GoodParts');
   assert.equal(others.length, scope.apps.length - 1, 'GoodParts is listed');
   for (const page of PAGES) {
-    const source = read(page);
+    // JSX wraps long lines, so a name can be split across two.
+    const source = read(page).replace(/\s+/g, ' ');
     for (const { app } of others) {
       assert.ok(source.includes(app), `${page} does not name ${app}`);
     }
@@ -187,8 +188,10 @@ test('each page says where an on-device app keeps its data (SAT-135)', () => {
   for (const page of PAGES) {
     const source = read(page).replace(/\s+/g, ' ');
     for (const { app } of onDevice) {
-      assert.ok(source.includes(`${app} keeps your reflections and meditation history only on your phone`),
-        `${page} does not say ${app} keeps its data on the phone`);
+      // The app is named before "keeps" in the same sentence: since BOI-42 the pages name BecomingOne
+      // and Shanks together ("BecomingOne and Shanks Awareness Training … keep your reflections …").
+      const keepsOnPhone = new RegExp(`${app}[^.]*\\bkeeps? your reflections and meditation history only on your phone`);
+      assert.match(source, keepsOnPhone, `${page} does not say ${app} keeps its data on the phone`);
     }
   }
 });
