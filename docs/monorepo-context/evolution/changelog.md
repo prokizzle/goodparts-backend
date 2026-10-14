@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-13 — Shared playback fixes for Shanks and BecomingOne (SAT-141)
+
+- Cross-surface: BecomingOne's shared player and native audio package change for both apps.
+  Sessions autoplay when opened. The scrubber seeks where it is dragged. Re-signing after a
+  failure runs in the manager. iOS: one audio session, Now Playing and remote commands at session
+  level, the next chunk prefetched, silence kept audible during gaps, and cache files readable
+  while locked. Android: fades and seeks use measured chunk lengths.
+- Store build for both apps: Shanks fingerprints iOS `226c9856393d61d4076225e6254b8f779752a9f1`,
+  Android `230c80cc4871168d5fbba67d6b3357148647f69f`; BecomingOne iOS
+  `56088c5acf100b7a2e5bf403bdbd08f600499359`, Android `4d323659a69c1c7449075ad261488697bf895f3d`.
+
 ## 2026-10-13 — Shanks "Order of the Day" redesign
 
 - Cross-surface: `scripts/mobile-license-sources.json` swaps Shanks' bundled font from Fraunces to
