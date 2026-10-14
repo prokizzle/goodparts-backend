@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-10-13 — Shanks "Order of the Day" redesign
+
+- Cross-surface: `scripts/mobile-license-sources.json` swaps Shanks' bundled font from Fraunces to
+  Source Serif 4. The app itself is in `apps/shanks-awareness` (decision 026, `DESIGN.md`).
+
 ## 2026-10-13 — BecomingOne is anonymous-only, with practice data on the phone (BOI-42)
 
 - Cross-surface:
