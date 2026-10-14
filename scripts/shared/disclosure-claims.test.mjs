@@ -219,7 +219,11 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   assert.match(posthog.purpose, /Off unless you allow it/);
   assert.doesNotMatch(posthog.data, /no released version of the app sends analytics/);
   for (const event of ['app opened', 'onboarding completed', 'first session started and completed',
-    'paywall viewed', 'purchase started, completed or restored']) {
+    'paywall viewed', 'purchase started, completed or restored',
+    // GOO-1102: the onboarding step events (decision 039).
+    'each onboarding step viewed, completed or skipped',
+    'each answer to a permission asked during onboarding (microphone, notifications, app lock)',
+    'leaving the app during onboarding']) {
     assert.ok(posthog.data.includes(event), `the PostHog entry no longer lists "${event}"`);
     assert.ok(disclosure.includes(event), `the signed disclosure no longer lists "${event}"`);
   }

@@ -49,6 +49,13 @@
       "version": "2026-10-08",
       "textSha256": "a81beed8193a5daf3469c465d887f7f53bb2b993e9a5761d69731977cfb2da39",
       "publishedAt": "2026-10-08 07:54:28+00"
+    },
+    {
+      "kind": "analytics",
+      "app": "goodparts",
+      "version": "2026-10-14",
+      "textSha256": "220f343cb71883297be7bcc8ff6c5213808a5ed1e7090e4e820a08bb5250a473",
+      "publishedAt": "2026-10-14 19:04:24+00"
     }
   ]
 }

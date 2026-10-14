@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-14 — Onboarding consent after Welcome, unbundled, with step events (GOO-1102)
+
+- Cross-surface: the GoodParts app asks cloud storage and usage analytics on two cards right after
+  Welcome, each with equal Allow and Not now answers. Skip appears only after them. Five onboarding
+  step events (decision 039) go to PostHog with analytics consent only, with closed enum properties.
+- Backend: analytics disclosure 2026-10-14 seeded, 2026-10-08 retired for new grants. The app counts
+  only a 2026-10-14 grant and asks earlier consenters once more.
+- goodparts.ai: the PostHog subprocessor row and the account-and-devices help page follow the new
+  events and cards.
+- OTA-safe: no package or lockfile change, GoodParts fingerprint unchanged (iOS
+  `f8fd906e896ccdb04eefe17ea8786f2ae09ff359`, Android `c968ac2a96d48e5574b100876c0361245e39e61a`).
+  Card copy and the new analytics text wait on Nick's re-sign before merge.
+
 ## 2026-10-13 — Shared playback fixes for Shanks and BecomingOne (SAT-141)
 
 - Cross-surface: BecomingOne's shared player and native audio package change for both apps.

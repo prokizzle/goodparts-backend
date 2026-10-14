@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-14 — Analytics disclosure 2026-10-14 (GOO-1102)
+
+- Migration `analytics_disclosure_2026_10_14` seeds the GoodParts analytics disclosure 2026-10-14,
+  which adds the onboarding step events, and retires 2026-10-08 for new grants. The manifest row and
+  the app's generated copy carry the same hash.
+- `disclosure-claims.test.mjs` holds the PostHog subprocessor row and the signed text to the three
+  new event phrases.
+- pgTAP: `consents_analytics_test.sql` and `consents_analytics_seen_revoke_test.sql` grant the live
+  2026-10-14 text, and a new grant of 2026-10-08 is refused as `consent_disclosure_retired`.
+
 ## 2026-10-13 — Deletion-scope page guards follow the anonymous-only wording (BOI-42)
 
 - `account-deletion-scope.test.mjs`: the check that each page names every other app now ignores

@@ -26,7 +26,7 @@ values
 
 create temp table _sha on commit drop as
 select (select text_sha256 from public.consent_disclosures
-         where kind = 'analytics' and app = 'goodparts' and version = '2026-10-08') as analytics,
+         where kind = 'analytics' and app = 'goodparts' and version = '2026-10-14') as analytics,
        (select text_sha256 from public.consent_disclosures
          where kind = 'collection' and app = 'goodparts' and version = '2026-10-08.2') as collection;
 grant select on _sha to authenticated;
@@ -63,16 +63,16 @@ select pg_temp.shift_analytics('c1015000-0000-0000-0000-0000000000a1', interval 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c1015000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:kai:blind', now(), pg_temp.marker('c1015000-0000-0000-0000-0000000000a1') - interval '1 second') $$,
   'P0001', 'analytics_grant_superseded',
   'a grant whose maker saw an older revoke is refused, though its timestamp is after the newer one');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:kai:seen', now(), pg_temp.marker('c1015000-0000-0000-0000-0000000000a1')) $$,
   'a grant whose maker saw that revoke is recorded');
 select is(
-  (public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  (public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
      'app_settings', 'analytics:kai:seen', now(), '1970-01-01T00:00:00Z') ->> 'revoked_at'),
   null, 'a resend of the recorded grant still returns its row, whatever it says it saw');
 reset role;
@@ -86,7 +86,7 @@ select pg_temp.shift_analytics('c1015000-0000-0000-0000-0000000000a2', interval 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c1015000-0000-0000-0000-0000000000a2","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:lin:ms', now(),
        date_trunc('milliseconds', pg_temp.marker('c1015000-0000-0000-0000-0000000000a2'))) $$,
   'a seen instant cut to milliseconds, as the app holds it, still counts as seeing that revoke');
@@ -96,7 +96,7 @@ reset role;
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c1015000-0000-0000-0000-0000000000a3","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:mo:first', now(), '1970-01-01T00:00:00Z') $$,
   'with no revoke anywhere, a grant that saw none is recorded');
 reset role;
@@ -110,12 +110,12 @@ select pg_temp.shift_analytics('c1015000-0000-0000-0000-0000000000a4', interval 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c1015000-0000-0000-0000-0000000000a4","role":"authenticated"}';
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:ned:blind', now(), '1970-01-01T00:00:00Z') $$,
   'P0001', 'analytics_grant_superseded',
   'a grant that saw no revoke is refused by an off that left only the marker');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:ned:old-bundle', now()) $$,
   'an old bundle, which sends no seen instant, keeps the timestamp check alone');
 select lives_ok(
@@ -129,7 +129,7 @@ reset role;
 -- is Oz. Oz has no analytics row of its own, so only the carried_to half of the check can refuse.
 insert into public.consents (user_id, kind, app, version, disclosure_sha256, channel, client_key,
                              granted_at, recorded_at, revoked_at, revoked_by, carried_to, carried_at)
-select 'c1015000-0000-0000-0000-0000000000a6', 'analytics', 'goodparts', '2026-10-08', analytics,
+select 'c1015000-0000-0000-0000-0000000000a6', 'analytics', 'goodparts', '2026-10-14', analytics,
        'app_settings', 'analytics:oz:old', now() - interval '10 minutes', now() - interval '10 minutes',
        now() - interval '1 minute', 'account_holder', 'c1015000-0000-0000-0000-0000000000a5',
        now() - interval '30 seconds'
@@ -140,12 +140,12 @@ select is((select count(*)::int from public.consents
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c1015000-0000-0000-0000-0000000000a5","role":"authenticated"}';
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:oz:blind', now(), now() - interval '5 minutes') $$,
   'P0001', 'analytics_grant_superseded',
   'a revoked row newer than the seen instant refuses the grant, marker or not');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:oz:seen', now(), now() - interval '1 minute') $$,
   'and one that saw it is recorded');
 reset role;

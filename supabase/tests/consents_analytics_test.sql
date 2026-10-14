@@ -1,8 +1,8 @@
 -- The analytics consent (GOO-969), from the *_analytics_consent.sql migration:
 --   * both kind checks (consent_disclosures and consents) admit 'analytics', validated, and still
 --     refuse a kind nobody registered;
---   * the registry holds ('analytics', 'goodparts', '2026-10-08') with the sha256 of the app's
---     ANALYTICS_DISCLOSURE_TEXT and the time Nick signed it, live;
+--   * the registry holds ('analytics', 'goodparts', '2026-10-08') with the sha256 of the text Nick
+--     signed and when, retired for new grants by 2026-10-14 (GOO-1102), which the grants below use;
 --   * an authenticated session grants it through grant_consent (idempotent on the client key) and
 --     revokes it through revoke_consent, which stamps the row and files NO processing withdrawal;
 --   * the grant is refused while a processing withdrawal of EITHER scope stands for that app, and
@@ -22,7 +22,7 @@
 --   * a ChatGPT connector token, live or disconnected, and a session bound to another app are
 --     refused before anything is read.
 begin;
-select plan(83);
+select plan(84);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -80,7 +80,7 @@ values ('c9690000-0000-0000-0000-0000000005a1', 'c9690000-0000-0000-0000-0000000
 -- The disclosure hashes, by name. The CI image's authenticated holds no SELECT it was not given.
 create temp table _sha on commit drop as
 select (select text_sha256 from public.consent_disclosures
-         where kind = 'analytics' and app = 'goodparts' and version = '2026-10-08') as analytics,
+         where kind = 'analytics' and app = 'goodparts' and version = '2026-10-14') as analytics,
        (select text_sha256 from public.consent_disclosures
          where kind = 'collection' and app = 'goodparts' and version = '2026-10-08.2') as collection;
 grant select on _sha to authenticated;
@@ -157,11 +157,11 @@ select is(
   (select text_sha256 || ' ' || published_at::text || ' ' || (retired_at is null)::text
      from public.consent_disclosures
     where kind = 'analytics' and app = 'goodparts' and version = '2026-10-08'),
-  'a81beed8193a5daf3469c465d887f7f53bb2b993e9a5761d69731977cfb2da39 2026-10-08 07:54:28+00 true',
-  'the analytics disclosure is seeded with its text''s hash and when it was signed, live');
+  'a81beed8193a5daf3469c465d887f7f53bb2b993e9a5761d69731977cfb2da39 2026-10-08 07:54:28+00 false',
+  'the analytics disclosure is seeded with its text''s hash and when it was signed, retired since GOO-1102');
 select is(
-  (select count(*)::integer from public.consent_disclosures where kind = 'analytics'),
-  1, 'it is the only analytics disclosure');
+  (select count(*)::integer from public.consent_disclosures where kind = 'analytics' and retired_at is null),
+  1, 'one analytics disclosure is live: 2026-10-14');
 
 -- ---------------------------------------------------------------------------
 -- 2. Grant and revoke, as Ana. Revoking files no withdrawal.
@@ -174,25 +174,30 @@ select lives_ok(
        (select collection from _sha), 'app_onboarding', 'cloud:a1', now()) $$,
   'Ana grants cloud collection');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_onboarding', 'analytics:a1:1', now()) $$,
   'Ana grants analytics at onboarding');
 select results_eq(
   $$ select kind, version, disclosure_sha256, channel, revoked_at is null, carried
        from public.my_consents() where kind = 'analytics' $$,
-  $$ values ('analytics'::text, '2026-10-08'::text,
-             'a81beed8193a5daf3469c465d887f7f53bb2b993e9a5761d69731977cfb2da39'::text,
+  $$ values ('analytics'::text, '2026-10-14'::text,
+             '220f343cb71883297be7bcc8ff6c5213808a5ed1e7090e4e820a08bb5250a473'::text,
              'app_onboarding'::text, true, false) $$,
-  'one live analytics grant of 2026-10-08, her own');
+  'one live analytics grant of 2026-10-14, her own');
 select is(
-  (public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  (public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
      'app_onboarding', 'analytics:a1:1', now()) ->> 'id')::bigint,
   (select id from public.my_consents() where kind = 'analytics'),
   'a resent grant with the same client key returns the row already recorded');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', repeat('e', 64),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', repeat('e', 64),
        'app_settings', 'analytics:a1:x', now()) $$,
   '22023', 'disclosure_mismatch', 'a hash other than the registered text''s is refused');
+select throws_ok(
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+       'a81beed8193a5daf3469c465d887f7f53bb2b993e9a5761d69731977cfb2da39',
+       'app_settings', 'analytics:a1:old', now()) $$,
+  '22023', 'consent_disclosure_retired', 'a new grant of the retired 2026-10-08 text is refused (GOO-1102)');
 select throws_ok(
   $$ select public.grant_consent('analytics', 'goodparts', '2026-10-01', (select analytics from _sha),
        'app_settings', 'analytics:a1:y', now()) $$,
@@ -214,7 +219,7 @@ select lives_ok(
   'a minute passes after her revoke');
 set local role authenticated;
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:a1:2', now()) $$,
   'she turns it back on: a fresh grant');
 select is(pg_temp.analytics_state(), 'live', 'and it is a new live row');
@@ -225,7 +230,7 @@ select is(pg_temp.analytics_state(), 'live', 'and it is a new live row');
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000b8","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:b8:deviceB', now() - interval '10 minutes') $$,
   'Hal grants analytics on device B');
 select lives_ok(
@@ -237,7 +242,7 @@ select lives_ok(
   'that revoke was two minutes ago (T2)');
 set local role authenticated;
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:b8:deviceA', now() - interval '5 minutes') $$,
   'P0001', 'analytics_grant_superseded',
   'device A''s offline grant from before the revoke is refused as superseded when it syncs');
@@ -245,12 +250,12 @@ select is(
   (select count(*)::integer from public.my_consents() where kind = 'analytics' and revoked_at is null),
   0, 'and nothing live was recorded for it');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:b8:same', now() - interval '2 minutes') $$,
   'P0001', 'analytics_grant_superseded',
   'a grant at the revoke''s own instant is refused too: it must be strictly later');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:b8:later', now() - interval '1 minute') $$,
   'a grant given after the revoke is recorded');
 select is(pg_temp.analytics_state(), 'live', 'and it is live');
@@ -258,7 +263,7 @@ select lives_ok(
   $$ select public.revoke_consent('analytics', 'goodparts') $$,
   'Hal turns it off again, after that grant');
 select is(
-  (public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  (public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
      'app_settings', 'analytics:b8:later', now() - interval '1 minute') ->> 'revoked_at') is not null,
   true, 'a resend of the recorded grant still returns its row, now revoked, and is not refused');
 select lives_ok(
@@ -276,7 +281,7 @@ select is(
   (select count(*)::integer from public.my_consents() where kind = 'analytics'),
   0, 'that revoke stamps no ledger row: there was none');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:c9:deviceA', now() - interval '5 minutes') $$,
   'P0001', 'analytics_grant_superseded',
   'an older grant under a new client key is still refused as superseded by that revoke');
@@ -284,7 +289,7 @@ select is(
   (select count(*)::integer from public.my_consents() where kind = 'analytics'),
   0, 'and records nothing');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:c9:same', now()) $$,
   'P0001', 'analytics_grant_superseded',
   'a grant at that revoke''s own instant is refused too');
@@ -294,7 +299,7 @@ select lives_ok(
   'that revoke was a minute ago');
 set local role authenticated;
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:c9:later', now()) $$,
   'a grant given after it is recorded');
 
@@ -305,7 +310,7 @@ select lives_ok(
   $$ select public.revoke_consent('sms_verification', 'goodparts') $$,
   'Lu revokes SMS verification');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:f2:1', now() - interval '1 minute') $$,
   'an analytics grant given before that revoke is recorded');
 select is(pg_temp.analytics_state(), 'live', 'and is live: an SMS revoke supersedes no analytics grant');
@@ -315,7 +320,7 @@ select is(pg_temp.analytics_state(), 'live', 'and is live: an SMS revoke superse
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000b2","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_onboarding', 'analytics:b2:1', now() - interval '1 minute') $$,
   'Bo grants analytics');
 select lives_ok(
@@ -323,19 +328,19 @@ select lives_ok(
   'Bo withdraws collection');
 select is(pg_temp.analytics_state(), 'withdrawal', 'the collection withdrawal revokes his analytics grant');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:b2:2', now()) $$,
   'P0001', 'processing_withdrawn', 'an analytics grant is refused while collection is withdrawn');
 select lives_ok(
   $$ select public.reinstate_account_processing('collection', 'goodparts') $$,
   'Bo reinstates collection');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:b2:3', now() - interval '1 minute') $$,
   'P0001', 'processing_withdrawn',
   'a grant given before the withdrawal is refused after the reinstate: the withdrawal superseded it');
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:b2:4', now()) $$,
   'a fresh grant after the reinstate is recorded');
 select lives_ok(
@@ -343,14 +348,14 @@ select lives_ok(
   'Bo withdraws optional sharing');
 select is(pg_temp.analytics_state(), 'withdrawal', 'the sharing withdrawal revokes it too');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:b2:5', now()) $$,
   'P0001', 'processing_withdrawn', 'and refuses a grant while it stands');
 
 -- Another app's withdrawal is another app's.
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000c3","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_onboarding', 'analytics:c3:1', now()) $$,
   'Cy grants analytics');
 select lives_ok(
@@ -363,7 +368,7 @@ select is(pg_temp.analytics_state(), 'live', 'his GoodParts analytics grant stay
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000d4","role":"authenticated","is_anonymous":true}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:d4:1', now() - interval '1 minute') $$,
   'Dee, anonymous, grants analytics');
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000e5","role":"authenticated"}';
@@ -385,7 +390,7 @@ drop table if exists _part_fold, _person_fold;
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000f6","role":"authenticated","is_anonymous":true}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:f6:1', now()) $$,
   'Fay, anonymous, grants analytics');
 select lives_ok(
@@ -404,7 +409,7 @@ select results_eq(
   $$ values ('account_holder'::text, true) $$,
   'his revoke retires the carried anonymous grant too: no live analytics row is left');
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:a7:1', now() - interval '1 minute') $$,
   'P0001', 'analytics_grant_superseded',
   'his revoke of the carried grant supersedes his own older grant arriving later');
@@ -414,7 +419,7 @@ select throws_ok(
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000e3","role":"authenticated"}';
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_onboarding', 'analytics:e3:1', now() - interval '10 minutes') $$,
   'Kit grants analytics');
 select is(
@@ -433,7 +438,7 @@ select lives_ok(
   'a minute passes after her revoke');
 set local role authenticated;
 select lives_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:e3:2', now() - interval '30 seconds') $$,
   'Kit turns it back on');
 select is(
@@ -481,7 +486,7 @@ select ok(
   'and the marker never moves back');
 set local role authenticated;
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08', (select analytics from _sha),
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14', (select analytics from _sha),
        'app_settings', 'analytics:e3:race', now() + interval '30 minutes') $$,
   'P0001', 'analytics_grant_superseded',
   'a grant timed before the newer off stays refused');
@@ -491,7 +496,7 @@ select throws_ok(
 -- ---------------------------------------------------------------------------
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"c9690000-0000-0000-0000-0000000005a1","client_id":"c9690000-0000-0000-0000-0000000000c1"}';
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:a1:conn', now()) $$,
   '42501', 'oauth_client_refused', 'a live ChatGPT connector token cannot grant analytics');
 select throws_ok(
@@ -499,7 +504,7 @@ select throws_ok(
   '42501', 'oauth_client_refused', 'nor revoke it');
 set local "request.jwt.claims" = '{"sub":"c9690000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"c9690000-0000-0000-0000-0000000005a9","client_id":"c9690000-0000-0000-0000-0000000000c1"}';
 select throws_ok(
-  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-08',
+  $$ select public.grant_consent('analytics', 'goodparts', '2026-10-14',
        (select analytics from _sha), 'app_settings', 'analytics:a1:dead', now()) $$,
   '42501', 'connector_session_revoked', 'a disconnected connector token is refused first');
 
