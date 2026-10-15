@@ -23,6 +23,7 @@ writing anything.
 | `backend/supabase/manifests/analysis-error-codes.json` | `scripts/generate-app-contracts.mjs` | `backend/worker/src/analysis-error-codes.ts`, `apps/goodparts/src/services/analysis-error-codes.json` |
 | `SYNTHESIS_CADENCE.eligibility` in `backend/worker/src/stages/insight-gate.ts` | `scripts/generate-app-contracts.mjs` | `apps/goodparts/src/data/insight-eligibility.ts` |
 | `packages/crisis-signal/index.ts` | `scripts/sync-crisis-signal.mjs` | `apps/goodparts/src/services/crisisSignal.ts`, `backend/worker/src/crisisSignal.ts` |
+| `packages/test-lab-device/index.ts` | `scripts/sync-test-lab-device.mjs` | `apps/goodparts/src/services/testLabDevice.ts`, `apps/simplerituals/src/observability/testLabDevice.ts` |
 
 The entry-stage, insights-eligibility and crisis-signal copies open with a header naming their
 generator (the eligibility copy also names its source constant); the
@@ -39,6 +40,11 @@ The checks run in CI on every relevant change:
 - `ci.yml` runs `node --test scripts/generate-app-contracts.test.mjs` on every PR with no
   change guard, before the app install, so a backend-only PR still runs it. The detect step's
   `$authority` pattern also forces a full run when a PR touches only an authority.
+- `ci.yml` runs `node --test scripts/sync-test-lab-device.test.mjs` (GOO-1112) on every PR next to
+  the contracts gate, and its `$authority` pattern names the authority, the generator and the
+  Simple Rituals copy, which sits under an ignored app. `simplerituals.yml` runs
+  `node scripts/sync-test-lab-device.mjs --check` and lists the authority, the generator and the
+  GoodParts copy in its path filters. Both copies open with a header naming the generator.
 - `ci.yml` runs `node scripts/sync-crisis-signal.mjs --check` in the app job, and
   `backend-worker.yml` and `backend-worker-integration.yml` run it for the worker. Both
   worker workflows list `packages/crisis-signal/**` and the sync script in their path filters.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-15 — Sentry tags Google Play pre-launch devices (GOO-1112)
+
+- Cross-surface: GoodParts and Simple Rituals set `test_lab: true` and `test_lab_signal` on the
+  Sentry scope right after init when the device is one of Google Play's pre-launch (Firebase Test
+  Lab) virtual devices: its emulated OnePlus 8 Pro (build id QKR1.191246.002 in Build.FINGERPRINT,
+  or model `OnePlus8Pro`), or a generic `sdk_gphone` emulator image. Tagged, not dropped (Nick,
+  2026-10-15), so alert rules can leave them out. Read from `Platform.constants` only: no native
+  code or package change, both apps' runtimes unchanged. False positives: a developer's own
+  Android Studio emulator. `userdebug` alone is not used, since custom ROMs on real phones ship it.
+- One authority, `packages/test-lab-device/index.ts`, generated into both apps by
+  `scripts/sync-test-lab-device.mjs` (decision 005). Its `--check` runs in the required `ci` job
+  on every PR and in `simplerituals.yml`.
+- Left to do: Sentry alert rules exclude `test_lab:true`.
+
 ## 2026-10-14 — Onboarding consent after Welcome, unbundled, with step events (GOO-1102)
 
 - Cross-surface: the GoodParts app asks cloud storage and usage analytics on two cards right after
