@@ -15,22 +15,46 @@ import { sql } from "../db.ts";
 /** How many opening prompts to seed. */
 export const SEED_PROMPT_COUNT = 4;
 
-const SYSTEM = `You help a gentle, parts-based (IFS) journaling app welcome a brand-new user who
+/**
+ * Verbatim from GOO-1115's pool, which Nick approved word for word on 2026-10-15. They show the
+ * model the voice; do not reword them without his approval.
+ */
+export const SEED_EXAMPLES: readonly string[] = [
+  "What's usually going on right before you get hard on yourself?",
+  "What does keeping everyone happy do for you?",
+  "What does a quiet hour on your own give you?",
+  "What usually happens just before you slip into an old routine?",
+];
+
+// GOO-1115: the same rules as the app's approved seed pool. reflect-entry.ts forbids asking what a
+// part guards against; a seed runs before any part exists, so it never names one either.
+export const SEED_SYSTEM = `You help a gentle, parts-based (IFS) journaling app welcome a brand-new user who
 has not written any entries yet. From the two hints below — an ARCHETYPE (a felt inner voice
 or pattern the user already recognizes in themselves) and a FOCUS (what brought them here) —
 write ${SEED_PROMPT_COUNT} short journaling prompts to help them begin.
 
 Each prompt must:
-- be ONE open question, a single sentence of at most 14 words;
+- be ONE open question, a single sentence of at most 14 words, in the second person ("you");
 - be warm, plain, and inviting — everyday language a friend would use;
-- draw gently on the archetype's theme or feeling and the user's focus, but WITHOUT naming the
-  archetype, labeling it, or using any clinical or therapy jargon (never say "part", "IFS",
-  "protector", "manager", "exile", "firefighter", "trigger", "inner child", etc.);
+- draw gently on the archetype's theme or feeling and the user's focus, but NEVER name the
+  archetype or use any label for it, and no clinical or therapy jargon (never say "part", "IFS",
+  "protector", "manager", "exile", "firefighter", "trigger", "inner child", "inner critic", etc.);
+- stay in the present tense: ask about now and this week, never about origins or the past
+  (no "growing up", "who taught you", "back then", "as a child", "when did this start");
+- ask what a pattern does FOR the user, never what it fears, protects them from or guards against;
+- anchor in a concrete everyday moment (a task, a conversation, a message, a quiet minute);
+- never invite the user to disclose a secret or something they have never told anyone;
 - be genuinely open: do not presume what the user feels or why — invite them to notice and
   speak freely, so their answer reveals something real.
 
+If the ARCHETYPE is The Withdrawer, stay present-tense and resource-led: ask what space, quiet or
+stepping back gives them, never why they pull away or what they avoid.
+
+Examples of the voice (do not copy them; write new prompts for this user's hints):
+${SEED_EXAMPLES.map((example) => `- ${example}`).join("\n")}
+
 Either hint may be "(none)"; if both are "(none)", write gentle, universal opening prompts.
-No preamble, no numbering, no explanations, no follow-up clauses. Direct address or first person.
+No preamble, no numbering, no explanations, no follow-up clauses.
 ${SECOND_PERSON}
 
 Return ONLY JSON: { "prompts": ["string", "string", ...] }`;
@@ -117,7 +141,7 @@ export async function processSeed(
 
   const raw = await chat({
     model: config.models.analyze,
-    system: SYSTEM,
+    system: SEED_SYSTEM,
     user: buildSeedUser(firstPart, focus),
     temperature: 0.5,
     maxTokens: 800,

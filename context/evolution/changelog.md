@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-15 — Server seed prompts follow the approved pool's rules (GOO-1115)
+
+- `worker/src/stages/seed-prompts.ts`: the seed system prompt (now exported as `SEED_SYSTEM`)
+  never names the archetype or labels it, stays in the present tense with no origins ("growing up",
+  "who taught you", "back then"), asks what a pattern does for the user and never what it fears or
+  guards against, invites no secrets, anchors in an everyday moment, and asks one second-person
+  question of at most 14 words. The Withdrawer stays present-tense and resource-led. The old "or
+  first person" allowance is gone.
+- Four few-shot examples (`SEED_EXAMPLES`), verbatim from the pool Nick approved on 2026-10-15.
+- `seed-prompts.test.ts` pins each rule and the examples. Needs a worker deploy after the client PR;
+  not deployed here.
+
 ## 2026-10-15 — BecomingOne on-device, and out of the GoodParts dialog (GOO-1100)
 
 - `manifests/account-deletion-scope.json`: BecomingOne gains `keepsDataOnDeviceOnly` (BOI-42,

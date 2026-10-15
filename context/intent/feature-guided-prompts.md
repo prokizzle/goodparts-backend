@@ -33,6 +33,14 @@ Questions are one short sentence, in direct address or first person, with no pre
 explanation, and no clinical terms. A person's own name may be used; a part's name and its clinical
 label never are.
 
+**Opening questions are stricter** (GOO-1115). They come before the app has heard anything, so they
+are in the second person only and stay in the present: they ask about now and this week, never about
+origins or the past. They ask what a pattern does *for* the user, never what it fears, protects them
+from or guards against, and they never invite the user to disclose a secret. They anchor in a
+concrete everyday moment. For the archetype that tends to withdraw, they stay resource-led: what
+space or quiet gives the user, never why they pull away. These rules apply to opening questions
+only; later generated questions keep the rules above.
+
 A user can **answer** a question — journaling against it records the entry as the answer and retires
 the question, linking the two so the entry is known to have come from that prompt — or **dismiss** it
 with no consequence. Retiring is one-way: a question that has already been answered or dismissed
@@ -85,6 +93,11 @@ had just answered — until something else forced a reload.
       answers.
 - [x] Opening questions are in plain, everyday language and never use therapy or parts vocabulary.
 - [x] Opening questions never name the archetype the user recognised in themselves.
+- [x] Opening questions are in the second person and the present tense, and never ask about origins
+  or the past.
+- [x] Opening questions ask what a pattern does for the user, never what it fears or guards against,
+  and never invite a secret.
+- [x] For the withdrawing archetype, opening questions stay resource-led.
 - [x] A user who gives no onboarding answers still receives gentle, usable opening questions.
 - [x] A user is seeded with opening questions only once, however many times the app asks for them.
 - [x] A returning user who already has entries is not given opening questions.
