@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-15 — BecomingOne on-device, and out of the GoodParts dialog (GOO-1100)
+
+- `manifests/account-deletion-scope.json`: BecomingOne gains `keepsDataOnDeviceOnly` (BOI-42,
+  apps/becomingone decision 020), and its `keepsDataElsewhere` no longer describes Firebase. BecomingOne
+  and Shanks Awareness Training gain `inGoodPartsDialog: false` and `notInGoodPartsDialogBecause`: both
+  are anonymous-only, so the GoodParts dialog does not name them. Their columns stay, because
+  delete_account and delete_app_data still clear them; pgTAP and the per-app assignment are unchanged.
+- `scripts/account-deletion-scope.test.mjs`: the on-device check expects both apps, and a new check
+  allows only on-device apps to be left out of the dialog, each with a reason.
+
 ## 2026-10-14 — Analytics disclosure 2026-10-14 (GOO-1102)
 
 - Migration `analytics_disclosure_2026_10_14` seeds the GoodParts analytics disclosure 2026-10-14,

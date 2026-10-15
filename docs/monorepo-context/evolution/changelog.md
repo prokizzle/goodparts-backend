@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-15 — The GoodParts delete dialog names only the apps that can share the account (GOO-1100)
+
+- Cross-surface: BecomingOne and Shanks Awareness Training are anonymous-only (BOI-42, SAT-139), so
+  a GoodParts account can never be theirs. The signed-in delete dialog now names GoodParts and Simple
+  Rituals only, in wording Nick approved on 2026-10-15. The signed-out dialog is unchanged.
+- Backend: `account-deletion-scope.json` keeps both apps, since delete_account still clears their
+  tables, and marks them `inGoodPartsDialog: false` with a reason. BecomingOne is now
+  `keepsDataOnDeviceOnly`, like Shanks. The app's generated copy is regenerated (decision 005).
+- goodparts.ai: no page quoted the old dialog sentences, so none changed.
+- OTA-safe: src-only in GoodParts, no package or lockfile change.
+
 ## 2026-10-15 — Sentry tags Google Play pre-launch devices (GOO-1112)
 
 - Cross-surface: GoodParts and Simple Rituals set `test_lab: true` and `test_lab_signal` on the

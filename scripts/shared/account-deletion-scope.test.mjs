@@ -184,7 +184,7 @@ test('each page says where an on-device app keeps its data (SAT-135)', () => {
   // Shanks never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
   const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly);
-  assert.deepEqual(onDevice.map(({ app }) => app), ['Shanks Awareness Training']);
+  assert.deepEqual(onDevice.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training']);
   for (const page of PAGES) {
     const source = read(page).replace(/\s+/g, ' ');
     for (const { app } of onDevice) {
@@ -207,6 +207,22 @@ test('a withdrawal for every app does not claim to reach an on-device app\'s dat
     + 'practice data only on your phone, where no request to us can reach it; delete it in that '
     + 'app’s Settings, or by deleting the app.';
   assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved Shanks sentence');
+});
+
+test('the GoodParts dialog leaves out only anonymous-only apps, each with its reason (GOO-1100)', () => {
+  // BecomingOne and Shanks are anonymous-only (BOI-42, SAT-139): no GoodParts account can be theirs,
+  // so the dialog does not name them. delete_account still clears their tables, so they stay here.
+  // An app the dialog leaves out must keep its data on the phone; otherwise the dialog understates.
+  const unnamed = scope.apps.filter((app) => app.inGoodPartsDialog === false);
+  assert.deepEqual(unnamed.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training']);
+  for (const app of unnamed) {
+    assert.ok(app.keepsDataOnDeviceOnly, `${app.app} is left out of the dialog but keeps data in the account`);
+    assert.ok(app.notInGoodPartsDialogBecause?.trim(), `${app.app} has no reason for being left out`);
+  }
+  for (const app of scope.apps) {
+    assert.ok(app.inGoodPartsDialog === undefined || app.inGoodPartsDialog === false,
+      `${app.app}: inGoodPartsDialog is only ever false; leave it out to name the app`);
+  }
 });
 
 // ---- delete_app_data (GOO-835, ADR 021 D2) ----------------------------------------------------
