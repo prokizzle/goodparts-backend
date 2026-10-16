@@ -7,8 +7,9 @@
 -- they are the same person.
 --
 -- Genuine repeats must keep folding: same relationship, spelling variants, generic against
--- specific, a missing or unmapped label on either side, a low relationship confidence, a target
--- with a real name, and any pair the user has already merged (the alias rule).
+-- specific, a missing or unmapped label on either side, a low relationship confidence, and any
+-- pair the user has already merged (the alias rule). Since GOO-1063 a target with a real name is
+-- guarded too (reconcile_person_name_guard_test.sql).
 --
 -- The guard keys on the MENTION being relationship-only (relationship_class(p_name) is not null),
 -- not on the target's display name, so a mother the user renamed to "Margaret" is protected too.
@@ -244,12 +245,15 @@ select is(pg_temp.rp(4, 1, 'Mom', 'mother', 0.9), pg_temp.pid(4, 'mom'),
   'a specific relationship against its generic (mother vs parent) folds');
 select is(pg_temp.rp(4, 1, 'my boss', 'manager', 0.9), pg_temp.pid(4, 'my_boss'),
   'boss and manager are the same relationship');
-select is(pg_temp.rp(4, 1, 'Linda', 'stepmother', 0.9), pg_temp.pid(4, 'linda'),
-  'a target with a real name folds (the guard is for relationship-named targets only)');
-select is((select relationship from public.persons where id = pg_temp.pid(4, 'linda')), 'stepmother',
-  'and GOO-329''s confident overwrite still corrects a named person''s relationship');
-select is(pg_temp.person_count(4) || '|' || pg_temp.guard_prompts(4), '6|1',
-  'only the Mum split created a row and a guard prompt');
+-- GOO-1063 widened the guard to named mentions: "Linda" stored as mother, mentioned as a
+-- stepmother, is now asked about instead of folded and relabelled (reconcile_person_name_guard_test).
+create temp table linda4 as select pg_temp.rp(4, 1, 'Linda', 'stepmother', 0.9) as id;
+select is((select name from public.persons where id = (select id from linda4)), 'Linda (stepmother)',
+  'a named target with a conflicting relationship splits onto "Linda (stepmother)" (GOO-1063)');
+select is((select relationship from public.persons where id = pg_temp.pid(4, 'linda')), 'mother',
+  'and Linda keeps her relationship: GOO-329 no longer overwrites a conflicting label (GOO-1063)');
+select is(pg_temp.person_count(4) || '|' || pg_temp.guard_prompts(4), '7|2',
+  'only the Mum and Linda splits created a row and a guard prompt each');
 
 -- =================================================================================================
 -- Users 5-7: a merge or rename by the user sticks.

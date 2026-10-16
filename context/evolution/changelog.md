@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-15 — Same-name people stay apart and are asked about (GOO-1063)
+
+- `supabase/migrations/20261015000000_reconcile_person_name_guard.sql`: reconcile_person's GOO-938
+  relationship guard now also runs for a named mention. "Sam" stored as friend, mentioned with a
+  confident (>= 0.7) coworker relationship, lands on "Sam (coworker)" and queues the existing
+  person disambiguate prompt (source `relationship_guard`). For named mentions friend, coworker
+  and manager conflict (Nick, option b); relationship words ("Mom", "Boss") keep GOO-938's rule.
+  Partner/ex and a specific label against its generic stay compatible. A manager split is named
+  "(boss)", because canonicalize_part_name strips "(manager)". A named mention never moves onto a
+  differently named person, and the named rule also weighs a classed alias and a candidate reached
+  through an alias. A merge sticks whichever person survives: merge_persons (rewritten in place)
+  keeps each conflicting person's qualified name, "Sam (friend)", on the survivor as an alias; a
+  rename never adds one. Three invoker helpers: relationships_conflict_named,
+  relationship_qualified, person_merge_relationship_aliases. Signatures unchanged, so no worker
+  change; every shipped app bundle already shows the prompt.
+- `supabase/tests/reconcile_person_name_guard_test.sql` (55): the split, routing, no-trigger cases,
+  relationship words, merge stickiness in both directions, a rename that is not a merge, dismissal,
+  a renamed split row, a user-set label, an alias-reached candidate, a classed alias and the
+  GOO-1041 fence edge. `reconcile_person_relationship_guard_test.sql`: its "Linda" case now splits
+  instead of being relabelled by GOO-329.
+- Applies on merge.
+
 ## 2026-10-15 — Server seed prompts follow the approved pool's rules (GOO-1115)
 
 - `worker/src/stages/seed-prompts.ts`: the seed system prompt (now exported as `SEED_SYSTEM`)
