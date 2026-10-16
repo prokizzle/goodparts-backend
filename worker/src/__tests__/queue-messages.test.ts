@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import {
+  pipelineMessageFromRow,
+  resynthesisMessageFromRow,
+  seedMessageFromRow,
+} from "../queue-messages.ts";
+
+const UUID_A = "00000000-0000-4000-8000-000000000001";
+const UUID_B = "00000000-0000-4000-8000-000000000002";
+
+describe("pipelineMessageFromRow", () => {
+  it("maps a parsed payload and keeps optional values", () => {
+    const enqueuedAt = new Date("2026-10-16T12:00:00Z");
+    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: 3, epoch_aborts: 2 };
+    expect(pipelineMessageFromRow({ msg_id: "7", read_ct: "4", enqueued_at: enqueuedAt, message: payload })).toEqual({
+      msgId: 7,
+      readCt: 4,
+      enqueuedAt,
+      entryId: UUID_A,
+      userId: UUID_B,
+      generation: 3,
+      epochAborts: 2,
+      payload,
+    });
+  });
+
+  it.each([
+    ["null payload", null],
+    ["malformed JSON", "{"],
+    ["JSON primitive", "42"],
+  ])("uses safe defaults for %s", (_label, message) => {
+    expect(pipelineMessageFromRow({ msg_id: 1, read_ct: 1, enqueued_at: null, message })).toEqual({
+      msgId: 1,
+      readCt: 1,
+      enqueuedAt: null,
+      entryId: "",
+      userId: "",
+      generation: null,
+      epochAborts: 0,
+      payload: {},
+    });
+  });
+
+  it("parses legacy JSON string payloads and normalizes malformed generation and abort counts", () => {
+    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: "3", epoch_aborts: -1 };
+    expect(pipelineMessageFromRow({ msg_id: 1, read_ct: 2, enqueued_at: undefined, message: JSON.stringify(payload) })).toMatchObject({
+      entryId: UUID_A,
+      userId: UUID_B,
+      generation: null,
+      epochAborts: 0,
+      payload,
+    });
+  });
+});
+
+describe("resynthesisMessageFromRow", () => {
+  it("maps ids, epoch and retry counters while de-duplicating valid UUIDs", () => {
+    const payload = {
+      user_id: UUID_A,
+      part_ids: [UUID_A, UUID_A, UUID_B, "bad", 4],
+      person_ids: [UUID_B],
+      epoch: 12,
+      epoch_aborts: 2,
+      poison_resends: 1,
+      step_retries: 3,
+    };
+    expect(resynthesisMessageFromRow({ msg_id: 3, read_ct: 2, enqueued_at: null, message: JSON.stringify(payload) })).toEqual({
+      msgId: 3,
+      readCt: 2,
+      enqueuedAt: null,
+      userId: UUID_A,
+      partIds: [UUID_A, UUID_B],
+      personIds: [UUID_B],
+      epoch: 12,
+      epochAborts: 2,
+      poisonResends: 1,
+      stepRetries: 3,
+      payload,
+    });
+  });
+
+  it("defaults malformed optional fields", () => {
+    expect(resynthesisMessageFromRow({ msg_id: 1, read_ct: 1, enqueued_at: undefined, message: {
+      user_id: 8,
+      part_ids: "not-an-array",
+      person_ids: ["bad"],
+      epoch: Number.NaN,
+      epoch_aborts: 0,
+      poison_resends: "1",
+      step_retries: -1,
+    } })).toEqual({
+      msgId: 1,
+      readCt: 1,
+      enqueuedAt: null,
+      userId: "",
+      partIds: [],
+      personIds: [],
+      epoch: null,
+      epochAborts: 0,
+      poisonResends: 0,
+      stepRetries: 0,
+      payload: {
+        user_id: 8,
+        part_ids: "not-an-array",
+        person_ids: ["bad"],
+        epoch: Number.NaN,
+        epoch_aborts: 0,
+        poison_resends: "1",
+        step_retries: -1,
+      },
+    });
+  });
+});
+
+describe("seedMessageFromRow", () => {
+  it("maps queued onboarding hints", () => {
+    const payload = { user_id: UUID_A, first_part: "Protector", focus: "work" };
+    expect(seedMessageFromRow({ msg_id: 9, read_ct: 1, enqueued_at: null, message: payload })).toEqual({
+      msgId: 9,
+      readCt: 1,
+      enqueuedAt: null,
+      userId: UUID_A,
+      firstPart: "Protector",
+      focus: "work",
+      payload,
+    });
+  });
+
+  it("preserves current nullish fallback behavior for missing values", () => {
+    expect(seedMessageFromRow({ msg_id: 2, read_ct: 3, enqueued_at: null, message: "{}" })).toEqual({
+      msgId: 2,
+      readCt: 3,
+      enqueuedAt: null,
+      userId: "",
+      firstPart: null,
+      focus: null,
+      payload: {},
+    });
+  });
+});

@@ -4,6 +4,16 @@ import { dbSocketOption } from "./db-socket.ts";
 import type { SubscriptionUpdate } from "./revenuecat.ts";
 import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 import { analysisErrorCopy, type AnalysisErrorCode } from "./analysis-error.ts";
+import {
+  pipelineMessageFromRow,
+  resynthesisMessageFromRow,
+  seedMessageFromRow,
+  type PipelineMessage,
+  type QueueMessageRow,
+  type ResynthesisMessage,
+  type SeedMessage,
+} from "./queue-messages.ts";
+export type { PipelineMessage, ResynthesisMessage, SeedMessage } from "./queue-messages.ts";
 // Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
 // imports nothing at all, so this cannot cycle. withdrawalGate.ts is the module that must NOT
 // be imported here: it imports `sql` from this file.
@@ -54,93 +64,15 @@ export async function pingDb(timeoutMs = 3000): Promise<void> {
 // pgmq
 // ---------------------------------------------------------------------------
 
-export interface PipelineMessage {
-  msgId: number;
-  readCt: number;
-  entryId: string;
-  userId: string;
-  /** The job generation this message was enqueued for; null when it carries none. */
-  generation: number | null;
-  /**
-   * When pgmq first stored the message, for job telemetry's queue wait (GOO-971). Optional so a
-   * hand-built message (handoffs, tests) needs none; job-telemetry.ts records it as null.
-   */
-  enqueuedAt?: Date | null;
-  /**
-   * GOO-1040: how many times a post_enrichment run for this entry has already been aborted by a
-   * moved content epoch and re-enqueued (the payload's `epoch_aborts`). Absent reads as 0. It only
-   * decides when Sentry hears of a long chain; the re-enqueue is never delayed (pipeline.ts).
-   */
-  epochAborts?: number;
-  /**
-   * GOO-1040: the payload as queued, so a deferral under a begun delete (account-delete-gate.ts)
-   * re-sends it unchanged. Optional: a hand-built message (handoffs, tests) has none.
-   */
-  payload?: Record<string, unknown>;
-}
-
-/**
- * pgmq's jsonb `message` may arrive parsed (object) or raw (string) — normalize both.
- *
- * The string case was long assumed to be a driver or pooler quirk. It is not: `enqueue`
- * used to bind the payload as `$1::jsonb`, which stores a jsonb STRING, and this function
- * quietly parsed it back so the worker never saw a problem. SQL did — see `enqueue`. The
- * cast is fixed, but rows queued before that ships still hold the old shape, so this stays.
- *
- * Parse defensively: a JSON.parse
- * throw on a malformed string payload would abort the entire drain before any
- * message is retired, turning one poison message into an endless-redelivery loop
- * that blocks the queue. A bad payload becomes {} instead (its fields default,
- * and the empty user_id/entry_id makes the handler a no-op).
- */
-function parsePgmqMessage(message: unknown): Record<string, unknown> {
-  if (typeof message === "string") {
-    try {
-      const parsed = JSON.parse(message);
-      return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-    } catch {
-      return {};
-    }
-  }
-  return (message ?? {}) as Record<string, unknown>;
-}
-
 export async function readJobs(
   queue: string,
   batch: number = config.batchSize,
 ): Promise<PipelineMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+  const rows = await sql<QueueMessageRow[]>`
     select msg_id, read_ct, enqueued_at, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${batch})
   `;
-  return rows.map((r) => {
-    const raw = parsePgmqMessage(r.message);
-    const payload = raw as {
-      entry_id?: string;
-      user_id?: string;
-      generation?: number;
-      epoch_aborts?: number;
-    };
-    return {
-      msgId: Number(r.msg_id),
-      readCt: Number(r.read_ct),
-      enqueuedAt: r.enqueued_at ?? null,
-      entryId: payload.entry_id ?? "",
-      userId: payload.user_id ?? "",
-      // Absent on anything queued before 20260920000015, and on the queues that do not
-      // carry one. Null means "do not check", NOT generation zero -- zero is a real
-      // generation a freshly inserted job holds, so coercing a missing field to it would
-      // retire every legacy message whose job had since been claimed.
-      generation: typeof payload.generation === "number" ? payload.generation : null,
-      epochAborts: toEpochAborts(payload.epoch_aborts),
-      payload: raw,
-    };
-  });
-}
-
-/** A payload's count (aborts, re-sends): a non-negative integer, else 0 (a malformed field never loops). */
-function toEpochAborts(value: unknown): number {
-  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : 0;
+  return rows.map(pipelineMessageFromRow);
 }
 
 /**
@@ -152,97 +84,23 @@ function toEpochAborts(value: unknown): number {
  * moved epoch. `poisonResends` counts the fresh copies the poison path sent (resynthesis.ts,
  * handlePoisonResynthesis); absent reads as 0.
  */
-export interface ResynthesisMessage {
-  msgId: number;
-  readCt: number;
-  enqueuedAt?: Date | null;
-  userId: string;
-  partIds: string[];
-  personIds: string[];
-  epoch: number | null;
-  epochAborts: number;
-  poisonResends?: number;
-  /** Fresh copies a non-epoch step failure has sent (resynthesis.ts, RESYNTHESIS_STEP_RETRIES). */
-  stepRetries?: number;
-  /** As PipelineMessage.payload. */
-  payload?: Record<string, unknown>;
-}
-
-/** Only well-formed uuid strings survive; a malformed id would raise 22P02 in every query. */
-function uuidList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return [...new Set(value.filter((v): v is string => typeof v === "string" && isUuid(v)))];
-}
-
 export async function readResynthesisJobs(queue: string): Promise<ResynthesisMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+  const rows = await sql<QueueMessageRow[]>`
     select msg_id, read_ct, enqueued_at, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
-  return rows.map((r) => {
-    const raw = parsePgmqMessage(r.message);
-    const payload = raw as {
-      user_id?: string;
-      part_ids?: unknown;
-      person_ids?: unknown;
-      epoch?: unknown;
-      epoch_aborts?: unknown;
-      poison_resends?: unknown;
-      step_retries?: unknown;
-    };
-    return {
-      msgId: Number(r.msg_id),
-      readCt: Number(r.read_ct),
-      enqueuedAt: r.enqueued_at ?? null,
-      userId: typeof payload.user_id === "string" ? payload.user_id : "",
-      partIds: uuidList(payload.part_ids),
-      personIds: uuidList(payload.person_ids),
-      epoch: typeof payload.epoch === "number" && Number.isFinite(payload.epoch) ? payload.epoch : null,
-      epochAborts: toEpochAborts(payload.epoch_aborts),
-      poisonResends: toEpochAborts(payload.poison_resends),
-      stepRetries: toEpochAborts(payload.step_retries),
-      payload: raw,
-    };
-  });
+  return rows.map(resynthesisMessageFromRow);
 }
 
 /** A seed_prompts message: user-level (no entry_id), carries the transient
  * onboarding hints. Parsed separately from readJobs because its payload is
  * keyed on user_id + first_part/focus, not entry_id. */
-export interface SeedMessage {
-  msgId: number;
-  readCt: number;
-  /** As PipelineMessage.enqueuedAt. */
-  enqueuedAt?: Date | null;
-  userId: string;
-  firstPart: string | null;
-  focus: string | null;
-  /** As PipelineMessage.payload. */
-  payload?: Record<string, unknown>;
-}
-
 export async function readSeedJobs(queue: string): Promise<SeedMessage[]> {
-  const rows = await sql<{ msg_id: number; read_ct: number; enqueued_at: Date | null; message: unknown }[]>`
+  const rows = await sql<QueueMessageRow[]>`
     select msg_id, read_ct, enqueued_at, message
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
-  return rows.map((r) => {
-    const raw = parsePgmqMessage(r.message);
-    const payload = raw as {
-      user_id?: string;
-      first_part?: string | null;
-      focus?: string | null;
-    };
-    return {
-      msgId: Number(r.msg_id),
-      readCt: Number(r.read_ct),
-      enqueuedAt: r.enqueued_at ?? null,
-      userId: payload.user_id ?? "",
-      firstPart: payload.first_part ?? null,
-      focus: payload.focus ?? null,
-      payload: raw,
-    };
-  });
+  return rows.map(seedMessageFromRow);
 }
 
 /**

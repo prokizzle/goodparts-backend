@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-16 — Separate pgmq payload mapping from database access
+
+- `worker/src/queue-messages.ts` owns normalization and mapping for pipeline, resynthesis, and
+  seed-prompts messages. `db.ts` keeps the SQL reads and delegates each row to its mapper; it
+  re-exports the same message types. Parsed objects, legacy JSON strings, defaults, UUID filtering,
+  generation handling, and retry counters are unchanged.
+- Added focused mapper tests with 100% statement, branch, function, and line coverage.
+
 ## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
 
 - `worker/src/vector-search.ts`: brute-force cosine search in worker memory. It decodes pgvector's
