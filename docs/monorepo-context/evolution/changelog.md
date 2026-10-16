@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-15 — Shanks names what keeps an unused anonymous account (GOO-1117)
+
+- Cross-surface: the Shanks legal pages (shanks-web) and the in-app note (shanks-awareness) now say
+  an unused anonymous account is kept past 12 months only while a privacy request or appeal is
+  still open, or while it is on a retention hold. Provider deletion is softened to "where they hold
+  any". This lands before the sweep goes live on 2026-11-02 (GOO-1099). The Shanks note no longer
+  re-exports BecomingOne's, and BecomingOne's wording is unchanged.
+
 ## 2026-10-15 — The GoodParts delete dialog names only the apps that can share the account (GOO-1100)
 
 - Cross-surface: BecomingOne and Shanks Awareness Training are anonymous-only (BOI-42, SAT-139), so
