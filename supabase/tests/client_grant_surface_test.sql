@@ -87,9 +87,10 @@ select set_eq(
        -- currentSessionEntryCount, which ran without a session; once that stopped sending the
        -- request, 20260926000001 revoked it (GOO-660). Because this list is exact, a returning
        -- anon grant fails here.
-       -- BecomingOne and Shanks: shared catalogs are read-only; per-user tables take
-       -- direct client DML by design (20260622000001, 20260913000002). DELETE is
-       -- table-level; their INSERT and UPDATE are column-scoped (asserted below).
+       -- BecomingOne and Shanks: shared catalogs are read-only. BecomingOne's per-user tables
+       -- take direct client DML by design (20260622000001): DELETE is table-level, INSERT and
+       -- UPDATE column-scoped (asserted below). Shanks' keep SELECT and DELETE only, for export,
+       -- counts, delete and claim; SAT-138 (…_shanks_practice_writes_revoked.sql) revoked INSERT and UPDATE.
        ('meditations',                'authenticated', 'SELECT'),
        ('chunks',                     'authenticated', 'SELECT'),
        ('courses',                    'authenticated', 'SELECT'),
@@ -145,7 +146,7 @@ select set_eq(
        ('profiles', 'fcm_token',             'authenticated', 'UPDATE'),
        ('profiles', 'notifications_enabled', 'authenticated', 'UPDATE'),
        ('profiles', 'time_zone',             'authenticated', 'UPDATE'),
-       -- BecomingOne / Shanks per-user writes.
+       -- BecomingOne per-user writes.
        ('reflections', 'body',      'authenticated', 'INSERT'),
        ('reflections', 'lesson_id', 'authenticated', 'INSERT'),
        ('reflections', 'moods',     'authenticated', 'INSERT'),
@@ -158,20 +159,9 @@ select set_eq(
        ('meditation_sessions', 'lesson_id',         'authenticated', 'INSERT'),
        ('meditation_sessions', 'completed',         'authenticated', 'UPDATE'),
        ('meditation_sessions', 'duration_seconds',  'authenticated', 'UPDATE'),
-       ('meditation_sessions', 'lesson_id',         'authenticated', 'UPDATE'),
-       ('shanks_reflections', 'body',      'authenticated', 'INSERT'),
-       ('shanks_reflections', 'lesson_id', 'authenticated', 'INSERT'),
-       ('shanks_reflections', 'moods',     'authenticated', 'INSERT'),
-       ('shanks_reflections', 'body',      'authenticated', 'UPDATE'),
-       ('shanks_reflections', 'lesson_id', 'authenticated', 'UPDATE'),
-       ('shanks_reflections', 'moods',     'authenticated', 'UPDATE'),
-       ('shanks_meditation_sessions', 'client_session_id', 'authenticated', 'INSERT'),
-       ('shanks_meditation_sessions', 'completed',         'authenticated', 'INSERT'),
-       ('shanks_meditation_sessions', 'duration_seconds',  'authenticated', 'INSERT'),
-       ('shanks_meditation_sessions', 'lesson_id',         'authenticated', 'INSERT'),
-       ('shanks_meditation_sessions', 'completed',         'authenticated', 'UPDATE'),
-       ('shanks_meditation_sessions', 'duration_seconds',  'authenticated', 'UPDATE'),
-       ('shanks_meditation_sessions', 'lesson_id',         'authenticated', 'UPDATE')
+       ('meditation_sessions', 'lesson_id',         'authenticated', 'UPDATE')
+       -- Shanks holds none: since SAT-138 (…_shanks_practice_writes_revoked.sql) its practice data stays on the phone,
+       -- and no client inserts or updates shanks_reflections or shanks_meditation_sessions.
   $$,
   'the client roles hold exactly the column privileges the product needs, and no others'
 );

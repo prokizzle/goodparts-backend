@@ -175,9 +175,9 @@ select lives_ok(
   'deleting stays open');
 select is((select count(*)::int from public.reflections where id = 'b8360000-0000-0000-0000-000000000002'),
   0, 'and the delete took effect');
-select lives_ok(
-  $$ insert into public.shanks_reflections (lesson_id, body) values ('s1', 'shanks') $$,
-  'a Shanks reflection is admitted: BecomingOne''s withdrawal is not Shanks''');
+-- No client writes Shanks tables since SAT-138, so Shanks' side is read from its own predicate.
+select ok(not public.processing_withdrawn_for_me('collection', 'shanks'),
+  'BecomingOne''s withdrawal is not Shanks''');
 
 -- Now GoodParts, through the one-argument signature shipped bundles call.
 select isnt(public.withdraw_account_processing('collection'), null,
@@ -262,7 +262,7 @@ select is((select count(*)::int from public.withdraw_processing_all_apps('collec
 select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('s1', 60, 's-836-2') $$,
-  '42501', null, 'a Shanks session is refused under a company-wide withdrawal');
+  '42501', null, 'a Shanks session is refused under a company-wide withdrawal (and by SAT-138''s revoke)');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('l1', 'x') $$,
   '42501', null, 'a BecomingOne reflection is refused under a company-wide withdrawal');
 select throws_ok($$ select public.submit_entry('a take under a company-wide withdrawal') $$,
@@ -611,12 +611,15 @@ select set_eq(
 -- ---------------------------------------------------------------------------
 -- 10. Shanks alone (account 11)
 -- ---------------------------------------------------------------------------
--- Rows written before the withdrawal, for the UPDATE checks.
+-- Rows written before the withdrawal, for the UPDATE checks. The Shanks rows are seeded by the
+-- server: no client writes them since SAT-138, so the Shanks refusals below hold twice over (the
+-- withdrawal policy, and no INSERT or UPDATE grant).
+insert into public.shanks_reflections (user_id, lesson_id, body)
+values ('a8360000-0000-0000-0000-000000000011', 's11', 'before');
+insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+values ('a8360000-0000-0000-0000-000000000011', 's11', 60, 's-836-11');
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000011');
-insert into public.shanks_reflections (lesson_id, body) values ('s11', 'before');
-insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
-values ('s11', 60, 's-836-11');
 insert into public.reflections (lesson_id, body) values ('l11', 'before');
 insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
 values ('l11', 60, 'b-836-11');

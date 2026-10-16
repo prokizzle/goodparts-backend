@@ -37,6 +37,28 @@
   `withdrawalGate.ts`, resynthesis). These must move to the opener before the step 15 contract
   migration drops plaintext. The plaintext fallback here goes with it. Worker deploy is manual,
   after merge.
+## 2026-10-16 — No client writes Shanks practice data to the server (SAT-138)
+
+- `supabase/migrations/…_shanks_practice_writes_revoked.sql`: authenticated (and anon) lose
+  INSERT and UPDATE on `shanks_reflections` and `shanks_meditation_sessions`, column grants
+  included. SELECT and DELETE stay, for export, counts, "Delete my data", the anonymous claim and
+  the retention sweep. Both tables leave the `supabase_realtime` publication. The owner and
+  `*_collection_withdrawn` policies stay as a second lock.
+- Gate (SAT-138, critic #16), checked 2026-10-16:
+  - App code: no Shanks or BecomingOne path writes either table. `practiceLog/router.ts` sends
+    every write to the device store (`practiceStoreFor` returns `'device'`).
+  - App Store Connect: the only build in an external TestFlight group is 58, which contains
+    SAT-135. Builds 56 and 57 were internal only. Shanks is not on the App Store.
+- `supabase/tests/shanks_practice_writes_revoked_test.sql` (new, 12): a Shanks token cannot insert
+  or update either table, not even as the old idempotent upsert. The owner still reads and deletes.
+  No client column grant remains, and neither table is published.
+- Updated to the new surface: `client_grant_surface_test.sql` (the Shanks column rows go, and
+  `check-grant-drift.mjs` reads the same rows), `shanks_awareness_rls_test.sql`,
+  `connector_tokens_refused_on_meditation_tables_test.sql` and `withdrawals_by_app_test.sql`.
+  Shanks rows are now seeded by the server, and client writes expect 42501.
+- BecomingOne's `reflections` and `meditation_sessions` are unchanged. BOI-42 put BecomingOne on
+  the device too, so a matching revoke needs its own build gate.
+- Applies on merge.
 
 ## 2026-10-15 — Same-name people stay apart and are asked about (GOO-1063)
 

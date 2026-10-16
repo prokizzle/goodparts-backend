@@ -1,5 +1,9 @@
--- Shanks Awareness Training RLS + column-lock + idempotency guarantees (pgTAP).
+-- Shanks Awareness Training RLS + column-lock guarantees (pgTAP).
 -- Run with: supabase test db
+--
+-- SAT-138 (…_shanks_practice_writes_revoked.sql): clients no longer write shanks_reflections or
+-- shanks_meditation_sessions, so every client write here is refused; the session rows are seeded
+-- by the server. shanks_practice_writes_revoked_test.sql holds the revoke itself.
 begin;
 select plan(18);
 
@@ -13,6 +17,8 @@ insert into public.shanks_meditations (id, title, status) values ('m1', 'Meditat
 insert into public.shanks_reflections (user_id, lesson_id, body) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 'alice reflection'),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'm1', 'bob reflection');
+insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 600, 'cs-1');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
@@ -38,9 +44,10 @@ select throws_ok(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
 
-select lives_ok(
+select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body, moods) values ('m1', 'new', '{calm}') $$,
-  'alice can insert a reflection (user_id defaults to auth.uid())');
+  '42501', null,
+  'alice cannot insert a reflection: practice data stays on the phone (SAT-138)');
 
 select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body, created_at)
@@ -69,22 +76,24 @@ select throws_ok(
   '42501', null,
   'alice CANNOT override meditation session created_at on insert');
 
-select lives_ok(
+select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
-     values ('m1', 600, 'cs-1') on conflict (user_id, client_session_id) do nothing $$,
-  'first session insert succeeds');
+     values ('m1', 600, 'cs-2') $$,
+  '42501', null,
+  'alice cannot insert a session (SAT-138)');
 select throws_ok(
   $$ update public.shanks_meditation_sessions set client_session_id = 'cs-renamed'
      where client_session_id = 'cs-1' $$,
   '42501', null,
   'alice CANNOT mutate client_session_id (idempotency key locked)');
-select lives_ok(
+select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('m1', 600, 'cs-1') on conflict (user_id, client_session_id) do nothing $$,
-  'duplicate finish-callback is a no-op (ON CONFLICT DO NOTHING)');
+  '42501', null,
+  'an old build''s idempotent finish-callback upsert is refused too');
 select is(
   (select count(*)::int from public.shanks_meditation_sessions where client_session_id = 'cs-1'),
-  1, 'minutes are not double-counted');
+  1, 'alice still reads the session the server holds for her');
 
 select is((select count(*)::int from public.meditations where id = 'm1'), 0,
   'a Shanks content insert never populates the legacy catalog');
@@ -93,7 +102,7 @@ select is((select count(*)::int from public.reflections where lesson_id = 'm1'),
 select throws_ok($$ update public.shanks_meditation_sessions set user_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' $$,
   '42501', null, 'session owner cannot be changed');
 select is((select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime'
-  and tablename in ('shanks_reflections', 'shanks_meditation_sessions')), 2,
-  'both Shanks history tables are published for Realtime');
+  and tablename in ('shanks_reflections', 'shanks_meditation_sessions')), 0,
+  'neither Shanks history table is published for Realtime since SAT-138');
 select * from finish();
 rollback;

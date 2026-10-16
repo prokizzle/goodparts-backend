@@ -11,6 +11,9 @@
 -- The claims mirror the two measured token shapes. Both carry the same sub; only the connector's
 -- carries client_id (and scope). Each operation is asserted on each table, both ways, and the
 -- owner policy is shown still to apply to the session that the restrictive policy admits.
+--
+-- SAT-138: since …_shanks_practice_writes_revoked.sql no client holds INSERT or UPDATE on the two Shanks tables, so
+-- every write to them is refused with 42501 whatever the token; reads and deletes are unchanged.
 begin;
 select plan(46);
 
@@ -71,8 +74,8 @@ select is((select count(*)::integer from public.shanks_reflections), 0,
   'connector token reads none of the user''s own shanks_reflections');
 select throws_ok($$ insert into public.shanks_reflections (lesson_id, body) values ('m1', 'connector-shanks_reflections') $$, '42501', null,
   'connector token cannot insert into shanks_reflections');
-select is(public.goo834_rows_touched($$ update public.shanks_reflections set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a003' $$), 0,
-  'connector token updates none of the user''s own shanks_reflections');
+select throws_ok($$ update public.shanks_reflections set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a003' $$, '42501', null,
+  'connector token cannot update shanks_reflections (no client UPDATE since SAT-138)');
 select is(public.goo834_rows_touched($$ delete from public.shanks_reflections where id = '0a834000-0000-0000-0000-00000000a003' $$), 0,
   'connector token deletes none of the user''s own shanks_reflections');
 
@@ -80,8 +83,8 @@ select is((select count(*)::integer from public.shanks_meditation_sessions), 0,
   'connector token reads none of the user''s own shanks_meditation_sessions');
 select throws_ok($$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-connector-shanks_meditation_sessions') $$, '42501', null,
   'connector token cannot insert into shanks_meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.shanks_meditation_sessions set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a004' $$), 0,
-  'connector token updates none of the user''s own shanks_meditation_sessions');
+select throws_ok($$ update public.shanks_meditation_sessions set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a004' $$, '42501', null,
+  'connector token cannot update shanks_meditation_sessions (no client UPDATE since SAT-138)');
 select is(public.goo834_rows_touched($$ delete from public.shanks_meditation_sessions where id = '0a834000-0000-0000-0000-00000000a004' $$), 0,
   'connector token deletes none of the user''s own shanks_meditation_sessions');
 
@@ -97,12 +100,12 @@ select lives_ok($$ update public.meditation_sessions set lesson_id = 'm-x' $$,
   'bare update of meditation_sessions by the connector token runs');
 select lives_ok($$ delete from public.meditation_sessions $$,
   'bare delete of meditation_sessions by the connector token runs');
-select lives_ok($$ update public.shanks_reflections set lesson_id = 'm-x' $$,
-  'bare update of shanks_reflections by the connector token runs');
+select throws_ok($$ update public.shanks_reflections set lesson_id = 'm-x' $$, '42501', null,
+  'bare update of shanks_reflections by the connector token is refused (SAT-138)');
 select lives_ok($$ delete from public.shanks_reflections $$,
   'bare delete of shanks_reflections by the connector token runs');
-select lives_ok($$ update public.shanks_meditation_sessions set lesson_id = 'm-x' $$,
-  'bare update of shanks_meditation_sessions by the connector token runs');
+select throws_ok($$ update public.shanks_meditation_sessions set lesson_id = 'm-x' $$, '42501', null,
+  'bare update of shanks_meditation_sessions by the connector token is refused (SAT-138)');
 select lives_ok($$ delete from public.shanks_meditation_sessions $$,
   'bare delete of shanks_meditation_sessions by the connector token runs');
 
@@ -156,23 +159,23 @@ select is(public.goo834_rows_touched($$ delete from public.meditation_sessions w
 
 select is((select count(*)::integer from public.shanks_reflections), 1,
   'app session reads its own shanks_reflections and not bob''s');
-select lives_ok($$ insert into public.shanks_reflections (lesson_id, body) values ('m1', 'session-shanks_reflections') $$,
-  'app session inserts into shanks_reflections');
-select is(public.goo834_rows_touched($$ update public.shanks_reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a003' $$), 1,
-  'app session updates its own shanks_reflections');
-select is(public.goo834_rows_touched($$ update public.shanks_reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b003' $$), 0,
-  'app session still cannot update bob''s shanks_reflections (owner policy)');
+select throws_ok($$ insert into public.shanks_reflections (lesson_id, body) values ('m1', 'session-shanks_reflections') $$, '42501', null,
+  'app session cannot insert into shanks_reflections: Shanks keeps practice data on the phone (SAT-138)');
+select throws_ok($$ update public.shanks_reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a003' $$, '42501', null,
+  'app session cannot update its own shanks_reflections (SAT-138)');
+select throws_ok($$ update public.shanks_reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b003' $$, '42501', null,
+  'app session cannot update bob''s shanks_reflections either');
 select is(public.goo834_rows_touched($$ delete from public.shanks_reflections where id = '0a834000-0000-0000-0000-00000000a003' $$), 1,
   'app session deletes its own shanks_reflections');
 
 select is((select count(*)::integer from public.shanks_meditation_sessions), 1,
   'app session reads its own shanks_meditation_sessions and not bob''s');
-select lives_ok($$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-session-shanks_meditation_sessions') $$,
-  'app session inserts into shanks_meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.shanks_meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a004' $$), 1,
-  'app session updates its own shanks_meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.shanks_meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b004' $$), 0,
-  'app session still cannot update bob''s shanks_meditation_sessions (owner policy)');
+select throws_ok($$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-session-shanks_meditation_sessions') $$, '42501', null,
+  'app session cannot insert into shanks_meditation_sessions: Shanks keeps practice data on the phone (SAT-138)');
+select throws_ok($$ update public.shanks_meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a004' $$, '42501', null,
+  'app session cannot update its own shanks_meditation_sessions (SAT-138)');
+select throws_ok($$ update public.shanks_meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b004' $$, '42501', null,
+  'app session cannot update bob''s shanks_meditation_sessions either');
 select is(public.goo834_rows_touched($$ delete from public.shanks_meditation_sessions where id = '0a834000-0000-0000-0000-00000000a004' $$), 1,
   'app session deletes its own shanks_meditation_sessions');
 
