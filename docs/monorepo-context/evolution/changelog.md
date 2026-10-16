@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-15 — Person merge prompts ask Same person / Different people (GOO-1063)
+
+- Cross-surface: the GoodParts app's person pairs ask "Same person" / "Different people", its Needs
+  you footnote names "Different people" as final, and a person dismissal is announced as "Marked
+  as different people" (apps/goodparts changelog). goodparts-web's Parts and analysis help article
+  now says the part banner offers "Merge" and "Keep separate"; it said "Not now", which the app has
+  not shown.
+
 ## 2026-10-15 — BecomingOne names what keeps an unused anonymous account (BOI-46)
 
 - BecomingOne's in-app anonymous-account note gets the GOO-1117 wording. Providers are asked to delete
