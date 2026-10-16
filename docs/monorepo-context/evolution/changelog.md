@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-16 — Worker Sentry 11.8.0 and its FSL licence exception (GOO-801)
+
+- Cross-surface: `backend/worker` moves to `@sentry/node` 11.8.0, with `queues: false` added to
+  its data-collection baseline. `scripts/check-licenses.mjs` gains a reviewed exception for the
+  `sentry` CLI (FSL-1.1-Apache-2.0), scoped to the worker lockfile. Details are in the backend
+  changelog. Ship: a manual worker deploy; no app fingerprint changes.
+
 ## 2026-10-15 — Person merge prompts ask Same person / Different people (GOO-1063)
 
 - Cross-surface: the GoodParts app's person pairs ask "Same person" / "Different people", its Needs

@@ -11,7 +11,11 @@ import { scrubBreadcrumbSafely, scrubEventSafely } from "./sentry-scrub.ts";
 
 let enabled = false;
 
-/** The mechanism @sentry/node-core's OnUnhandledRejection integration stamps on its events. */
+/**
+ * The mechanism the SDK's OnUnhandledRejection integration stamps on its events. In v10 it lived in
+ * @sentry/node-core; v11 folds that package into @sentry/node and @sentry/core and keeps the string
+ * (GOO-801). sentry-unhandled-rejection.test.ts runs the real SDK against it.
+ */
 const UNHANDLED_REJECTION_MECHANISM = "auto.node.onunhandledrejection";
 
 /**
@@ -56,15 +60,16 @@ function beforeSend(event: Sentry.ErrorEvent, hint: Sentry.EventHint): Sentry.Er
 const PII_KEY_SNIPPETS = ["forwarded", "-ip", "remote-", "via", "-user"];
 
 /**
- * What the SDK collects, written out as the v10 baseline (GOO-802).
+ * What the SDK collects, written out as the v10 baseline (GOO-802, kept through v11 by GOO-801).
  *
- * The worker has never set `sendDefaultPii`, so @sentry/node 10.x resolves collection through
+ * The worker has never set `sendDefaultPii`, so @sentry/node 10.x resolved collection through
  * its legacy `sendDefaultPii: false` bridge (`defaultPiiToCollectionOptions` in @sentry/core).
  * v11 removes that bridge, and an unset option then takes the SDK's own defaults instead,
- * which turn on user info, HTTP bodies, gen-AI inputs and outputs, and database query values.
- * These are the bridge's values, field for field, so the upgrade changes nothing. Every
- * category is named: once `dataCollection` is present, an omitted field takes the new default.
- * sentry-data-collection.test.ts checks the block resolves to what an unset option resolves to.
+ * which turn on user info, cookies, headers, HTTP bodies, query strings, gen-AI inputs and
+ * outputs, database query values and queue task arguments. These are the bridge's values, field
+ * for field, plus `queues: false` for the category v11 added, so the upgrade changes nothing.
+ * Every category is named: an omitted field takes the permissive default.
+ * sentry-data-collection.test.ts pins the resolved values and checks no category is unnamed.
  *
  * With one deliberate exception, `stackFrameVariables: false` (GOO-865, GOO-666 finding E6). The
  * bridge's `true` was latent, since local-variable capture is off unless `includeLocalVariables`
@@ -80,6 +85,8 @@ export const WORKER_DATA_COLLECTION: NonNullable<Sentry.NodeOptions["dataCollect
   graphQL: { document: true, variables: true },
   genAI: { inputs: false, outputs: false },
   databaseQueryData: false,
+  // New in v11 (GOO-801): arguments passed to queue tasks. v10 had no such capture; off keeps it so.
+  queues: false,
   stackFrameVariables: false,
   frameContextLines: 7,
 };

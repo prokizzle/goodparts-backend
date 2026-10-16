@@ -76,6 +76,7 @@ describe("initSentry — content scrubbing (GOO-865)", () => {
           span_id: "s",
           trace_id: "t",
           start_timestamp: 1,
+          status: "ok",
           data: { "http.url": "https://h.co/a?apikey=k&page=1", "http.query": "?token=t" },
         },
       ],

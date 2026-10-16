@@ -20,7 +20,7 @@ Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The re
 | Edge functions | Deno 2 (`supabase/functions/`), tested with `jsr:@std/assert` |
 | LLM / embeddings | AWS Bedrock in us-east-1, the only route (DeepSeek V3.2, Qwen3 Next 80B A3B, GLM-5, Amazon Titan Text Embeddings V2 at 1024); the Vercel AI Gateway route was retired 2026-10-01 (GOO-887) |
 | Speech-to-text | AssemblyAI (EU endpoint) |
-| Error reporting | Sentry (`@sentry/node` 10.75.3) — no-op without `SENTRY_DSN` |
+| Error reporting | Sentry (`@sentry/node` 11.8.0) — no-op without `SENTRY_DSN` |
 | Worker tests | Vitest 5.0.2 |
 | DB tests | pgTAP via `supabase test db` |
 | Migration lint | Squawk (`.squawk.toml`, `pg_version = 17.0`) |

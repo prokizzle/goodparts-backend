@@ -752,6 +752,7 @@ describe("spans and the transaction request (GOO-877)", () => {
     span_id: "s",
     trace_id: "t",
     start_timestamp: 1,
+    status: "ok",
     description,
     data: data as NonNullable<Event["spans"]>[number]["data"],
   });
@@ -920,6 +921,7 @@ describe("review follow-ups (GOO-877)", () => {
     span_id: "s",
     trace_id: "t",
     start_timestamp: 1,
+    status: "ok",
     description,
     data: data as NonNullable<Event["spans"]>[number]["data"],
   });

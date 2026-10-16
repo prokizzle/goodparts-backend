@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-// The explicit `dataCollection` block in initSentry must change nothing (GOO-802).
+// The explicit `dataCollection` block in initSentry must change nothing (GOO-802, GOO-801).
 //
 // In @sentry/node 10.x the worker sets neither `dataCollection` nor `sendDefaultPii`, so the
 // SDK resolves its collection settings through the legacy `sendDefaultPii: false` bridge.
@@ -29,12 +29,35 @@ function resolvedCollection(extra: Pick<Sentry.NodeOptions, "dataCollection"> = 
 }
 
 describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
-  it("resolves to exactly what the SDK collects when neither option is set, bar frame variables", () => {
-    // The one deliberate change from the baseline (GOO-865): stack-frame local variables are
-    // never collected, so turning on includeLocalVariables later cannot ship transcripts.
+  it("resolves to the v10 baseline, bar frame variables (GOO-801: v11's unset defaults are permissive)", () => {
+    // Under @sentry/node 10.75.3 this test compared against the SDK's unset resolution, which was
+    // the sendDefaultPii: false bridge. v11 resolves an unset option permissively, so the baseline
+    // that test proved is pinned here instead: the bridge's values, queues off (new in v11), and
+    // no frame variables (GOO-865).
+    const keyed = { deny: ["forwarded", "-ip", "remote-", "via", "-user"] };
     expect(resolvedCollection({ dataCollection: WORKER_DATA_COLLECTION })).toEqual({
-      ...resolvedCollection(),
+      userInfo: false,
+      cookies: keyed,
+      httpHeaders: { request: keyed, response: keyed },
+      httpBodies: [],
+      urlQueryParams: keyed,
+      graphQL: { document: true, variables: true },
+      genAI: { inputs: false, outputs: false },
+      databaseQueryData: false,
+      queues: false,
       stackFrameVariables: false,
+      frameContextLines: 7,
+    });
+  });
+
+  it("differs from v11's unset defaults in every PII-bearing category", () => {
+    // The reason the block exists: without it, these would be collected.
+    expect(resolvedCollection()).toMatchObject({
+      userInfo: true,
+      cookies: true,
+      databaseQueryData: true,
+      queues: true,
+      genAI: { inputs: true, outputs: true },
     });
   });
 
@@ -52,6 +75,7 @@ describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
       httpBodies: [],
       genAI: { inputs: false, outputs: false },
       databaseQueryData: false,
+      queues: false,
       stackFrameVariables: false,
     });
   });

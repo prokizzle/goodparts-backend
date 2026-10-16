@@ -7,6 +7,34 @@
   re-exports the same message types. Parsed objects, legacy JSON strings, defaults, UUID filtering,
   generation handling, and retry counters are unchanged.
 - Added focused mapper tests with 100% statement, branch, function, and line coverage.
+## 2026-10-16 — Worker Sentry 11.8.0 (GOO-801)
+
+- `worker/package.json`: `@sentry/node` is pinned at exactly `11.8.0`, the latest 11.x on
+  2026-10-16, up from 10.75.3.
+  - The lockfile was regenerated with npm 11.11.0: 116 to 135 entries, no `libc` selector
+    removed, and `npm audit` reports 0.
+  - v11 drops the OpenTelemetry instrumentation stack and @sentry/node-core.
+  - It adds @sentry/bundler-plugins, oxc-parser (with optional native bindings) and the `sentry`
+    CLI.
+- `scripts/check-licenses.mjs`: a reviewed exception for `sentry` (FSL-1.1-Apache-2.0), scoped to
+  the worker lockfile only.
+  - It is a hard dependency of @sentry/bundler-plugins, which @sentry/node 11 lists as a runtime
+    dependency.
+  - The worker imports only the root `@sentry/node` entry, which never loads the bundler plugins.
+    Only the `./vite`, `./rollup`, `./webpack` and `./esbuild` subpaths do.
+  - It has no install script.
+- `src/sentry.ts`: v11 adds a data-collection category, `queues` (arguments passed to queue
+  tasks), which defaults to on. `WORKER_DATA_COLLECTION` now sets `queues: false`, so every
+  category stays named and the v10 baseline holds. The unhandled-rejection comment no longer
+  names @sentry/node-core.
+- `sentry-data-collection.test.ts`: under v11 an unset option resolves permissively, so the test
+  now pins the resolved v10 baseline as a literal. A new case shows how v11's unset defaults
+  differ.
+- Three span fixtures gain `status`, which v11's `SpanJSON` requires.
+- `attachStacktrace` now defaults to true. The worker sends no `captureMessage`, and its
+  escalations set explicit fingerprints, so grouping is unchanged.
+- Ship: a manual worker deploy (`deploy.sh`). No app fingerprint changes. After the deploy,
+  confirm in Sentry that one worker error event carries no request body, cookies or user IP.
 
 ## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
 
