@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-15 — BecomingOne names what keeps an unused anonymous account (BOI-46)
+
+- BecomingOne's in-app anonymous-account note gets the GOO-1117 wording. Providers are asked to delete
+  their copies "where they hold any", and the account is kept longer only while a privacy request or
+  appeal is still open, or while it is on a retention hold. The BecomingOne web pages
+  (feeling-mindful-website) already name the hold, so they do not change here.
+
 ## 2026-10-15 — Shanks names what keeps an unused anonymous account (GOO-1117)
 
 - Cross-surface: the Shanks legal pages (shanks-web) and the in-app note (shanks-awareness) now say
