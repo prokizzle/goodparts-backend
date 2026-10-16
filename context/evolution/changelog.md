@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
+
+- `worker/src/vector-search.ts`: brute-force cosine search in worker memory. It decodes pgvector's
+  `halfvec_send` format, rounds the query to binary16 as the halfvec cast did, and computes `<=>`'s
+  cosine distance, so the measured thresholds (recall ceiling, archetype floor, echo ceiling) keep
+  their meaning.
+- `worker/src/sealing/opener.ts`: the worker's read side of sealing. `openerFor(userId, fields)`
+  loads the keys for every key version the values name, then opens text, json and halfvec values
+  synchronously. A value not sealed yet reads as its plaintext. A sealed value that does not open
+  (keys refused, another owner or column, a damaged byte) falls back to its plaintext. With no
+  plaintext either, it reads as null and counts in `unreadable`. Failures are reported once per
+  code, never by value. Added to the decryption allowlist in `no-plaintext-derived-output.test.ts`.
+- `retrieval.ts`, `recallEvidence.ts`, `archetype-match.ts`: no `<=>` remains in the worker.
+  Postgres filters candidates. The worker opens their vectors and ranks them, then opens summaries
+  and themes only for the rows it returns. A user's query vector is no longer a SQL parameter.
+  `readRecallEvidence` answers `lookup_failed`, never `thin`, when a candidate's sealed value
+  cannot be read. The 22-row archetype corpus stays plaintext and is ranked in memory too, so a
+  part's vector never reaches Postgres. `hnsw.iterative_scan` is no longer set: nothing uses the
+  HNSW indexes on user tables now (step 15 drops them).
+- `sealing/shared-keyring.ts`, `sealing/enabled.ts`: the process keyring and the sealing switch,
+  split out of `hook.ts` so the read side (and the vault, GOO-1032) can use them without the DB
+  client. `hook.ts` re-exports `isSealingEnabled` unchanged.
+- Tests: unit tests for the codec, rounding, distance, opener and each reader. A new
+  `sealed-reads.integration.test.ts` rewrites one sealed summary under `app.seal_only` and checks
+  that the readers return the sealed copy. Worker unit suite 3757/3757; integration suite 347/347.
+- Still to do (step 9b): every other worker read of a sealed column (the stages, `db.ts`,
+  `withdrawalGate.ts`, resynthesis). These must move to the opener before the step 15 contract
+  migration drops plaintext. The plaintext fallback here goes with it. Worker deploy is manual,
+  after merge.
+
 ## 2026-10-15 — Same-name people stay apart and are asked about (GOO-1063)
 
 - `supabase/migrations/20261015000000_reconcile_person_name_guard.sql`: reconcile_person's GOO-938

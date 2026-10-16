@@ -286,3 +286,19 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **A failure that is not about keys stops the run.** The backfill counts a user's key failures
   (AWS refusals, shredded, missing or unreadable keys) and moves on. Any other error (database,
   connection, network, timeout) fails the call with a 500 before the cursor moves.
+
+## Implementation notes (GOO-1030) — 2026-10-16: step 9a, in-memory vector search
+
+- **Split.** Step 9 lands in two parts. 9a (GOO-1030) moves every `<=>` out of Postgres, including
+  `recallEvidence.ts`, which the plan did not name, and adds the shared opener. 9b moves the
+  remaining worker reads of sealed columns onto the opener. Both must land before step 15.
+- **Parity with `<=>`.** Ranking uses pgvector's arithmetic: halfvec send bytes, the query rounded
+  to binary16 through float32, and cosine distance clamped. No threshold was re-measured. The
+  existing integration suites (recall-threshold, archetype-floor, retrieval) pass unchanged.
+- **The corpus.** `parts_knowledge_base` stays plaintext as decided, but `nearestArchetype` ranks it
+  in memory too. Otherwise a user part's vector would be bound as a `<=>` literal, and a bound
+  vector can reach auto_explain or pg_stat_statements.
+- **Fallback until step 15.** A sealed value that does not open falls back to its plaintext, so a
+  KMS outage degrades nothing today. Recall alone treats an unreadable value with no plaintext as
+  `lookup_failed`, never as a missing row. Step 15 removes the fallback with the columns.
+

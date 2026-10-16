@@ -1,6 +1,6 @@
 import { sql } from "./db.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "./embedding-width.ts";
-import { toVectorLiteral } from "./llm.ts";
+import { decodeHalfvec, nearest } from "./vector-search.ts";
 
 /**
  * Nearest archetype in the shared IFS corpus, for grounding a rename suggestion (GOO-363).
@@ -88,11 +88,11 @@ export function formatArchetypeHint(match: ArchetypeMatch): string {
   return `resembles the archetype "${match.name}" (${match.roleCategory})`;
 }
 
-interface MatchRow {
+interface CorpusRow {
   name: string;
   role_category: string;
-  // postgres.js returns a numeric expression as a string.
-  similarity: string | number;
+  /** `halfvec_send` of the corpus row's embedding. */
+  vector: Uint8Array;
 }
 
 /**
@@ -103,34 +103,32 @@ interface MatchRow {
  * what shipped before this — degrading to it is correct, and losing the whole stage over
  * a similarity lookup is not.
  *
- * `<=>` is cosine DISTANCE in pgvector, so similarity is 1 minus it.
+ * The corpus is shared, non-user text and stays plaintext (decision 031 "Embeddings"), but
+ * `embedding` is a user part's vector, which must not reach Postgres as a `<=>` literal. So the
+ * corpus's ~22 rows are read and ranked here (GOO-1030), by the cosine distance `<=>` computed;
+ * similarity is 1 minus it.
  */
 export async function nearestArchetype(embedding: number[]): Promise<ArchetypeMatch | null> {
   if (embedding.length === 0) return null;
-  const literal = toVectorLiteral(embedding);
   try {
-    const rows = await sql.begin(async (tx) => {
-      await tx`set local hnsw.iterative_scan = strict_order`;
-      // The selected width's column (embedding-width.ts); the corpus is embedded at that
-      // width by corpus-embeddings.ts.
-      const vector = tx(embeddingColumns.vector);
-      return tx<MatchRow[]>`
-        select name,
-               role_category::text as role_category,
-               1 - (${vector} <=> ${literal}::extensions.halfvec) as similarity
-          from public.parts_knowledge_base
-         where user_id is null
-           and source = 'corpus'
-           and ${vector} is not null
-         order by ${vector} <=> ${literal}::extensions.halfvec
-         limit 1
-      `;
-    });
-    const row = rows[0];
-    if (!row) return null;
-    const similarity = Number(row.similarity);
+    // The selected width's column (embedding-width.ts); the corpus is embedded at that
+    // width by corpus-embeddings.ts.
+    const vector = sql(embeddingColumns.vector);
+    const rows = await sql<CorpusRow[]>`
+      select name,
+             role_category::text as role_category,
+             extensions.halfvec_send(${vector}) as vector
+        from public.parts_knowledge_base
+       where user_id is null
+         and source = 'corpus'
+         and ${vector} is not null
+    `;
+    const candidates = rows.map((row) => ({ row, vector: decodeHalfvec(row.vector) }));
+    const [best] = nearest(embedding, candidates, { limit: 1 });
+    if (!best) return null;
+    const similarity = 1 - best.distance;
     if (!passesFloor(similarity)) return null;
-    return { name: row.name, roleCategory: row.role_category, similarity };
+    return { name: best.item.row.name, roleCategory: best.item.row.role_category, similarity };
   } catch (err) {
     console.warn("nearestArchetype failed (non-fatal), continuing without grounding", err);
     return null;

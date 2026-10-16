@@ -10,7 +10,10 @@ import { describe, expect, it } from "vitest";
  *
  * - **Decryption is confined.** `open`/`openText` (crypto/field.ts) are imported only by the
  *   modules listed here. A new caller must be added on purpose, with review of where its output
- *   goes. Until step 9 the only one is the vault codec, which answers the caller's own request.
+ *   goes. The vault codec answers the caller's own request. Since step 9 (GOO-1030) the worker's
+ *   read side, sealing/opener.ts, opens values for the pipeline: it returns them to its callers
+ *   (prompts and ranking, as the plaintext columns were used before) and reports failures by
+ *   error code only.
  * - **The sealer core does not log.** sealer.ts and seal-values.ts handle plaintext bytes; they
  *   return counts and SQLSTATEs, and only hook.ts reports, by code.
  * - **Telemetry has no free text.** The `llm_calls` and `worker_job_runs` inserts write exactly
@@ -30,7 +33,7 @@ function sourceFiles(dir: string): string[] {
 const files = sourceFiles(SRC).map((path) => ({ rel: relative(SRC, path), text: readFileSync(path, "utf8") }));
 
 /** Modules allowed to import a decrypting function. */
-const DECRYPT_ALLOWLIST = ["crypto/index.ts", "vault/codec.ts"];
+const DECRYPT_ALLOWLIST = ["crypto/index.ts", "vault/codec.ts", "sealing/opener.ts"];
 
 /** `import { ..., open, ... } from ".../crypto/field.ts"` or the crypto index. */
 function importsDecrypt(text: string): boolean {
@@ -60,6 +63,13 @@ describe("no plaintext-derived output", () => {
     expect(importsDecrypt('import { open, seal } from "../crypto/field.ts";')).toBe(true);
     expect(importsDecrypt('import { openText as reveal } from "../crypto/index.ts";')).toBe(true);
     expect(importsDecrypt('import { seal } from "../crypto/field.ts";')).toBe(false);
+  });
+
+  it("the opener reports by code only, never a value it opened", () => {
+    const text = files.find((f) => f.rel === "sealing/opener.ts")?.text ?? "";
+    const calls = [...text.matchAll(/(?:console\.\w+|captureError)\(([^;]*)\);/g)].map((m) => m[1] as string);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) expect(args).not.toMatch(/\b(?:plain|sealed|field|bytes|value|opened)\b/);
   });
 
   it("the sealer core neither logs nor reports", () => {

@@ -1,6 +1,3 @@
-import { createDynamoKeyStore, createKmsPort } from "../crypto/aws-adapters.ts";
-import { createAwsJsonClient } from "../crypto/aws-json.ts";
-import { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { sql } from "../db.ts";
 import { type EmbedHasher, legacyHasher } from "../embedding-cache.ts";
@@ -11,6 +8,8 @@ import { isUuid } from "../util.ts";
 import { backfillEncrypt } from "./backfill.ts";
 import type { BackfillHttpDeps } from "./backfill-http.ts";
 import { pendingCounts, pendingUsers, sealUser, type UserSealResult } from "./sealer.ts";
+import { isSealingEnabled, type SealingEnv } from "./enabled.ts";
+import { resetSharedKeyringForTests, sharedKeyring } from "./shared-keyring.ts";
 
 /**
  * The drains' entry point to dual-write (decision 031 step 6, GOO-1027).
@@ -27,21 +26,7 @@ import { pendingCounts, pendingUsers, sealUser, type UserSealResult } from "./se
  * can quote what it was given.
  */
 
-export type SealingEnv = Readonly<Record<string, string | undefined>>;
-
-export function isSealingEnabled(env: SealingEnv = process.env): boolean {
-  return env.CONTENT_SEALING_ENABLED === "true";
-}
-
-let keyring: Keyring | null = null;
-
-function sharedKeyring(): Keyring {
-  if (keyring === null) {
-    const call = createAwsJsonClient();
-    keyring = new Keyring({ kms: createKmsPort(call), store: createDynamoKeyStore(call) });
-  }
-  return keyring;
-}
+export { isSealingEnabled, type SealingEnv };
 
 export { failureCode };
 
@@ -128,6 +113,5 @@ export function backfillHttpDeps(env: SealingEnv = process.env): BackfillHttpDep
 /** For tests: forget what was reported and drop the shared keyring. */
 export function resetSealingForTests(): void {
   reported.clear();
-  keyring?.clear();
-  keyring = null;
+  resetSharedKeyringForTests();
 }

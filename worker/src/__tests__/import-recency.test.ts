@@ -83,7 +83,7 @@ describe("similarity echoes carry the date the writing belongs to", () => {
 
     // The echo date is a CASE under the created_at key. Its parts are checked, not its spelling,
     // so reordering the two conditions still passes.
-    const echoDate = query("select id, summary, themes").match(
+    const echoDate = query("select id, summary, summary_enc, themes").match(
       /\bcase\s+when\s+(.+?)\s+then\s+null\s+else\s+(.+?)\s+end\s+as\s+created_at\b/i,
     );
     expect(echoDate, "a CASE that yields null in one branch, aliased created_at").not.toBeNull();

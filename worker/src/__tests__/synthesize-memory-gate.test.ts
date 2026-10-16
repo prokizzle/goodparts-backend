@@ -188,11 +188,16 @@ beforeEach(() => {
   current = { summary: "Before", key_insights: ["Old pattern"], recurring_themes: [], trigger_patterns: [] };
   latestRow = { summary: "Synthetic latest summary", themes: ["rest", "sleep"], written_at: "2026-09-20T08:00:00Z" };
   setActive(["Old pattern"]);
-  sqlMock.mockImplementation(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+  sqlMock.mockImplementation((strings: TemplateStringsArray | string, ...values: unknown[]) => {
+    // postgres.js' identifier helper (retrieval.ts names its vector columns with it).
+    if (typeof strings === "string") return { identifier: strings };
+    return recordOuter(strings, values);
+  });
+  const recordOuter = async (strings: TemplateStringsArray, values: unknown[]) => {
     const text = flat(strings);
     outer.push({ text, values });
     return routeOuter(text, values);
-  });
+  };
   sqlMock.begin = vi.fn(async (transaction: (tx: Mock) => Promise<void>) => {
     const tx = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
       const text = flat(strings);
@@ -788,7 +793,8 @@ describe("echo retrieval bound", () => {
     vi.mocked(chat).mockResolvedValue(insightReply([]));
     await synthesizeMemoryStage.run({ ...ctx(), embedding: [0.1, 0.2] });
 
-    const query = inner.find((r) => r.text.includes("from public.entries") && r.text.includes("<=>"))!;
+    // GOO-1030: the echo read ranks in memory, outside a transaction; it selects the vectors.
+    const query = outer.find((r) => r.text.includes("from public.entries") && r.text.includes("halfvec_send"))!;
     expect(query).toBeDefined();
     const bound = new Date("2026-09-13T08:00:00Z").getTime();
     expect(query.values.filter((v) => v instanceof Date && v.getTime() === bound).length).toBeGreaterThanOrEqual(2);

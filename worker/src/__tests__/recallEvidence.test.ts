@@ -14,6 +14,10 @@ import {
   isRecallProvenance,
   readRecallEvidence,
 } from "../recallEvidence.ts";
+import { seal, sealText } from "../crypto/field.ts";
+import { KeySet } from "../crypto/keyset.ts";
+import { encodeHalfvec } from "../vector-search.ts";
+import { FIXED_DEK } from "./crypto/fakes.ts";
 
 /**
  * readRecallEvidence without a database (GOO-789). The SQL itself is covered by
@@ -147,7 +151,7 @@ describe("readRecallEvidence lookup", () => {
   });
 
   it("reports a withdrawn account and never reads its entries", async () => {
-    const { tx, calls } = fakeTx([[], [], [], [{ user_id: USER }]]);
+    const { tx, calls } = fakeTx([[], [], [{ user_id: USER }]]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
     await expect(readRecallEvidence(USER, vector(), 5)).resolves.toEqual({ ok: false, reason: "withdrawn" });
@@ -156,63 +160,151 @@ describe("readRecallEvidence lookup", () => {
     expect(calls.some((c) => c.text.includes("public.entries"))).toBe(false);
   });
 
-  it("sets its timeouts and scan mode, caps the limit, and drops an unknown provenance", async () => {
+  it("sets its timeouts, caps the limit, and drops an unknown provenance", async () => {
     const rows = [
-      { id: "a", summary: "one", themes: null, provenance: "take", written_at: null, distance: 0.2 },
-      { id: "b", summary: "two", themes: [], provenance: "therapy_notes", written_at: null, distance: 0.3 },
-      { id: "c", summary: "three", themes: ["x"], provenance: "journal_export", written_at: null, distance: "0.4" },
+      candidate("a", "one", "take", 0.2),
+      candidate("b", "two", "therapy_notes", 0.3),
+      candidate("c", "three", "journal_export", 0.4, ["x"]),
     ];
-    const { tx, calls, identifiers } = fakeTx([[], [], [], [], rows]);
+    const { tx, calls, identifiers } = fakeTx([[], [], [], rows]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
-    const read = await readRecallEvidence(USER, vector(), 500);
+    const read = await readRecallEvidence(USER, vector(), 500, PLAIN_ONLY);
     // The worker's one column (GOO-874, GOO-887): never the legacy 1536 one.
-    expect(identifiers).toEqual(["e.embedding_1024"]);
+    expect(identifiers).toEqual(["e.embedding_1024", "e.embedding_1024_enc"]);
 
-    expect(read).toEqual({ ok: true, rows: [rows[0], { ...rows[2], distance: 0.4 }] });
+    expect(read.ok).toBe(true);
+    const kept = read.ok ? read.rows : [];
+    expect(kept.map((r) => [r.id, r.summary, r.themes, r.provenance])).toEqual([
+      ["a", "one", null, "take"],
+      ["c", "three", ["x"], "journal_export"],
+    ]);
+    expect(kept[0]!.distance).toBeCloseTo(0.2, 2);
+    expect(kept[1]!.distance).toBeCloseTo(0.4, 2);
     const text = calls.map((c) => c.text).join("\n");
     expect(text).toContain("lock_timeout = '2s'");
     expect(text).toContain("statement_timeout = '5s'");
-    expect(text).toContain("hnsw.iterative_scan = strict_order");
     expect(text).toContain("status = 'enriched'");
-    const entryQuery = calls[calls.length - 1];
-    expect(entryQuery.values).toContain(RECALL_EVIDENCE_LIMIT);
-    expect(entryQuery.values).toContain(RECALL_MAX_DISTANCE);
+    const entryQuery = calls[calls.length - 1]!;
     expect(entryQuery.values).toContainEqual([...RECALL_PROVENANCE]);
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("keeps a smaller limit as given", async () => {
-    const rows = [
-      { id: "a", summary: "one", themes: null, provenance: "take", written_at: null, distance: 0.1 },
-      { id: "b", summary: "two", themes: null, provenance: "take", written_at: null, distance: 0.5 },
-    ];
-    const { tx, calls } = fakeTx([[], [], [], [], rows]);
+  // GOO-1030: the question's vector is never a query parameter; ranking runs in the worker.
+  it("binds no question vector and no distance", async () => {
+    const { tx, calls } = fakeTx([[], [], [], []]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
-    await expect(readRecallEvidence(USER, vector(), 3)).resolves.toEqual({ ok: true, rows });
-    expect(calls[calls.length - 1].values).toContain(3);
+    await readRecallEvidence(USER, vector(0.0123), 5, PLAIN_ONLY);
+
+    const text = calls.map((c) => c.text).join("\n");
+    expect(text).not.toContain("<=>");
+    expect(JSON.stringify(calls.map((c) => c.values))).not.toContain("0.0123");
+    expect(calls[calls.length - 1]!.values).not.toContain(RECALL_MAX_DISTANCE);
+  });
+
+  it("caps the rows at RECALL_EVIDENCE_LIMIT, nearest first", async () => {
+    const rows = Array.from({ length: RECALL_EVIDENCE_LIMIT + 5 }, (_, i) =>
+      candidate(`r${i}`, `s${i}`, "take", 0.7 - i * 0.02),
+    );
+    const { tx } = fakeTx([[], [], [], rows]);
+    begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
+
+    const read = await readRecallEvidence(USER, vector(), 500, PLAIN_ONLY);
+    const ids = read.ok ? read.rows.map((r) => r.id) : [];
+    expect(ids).toHaveLength(RECALL_EVIDENCE_LIMIT);
+    expect(ids[0]).toBe(`r${RECALL_EVIDENCE_LIMIT + 4}`);
+  });
+
+  it("keeps a smaller limit as given", async () => {
+    const rows = [candidate("a", "one", "take", 0.1), candidate("b", "two", "take", 0.5), candidate("c", "three", "take", 0.6)];
+    const { tx } = fakeTx([[], [], [], rows]);
+    begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
+
+    const read = await readRecallEvidence(USER, vector(), 2, PLAIN_ONLY);
+    expect(read.ok ? read.rows.map((r) => r.id) : read).toEqual(["a", "b"]);
   });
 
   it("returns fewer related rows than the minimum as thin, not as a result or a failure", async () => {
     expect(RECALL_MIN_EVIDENCE_ROWS).toBe(2);
-    const row = { id: "a", summary: "one", themes: null, provenance: "take", written_at: null, distance: 0.1 };
-    const { tx } = fakeTx([[], [], [], [], [row]]);
+    const { tx } = fakeTx([[], [], [], [candidate("a", "one", "take", 0.1)]]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
-    await expect(readRecallEvidence(USER, vector(), 5)).resolves.toEqual({ ok: false, reason: "thin" });
+    await expect(readRecallEvidence(USER, vector(), 5, PLAIN_ONLY)).resolves.toEqual({ ok: false, reason: "thin" });
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it("does not count rows beyond the distance floor, or with no readable distance, toward the minimum", async () => {
+  it("does not count rows beyond the distance ceiling, or with no usable vector, toward the minimum", async () => {
     const rows = [
-      { id: "a", summary: "near", themes: null, provenance: "take", written_at: null, distance: 0.3 },
-      { id: "b", summary: "far", themes: null, provenance: "take", written_at: null, distance: RECALL_MAX_DISTANCE + 0.01 },
-      { id: "c", summary: "unreadable", themes: null, provenance: "take", written_at: null, distance: null },
+      candidate("a", "near", "take", 0.3),
+      candidate("b", "far", "take", RECALL_MAX_DISTANCE + 0.05),
+      { ...candidate("c", "zero", "take", 0.1), vector: encodeHalfvec(new Array<number>(RECALL_EMBEDDING_DIM).fill(0)) },
     ];
-    const { tx } = fakeTx([[], [], [], [], rows]);
+    const { tx } = fakeTx([[], [], [], rows]);
     begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
 
-    await expect(readRecallEvidence(USER, vector(), 5)).resolves.toEqual({ ok: false, reason: "thin" });
+    await expect(readRecallEvidence(USER, vector(), 5, PLAIN_ONLY)).resolves.toEqual({ ok: false, reason: "thin" });
+  });
+
+  it("opens sealed rows with the owner's keys", async () => {
+    const keys = KeySet.fromDek(FIXED_DEK, USER, 1);
+    const rows = [sealedCandidate(keys, "a", "one", 0.1), sealedCandidate(keys, "b", "two", 0.2)];
+    const { tx } = fakeTx([[], [], [], rows]);
+    begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
+
+    const read = await readRecallEvidence(USER, vector(), 5, { enabled: true, keysFor: async () => keys });
+    expect(read.ok ? read.rows.map((r) => [r.id, r.summary, r.themes]) : read).toEqual([
+      ["a", "one", ["sealed"]],
+      ["b", "two", ["sealed"]],
+    ]);
+  });
+
+  it("is a failed lookup, never thin, when sealed rows cannot be opened and have no plaintext", async () => {
+    const keys = KeySet.fromDek(FIXED_DEK, USER, 1);
+    const rows = [sealedCandidate(keys, "a", "one", 0.1), sealedCandidate(keys, "b", "two", 0.2)];
+    const { tx } = fakeTx([[], [], [], rows]);
+    begin.mockImplementationOnce((fn: (t: unknown) => unknown) => fn(tx));
+
+    const unavailable = { enabled: true, keysFor: async () => Promise.reject(new Error("AccessDenied")) };
+    await expect(readRecallEvidence(USER, vector(), 5, unavailable)).resolves.toEqual({
+      ok: false,
+      reason: "lookup_failed",
+    });
   });
 });
+
+const PLAIN_ONLY = { enabled: false } as const;
+
+/** A unit vector at `distance` (cosine) from the all-equal direction `vector()` points in. */
+function vectorAt(distance: number): number[] {
+  const similarity = 1 - distance;
+  const across = Math.sqrt(Math.max(0, 1 - similarity * similarity));
+  const unit = 1 / Math.sqrt(RECALL_EMBEDDING_DIM);
+  // The alternating pattern sums to zero, so it is orthogonal to the all-equal direction.
+  return Array.from({ length: RECALL_EMBEDDING_DIM }, (_, i) => unit * (similarity + across * (i % 2 === 0 ? 1 : -1)));
+}
+
+function candidate(id: string, summary: string, provenance: string, distance: number, themes: string[] | null = null) {
+  return {
+    id,
+    summary,
+    summary_enc: null,
+    themes,
+    themes_enc: null,
+    provenance,
+    written_at: null,
+    vector: encodeHalfvec(vectorAt(distance)),
+    vector_enc: null,
+  };
+}
+
+function sealedCandidate(keys: KeySet, id: string, summary: string, distance: number) {
+  return {
+    ...candidate(id, "", "take", distance),
+    summary: null,
+    summary_enc: sealText(keys, { table: "entries", column: "summary" }, summary),
+    themes_enc: sealText(keys, { table: "entries", column: "themes" }, '["sealed"]'),
+    vector: null,
+    vector_enc: seal(keys, { table: "entries", column: "embedding_1024" }, encodeHalfvec(vectorAt(distance))),
+  };
+}

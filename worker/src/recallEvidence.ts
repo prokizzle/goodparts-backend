@@ -1,7 +1,8 @@
 import { sql } from "./db.ts";
 import { BEDROCK_WIDTH, embeddingColumns, isEmbeddingOfWidth, type EmbeddingWidth } from "./embedding-width.ts";
-import { toVectorLiteral } from "./llm.ts";
+import { type ContentOpener, type OpenerDeps, openerFor } from "./sealing/opener.ts";
 import { isUuid } from "./util.ts";
+import { nearest } from "./vector-search.ts";
 
 /**
  * The evidence read for grounded recall (GOO-789, under GOO-650): a user's own completed entries,
@@ -36,6 +37,12 @@ import { isUuid } from "./util.ts";
  *
  * Nothing is logged but the user id and the error's code and message: never the question's
  * vector, a summary, or the query's bound parameters (app decision 029).
+ *
+ * Ranking runs in the worker (decision 031, GOO-1030): Postgres returns every candidate's sealed
+ * vector, summary and themes, the opener opens them, and vector-search.ts applies the same cosine
+ * distance and ceiling `<=>` did. The question's vector never reaches Postgres. A sealed value that
+ * neither opens nor has a plaintext copy is `lookup_failed`, not a missing row: dropping it would
+ * turn a key outage into `thin`.
  */
 
 /** Where an entry's words came from: a take, an older import with no entry_imports row, or its class. */
@@ -139,23 +146,65 @@ function describeError(err: unknown): { code?: unknown; message: string } {
   return { message: String(err) };
 }
 
+/** One candidate as the query returns it: sealed values beside their plaintext copies. */
+interface CandidateRow {
+  id: string;
+  summary: string | null;
+  summary_enc: Uint8Array | null;
+  themes: string[] | null;
+  themes_enc: Uint8Array | null;
+  provenance: RecallProvenance;
+  written_at: Date | string | null;
+  vector: Uint8Array | null;
+  vector_enc: Uint8Array | null;
+}
+
+const SUMMARY = { table: "entries", column: "summary" } as const;
+const THEMES = { table: "entries", column: "themes" } as const;
+const VECTOR = { table: "entries", column: embeddingColumns.vector } as const;
+
+function asThemes(value: unknown): string[] | null {
+  return Array.isArray(value) && value.every((t) => typeof t === "string") ? value : null;
+}
+
+/**
+ * The nearest `limit` candidates within RECALL_MAX_DISTANCE, opened, or null when any value a
+ * candidate needs could not be read. Synchronous: the opener's keys are good only until an await.
+ */
+function rankOpened(
+  opener: ContentOpener,
+  rows: readonly CandidateRow[],
+  embedding: number[],
+  limit: number,
+): RecallEvidenceRow[] | null {
+  const candidates = rows.map((row) => ({ row, vector: opener.vector(VECTOR, row.vector_enc, row.vector) }));
+  if (opener.unreadable > 0) return null;
+  const out: RecallEvidenceRow[] = [];
+  for (const { item, distance } of nearest(embedding, candidates, { limit, maxDistance: RECALL_MAX_DISTANCE })) {
+    const { row } = item;
+    const summary = opener.text(SUMMARY, row.summary_enc, row.summary);
+    const themes = asThemes(opener.json<unknown>(THEMES, row.themes_enc, row.themes));
+    if (summary === null) continue;
+    out.push({ id: row.id, summary, themes, provenance: row.provenance, written_at: row.written_at, distance });
+  }
+  return opener.unreadable > 0 ? null : out;
+}
+
 export async function readRecallEvidence(
   userId: string,
   embedding: number[],
   limit: number,
+  openerDeps: OpenerDeps = {},
 ): Promise<RecallEvidenceRead> {
   if (!isValidInput(userId, embedding, limit)) return INVALID_INPUT;
-  const literal = toVectorLiteral(embedding);
   const capped = Math.min(limit, RECALL_EVIDENCE_LIMIT);
   const provenance = [...RECALL_PROVENANCE];
 
   try {
-    return (await sql.begin(async (tx) => {
+    const read = (await sql.begin(async (tx) => {
       // A user is waiting on this read, so a lock or a slow plan fails fast and visibly.
       await tx`set local lock_timeout = '2s'`;
       await tx`set local statement_timeout = '5s'`;
-      // See retrieval.ts: a filtered HNSW scan may otherwise under-return quietly.
-      await tx`set local hnsw.iterative_scan = strict_order`;
 
       // The same predicate as collectionGate (withdrawalGate.ts).
       const withdrawn = await tx`
@@ -172,27 +221,34 @@ export async function readRecallEvidence(
       // The selected width's column (embedding-width.ts). An entry embedded only at the other
       // width is left out, never compared across models.
       const vector = tx(`e.${embeddingColumns.vector}`);
-      const rows = await tx<RecallEvidenceRow[]>`
-        select e.id, e.summary, e.themes,
+      const vectorEnc = tx(`e.${embeddingColumns.vector}_enc`);
+      return tx<CandidateRow[]>`
+        select e.id, e.summary, e.summary_enc, e.themes, e.themes_enc,
                coalesce(i.source_kind, e.source) as provenance,
                case when e.source = 'import' and e.occurred_at is null then null
                     else coalesce(e.occurred_at, e.created_at) end as written_at,
-               (${vector} <=> ${literal}::extensions.halfvec) as distance
+               extensions.halfvec_send(${vector}) as vector,
+               ${vectorEnc} as vector_enc
           from public.entries e
           left join public.entry_imports i on i.id = e.import_id
          where e.user_id = ${userId}
            and e.status = 'enriched'
            -- GOO-1040: an entry under a begun delete is never recall evidence.
            and e.deleting_at is null
-           and ${vector} is not null
-           and e.summary is not null
+           and (${vector} is not null or ${vectorEnc} is not null)
+           and (e.summary is not null or e.summary_enc is not null)
            and coalesce(i.source_kind, e.source) = any(${provenance}::text[])
-           and (${vector} <=> ${literal}::extensions.halfvec) <= ${RECALL_MAX_DISTANCE}
-         order by ${vector} <=> ${literal}::extensions.halfvec
-         limit ${capped}
       `;
-      return related(rows);
-    })) as RecallEvidenceRead;
+    })) as RecallEvidenceRead | CandidateRow[];
+    if (!Array.isArray(read)) return read;
+    const opener = await openerFor(
+      userId,
+      read.flatMap((r) => [r.vector_enc, r.summary_enc, r.themes_enc]),
+      openerDeps,
+    );
+    // No await from here: the opener's keys are only good until the next one (opener.ts).
+    const rows = rankOpened(opener, read, embedding, capped);
+    return rows === null ? LOOKUP_FAILED : related(rows);
   } catch (err) {
     console.warn("readRecallEvidence failed", userId, describeError(err));
     return LOOKUP_FAILED;
