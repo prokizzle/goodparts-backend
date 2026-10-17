@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-16 — Chunk-built Shanks meditations run at least 10 minutes (SAT-143)
+
+- Cross-surface, two parts:
+  - App: the shared BecomingOne code floors a chunk-built Shanks meditation at 10:00, padded
+    with silence. It changes the length shown in the catalog and the length played.
+    (`apps/becomingone/src/playback/chunkFloor.ts`; Shanks only.)
+  - Publishing: `tools/meditation-pipeline/publish.py` writes a chunk-built meditation's
+    `duration` as at least `CHUNK_SESSION_FLOOR_SECONDS` (600).
+- Whole-audio meditations, talks and one-chunk meditations are exempt, in the app and in
+  `publish.py` alike (`MIN_FLOORED_CHUNKS` = 2). Android pads silence only between chunks, so a
+  lone chunk ends with its speech. A trailing-silence port to Android would lift this; that is
+  native code for a store build. SAT-142's minimum gap stays open as one constant
+  that is 0 for now.
+- Ships by OTA (`src/` only, no lockfile). Rows already published keep their stored duration; the
+  app floors them as it reads them.
+
 ## 2026-10-16 — backend/firebase builds only deployed code; decision 018's function count (SIM-217)
 
 - `backend/firebase/functions/tsconfig.json` excludes `src/__tests__` and `*.test.ts`, so `npm run
@@ -20,7 +36,6 @@
   its data-collection baseline. `scripts/check-licenses.mjs` gains a reviewed exception for the
   `sentry` CLI (FSL-1.1-Apache-2.0), scoped to the worker lockfile. Details are in the backend
   changelog. Ship: a manual worker deploy; no app fingerprint changes.
-
 ## 2026-10-15 — Person merge prompts ask Same person / Different people (GOO-1063)
 
 - Cross-surface: the GoodParts app's person pairs ask "Same person" / "Different people", its Needs
