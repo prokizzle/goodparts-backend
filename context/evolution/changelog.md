@@ -41,6 +41,17 @@
 - Decision 031 records Nick's 2026-10-17 decisions (Q1–Q5) and the five-PR plan.
 - Deploy order: the migration is additive and safe under the deployed worker. Merge it, confirm it
   applied, then deploy the worker by hand.
+## 2026-10-17 — An account's deletion residue leaves out the content-key kinds (GOO-1125)
+
+- `supabase/migrations/…_delete_account_residue_key_kinds.sql`: `delete_account_core` no longer
+  counts `content_key` or `claim_rekey` rows in the residue that `delete_account()` returns and
+  `operator_delete_account`'s receipt reports. Content-key shredding does not gate a delete's
+  fulfilment (2026-10-16). The rows stay registered for the worker. The filter names the two kinds
+  it leaves out, so a provider kind added later is still counted.
+- `supabase/tests/delete_account_residue_key_kinds_test.sql`: a claim destination with pending
+  `claim_rekey` and `content_key` rows reports only the storage object it is still owed.
+- Merge before `CONTENT_SEALING_ENABLED` is turned on in production. Until a worker admits the key
+  kinds, no such row reaches the register, so no count changes.
 
 ## 2026-10-16 — Worker reads open every sealed column (GOO-1120, encryption 9b/17)
 

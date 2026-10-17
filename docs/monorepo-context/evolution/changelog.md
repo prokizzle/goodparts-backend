@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-17 — An account's deletion residue leaves out the content-key kinds (GOO-1125)
+
+- Backend: `delete_account_core` no longer counts `content_key` or `claim_rekey` rows in the
+  residue that `delete_account()` and `operator_delete_account` report. Content-key shredding does
+  not gate a delete. See `backend/context/evolution/changelog.md`.
+- goodparts-web: GOO-654-LAUNCH.md says the same about what the residue counts. Docs only there.
+
 ## 2026-10-17 — BecomingOne build 30's backend is unconfirmed; the Firestore hand-stop stays as a precaution (BOI-31)
 
 - Cross-surface docs correct #1080. GOO-654-LAUNCH.md and ADR 021 said build 30 saves reflections
