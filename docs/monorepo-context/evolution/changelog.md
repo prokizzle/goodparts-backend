@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-16 — BecomingOne withdrawal hand-stop limited to build 30; shredding does not gate deletion (BOI-31)
+
+- Cross-surface docs: GOO-654-LAUNCH.md and ADR 021 no longer say every BecomingOne build syncs
+  reflections to Firestore. Since BOI-42, reflections and session history stay on the phone and
+  are written to neither backend. A `becomingone` or `all` withdrawal needs the Firestore hand-stop
+  only for TestFlight build 30 and earlier. Build 30 is the only old build TestFlight still
+  serves, and it expires on 2027-01-06.
+- The runbook's check for a fulfilled `delete` request leaves `content_key` and `claim_rekey`
+  out of the `vendor_erasure_inbox` query (GOO-1035), and so does the sweep's settle note. Content-key
+  shredding does not gate a deletion (Nick, 2026-10-16); it is revisited at encryption step 15
+  (GOO-1036). Docs only.
+
 ## 2026-10-16 — A push points every GoodParts device at a security notice (GOO-920)
 
 - Cross-surface, closing breach runbook Gap 1's push:
@@ -49,7 +61,6 @@
   `feeling-mindful/feeling-mindful-backend`. Its `functions/src/index.ts` on `main` exports 24, so
   it was 23 others, as the SIM-212 trim commit (`830b28a9d`) already said.
 - Nothing deployed.
-
 ## 2026-10-16 — Worker Sentry 11.8.0 and its FSL licence exception (GOO-801)
 
 - Cross-surface: `backend/worker` moves to `@sentry/node` 11.8.0, with `queues: false` added to
