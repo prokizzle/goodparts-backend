@@ -175,8 +175,10 @@ The full notice behind the link is template 1, unchanged.
 
 ## 3. Push text
 
-It carries no health information or detail and points to the full notice. Push copy goes in a
-new `PUSH_COPY.notice` (runbook Gaps 1).
+It carries no health information or detail and points to the full notice. It is
+`PUSH_COPY.notice` in `backend/worker/src/push.ts` (GOO-920), sent as a title and a body: "An
+important notice about your GoodParts account" / "Open the app to read it." Publishing a GoodParts
+notice sends it; see the runbook's In-app security notice section.
 
 - **Push:**
   > An important notice about your [APP NAME] account. Open the app to read it.

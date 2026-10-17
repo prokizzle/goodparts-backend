@@ -692,7 +692,19 @@ select public.operator_publish_security_notice(<id>, 'nick');
 ```
 
    The notice is a draft until it is published, and shows from `starts_at` (default: now). An
-   acknowledgement is refused before `starts_at`, so none predates delivery. The link, if any,
+   acknowledgement is refused before `starts_at`, so none predates delivery.
+
+   **Publishing also sends the push (GOO-920).** Within a minute of `starts_at`, the worker pushes
+   a GoodParts notice once to every device with a push token, with template 3's text and nothing
+   else: "An important notice about your GoodParts account" / "Open the app to read it." A tap
+   opens the app, which shows the banner. There is no separate push step, so publish only when
+   the push should go too. The worker records the send in `public.security_notice_pushes` (step
+   2). A batch Expo does not answer is tried again in the same pass, up to three tries, and then
+   counts in `failed`; only that batch goes again. A send Expo accepted nothing of (Expo down) is
+   left unrecorded and tried again after ten minutes; the third attempt is recorded whatever
+   happened. A send the worker never finished (it died mid-send) is retried to everyone after ten
+   minutes, at most three attempts. Only
+   GoodParts registers push tokens, so a notice for another app sends no push. The link, if any,
    must be https on `goodparts.ai` or `feelingmindful.com`. Only one notice per app can be live;
    publishing a second is refused until the first is retired. A notice whose `ends_at` has
    passed cannot be published.
@@ -710,6 +722,24 @@ select public.operator_publish_security_notice(<id>, 'nick');
      left join public.security_notice_acks a on a.notice_id = n.id
     where n.id = <id> group by n.id;
    ```
+
+   The push's counts sit next to them. `tokens` is how many devices it went to; `accepted` and
+   `failed` are Expo's answers; `unregistered` (counted in `failed`) were dead tokens, removed.
+   About 15 minutes later the worker reads Expo's receipts: `delivered` and `undelivered` are
+   Apple's and Google's answers, and `receipts_unknown` had none. If Expo does not answer, the
+   worker keeps the ids and asks again each minute; from 23 hours after the send it records what
+   it has and counts the rest unknown, and a send already past a day is recorded as all unknown.
+   A high `receipts_unknown` therefore means the receipts could not be read; record the ticket
+   counts for those. Record bounced (`failed` plus `undelivered`) as Phase 5 step 8 says.
+
+   ```sql
+   select notice_id, claimed_at, attempts, sent_at, tokens, accepted, failed, unregistered,
+          receipts_checked_at, delivered, undelivered, receipts_unknown
+     from public.security_notice_pushes where notice_id = <id>;
+   ```
+
+   No row a few minutes after `starts_at` means the worker is not running the push: check that it
+   is deployed with GOO-920 and look in Sentry for `noticePush`.
 
    The denominator is the accounts that could have seen it: those that existed when it was
    published and have not been deleted since. Report the delivery figure as acked / eligible,
@@ -836,7 +866,7 @@ region and account are in `breach-containment-recipes.md` § 1.
 | Vercel runtime logs | Web, connector, OAuth | Short, plan-dependent | Export immediately |
 | AssemblyAI dashboard | Transcript job metadata | Vendor-set | |
 | RevenueCat | Customer events, audit log | Vendor-set | |
-| Expo | Push receipts | Short | |
+| Expo | Push receipts | About a day | The worker copies a security notice push's receipt counts into `security_notice_pushes` (GOO-920) |
 | EAS | Build and update logs | 90 days | |
 | GitHub | Secret-scanning alerts, audit log, commit history | | Record the commit and exposure window |
 
@@ -903,14 +933,15 @@ scenarios, the expected answers and the rehearsal record.
 Each gap names the ticket to file or the existing ticket that covers it. None of these were filed
 by this change.
 
-1. **In-app notice: done by GOO-913, except push.** `public.security_notices` holds one live
+1. **In-app notice: done by GOO-913, push by GOO-920.** `public.security_notices` holds one live
    notice per app, written by service-role operator functions; `public.security_notice_acks`
    records each account's acknowledgement through `ack_security_notice` as delivery evidence,
    linked to the claiming account on an anonymous-to-signed-in claim and kept after deletion. The
    GoodParts app shows it as a banner until acknowledged (pure JS, OTA-safe). See
-   [In-app security notice](#in-app-security-notice). **Still open:** a neutral
-   `PUSH_COPY.notice` with no health content plus its sender, which needs a worker deploy
-   (GOO-920); a link back to the notice from Settings for 90 days; and the
+   [In-app security notice](#in-app-security-notice). Publishing a GoodParts notice also pushes
+   template 3's text to every push token, recorded with Expo's tickets and receipts in
+   `public.security_notice_pushes` (GOO-920). **Still open:** a link back to the notice from
+   Settings for 90 days; and the
    same banner in Simple Rituals, BecomingOne and Shanks (decision 021 Q4; the table's `app`
    column is ready for them); and per-user targeting, if an incident ever touches only a known
    set of accounts.

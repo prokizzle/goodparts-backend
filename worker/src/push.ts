@@ -53,9 +53,24 @@ export const PUSH_COPY = {
     title: "We couldn't finish your entry",
     body: 'Open GoodParts to try again.',
   },
+  /**
+   * A live security notice (GOO-920): breach-notice template 3, "An important notice about your
+   * [APP NAME] account. Open the app to read it.", as a title and a body. Nothing about the
+   * incident: the notice itself is in the app's banner (GOO-913). Sent by notice-push-sender.ts.
+   */
+  notice: {
+    title: 'An important notice about your GoodParts account',
+    body: 'Open the app to read it.',
+  },
 } as const;
 
-export type PushOutcome = keyof typeof PUSH_COPY;
+/** An entry push's outcome. The notice copy is not one: it has its own sender and data. */
+export type PushOutcome = 'completed' | 'failed';
+
+/** The security notice push's data (GOO-920); see notice-push.ts for why it has this shape. */
+export interface NoticePushData {
+  kind: 'security_notice';
+}
 
 /**
  * The Android notification channel the app creates at setup ("GoodParts", importance
@@ -66,7 +81,12 @@ export type PushOutcome = keyof typeof PUSH_COPY;
  */
 export const ANDROID_NOTIFICATION_CHANNEL_ID = 'default';
 
-export interface ExpoPushMessage {
+/** An entry push's data: the outcome only (GOO-866). */
+export interface EntryPushData {
+  outcome: PushOutcome;
+}
+
+export interface ExpoPushMessage<Data extends EntryPushData | NoticePushData = EntryPushData | NoticePushData> {
   to: string;
   title: string;
   body: string;
@@ -75,9 +95,9 @@ export interface ExpoPushMessage {
   /**
    * The outcome, and nothing that identifies an entry or a user (GOO-866). `entryId` is
    * deliberately absent, not empty: old app bundles treat a missing key as "open the app"
-   * and a present one as a route.
+   * and a present one as a route. A security notice push carries `NoticePushData` instead.
    */
-  data: { outcome: PushOutcome };
+  data: Data;
 }
 
 /**
@@ -100,7 +120,7 @@ export function isExpoPushToken(token: string): boolean {
 export function buildMessages(
   tokens: readonly string[],
   outcome: PushOutcome,
-): ExpoPushMessage[] {
+): ExpoPushMessage<EntryPushData>[] {
   const copy = PUSH_COPY[outcome];
   return tokens.filter(isExpoPushToken).map((to) => ({
     to,
@@ -121,14 +141,14 @@ export function buildMessages(
  * written. Unreachable from the sender, which always passes the default; this guards the
  * export, and the sender wraps everything anyway, so it cannot reach the pipeline.
  */
-export function batchMessages(
-  messages: readonly ExpoPushMessage[],
+export function batchMessages<Message extends ExpoPushMessage>(
+  messages: readonly Message[],
   size: number = MAX_MESSAGES_PER_REQUEST,
-): ExpoPushMessage[][] {
+): Message[][] {
   if (!Number.isInteger(size) || size < 1) {
     throw new RangeError(`batchMessages needs a positive integer size, got ${size}`);
   }
-  const batches: ExpoPushMessage[][] = [];
+  const batches: Message[][] = [];
   for (let index = 0; index < messages.length; index += size) {
     batches.push(messages.slice(index, index + size));
   }
@@ -138,6 +158,8 @@ export function batchMessages(
 /** One entry in Expo's `data` array — a ticket per message, in request order. */
 export interface ExpoTicket {
   status?: string;
+  /** The receipt id, on an `ok` ticket. */
+  id?: string;
   message?: string;
   details?: { error?: string };
 }

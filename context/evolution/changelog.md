@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-16 — The security notice push (GOO-920)
+
+- `worker/src/push.ts` adds `PUSH_COPY.notice` (breach-notice template 3) and `NoticePushData`.
+  `PushOutcome` is now the entry outcomes only, and `ExpoPushMessage` is generic over its data.
+- `worker/src/notice-push.ts`, new and pure: the notice messages, whose data is
+  `{ kind: 'security_notice' }` (no `outcome`, `entryId` or `type`, so no shipped app bundle routes
+  the tap), Expo ticket counts and receipt counts.
+- `worker/src/notice-push-sender.ts`, new: once a minute the worker claims each live GoodParts
+  notice with no push row, sends to every push token, prunes dead tokens and records the counts.
+  A batch Expo does not answer (timeout, socket error, 429 or 5xx) is tried again in the same pass
+  after 2 s and 10 s, then counts as failed; only that batch goes again, and the send is recorded
+  either way. A failed dead-token prune is reported and does not cost the record. 15 minutes after
+  the send it reads Expo's receipts and drops the ids once every request is answered; a failed
+  read keeps them for the next pass until 23 hours, then the rest count unknown, and a send past a
+  day is recorded as all unknown without a request. A claim no send finished (the worker died) is
+  retried after ten minutes, at most three attempts. Never throws.
+  From review: a send Expo accepted none of (Expo down) stays unrecorded so the next attempt tries
+  again, and the third attempt is recorded whatever happened. A long send renews its claim between
+  batches and records only while the claim is still its own (same attempts, no sent_at); a pass
+  that finds its claim taken stops. A batch mixing Expo projects (PUSH_TOO_MANY_EXPERIENCE_IDS) is
+  split and each project sent alone. A receipt id Expo leaves out (not ready) keeps the ids until
+  23 hours. A receipt-level DeviceNotRegistered prunes the token, through a receipt-to-token map in
+  the worker's memory only (at most a day, gone on restart; no token is stored in the table).
+  The migration resets its lock and statement timeouts at the end.
+- `index.ts` starts the poller beside the host sampler and stops it on shutdown.
+- Migration `*_security_notice_pushes.sql`: one row per notice, counts only, server-only
+  (service_role reads). New pgTAP `security_notice_pushes_test.sql`; a worker integration test
+  runs the claim, send, receipts and retry SQL against the table.
+- `scripts/provider-disclosure.test.mjs` now expects three `PUSH_COPY` strings and pins both push
+  data shapes.
+
 ## 2026-10-16 — The worker shreds deleted users' content keys, after any claim rekey (GOO-1035, decision 031 step 14)
 
 - `worker/src/content-key-erasure.ts`: `content_key` tombstones the user's DynamoDB key item
@@ -24,7 +55,6 @@
   - A transient failure of a key erasure no longer charges the row. That means AWS throttling, a 429 or 5xx, a call timeout, a dropped network call, or the database under load (`isTransientKeyError`).
   - Such a failure pauses both key kinds with the vendor backoff (30 s, doubling, capped at 15 min). It leaves them out of the work query until the pause ends, so a throttled KMS cannot spend a row's ten attempts in twenty seconds.
   - A rekey takes the drain pass's deadline. It stops before a sweep, and `sealUser` stops between committed chunks, once the deadline passes. It answers 'skipped', uncharged and still outstanding, so ten sweeps cannot hold the polling loop that transcription and the entry pipeline share.
-
 ## 2026-10-16 — Vault entry writes and import (GOO-1032, decision 031 step 11)
 
 - `worker/src/vault/writes.ts`: six write routes, off with the rest of the vault and wired to no
@@ -76,7 +106,6 @@
   PostgREST data exception (SQLSTATE 22xxx) is 400 `invalid_request`, not 502.
 - Known difference from the RPC alone: content checks run before state checks, so a request
   wrong on both counts gets the content code.
-
 ## 2026-10-16 — Separate pgmq payload mapping from database access
 
 - `worker/src/queue-messages.ts` owns normalization and mapping for pipeline, resynthesis, and

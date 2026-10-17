@@ -11,6 +11,7 @@ import { runAsJob } from "./observability.ts";
 import { initSentry, captureError, flushSentry, captureLoopCheckIn } from "./sentry.ts";
 import { healthResponse, LOOP_CHECK_IN_INTERVAL_MS, loopHealth, reportLoopCheckIn } from "./loop-health.ts";
 import { startHostSampler } from "./host-telemetry.ts";
+import { startNoticePushPoller } from "./notice-push-sender.ts";
 import { canCompleteTranscription, isUuid } from "./util.ts";
 import { isUserGoneFkError } from "./stage-health.ts";
 import { collectionGate, withholdCompletedTranscription } from "./withdrawalGate.ts";
@@ -640,6 +641,9 @@ if (shouldStartServer(process.env.VITEST)) {
   // Host CPU, memory, load and peak jobs in flight, one row a minute (GOO-995). Best-effort.
   const stopHostSampler = startHostSampler();
 
+  // Pushes each newly live security notice once, then reads its Expo receipts (GOO-920). Best-effort.
+  const stopNoticePush = startNoticePushPoller();
+
   const loop = runLoop().catch(async (err) => {
     console.error("worker: fatal loop error", err);
     captureError(err, { flow: "runLoop" });
@@ -653,6 +657,7 @@ if (shouldStartServer(process.env.VITEST)) {
     console.log(`worker: ${signal} received, shutting down`);
     stop();
     stopHostSampler();
+    stopNoticePush();
     server.close();
     // Bound the wait so we finish inside the host's 20-second Docker stop grace window
     // rather than risking a SIGKILL mid-flush.

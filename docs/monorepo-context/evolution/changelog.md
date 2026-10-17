@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-16 — A push points every GoodParts device at a security notice (GOO-920)
+
+- Cross-surface, closing breach runbook Gap 1's push:
+  - Worker: publishing a GoodParts security notice now sends one push to every push token, with
+    breach-notice template 3's text: "An important notice about your GoodParts account" / "Open
+    the app to read it." Its data is `{ kind: 'security_notice' }` and nothing else
+    (`backend/worker/src/notice-push.ts`, `notice-push-sender.ts`).
+  - Database: `security_notice_pushes` records each send's counts and Expo's receipt counts as
+    delivery evidence beside the acknowledgements. Counts only, no token or account id.
+  - App: `SECURITY_NOTICE_PUSH_KIND` names the data, and tests pin that no tap route reads it on
+    this bundle or an older one, so a tap opens the app where the banner already shows. Ships by
+    OTA (`src/` only).
+  - goodparts-web: the privacy pages' Expo entry quotes the notice push's text.
+- Review fixes: a send Expo took none of is tried again rather than recorded; a long send keeps
+  its claim; a batch mixing Expo projects is split; an unready receipt waits; a receipt saying the
+  device is gone prunes its token (in worker memory, no token stored). With the app open, the push
+  now refreshes the banner too.
+- Needs the migration, then a manual worker deploy. Until the worker is deployed, a published
+  notice shows only in the app.
+
 ## 2026-10-16 — Chunk-built Shanks meditations run at least 10 minutes (SAT-143)
 
 - Cross-surface, two parts:

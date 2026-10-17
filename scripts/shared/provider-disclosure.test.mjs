@@ -335,10 +335,11 @@ test('the Expo entry says what a completion push actually carries', () => {
   const expo = inventory.services.find(({ name }) => name === 'Expo');
   assert.ok(expo, 'Expo relays every completion push and must be listed as a recipient');
 
-  // All four PUSH_COPY strings: a changed title or body must be reviewed against the entry.
+  // Every PUSH_COPY string, the security notice's included (GOO-920): a changed title or body
+  // must be reviewed against the entry.
   const copy = [...push.matchAll(/^ {4}title: (['"])(.+?)\1,\n {4}body: (['"])(.+?)\3,$/gm)]
     .map((match) => ({ title: match[2], body: match[4] }));
-  assert.equal(copy.length, 2, 'expected the completed and failed title and body in PUSH_COPY');
+  assert.equal(copy.length, 3, 'expected the completed, failed and notice title and body in PUSH_COPY');
   for (const { title, body } of copy) {
     assert.ok(expo.data.includes(`"${title}. ${body}"`),
       `the Expo entry should quote "${title}. ${body}"`);
@@ -348,8 +349,11 @@ test('the Expo entry says what a completion push actually carries', () => {
   assert.match(expo.purpose, /app updates/);
   assert.match(expo.data, /no journal content or entry identifiers/);
 
-  assert.match(push, /^ {2}data: \{ outcome: PushOutcome \};$/m,
-    'the push data type widened; review the Expo disclosure before sending more');
+  assert.match(push, /^export interface EntryPushData \{\n {2}outcome: PushOutcome;\n\}$/m,
+    'the entry push data type widened; review the Expo disclosure before sending more');
+  assert.match(push, /^export interface NoticePushData \{\n {2}kind: 'security_notice';\n\}$/m,
+    'the security notice push data type widened; review the Expo disclosure before sending more');
+  assert.match(expo.data, /security notice/);
   assert.match(push, /^ {4}data: \{ outcome \},$/m,
     'buildMessages sends more than the outcome; review the Expo disclosure');
   assert.doesNotMatch(push, /^\s*entryId\s*[:,]/m,
