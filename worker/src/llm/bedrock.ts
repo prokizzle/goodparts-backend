@@ -8,8 +8,7 @@
  * per call, through `embedRequest` (Titan has no OpenAI-compatible embeddings surface).
  *
  * Auth is SigV4 (service "bedrock") on every request, with credentials from
- * aws-credentials.ts: on Cloud Run, the service account's Google ID token exchanged through
- * STS for the goodparts-worker-bedrock role; never a static key. See aws-sigv4.ts for why
+ * aws-credentials.ts: in production, the EC2 instance role through IMDSv2; never a static key. See aws-sigv4.ts for why
  * SigV4 rather than a minted Bedrock API key.
  *
  * Privacy has no request field here: there is no per-request retention or routing flag to send.

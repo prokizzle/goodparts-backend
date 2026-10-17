@@ -87,6 +87,11 @@ delivery on AWS is claimed before that happens.
   production host from this date**; the text above that says Cloud Run remains production
   describes the state before cutover. Still pending: relay retirement after the vendor retry
   windows, deleting `goodparts-worker-bedrock`, and the billing-cycle check.
+- **2026-10-17 (GOO-947):** the relay had served no request since 2026-10-07, no callback to the
+  old URL was pending, and RevenueCat delivered to the AWS hostname. With Nick's approval the
+  Cloud Run service, `goodparts-worker-bedrock`, the `goodparts-worker@` service account, its 11
+  Secret Manager copies and the `cloud-run-source-deploy` image repository are deleted, `deploy.sh` no longer checks Cloud Run, and the cutover
+  tooling is removed. Still pending: the billing-cycle check.
 - **Deployment-role scope (checked-in policy).** The role writes no IAM policy, creates no role
   and creates no stack resource (no `RunInstances`, `CreateVolume`, `CreateSecurityGroup` or
   `AllocateAddress`). It attaches only administrator-owned policies to the host role:

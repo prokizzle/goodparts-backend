@@ -33,7 +33,7 @@ email until now.
   the worker, Vercel and scripts move to a new one. A legacy `service_role` key can only be turned
   off together with the legacy `anon` key, which shipped app builds may still use; and the leaked
   JWT stays validly signed until the legacy JWT secret is revoked.)
-- Who updates Secret Manager in `goodparts-prod` and redeploys `goodparts-worker`?
+- Who overwrites `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY` in SSM and runs `./worker/deploy.sh`?
 - Does the read count as acquisition? (Expected: yes, presumed; no reliable evidence otherwise.)
 
 **Inject 3 (Day 2).** Scoping puts the affected set at 73 accounts: 60 anonymous, 13 signed in.

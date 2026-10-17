@@ -4,8 +4,8 @@
 > two day-0 steps the runbook says cannot wait: preserving evidence (runbook Phase 2, step 1) and
 > revoking a leaked Supabase key (Phase 2, steps 2 and 3). Checked against production and the
 > Supabase docs on **2026-10-01**; re-check the "Verify" lines at incident time. Worker hosting
-> updated on **2026-10-07** (GOO-999): the worker now runs on AWS EC2 (GOO-945), and Cloud Run
-> `goodparts-worker` is only a webhook relay.
+> updated on **2026-10-07** (GOO-999): the worker now runs on AWS EC2 (GOO-945). Cloud Run
+> `goodparts-worker`, its webhook relay afterwards, is deleted (GOO-947).
 
 ## 0. Where everything is
 
@@ -14,8 +14,8 @@ Nothing here should need looking up at 2am.
 | System | Identifier | Region | Holds |
 |---|---|---|---|
 | Supabase project (all four apps) | `leedktubqleobkmejral` (`https://leedktubqleobkmejral.supabase.co`) | | Database, auth, storage, Edge Functions (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`), logs |
-| GCP project | `goodparts-prod` | `us-central1` | Cloud Run `goodparts-worker`, since GOO-945 (2026-10-07) only a request-only relay: it forwards `POST /webhooks/transcription` and `/webhooks/revenuecat` to the AWS worker and holds no worker code, database access or credentials; Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager (the source the worker's secrets were copied from); Cloud Logging (relay request logs); Firebase |
-| AWS account | `063331380238` | `us-east-1` | The Supabase pipeline worker: one EC2 host in CloudFormation stack `goodparts-worker` (stack output `InstanceId`), container `goodparts-worker` run by systemd unit `goodparts-worker.service`, public at `https://worker.goodparts.ai`; its bounded Docker logs and encrypted EBS volume; SSM Parameter Store SecureStrings under `/goodparts-worker/`; ECR repository `goodparts-worker`; Amazon Bedrock through the host's instance role (the old federated role `goodparts-worker-bedrock` stays until the relay is retired); CloudTrail event history |
+| GCP project | `goodparts-prod` | `us-central1` | No worker service: Cloud Run `goodparts-worker` is deleted (GOO-947); Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager (the Simple Rituals revoke function's secrets and a few older keys; the worker's copies are deleted, GOO-947); Cloud Logging (old worker and relay logs until they expire); Firebase |
+| AWS account | `063331380238` | `us-east-1` | The Supabase pipeline worker: one EC2 host in CloudFormation stack `goodparts-worker` (stack output `InstanceId`), container `goodparts-worker` run by systemd unit `goodparts-worker.service`, public at `https://worker.goodparts.ai`; its bounded Docker logs and encrypted EBS volume; SSM Parameter Store SecureStrings under `/goodparts-worker/`; ECR repository `goodparts-worker`; Amazon Bedrock through the host's instance role (the old federated role `goodparts-worker-bedrock` is deleted, GOO-947); CloudTrail event history |
 | Sentry | organization `feeling-mindful` | | Errors and traces with user ids |
 | Vercel | the GoodParts web project (`apps/goodparts-web`) | | Web app, MCP connector, OAuth; env `SUPABASE_SECRET_KEY` |
 | EAS | one project per app (`apps/goodparts`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`) | | Builds and OTA updates; the production environment holds each app's `EXPO_PUBLIC_SUPABASE_*` key |
@@ -168,7 +168,7 @@ as exposed unless the logs prove otherwise.
 |---|---|
 | GCP admin activity (400 days) | `gcloud logging read 'logName:"cloudaudit.googleapis.com%2Factivity"' --project goodparts-prod --freshness=30d --format=json > gcp-admin-activity.json` |
 | GCP Secret Manager access | Same, with `protoPayload.serviceName="secretmanager.googleapis.com"`; data-access logs exist only if enabled |
-| Cloud Run relay logs (30 days) | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="goodparts-worker"' --project goodparts-prod --freshness=30d --format=json > relay.json`; same for `simpleritualsapplerevoke`. Since GOO-945 (2026-10-07) these cover only the webhook relay: request path (including the `entry_id` query) and status. Lines from the old worker revisions, before that date, may still be here if Cloud Logging has not expired them |
+| Cloud Run logs (30 days) | `gcloud logging read 'resource.type="cloud_run_revision" AND resource.labels.service_name="simpleritualsapplerevoke"' --project goodparts-prod --freshness=30d --format=json > revoke.json`. The `goodparts-worker` service is deleted (GOO-947); swap in its name to read any of its old worker or relay lines that Cloud Logging has not yet expired |
 | Worker host logs (short-lived) | **30 days of worker logs are not kept anywhere.** The worker's Docker logs on the AWS host are capped at 3 files of 10 MB (`--log-opt max-size=10m --log-opt max-file=3`), so older lines rotate out. Copy them at once: open an SSM Session Manager session on the stack's `InstanceId` (no SSH), check `systemctl status goodparts-worker`, and save the `goodparts-worker` container's Docker logs into the restricted store. Treat them as sensitive. A release removes the old `goodparts-worker` container and its Docker logs. Copy the host logs before running `./worker/deploy.sh` |
 | Worker evidence that lasts | Sentry (below); Supabase tables such as `worker_job_runs`, `llm_calls` and `worker_host_samples` (query them into the restricted store; `worker_host_samples` holds host and container numbers only, one row a minute for 30 days); CloudTrail (next row) for AWS API calls, including SSM sessions, commands and parameter writes |
 | AWS CloudTrail (90 days) | `aws cloudtrail lookup-events --region us-east-1 --start-time <ISO> --end-time <ISO> --output json > cloudtrail.json` (account `063331380238`; management events only) |
@@ -207,10 +207,7 @@ re-run `./worker/deploy.sh` once the parameter is fixed.
    `./worker/deploy.sh`. To keep the running code, pass
    `--image` with the digest recorded in `/opt/goodparts-worker/current-image` on the host.
    Confirm `https://worker.goodparts.ai/health` returns 200 and a job completes. There is no
-   production `--canary`. Do not use `worker/aws/copy-secrets.mjs`: it copies from Cloud Run,
-   which now runs only the relay. Secret Manager's `SUPABASE_SERVICE_ROLE_KEY` is no longer read
-   by the worker. It still holds the worker's old key, which stops working once that key is
-   deleted at step 5.
+   production `--canary`.
 3. Web: set `SUPABASE_SECRET_KEY` to the new key in the Vercel project's Production environment
    and redeploy production.
 4. Scripts: replace the key in the operator's shell for `seed-becomingone-content.mjs` and the

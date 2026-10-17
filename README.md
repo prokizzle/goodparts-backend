@@ -233,13 +233,12 @@ Deploy from `backend/` with the [AWS worker runbook](worker/aws/README.md):
 ./worker/deploy.sh --image 063331380238.dkr.ecr.us-east-1.amazonaws.com/goodparts-worker@sha256:<digest>
 ```
 
-The worker runs on AWS at `https://worker.goodparts.ai`. Activation requires every old Cloud
-Run worker revision to be stopped, including tagged canaries. AWS releases stop the previous
+The worker runs on AWS at `https://worker.goodparts.ai`. AWS releases stop the previous
 container before starting the replacement. Do not roll back past GOO-620 after imported
 entries exist; fix forward. The GOO-945 cutover ran on 2026-10-07: it kept a
 temporary request-only relay for callbacks sent to the old URL, updated the worker's public
-callback base, and changed RevenueCat's webhook integration. The relay stays until the old
-retry windows close. Diagnose the host through SSM Session Manager, not SSH. The new host configuration
+callback base, and changed RevenueCat's webhook integration. GOO-947 deleted the relay and the
+Cloud Run service after the old retry windows closed. Diagnose the host through SSM Session Manager, not SSH. The new host configuration
 is `worker/aws/infrastructure.yaml`; non-secret runtime settings are `worker/aws/runtime.json`.
 
 Seed BecomingOne content from Firestore (dry run by default):

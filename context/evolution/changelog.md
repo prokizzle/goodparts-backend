@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-17 — Cloud Run is gone from the worker's release path (GOO-947)
+
+- `worker/aws/deploy.mjs`: activation no longer lists Cloud Run services and revisions
+  (`verifyCloudRun`, `assertNoCloudRunConsumers` removed), so an AWS release needs no Google
+  Cloud login. Safe only once the `goodparts-worker` Cloud Run service is deleted: the AWS host is
+  then the only queue consumer, and a current image refuses to start on Cloud Run (`K_SERVICE`).
+  A test holds activation to zero `gcloud` calls.
+- Removed the one-time cutover tooling: `aws/cutover.mjs`, the old-URL relay (`aws/relay/`) and
+  `aws/copy-secrets.mjs`, with their tests.
+- `worker/aws/README.md` records the cutover and the relay's retirement as history, with the
+  checks made before deletion. `CLAUDE.md`, `AGENTS.md`, `README.md` and decision 026 match.
+- Before deletion (2026-10-17): every entry enriched, none with a transcript provider id; no
+  AssemblyAI transcript queued or processing, the last one submitted before cutover on
+  2026-10-06; RevenueCat's only GoodParts webhook on `worker.goodparts.ai`, 22 events processed
+  since cutover; Cloud Run served no request after 2026-10-07; the old role last used 2026-10-06.
+- Deleted 2026-10-17 on Nick's approval (commands in `worker/aws/README.md`): the Cloud Run
+  service, the `goodparts-worker-bedrock` role (the shared `GoodPartsBedrockInvoke` policy stays),
+  the `goodparts-worker@` service account, its 11 Secret Manager copies (`REVENUECAT_WEBHOOK_AUTH`
+  kept: the default compute account can read it) and the `cloud-run-source-deploy` repository.
+  `/health` returned 200 afterwards.
+
 ## 2026-10-17 — Persons decide on opened names, in shadow (GOO-1031, encryption 10/17, PR2)
 
 - `supabase/migrations/…_names_persons_step10.sql`:

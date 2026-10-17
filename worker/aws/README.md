@@ -2,8 +2,8 @@
 
 The checked-in deployment target is one EC2 `t4g.micro` in AWS account `063331380238`,
 `us-east-1`. The cutover below ran on 2026-10-07, and production now runs on AWS at
-`https://worker.goodparts.ai`. The Cloud Run service stays only as a request-only webhook
-relay until it is retired.
+`https://worker.goodparts.ai`. The Cloud Run service, a request-only webhook relay after
+cutover, is deleted (GOO-947).
 The worker starts only through the migration and single-consumer gates in `deploy.sh`.
 
 The host has a 16 GiB encrypted gp3 disk, standard CPU credits, an Elastic IP, an instance
@@ -278,20 +278,16 @@ to the template. Infrastructure updates preserve the deployed container on an un
 instance; replacing an instance is an administrator update and requires a subsequent code
 release.
 
-Copy secrets while the original worker is still the traffic-serving Cloud Run revision:
+Runtime secrets are standard SSM SecureString parameters under `/goodparts-worker/`, read on
+the host at activation. Change one with `aws ssm put-parameter --type SecureString --overwrite`
+under the deploy profile, passing the value from a file or stdin and never on the command
+line, then release; local output and SSM command history hold only
+variable names, image digests and non-secret configuration. APNs keys keep their multiline
+contents.
 
 ```bash
-node worker/aws/copy-secrets.mjs          # source names only; no values printed or copied
-node worker/aws/copy-secrets.mjs --apply  # copy to standard SSM SecureString parameters
 ./worker/deploy.sh --prepare
 ```
-
-The copy reads the traffic-serving revision rather than a canary or unpromoted template.
-It uses the running environment's references/values. In particular, do not substitute the
-stale `REVENUECAT_WEBHOOK_AUTH` secret for `REVENUECAT_WEBHOOK_SECRET`.
-Avoid rotating source secrets during this transfer. APNs keys retain their multiline
-contents. Secrets are read on the host for activation; local output and SSM command history
-hold only variable names, image digests and non-secret configuration.
 
 Preparation publishes an ARM64 image to ECR, pulls it on the host, verifies native IMDSv2
 role credentials without importing the queue worker, and starts the HTTPS proxy. It
@@ -299,45 +295,48 @@ checks the public TLS endpoint and prints an immutable worker image digest. It d
 apply migrations or start a second queue consumer. `/host-ready` is proxy readiness;
 `/health` is worker health and will fail until the worker is activated.
 
-## Cut over after Nick locks GOO-945
+## Cutover history (GOO-945, GOO-947)
+
+On 2026-10-07, after Nick locked GOO-945, a one-time cutover script copied the secrets from the
+traffic-serving Cloud Run revision into SSM, deployed a request-only relay at the old Cloud Run
+URL, deleted every old worker revision (tagged canaries included) and then activated AWS. The
+relay held no worker or database code, had zero minimum instances and throttled CPU, and
+forwarded only `/webhooks/transcription` and `/webhooks/revenuecat`. Activation set
+`PUBLIC_WEBHOOK_BASE=https://worker.goodparts.ai`, and RevenueCat's webhook integration moved to
+`https://worker.goodparts.ai/webhooks/revenuecat`.
+
+GOO-947 retired the relay once the old provider retry windows were over. Before deletion: no
+entry was waiting on an AssemblyAI transcript and no AssemblyAI transcript was still queued or
+processing; RevenueCat had one webhook integration, on the AWS hostname, delivering since
+cutover; and Cloud Run had served no request since 2026-10-07. On 2026-10-17 (from 10:14Z),
+with Nick's approval, Claude ran:
 
 ```bash
-node worker/aws/cutover.mjs --locked-ticket GOO-945
-```
-
-This explicit acknowledgement is required by the ticket. It prepares AWS, verifies/applies
-migrations, deploys a tiny request-only relay at the existing Cloud Run service URL,
-sends traffic to it, and deletes **every** old worker revision, including tagged canaries.
-Only then does it activate AWS through `deploy.sh`, which rechecks the same gates.
-The relay image contains no worker or database code. Its minimum instances are zero and
-its CPU is throttled between requests; it exists only for old callbacks and retries.
-An HTTP traffic change alone never counts as stopping a queue consumer.
-
-Activation sets `PUBLIC_WEBHOOK_BASE=https://<worker-hostname>` for new AssemblyAI
-submissions. In RevenueCat's webhook integration, change the URL to
-`https://<worker-hostname>/webhooks/revenuecat`, keeping the copied authorization value.
-Send its test event and confirm a successful delivery and the expected profile update.
-Use a synthetic spoken entry to confirm transcription, analysis, and queue draining once.
-Check native Bedrock identity/usage through the instance role and confirm no new Google
-metadata or STS web-identity requests. The health endpoint must return 200 through HTTPS.
-
-Keep the relay through the old provider retry windows. Check that no entries still await
-an AssemblyAI transcript submitted with the old callback URL and that RevenueCat's new
-integration is delivering. Account for late retry deliveries, even after entry state has
-advanced; inspect the vendor delivery history before removing the relay. Then delete only
-the relay service and retire the old worker's federated IAM role:
-
-```bash
-gcloud run services delete goodparts-worker --project goodparts-prod --region us-central1
+gcloud run services delete goodparts-worker --project goodparts-prod --region us-central1 --quiet
 aws iam detach-role-policy --role-name goodparts-worker-bedrock \
   --policy-arn arn:aws:iam::063331380238:policy/GoodPartsBedrockInvoke
 aws iam delete-role --role-name goodparts-worker-bedrock
+gcloud iam service-accounts delete goodparts-worker@goodparts-prod.iam.gserviceaccount.com \
+  --project goodparts-prod --quiet
+gcloud artifacts repositories delete cloud-run-source-deploy --location us-central1 \
+  --project goodparts-prod --quiet
 ```
 
-Do not delete the shared `GoodPartsBedrockInvoke` policy. The EC2 role still uses it.
-`service.yaml` is the archived Cloud Run configuration, useful for historical contracts;
-it is not applied by either deployment script. Firebase resources are unrelated to this
-cutover. Verify the next billing cycle before claiming the savings or closing GOO-945.
+It also deleted the worker's 11 old Secret Manager copies in `goodparts-prod`, each readable only
+by that service account: `DATABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ASSEMBLYAI_API_KEY`,
+`APNS_AUTH_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `ADMIN_SECRET`, `POSTHOG_PERSONAL_API_KEY`,
+`REVENUECAT_V2_SECRET_API_KEY`, `REVENUECAT_WEBHOOK_SECRET` and `TRANSCRIPTION_WEBHOOK_SECRET`.
+`REVENUECAT_WEBHOOK_AUTH` stays: the default compute account, which the Simple Rituals revoke
+function runs as, can read it. The worker reads its secrets from SSM only.
+
+The shared `GoodPartsBedrockInvoke` policy stays: the EC2 role uses it. With Cloud Run gone,
+`deploy.sh` no longer checks it for a queue consumer, and the cutover script, the relay and the
+secret copier are removed. Never deploy the worker to Cloud Run: a current image refuses to start
+there (`K_SERVICE`), but an image from before cutover would drain the same queues as the AWS
+host, and no deploy gate looks for it any more.
+`service.yaml` is the archived Cloud Run configuration, kept for the contracts its tests read; no
+script applies it. Firebase resources are unrelated. Verify the next billing cycle before
+claiming the savings.
 
 ## Release code and roll back on AWS
 
@@ -463,8 +462,7 @@ towards the host's size. The loop drains one queue at a time, so `jobs_in_flight
 ## Validation
 
 Worker `npm run typecheck`, `npm test` and `npm run build` cover the native credential
-provider and deployment gates. `aws/deploy.test.mjs` also drives the relay over a real
-local HTTP socket with a mocked upstream. Validate the template with CloudFormation and
+provider and deployment gates. Validate the template with CloudFormation and
 cfn-lint, and run the backend disclosure contracts when changing `runtime.json`.
 
 See [decision 026](../../context/decisions/026-aws-worker-hosting.md) for the host choice

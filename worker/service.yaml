@@ -1,5 +1,6 @@
 # Historical Cloud Run snapshot. GOO-945 uses aws/infrastructure.yaml and aws/runtime.json.
-# No deployment script applies this file; retain it until production cutover and for history.
+# No script applies it, and the Cloud Run service is deleted (GOO-947): never apply it. It stays
+# for history and for the contracts its tests read.
 # The cost discussion below predates the CFO-adjusted ticket; use GOO-945's ~$45/month planning saving.
 #
 # Cloud Run service definition for goodparts-worker.

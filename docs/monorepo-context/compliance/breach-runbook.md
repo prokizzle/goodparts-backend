@@ -193,18 +193,10 @@ First hour, in order:
      host and stop or start the instance. Through `ssm:SendCommand` it acts as the host role, which
      carries `GoodPartsWorkerSsmCore`, `GoodPartsBedrockInvoke` and `GoodPartsWorkerRuntime`. If a
      deploy credential leaks, treat Bedrock and the worker's parameters as reachable. The old
-     federated role `goodparts-worker-bedrock` still exists until the relay is retired.
-   - **Cloud Run relay.** The Cloud Run service `goodparts-worker` in `goodparts-prod`
-     (us-central1) is now a request-only relay. It holds no worker or database code. It forwards
-     the callbacks' `authorization` and `x-transcription-secret` headers but stores no
-     credentials, so a leaked webhook secret still passes through it. It forwards only POST
-     `/webhooks/transcription` and `/webhooks/revenuecat` to the AWS worker. Every old worker
-     revision was deleted at cutover, so a Cloud Run traffic shift can neither stop nor roll back
-     the worker. If the relay itself is the path, run only the `gcloud run services delete` line
-     from the "Cut over" section of `backend/worker/aws/README.md`, not the rest of that block,
-     which also deletes the `goodparts-worker-bedrock` role. This deliberately skips the README's
-     precondition (wait out the retry windows, check vendor delivery history). Vendor retries to
-     the old URL then fail.
+     federated role `goodparts-worker-bedrock` is deleted (GOO-947).
+   - **Cloud Run.** The worker's Cloud Run service `goodparts-worker` in `goodparts-prod`
+     (us-central1), and the request-only relay it ran after cutover, are deleted (GOO-947).
+     Nothing on Cloud Run can stop or roll back the worker.
 3. Revoke sessions when accounts or tokens are exposed. Follow the global sign-out and refresh-token
    revocation steps in `GOO-654-LAUNCH.md` (GOO-686 section). An issued access token stays valid
    until it expires (up to 3600 seconds). If the risk cannot wait an hour, revoke the signing key
@@ -790,7 +782,7 @@ acknowledgment log holds the reply evidence. Replies are as of that log's check 
 | Processor | Holds | Breach-notice term (public terms) | Notice sent | Method | Acknowledgment | Status |
 |---|---|---|---|---|---|---|
 | Supabase | Database, auth, storage, edge functions, logs | "without undue delay, and where feasible, within forty-eight (48) hours", in writing to the account's contact details. DPA § 10, https://supabase.com/legal/customer-resources/data-processing-addendum | 2026-10-01 | Email to legal@supabase.io | Automated reply 2026-10-01 only; support ticket SU-492139. No substantive acknowledgment | Auto-incorporated |
-| Google Cloud (`goodparts-prod`) | Cloud Run request-only webhook relay and its request logs (request path with `entry_id`, status), Secret Manager, Cloud Logging, Firebase (Simple Rituals). The worker moved to AWS on 2026-10-07 (GOO-945) | "promptly and without undue delay", to the Notification Email Address set in the Admin Console. CDPA § 7.2.1 and § 13, https://cloud.google.com/terms/data-processing-addendum | 2026-10-01 | Email to legal-notices@google.com | Automated reply 2026-10-01: inbox read only for formal contract notices. Delivery evidenced, no substantive acknowledgment | |
+| Google Cloud (`goodparts-prod`) | Secret Manager, Cloud Logging (old worker and relay request logs, request path with `entry_id` and status, until they expire), Firebase (Simple Rituals). The worker moved to AWS on 2026-10-07 (GOO-945); its Cloud Run service is deleted (GOO-947) | "promptly and without undue delay", to the Notification Email Address set in the Admin Console. CDPA § 7.2.1 and § 13, https://cloud.google.com/terms/data-processing-addendum | 2026-10-01 | Email to legal-notices@google.com | Automated reply 2026-10-01: inbox read only for formal contract notices. Delivery evidenced, no substantive acknowledgment | |
 | Amazon Web Services | Account 063331380238: the EC2 worker host, its Docker logs and encrypted EBS volume, SSM parameters under `/goodparts-worker/`, ECR images, Bedrock us-east-1 (recall, part names, embeddings, worker LLM), CloudTrail | "without undue delay", to account administrators by any means, including email; we keep console contacts current. DPA § 9.1 and § 9.4, https://d1.awsstatic.com/legal/aws-dpa/aws-dpa.pdf | 2026-10-02 | Certified mail with electronic return receipt (the Customer Agreement takes notice only by fax, courier or certified mail) | **Pending.** No reply; return receipt pending. The mail service's confirmation lists a different ZIP from the letter, so confirm delivery | BAA acceptance not recorded |
 | AssemblyAI | Audio and transcripts in processing | DPA: "without undue delay"; channel not found in public terms. DPA § 8.1, https://www.assemblyai.com/legal/data-processing-addendum. BAA (signed 2026-09-17; public template clause 2(d)): no more than 30 days after discovery, PHI only, https://www.assemblyai.com/legal/business-associate-agreement | 2026-10-01 | Email to legal@assemblyai.com | **Pending.** No reply | BAA likely does not reach non-PHI |
 | Sentry | Errors with user ids and breadcrumbs | "promptly and without undue delay", to the account's Notification Email Address. DPA v5.1.0 § 4.2, https://sentry.io/legal/dpa/ | 2026-10-01; paper copy 2026-10-02 | Email to legal@sentry.io; certified mail with electronic return receipt | Replied 2026-10-05: Sentry contacts organization **owners** about incidents. Action: keep Nick's account an owner of every Sentry organization | DPA v5.1.0 needs owner acceptance; until then ToS § 4.4 bars personal data. **Unknown whether in force** |

@@ -48,37 +48,6 @@ export function stackOutputs(run) {
   return outputs;
 }
 
-/** Request traffic is not the consumer guard: every warm revision must be accounted for. */
-export function assertNoCloudRunConsumers(services, revisions, domain) {
-  if (!Array.isArray(services) || !Array.isArray(revisions)) throw new Error('Cloud Run state could not be verified');
-  const isRelay = resource => {
-    const template = resource.spec?.template ?? resource;
-    const metadata = template.metadata ?? {};
-    const containers = template.spec?.containers;
-    const container = containers?.[0];
-    const annotations = metadata.annotations ?? {};
-    return containers?.length === 1 && metadata.labels?.['goodparts-mode'] === 'webhook-relay' &&
-      JSON.stringify(container?.command) === '["node"]' &&
-      JSON.stringify(container?.args) === '["/relay/index.mjs"]' &&
-      container?.env?.find(e => e.name === 'RELAY_TARGET')?.value === `https://${domain}` &&
-      Number(annotations['autoscaling.knative.dev/minScale'] ?? 0) === 0 &&
-      annotations['run.googleapis.com/cpu-throttling'] === 'true';
-  };
-  // The runbook retires the relay after old callback retry windows finish. An empty
-  // Cloud Run is valid for subsequent AWS releases; remaining consumers never are.
-  if (services.length > 1 || services.some(s => !isRelay(s)) || revisions.some(r => !isRelay(r))) {
-    throw new Error('Cloud Run still has a queue-consuming worker revision; AWS activation refused');
-  }
-  if (services.some(s => Number(s.metadata?.annotations?.['run.googleapis.com/minScale'] ?? 0) !== 0)) {
-    throw new Error('Cloud Run relay must have zero service minimum instances');
-  }
-}
-export function verifyCloudRun(run, domain) {
-  const common = ['--project', 'goodparts-prod', '--region', 'us-central1', '--format=json'];
-  const services = JSON.parse(run('gcloud', ['run', 'services', 'list', ...common, '--filter=metadata.name=goodparts-worker']));
-  const revisions = JSON.parse(run('gcloud', ['run', 'revisions', 'list', ...common, '--service=goodparts-worker']));
-  assertNoCloudRunConsumers(services, revisions, domain);
-}
 export function migrationGate(run) {
   // Keep the GOO-343/344 and wrong-linked-project incident gates, in this order.
   run('node', ['scripts/check-linked-project.mjs']);
@@ -162,7 +131,7 @@ export async function deploy(options = {}, dependencies = {}) {
   });
   if (options.dryRun) {
     console.log('Plan: verify AWS account and DNS; build/pull immutable ARM64 images; prepare HTTPS without starting a worker.');
-    if (!options.prepare) console.log('Then: require all Cloud Run consumers gone; verify linked project; apply migrations; verify migrations; stop old AWS container; start replacement; check health.');
+    if (!options.prepare) console.log('Then: verify linked project; apply migrations; verify migrations; stop old AWS container; start replacement; check health.');
     return;
   }
   assertAccount(run);
@@ -177,7 +146,6 @@ export async function deploy(options = {}, dependencies = {}) {
   if (!addresses.length || addresses.some(a => a.address !== outputs.WorkerIp)) {
     throw new Error('Worker hostname must resolve only to the stack Elastic IP before preparation');
   }
-  if (!options.prepare) verifyCloudRun(run, outputs.WorkerDomain);
   const image = options.image ?? buildImage(run, outputs.RepositoryUri);
   assertImage(image, outputs.RepositoryUri);
   const proxyDigest = imageDigest(run('docker', ['buildx', 'imagetools', 'inspect', runtime.proxyImage]));
@@ -185,8 +153,8 @@ export async function deploy(options = {}, dependencies = {}) {
   await send(run, outputs, 'prepare', image, proxyImage);
   await health(outputs.WorkerDomain);
   if (!options.prepare) {
-    // Recheck after a slow build/preparation; old revisions must not have been restarted.
-    verifyCloudRun(run, outputs.WorkerDomain);
+    // The Cloud Run worker and its webhook relay are deleted (GOO-947), so this host is the only
+    // queue consumer; activation stops the old container before starting its replacement.
     migrationGate(run);
     await send(run, outputs, 'activate', image, proxyImage);
   }

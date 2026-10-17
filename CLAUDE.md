@@ -90,25 +90,24 @@ supabase link --project-ref leedktubqleobkmejral  # once; the deploy runs script
 `worker/aws/README.md` is the deployment, release and rollback runbook. Production runs on one
 EC2 `t4g.micro` in account `063331380238`, `us-east-1`, with an Elastic IP and Caddy HTTPS at
 `https://worker.goodparts.ai`. `worker/aws/infrastructure.yaml` and `worker/aws/runtime.json`
-are its versioned configuration. The GOO-945 cutover ran on 2026-10-07; every old Cloud Run
-worker revision was deleted, so a Cloud Run traffic shift cannot roll back the worker.
+are its versioned configuration. The GOO-945 cutover ran on 2026-10-07, and GOO-947 deleted the
+Cloud Run service, so nothing on Cloud Run can roll back the worker.
 
 Diagnose the host through SSM Session Manager (there is no SSH): `systemctl status
 goodparts-worker`, the worker's bounded Docker logs, SSM command status, and Sentry. Treat
 logs as potentially sensitive. Worker secrets are SSM parameters under `/goodparts-worker/`.
 
-**Use `./worker/deploy.sh`, not a manual SSM/Docker start.** It verifies the AWS account,
-requires all old Cloud Run queue-consuming revisions to be gone, verifies the linked
+**Use `./worker/deploy.sh`, not a manual SSM/Docker start.** It verifies the AWS account and the linked
 Supabase project, applies migrations, verifies every migration landed, and activates one
 AWS worker. The old container stops before the replacement starts. `--prepare` starts no
 consumer; there is no production `--canary`.
 
 Cutover kept the old URL temporarily with a request-only Cloud Run relay, so AssemblyAI
-callbacks submitted before the move can finish. That relay has zero minimum instances,
-throttled CPU, and no worker code; it forwards only `/webhooks/transcription` and
-`/webhooks/revenuecat` to the AWS worker. Every original worker revision was deleted before AWS
-activation. RevenueCat's webhook URL changed to the AWS hostname, and the relay is deleted
-after old callback/retry delivery windows finish. Firebase resources are outside this move.
+callbacks submitted before the move could finish. Every original worker revision was deleted
+before AWS activation, and RevenueCat's webhook URL changed to the AWS hostname. GOO-947 deleted
+the relay once no callback to the old URL was pending, and with it the deploy gate that checked
+Cloud Run. A worker image refuses to start on Cloud Run (`K_SERVICE`), so never deploy it there.
+Firebase resources are outside this move.
 
 **Merging a migration can apply it to production.** Observed 2026-09-25 on #586: its migration
 was in production within minutes of merge, apparently through the Supabase GitHub integration.

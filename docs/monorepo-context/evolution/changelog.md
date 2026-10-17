@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-17 — The Cloud Run webhook relay is retired (GOO-947)
+
+- Backend: `deploy.sh` stops checking Cloud Run, and the cutover script, relay and secret copier
+  are removed. See `backend/context/evolution/changelog.md`.
+- Docs only elsewhere: the root and app `CLAUDE.md`/`AGENTS.md`, the GoodParts rollback runbook,
+  decisions 004, 007 and 015, goodparts-web's decision 009 and GOO-654-LAUNCH.md, and the breach
+  runbook and containment recipes now say the relay and the `goodparts-worker-bedrock` role are
+  deleted. Google Cloud keeps Secret Manager, Cloud Logging and Firebase.
+- goodparts-web: the subprocessor list's Google Cloud entry no longer describes a running relay;
+  its request logs expire in early November 2026. `lastReviewed` and both policy pages are dated 2026-10-17 (Nick approved the
+  copy).
+
 ## 2026-10-17 — An account's deletion residue leaves out the content-key kinds (GOO-1125)
 
 - Backend: `delete_account_core` no longer counts `content_key` or `claim_rekey` rows in the
