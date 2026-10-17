@@ -98,7 +98,7 @@ commands below, each naming exactly what it deploys. Run them interactively from
 
 ```bash
 cd backend/firebase
-(cd functions && npm ci && npm run build && npm test)
+(cd functions && npm ci && npm run build && npm run typecheck && npm test)
 # 1) The rules, project-wide.
 npx --yes firebase-tools@15.30.2 deploy --only firestore:rules --project goodparts-prod
 # 2) Then both functions, each named by codebase and function id.
@@ -119,6 +119,9 @@ revoked and their rituals are gone, but the profile and the auth user remain.
 - The CLI may ask for an Artifact Registry cleanup policy. Accept the default (1 day), or set
   one first with `npx --yes firebase-tools@15.30.2 functions:artifacts:setpolicy --project goodparts-prod`.
 - `firebase.json` runs `npm run build` before every functions deploy, so `lib/` is never stale.
+  The build compiles only deployed source; `tsconfig.json` excludes `src/__tests__` and
+  `*.test.ts`, so no test file reaches `lib/`. `npm run typecheck` (`tsconfig.test.json`, no
+  emit) still type-checks the tests.
 - **Never deploy from `feeling-mindful/feeling-mindful-backend`.** Its revoke function lacks
   the check that the Apple code belongs to the caller, its rules lack profile delete, and it
   claims the same function name from another codebase.

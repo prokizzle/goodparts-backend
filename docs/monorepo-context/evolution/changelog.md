@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-16 — backend/firebase builds only deployed code; decision 018's function count (SIM-217)
+
+- `backend/firebase/functions/tsconfig.json` excludes `src/__tests__` and `*.test.ts`, so `npm run
+  build`, which `firebase.json` runs before every functions deploy, puts only `index.js` and the two
+  function modules in `lib/`. Before, it compiled all seven test files and the setup file into
+  `lib/__tests__`, so the predeploy build needed the test-only dev dependencies to type-check.
+- `tsconfig.test.json` (no emit) and a new `npm run typecheck` keep the tests type-checked.
+  `backend-firebase.yml` runs it after the build, and fails if a test file ever reaches `lib/`.
+  Vitest and coverage are unchanged.
+- Decision 018 said the revoke function sat beside 22 other functions in
+  `feeling-mindful/feeling-mindful-backend`. Its `functions/src/index.ts` on `main` exports 24, so
+  it was 23 others, as the SIM-212 trim commit (`830b28a9d`) already said.
+- Nothing deployed.
+
 ## 2026-10-16 — Worker Sentry 11.8.0 and its FSL licence exception (GOO-801)
 
 - Cross-surface: `backend/worker` moves to `@sentry/node` 11.8.0, with `queues: false` added to

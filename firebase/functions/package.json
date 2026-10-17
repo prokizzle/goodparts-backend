@@ -6,6 +6,7 @@
   "main": "lib/index.js",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:rules": "RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/firestore-rules.test.ts && RULES_EMULATOR_REQUIRED=1 vitest run src/__tests__/simple-rituals-user-delete-cleanup.emulator.test.ts"

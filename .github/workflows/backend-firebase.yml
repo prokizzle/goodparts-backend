@@ -63,6 +63,16 @@ jobs:
       - name: Build
         run: npm run build
 
+      # tsconfig.json excludes the tests from the build (SIM-217), so lib/ holds only deployed
+      # code. Fail if a test file ever reaches it again, and type-check the tests on their own.
+      - name: lib/ holds no test files
+        run: |
+          leaked=$(find lib \( -name '*.test.js' -o -path 'lib/__tests__*' \) -print)
+          if [ -n "$leaked" ]; then echo "$leaked"; exit 1; fi
+
+      - name: Type-check tests
+        run: npm run typecheck
+
       # The 5xx alert is rendered from checked-in source, with Nick's real channel bound only at
       # apply time. Render it here with a dummy goodparts-prod channel name so syntax/policy-shape
       # regressions fail in CI rather than after merge.

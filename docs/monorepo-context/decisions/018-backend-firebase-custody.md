@@ -11,7 +11,7 @@ the Apple grant. That URL is compiled into the binary, and no over-the-air updat
 it.
 
 The function and the project's Firestore rules lived in
-`feeling-mindful/feeling-mindful-backend`, beside 22 other functions: the GoodParts IFS
+`feeling-mindful/feeling-mindful-backend`, beside 23 other functions: the GoodParts IFS
 pipeline, its RevenueCat webhook and a ritual-reminder pair. The #534 fold imported that
 repository as `backend/firebase/`, then dropped it again in `f243686f`, whose message says
 "Simple Rituals shipped to the App Store with no login and no backend sync". That premise was
