@@ -56,7 +56,8 @@ vi.mock("../stages/entry-owner-lock.ts", () => ({
 import { chat } from "../llm.ts";
 import { writeUnderEntryOwner } from "../stages/entry-owner-lock.ts";
 import { runSuggestParts, SUGGEST_PARTS_STAGE_NAME, suggestPartsStage } from "../stages/suggest-parts.ts";
-import { sealText } from "../crypto/field.ts";
+import { nameBlindIndex } from "../crypto/blind-index.ts";
+import { openText, sealText } from "../crypto/field.ts";
 import { KeySet } from "../crypto/keyset.ts";
 import { FIXED_DEK, USER_A } from "./crypto/fakes.ts";
 import { EXTRACTOR_VERSION } from "../part-suggestions/types.ts";
@@ -509,7 +510,10 @@ describe("an entry that names a suggestion the user already confirmed", () => {
 
   beforeEach(() => {
     linked = false;
-    partRow = [{ id: "p-critic", name: "Critic", role_category: "PROTECTOR" }];
+    partRow = [{
+      id: "p-critic", name: "Critic", plain_name: "Critic", role_category: "PROTECTOR", key_version: null,
+      triggers: [], beliefs: [],
+    }];
     h.state.respond = (text) => {
       if (text.includes("from public.parts where id =")) return partRow;
       if (text.includes("from public.entry_parts where entry_id")) return linked ? [{ "?column?": 1 }] : [];
@@ -518,19 +522,24 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     world.suggestion = confirmed;
   });
 
-  it("links the entry to the confirmed part through reconcile_part, under the owner", async () => {
+  it("links the entry to the confirmed part through reconcile_part_v2, under the owner", async () => {
     h.state.owner = "u-owner";
     vi.mocked(chat).mockResolvedValue(answer([critic]));
     await suggestPartsStage.run(ctx());
 
     const read = calls().find((c) => c.text.includes("from public.parts where id ="));
     expect(read?.values).toEqual(["p-critic", "u-owner"]);
-    const reconcile = calls().find((c) => c.text.includes("public.reconcile_part("));
-    // owner, entry, the part's current name, its current role (not this entry's), quote
-    expect(reconcile?.values).toEqual(["u-owner", "e-1", "Critic", "PROTECTOR", "would not let me rest"]);
+    expect(calls().some((c) => c.text.includes("public.reconcile_part("))).toBe(false);
+    const reconcile = calls().find((c) => c.text.includes("public.reconcile_part_v2("));
+    // owner, entry, the part's current name, its current role (not this entry's), quote; sealing
+    // is off, so the sealed half (version, bidx, bidxs, name_enc, quote_enc) is empty.
+    expect(reconcile?.values).toEqual(["u-owner", "e-1", "Critic", "PROTECTOR", "would not let me rest", null, null, [], null, null]);
     const lists = writes().find((c) => c.text.startsWith("update public.parts"));
     expect(lists?.text).toContain("public.union_capped_text(triggers");
-    expect(lists?.values).toEqual([["deadlines"], 16, ["rest is lazy"], 16, "p-critic"]);
+    // Plaintext only: no key version, so the sealed copies stay as they are.
+    expect(lists?.values).toEqual([["deadlines"], 16, ["rest is lazy"], 16, null, null, null, null, "p-critic", "u-owner"]);
+    // Nothing sealed was written, so there is nothing to verify.
+    expect(calls().some((c) => c.text.includes("app.seal_only"))).toBe(false);
     const [evidence] = suggestionWrites();
     expect(evidence?.text).toContain("set evidence =");
     expect(evidence?.values).toEqual([
@@ -544,7 +553,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     linked = true;
     vi.mocked(chat).mockResolvedValue(answer([critic]));
     await suggestPartsStage.run(ctx());
-    expect(calls().some((c) => c.text.includes("reconcile_part("))).toBe(false);
+    expect(calls().some((c) => c.text.includes("reconcile_part"))).toBe(false);
     expect(suggestionWrites()).toEqual([]);
   });
 
@@ -553,7 +562,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     vi.mocked(chat).mockResolvedValue(answer([critic]));
     await suggestPartsStage.run(ctx());
     expect(calls().some((c) => c.text.includes("from public.parts where id ="))).toBe(false);
-    expect(calls().some((c) => c.text.includes("reconcile_part("))).toBe(false);
+    expect(calls().some((c) => c.text.includes("reconcile_part"))).toBe(false);
     expect(outcomeOf(ledger()[0])).toBe("suggested");
   });
 
@@ -561,7 +570,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     partRow = [];
     vi.mocked(chat).mockResolvedValue(answer([critic]));
     await suggestPartsStage.run(ctx());
-    expect(calls().some((c) => c.text.includes("reconcile_part("))).toBe(false);
+    expect(calls().some((c) => c.text.includes("reconcile_part"))).toBe(false);
     expect(suggestionWrites()).toEqual([]);
   });
 });
@@ -569,9 +578,20 @@ describe("an entry that names a suggestion the user already confirmed", () => {
 describe("sealed reads (GOO-1120)", () => {
   const keys = KeySet.fromDek(FIXED_DEK, USER_A, 1);
   const withKeys = { enabled: true, keysFor: async () => keys };
+  /** The locked write's keys (sealing/name-keys.ts): version 1 only. */
+  const nameKeys = { enabled: true, keyring: { currentKeys: async () => keys, liveVersions: async () => [1], keysFor: async () => keys } };
   const seal = (table: string, column: string, text: string) => sealText(keys, { table, column }, text);
   const critic = { name: "The Critic", roleCategory: "MANAGER", description: "keeps you working", triggers: ["deadlines"],
     beliefs: ["rest is lazy"], quote: "would not let me rest", confidence: 0.8 };
+
+  it("finds the run's draft by its blind index as well as by canonical name (GOO-1031)", async () => {
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
+    const read = calls().find((c) => c.text.includes("from public.part_suggestions where run_id"));
+    expect(read?.text).toMatch(/or name_bidx = any\(/);
+    const bidx = nameBlindIndex(keys, "parts.name", "The Critic")!.toString("hex");
+    expect(read?.values).toContainEqual([bidx]);
+  });
 
   it("shows the model the parts' opened names, and matches against their opened aliases", async () => {
     world.parts = [{
@@ -579,7 +599,7 @@ describe("sealed reads (GOO-1120)", () => {
       name_aliases: [], name_aliases_enc: seal("parts", "name_aliases", '["The Critic"]'),
     } as World["parts"][number]];
     vi.mocked(chat).mockResolvedValue(answer([critic]));
-    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
 
     const read = calls().find((c) => c.text.includes("from public.parts where user_id"));
     expect(read?.text).toContain("name_enc");
@@ -598,12 +618,14 @@ describe("sealed reads (GOO-1120)", () => {
     } as World["parts"][number]];
     vi.mocked(chat).mockResolvedValue(answer([critic]));
     const underLock: boolean[] = [];
-    const keysFor = vi.fn(async () => {
+    const counted = <T>(value: T) => vi.fn(async () => {
       underLock.push(h.state.inLock);
-      return keys;
+      return value;
     });
-    await runSuggestParts(ctx({ userId: USER_A }), { enabled: true, keysFor });
-    expect(underLock.length).toBeGreaterThan(0);
+    const keyring = { currentKeys: counted(keys), liveVersions: counted([1]), keysFor: counted(keys) };
+    await runSuggestParts(ctx({ userId: USER_A }), { enabled: true, keysFor: counted(keys) }, { enabled: true, keyring });
+    expect(keyring.currentKeys).toHaveBeenCalled();
+    expect(underLock.length).toBeGreaterThan(1);
     expect(underLock.every((held) => !held)).toBe(true);
   });
 
@@ -616,7 +638,7 @@ describe("sealed reads (GOO-1120)", () => {
       existing_part_id: null,
     };
     vi.mocked(chat).mockResolvedValue(answer([critic]));
-    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
 
     const read = calls().find((c) => c.text.includes("from public.part_suggestions where run_id"));
     for (const col of ["name_enc", "description_enc", "triggers_enc", "beliefs_enc", "evidence_enc"]) expect(read?.text).toContain(col);
@@ -631,7 +653,75 @@ describe("sealed reads (GOO-1120)", () => {
     expect(update?.text).toMatch(/and user_id = \?/);
   });
 
-  it("links a confirmed suggestion's entry by the part's stored name, never the opened one", async () => {
+  it("links a confirmed suggestion's entry by its stored name and the opened name's blind index", async () => {
+    world.suggestion = {
+      id: "s-1", status: "confirmed", name: "The Critic", canonical_name: "the_critic", role_category: "MANAGER",
+      description: null, triggers: [], beliefs: [], confidence: 0.9, evidence: [], existing_part_id: null,
+      resolved_part_id: "p-critic",
+    };
+    const nameEnc = seal("parts", "name", "Critic");
+    h.state.respond = (text) => {
+      if (text.includes("from public.parts where id =")) {
+        return [{
+          id: "p-critic", name: "stale", plain_name: "stale", name_enc: nameEnc, role_category: "PROTECTOR", key_version: 1,
+          triggers: ["plain praise"], triggers_enc: seal("parts", "triggers", '["sealed praise"]'), beliefs: [], beliefs_enc: null,
+        }];
+      }
+      if (text.includes("public.reconcile_part_v2(")) return [{ entry_part_id: "ep-1", name_enc: nameEnc }];
+      return respond(text);
+    };
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
+
+    const read = calls().find((c) => c.text.includes("from public.parts where id ="));
+    for (const col of ["name_enc", "triggers_enc", "beliefs_enc", "key_version"]) expect(read?.text).toContain(col);
+    const reconcile = calls().find((c) => c.text.includes("public.reconcile_part_v2("));
+    // The plaintext arm gets the stored plaintext, never the opened name; the sealed arm its index.
+    expect(reconcile?.values[2]).toBe("stale");
+    expect(reconcile?.values.slice(5, 8)).toEqual([1, nameBlindIndex(keys, "parts.name", "Critic"), [
+      nameBlindIndex(keys, "parts.name", "Critic")!.toString("hex"),
+    ]]);
+    expect(openText(keys, { table: "parts", column: "name" }, reconcile?.values[8] as Buffer)).toBe("Critic");
+    expect(openText(keys, { table: "entry_parts", column: "quote" }, reconcile?.values[9] as Buffer)).toBe("would not let me rest");
+
+    // entry_parts.name gets the opened part name, sealed under its own column.
+    const entryPart = writes().find((c) => c.text.startsWith("update public.entry_parts set name_enc"));
+    expect(openText(keys, { table: "entry_parts", column: "name" }, entryPart?.values[0] as Buffer)).toBe("Critic");
+    expect(entryPart?.values.slice(1)).toEqual([1, "ep-1", USER_A, 1]);
+
+    // The sealed lists are the union over the opened stored list, in the same statement.
+    const lists = writes().find((c) => c.text.startsWith("update public.parts"));
+    expect(openText(keys, { table: "parts", column: "triggers" }, lists?.values[5] as Buffer)).toBe('["sealed praise","deadlines"]');
+    expect(openText(keys, { table: "parts", column: "beliefs" }, lists?.values[7] as Buffer)).toBe('["rest is lazy"]');
+    expect(lists?.values[4]).toBe(1);
+    // Then verified against the plaintext SQL wrote (sealing/dual-verify.ts reads the row back).
+    const verify = calls().findIndex((c) => c.text === "select ? from ? where id = ? and user_id = ?" && c.values.includes("public.parts"));
+    expect(verify).toBeGreaterThan(calls().indexOf(lists!));
+  });
+
+  it("seals nothing for an owner a claim moved the entry to: the keys are the old user's", async () => {
+    world.suggestion = {
+      id: "s-1", status: "confirmed", name: "The Critic", canonical_name: "the_critic", role_category: "MANAGER",
+      description: null, triggers: [], beliefs: [], confidence: 0.9, evidence: [], existing_part_id: null,
+      resolved_part_id: "p-critic",
+    };
+    h.state.owner = "u-claimed";
+    h.state.respond = (text) =>
+      text.includes("from public.parts where id =")
+        ? [{ id: "p-critic", name: "Critic", plain_name: "Critic", name_enc: null, role_category: "PROTECTOR", key_version: 1,
+            triggers: [], triggers_enc: null, beliefs: [], beliefs_enc: null }]
+        : respond(text);
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
+
+    const reconcile = calls().find((c) => c.text.includes("public.reconcile_part_v2("));
+    expect(reconcile?.values[0]).toBe("u-claimed");
+    expect(reconcile?.values.slice(5)).toEqual([null, null, [], null, null]);
+    const lists = writes().find((c) => c.text.startsWith("update public.parts"));
+    expect(lists?.values.slice(4, 8)).toEqual([null, null, null, null]);
+  });
+
+  it("writes the lists' plaintext alone when the part is under another key version", async () => {
     world.suggestion = {
       id: "s-1", status: "confirmed", name: "The Critic", canonical_name: "the_critic", role_category: "MANAGER",
       description: null, triggers: [], beliefs: [], confidence: 0.9, evidence: [], existing_part_id: null,
@@ -639,13 +729,14 @@ describe("sealed reads (GOO-1120)", () => {
     };
     h.state.respond = (text) =>
       text.includes("from public.parts where id =")
-        ? [{ id: "p-critic", name: "stale", name_enc: seal("parts", "name", "Critic"), role_category: "PROTECTOR" }]
+        ? [{ id: "p-critic", name: "Critic", plain_name: "Critic", name_enc: null, role_category: "PROTECTOR", key_version: 2,
+            triggers: [], triggers_enc: null, beliefs: [], beliefs_enc: null }]
         : respond(text);
     vi.mocked(chat).mockResolvedValue(answer([critic]));
-    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys, nameKeys);
 
-    expect(calls().find((c) => c.text.includes("from public.parts where id ="))?.text).toContain("name_enc");
-    // reconcile_part may insert p_name into parts.name, so it gets the stored plaintext.
-    expect(calls().find((c) => c.text.includes("public.reconcile_part("))?.values[2]).toBe("stale");
+    const lists = writes().find((c) => c.text.startsWith("update public.parts"));
+    expect(lists?.values.slice(4, 8)).toEqual([1, null, 1, null]);
+    expect(calls().some((c) => c.text.includes("app.seal_only"))).toBe(false);
   });
 });

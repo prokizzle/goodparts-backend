@@ -207,7 +207,7 @@ describeDb("sealed reads (9b): the profile stages open sealed values", () => {
       prompts.push(opts.user);
       return answer(null);
     });
-    await runSuggestParts(ctx(entries[0]!.id), withKeys());
+    await runSuggestParts(ctx(entries[0]!.id), withKeys(), { enabled: true, keyring });
     expect(prompts[0]).toContain("- Sealed Planner");
     expect(prompts[0]).not.toContain("Plain Planner");
 
@@ -215,7 +215,7 @@ describeDb("sealed reads (9b): the profile stages open sealed values", () => {
     await sealUser(sql, keyring, fx.userId);
     await sealOnly("part_suggestions", "description", suggestion!.id, "sealed note");
     vi.mocked(chat).mockImplementation(async () => answer("a later reading"));
-    await runSuggestParts(ctx(entries[1]!.id), withKeys());
+    await runSuggestParts(ctx(entries[1]!.id), withKeys(), { enabled: true, keyring });
 
     // The plaintext columns merge over the stored plaintext only, never over an opened value: the
     // first sighting had no description, so the later reading's stands. The sealed copy is the

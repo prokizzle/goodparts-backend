@@ -61,7 +61,13 @@ const stub = (owners: string[], holdsJob = true) => {
       return Promise.resolve(owner === undefined ? [] : [{ user_id: owner }]) as never;
     }
     if (query.includes("public.pipeline_jobs")) return Promise.resolve(holdsJob ? [{ ok: 1 }] : []) as never;
-    if (query.includes("select id from public.parts")) return Promise.resolve([{ id: "part" }]) as never;
+    // The parts roster the relationship names resolve against, in memory (GOO-1129).
+    if (query.includes("select id, name, name_enc from public.parts")) {
+      return Promise.resolve([
+        { id: "manager", name: "The Manager", name_enc: null },
+        { id: "critic", name: "The Critic", name_enc: null },
+      ]) as never;
+    }
     return Promise.resolve([]) as never;
   });
 };
@@ -200,11 +206,12 @@ describe("map-relationships writes under the account the entry moved to", () => 
   it("resolves the part ids under the destination", async () => {
     await mapRelationshipsStage.run(ctx({ analysis: ANALYSIS }));
 
-    for (const lookup of matching("select id from public.parts")) {
+    for (const lookup of matching("select id, name, name_enc from public.parts")) {
       expect(lookup.values).toContain(DEST);
       expect(lookup.values).not.toContain(ANON);
     }
-    expect(matching("select id from public.parts")).toHaveLength(2);
+    // One roster read, matched in memory for every relationship (GOO-1129).
+    expect(matching("select id, name, name_enc from public.parts")).toHaveLength(1);
   });
 
   it("inserts the relationship under the destination", async () => {
@@ -236,7 +243,7 @@ describe("map-relationships writes under the account the entry moved to", () => 
     await mapRelationshipsStage.run(ctx({ analysis: ANALYSIS }));
 
     expect(matching("insert into public.part_relationships")).toHaveLength(0);
-    expect(matching("select id from public.parts")).toHaveLength(0);
+    expect(matching("select id, name, name_enc from public.parts")).toHaveLength(0);
   });
 });
 

@@ -5,7 +5,9 @@ import { sql } from "../db.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
-import { canonicalize } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { preloadedOpenerDeps } from "../sealing/preload.ts";
+import { loadPartCanonicals } from "./detect-duplicates.ts";
 import type { Stage } from "./types.ts";
 
 const VALID_RELATIONSHIP_TYPES = new Set([
@@ -56,7 +58,7 @@ export function parseRelationships(raw: string): { relationships: MappedRelation
 
     if (sourceName.length === 0 || targetName.length === 0) continue;
     if (!VALID_RELATIONSHIP_TYPES.has(type)) continue;
-    if (canonicalize(sourceName) === canonicalize(targetName)) continue;
+    if (canonicalizeName(sourceName) === canonicalizeName(targetName)) continue;
 
     const strengthNum = Number(r.strength);
     const strength = Number.isFinite(strengthNum) ? strengthNum : 0.5;
@@ -92,30 +94,37 @@ export async function candidatePartNames(
   return rows.map((r) => r.name).filter((n): n is string => n !== null && n.trim().length > 0);
 }
 
-async function upsertRelationships(
+/**
+ * Part id by canonical, over the opened names (GOO-1129): the stored canonical_name is name data
+ * step 15 drops, so the lookup runs in memory. Canonicals are unique per user in the table; were
+ * two opened names to share one, the oldest part keeps it.
+ */
+export function partIdsByCanonical(roster: readonly { id: string; canonical_name: string }[]): Map<string, string> {
+  const ids = new Map<string, string>();
+  for (const p of roster) {
+    if (p.canonical_name !== "" && !ids.has(p.canonical_name)) ids.set(p.canonical_name, p.id);
+  }
+  return ids;
+}
+
+/** Exported for the tests. `openerDeps` are keys loaded before the caller's lock (preload.ts). */
+export async function upsertRelationships(
   tx: any,
   userId: string,
   entryId: string,
   relationships: MappedRelationship[],
+  openerDeps: OpenerDeps = {},
 ): Promise<void> {
+  if (relationships.length === 0) return;
+  const partIds = partIdsByCanonical(await loadPartCanonicals(tx, userId, openerDeps));
   for (const rel of relationships) {
-    const srcCanonical = canonicalize(rel.sourceName);
-    const tgtCanonical = canonicalize(rel.targetName);
-    // canonicalize() returns "" for non-canonicalizable names — skip, matching the backend.
+    const srcCanonical = canonicalizeName(rel.sourceName);
+    const tgtCanonical = canonicalizeName(rel.targetName);
+    // canonicalizeName() returns "" for non-canonicalizable names — skip, matching the backend.
     if (!srcCanonical || !tgtCanonical) continue;
 
-    const srcRows = await tx<{ id: string }[]>`
-      select id from public.parts
-      where user_id = ${userId} and canonical_name = ${srcCanonical}
-      limit 1
-    `;
-    const tgtRows = await tx<{ id: string }[]>`
-      select id from public.parts
-      where user_id = ${userId} and canonical_name = ${tgtCanonical}
-      limit 1
-    `;
-    const sourcePartId = srcRows[0]?.id ?? null;
-    const targetPartId = tgtRows[0]?.id ?? null;
+    const sourcePartId = partIds.get(srcCanonical) ?? null;
+    const targetPartId = partIds.get(tgtCanonical) ?? null;
     if (!sourcePartId || !targetPartId) continue;
 
     const rows = await tx<{ id: string }[]>`
@@ -196,8 +205,17 @@ export const mapRelationshipsStage: Stage = {
     // `ctx.userId`. Under the stale uid the part lookups in `upsertRelationships` match
     // nothing and every relationship is skipped, so the stage writes nothing at all and
     // reports no error while doing it — see ./entry-owner-lock.ts.
-    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-      await upsertRelationships(tx, owner, ctx.entryId, relationships);
-    }, ctx.contentEpoch);
+    //
+    // The part names are opened under the lock with keys loaded before it (GOO-1129), so no
+    // DynamoDB or KMS wait holds the account. They are this user's keys: under another owner
+    // the opener falls back to the plaintext (preload.ts).
+    const partKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
+    try {
+      await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+        await upsertRelationships(tx, owner, ctx.entryId, relationships, partKeys);
+      }, ctx.contentEpoch);
+    } finally {
+      partKeys.release();
+    }
   },
 };

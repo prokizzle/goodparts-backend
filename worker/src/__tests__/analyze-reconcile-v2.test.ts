@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../db.ts", () => ({ sql: vi.fn(), updateEntry: vi.fn(), updateEntryForGeneration: vi.fn() }));
+
+import { nameBlindIndex } from "../crypto/blind-index.ts";
+import { openText, sealText } from "../crypto/field.ts";
+import { KeySet } from "../crypto/keyset.ts";
+import { upsertParts } from "../stages/analyze.ts";
+import type { DetectedPart } from "../stages/types.ts";
+import { type NameKeyring, type NameKeys, loadNameKeys } from "../sealing/name-keys.ts";
+import { resetOpenerReportsForTests } from "../sealing/opener.ts";
+import { FIXED_DEK, USER_A, USER_B } from "./crypto/fakes.ts";
+
+/**
+ * GOO-1126 parts (decision 031 step 10, GOO-1031): analyze reconciles a part through
+ * reconcile_part_v2, which takes the worker's blind indexes and sealed values and returns the
+ * part's sealed name and description. The opened values are what later stages read; the
+ * plaintext is only the fallback. Names here are synthetic.
+ */
+
+const PART_NAME = { table: "parts", column: "name" } as const;
+const PART_DESCRIPTION = { table: "parts", column: "description" } as const;
+const ENTRY_PART_NAME = { table: "entry_parts", column: "name" } as const;
+const ENTRY_PART_QUOTE = { table: "entry_parts", column: "quote" } as const;
+
+type Call = { query: string; values: unknown[] };
+type Stored = Record<string, unknown>;
+
+let v1: KeySet;
+let warn: ReturnType<typeof vi.spyOn>;
+
+beforeEach(() => {
+  v1 = KeySet.fromDek(FIXED_DEK, USER_A, 1);
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  resetOpenerReportsForTests();
+});
+afterEach(() => warn.mockRestore());
+
+function ring(sets: KeySet[]): NameKeyring {
+  return {
+    currentKeys: async () => sets[0]!,
+    liveVersions: async () => sets.map((k) => k.version),
+    keysFor: async (_userId, version) => sets.find((k) => k.version === version)!,
+  };
+}
+
+const sealedKeys = (): Promise<NameKeys> => loadNameKeys(USER_A, { enabled: true, keyring: ring([v1]) });
+const offKeys = (): Promise<NameKeys> => loadNameKeys(USER_A, { enabled: false });
+
+/** A tx double: reconcile_part_v2 answers `stored`, everything else answers no rows. */
+function fakeTx(stored: Stored | null) {
+  const calls: Call[] = [];
+  const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
+    const query = strings.join("?");
+    calls.push({ query, values });
+    if (query.includes("reconcile_part_v2")) return Promise.resolve(stored ? [stored] : []);
+    return Promise.resolve([]);
+  };
+  return { tx, calls };
+}
+
+const detected = (over: Partial<DetectedPart> = {}): DetectedPart => ({
+  name: "The Planner",
+  roleCategory: "MANAGER",
+  description: "keeps lists",
+  quote: "I made another list",
+  sentiment: 0.2,
+  stance: null,
+  ...over,
+});
+
+const storedRow = (over: Stored = {}): Stored => ({
+  part_id: "part-1",
+  entry_part_id: "ep-1",
+  created: false,
+  matched_by: "canonical",
+  role_category: "MANAGER",
+  key_version: null,
+  name_enc: null,
+  description_enc: null,
+  name: "The Planner",
+  description: "keeps lists",
+  ...over,
+});
+
+const reconcile = (calls: Call[]) => calls.filter((c) => c.query.includes("reconcile_part_v2"));
+const entryPartUpdates = (calls: Call[]) => calls.filter((c) => c.query.includes("update public.entry_parts"));
+
+describe("upsertParts with sealing off", () => {
+  it("calls reconcile_part_v2 with no key version, no index and nothing sealed", async () => {
+    const { tx, calls } = fakeTx(storedRow());
+    const parts = [detected()];
+
+    await upsertParts(tx, USER_A, "entry-1", parts, [], await offKeys());
+
+    const [call] = reconcile(calls);
+    expect(call!.query).not.toMatch(/reconcile_part\(/);
+    // The first eight arguments are reconcile_part's, in its order.
+    expect(call!.values.slice(0, 8)).toEqual([USER_A, "entry-1", "The Planner", "MANAGER", "keeps lists", 0.2, "I made another list", null]);
+    expect(call!.values.slice(8)).toEqual([null, null, [], null, null, null]);
+    expect(entryPartUpdates(calls)).toHaveLength(0);
+  });
+
+  it("uses the stored plaintext for later stages, as before", async () => {
+    const { tx } = fakeTx(storedRow({ name: "The Stored Planner", description: "stored description", role_category: "PROTECTOR" }));
+    const parts = [detected()];
+
+    await upsertParts(tx, USER_A, "entry-1", parts, [], await offKeys());
+
+    expect(parts[0]).toMatchObject({ name: "The Stored Planner", description: "stored description", roleCategory: "PROTECTOR" });
+  });
+});
+
+describe("upsertParts with sealing on", () => {
+  it("passes the name's blind indexes and the sealed name, description and quote", async () => {
+    const { tx, calls } = fakeTx(storedRow());
+
+    await upsertParts(tx, USER_A, "entry-1", [detected()], [], await sealedKeys());
+
+    const values = reconcile(calls)[0]!.values;
+    expect(values[8]).toBe(1);
+    expect(values[9]).toEqual(nameBlindIndex(v1, "parts.name", "The Planner"));
+    expect(values[10]).toEqual([nameBlindIndex(v1, "parts.name", "The Planner")!.toString("hex")]);
+    expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("The Planner");
+    expect(openText(v1, PART_DESCRIPTION, values[12] as Buffer)).toBe("keeps lists");
+    expect(openText(v1, ENTRY_PART_QUOTE, values[13] as Buffer)).toBe("I made another list");
+  });
+
+  it("uses the opened name and description, never the plaintext beside them", async () => {
+    const { tx } = fakeTx(
+      storedRow({
+        key_version: 1,
+        name_enc: sealText(v1, PART_NAME, "The Sealed Planner"),
+        description_enc: sealText(v1, PART_DESCRIPTION, "sealed description"),
+      }),
+    );
+    const parts = [detected()];
+
+    await upsertParts(tx, USER_A, "entry-1", parts, [], await sealedKeys());
+
+    expect(parts[0]).toMatchObject({ name: "The Sealed Planner", description: "sealed description" });
+  });
+
+  it("seals entry_parts.name from the opened part name, under its own column and the owner", async () => {
+    const { tx, calls } = fakeTx(storedRow({ key_version: 1, name_enc: sealText(v1, PART_NAME, "The Sealed Planner") }));
+
+    await upsertParts(tx, USER_A, "entry-1", [detected()], [], await sealedKeys());
+
+    const [update] = entryPartUpdates(calls);
+    expect(update).toBeDefined();
+    expect(update!.query).toContain("name_enc is null");
+    expect(update!.values).toContain("ep-1");
+    expect(update!.values).toContain(USER_A);
+    expect(update!.values).toContain(1);
+    const sealed = update!.values.find((v) => Buffer.isBuffer(v)) as Buffer;
+    expect(openText(v1, ENTRY_PART_NAME, sealed)).toBe("The Sealed Planner");
+  });
+
+  it("leaves entry_parts.name to the sealer when the part's name is not sealed", async () => {
+    const { tx, calls } = fakeTx(storedRow());
+
+    await upsertParts(tx, USER_A, "entry-1", [detected()], [], await sealedKeys());
+
+    expect(entryPartUpdates(calls)).toHaveLength(0);
+  });
+
+  it("falls back to the plaintext, and seals nothing from it, when the part's name does not open", async () => {
+    const other = KeySet.fromDek(Buffer.alloc(32, 9), USER_A, 1);
+    const { tx, calls } = fakeTx(storedRow({ key_version: 1, name_enc: sealText(other, PART_NAME, "The Sealed Planner") }));
+    const parts = [detected()];
+
+    await upsertParts(tx, USER_A, "entry-1", parts, [], await sealedKeys());
+
+    expect(parts[0]!.name).toBe("The Planner");
+    expect(entryPartUpdates(calls)).toHaveLength(0);
+  });
+
+  it("a label resolved from the roster writes its stored name, and matches on both names (GOO-1120)", async () => {
+    // Each roster row's sealed name opens to a decoy its stored plaintext does not hold.
+    const roster = [
+      { id: "part-editor", name: "Decoyed Vigilant Editor", stored_name: "Plain Vigilant Editor", role_category: "MANAGER" },
+      { id: "part-critic", name: "Decoyed Critic", stored_name: "Plain Critic", role_category: "MANAGER" },
+    ];
+    const { tx, calls } = fakeTx(storedRow({ part_id: "part-critic", name: "Plain Critic" }));
+
+    await upsertParts(
+      tx,
+      USER_A,
+      "entry-1",
+      [detected({ name: "Decoyed Vigilant Editor", userLabel: "the critic" })],
+      roster,
+      await sealedKeys(),
+    );
+
+    const values = reconcile(calls)[0]!.values;
+    expect(values[2]).toBe("Plain Critic");
+    expect(values[9]).toEqual(nameBlindIndex(v1, "parts.name", "Plain Critic"));
+    expect([...(values[10] as string[])].sort()).toEqual(
+      [
+        nameBlindIndex(v1, "parts.name", "Decoyed Critic")!.toString("hex"),
+        nameBlindIndex(v1, "parts.name", "Plain Critic")!.toString("hex"),
+      ].sort(),
+    );
+    expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("Plain Critic");
+  });
+
+  it("indexes and seals nothing for another owner (a claim moved the entry)", async () => {
+    const { tx, calls } = fakeTx(storedRow());
+
+    await upsertParts(tx, USER_B, "entry-1", [detected()], [], (await sealedKeys()).forOwner(USER_B));
+
+    expect(reconcile(calls)[0]!.values.slice(8)).toEqual([null, null, [], null, null, null]);
+  });
+});
+
+describe("matched_by telemetry", () => {
+  it("reports a blind-index-only match by a fixed code, with no name in it", async () => {
+    const { tx } = fakeTx(storedRow({ matched_by: "bidx", name: "The Planner" }));
+
+    await upsertParts(tx, USER_A, "entry-1", [detected()], [], await sealedKeys());
+
+    const logged = warn.mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(logged.some((l: string) => l.includes("reconcile_part_bidx_only"))).toBe(true);
+    expect(logged.join("\n")).not.toContain("Planner");
+  });
+
+  it("says nothing for a canonical match", async () => {
+    const { tx } = fakeTx(storedRow({ matched_by: "both" }));
+
+    await upsertParts(tx, USER_A, "entry-1", [detected()], [], await sealedKeys());
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+});

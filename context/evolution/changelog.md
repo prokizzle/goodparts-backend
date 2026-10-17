@@ -1,5 +1,47 @@
 # Changelog
 
+## 2026-10-17 — Parts match and write by blind index (GOO-1031, encryption 10/17, PR1a)
+
+- `supabase/migrations/…_reconcile_part_v2.sql`:
+  - `reconcile_part_v2` (service_role only) matches a mentioned part by `name_bidx = any(...)` and
+    `alias_bidx && ...` under every live key version, or, until step 15, by the plaintext canonical
+    name. A canonical hit ranks first, and `matched_by` reports which arm matched.
+  - It writes the worker's `name_enc`, `name_bidx`, `description_enc` and `entry_parts.quote_enc` in
+    the same statement as the plaintext, under the row's own key version only. Otherwise it writes
+    plaintext and the sealer reseals.
+  - `reconcile_part` is unchanged for the deployed worker.
+  - `part_suggestions (run_id, name_bidx)` is now unique (deferred from step 5).
+- `crypto/keyring.ts`: `liveVersions`.
+- `sealing/name-keys.ts`: a name write's keys, loaded before the account lock. It holds its own
+  copies (`KeySet.clone`), released in a `finally`. It computes blind indexes under every live
+  version, seals under the current one, and serves an opener that never calls out.
+- analyze and suggest-parts call v2:
+  - they use the opened name and description it returns (GOO-1126, parts);
+  - they seal `entry_parts.name` from the opened part name;
+  - a bidx-only match logs `reconcile_part_bidx_only`.
+- suggest-parts:
+  - The triggers/beliefs union writes the SQL plaintext arm and a sealed arm over the opened
+    lists (`names/union-capped.ts`, an exact `union_capped_text` twin) in one statement.
+    `sealing/dual-verify.ts` then nulls a sealed copy that disagrees with its plaintext, under
+    `app.seal_only`, and clears the mark (GOO-1127).
+  - The run's draft is found by `name_bidx` or the canonical name.
+  - Plaintext merges start from stored plaintext only.
+- `embedParts`' cache write is fenced on the `description_enc` it read, or on both copies being
+  null for a part with no description. There is no plaintext comparison (GOO-1128), and
+  sealed-reads-guard has no step-10 entry left.
+- The parts canonical-name sites match in memory over opened names with the SQL-parity
+  canonicalizer (GOO-1129, parts):
+  - map-relationships;
+  - the detect-rename-candidates collision set;
+  - detect-duplicates' tokens and merge-name collision;
+  - analyze's label checks;
+  - part_suggestions.canonical_name.
+- The guard counts `canonical_name` matches as name data. The persons sites stay listed for PR2,
+  and suggest-parts' canonical arm is listed as `dual` until step 15.
+- Decision 031 records Nick's 2026-10-17 decisions (Q1–Q5) and the five-PR plan.
+- Deploy order: the migration is additive and safe under the deployed worker. Merge it, confirm it
+  applied, then deploy the worker by hand.
+
 ## 2026-10-16 — Worker reads open every sealed column (GOO-1120, encryption 9b/17)
 
 - `worker/src/sealing/open-rows.ts`: `openRows(userId, rows, fields)` opens a query's sealed

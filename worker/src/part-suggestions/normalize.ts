@@ -1,4 +1,5 @@
-import { canonicalize, clampConfidence, stripRoleSuffix } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { clampConfidence, stripRoleSuffix } from "../util.ts";
 import { coerceRole } from "../stages/types.ts";
 import { SUGGESTION_LIMITS, type PartSuggestionDraft } from "./types.ts";
 
@@ -37,7 +38,9 @@ export function normalizeDraft(item: unknown): PartSuggestionDraft | null {
   const raw = item as Record<string, unknown>;
   const stripped = stripRoleSuffix(cleanText(raw.name, Number.MAX_SAFE_INTEGER) ?? "");
   const name = stripped.slice(0, SUGGESTION_LIMITS.maxNameChars).trim();
-  const canonicalName = canonicalize(name);
+  // canonicalize_part_name's exact port (GOO-1129), so the suggestion's blind index, which the
+  // sealer derives from canonical_name, agrees with the part's.
+  const canonicalName = canonicalizeName(name);
   if (canonicalName === "" || canonicalName === SELF_CANONICAL) return null;
   return {
     name,

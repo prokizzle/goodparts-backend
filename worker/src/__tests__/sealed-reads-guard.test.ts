@@ -17,6 +17,10 @@ import { SEALED_TABLES, type SealedTableName } from "../sealing/columns.ts";
  *
  * Writes are not reads: an insert's column list and an update's SET clause are skipped.
  *
+ * `canonical_name` is name data too (GOO-1129): not sealed, but derived from the name and dropped
+ * at step 15. Selecting it is not a finding; matching on it in a predicate is (`=`, `<>`, `in`,
+ * `any(...)`, a join's `on`), so name matches run in memory over opened names instead.
+ *
  * Everything else is listed in ALLOWED with the reason, one entry per occurrence, and the list
  * must match exactly, so a fixed site has to leave it. `step10` entries are content predicates
  * (name equality, ilike) that move to GOO-1031's blind-index and ciphertext RPCs.
@@ -86,6 +90,14 @@ interface Finding {
   readonly column: string;
 }
 
+/**
+ * A comparison on `canonical_name`, either side of it: `x.canonical_name = …`, `… = canonical_name`,
+ * `canonical_name in (…)`, `… = any(canonical_name)`. One finding per comparison; a join that
+ * compares two canonicals is one.
+ */
+const NAME_DATA_MATCH =
+  /(?<![\w$])(?:\w+\.)?canonical_name\s*(?:=|<>|!=|\bin\b|\bis\s+(?:not\s+)?distinct\b)|(?:=|<>|!=)\s*(?:any\s*\(\s*)?(?:\w+\.)?canonical_name(?![\w])/g;
+
 /** The plaintext sealed-column reads of one template. */
 function findPlaintextReads(template: string): Finding[] {
   const text = template
@@ -129,17 +141,25 @@ function findPlaintextReads(template: string): Finding[] {
     );
     for (const _ of rest.replace(nullTest, " ").match(word) ?? []) findings.push({ where: "predicate", column });
   }
+  for (const _ of rest.match(NAME_DATA_MATCH) ?? []) findings.push({ where: "predicate", column: "canonical_name" });
   return findings;
 }
 
-type Reason = "pending" | "step10" | "not-content";
+/** `dual`: a plaintext arm kept beside its sealed or blind-index arm until step 15 drops the column. */
+type Reason = "pending" | "step10" | "not-content" | "dual";
 
 /** `<file> <select|predicate> <column>` → why it stays, one entry per occurrence. */
 const ALLOWED: readonly (readonly [string, Reason])[] = [
-  // embedParts' cache write (GOO-1040): the vector is stored only while `description is not
-  // distinct from` the text it was embedded from. A compare-and-set inside a write; step 10
-  // (GOO-1031) gives it a fence that reads no plaintext, before step 15 drops the column.
-  ["stages/detect-duplicates.ts predicate description", "step10"],
+  // The persons sites of GOO-1129, which move to in-memory matches over opened names in step 10's
+  // PR 2 (persons): the existing-person probe (`canonical_name = any(...)`), and the analysed-part
+  // exclusion and its persons-to-parts join in the roster read.
+  ["stages/detect-persons.ts predicate canonical_name", "step10"],
+  ["stages/detect-persons.ts predicate canonical_name", "step10"],
+  ["stages/detect-persons.ts predicate canonical_name", "step10"],
+  // suggest-parts' same-run draft lookup on part_suggestions matches the run's name_bidx OR, until
+  // step 15 drops the column, the plaintext canonical name (rows not sealed yet have no index).
+  ["stages/suggest-parts.ts predicate canonical_name", "dual"],
+  ["stages/suggest-parts.ts predicate canonical_name", "dual"],
 ];
 
 function key(file: string, f: Finding): string {
@@ -174,6 +194,21 @@ describe("the sealed-read scanner", () => {
     expect(findPlaintextReads("insert into public.parts (user_id, name) values ($x, $x)")).toEqual([]);
     expect(findPlaintextReads("select payload->>'name' as n from public.profiles -- name")).toEqual([]);
     expect(findPlaintextReads("select canonical_name from public.parts")).toEqual([]);
+  });
+
+  it("flags a match on canonical_name, one per comparison, but not a select or a conflict target", () => {
+    const predicate = [{ where: "predicate", column: "canonical_name" }];
+    expect(findPlaintextReads("select id from public.parts where user_id = $x and canonical_name = $x")).toEqual(predicate);
+    expect(findPlaintextReads("select id from public.persons where canonical_name = any( $x ::text[])")).toEqual(predicate);
+    expect(findPlaintextReads("select id from public.parts where $x = any(canonical_name)")).toEqual(predicate);
+    expect(findPlaintextReads("select id from public.parts where canonical_name in ( $x )")).toEqual(predicate);
+    expect(
+      findPlaintextReads("select p.id from public.persons p join public.parts pt on pt.canonical_name = p.canonical_name"),
+    ).toEqual(predicate);
+    expect(
+      findPlaintextReads("insert into public.parts (user_id, canonical_name) values ($x, $x) on conflict (user_id, canonical_name) do nothing"),
+    ).toEqual([]);
+    expect(findPlaintextReads("update public.parts set canonical_name = $x where id = $x")).toEqual([]);
   });
 
   it("flags a star or a whole row as json from a sealed table, but not count(*)", () => {

@@ -503,3 +503,101 @@ describe("cache eviction zeroes keys", () => {
     expect(again.destroyed).toBe(false);
   });
 });
+
+describe("liveVersions (GOO-1031)", () => {
+  it("lists every version the user's record holds, newest first, and caches the answer", async () => {
+    const { store, keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    const v1 = store.records.get(USER_A)!.wrappedDeks.get(1)!;
+    store.put({ userId: USER_A, status: "active", currentVersion: 2, wrappedDeks: new Map([[1, v1], [2, v1]]) });
+    keyring.forget(USER_A);
+    const reads = store.getCalls;
+    expect(await keyring.liveVersions(USER_A)).toEqual([2, 1]);
+    expect(await keyring.liveVersions(USER_A)).toEqual([2, 1]);
+    expect(store.getCalls).toBe(reads + 1);
+  });
+
+  it("is empty for a user with no key yet, and creates none", async () => {
+    const { store, keyring } = setup();
+    expect(await keyring.liveVersions(USER_B)).toEqual([]);
+    expect(store.records.has(USER_B)).toBe(false);
+  });
+
+  it("refuses a shredded user", async () => {
+    const { keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    await keyring.shred(USER_A);
+    await expect(keyring.liveVersions(USER_A)).rejects.toBeInstanceOf(KeyShreddedError);
+  });
+
+  it("forget drops the cached list", async () => {
+    const { store, keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    await keyring.liveVersions(USER_A);
+    const reads = store.getCalls;
+    keyring.forget(USER_A);
+    await keyring.liveVersions(USER_A);
+    expect(store.getCalls).toBe(reads + 1);
+  });
+
+  /** Hold the next store read until the returned release runs. */
+  function holdStore(store: FakeKeyStore): () => void {
+    let release!: () => void;
+    store.gate = new Promise((resolve) => {
+      release = resolve;
+    });
+    return () => {
+      store.gate = null;
+      release();
+    };
+  }
+
+  it("a forget during the store read rejects, and the late answer is not cached", async () => {
+    const { store, keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    keyring.forget(USER_A);
+    const release = holdStore(store);
+    const read = keyring.liveVersions(USER_A);
+    keyring.forget(USER_A);
+    release();
+    await expect(read).rejects.toBeInstanceOf(KeysForgottenError);
+    const reads = store.getCalls;
+    expect(await keyring.liveVersions(USER_A)).toEqual([1]);
+    expect(store.getCalls).toBe(reads + 1);
+  });
+
+  it("a shred during the store read never leaves the shredded user's versions behind", async () => {
+    const { store, keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    keyring.forget(USER_A);
+    // The store answers with the record as it was before the tombstone, but late.
+    let release!: () => void;
+    const late = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const before = store.records.get(USER_A)!;
+    vi.spyOn(store, "get").mockImplementationOnce(async () => {
+      await late;
+      return before;
+    });
+    const read = keyring.liveVersions(USER_A);
+    await keyring.shred(USER_A);
+    release();
+    await expect(read).rejects.toBeInstanceOf(KeysForgottenError);
+    await expect(keyring.liveVersions(USER_A)).rejects.toBeInstanceOf(KeyShreddedError);
+  });
+
+  it("a clear during the store read rejects, and the late answer is not cached", async () => {
+    const { store, keyring } = setup();
+    await keyring.currentKeys(USER_A);
+    keyring.clear();
+    const release = holdStore(store);
+    const read = keyring.liveVersions(USER_A);
+    keyring.clear();
+    release();
+    await expect(read).rejects.toBeInstanceOf(KeysForgottenError);
+    const reads = store.getCalls;
+    await keyring.liveVersions(USER_A);
+    expect(store.getCalls).toBe(reads + 1);
+  });
+});

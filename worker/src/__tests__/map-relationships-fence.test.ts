@@ -49,7 +49,13 @@ const claimHeldBy = (holds: boolean) =>
   sqlMock.mockImplementation((strings: unknown) => {
     const query = (strings as string[]).join("?");
     if (query.includes("public.pipeline_jobs")) return Promise.resolve(holds ? [{ ok: 1 }] : []) as never;
-    if (query.includes("select id from public.parts")) return Promise.resolve([{ id: "part" }]) as never;
+    // The parts roster the relationship names resolve against, in memory (GOO-1129).
+    if (query.includes("select id, name, name_enc from public.parts")) {
+      return Promise.resolve([
+        { id: "manager", name: "The Manager", name_enc: null },
+        { id: "critic", name: "The Critic", name_enc: null },
+      ]) as never;
+    }
     return Promise.resolve([]) as never;
   });
 
@@ -102,7 +108,7 @@ describe("the relationship writes are fenced on the claim", () => {
 
     await mapRelationshipsStage.run(ctx({ attempt: 3 }));
 
-    expect(issued("select id from public.parts")).toBe(false);
+    expect(issued("select id, name, name_enc from public.parts")).toBe(false);
   });
 
   it("writes normally while the run still holds the claim", async () => {

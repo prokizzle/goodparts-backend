@@ -18,9 +18,12 @@ import {
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import type { Stage, StageContext } from "./types.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
+import { verifyAndRepair } from "../sealing/dual-verify.ts";
+import { loadNameKeys, type NameKeys, type NameKeysDeps } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
-import { preloadedOpenerDeps } from "../sealing/preload.ts";
-import type { OpenerDeps } from "../sealing/opener.ts";
+import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
+import { unionCappedText } from "../names/union-capped.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 
 /**
  * suggest-parts (GOO-785, decision 020): the post-enrichment stage that turns a suggest-only
@@ -92,7 +95,36 @@ const PART_NAMES = {
   name_aliases: { table: "parts", column: "name_aliases" },
 } as const;
 
-const PART_NAME = { name: { table: "parts", column: "name" } } as const;
+/** The confirmed part linkToConfirmed reads: its name, and the lists it unions into. */
+const CONFIRMED_PART_FIELDS = {
+  name: { table: "parts", column: "name" },
+  triggers: { table: "parts", column: "triggers" },
+  beliefs: { table: "parts", column: "beliefs" },
+} as const;
+
+/** The sealed values reconcile_part_v2 takes and returns, and the copy entry_parts gets. */
+const PART_NAME_FIELD = { table: "parts", column: "name" } as const;
+const ENTRY_PART_NAME_FIELD = { table: "entry_parts", column: "name" } as const;
+const ENTRY_PART_QUOTE_FIELD = { table: "entry_parts", column: "quote" } as const;
+const PART_TRIGGERS_FIELD = { table: "parts", column: "triggers" } as const;
+const PART_BELIEFS_FIELD = { table: "parts", column: "beliefs" } as const;
+
+interface ConfirmedPart {
+  id: string;
+  /** Opened, for the blind index and the sealed copies. */
+  name: string;
+  /** The stored plaintext, for reconcile_part_v2's plaintext arm. */
+  plain_name: string;
+  role_category: SuggestionRole;
+  key_version: number | null;
+  triggers: string[];
+  beliefs: string[];
+}
+
+/** A name's blind indexes, under every live key version, as hex for a text[] bind. */
+function bidxHexes(keys: NameKeys, name: string): string[] {
+  return keys.bidxs("parts.name", name).map((b) => b.toString("hex"));
+}
 
 async function loadBatch(entryId: string): Promise<ImportBatch | null> {
   const rows = await sql<{ import_id: string; source_kind: string; entry_count: number }[]>`
@@ -206,21 +238,27 @@ async function writeDraft(
   entryId: string,
   draft: PartSuggestionDraft,
   parts: KnownPart[],
-  openerDeps: OpenerDeps,
+  keys: NameKeys,
 ): Promise<void> {
+  // By the run's blind index (part_suggestions_run_name_bidx_key) or, until step 15 drops it, the
+  // plaintext canonical name: rows the sealer has not reached have no index yet.
   const sealed: SuggestionRow[] = await tx`
     select id, status, name, name_enc, canonical_name, role_category, description, description_enc,
            triggers, triggers_enc, beliefs, beliefs_enc, confidence, evidence, evidence_enc,
            existing_part_id, resolved_part_id
-      from public.part_suggestions where run_id = ${runId} and canonical_name = ${draft.canonicalName}
+      from public.part_suggestions where run_id = ${runId}
+       and (canonical_name = ${draft.canonicalName}
+            or name_bidx = any(array(select decode(h, 'hex') from unnest(${bidxHexes(keys, draft.name)}::text[]) h)))
+     order by (canonical_name = ${draft.canonicalName}) desc
+     limit 1
        for update
   `;
   // The plaintext columns below merge over the STORED PLAINTEXT only: decision 031 never derives
-  // plaintext from a decrypted value (no-plaintext-derived-output). The sealed copies are left to
-  // the sealer, which redoes them from this plaintext; the same-statement sealed merge comes with
-  // GOO-1031. The _enc columns are selected so that step can use them.
+  // plaintext from a decrypted value (no-plaintext-derived-output). The plaintext change makes the
+  // seal guard null the stale sealed copies, and the sealer redoes them from this plaintext. A
+  // same-statement sealed merge belongs to the sealed write forms (GOO-1121), before step 15.
   const row: SuggestionRow | undefined = sealed[0];
-  if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft, openerDeps);
+  if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft, keys);
   // Dismissed: the user said no to this name, and a later entry does not reopen it.
   if (row && row.status !== "open") return;
   const merged = mergeDraft(row ? toStored(row) : null, draft, entryId, matchExistingPart(draft.canonicalName, parts));
@@ -246,9 +284,96 @@ async function writeDraft(
 }
 
 /**
+ * reconcile_part_v2 for the confirmed part (decision 031 step 10, GOO-1031): its stored plaintext
+ * name for the plaintext canonical arm, and the opened name's blind index under every live key
+ * version for the sealed one, so either finds this part. The sealed half is null while `keys` is
+ * off, which makes it reconcile_part. Its current role, too: the user confirmed a part, not this
+ * entry's reading of its role.
+ */
+async function reconcileConfirmed(
+  tx: any,
+  owner: string,
+  entryId: string,
+  part: ConfirmedPart,
+  draft: PartSuggestionDraft,
+  keys: NameKeys,
+): Promise<{ entry_part_id: string; name_enc: Uint8Array | null } | undefined> {
+  // A bytea[] binds as hex text, as the sealer binds alias_bidx.
+  const bidxs = keys.bidxs("parts.name", part.name).map((b) => b.toString("hex"));
+  const rows = await tx`
+    select entry_part_id, name_enc from public.reconcile_part_v2(
+      ${owner}::uuid, ${entryId}::uuid, ${part.plain_name}, ${part.role_category}::public.role_category,
+      null, null, ${draft.quote}, null,
+      ${keys.version}::int, ${keys.bidx("parts.name", part.name)}::bytea,
+      array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
+      ${keys.sealText(PART_NAME_FIELD, part.name)}::bytea, null,
+      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, draft.quote)}::bytea
+    )
+  `;
+  return rows[0];
+}
+
+/**
+ * entry_parts.name's sealed copy. SQL copied the stored part name into the plaintext; it cannot
+ * copy name_enc, whose AAD binds the column, so the worker reseals the opened part name. Skipped
+ * when the part's name is not sealed, and for a row already sealed or under another key version;
+ * the sealer covers what this skips.
+ */
+async function sealEntryPartName(
+  tx: any,
+  owner: string,
+  linked: { entry_part_id: string; name_enc: Uint8Array | null },
+  keys: NameKeys,
+): Promise<void> {
+  if (linked.name_enc === null || keys.version === null) return;
+  const opener = await openerFor(owner, [linked.name_enc], keys.openerDeps);
+  const sealed = keys.sealText(ENTRY_PART_NAME_FIELD, opener.text(PART_NAME_FIELD, linked.name_enc, null));
+  if (sealed === null) return;
+  await tx`
+    update public.entry_parts set name_enc = ${sealed}::bytea, key_version = ${keys.version}::int
+     where id = ${linked.entry_part_id}::uuid and user_id = ${owner}::uuid and name_enc is null
+       and (key_version is null or key_version = ${keys.version}::int)
+  `;
+}
+
+/**
+ * The entry's triggers and beliefs join the part's (GOO-1127). SQL unions the plaintext lists
+ * with union_capped_text; in the same statement the worker writes the sealed copies, its exact
+ * twin (names/union-capped.ts) over the opened stored lists, so the two stay one value. Only
+ * under the part's own key version: otherwise the plaintext is written alone, rule A takes down
+ * the stale copies and the sealer reseals the row. Then the two are compared, and a sealed copy
+ * that disagrees is nulled for the sealer (sealing/dual-verify.ts).
+ */
+async function unionLists(
+  tx: any,
+  owner: string,
+  part: ConfirmedPart,
+  draft: PartSuggestionDraft,
+  keys: NameKeys,
+): Promise<void> {
+  const sealable = keys.version !== null && part.key_version === keys.version;
+  const sealList = (field: typeof PART_TRIGGERS_FIELD | typeof PART_BELIEFS_FIELD, base: string[], add: string[]) =>
+    sealable ? keys.sealText(field, JSON.stringify(unionCappedText(base, add, PART_LIST_CAP))) : null;
+  const triggersEnc = sealList(PART_TRIGGERS_FIELD, part.triggers, draft.triggers);
+  const beliefsEnc = sealList(PART_BELIEFS_FIELD, part.beliefs, draft.beliefs);
+  await tx`
+    update public.parts
+       set triggers = public.union_capped_text(triggers, ${draft.triggers}::text[], ${PART_LIST_CAP}),
+           beliefs = public.union_capped_text(beliefs, ${draft.beliefs}::text[], ${PART_LIST_CAP}),
+           triggers_enc = case when key_version = ${keys.version}::int
+                               then coalesce(${triggersEnc}::bytea, triggers_enc) else triggers_enc end,
+           beliefs_enc = case when key_version = ${keys.version}::int
+                              then coalesce(${beliefsEnc}::bytea, beliefs_enc) else beliefs_enc end,
+           updated_at = now()
+     where id = ${part.id} and user_id = ${owner}
+  `;
+  if (sealable) await verifyAndRepair(tx, owner, "parts", part.id, ["triggers", "beliefs"], keys.openerDeps);
+}
+
+/**
  * The user confirmed this name while the batch was still running, and a later entry names it
  * too. The user has already agreed to the part, so the entry is linked to it the way confirm
- * links its evidence: through reconcile_part, so frequency, first_seen and last_seen take this
+ * links its evidence: through reconcile_part_v2, so frequency, first_seen and last_seen take this
  * entry's date. Its lists join the part's and its quote joins the suggestion's evidence.
  * Nothing happens when the part has been deleted since, or when this entry is already linked.
  */
@@ -258,33 +383,23 @@ async function linkToConfirmed(
   entryId: string,
   row: SuggestionRow,
   draft: PartSuggestionDraft,
-  openerDeps: OpenerDeps,
+  keys: NameKeys,
 ): Promise<void> {
   if (row.resolved_part_id === null) return;
-  const parts: { id: string; name: string; name_enc: Uint8Array | null; role_category: SuggestionRole }[] = await tx`
-    select id, name, name_enc, role_category from public.parts where id = ${row.resolved_part_id} and user_id = ${owner}
+  type Sealed = { name_enc: Uint8Array | null; triggers_enc: Uint8Array | null; beliefs_enc: Uint8Array | null };
+  const parts: (ConfirmedPart & Sealed)[] = await tx`
+    select id, name, name as plain_name, name_enc, role_category, key_version, triggers, triggers_enc, beliefs, beliefs_enc
+      from public.parts where id = ${row.resolved_part_id} and user_id = ${owner}
   `;
-  const part = (await openRows(owner, parts, PART_NAME, openerDeps)).rows[0];
+  const part = (await openRows(owner, parts, CONFIRMED_PART_FIELDS, keys.openerDeps)).rows[0];
   if (!part) return;
   const linked = await tx`
     select 1 from public.entry_parts where entry_id = ${entryId} and part_id = ${part.id}
   `;
   if (linked.length > 0) return;
-  // By the part's current STORED name, which reconcile_part resolves to this part by canonical
-  // name. Not the opened one: reconcile_part may insert p_name into parts.name, a plaintext column.
-  // Its current role, too: the user confirmed a part, not this entry's reading of its role.
-  const storedName = parts[0]?.name ?? part.name;
-  await tx`
-    select part_id from public.reconcile_part(
-      ${owner}, ${entryId}, ${storedName}, ${part.role_category}::public.role_category, null, null, ${draft.quote}, null)
-  `;
-  await tx`
-    update public.parts
-       set triggers = public.union_capped_text(triggers, ${draft.triggers}::text[], ${PART_LIST_CAP}),
-           beliefs = public.union_capped_text(beliefs, ${draft.beliefs}::text[], ${PART_LIST_CAP}),
-           updated_at = now()
-     where id = ${part.id}
-  `;
+  const reconciled = await reconcileConfirmed(tx, owner, entryId, part, draft, keys);
+  if (reconciled) await sealEntryPartName(tx, owner, reconciled, keys);
+  await unionLists(tx, owner, part, draft, keys);
   const merged = mergeDraft(toStored(row), draft, entryId, row.existing_part_id);
   await tx`
     update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb
@@ -296,15 +411,17 @@ async function settle(
   ctx: StageContext,
   batch: ImportBatch,
   settlement: Settlement,
-  openerDeps: OpenerDeps = {},
+  nameKeysDeps: NameKeysDeps = {},
 ): Promise<void> {
   const generation = ctx.deliveryGeneration ?? null;
-  // GOO-1120: the parts and suggestions read below are sealed. Their keys load here, before the
-  // account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts). Should a claim have moved
-  // the entry meanwhile, the new owner's values fall back to their plaintext.
-  const keys = await preloadedOpenerDeps(ctx.userId, ["parts", "part_suggestions"], openerDeps);
+  // GOO-1120, GOO-1031: the parts and suggestions read below are sealed, and a confirmed part's
+  // link writes sealed values. The keys load here, before the account lock, so no DynamoDB/KMS
+  // wait holds it (sealing/name-keys.ts). Should a claim have moved the entry meanwhile, the new
+  // owner's values fall back to their plaintext and nothing is sealed (NameKeys.forOwner).
+  const userKeys = await loadNameKeys(ctx.userId, nameKeysDeps);
   try {
     await writeUnderEntryOwner(ctx.entryId, ctx.userId, undefined, async (tx, owner) => {
+      const keys = userKeys.forOwner(owner);
       // A reanalysis that started meanwhile owns the entry now; its own delivery settles it.
       if (generation !== null) {
         const newer = await tx`
@@ -335,9 +452,11 @@ async function settle(
       if (outcome === "suggested") {
         // Matched under the owner re-read above, not ctx.userId: a claim during the model call
         // moved the parts with the entry.
-        const parts: KnownPart[] = (await loadParts(tx, owner, MATCH_PARTS, keys)).map((p) => ({
+        const parts: KnownPart[] = (await loadParts(tx, owner, MATCH_PARTS, keys.openerDeps)).map((p) => ({
           id: p.id,
-          canonicalName: p.canonical_name,
+          // Over the opened name, with the SQL-parity canonicalizer (GOO-1129): the stored
+          // canonical_name is dropped at step 15.
+          canonicalName: canonicalizeName(p.name),
           aliases: p.name_aliases ?? [],
         }));
         for (const draft of settlement.drafts) {
@@ -353,7 +472,7 @@ async function settle(
       `;
     }, ctx.contentEpoch);
   } finally {
-    keys.release();
+    userKeys.release();
   }
 }
 
@@ -388,7 +507,12 @@ async function settleAfterThrow(ctx: StageContext, batch: ImportBatch, err: unkn
   throw err;
 }
 
-async function runForBatch(ctx: StageContext, batch: ImportBatch, openerDeps: OpenerDeps): Promise<void> {
+async function runForBatch(
+  ctx: StageContext,
+  batch: ImportBatch,
+  openerDeps: OpenerDeps,
+  nameKeysDeps: NameKeysDeps,
+): Promise<void> {
   const state = await loadRunState(batch.importId, ctx.entryId);
   if (state.settled) return;
   if (state.dismissed) return settle(ctx, batch, { outcome: "skipped", drafts: [] });
@@ -396,17 +520,25 @@ async function runForBatch(ctx: StageContext, batch: ImportBatch, openerDeps: Op
   if (detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected) {
     return settle(ctx, batch, { outcome: "crisis", drafts: [] });
   }
-  await settle(ctx, batch, await extract(ctx, batch, openerDeps), openerDeps);
+  await settle(ctx, batch, await extract(ctx, batch, openerDeps), nameKeysDeps);
 }
 
-/** The stage's body; `openerDeps` is how its sealed reads are opened (GOO-1120), for tests. */
-export async function runSuggestParts(ctx: StageContext, openerDeps: OpenerDeps = {}): Promise<void> {
+/**
+ * The stage's body. For tests: `openerDeps` opens the unlocked prompt read (GOO-1120), and
+ * `nameKeysDeps` loads the keys the locked write opens and seals with (GOO-1031); without them it
+ * follows `openerDeps.enabled` with the shared keyring.
+ */
+export async function runSuggestParts(
+  ctx: StageContext,
+  openerDeps: OpenerDeps = {},
+  nameKeysDeps: NameKeysDeps = { enabled: openerDeps.enabled },
+): Promise<void> {
   if (!isSuggestOnlySource(ctx.importSourceKind)) return;
   const batch = await loadBatch(ctx.entryId);
   // The batch's own class decides, not the context's copy of it.
   if (batch === null || !isSuggestOnlySource(batch.sourceKind)) return;
   try {
-    await runForBatch(ctx, batch, openerDeps);
+    await runForBatch(ctx, batch, openerDeps, nameKeysDeps);
   } catch (err) {
     await settleAfterThrow(ctx, batch, err);
   }

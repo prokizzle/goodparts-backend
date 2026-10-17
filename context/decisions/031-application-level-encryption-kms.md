@@ -325,6 +325,57 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **One channel left (GOO-1139).** Model output that echoes the opened names it was shown. It is
   harmless until opened and stored text can differ.
 
+## Implementation notes (GOO-1031) — 2026-10-17: step 10, names out of SQL
+
+**Owner decisions (Nick, 2026-10-17, all as recommended):**
+
+- **reconcile_person's guard moves to the worker.** The GOO-938/GOO-1063 decision is ported to
+  TypeScript and runs on the opened roster inside the transaction that holds
+  `lock_account_for_write`. It runs in shadow against the unchanged SQL first, with drift reported
+  by code only, then flips to apply (`PERSON_RECONCILE_MODE`). In apply mode,
+  `reconcile_person_sealed` re-locks every row it acts on, checks an `updated_at` CAS and probe
+  consistency. GOO-938's lock argument is restated as: decide on a roster read under the account
+  lock, and SQL re-verifies every row it writes.
+- **Exact parity during the move.** Step 10 keeps today's text behaviour, because the per-row check
+  that the SQL arm and the TypeScript arm agree is what proves the port. The known defects (part
+  renames rewrite no prose, person renames never expire insights, substring expiry, the
+  co-occurrence scope, exact-text person alias dedupe) are fixed after step 15 (GOO-1133).
+- **Authority moves to TypeScript on evidence.** The apply flip and PR3 (asynchronous propagation)
+  each need green parity harnesses plus 7 days in production with zero unexplained drift codes,
+  with synthetic mentions and renames seeded on a test account because volume is low.
+- **Merge snapshots after step 15** hold ids, non-content fields and the nested per-column `*_enc`
+  values, each sealed under its own `table.column` AAD for the same user. Undo re-inserts them
+  verbatim and SQL needs no keys. This amends "snapshot sealed whole" above; `snapshot_enc`
+  retires at step 15, and the claim's reseal of nested values is GOO-1132.
+- **Own-row mismatch is accepted until step 17.** The sealed name-edit RPCs are granted to
+  `authenticated`, so a client calling PostgREST directly can store sealed values or blind indexes
+  that do not match its own plaintext. The harm is limited to its own rows. During dual shape a
+  verify event repairs it from plaintext. The case is on the compliance residual list.
+
+**Shape.** Five PRs, each with at most one migration, in order:
+1. PR1a: `reconcile_part_v2` and the `part_suggestions (run_id, name_bidx)` index.
+2. PR1b: the `name_events` log and the `rename_propagation` drain.
+3. PR2: persons, in shadow.
+4. PR3: the propagation switch, after the evidence gate.
+5. PR4: the sealed name-edit RPCs and dark vault routes, before step 13's write PR.
+
+Rules every step-10 write follows:
+- Plaintext columns are written only by SQL from plaintext inputs.
+- A name resolved from the roster is passed as its stored plaintext (GOO-1120's rule). A new row's
+  blind index and sealed name come from that same stored name, so the two shapes agree. Matching
+  tries the index of both the opened and the stored name.
+- Sealed values, blind indexes and `key_version` come from the worker or the vault, in the same
+  statement, and only under the row's own key version.
+- Blind indexes are computed under every live version (`Keyring.liveVersions`).
+- Lookups OR the plaintext canonical arm until step 15, since rows from old bundles have no index
+  yet. `matched_by` telemetry flags a bidx-only hit, which means the canonicalizers diverged.
+- Keys load before the account lock (`sealing/name-keys.ts`).
+
+**Not step 10:**
+- The claim's folds cannot use per-user blind indexes (GOO-1132).
+- Uniqueness across key versions waits for `rekey_user` (GOO-1136).
+- Data map items 4.4 to 4.6 and 4.10 to 4.13 belong to steps 11 and 13.
+
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 
 - **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in

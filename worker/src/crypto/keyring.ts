@@ -57,6 +57,8 @@ export class Keyring {
   readonly #keys: LruCache<string, KeySet>;
   /** Which version a user seals under. Holds no key material, so nothing to zero. */
   readonly #currentVersion: LruCache<string, number>;
+  /** Each user's live key versions, newest first. Holds no key material. */
+  readonly #liveVersions: LruCache<string, readonly number[]>;
   readonly #pending = new Map<string, Promise<KeySet>>();
   /**
    * Per-user load generations, bumped by `forget` and `clear`. An entry lives only while a
@@ -75,6 +77,7 @@ export class Keyring {
     };
     this.#keys = new LruCache<string, KeySet>({ ...cacheOptions, onEvict: (keys) => keys.destroy() });
     this.#currentVersion = new LruCache<string, number>(cacheOptions);
+    this.#liveVersions = new LruCache<string, readonly number[]>(cacheOptions);
   }
 
   /** Number of (user, version) key sets currently cached. */
@@ -114,6 +117,31 @@ export class Keyring {
     });
   }
 
+  /**
+   * Every key version the user's record holds, newest first (GOO-1031). Blind indexes are per
+   * version, so a lookup must try each live one until rekey_user leaves one. Empty for a user
+   * with no key yet (nothing of theirs is sealed); never creates one. Cached like the current
+   * version; `forget` drops it.
+   */
+  async liveVersions(userId: string): Promise<number[]> {
+    assertUserId(userId);
+    const cached = this.#liveVersions.get(userId);
+    if (cached !== undefined) return [...cached];
+    // Under a ticket like the key loads: a forget, clear or shred that lands during the store
+    // read rejects this call, and its late answer never repopulates the cache.
+    return this.#guarded(userId, async (ticket) => {
+      const record = await this.#store.get(userId);
+      if (record === null) return [];
+      if (record.status === "deleted") {
+        this.forget(userId);
+        throw new KeyShreddedError();
+      }
+      const versions = [...record.wrappedDeks.keys()].sort((a, b) => b - a);
+      if (this.#isCurrent(ticket)) this.#liveVersions.set(userId, versions);
+      return [...versions];
+    });
+  }
+
   /** Keys for the version a sealed field's header names. */
   async keysForField(userId: string, field: Uint8Array): Promise<KeySet> {
     return this.keysFor(userId, readKeyVersion(field));
@@ -143,6 +171,7 @@ export class Keyring {
     }
     this.#keys.deleteWhere((key) => key.startsWith(prefix));
     this.#currentVersion.delete(userId);
+    this.#liveVersions.delete(userId);
   }
 
   /** Drop and zero every cached key, and make every load in flight reject. */
@@ -151,19 +180,20 @@ export class Keyring {
     this.#pending.clear();
     this.#keys.clear();
     this.#currentVersion.clear();
+    this.#liveVersions.clear();
   }
 
   /** Run one public load under a ticket; reject if the user was forgotten meanwhile. */
-  async #guarded(userId: string, load: (ticket: LoadTicket) => Promise<KeySet>): Promise<KeySet> {
+  async #guarded<T>(userId: string, load: (ticket: LoadTicket) => Promise<T>): Promise<T> {
     const entry = this.#generations.get(userId) ?? { generation: 0, holders: 0 };
     this.#generations.set(userId, { ...entry, holders: entry.holders + 1 });
     const ticket: LoadTicket = { userId, generation: entry.generation };
     try {
-      const keys = await load(ticket);
+      const result = await load(ticket);
       // Keys from the cache or a load started after the forget are valid for later callers,
       // so they are not zeroed here; this caller asked before the forget and gets nothing.
       if (!this.#isCurrent(ticket)) throw new KeysForgottenError();
-      return keys;
+      return result;
     } finally {
       this.#release(userId);
     }

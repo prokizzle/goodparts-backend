@@ -5,14 +5,16 @@ import { chat, extractJsonObject } from "../llm.ts";
 import { sql, updateEntry, updateEntryForGeneration } from "../db.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { isSuggestOnlySource } from "../part-suggestions/types.ts";
-import { canonicalize, stripRoleSuffix } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { stripRoleSuffix } from "../util.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import { ANALYZE_USER_LABEL_SOURCE, coerceRole, coerceStance, type AnalysisResult, type DetectedPart, type Stage } from "./types.ts";
 import { CRISIS_ANALYSIS_GUIDANCE, CRISIS_SAFE_SUMMARY, detectCrisisSignal } from "../crisisSignal.ts";
 import { OWN_EXPERIENCE_GUIDE, ROLE_CATEGORY_GUIDE } from "./ifs-guides.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
-import type { OpenerDeps } from "../sealing/opener.ts";
+import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
 import { openRows } from "../sealing/open-rows.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 
 // Re-exported: reclassify-parts.ts and the tests import them from here. They live in
 // ./ifs-guides.ts, a module with no I/O imports, so the part-suggestion prompt (GOO-785) can
@@ -422,14 +424,14 @@ const CLAUSE_WORDS = new Set([
 const MAX_NAME_WORDS = 3;
 
 function nameWords(name: string): string[] {
-  return canonicalize(name)
+  return canonicalizeName(name)
     .split("_")
     .filter((w) => w.length > 0 && !LABEL_FILLER.has(w));
 }
 
 /** Could this label be a name at all, or is it a clause or a description the model wrote? */
 function isNameLike(label: string): boolean {
-  const tokens = canonicalize(label).split("_").filter((w) => w.length > 0);
+  const tokens = canonicalizeName(label).split("_").filter((w) => w.length > 0);
   const clause = tokens.some((t, i) => CLAUSE_WORDS.has(t) && !(i === 0 && LEADING_DETERMINERS.has(t)));
   return !clause && nameWords(label).length <= MAX_NAME_WORDS;
 }
@@ -487,8 +489,8 @@ export function labelOverridesRosterName(
   rosterNames: readonly string[],
 ): boolean {
   if (!userLabel || !isNameLike(userLabel)) return false;
-  const cn = canonicalize(name);
-  if (!cn || !rosterNames.some((r) => canonicalize(r) === cn)) return false;
+  const cn = canonicalizeName(name);
+  if (!cn || !rosterNames.some((r) => canonicalizeName(r) === cn)) return false;
   const labelWords = nameWords(userLabel);
   if (labelWords.length === 0) return false;
   return !sameNameWords(labelWords, nameWords(name));
@@ -501,7 +503,7 @@ export function labelOverridesRosterName(
  */
 export function labelAsPartName(label: string): string {
   const words = stripRoleSuffix(label).trim().split(/\s+/).filter((w) => w.length > 0);
-  const lower = (w: string) => canonicalize(w);
+  const lower = (w: string) => canonicalizeName(w);
   let from = 0;
   while (from < words.length - 1 && LEADING_DETERMINERS.has(lower(words[from]!))) from++;
   let to = words.length;
@@ -529,7 +531,7 @@ function resolveLabelName(
   folded: string,
 ): { name: string; stored: string } {
   const labelWords = nameWords(label);
-  const candidates = roster.filter((r) => canonicalize(r.name) !== canonicalize(folded));
+  const candidates = roster.filter((r) => canonicalizeName(r.name) !== canonicalizeName(folded));
   const exact = candidates.find((r) =>
     namesOf(r).some((n) => {
       const w = nameWords(n);
@@ -581,12 +583,89 @@ export async function queueLabelDisambiguation(
   `;
 }
 
-async function upsertParts(
+/** The sealed text reconcile_part_v2 takes and returns (decision 031 step 10, GOO-1126). */
+const PART_NAME_FIELD = { table: "parts", column: "name" } as const;
+const PART_DESCRIPTION_FIELD = { table: "parts", column: "description" } as const;
+const ENTRY_PART_NAME_FIELD = { table: "entry_parts", column: "name" } as const;
+const ENTRY_PART_QUOTE_FIELD = { table: "entry_parts", column: "quote" } as const;
+
+type ReconciledPart = {
+  part_id: string;
+  entry_part_id: string;
+  matched_by: "canonical" | "bidx" | "both" | "new";
+  role_category: DetectedPart["roleCategory"];
+  name_enc: Uint8Array | null;
+  description_enc: Uint8Array | null;
+  name: string;
+  description: string | null;
+};
+
+/**
+ * reconcile_part_v2 for one mention: the plaintext arguments are reconcile_part's, and the sealed
+ * half (the name's blind index under every live version, and the name, description and quote
+ * sealed under the current one) is null while `keys` is off, which makes it reconcile_part.
+ */
+async function reconcilePart(
+  tx: any,
+  owner: string,
+  entryId: string,
+  names: { name: string; written: string },
+  p: DetectedPart,
+  keys: NameKeys,
+): Promise<ReconciledPart | undefined> {
+  // Matching tries the opened name and the stored one; what a new row stores (plaintext, its
+  // index and its sealed copy) is the stored name only, so the two shapes agree (GOO-1120).
+  const { name, written } = names;
+  // A bytea[] binds as hex text, as the sealer binds alias_bidx.
+  const bidxs = [
+    ...new Set([...keys.bidxs("parts.name", name), ...keys.bidxs("parts.name", written)].map((b) => b.toString("hex"))),
+  ];
+  const rows = await tx<ReconciledPart[]>`
+    select * from public.reconcile_part_v2(
+      ${owner}::uuid, ${entryId}::uuid, ${written}, ${p.roleCategory}::public.role_category,
+      ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance},
+      ${keys.version}::int, ${keys.bidx("parts.name", written)}::bytea,
+      array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
+      ${keys.sealText(PART_NAME_FIELD, written)}::bytea,
+      ${keys.sealText(PART_DESCRIPTION_FIELD, p.description)}::bytea,
+      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, p.quote)}::bytea
+    )
+  `;
+  return rows[0];
+}
+
+/**
+ * entry_parts.name's sealed copy. SQL copied the stored part name into the plaintext; it cannot
+ * copy name_enc, whose AAD binds the column, so the worker reseals the opened part name. Only a
+ * row not sealed yet and under no other key version; the sealer covers what this skips.
+ */
+async function sealEntryPartName(tx: any, owner: string, entryPartId: string, name: string, keys: NameKeys): Promise<void> {
+  const sealed = keys.sealText(ENTRY_PART_NAME_FIELD, name);
+  if (sealed === null) return;
+  await tx`
+    update public.entry_parts set name_enc = ${sealed}::bytea, key_version = ${keys.version}::int
+    where id = ${entryPartId}::uuid and user_id = ${owner}::uuid and name_enc is null
+      and (key_version is null or key_version = ${keys.version}::int)
+  `;
+}
+
+/** A part matched by blind index alone: the worker's canonicalizer and SQL's disagreed. */
+function reportBidxOnlyMatch(): void {
+  console.warn(JSON.stringify({
+    severity: "WARNING",
+    message: "analyze: part matched by blind index only (canonicalizer divergence)",
+    code: "reconcile_part_bidx_only",
+  }));
+}
+
+/** Exported for the tests. `keys` are the owner's (NameKeys.forOwner), loaded before the lock. */
+export async function upsertParts(
   tx: any,
   userId: string,
   entryId: string,
   parts: DetectedPart[],
   roster: readonly RosterPart[],
+  keys: NameKeys,
 ): Promise<void> {
   const rosterNames = roster.flatMap(namesOf);
   for (const p of parts) {
@@ -595,32 +674,34 @@ async function upsertParts(
     // reconcile_part matches on the exact canonical name, so passing the roster name here is
     // what merged the two; passing the label creates (or finds) the part the user meant.
     const overridden = labelOverridesRosterName(modelName, p.userLabel, rosterNames);
-    // `name` (opened) decides; `written` is the plaintext reconcile_part gets (resolveLabelName).
+    // `name` (opened) decides; `written` is the plaintext reconcile_part_v2 gets (resolveLabelName).
     // The model's own name is new model output, a plaintext source (GOO-1120).
     const { name, stored: written } = overridden
       ? resolveLabelName(p.userLabel!, roster, modelName)
       : { name: modelName, stored: modelName };
-    const cn = canonicalize(name);
+    const cn = canonicalizeName(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
-    const rows = await tx<{ part_id: string; name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
-      select * from public.reconcile_part(
-        ${userId}::uuid, ${entryId}::uuid, ${written}, ${p.roleCategory}::public.role_category,
-        ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance}
-      )
-    `;
-    // Later stages use the actual persisted identity/overrides, never the model's alias.
-    const stored = rows[0];
+    const stored = await reconcilePart(tx, userId, entryId, { name, written }, p, keys);
     if (!stored) continue;
-    p.name = stored.name;
+    if (stored.matched_by === "bidx") reportBidxOnlyMatch();
+    // Later stages use the actual persisted identity/overrides, never the model's alias. A
+    // sealed value that opens is the value; the plaintext only stands in for one that does not
+    // (GOO-1126). The keys are the preloaded ones, so this never calls out under the lock.
+    const nameEnc = stored.name_enc ?? null;
+    const descriptionEnc = stored.description_enc ?? null;
+    const opener = await openerFor(userId, [nameEnc, descriptionEnc], keys.openerDeps);
+    const openedName = nameEnc === null ? null : opener.text(PART_NAME_FIELD, nameEnc, null);
+    p.name = openedName ?? stored.name;
     p.roleCategory = stored.role_category;
-    p.description = stored.description ?? undefined;
+    p.description = opener.text(PART_DESCRIPTION_FIELD, descriptionEnc, stored.description) ?? undefined;
+    if (openedName !== null) await sealEntryPartName(tx, userId, stored.entry_part_id, openedName, keys);
 
     if (!overridden) continue;
     // Never a silent cross-name merge, and never a silent split either: ask the user. Not
     // asked when the label is itself one of their part names, which already identified it.
-    const labelIsRosterName = roster.some((r) => namesOf(r).some((n) => canonicalize(n) === cn));
-    const folded = roster.find((r) => namesOf(r).some((n) => canonicalize(n) === canonicalize(modelName)));
+    const labelIsRosterName = roster.some((r) => namesOf(r).some((n) => canonicalizeName(n) === cn));
+    const folded = roster.find((r) => namesOf(r).some((n) => canonicalizeName(n) === canonicalizeName(modelName)));
     if (folded && !labelIsRosterName && stored.part_id && stored.part_id !== folded.id) {
       // Stored names only: the text is a plaintext column (queueLabelDisambiguation).
       await queueLabelDisambiguation(
@@ -748,6 +829,11 @@ export const analyzeStage: Stage = {
 
     if (!analysisApplied) return;
 
+    // The keys reconcile_part_v2's sealed half needs, loaded here, before the account lock, so
+    // no key fetch waits while it is held (name-keys.ts). Only when parts will be written.
+    const writesParts = !crisisDetected && !isSuggestOnlySource(ctx.importSourceKind) && analysis.parts.length > 0;
+    const nameKeys = writesParts ? await loadNameKeys(ctx.userId) : null;
+
     // Both part writes go inside ONE account-locked transaction that re-asks the fence
     // first. `analysisApplied` above is not a fence for this branch: it answered before
     // the lock, and the lock is exactly where a superseded run waits. A stale non-crisis
@@ -759,20 +845,25 @@ export const analyzeStage: Stage = {
     // a `claim_anonymous_data` committing during the model call above re-owns the entry
     // without advancing the generation, so the fence alone cannot see it — see
     // ./entry-owner-lock.ts for what each of the two writes below did under the stale one.
-    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-      if (crisisDetected) {
-        await tx`
-          delete from public.entry_parts
-          where entry_id = ${ctx.entryId}::uuid and user_id = ${owner}::uuid
-        `;
-      } else if (!isSuggestOnlySource(ctx.importSourceKind)) {
-        await upsertParts(tx, owner, ctx.entryId, analysis.parts, existing);
-      }
-      // A suggest-only import (a journal export) writes no part here (GOO-785, decision 020,
-      // amending 017 §4 for that class). reconcile_part would put parts on the user's map
-      // before they agreed to any of them; its parts are suggested in post-enrichment
-      // (suggest-parts.ts) and reach `parts` only through confirm_part_suggestion.
-      // ctx.analysis.parts stays in memory for detect-persons, which reads names only.
-    }, ctx.contentEpoch);
+    try {
+      await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+        if (crisisDetected) {
+          await tx`
+            delete from public.entry_parts
+            where entry_id = ${ctx.entryId}::uuid and user_id = ${owner}::uuid
+          `;
+        } else if (nameKeys !== null) {
+          // forOwner: a claim that moved the entry leaves the keys off for the new owner.
+          await upsertParts(tx, owner, ctx.entryId, analysis.parts, existing, nameKeys.forOwner(owner));
+        }
+        // A suggest-only import (a journal export) writes no part here (GOO-785, decision 020,
+        // amending 017 §4 for that class). reconcile_part would put parts on the user's map
+        // before they agreed to any of them; its parts are suggested in post-enrichment
+        // (suggest-parts.ts) and reach `parts` only through confirm_part_suggestion.
+        // ctx.analysis.parts stays in memory for detect-persons, which reads names only.
+      }, ctx.contentEpoch);
+    } finally {
+      nameKeys?.release();
+    }
   },
 };

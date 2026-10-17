@@ -1,4 +1,5 @@
-import { canonicalize } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { unionCappedText } from "../names/union-capped.ts";
 import {
   SUGGESTION_LIMITS,
   type KnownPart,
@@ -8,31 +9,20 @@ import {
 
 /**
  * Order-preserving union: blanks dropped, case-insensitive repeats dropped (first spelling wins),
- * capped. The TypeScript twin of public.union_capped_text (20260930000002), which confirm uses
- * to put the same lists onto the part. Returns a new array.
+ * capped. public.union_capped_text's exact twin, which confirm uses to put the same lists onto the
+ * part (names/union-capped.ts; since GOO-1127 it trims spaces only, as btrim does).
  */
-export function unionCapped(base: readonly string[], add: readonly string[], cap: number): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of [...base, ...add]) {
-    const text = raw.trim();
-    const key = text.toLowerCase();
-    if (text === "" || seen.has(key)) continue;
-    seen.add(key);
-    out.push(text);
-    if (out.length === cap) break;
-  }
-  return out;
-}
+export const unionCapped = unionCappedText;
 
 /**
  * The user's part a suggestion would land on, by reconcile_part's precedence: an exact canonical
- * name first, then an alias. Null when it would be a new part.
+ * name first, then an alias. Null when it would be a new part. Aliases canonicalize as the SQL
+ * does (crypto/canonicalize.ts, GOO-1129), as the suggestion's own canonical name now is.
  */
 export function matchExistingPart(canonicalName: string, parts: readonly KnownPart[]): string | null {
   const exact = parts.find((p) => p.canonicalName === canonicalName);
   if (exact) return exact.id;
-  const aliased = parts.find((p) => p.aliases.some((alias) => canonicalize(alias) === canonicalName));
+  const aliased = parts.find((p) => p.aliases.some((alias) => canonicalizeName(alias) === canonicalName));
   return aliased?.id ?? null;
 }
 

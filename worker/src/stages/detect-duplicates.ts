@@ -5,7 +5,8 @@ import { sql } from "../db.ts";
 import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
-import { canonicalize, clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
+import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
 import { embedHasherFor } from "../sealing/hook.ts";
@@ -69,9 +70,12 @@ export interface DupPart extends EmbeddingCacheRow {
   id: string;
   /** Opened (the sealed copy decrypted) when loaded: the model and the matching read it. */
   name: string;
+  /** canonicalizeName over the opened name (GOO-1129), not the stored column step 15 drops. */
   canonical_name: string;
   role_category: string;
   description: string | null;
+  /** The sealed description as this run read it: the cache write's fence (GOO-1128). */
+  description_enc?: Uint8Array | null;
   frequency: number;
   /** Read only by the crisis check (GOO-940); never sent to the model. */
   summary?: string | null;
@@ -293,10 +297,31 @@ export function mergeableSuggestedName(
   pair: { a: { id: string }; b: { id: string }; suggestedName: string },
   roster: readonly { id: string; canonical_name: string }[],
 ): string | null {
-  const canonical = canonicalize(pair.suggestedName);
+  const canonical = canonicalizeName(pair.suggestedName);
   if (canonical === "") return null;
   const taken = roster.some((p) => p.canonical_name === canonical && p.id !== pair.a.id && p.id !== pair.b.id);
   return taken ? null : pair.suggestedName;
+}
+
+/** A part's id and the canonical of its opened name. */
+export interface PartCanonical {
+  id: string;
+  canonical_name: string;
+}
+
+const PART_NAME = { name: { table: "parts", column: "name" } } as const;
+
+/**
+ * Every one of the user's parts, its canonical computed over the opened name (GOO-1129): name
+ * matches run in memory, because the stored canonical_name is name data step 15 drops. The
+ * parity port (crypto/canonicalize.ts) gives what the column holds for the same name.
+ */
+export async function loadPartCanonicals(db: any, userId: string, openerDeps: OpenerDeps = {}): Promise<PartCanonical[]> {
+  const rows: { id: string; name: string | null; name_enc: Uint8Array | null }[] = await db`
+    select id, name, name_enc from public.parts where user_id = ${userId} order by created_at, id
+  `;
+  const { rows: opened } = await openRows(userId, rows, PART_NAME, openerDeps);
+  return opened.map((r) => ({ id: r.id, canonical_name: canonicalizeName(r.name) }));
 }
 
 /** A prompt's sealed payload (decision 031, GOO-1120): opened, then matched in memory. */
@@ -444,9 +469,7 @@ export async function replaceOpenPartDisambiguations(
     await tx`delete from public.prompts where id in ${tx(stale)} and user_id = ${userId} and status = 'open'`;
   }
   // Every part, not the stage's top-60 load: a collision with an older part fails the merge too.
-  const roster: { id: string; canonical_name: string }[] = await tx`
-    select id, canonical_name from public.parts where user_id = ${userId}
-  `;
+  const roster = await loadPartCanonicals(tx, userId, openerDeps);
   for (const c of confirmed) {
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" seem like the same part. Merge them?`;
@@ -496,6 +519,54 @@ export function resolveConfirmed(results: RawResult[], pairs: CandidatePair<Load
   return out.slice(0, MAX_PROMPTS_WRITTEN);
 }
 
+/**
+ * Store a part's new vector for the next run, or skip it: false when skipped.
+ *
+ * The fence (GOO-1040, GOO-1128) is the sealed description the run read, compared as ciphertext,
+ * so no plaintext is read. delete_entry clears a model-written description with its embedding,
+ * and a run that read it before the delete must not write the vector of the cleared text back.
+ * Any plaintext change, that clear included, nulls `description_enc` (seal guard rule A), and a
+ * reseal draws a fresh nonce, so equality holds only while the description is the one embedded;
+ * a rekey costs one re-embed. A run that read a null `description_enc` beside a description (a row
+ * not sealed yet) has nothing to compare, so it keeps the vector in memory only. A part with no
+ * description at all is fenced on both copies still being null: the sealer seals nothing for a null
+ * plaintext, so its description_enc stays null for good, and a name-only part must still keep its
+ * cached vector (an empty test, never a content comparison).
+ */
+export async function writeCachedEmbedding(
+  db: any,
+  userId: string,
+  part: Pick<DupPart, "id" | "description" | "description_enc">,
+  vector: number[],
+  hash: string,
+): Promise<boolean> {
+  const fence = part.description_enc;
+  const noDescription = (part.description ?? null) === null && !(fence instanceof Uint8Array);
+  if (noDescription) {
+    await db`
+      update public.parts
+         set ${db(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
+             ${db(embeddingColumns.hash)} = ${hash}
+       where id = ${part.id}
+         and user_id = ${userId}::uuid
+         and description is null and description_enc is null
+    `;
+    return true;
+  }
+  if (!(fence instanceof Uint8Array)) return false;
+  await db`
+    update public.parts
+       set ${db(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
+           ${db(embeddingColumns.hash)} = ${hash}
+     where id = ${part.id}
+       -- GOO-1027: a keyed hash is under this user's k_hash; a row claim_anonymous_data
+       -- moved to another account meanwhile must not get it.
+       and user_id = ${userId}::uuid
+       and description_enc = ${fence}
+  `;
+  return true;
+}
+
 const EMBED_CONCURRENCY = 4; // don't burst the AI Gateway with up to EMBED_CAP calls at once
 
 /**
@@ -529,19 +600,7 @@ async function embedParts(parts: DupPart[], userId: string): Promise<(number[] |
       const vector = await embed(text);
       // Persist for the next entry. Best-effort: a failed write only costs a re-embed
       // later, so it must not fail an already non-fatal stage.
-      await sql`
-        update public.parts
-           set ${sql(embeddingColumns.vector)} = ${toVectorLiteral(vector)}::extensions.halfvec,
-               ${sql(embeddingColumns.hash)} = ${hash}
-         where id = ${item.id}
-           -- GOO-1027: a keyed hash is under this user's k_hash; a row claim_anonymous_data
-           -- moved to another account meanwhile must not get it.
-           and user_id = ${userId}::uuid
-           -- GOO-1040: only while the description it was embedded from is still the part's.
-           -- delete_entry clears a model-written description with its embedding; a run that
-           -- read it before the delete must not write the vector of the cleared text back.
-           and description is not distinct from ${item.description}
-      `.catch((err: unknown) => {
+      await writeCachedEmbedding(sql, userId, item, vector, hash).catch((err: unknown) => {
         captureError(err, { flow: "detectDuplicates.cacheWrite", part: item.id });
       });
       return { index, vector };
@@ -571,18 +630,20 @@ const PART_FIELDS = {
 
 const PART_VECTOR = { table: "parts", column: embeddingColumns.vector } as const;
 
-type SealedDupPart = DupPart & {
+type SealedDupPart = Omit<DupPart, "canonical_name"> & {
   [K in `${keyof typeof PART_FIELDS}_enc`]: Uint8Array | null;
 } & SealedEmbeddingRow;
 
 /**
  * The parts this stage considers, sealed values opened (GOO-1120): each sealed column beside its
- * plaintext, the cached vector included, which the cache reads as a literal. The stored plaintext
- * name rides beside the opened one, for the prompt's plaintext text and payload.
+ * plaintext, the cached vector included, which the cache reads as a literal. The canonical is the
+ * opened name's (GOO-1129), and the sealed description read stays on the part as the cache
+ * write's fence (GOO-1128). The stored plaintext name rides beside the opened one, for the
+ * prompt's plaintext text and payload.
  */
 export async function loadDupParts(userId: string, openerDeps: OpenerDeps = {}): Promise<LoadedDupPart[]> {
   const rows = await sql<SealedDupPart[]>`
-    select id, name, name_enc, canonical_name, role_category, description, description_enc, frequency,
+    select id, name, name_enc, role_category, description, description_enc, frequency,
            summary, summary_enc, name_aliases, name_aliases_enc, beliefs, beliefs_enc, triggers, triggers_enc,
            ${sql(embeddingColumns.vector)} as embedding, ${sql(`${embeddingColumns.vector}_enc`)} as embedding_enc,
            ${sql(embeddingColumns.hash)} as embedding_hash
@@ -592,8 +653,13 @@ export async function loadDupParts(userId: string, openerDeps: OpenerDeps = {}):
     limit ${LOAD_CAP}
   `;
   const opened = await openRows(userId, rows, PART_FIELDS, openerDeps);
-  const withStored = opened.rows.map((r, i) => ({ ...r, stored_name: rows[i]!.name }));
-  return openCachedEmbeddings(userId, withStored, PART_VECTOR, openerDeps);
+  const parts = await openCachedEmbeddings(userId, opened.rows, PART_VECTOR, openerDeps);
+  return parts.map((p, i) => ({
+    ...p,
+    canonical_name: canonicalizeName(p.name),
+    description_enc: rows[i]?.description_enc ?? null,
+    stored_name: rows[i]!.name,
+  }));
 }
 
 export const detectDuplicatesStage: Stage = {
@@ -630,7 +696,8 @@ export const detectDuplicatesStage: Stage = {
     // prompt types and answered/dismissed history untouched).
     // GOO-1120: the open prompts' payloads are sealed; their keys load before the fence's
     // account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
-    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["prompts"]);
+    // The parts too: the merge-name collision check opens every part's name (GOO-1129).
+    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["prompts", "parts"]);
     try {
       await sql.begin(async (tx) => {
         // GOO-835: the journal this run read may have been deleted during the model call.

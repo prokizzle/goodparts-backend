@@ -38,7 +38,9 @@ import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
  * Synthetic names only.
  */
 
-const DECOY = "Decoyed";
+// The opened name passes the gate on its own ("Part N"), since the gate reads the opened name
+// (GOO-1129); the stored plaintext "Voice" passes it too, as a stock word.
+const OPENED = "Part 42";
 
 describeDb("opened values never reach a plaintext column: detect-rename-candidates", () => {
   let fx: Fixture;
@@ -77,7 +79,6 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
   });
 
   it("names the part in the rename question by its stored name", async () => {
-    // A stock-word name: the gate passes it on the plaintext canonical_name, whatever the opened name.
     const [row] = await sql<{ id: string }[]>`
       insert into public.parts (user_id, name, canonical_name, role_category, frequency, description)
       values (${fx.userId}, 'Voice', public.canonicalize_part_name('Voice'), 'MANAGER', 1, 'keeps lists')
@@ -85,7 +86,7 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     `;
     const id = (row as { id: string }).id;
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("parts", "name", id, `${DECOY} Voice`);
+    await sealOnly("parts", "name", id, OPENED);
     vi.mocked(chat).mockImplementation(async (opts: { user: string }) => {
       modelInput.push(opts.user);
       return JSON.stringify({
@@ -96,7 +97,7 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     await detectRenameCandidatesStage.run(ctx());
 
     // The model read the opened name.
-    expect(modelInput.join("\n")).toContain(DECOY);
+    expect(modelInput.join("\n")).toContain(OPENED);
     const prompts = await sql<{ text: string; payload: string }[]>`
       select text, payload::text as payload from public.prompts where user_id = ${fx.userId} and type = 'rename'
     `;
@@ -104,7 +105,7 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     expect(prompts[0]?.text).toBe(
       'Your part "Voice" could use a clearer name. Does "The List Keeper" fit — or what would you call it?',
     );
-    expect(prompts[0]?.payload).not.toContain(DECOY);
+    expect(prompts[0]?.payload).not.toContain(OPENED);
     expect(JSON.parse(prompts[0]?.payload ?? "{}").suggestedName).toBe("The List Keeper");
   });
 });

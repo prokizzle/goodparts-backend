@@ -5,7 +5,9 @@ import { sql } from "../db.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
-import { canonicalize, resultsListBudget } from "../util.ts";
+import { resultsListBudget } from "../util.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
 import type { Stage } from "./types.ts";
@@ -27,7 +29,7 @@ const MAX_PROMPTS_WRITTEN = 5; // don't flood the user with rename nudges
 
 // Canonical names too generic to be a meaningful part identity — a part called
 // one of these almost always wants a more specific name. Compared against the
-// stored canonical_name (already lowercased + underscored by the worker).
+// part's canonical, computed over its opened name (GOO-1129).
 export const GENERIC_CANONICALS = new Set<string>([
   "part",
   "voice",
@@ -52,6 +54,7 @@ export interface RenamePart {
   id: string;
   /** Opened (the sealed copy decrypted) when loaded: the gate and the model read it. */
   name: string;
+  /** canonicalizeName over the opened name (GOO-1129), not the stored column step 15 drops. */
   canonical_name: string;
   role_category: string;
   description: string | null;
@@ -82,7 +85,7 @@ export interface ConfirmedRename {
  */
 export function isRenameCandidate(part: RenamePart): boolean {
   const name = part.name.trim();
-  if (canonicalize(name) === "") return true; // role-suffix-only / all-punctuation
+  if (canonicalizeName(name) === "") return true; // role-suffix-only / all-punctuation
   if (PART_N.test(name)) return true;
   return GENERIC_CANONICALS.has(part.canonical_name);
 }
@@ -201,7 +204,7 @@ export function resolveRenames(
     if (!r.shouldRename || r.confidence < LLM_CONFIDENCE_THRESHOLD) continue;
     const part = candidates[r.index];
     if (!part) continue;
-    const suggestedCanonical = canonicalize(r.suggestedName);
+    const suggestedCanonical = canonicalizeName(r.suggestedName);
     if (suggestedCanonical === "") continue; // non-canonicalizable suggestion
     if (suggestedCanonical === part.canonical_name) continue; // no-op rename
     if (taken.has(suggestedCanonical)) continue; // collides with an existing OR earlier in-batch rename
@@ -243,19 +246,19 @@ const PART_TEXT = {
 const QUOTE = { quote: { table: "entry_parts", column: "quote" } } as const;
 
 /**
- * The user's most-seen parts, their text opened, the stored plaintext name beside the opened one.
- * Exported for the tests.
+ * The user's most-seen parts, their text opened and canonical computed over the opened name, the
+ * stored plaintext name beside the opened one. Exported for the tests.
  */
 export async function loadRenameParts(userId: string, openerDeps: OpenerDeps = {}): Promise<LoadedRenamePart[]> {
-  const sealed = await sql<RenamePart[]>`
-    select id, name, name_enc, canonical_name, role_category, description, description_enc
+  const sealed = await sql<Omit<RenamePart, "canonical_name">[]>`
+    select id, name, name_enc, role_category, description, description_enc
     from public.parts
     where user_id = ${userId}
     order by frequency desc, last_seen desc nulls last
     limit ${LOAD_CAP}
   `;
-  const opened = (await openRows(userId, sealed, PART_TEXT, openerDeps)).rows;
-  return opened.map((r, i) => ({ ...r, stored_name: sealed[i]!.name }));
+  const { rows } = await openRows(userId, sealed, PART_TEXT, openerDeps);
+  return rows.map((p, i) => ({ ...p, canonical_name: canonicalizeName(p.name), stored_name: sealed[i]!.name }));
 }
 
 /**
@@ -340,11 +343,8 @@ export const detectRenameCandidatesStage: Stage = {
     // Build the collision set from ALL of the user's part canonicals, not just the
     // LOAD_CAP-limited `parts` scan — otherwise a suggestion could collide with an
     // older, low-frequency part beyond the cap and emit a rename that conflicts at
-    // apply time. Single-column, so it's cheap even for a large part set.
-    const canonicalRows = await sql<{ canonical_name: string }[]>`
-      select canonical_name from public.parts where user_id = ${ctx.userId}
-    `;
-    const existingCanonicals = new Set(canonicalRows.map((r) => r.canonical_name));
+    // apply time. Over the opened names, in memory (GOO-1129).
+    const existingCanonicals = new Set((await loadPartCanonicals(sql, ctx.userId)).map((r) => r.canonical_name));
     const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals);
     // Don't wipe the open set on a failed/empty pass — only replace when we have
     // fresh confirmations (matches suggest-prompts / detect-duplicates).
