@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-17 — BecomingOne build 30's backend is unconfirmed; the Firestore hand-stop stays as a precaution (BOI-31)
+
+- Cross-surface docs correct #1080. GOO-654-LAUNCH.md and ADR 021 said build 30 saves reflections
+  to Firestore. It was most likely built with `EXPO_PUBLIC_USE_SUPABASE=true` (the EAS `production`
+  variable dates from 2026-10-08 07:56Z, before the build started at 08:19Z), so its writes would
+  reach `public.reflections` and `public.meditation_sessions`, which GOO-836 already gates.
+  Production held 0 rows in both. The build log does not prove it, so the Firestore hand-stop stays
+  as a precaution until build 30 expires (2027-01-06) or is retired. BOI-44 and BOI-48 stay gated
+  on build 30: revoking client writes would fail its Supabase saves with 42501. Docs only.
+
 ## 2026-10-16 — Answer the app's question from the reminder (GOO-585)
 
 - Cross-surface: the GoodParts app's reminders can show home's question and take a typed answer,
