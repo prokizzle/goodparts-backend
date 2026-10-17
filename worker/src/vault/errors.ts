@@ -5,6 +5,8 @@
  * a token) is ever copied into an error, so nothing can leak through a log or a response.
  */
 
+import type { RefusalCode } from "./refusals.ts";
+
 export type VaultErrorCode =
   | "invalid_request"
   | "not_authenticated"
@@ -14,6 +16,8 @@ export type VaultErrorCode =
   | "method_not_allowed"
   | "payload_too_large"
   | "rate_limited"
+  | "busy"
+  | "request_timeout"
   | "gone"
   | "decrypt_failed"
   | "upstream_unavailable"
@@ -22,13 +26,16 @@ export type VaultErrorCode =
 
 export class VaultHttpError extends Error {
   readonly status: number;
-  readonly code: VaultErrorCode;
+  readonly code: VaultErrorCode | RefusalCode;
+  /** Only for a refusal about one import entry: `entry <n>`, zero-based. Never content. */
+  readonly detail: string | undefined;
 
-  constructor(status: number, code: VaultErrorCode) {
+  constructor(status: number, code: VaultErrorCode | RefusalCode, detail?: string) {
     super(code);
     this.name = "VaultHttpError";
     this.status = status;
     this.code = code;
+    this.detail = detail;
   }
 }
 

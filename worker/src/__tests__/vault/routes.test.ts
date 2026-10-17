@@ -480,7 +480,7 @@ describe("routing", () => {
 
   it("answers 405 to POST on a read route", async () => {
     const { call } = rig();
-    const res = await call({ method: "POST" });
+    const res = await call({ method: "POST", url: "/vault/v1/parts" });
     expect(res.status).toBe(405);
     expect(res.headers.allow).toBe("GET");
   });

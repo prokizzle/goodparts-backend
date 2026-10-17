@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createVaultLimiters, parseLimit, TokenBucketLimiter, VAULT_LIMITS } from "../../vault/limits.ts";
+import { BodyBudget, bodyRateDeadlineMs, createVaultLimiters, parseLimit, TokenBucketLimiter, VAULT_LIMITS } from "../../vault/limits.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
 
 function clock(start = 0) {
@@ -133,4 +133,95 @@ describe("parseLimit", () => {
       expect((caught as VaultHttpError).code).toBe("invalid_request");
     },
   );
+});
+
+describe("BodyBudget", () => {
+  const options = { totalBytes: 100, importBytes: 60, perSubBytes: 50 };
+
+  it("caps what one sub holds, so one or two tokens cannot fill the pool", () => {
+    const budget = new BodyBudget(options);
+    const a = budget.tryReserve("s1", 40, false);
+    expect(a.ok).toBe(true);
+    expect(budget.tryReserve("s1", 11, false)).toEqual({ ok: false, refusal: "sub" });
+    expect(budget.tryReserve("s2", 50, false).ok).toBe(true);
+    expect(budget.heldBy("s1")).toBe(40);
+  });
+
+  it("refuses past the pool, and keeps imports to their share so writes always have room", () => {
+    const budget = new BodyBudget(options);
+    expect(budget.tryReserve("s1", 50, true).ok).toBe(true);
+    expect(budget.tryReserve("s2", 11, true)).toEqual({ ok: false, refusal: "pool" });
+    expect(budget.tryReserve("s2", 40, false).ok).toBe(true);
+    expect(budget.tryReserve("s3", 11, false)).toEqual({ ok: false, refusal: "pool" });
+  });
+
+  it("releases once per reservation, and forgets a sub holding nothing", () => {
+    const budget = new BodyBudget(options);
+    const a = budget.tryReserve("s1", 30, true);
+    const b = budget.tryReserve("s1", 10, false);
+    if (!a.ok || !b.ok) throw new Error("expected reservations");
+    a.release();
+    a.release();
+    expect(budget.reserved).toBe(10);
+    expect(budget.heldBy("s1")).toBe(10);
+    b.release();
+    expect(budget.reserved).toBe(0);
+    expect(budget.heldBy("s1")).toBe(0);
+    expect(budget.tryReserve("s9", 50, true).ok).toBe(true);
+  });
+
+  it("has named defaults: 32 MB pool, 24 MB for imports, 5 MB per sub, 10 s idle", () => {
+    expect(VAULT_LIMITS.bodyBudgetBytes).toBe(32 * 1024 * 1024);
+    expect(VAULT_LIMITS.importBudgetBytes).toBe(24 * 1024 * 1024);
+    expect(VAULT_LIMITS.perSubBodyBytes).toBe(5 * 1024 * 1024);
+    expect(VAULT_LIMITS.bodyIdleTimeoutMs).toBe(10_000);
+    expect(VAULT_LIMITS.perSubBodyBytes).toBeGreaterThanOrEqual(VAULT_LIMITS.maxImportBodyBytes);
+  });
+});
+
+describe("bodyRateDeadlineMs", () => {
+  it("gives the first bytes a short grace, then requires the minimum average rate", () => {
+    expect(VAULT_LIMITS.bodyRateGraceMs).toBe(5_000);
+    expect(bodyRateDeadlineMs(0)).toBe(VAULT_LIMITS.bodyRateGraceMs);
+    expect(bodyRateDeadlineMs(1)).toBe(VAULT_LIMITS.bodyRateGraceMs);
+    expect(bodyRateDeadlineMs(10 * VAULT_LIMITS.bodyMinBytesPerSecond)).toBe(10_000);
+  });
+
+  it("never cuts off a slow uplink: 800 kbit/s stays well ahead of the floor at every point", () => {
+    const bytesPerMs = (100 * 1024) / 1000;
+    for (const ms of [1, 1_000, 5_000, 20_000, 45_000]) {
+      expect(bodyRateDeadlineMs(Math.floor(bytesPerMs * ms))).toBeGreaterThan(ms);
+    }
+  });
+});
+
+describe("bodyRateDeadlineMs: the absolute cap", () => {
+  it("caps a front-loaded body: received bytes cannot buy minutes of drip", () => {
+    expect(VAULT_LIMITS.bodyMaxDurationMs).toBe(120_000);
+    // 4.4 MB sent fast would earn 550 s against the 8 KB/s floor; the cap holds it to 120 s.
+    expect(bodyRateDeadlineMs(4_400_000)).toBe(VAULT_LIMITS.bodyMaxDurationMs);
+    expect(bodyRateDeadlineMs(VAULT_LIMITS.maxImportBodyBytes)).toBe(VAULT_LIMITS.bodyMaxDurationMs);
+  });
+
+  it("still lets a whole import finish at 800 kbit/s", () => {
+    const seconds = VAULT_LIMITS.maxImportBodyBytes / (100 * 1024);
+    expect(seconds * 1000).toBeLessThan(VAULT_LIMITS.bodyMaxDurationMs);
+  });
+});
+
+describe("TokenBucketLimiter.refund", () => {
+  it("gives back one token, never past capacity", () => {
+    const limiter = new TokenBucketLimiter({ capacity: 2, refillPerHour: 1, maxKeys: 10, now: () => 0 });
+    expect(limiter.take("k").ok).toBe(true);
+    expect(limiter.take("k").ok).toBe(true);
+    expect(limiter.take("k").ok).toBe(false);
+    limiter.refund("k");
+    expect(limiter.take("k").ok).toBe(true);
+    limiter.refund("k");
+    limiter.refund("k");
+    limiter.refund("k");
+    expect(limiter.take("k").ok).toBe(true);
+    expect(limiter.take("k").ok).toBe(true);
+    expect(limiter.take("k").ok).toBe(false);
+  });
 });

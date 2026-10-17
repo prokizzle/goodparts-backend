@@ -203,7 +203,6 @@ arrive.
 key policy or `HostRole` (both are administrator updates), and every release leaves an ECR push
 and an SSM command in the account's history.
 
-
 *2026-10-08 (GOO-1026): the data map cited under Context is committed as
 [`031-data-map.md`](031-data-map.md).*
 
@@ -301,6 +300,25 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **Fallback until step 15.** A sealed value that does not open falls back to its plaintext, so a
   KMS outage degrades nothing today. Recall alone treats an unreadable value with no plaintext as
   `lookup_failed`, never as a missing row. Step 15 removes the fallback with the columns.
+
+## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
+
+- **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in
+  TypeScript, the checks its RPC computes on plaintext (data map §4 items 4, 5, 6, 10, 13), then
+  calls the unchanged RPC with the caller's JWT. The step-6 sealer seals the stored row. No
+  ciphertext-accepting RPC exists yet. Before the contract step (15) drops the plaintext columns,
+  each write RPC needs a sealed form: the vault seals with the caller's keys, and the RPC stores
+  the `_enc` values and blind indexes. Those are migrations, one PR each.
+- **Visits and relationships wait for a sweep.** `create_visit` and `update_person_relationship`
+  enqueue no job, so their rows are sealed on the user's next drained job or by the step-8
+  backfill. Every other write enqueues one.
+- **Letters read the roster name through the vault.** The addressee check reads `parts.name`
+  or `persons.name` under RLS, through the codec, so at contract it opens the sealed name and
+  seals it again under `entries.letter_addressee_name`. The AAD binds the column, so ciphertext
+  cannot be copied between columns.
+- **Refusal codes reach the client.** Codes the app acts on (`trial_exhausted`,
+  `letter_part_not_owned`, ...) pass through `refusals.ts`'s list. The message is compared with
+  the list, never copied.
 
 ## Implementation notes (GOO-1035) — 2026-10-16: step 14, deletion and claim keys
 

@@ -9,11 +9,15 @@
  * Callers pass fixed table and function names and fixed parameter lists (queries.ts); the
  * names are checked as plain identifiers anyway, so no path can be built from input.
  *
- * Errors carry a code only, never the upstream body: PostgREST 401/403 -> 401
+ * Errors carry a code only, never the upstream body. A refusal an RPC raised with a code on
+ * refusals.ts's list keeps that code (step 11: the app acts on `trial_exhausted` and the like);
+ * the message is matched against the list, never copied. Otherwise PostgREST 401/403 -> 401
  * `not_authenticated`; 5xx, network failure or the 10 s timeout -> 503
- * `upstream_unavailable`; any other non-2xx or an unreadable body -> 502 `upstream_rejected`.
+ * `upstream_unavailable`; a 400 for a data exception (SQLSTATE class 22) -> 400
+ * `invalid_request`; any other non-2xx or an unreadable body -> 502 `upstream_rejected`.
  */
 import { VaultHttpError } from "./errors.ts";
+import { refusalFromUpstream } from "./refusals.ts";
 
 export const POSTGREST_TIMEOUT_MS = 10_000;
 
@@ -88,7 +92,15 @@ export class PostgrestClient {
     } finally {
       clearTimeout(timer);
     }
+    // Any non-2xx: PostgREST answers P0002 and 40001 with a 5xx.
+    if (response.status < 200 || response.status >= 300) {
+      const refusal = refusalFromUpstream(parseOrNull(text));
+      if (refusal) throw refusal;
+    }
     if (response.status === 401 || response.status === 403) throw new VaultHttpError(401, "not_authenticated");
+    // A data exception (SQLSTATE class 22: a malformed timestamp, a NUL byte) is the request's
+    // fault, not the server's.
+    if (response.status === 400 && isDataException(parseOrNull(text))) throw new VaultHttpError(400, "invalid_request");
     if (response.status >= 500) throw new VaultHttpError(503, "upstream_unavailable");
     if (response.status < 200 || response.status >= 300) throw new VaultHttpError(502, "upstream_rejected");
     try {
@@ -96,5 +108,18 @@ export class PostgrestClient {
     } catch {
       throw new VaultHttpError(502, "upstream_rejected");
     }
+  }
+}
+
+function isDataException(body: unknown): boolean {
+  const code = typeof body === "object" && body !== null ? (body as { code?: unknown }).code : undefined;
+  return typeof code === "string" && /^22[0-9A-Z]{3}$/.test(code);
+}
+
+function parseOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
   }
 }

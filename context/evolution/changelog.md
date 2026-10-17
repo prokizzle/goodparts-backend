@@ -1,5 +1,57 @@
 # Changelog
 
+## 2026-10-16 — Vault entry writes and import (GOO-1032, decision 031 step 11)
+
+- `worker/src/vault/writes.ts`: six write routes, off with the rest of the vault and wired to no
+  client until step 13. `POST /vault/v1/entries` (submit_entry / submit_letter_entry),
+  `/entries/audio` (the audio pair), `/visits` (create_visit), `/prompts/:id/resolve`
+  (resolve_prompt), `/persons/:id/relationship` (update_person_relationship) and `/imports`
+  (import_entries). Each body takes only its named keys. The route runs, in TypeScript, the
+  checks its RPC computes on plaintext (data map §4 items 4, 5, 6, 10, 13), then calls the RPC
+  with the caller's JWT and expected-caller header. The RPCs are unchanged and still run their
+  own checks; the step-6 sealer seals what they store. No migration.
+- Ports: `letters.ts` (`assert_letter_addressee`; the roster name is read under RLS through the
+  codec), `import-entry.ts` (`parse_import_entry` and import_entries' batch caps), and
+  `pg-text.ts` (`btrim`, `char_length`, `left`, and the `\S+` word count, with `[[:space:]]`
+  measured on PG 17 en_US.UTF-8). The pgTAP cases in `entry_letter_addressee_test.sql`,
+  `import_entries_test.sql` and `import_journal_export_test.sql` are mirrored as vitest cases.
+- `refusals.ts`: an RPC refusal whose message is a listed code (`trial_exhausted`,
+  `letter_part_not_owned`, ...) now reaches the client as `{error: code}` with a fixed status,
+  plus `detail: "entry <n>"` for an import entry. The message is matched against the list, never
+  copied. Anything else stays `upstream_rejected`.
+- Limits: write bodies up to 256 KB and imports up to 4.5 MB, the cap chosen per path. The
+  token is verified before any body is read (`admit` in `routes.ts`, called by `http.ts`). A
+  refused request's body is never buffered. An import bucket allows 3 per `sub`, refilling 6 an
+  hour.
+- All vault bodies share a 32 MB in-flight budget. It is reserved from the declared length before
+  reading and held until the response has left (its 'finish' or 'close'), so a backpressured
+  response's buffers stay counted. Imports may hold at most 24 MB of it, so writes
+  always have room, and one `sub` at most 5 MB (429 past it; 503 `busy` past the pool).
+- The token is verified and the per-`sub` bucket spent before any body is read. The import bucket
+  is spent only once the bytes are reserved, so retrying `busy` never costs the import allowance.
+  It is given back only for a body refused as too large; a body that times out or is abandoned
+  keeps it spent, so stalling a reservation is not free.
+- A body with no bytes for 10 s, or whose average rate since its first byte is below 8 KB/s once
+  5 s have passed, is cut off with 408 `request_timeout`, and no body may run past 120 s from its
+  first byte, so one that sends most of its bytes at once cannot then drip for minutes. A trickle
+  cannot hold a 4.5 MB reservation for minutes, and a 4.5 MB import on a slow uplink (800 kbit/s,
+  about 45 s) still finishes.
+- Body caps and the import share read the path the router matches (`vaultPathname`, dot segments
+  resolved), so `/vault/v1/x/../imports` is capped and counted as the import it is served as.
+- A letter's addressee is checked only when the RPC would check it. The vault reads the entry
+  under the client key or audio path (`status`, `letter_kind`), and skips the check for a
+  replay the RPC returns untouched, so a retry is not refused because its part was deleted since.
+  A connector's `mcp:` client key is never admitted again, so its failed entry skips the check too.
+- An import replay is answered key-first, as import_entries does: when the payload is refused,
+  the RPC is asked with a null kind and no entries, and returns the landed batch or refuses the
+  kind before writing anything. A retry need not resend its payload.
+- An `occurred_at` in years 1-99 is refused before `Date.UTC` reads it as 1900-1999, so
+  `0099-12-31T24:00:00Z` no longer rolls into 2000.
+- A JSON null reaches the RPC's own code (`empty_transcript`, `invalid_visit_prompt`, ...); a
+  PostgREST data exception (SQLSTATE 22xxx) is 400 `invalid_request`, not 502.
+- Known difference from the RPC alone: content checks run before state checks, so a request
+  wrong on both counts gets the content code.
+
 ## 2026-10-16 — Separate pgmq payload mapping from database access
 
 - `worker/src/queue-messages.ts` owns normalization and mapping for pipeline, resynthesis, and
@@ -48,7 +100,6 @@
   `operator_delete_account`, `retention_sweep`, `in_app_rights_requests`), and the
   `rights_requests` trigger list includes the new trigger.
 - Applies on merge. Harmless before the worker change: no worker admits the new kinds yet.
-
 ## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
 
 - `worker/src/vector-search.ts`: brute-force cosine search in worker memory. It decodes pgvector's

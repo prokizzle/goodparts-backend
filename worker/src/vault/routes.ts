@@ -1,6 +1,6 @@
 /**
- * The vault's read routes and export (decision 031, step 7). Not wired to any client: the app
- * moves to these in step 13.
+ * The vault's routes: reads and export (decision 031, step 7), and writes (step 11, writes.ts).
+ * Not wired to any client: the app moves to these in step 13.
  *
  *   GET  /vault/v1/entries          feed, newest first          ?limit&cursor
  *   GET  /vault/v1/entries/:id      one entry, its parts and persons
@@ -10,10 +10,20 @@
  *   GET  /vault/v1/prompts          open, by priority           ?limit&cursor
  *   GET  /vault/v1/visits           list_visits RPC             ?limit&part_id&kind
  *   POST /vault/v1/export           export_account_data RPC     body: {} or empty
+ *   POST, the writes                see writes.ts               body: a JSON object
  *
  * Order per request: per-IP bucket, route match (an unknown path is the same bare 404 as any
- * unknown worker route), body checks, bearer verification, per-`sub` bucket (and the export
- * bucket), parameter validation, then one fixed PostgREST call with the caller's own JWT.
+ * unknown worker route), body checks, bearer verification, per-`sub` bucket (and the export or
+ * import bucket), parameter validation, then fixed PostgREST calls with the caller's own JWT.
+ *
+ * `admit` runs every step up to the body on the request line and headers alone: per-IP bucket,
+ * route match, bearer verification and the per-`sub` bucket. http.ts calls it before reading any
+ * body, so neither an unverified request nor a caller past its bucket makes the worker buffer a
+ * write body (up to 4.5 MB for an import). The route's own bucket (import, export) is taken only
+ * once http.ts has reserved the body's bytes (`takeRouteBucket`), so a client retrying a `busy`
+ * answer does not spend its import allowance, and given back only when the body is then refused
+ * unread as too large (`refundRouteBucket`). A timed-out or abandoned body keeps it spent. The handler is passed the admission and skips the steps
+ * already done, so each bucket is spent at most once.
  *
  * Lambda-ready: the handler takes a plain request and returns a plain response; http.ts is
  * the thin node:http adapter.
@@ -21,8 +31,8 @@
 import { bearerToken, type TokenVerifier } from "./auth.ts";
 import { type FieldCodec, openRows } from "./codec.ts";
 import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.ts";
-import { invalidRequest, type VaultErrorCode, VaultHttpError } from "./errors.ts";
-import { parseLimit, VAULT_LIMITS, type VaultLimiters } from "./limits.ts";
+import { invalidRequest, VaultHttpError } from "./errors.ts";
+import { maxBodyBytesFor, parseLimit, type VaultLimiters, vaultPathname } from "./limits.ts";
 import type { VaultLog } from "./log.ts";
 import type { PostgrestClient } from "./postgrest.ts";
 import {
@@ -38,6 +48,8 @@ import {
   VISIT_KINDS,
   VISIT_SHAPE,
 } from "./queries.ts";
+import { isJsonObject, type JsonObject, uuidOrInvalid } from "./write-bodies.ts";
+import { createWriteActions, EXPECTED_CALLER_HEADER, type WriteAction } from "./writes.ts";
 
 export interface VaultRequest {
   readonly method: string;
@@ -56,6 +68,29 @@ export interface VaultResponse {
   readonly body: string;
 }
 
+/** The request line and headers: everything `admit` needs, read before the body. */
+export type VaultHead = Omit<VaultRequest, "body">;
+
+/** A request `admit` verified. Only admissions this handler issued are honoured. */
+export interface Admission {
+  readonly caller: Caller;
+  readonly method: string;
+  readonly url: string;
+}
+
+export type AdmitResult =
+  | { readonly ok: true; readonly admission: Admission }
+  | { readonly ok: false; readonly response: VaultResponse };
+
+export interface VaultHandler {
+  (req: VaultRequest, admission?: Admission): Promise<VaultResponse>;
+  admit(head: VaultHead): Promise<AdmitResult>;
+  /** Spend the admitted route's own bucket, or the 429 to answer. Null when it has none or it is spent. */
+  takeRouteBucket(admission: Admission): VaultResponse | null;
+  /** Give the route bucket back, if `takeRouteBucket` spent it. */
+  refundRouteBucket(admission: Admission): void;
+}
+
 export interface VaultDeps {
   readonly verify: TokenVerifier;
   readonly postgrest: PostgrestClient;
@@ -65,8 +100,6 @@ export interface VaultDeps {
   readonly log: VaultLog;
 }
 
-/** The header `assert_expected_caller()` reads (apps/goodparts/src/supabase/expectedCaller.ts). */
-const EXPECTED_CALLER_HEADER = "x-goodparts-expected-uid";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 interface Caller {
@@ -78,17 +111,27 @@ interface Context {
   readonly caller: Caller;
   readonly params: URLSearchParams;
   readonly nowIso: string;
+  readonly nowMs: number;
+  /** The parsed body: `{}` for a read or an empty body. */
+  readonly body: JsonObject;
 }
 
 type Action = (ctx: Context) => Promise<unknown>;
+type Method = "GET" | "POST";
+
+/** How a route takes a body: none (GET), `{}` or nothing (export), or a JSON object (a write). */
+type BodyKind = "none" | "empty" | "object";
 
 interface Route {
-  readonly method: "GET" | "POST";
   /** Query parameters this route reads; any other is 400. */
   readonly params: readonly string[];
   readonly action: Action;
-  readonly export?: boolean;
+  readonly body: BodyKind;
+  /** The extra per-`sub` bucket this route spends, beside the shared one. */
+  readonly bucket?: "export" | "import";
 }
+
+type Routes = Partial<Record<Method, Route>>;
 
 const BASE_HEADERS = { "cache-control": "no-store" } as const;
 
@@ -100,8 +143,9 @@ function respond(status: number, body: unknown, extra: Record<string, string> = 
   };
 }
 
-function refusal(status: number, code: VaultErrorCode, extra: Record<string, string> = {}): VaultResponse {
-  return respond(status, { error: code }, extra);
+/** `{error}`, plus `detail` (`entry <n>`) for a refusal about one import entry. */
+function refusal(err: VaultHttpError, extra: Record<string, string> = {}): VaultResponse {
+  return respond(err.status, err.detail === undefined ? { error: err.code } : { error: err.code, detail: err.detail }, extra);
 }
 
 /** The same bare 404 as the worker's fallback for any unknown route. */
@@ -120,8 +164,11 @@ function checkParams(params: URLSearchParams, allowed: readonly string[]): void 
   }
 }
 
-export function createVaultHandler(deps: VaultDeps): (req: VaultRequest) => Promise<VaultResponse> {
+export function createVaultHandler(deps: VaultDeps): VaultHandler {
   const { postgrest, codec } = deps;
+  /** Admissions this handler issued, with their route and whether its bucket is spent. */
+  const issued = new WeakMap<Admission, { readonly route: Route; routeBucketTaken: boolean }>();
+  const writes = createWriteActions(postgrest, codec);
 
   function list<K extends CursorKind>(query: ListQuery<K>): Action {
     return async ({ caller, params, nowIso }) => {
@@ -169,39 +216,61 @@ export function createVaultHandler(deps: VaultDeps): (req: VaultRequest) => Prom
   const exportAccount: Action = async ({ caller }) =>
     postgrest.rpc(caller.token, "export_account_data", {}, { [EXPECTED_CALLER_HEADER]: caller.sub });
 
-  const listRoutes: Readonly<Record<string, Route>> = {
-    "/vault/v1/entries": { method: "GET", params: ["limit", "cursor"], action: list(ENTRIES_QUERY) },
-    "/vault/v1/parts": { method: "GET", params: ["limit", "cursor"], action: list(PARTS_QUERY) },
-    "/vault/v1/persons": { method: "GET", params: ["limit", "cursor"], action: list(PERSONS_QUERY) },
-    "/vault/v1/insights": { method: "GET", params: ["limit", "cursor"], action: list(INSIGHTS_QUERY) },
-    "/vault/v1/prompts": { method: "GET", params: ["limit", "cursor"], action: list(PROMPTS_QUERY) },
-    "/vault/v1/visits": { method: "GET", params: ["limit", "part_id", "kind"], action: visits },
-    "/vault/v1/export": { method: "POST", params: [], action: exportAccount, export: true },
+  const read = (action: Action, params: readonly string[] = []): Route => ({ params, action, body: "none" });
+  const write = (action: WriteAction, bucket?: "import"): Route => ({
+    params: [],
+    action: (ctx) => action({ ...ctx, id: null }),
+    body: "object",
+    ...(bucket ? { bucket } : {}),
+  });
+
+  const fixedRoutes: Readonly<Record<string, Routes>> = {
+    "/vault/v1/entries": { GET: read(list(ENTRIES_QUERY), ["limit", "cursor"]), POST: write(writes.submit) },
+    "/vault/v1/entries/audio": { POST: write(writes.submitAudio) },
+    "/vault/v1/parts": { GET: read(list(PARTS_QUERY), ["limit", "cursor"]) },
+    "/vault/v1/persons": { GET: read(list(PERSONS_QUERY), ["limit", "cursor"]) },
+    "/vault/v1/insights": { GET: read(list(INSIGHTS_QUERY), ["limit", "cursor"]) },
+    "/vault/v1/prompts": { GET: read(list(PROMPTS_QUERY), ["limit", "cursor"]) },
+    "/vault/v1/visits": { GET: read(visits, ["limit", "part_id", "kind"]), POST: write(writes.createVisit) },
+    "/vault/v1/imports": { POST: write(writes.importEntries, "import") },
+    "/vault/v1/export": { POST: { params: [], action: exportAccount, body: "empty", bucket: "export" } },
   };
 
-  /** The route for a path, or null; `:id` must be a uuid (400 otherwise). */
-  function match(path: string): Route | null {
-    const fixed = Object.hasOwn(listRoutes, path) ? listRoutes[path] : undefined;
-    if (fixed) return fixed;
-    const detail = /^\/vault\/v1\/entries\/([^/]+)$/.exec(path);
-    if (!detail?.[1]) return null;
-    const id = detail[1];
-    return {
-      method: "GET",
-      params: [],
-      action: async (ctx) => {
-        if (!UUID.test(id)) throw invalidRequest();
-        return entryDetail(id.toLowerCase())(ctx);
-      },
-    };
+  /** Paths with a uuid in them; a non-uuid there is 400 once the caller is verified. */
+  const idRoutes: ReadonlyArray<readonly [RegExp, (id: () => string) => Routes]> = [
+    [/^\/vault\/v1\/entries\/([^/]+)$/, (id) => ({ GET: read((ctx) => entryDetail(id())(ctx)) })],
+    [
+      /^\/vault\/v1\/prompts\/([^/]+)\/resolve$/,
+      (id) => ({ POST: { ...write(writes.resolvePrompt), action: (ctx) => writes.resolvePrompt({ ...ctx, id: id() }) } }),
+    ],
+    [
+      /^\/vault\/v1\/persons\/([^/]+)\/relationship$/,
+      (id) => ({
+        POST: { ...write(writes.setPersonRelationship), action: (ctx) => writes.setPersonRelationship({ ...ctx, id: id() }) },
+      }),
+    ],
+  ];
+
+  /** The routes for a path, or null. */
+  function match(path: string): Routes | null {
+    if (Object.hasOwn(fixedRoutes, path)) return fixedRoutes[path] ?? null;
+    for (const [pattern, build] of idRoutes) {
+      const raw = pattern.exec(path)?.[1];
+      if (raw) return build(() => uuidOrInvalid(raw));
+    }
+    return null;
   }
 
-  function checkBody(req: VaultRequest, route: Route): void {
-    if (Buffer.byteLength(req.body, "utf8") > VAULT_LIMITS.maxBodyBytes) {
+  /** The parsed body; size was capped by the caller (http.ts), checked again here. */
+  function checkBody(req: VaultRequest, route: Route): JsonObject {
+    if (Buffer.byteLength(req.body, "utf8") > maxBodyBytesFor(req.url)) {
       throw new VaultHttpError(413, "payload_too_large");
     }
-    if (req.body === "") return;
-    if (route.method === "GET") throw invalidRequest();
+    if (req.body === "") {
+      if (route.body === "object") throw invalidRequest();
+      return {};
+    }
+    if (route.body === "none") throw invalidRequest();
     const contentType = req.headers["content-type"];
     if (typeof contentType !== "string" || !/^application\/json(\s*;.*)?$/i.test(contentType)) throw invalidRequest();
     let parsed: unknown;
@@ -210,13 +279,13 @@ export function createVaultHandler(deps: VaultDeps): (req: VaultRequest) => Prom
     } catch {
       throw invalidRequest();
     }
+    if (!isJsonObject(parsed)) throw invalidRequest();
     // Export takes no arguments: the account is the caller's, from the verified token.
-    const emptyObject =
-      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && Object.keys(parsed).length === 0;
-    if (!emptyObject) throw invalidRequest();
+    if (route.body === "empty" && Object.keys(parsed).length > 0) throw invalidRequest();
+    return parsed;
   }
 
-  async function authenticate(req: VaultRequest): Promise<Caller> {
+  async function authenticate(req: VaultHead): Promise<Caller> {
     const token = bearerToken(req.headers.authorization);
     if (token === null) throw new VaultHttpError(401, "not_authenticated");
     const result = await deps.verify(token);
@@ -232,37 +301,88 @@ export function createVaultHandler(deps: VaultDeps): (req: VaultRequest) => Prom
     return Object.assign(new VaultHttpError(429, "rate_limited"), { retryAfter: retryAfterSeconds });
   }
 
-  async function handle(req: VaultRequest): Promise<VaultResponse> {
-    let url: URL;
-    try {
-      url = new URL(req.url, "http://vault.invalid");
-    } catch {
-      return BARE_NOT_FOUND;
-    }
-    const ip = deps.limiters.perIp.take(req.ip);
-    if (!ip.ok) throw limited(ip.retryAfterSeconds);
-
-    const route = match(url.pathname);
-    if (!route) return BARE_NOT_FOUND;
-    if (req.method !== route.method) return refusal(405, "method_not_allowed", { allow: route.method });
-    checkBody(req, route);
-
-    const caller = await authenticate(req);
+  function spendPerSub(caller: Caller): void {
     const perSub = deps.limiters.perSub.take(caller.sub);
     if (!perSub.ok) throw limited(perSub.retryAfterSeconds);
-    if (route.export) {
-      const exp = deps.limiters.export.take(caller.sub);
-      if (!exp.ok) throw limited(exp.retryAfterSeconds);
+  }
+
+  /** The route's own bucket (export, import), if it has one. */
+  function spendRouteBucket(caller: Caller, route: Route): void {
+    if (!route.bucket) return;
+    const extra = deps.limiters[route.bucket].take(caller.sub);
+    if (!extra.ok) throw limited(extra.retryAfterSeconds);
+  }
+
+  type Matched = { readonly url: URL; readonly route: Route } | { readonly response: VaultResponse };
+
+  /** URL, per-IP bucket (unless already spent by `admit`), route and method. */
+  function matchRequest(head: VaultHead, spendIp: boolean): Matched {
+    // The same parse as vaultPathname, which the body caps read.
+    const pathname = vaultPathname(head.url);
+    if (pathname === null) return { response: BARE_NOT_FOUND };
+    const url = new URL(head.url, "http://vault.invalid");
+    if (spendIp) {
+      const ip = deps.limiters.perIp.take(head.ip);
+      if (!ip.ok) throw limited(ip.retryAfterSeconds);
+    }
+    const routes = match(pathname);
+    if (!routes) return { response: BARE_NOT_FOUND };
+    const route = Object.hasOwn(routes, head.method) ? routes[head.method as Method] : undefined;
+    if (!route) {
+      return {
+        response: refusal(new VaultHttpError(405, "method_not_allowed"), { allow: Object.keys(routes).join(", ") }),
+      };
+    }
+    return { url, route };
+  }
+
+  async function admit(head: VaultHead): Promise<AdmitResult> {
+    const matched = matchRequest(head, true);
+    if ("response" in matched) return { ok: false, response: matched.response };
+    const caller = await authenticate(head);
+    spendPerSub(caller);
+    const admission: Admission = { caller, method: head.method, url: head.url };
+    issued.set(admission, { route: matched.route, routeBucketTaken: false });
+    return { ok: true, admission };
+  }
+
+  async function handle(req: VaultRequest, admission: Admission | undefined): Promise<VaultResponse> {
+    // An admission counts only for the request it was issued for.
+    const admitted =
+      admission !== undefined && issued.has(admission) && admission.method === req.method && admission.url === req.url
+        ? admission
+        : undefined;
+    const matched = matchRequest(req, admitted === undefined);
+    if ("response" in matched) return matched.response;
+    const { url, route } = matched;
+    const body = checkBody(req, route);
+
+    let caller: Caller;
+    if (admitted) {
+      caller = admitted.caller;
+      // Normally taken by http.ts already; taken here otherwise, never twice.
+      const state = issued.get(admitted);
+      if (state && !state.routeBucketTaken) {
+        spendRouteBucket(caller, route);
+        state.routeBucketTaken = true;
+      }
+    } else {
+      caller = await authenticate(req);
+      spendPerSub(caller);
+      spendRouteBucket(caller, route);
     }
 
     checkParams(url.searchParams, route.params);
+    const nowMs = deps.now();
     try {
-      const body = await route.action({
+      const answer = await route.action({
         caller,
         params: url.searchParams,
-        nowIso: new Date(deps.now()).toISOString(),
+        nowIso: new Date(nowMs).toISOString(),
+        nowMs,
+        body,
       });
-      return respond(200, body);
+      return respond(200, answer);
     } catch (err) {
       // Never the error's message: it may quote a row, a name or a token.
       const known = err instanceof VaultHttpError ? err : new VaultHttpError(500, "internal");
@@ -272,16 +392,46 @@ export function createVaultHandler(deps: VaultDeps): (req: VaultRequest) => Prom
     }
   }
 
-  return async (req) => {
+  function refusalFor(err: unknown): VaultResponse {
+    if (err instanceof VaultHttpError) {
+      const retryAfter = (err as { retryAfter?: number }).retryAfter;
+      return refusal(err, retryAfter ? { "retry-after": String(retryAfter) } : {});
+    }
+    deps.log("vault_error", { code: "internal" });
+    return refusal(new VaultHttpError(500, "internal"));
+  }
+
+  const handler = async (req: VaultRequest, admission?: Admission): Promise<VaultResponse> => {
     try {
-      return await handle(req);
+      return await handle(req, admission);
     } catch (err) {
-      if (err instanceof VaultHttpError) {
-        const retryAfter = (err as { retryAfter?: number }).retryAfter;
-        return refusal(err.status, err.code, retryAfter ? { "retry-after": String(retryAfter) } : {});
-      }
-      deps.log("vault_error", { code: "internal" });
-      return refusal(500, "internal");
+      return refusalFor(err);
     }
   };
+  return Object.assign(handler, {
+    takeRouteBucket: (admission: Admission): VaultResponse | null => {
+      const state = issued.get(admission);
+      if (!state || state.routeBucketTaken) return null;
+      try {
+        spendRouteBucket(admission.caller, state.route);
+      } catch (err) {
+        return refusalFor(err);
+      }
+      state.routeBucketTaken = state.route.bucket !== undefined;
+      return null;
+    },
+    refundRouteBucket: (admission: Admission): void => {
+      const state = issued.get(admission);
+      if (!state?.routeBucketTaken || !state.route.bucket) return;
+      deps.limiters[state.route.bucket].refund(admission.caller.sub);
+      state.routeBucketTaken = false;
+    },
+    admit: async (head: VaultHead): Promise<AdmitResult> => {
+      try {
+        return await admit(head);
+      } catch (err) {
+        return { ok: false, response: refusalFor(err) };
+      }
+    },
+  });
 }
