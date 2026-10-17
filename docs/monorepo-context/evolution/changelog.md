@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-16 — Answer the app's question from the reminder (GOO-585)
+
+- Cross-surface: the GoodParts app's reminders can show home's question and take a typed answer,
+  opt-in and on the device only (Nick's option A); goodparts-web's account help page describes it.
+  No backend change: the answer goes through submit_entry with its idempotent key and the existing
+  consent gates. OTA-safe.
+
 ## 2026-10-16 — BecomingOne withdrawal hand-stop limited to build 30; shredding does not gate deletion (BOI-31)
 
 - Cross-surface docs: GOO-654-LAUNCH.md and ADR 021 no longer say every BecomingOne build syncs
@@ -31,7 +38,6 @@
   now refreshes the banner too.
 - Needs the migration, then a manual worker deploy. Until the worker is deployed, a published
   notice shows only in the app.
-
 ## 2026-10-16 — Chunk-built Shanks meditations run at least 10 minutes (SAT-143)
 
 - Cross-surface, two parts:
