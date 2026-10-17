@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-17 — Relationship edits take the account lock (GOO-1140, GOO-1031 follow-up)
+
+- Migration `person_relationship_edits_lock_the_account`: `update_person_relationship` takes
+  `lock_account_for_write` before its UPDATE. Apply mode's class-holder decision ("Mom" mentioned as
+  a stepmother goes to the one stepmother, with no guard prompt) rests on rows it does not write; a
+  relationship edit could land between the roster read and the write and leave the class ambiguous.
+  Now it waits for the worker's write, as every other persons writer the app reaches does.
+  `persons_writers_account_lock_test.sql` drops the GOO-1121 exception.
+- `reconcile_person_sealed` also refuses a class hit unless the target is still the only holder on
+  the stored rows (`stale_probe`, nothing written), the count reconcile_person makes. Spliced into
+  the live body; the check reads stored plaintext, like the class check beside it, until step 15.
+- Tests: `reconcile_person_class_holder_edit_test.sql` (pgTAP) and
+  `person-class-holder-edit.integration.test.ts`: from another session the edit waits on the lock;
+  landed between the roster read and the write, the decision ends stale, nothing attaches to the
+  holder, and the re-decided split asks the guard prompt.
+- Safe before any worker deploy: no signature changes; apply mode stays off by default. Unblocks
+  the apply flip (Nick's call, earliest 2026-10-24).
+
 ## 2026-10-17 — Cloud Run is gone from the worker's release path (GOO-947)
 
 - `worker/aws/deploy.mjs`: activation no longer lists Cloud Run services and revisions

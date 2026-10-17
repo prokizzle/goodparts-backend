@@ -6,11 +6,11 @@
 -- function writes the table when its source has insert into / update / delete from it. The writers
 -- that do not lock, each for a reason:
 --   * reconcile_person: the worker holds the lock around it (writeUnderEntryOwner); v1 is frozen;
---   * update_person_relationship: the GOO-1121 exception, one atomic UPDATE from the app. It is
---     the concurrent writer the apply mode's updated_at check exists for;
 --   * propagate_person_rename and delete_app_data_goodparts: internal, reached only from a caller
 --     that locks (rename_person, delete_app_data), asserted below;
 --   * private.purge_person_delete_fences: the cron purge of in-flight fences older than a day.
+-- update_person_relationship was an exception until GOO-1140: the apply mode decides on the whole
+-- roster (the one holder of a relationship class), which no per-row updated_at check protects.
 -- A new writer that does not lock fails the first assertion; so does an exception that starts
 -- locking, so this list stays the true one.
 begin;
@@ -27,7 +27,7 @@ select n.nspname || '.' || p.proname as fn, p.prosrc,
 select is(
   (select array_agg(distinct fn order by fn) from writers where lock_at = 0),
   array['private.purge_person_delete_fences', 'public.delete_app_data_goodparts', 'public.propagate_person_rename',
-        'public.reconcile_person', 'public.update_person_relationship'],
+        'public.reconcile_person'],
   'the persons writers that take no account lock are exactly the listed exceptions');
 
 select is(

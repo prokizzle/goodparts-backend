@@ -335,7 +335,10 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
   by code only, then flips to apply (`PERSON_RECONCILE_MODE`). In apply mode,
   `reconcile_person_sealed` re-locks every row it acts on, checks an `updated_at` CAS and probe
   consistency. GOO-938's lock argument is restated as: decide on a roster read under the account
-  lock, and SQL re-verifies every row it writes.
+  lock, and SQL re-verifies every row it writes. A decision that also rests on rows it does not
+  write (the one holder of a relationship class) holds because every persons writer the app
+  reaches takes the account lock, `update_person_relationship` included since GOO-1140; SQL also
+  re-counts the holders, so a class hit with a second holder is `stale_probe`.
 - **Exact parity during the move.** Step 10 keeps today's text behaviour, because the per-row check
   that the SQL arm and the TypeScript arm agree is what proves the port. The known defects (part
   renames rewrite no prose, person renames never expire insights, substring expiry, the

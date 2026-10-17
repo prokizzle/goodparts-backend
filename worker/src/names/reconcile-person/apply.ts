@@ -10,6 +10,8 @@ import { logRetype, mentionOf, type ReconcileArgs, reconcileV1, type Tx } from "
  * checks each one's updated_at as the worker read it and that the stored rows still allow the
  * decision, checks the fences by digest and by blind index, and writes the plaintext from
  * plaintext inputs and stored rows only, the sealed half only under the row's own key version.
+ * A class hit also needs its target to be the one holder still (GOO-1140); no row outside the
+ * decision can move under it, since every persons writer the app reaches takes the account lock.
  *
  * A stale answer (stale_cas, stale_probe, stale_conflict) re-reads the roster and decides once
  * more; a second stale answer, name_unavailable, or an error inside the call leaves the mention
