@@ -1,4 +1,6 @@
 import type { sql } from "../db.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import { passesEvidenceGate, type ActiveInsight, type GateThresholds } from "./insight-gate.ts";
 
 type Db = typeof sql;
@@ -36,6 +38,7 @@ export async function loadCitedDays(
 interface ActiveInsightRow {
   id: string;
   title: string;
+  title_enc: Uint8Array | null;
   entry_ids: string[] | null;
   priority: number | null;
   created_at: Date | string;
@@ -43,12 +46,24 @@ interface ActiveInsightRow {
   read_at: Date | string;
 }
 
+/**
+ * A survivor of the re-check. `title` is the opened title (the sealed copy, or the plaintext while
+ * none opens): every decision (matching, dedupe, the carry-forward plan) reads it. `storedTitle` is
+ * the plaintext column as stored, and is the only title a plaintext write may copy
+ * (memory.key_insights): decision 031 never derives plaintext from an opened value (GOO-1120).
+ */
+export interface RevalidatedInsight extends ActiveInsight {
+  storedTitle: string;
+}
+
 /** The active set after the re-check, and the transaction's clock (now()) it was read at. */
 export interface RevalidatedInsights {
-  survivors: ActiveInsight[];
+  survivors: RevalidatedInsight[];
   /** The database's now(): staleness compares against it, so the plan and the expiry agree. */
   now: Date;
 }
+
+const INSIGHT_TITLE = { title: { table: "insights", column: "title" } } as const;
 
 const newestDay = (days: string[]): string | null => (days.length === 0 ? null : days.reduce((a, b) => (b > a ? b : a)));
 
@@ -75,12 +90,16 @@ const newestDay = (days: string[]): string | null => (days.length === 0 ? null :
  * "after the last run" and does not fire the insights_expired override on the next upload; it
  * passes null (now()) when a newer run's stamp was kept. Either way an expiry is never dated before
  * the insight's created_at: an insight a later-read run wrote cannot have expired before it existed.
+ *
+ * GOO-1120: the titles are read with their sealed copies and opened (`openerDeps` for tests).
+ * Each survivor also carries its stored plaintext title (`storedTitle`), for key_insights.
  */
 export async function revalidateActiveInsights(
   db: Db,
   userId: string,
   thresholds: GateThresholds,
   expiredAt: string | null = null,
+  openerDeps: OpenerDeps = {},
 ): Promise<RevalidatedInsights> {
   // GOO-1007: no row lock is needed. The only other writer of a user's insights outside this
   // transaction is expire_insights_naming, reached through the parts rename and delete triggers,
@@ -90,22 +109,24 @@ export async function revalidateActiveInsights(
   // rename either commits before this read or waits for this transaction's commit: key_insights
   // names the active set as committed. Clients hold no UPDATE or DELETE on public.parts. A row
   // lock here would add nothing on those paths, and only widen the lock set.
-  const active = await db<ActiveInsightRow[]>`
-    select i.id, i.title, i.priority, i.created_at, i.carried_forward_at, now() as read_at,
+  const read = await db<ActiveInsightRow[]>`
+    select i.id, i.title, i.title_enc, i.priority, i.created_at, i.carried_forward_at, now() as read_at,
            coalesce(array_agg(ie.entry_id::text) filter (where ie.entry_id is not null), '{}') as entry_ids
       from public.insights i left join public.insight_entries ie on ie.insight_id = i.id
      where i.user_id = ${userId} and (i.expires_at is null or i.expires_at > now())
      group by i.id
      order by i.created_at desc, i.priority desc
   `;
-  if (active.length === 0) return { survivors: [], now: new Date() };
+  if (read.length === 0) return { survivors: [], now: new Date() };
+  const { rows: active } = await openRows(userId, read, INSIGHT_TITLE, openerDeps);
 
   const cited = [...new Set(active.flatMap((row) => row.entry_ids ?? []))];
   // An entry under a begun delete still counts: see loadCitedDays.
   const days = await loadCitedDays(db, userId, cited, { includeDeleting: true });
-  const survivors: ActiveInsight[] = [];
+  const survivors: RevalidatedInsight[] = [];
   const failing: string[] = [];
-  for (const row of active) {
+  // openRows keeps the read's order, so read[i] is the stored row active[i] was opened from.
+  for (const [i, row] of active.entries()) {
     const evidence = (row.entry_ids ?? []).filter((id) => days.has(id)).map((id) => ({ id, day: days.get(id)! }));
     if (!passesEvidenceGate(evidence, thresholds).ok) {
       failing.push(String(row.id));
@@ -114,6 +135,7 @@ export async function revalidateActiveInsights(
     survivors.push({
       id: String(row.id),
       title: row.title,
+      storedTitle: read[i]!.title,
       entryIds: row.entry_ids ?? [],
       priority: row.priority ?? 0,
       createdAt: new Date(row.created_at),

@@ -3,6 +3,8 @@ import { detectCrisisSignal } from "../crisisSignal.ts";
 import { sql } from "../db.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthConsent, type DepthVerdict } from "./depthGate.ts";
 import type { ContentEpoch } from "./entry-alive-fence.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
@@ -210,6 +212,15 @@ interface LoadedEntry {
 
 type EntryPartRow = Partial<PartRow> & { owner: string; written_at: Date | null };
 
+/** The sealed columns loadEntry reads (decision 031 step 9b, GOO-1120). */
+const ENTRY_PART_FIELDS = {
+  name: { table: "entry_parts", column: "name" },
+  quote: { table: "entry_parts", column: "quote" },
+  description: { table: "parts", column: "description" },
+} as const;
+
+type SealedEntryPartRow = EntryPartRow & Partial<Record<`${keyof typeof ENTRY_PART_FIELDS}_enc`, Uint8Array | null>>;
+
 /**
  * One statement, so one snapshot: a claim that re-owns the entry and its entry_parts lands wholly
  * before or wholly after it. Read as two queries, a claim committing between them left the owner
@@ -217,16 +228,19 @@ type EntryPartRow = Partial<PartRow> & { owner: string; written_at: Date | null 
  * entries with a left join, so an entry with no parts still returns its row and a missing entry
  * returns none. The written date is retrieval.ts's expression, so an undated import stays undated
  * (Copilot and Sentry on #626).
+ *
+ * GOO-1120: the part's name, quote and description are read with their sealed copies and opened
+ * under the owner the statement returned.
  */
-async function loadEntry(entryId: string): Promise<LoadedEntry | null> {
-  let rows: EntryPartRow[];
+export async function loadEntry(entryId: string, openerDeps: OpenerDeps = {}): Promise<LoadedEntry | null> {
+  let rows: SealedEntryPartRow[];
   try {
-    rows = await sql<EntryPartRow[]>`
+    rows = await sql<SealedEntryPartRow[]>`
       select e.user_id as owner,
              case when e.source = 'import' and e.occurred_at is null then null
                   else coalesce(e.occurred_at, e.created_at) end as written_at,
-             ep.name, ep.role_category as "roleCategory", ep.stance, p.description, ep.quote,
-             c.status as consent
+             ep.name, ep.name_enc, ep.role_category as "roleCategory", ep.stance, p.description, p.description_enc,
+             ep.quote, ep.quote_enc, c.status as consent
       from public.entries e
       left join public.entry_parts ep on ep.entry_id = e.id and ep.user_id = e.user_id
       -- entry_parts does not enforce that part_id is the owner's, so the join does: a mislinked row
@@ -238,11 +252,12 @@ async function loadEntry(entryId: string): Promise<LoadedEntry | null> {
   } catch (error) {
     // Same fallback as synthesize-memory: without consent the gate fails closed to self-led.
     console.warn("reflect-entry: depth consent unavailable; no part may go deeper", error);
-    rows = await sql<EntryPartRow[]>`
+    rows = await sql<SealedEntryPartRow[]>`
       select e.user_id as owner,
              case when e.source = 'import' and e.occurred_at is null then null
                   else coalesce(e.occurred_at, e.created_at) end as written_at,
-             ep.name, ep.role_category as "roleCategory", ep.stance, p.description, ep.quote
+             ep.name, ep.name_enc, ep.role_category as "roleCategory", ep.stance, p.description, p.description_enc,
+             ep.quote, ep.quote_enc
       from public.entries e
       left join public.entry_parts ep on ep.entry_id = e.id and ep.user_id = e.user_id
       left join public.parts p on p.id = ep.part_id and p.user_id = ep.user_id
@@ -251,7 +266,8 @@ async function loadEntry(entryId: string): Promise<LoadedEntry | null> {
   }
   const [first] = rows;
   if (!first) return null;
-  const parts = rows
+  const { rows: opened } = await openRows(first.owner, rows, ENTRY_PART_FIELDS, openerDeps);
+  const parts = opened
     .filter((row) => row.name != null)
     .map(({ owner: _owner, written_at: _writtenAt, ...part }) => part as PartRow);
   return { owner: first.owner, writtenAt: first.written_at, parts };
@@ -269,11 +285,52 @@ interface LoadedLetter {
 }
 
 type LetterQueryRow = LetterRow & {
+  readonly owner: string;
   readonly part_role_category?: string | null;
   readonly part_consent?: DepthConsent | null;
   readonly part_description?: string | null;
   readonly part_unresolved?: boolean | null;
+  /** One of the owner's parts, for a typed part name; null when the roster join found none. */
+  readonly roster_name?: string | null;
+  readonly roster_role_category?: string | null;
+  readonly roster_consent?: DepthConsent | null;
 };
+
+/** The sealed columns loadLetter reads (decision 031 step 9b, GOO-1120). */
+const LETTER_FIELDS = {
+  letter_addressee_name: { table: "entries", column: "letter_addressee_name" },
+  part_name: { table: "parts", column: "name" },
+  part_description: { table: "parts", column: "description" },
+  person_name: { table: "persons", column: "name" },
+  roster_name: { table: "parts", column: "name" },
+} as const;
+
+/** `lower(btrim(name))`, the key a typed part name was matched on in SQL: btrim strips spaces only. */
+function rosterKey(name: string): string {
+  return name.replace(/^ +| +$/g, "").toLowerCase();
+}
+
+/** The order the SQL lookup used: an exile first, then no consent, one not granted, one granted. */
+function rosterRank(row: LetterQueryRow): number {
+  const consent = row.roster_consent == null ? 0 : row.roster_consent === "granted" ? 2 : 1;
+  return (row.roster_role_category === "EXILE" ? 0 : 3) + consent;
+}
+
+/**
+ * The roster part a typed part name names, matched in memory now that the names are sealed
+ * (GOO-1120): the first by rosterRank among the owner's parts whose name equals the addressee's,
+ * as `lower(btrim(…))`. The rows carry a roster part only for a part letter with no letter_part_id.
+ */
+function typedNameMatch(rows: readonly LetterQueryRow[], addressee: unknown): LetterQueryRow | null {
+  if (typeof addressee !== "string") return null;
+  const key = rosterKey(addressee);
+  let best: LetterQueryRow | null = null;
+  for (const row of rows) {
+    if (typeof row.roster_name !== "string" || rosterKey(row.roster_name) !== key) continue;
+    if (best === null || rosterRank(row) < rosterRank(best)) best = row;
+  }
+  return best;
+}
 
 function isPartLetter(letter: Letter): boolean {
   return letter.kind === "to_part" || letter.kind === "from_part";
@@ -307,32 +364,33 @@ const SCHEMA_NOT_MIGRATED = new Set(["42703", "42P01"]);
  * and the name is withheld, since the part it named may have been an exile. A typed part name is
  * looked up in the owner's roster by name, an exile first and an unconsented one before a
  * consented one, so a letter to an exile by its typed name is gated as one.
+ *
+ * GOO-1120: names are sealed, so that lookup is no longer a SQL match. For a part letter with no
+ * letter_part_id the statement returns one row per roster part, still one snapshot, and the names
+ * are opened and matched in memory (typedNameMatch). Every other letter returns its one row.
  */
-async function loadLetter(entryId: string): Promise<LoadedLetter | null> {
-  let rows: LetterQueryRow[];
+export async function loadLetter(entryId: string, openerDeps: OpenerDeps = {}): Promise<LoadedLetter | null> {
+  let read: (LetterQueryRow & Partial<Record<`${keyof typeof LETTER_FIELDS}_enc`, Uint8Array | null>>)[];
   try {
-    rows = await sql<LetterQueryRow[]>`
-      select e.letter_kind, e.letter_addressee_name,
-             ap.name as part_name, ap.description as part_description,
-             coalesce(ap.role_category::text, np.role_category) as part_role_category,
-             case when ap.id is not null then pc.status else np.consent end as part_consent,
+    read = await sql<typeof read>`
+      select e.user_id as owner, e.letter_kind, e.letter_addressee_name, e.letter_addressee_name_enc,
+             ap.name as part_name, ap.name_enc as part_name_enc,
+             ap.description as part_description, ap.description_enc as part_description_enc,
+             ap.role_category::text as part_role_category, pc.status as part_consent,
              (e.letter_part_id is not null and ap.id is null) as part_unresolved,
-             pp.name as person_name
+             pp.name as person_name, pp.name_enc as person_name_enc,
+             xp.name as roster_name, xp.name_enc as roster_name_enc,
+             xp.role_category::text as roster_role_category, xc.status as roster_consent
       from public.entries e
       left join public.parts ap on ap.id = e.letter_part_id and ap.user_id = e.user_id
       left join public.part_depth_consents pc on pc.user_id = e.user_id and pc.part_id = ap.id
-      left join lateral (
-        select xp.role_category::text as role_category, xc.status as consent
-        from public.parts xp
-        left join public.part_depth_consents xc on xc.user_id = xp.user_id and xc.part_id = xp.id
-        where e.letter_part_id is null
-          and e.letter_kind in ('to_part', 'from_part')
-          and xp.user_id = e.user_id
-          and lower(btrim(xp.name)) = lower(btrim(e.letter_addressee_name))
-        order by (xp.role_category::text = 'EXILE') desc, (xc.status = 'granted') asc nulls first
-        limit 1
-      ) np on true
       left join public.persons pp on pp.id = e.letter_person_id and pp.user_id = e.user_id and pp.kind = 'person'
+      left join (
+        public.parts xp
+        left join public.part_depth_consents xc on xc.user_id = xp.user_id and xc.part_id = xp.id
+      ) on e.letter_part_id is null
+        and e.letter_kind in ('to_part', 'from_part')
+        and xp.user_id = e.user_id
       where e.id = ${entryId}
     `;
   } catch (error) {
@@ -342,14 +400,18 @@ async function loadLetter(entryId: string): Promise<LoadedLetter | null> {
     }
     throw error;
   }
-  const [row] = rows;
-  if (row === undefined) return null;
+  const [first] = read;
+  if (first === undefined) return null;
+  const { rows } = await openRows(first.owner, read, LETTER_FIELDS, openerDeps);
+  const row = rows[0]!;
   const letter = normalizeLetter(row);
   if (letter === null) return null;
+  // A part resolved by id brings its own role and consent; only a typed name falls back to a match.
+  const match = typedNameMatch(rows, row.letter_addressee_name);
   return {
     letter,
-    partRoleCategory: row.part_role_category ?? null,
-    partConsent: row.part_consent ?? null,
+    partRoleCategory: row.part_role_category ?? match?.roster_role_category ?? null,
+    partConsent: row.part_consent ?? match?.roster_consent ?? null,
     partUnresolved: isPartLetter(letter) && row.part_unresolved === true,
     rosterPart: rosterPartOf(letter, row),
   };

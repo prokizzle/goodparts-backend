@@ -3,7 +3,7 @@ import { config } from "../config.ts";
 import { chat } from "../llm.ts";
 import { LlmTruncationError } from "../llm/shared.ts";
 import { captureError } from "../sentry.ts";
-import { updateEntry, updateEntryForGeneration } from "../db.ts";
+import { copyTranscriptToCleaned, updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
@@ -91,7 +91,11 @@ export const cleanupStage: Stage = {
     // decided by completion order, even though the status writes beside it are guarded
     // (GOO-659). A false simply skips the write -- processEntry's next boundary check
     // stops the run.
-    if (ctx.attempt === undefined) {
+    if (cleaned.length === 0) {
+      // Nothing usable from the model: the stored transcript, copied in SQL. ctx.transcript is
+      // the opened value, which never reaches a plaintext column (decision 031).
+      await copyTranscriptToCleaned(ctx.entryId, ctx.attempt);
+    } else if (ctx.attempt === undefined) {
       await updateEntry(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript });
     } else {
       await updateEntryForGeneration(

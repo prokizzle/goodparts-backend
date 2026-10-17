@@ -7,13 +7,15 @@ import {
   buildDuplicateUser,
   parseDuplicateResults,
   resolveConfirmed,
-  type DupPerson,
+  type LoadedDupPerson,
   type CandidatePersonPair,
 } from "../stages/detect-person-duplicates.ts";
 
-function person(p: Partial<DupPerson> & { id: string }): DupPerson {
+function person(p: Partial<LoadedDupPerson> & { id: string }): LoadedDupPerson {
   return {
     name: p.name ?? p.id,
+    // The loader's stored plaintext name; the same as the opened one unless a test says otherwise.
+    stored_name: p.stored_name ?? p.name ?? p.id,
     canonical_name: p.canonical_name ?? (p.name ?? p.id).toLowerCase().replace(/\s+/g, "_"),
     relationship: p.relationship ?? null,
     frequency: p.frequency ?? 1,
@@ -91,7 +93,7 @@ describe("selectCandidatePairs", () => {
 
 describe("buildDuplicateUser", () => {
   it("labels each pair with names and relationships", () => {
-    const pairs: CandidatePersonPair[] = [
+    const pairs: CandidatePersonPair<LoadedDupPerson>[] = [
       { a: person({ id: "a", name: "Mom", relationship: "parent" }), b: person({ id: "b", name: "my mother" }), score: 0.9 },
     ];
     const out = buildDuplicateUser(pairs);
@@ -115,7 +117,7 @@ describe("parseDuplicateResults", () => {
 });
 
 describe("resolveConfirmed", () => {
-  const pairs: CandidatePersonPair[] = [
+  const pairs: CandidatePersonPair<LoadedDupPerson>[] = [
     { a: person({ id: "a", name: "Mom" }), b: person({ id: "b", name: "my mother" }), score: 0.9 },
   ];
 
@@ -135,7 +137,7 @@ describe("resolveConfirmed", () => {
   });
 
   it("requires stronger model confidence when names have no shared significant words", () => {
-    const noOverlap: CandidatePersonPair[] = [
+    const noOverlap: CandidatePersonPair<LoadedDupPerson>[] = [
       {
         a: person({ id: "a", name: "Tavi", canonical_name: "tavi", relationship: "friend" }),
         b: person({ id: "b", name: "Juno", canonical_name: "juno", relationship: "friend" }),

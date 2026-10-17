@@ -8,6 +8,7 @@ vi.mock("../db.ts", () => ({
   sql: vi.fn(),
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
+  copyTranscriptToCleaned: vi.fn(async () => true),
 }));
 vi.mock("../stages/parts-roster.ts", () => ({
   withPartsRoster: vi.fn(async (system: string) => system),
@@ -97,7 +98,10 @@ describe("cleanup truncation fallback (Bedrock, 45-minute synthetic transcript)"
     expect(budgets).toEqual([4096, 8192]);
     // Downstream stages read ctx.cleanedTranscript ?? transcript; both are now the raw text.
     expect(c.cleanedTranscript).toBe(transcript);
-    expect(db.updateEntryForGeneration).toHaveBeenCalledWith("e1", { cleaned_transcript: transcript }, 3);
+    // The stored transcript is copied in SQL: ctx.transcript is the opened value, and an opened
+    // value never reaches a plaintext column (decision 031; GOO-1120 review).
+    expect(db.copyTranscriptToCleaned).toHaveBeenCalledWith("e1", 3);
+    expect(db.updateEntryForGeneration).not.toHaveBeenCalled();
   });
 
   it("records the fallback as a structured warning and a Sentry warning, with no content", async () => {

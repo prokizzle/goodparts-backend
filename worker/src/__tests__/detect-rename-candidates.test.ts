@@ -7,15 +7,17 @@ import {
   parseRenameResults,
   resolveRenames,
   groupQuotes,
-  type RenamePart,
+  type LoadedRenamePart,
 } from "../stages/detect-rename-candidates.ts";
 import { canonicalize } from "../util.ts";
 
-function part(p: Partial<RenamePart> & { id: string }): RenamePart {
+function part(p: Partial<LoadedRenamePart> & { id: string }): LoadedRenamePart {
   const name = p.name ?? p.id;
   return {
     id: p.id,
     name,
+    // The loader's stored plaintext name; the same as the opened one unless a test says otherwise.
+    stored_name: p.stored_name ?? name,
     canonical_name: p.canonical_name ?? canonicalize(name),
     role_category: p.role_category ?? "UNKNOWN",
     description: p.description ?? null,

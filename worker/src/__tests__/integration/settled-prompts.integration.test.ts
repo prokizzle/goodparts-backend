@@ -1,13 +1,13 @@
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
-import { replaceOpenPartDisambiguations, type ConfirmedPair, type DupPart } from "../../stages/detect-duplicates.ts";
+import { replaceOpenPartDisambiguations, type ConfirmedPair, type LoadedDupPart } from "../../stages/detect-duplicates.ts";
 import {
   replaceOpenPersonDisambiguations,
   type ConfirmedPersonPair,
-  type DupPerson,
+  type LoadedDupPerson,
 } from "../../stages/detect-person-duplicates.ts";
-import { replaceOpenRenamePrompts, type ConfirmedRename, type RenamePart } from "../../stages/detect-rename-candidates.ts";
+import { replaceOpenRenamePrompts, type ConfirmedRename, type LoadedRenamePart } from "../../stages/detect-rename-candidates.ts";
 import { queueLabelDisambiguation } from "../../stages/analyze.ts";
 import { loadSettledPairKeys, loadSettledRenameTargets, pairKey } from "../../stages/settled-prompts.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
@@ -25,11 +25,12 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 let fx: Fixture;
 const ids = { a: "", b: "", c: "", d: "" };
 
-const part = (id: string, name: string): DupPart =>
-  ({ id, name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as DupPart;
-const person = (id: string, name: string): DupPerson => ({
+const part = (id: string, name: string): LoadedDupPart =>
+  ({ id, name, stored_name: name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as LoadedDupPart;
+const person = (id: string, name: string): LoadedDupPerson => ({
   id,
   name,
+  stored_name: name,
   canonical_name: name.toLowerCase(),
   relationship: null,
   frequency: 1,
@@ -106,7 +107,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
       replaceOpenPartDisambiguations(tx, fx.userId, [
         partPair(ids.b, "The Blank Wall", ids.a, "The Fogger"),
         partPair(ids.c, "The Worrier", ids.d, "The Fretter"),
-      ], randomUUID()),
+      ], randomUUID(), {}),
     );
 
     expect(await openPrompts("disambiguate", "part")).toEqual([{ target_id: ids.c, target_id_2: ids.d }]);
@@ -125,7 +126,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
       replaceOpenPersonDisambiguations(tx, fx.userId, [
         personPair(ids.b, "Raphael", ids.a, "Rafe"),
         personPair(ids.d, "Jonathan", ids.c, "Jon"),
-      ], randomUUID()),
+      ], randomUUID(), {}),
     );
 
     expect(await openPrompts("disambiguate", "person")).toEqual([]);
@@ -137,7 +138,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await settle("disambiguate", "part", ids.b, ids.a, "dismissed");
 
     await sql.begin((tx) =>
-      queueLabelDisambiguation(tx, fx.userId, randomUUID(), { id: ids.a, name: "The Vigilant Editor", role_category: "MANAGER" }, {
+      queueLabelDisambiguation(tx, fx.userId, randomUUID(), { id: ids.a, name: "The Vigilant Editor" }, {
         id: ids.b,
         name: "The Critic",
       }),
@@ -151,7 +152,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await seedPart(ids.b, "Part 2");
     await settle("rename", "part", ids.a, null, "dismissed");
     const rename = (id: string, name: string, to: string): ConfirmedRename => ({
-      part: { id, name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null } as RenamePart,
+      part: { id, name, stored_name: name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null } as LoadedRenamePart,
       suggestedName: to,
       suggestedCanonical: to.toLowerCase(),
       confidence: 0.9,

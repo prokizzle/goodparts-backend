@@ -2,13 +2,13 @@ import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { sql } from "../../db.ts";
-import { replaceOpenPartDisambiguations, type ConfirmedPair, type DupPart } from "../../stages/detect-duplicates.ts";
+import { replaceOpenPartDisambiguations, type ConfirmedPair, type LoadedDupPart } from "../../stages/detect-duplicates.ts";
 import {
   replaceOpenPersonDisambiguations,
   type ConfirmedPersonPair,
-  type DupPerson,
+  type LoadedDupPerson,
 } from "../../stages/detect-person-duplicates.ts";
-import { replaceOpenRenamePrompts, type ConfirmedRename, type RenamePart } from "../../stages/detect-rename-candidates.ts";
+import { replaceOpenRenamePrompts, type ConfirmedRename, type LoadedRenamePart } from "../../stages/detect-rename-candidates.ts";
 import { queueLabelDisambiguation } from "../../stages/analyze.ts";
 import { buildCategoryGapPrompt, insertCategoryGapPrompt } from "../../stages/suggest-prompts.ts";
 import { categoryGapIntent, CATEGORY_PROMPTS } from "../../stages/roleCategoryGap.ts";
@@ -27,11 +27,12 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 let fx: Fixture;
 const ids = { a: "", b: "", c: "", d: "" };
 
-const part = (id: string, name: string): DupPart =>
-  ({ id, name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as DupPart;
-const person = (id: string, name: string): DupPerson => ({
+const part = (id: string, name: string): LoadedDupPart =>
+  ({ id, name, stored_name: name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as LoadedDupPart;
+const person = (id: string, name: string): LoadedDupPerson => ({
   id,
   name,
+  stored_name: name,
   canonical_name: name.toLowerCase(),
   relationship: null,
   frequency: 1,
@@ -102,7 +103,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair], entryId));
+    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair], entryId, {}));
     expect(await payloadOf("disambiguate")).toEqual([
       { shape: "object", reason: "synthetic", suggested: "The Worrier", kind: null, entryId },
     ]);
@@ -120,7 +121,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     });
     // A third part already holds the name: merged_name_collision on every tap.
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")], randomUUID()));
+    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")], randomUUID(), {}));
     const [row] = await sql<{ has: boolean; reason: string }[]>`
       select payload ? 'suggestedName' as has, payload->>'reason' as reason from public.prompts
       where user_id = ${fx.userId} and type = 'disambiguate'
@@ -139,7 +140,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId));
+    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId, {}));
     expect(await payloadOf("disambiguate")).toEqual([
       { shape: "object", reason: "synthetic", suggested: "Jonathan", kind: null, entryId },
     ]);
@@ -148,7 +149,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
   it("detect-rename-candidates writes an object", async () => {
     await seedPart(ids.a, "Part 1");
     const rename: ConfirmedRename = {
-      part: { id: ids.a, name: "Part 1", canonical_name: "part 1", role_category: "MANAGER", description: null } as RenamePart,
+      part: { id: ids.a, name: "Part 1", stored_name: "Part 1", canonical_name: "part 1", role_category: "MANAGER", description: null } as LoadedRenamePart,
       suggestedName: "The Planner",
       suggestedCanonical: "the planner",
       confidence: 0.9,
@@ -170,7 +171,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
         tx,
         fx.userId,
         entryId,
-        { id: ids.a, name: "The Vigilant Editor", role_category: "MANAGER" },
+        { id: ids.a, name: "The Vigilant Editor" },
         { id: ids.b, name: "The Critic" },
       ),
     );

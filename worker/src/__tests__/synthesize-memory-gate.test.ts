@@ -286,6 +286,25 @@ describe("the evidence gate", () => {
     expect(evidence.values).toContainEqual([LATEST, "e-new-1", "e-new-3", "e-new-5"]);
   });
 
+  it("keeps the stored summary in SQL when the reply has none, never writing the opened prior one", async () => {
+    // GOO-1120: `current.summary` ("Before") is what loadStoredMemory opened. A plaintext write
+    // may not copy it (decision 031), so the empty reply summary goes over as '' and the
+    // conflict clause keeps public.memory.summary as stored.
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        summary: "",
+        insights: [{ type: "pattern", title: "Rest keeps returning", body: "A synthetic card body.", priority: 2, sourceEntries: [1, 2, 4, 6] }],
+      }),
+    );
+    await synthesizeMemoryStage.run(ctx());
+
+    const write = memoryInsert();
+    expect(write.values).not.toContain("Before");
+    expect(write.values).toContain("");
+    expect(write.text).toContain("when excluded.summary <> '' then excluded.summary");
+    expect(write.text).toContain("else public.memory.summary");
+  });
+
   it("reads the cited days from enriched takes under this user", async () => {
     vi.mocked(chat).mockResolvedValue(insightReply([{ title: "Rest keeps returning", sourceEntries: [1, 2, 4, 6] }]));
     await synthesizeMemoryStage.run(ctx());

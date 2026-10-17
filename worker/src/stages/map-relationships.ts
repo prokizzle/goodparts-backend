@@ -2,6 +2,8 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { openRows } from "../sealing/open-rows.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize } from "../util.ts";
 import type { Stage } from "./types.ts";
@@ -71,18 +73,23 @@ export function parseRelationships(raw: string): { relationships: MappedRelation
   return { relationships };
 }
 
-/** Candidate part names for the user, preferring the in-context analysis. */
-async function candidatePartNames(
+const PART_NAME = { name: { table: "parts", column: "name" } } as const;
+
+/** Candidate part names for the user, preferring the in-context analysis. Exported for the
+ *  tests, with the opener seam (GOO-1120). */
+export async function candidatePartNames(
   userId: string,
   ctxParts: { name: string }[] | undefined,
+  openerDeps: OpenerDeps = {},
 ): Promise<string[]> {
   if (ctxParts && ctxParts.length > 0) {
     return ctxParts.map((p) => p.name).filter((n) => n.trim().length > 0);
   }
-  const rows = await sql<{ name: string }[]>`
-    select name from public.parts where user_id = ${userId}
+  const sealed = await sql<{ name: string }[]>`
+    select name, name_enc from public.parts where user_id = ${userId}
   `;
-  return rows.map((r) => r.name).filter((n) => n.trim().length > 0);
+  const { rows } = await openRows(userId, sealed, PART_NAME, openerDeps);
+  return rows.map((r) => r.name).filter((n): n is string => n !== null && n.trim().length > 0);
 }
 
 async function upsertRelationships(

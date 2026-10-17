@@ -11,6 +11,8 @@ import { ANALYZE_USER_LABEL_SOURCE, coerceRole, coerceStance, type AnalysisResul
 import { CRISIS_ANALYSIS_GUIDANCE, CRISIS_SAFE_SUMMARY, detectCrisisSignal } from "../crisisSignal.ts";
 import { OWN_EXPERIENCE_GUIDE, ROLE_CATEGORY_GUIDE } from "./ifs-guides.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { openRows } from "../sealing/open-rows.ts";
 
 // Re-exported: reclassify-parts.ts and the tests import them from here. They live in
 // ./ifs-guides.ts, a module with no I/O imports, so the part-suggestion prompt (GOO-785) can
@@ -223,17 +225,21 @@ async function loadRosterSafe(userId: string): Promise<string | null> {
  * The id rides along for upsertParts' label check (GOO-928); the prompt sees names and
  * categories only.
  */
-async function loadExistingParts(
+export async function loadExistingParts(
   userId: string,
   crisisDetected: boolean,
+  openerDeps: OpenerDeps = {},
 ): Promise<RosterPart[]> {
   try {
-    return await sql<RosterPart[]>`
-      select id, name, role_category, name_aliases from public.parts
+    const sealed = await sql<Omit<RosterPart, "stored_name">[]>`
+      select id, name, name_enc, role_category, name_aliases, name_aliases_enc from public.parts
       where user_id = ${userId}
       order by frequency desc, last_seen desc nulls last
       limit 40
     `;
+    const opened = (await openRows(userId, sealed, EXISTING_PART_TEXT, openerDeps)).rows;
+    // The stored plaintext name rides beside the opened one, for the plaintext writes (GOO-1120).
+    return opened.map((r, i) => ({ ...r, stored_name: sealed[i]!.name }) as RosterPart);
   } catch (e) {
     if (!crisisDetected) throw e;
     console.warn("existing parts unavailable for a crisis entry; analyzing without the seed", e);
@@ -241,25 +247,39 @@ async function loadExistingParts(
   }
 }
 
-async function loadPromptContext(entryId: string, userId: string): Promise<string | null> {
-  const rows = await sql<{ text: string; target_kind: string | null; target_id: string | null }[]>`
-    select p.text, p.target_kind, p.target_id
+/** The sealed text the analysis context reads (decision 031 step 9b, GOO-1120). */
+const EXISTING_PART_TEXT = {
+  name: { table: "parts", column: "name" },
+  name_aliases: { table: "parts", column: "name_aliases" },
+} as const;
+const PROMPT_TEXT = { text: { table: "prompts", column: "text" } } as const;
+const PART_NAME = { name: { table: "parts", column: "name" } } as const;
+const PERSON_NAME = { name: { table: "persons", column: "name" } } as const;
+
+/** Exported for the tests, with the opener seam. */
+export async function loadPromptContext(
+  entryId: string,
+  userId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<string | null> {
+  const rows = await sql<{ text: string; text_enc: Uint8Array | null; target_kind: string | null; target_id: string | null }[]>`
+    select p.text, p.text_enc, p.target_kind, p.target_id
     from public.entries e
     join public.prompts p on p.id = e.prompt_id and p.user_id = e.user_id
     where e.id = ${entryId} and e.user_id = ${userId}
   `;
-  const pr = rows[0];
+  const pr = (await openRows(userId, rows, PROMPT_TEXT, openerDeps)).rows[0];
   if (!pr) return null;
 
   let targetName: string | null = null;
   if (pr.target_id && pr.target_kind === "part") {
-    const r = await sql<{ name: string }[]>`select name from public.parts where id = ${pr.target_id} and user_id = ${userId}`;
-    targetName = r[0]?.name ?? null;
+    const r = await sql<{ name: string }[]>`select name, name_enc from public.parts where id = ${pr.target_id} and user_id = ${userId}`;
+    targetName = (await openRows(userId, r, PART_NAME, openerDeps)).rows[0]?.name ?? null;
   } else if (pr.target_id && pr.target_kind === "person") {
-    const r = await sql<{ name: string }[]>`select name from public.persons where id = ${pr.target_id} and user_id = ${userId}`;
-    targetName = r[0]?.name ?? null;
+    const r = await sql<{ name: string }[]>`select name, name_enc from public.persons where id = ${pr.target_id} and user_id = ${userId}`;
+    targetName = (await openRows(userId, r, PERSON_NAME, openerDeps)).rows[0]?.name ?? null;
   }
-  return formatPromptContext(pr.text, pr.target_kind, targetName);
+  return formatPromptContext(pr.text ?? "", pr.target_kind, targetName);
 }
 
 /** One-line headline: strip wrapping quotes, collapse whitespace, hard-cap the length
@@ -352,7 +372,18 @@ function crisisSafeAnalysis(raw: string | null): AnalysisResult {
   return { ...parsed, summary: CRISIS_SAFE_SUMMARY, parts: [], crisisDetected: true };
 }
 
-export type RosterPart = { id: string; name: string; role_category: string; name_aliases?: string[] | null };
+/**
+ * `name` and `name_aliases` are opened (sealed copies decrypted) and serve the prompt and the
+ * matching. `stored_name` is the plaintext column as stored: the only name a plaintext write may
+ * carry. Decision 031 never copies an opened value into a plaintext column (GOO-1120).
+ */
+export type RosterPart = {
+  id: string;
+  name: string;
+  stored_name: string;
+  role_category: string;
+  name_aliases?: string[] | null;
+};
 
 /** Every name reconcile_part would match a roster part on: its name and its old names. */
 const namesOf = (r: RosterPart): string[] => [r.name, ...(r.name_aliases ?? [])];
@@ -487,8 +518,16 @@ export function labelAsPartName(label: string): string {
  * does (by its name or an alias; "my critic" is "The Critic" when that exists), so the label
  * never creates a copy of a part the user already has. Otherwise the label as a new name.
  * The part the model folded into is excluded: the label already failed to match it.
+ *
+ * Two names come back. `name` is the opened roster name (or the label's), which the label logic
+ * matches on. `stored` is what reconcile_part gets: for a roster hit its STORED plaintext name,
+ * never the opened one, because reconcile_part may insert p_name into parts.name (GOO-1120).
  */
-function resolveLabelName(label: string, roster: readonly RosterPart[], folded: string): string {
+function resolveLabelName(
+  label: string,
+  roster: readonly RosterPart[],
+  folded: string,
+): { name: string; stored: string } {
   const labelWords = nameWords(label);
   const candidates = roster.filter((r) => canonicalize(r.name) !== canonicalize(folded));
   const exact = candidates.find((r) =>
@@ -498,7 +537,9 @@ function resolveLabelName(label: string, roster: readonly RosterPart[], folded: 
     }),
   );
   const hit = exact ?? candidates.find((r) => namesOf(r).some((n) => sameNameWords(labelWords, nameWords(n))));
-  return hit ? hit.name : labelAsPartName(label) || folded;
+  if (hit) return { name: hit.name, stored: hit.stored_name };
+  const own = labelAsPartName(label) || folded;
+  return { name: own, stored: own };
 }
 
 /**
@@ -510,12 +551,15 @@ function resolveLabelName(label: string, roster: readonly RosterPart[], folded: 
  *
  * `::text::jsonb`, never a bare `::jsonb`: postgres.js binds a string to a bare jsonb cast as
  * a JSON string scalar, which the app's payload reader drops (db.ts's enqueue has the detail).
+ *
+ * Both names go into the plaintext prompts.text, so both are STORED plaintext names: the roster
+ * part's stored_name and the name reconcile_part returned, never an opened one (GOO-1120).
  */
 export async function queueLabelDisambiguation(
   tx: any,
   userId: string,
   entryId: string,
-  roster: RosterPart,
+  roster: { id: string; name: string },
   kept: { id: string; name: string },
 ): Promise<void> {
   const text = `"${kept.name}" and "${roster.name}" might be the same part. Merge them?`;
@@ -551,13 +595,17 @@ async function upsertParts(
     // reconcile_part matches on the exact canonical name, so passing the roster name here is
     // what merged the two; passing the label creates (or finds) the part the user meant.
     const overridden = labelOverridesRosterName(modelName, p.userLabel, rosterNames);
-    const name = overridden ? resolveLabelName(p.userLabel!, roster, modelName) : modelName;
+    // `name` (opened) decides; `written` is the plaintext reconcile_part gets (resolveLabelName).
+    // The model's own name is new model output, a plaintext source (GOO-1120).
+    const { name, stored: written } = overridden
+      ? resolveLabelName(p.userLabel!, roster, modelName)
+      : { name: modelName, stored: modelName };
     const cn = canonicalize(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
 
     const rows = await tx<{ part_id: string; name: string; role_category: DetectedPart["roleCategory"]; description: string | null }[]>`
       select * from public.reconcile_part(
-        ${userId}::uuid, ${entryId}::uuid, ${name}, ${p.roleCategory}::public.role_category,
+        ${userId}::uuid, ${entryId}::uuid, ${written}, ${p.roleCategory}::public.role_category,
         ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance}
       )
     `;
@@ -574,7 +622,14 @@ async function upsertParts(
     const labelIsRosterName = roster.some((r) => namesOf(r).some((n) => canonicalize(n) === cn));
     const folded = roster.find((r) => namesOf(r).some((n) => canonicalize(n) === canonicalize(modelName)));
     if (folded && !labelIsRosterName && stored.part_id && stored.part_id !== folded.id) {
-      await queueLabelDisambiguation(tx, userId, entryId, folded, { id: stored.part_id, name: stored.name });
+      // Stored names only: the text is a plaintext column (queueLabelDisambiguation).
+      await queueLabelDisambiguation(
+        tx,
+        userId,
+        entryId,
+        { id: folded.id, name: folded.stored_name },
+        { id: stored.part_id, name: stored.name },
+      );
     }
   }
 }

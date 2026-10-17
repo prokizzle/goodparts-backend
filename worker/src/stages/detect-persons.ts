@@ -2,6 +2,8 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalize, clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
@@ -304,6 +306,45 @@ async function upsertPersons(
   }
 }
 
+const KNOWN_PERSON_FIELDS = {
+  name: { table: "persons", column: "name" },
+  name_aliases: { table: "persons", column: "name_aliases" },
+} as const;
+
+/**
+ * The 40 persons the model is seeded with, names and former spellings opened (decision 031 step
+ * 9b, GOO-1120). The part-name exclusion matches canonical_name, which is not sealed. A person
+ * whose name reads as nothing (a sealed value that does not open, with no plaintext) is left out,
+ * as a null name never reached the prompt before.
+ */
+export async function loadKnownPersons(
+  userId: string,
+  analysedPartKeys: readonly string[],
+  openerDeps: OpenerDeps = {},
+): Promise<{ name: string; name_aliases: string[] }[]> {
+  const rows = await sql<
+    { name: string | null; name_enc: Uint8Array | null; name_aliases: string[] | null; name_aliases_enc: Uint8Array | null }[]
+  >`
+    select p.name, p.name_enc, p.name_aliases, p.name_aliases_enc from public.persons p
+    where p.user_id = ${userId}
+      and (p.relationship_set_by = 'user' or (
+        not (p.canonical_name = any(${[...analysedPartKeys]}::text[]))
+        and not exists (
+          select 1 from public.parts pt
+          where pt.user_id = p.user_id and pt.canonical_name = p.canonical_name
+        )
+      ))
+    order by p.frequency desc, p.last_mentioned desc nulls last
+    limit 40
+  `;
+  const opened = await openRows(userId, rows, KNOWN_PERSON_FIELDS, openerDeps);
+  return opened.rows.flatMap((p) => {
+    if (typeof p.name !== "string") return [];
+    const aliases = Array.isArray(p.name_aliases) ? p.name_aliases.filter((a): a is string => typeof a === "string") : [];
+    return [{ name: p.name, name_aliases: aliases }];
+  });
+}
+
 export const detectPersonsStage: Stage = {
   name: "detecting_persons",
   async run(ctx) {
@@ -325,19 +366,7 @@ export const detectPersonsStage: Stage = {
     // hidden here still lands on its own row: reconcile_person matches on the canonical name,
     // not on this list.
     const analysedPartKeys = [...partNameKeys(partNames)];
-    const known = await sql<{ name: string; name_aliases: string[] }[]>`
-      select p.name, p.name_aliases from public.persons p
-      where p.user_id = ${ctx.userId}
-        and (p.relationship_set_by = 'user' or (
-          not (p.canonical_name = any(${analysedPartKeys}::text[]))
-          and not exists (
-            select 1 from public.parts pt
-            where pt.user_id = p.user_id and pt.canonical_name = p.canonical_name
-          )
-        ))
-      order by p.frequency desc, p.last_mentioned desc nulls last
-      limit 40
-    `;
+    const known = await loadKnownPersons(ctx.userId, analysedPartKeys);
 
     const raw = await chat({
       model: config.models.analyze,

@@ -373,8 +373,24 @@ describe("matchCarryForward", () => {
       expect(plan.update).toEqual([{ activeId: "a1", passingIndex: 0 }]);
       expect(plan.expire).toEqual([{ id: "a5", reason: "duplicate" }]);
       expect(plan.keep).toEqual(["a2", "a3", "a4"]);
-      const titles = activeTitlesAfter(plan, rows, passing).map(normalizeInsightTitle);
+      const stored = rows.map((r) => ({ ...r, storedTitle: r.title }));
+      const titles = activeTitlesAfter(plan, stored, passing).map(normalizeInsightTitle);
       expect(new Set(titles).size).toBe(titles.length);
+    });
+
+    it("names kept survivors by their stored plaintext title, never the opened one the plan matched on", () => {
+      // GOO-1120: `title` is the opened title the plan decides on; key_insights is a plaintext
+      // column, so a kept survivor is named by `storedTitle`. Passing titles are model output.
+      const rows = [
+        active({ id: "a1", title: "Opened match", entryIds: ["m1"], carriedForwardAt: daysBefore(3) }),
+        active({ id: "a2", title: "Opened kept", entryIds: ["k2"], carriedForwardAt: daysBefore(4) }),
+      ];
+      const passing = [pass("Opened match", ["m1"])];
+      const plan = matchCarryForward(rows, passing, NOW);
+      expect(plan.update).toEqual([{ activeId: "a1", passingIndex: 0 }]);
+      expect(plan.keep).toEqual(["a2"]);
+      const stored = rows.map((r) => ({ ...r, storedTitle: `stored ${r.id}` }));
+      expect(activeTitlesAfter(plan, stored, passing)).toEqual(["Opened match", "stored a2"]);
     });
 
     it("compares titles that normalize to nothing by their raw text", () => {

@@ -1,5 +1,5 @@
 import type { sql } from "../db.ts";
-import type { ActiveInsight, CarryForwardPlan } from "./insight-gate.ts";
+import type { CarryForwardPlan } from "./insight-gate.ts";
 
 type Db = typeof sql;
 
@@ -21,17 +21,21 @@ export interface InsightWrite {
  * GOO-1007: the titles the write leaves active, for memory.key_insights: the stored passing insights
  * in the model's order (a refreshed row under its new title), then the untouched survivors in their
  * read order (newest first). Expired and skipped insights are not named.
+ *
+ * GOO-1120: a kept survivor is named by its stored plaintext title (`storedTitle`), never by the
+ * opened one the plan was matched on: key_insights is a plaintext column, and decision 031 never
+ * copies an opened value into one. A stored passing insight's title is this run's model output.
  */
 export function activeTitlesAfter(
   plan: CarryForwardPlan,
-  survivors: ReadonlyArray<ActiveInsight>,
+  survivors: ReadonlyArray<{ readonly id: string; readonly storedTitle: string }>,
   passing: ReadonlyArray<{ title: string }>,
 ): string[] {
   const stored = new Set([...plan.update.map((u) => u.passingIndex), ...plan.insert]);
   const keep = new Set(plan.keep);
   return [
     ...passing.filter((_, i) => stored.has(i)).map((p) => p.title),
-    ...survivors.filter((s) => keep.has(s.id)).map((s) => s.title),
+    ...survivors.filter((s) => keep.has(s.id)).map((s) => s.storedTitle),
   ];
 }
 

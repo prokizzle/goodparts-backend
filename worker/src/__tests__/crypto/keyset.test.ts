@@ -61,3 +61,23 @@ describe("KeySet", () => {
     expect(Buffer.from(dek).equals(Buffer.from(FIXED_DEK))).toBe(true);
   });
 });
+
+describe("clone (GOO-1120 review)", () => {
+  it("copies the sub-keys, so destroying either leaves the other working", () => {
+    const original = KeySet.fromDek(Buffer.alloc(32, 3), "11111111-1111-4111-8111-111111111111", 1);
+    const copy = original.clone();
+    expect(copy.encKey.equals(original.encKey)).toBe(true);
+    expect(copy.version).toBe(1);
+    original.destroy();
+    expect(copy.destroyed).toBe(false);
+    expect(copy.encKey.some((b) => b !== 0)).toBe(true);
+    copy.destroy();
+    expect(() => copy.bidxKey).toThrow();
+  });
+
+  it("refuses to clone a destroyed set", () => {
+    const original = KeySet.fromDek(Buffer.alloc(32, 3), "11111111-1111-4111-8111-111111111111", 1);
+    original.destroy();
+    expect(() => original.clone()).toThrow();
+  });
+});

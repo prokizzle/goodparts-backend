@@ -7,6 +7,8 @@ import { isContentEpochMoved, startContentEpoch } from "./entry-alive-fence.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import { PartRebuildUnusableError } from "./rederive-part-profile.ts";
 import type { Stage } from "./types.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 
 // Cumulative part profile. analyze.ts overwrites parts.description with the
 // latest entry's take; this stage synthesizes parts.summary from the part's
@@ -34,8 +36,29 @@ export interface PartRow {
 
 interface AppearanceRow {
   quote: string | null;
-  // numeric columns come back as strings from postgres.js — coerce on read.
+  quote_enc: Uint8Array | null;
+  // numeric columns come back as strings from postgres.js — coerce on read. A sealed one opens
+  // as its JSON number.
   sentiment: string | number | null;
+  sentiment_enc: Uint8Array | null;
+}
+
+/** A PartRow as selected, with the sealed copies its fields open from (GOO-1120). */
+type SealedPartRow = PartRow & { name_enc: Uint8Array | null; description_enc: Uint8Array | null };
+
+const PART_FIELDS = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+} as const;
+
+const APPEARANCE_FIELDS = {
+  quote: { table: "entry_parts", column: "quote" },
+  sentiment: { table: "entry_parts", column: "sentiment" },
+} as const;
+
+/** The parts with their names and descriptions opened, under their owner's keys. */
+async function openParts(userId: string, rows: readonly SealedPartRow[], openerDeps: OpenerDeps): Promise<PartRow[]> {
+  return (await openRows(userId, rows, PART_FIELDS, openerDeps)).rows;
 }
 
 function toNumOrNull(v: unknown): number | null {
@@ -94,18 +117,19 @@ export async function summarizeOnePart(
   part: PartRow,
   roster?: string | null,
   fence?: WriteFenceContext,
-  { requireSummary = false }: { requireSummary?: boolean } = {},
+  { requireSummary = false, openerDeps = {} }: { requireSummary?: boolean; openerDeps?: OpenerDeps } = {},
 ): Promise<boolean> {
   // GOO-1040: never from an entry being deleted (deleting_at set). A deleted entry's
   // appearances are gone with it (entry_parts cascades), so the join keeps only the live ones.
-  const appRows = await sql<AppearanceRow[]>`
-    select ep.quote, ep.sentiment
+  const sealedRows = await sql<AppearanceRow[]>`
+    select ep.quote, ep.quote_enc, ep.sentiment, ep.sentiment_enc
     from public.entry_parts ep
     join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-    where ep.part_id = ${part.id} and ep.quote is not null
+    where ep.part_id = ${part.id} and (ep.quote is not null or ep.quote_enc is not null)
     order by ep.created_at desc
     limit ${MAX_APPEARANCES}
   `;
+  const appRows = (await openRows(part.user_id, sealedRows, APPEARANCE_FIELDS, openerDeps)).rows;
 
   const appearances = appRows
     .filter((a) => a.quote && a.quote.trim().length > 0)
@@ -153,13 +177,14 @@ export async function summarizeOnePart(
 // from an entry under a begun delete is not something (GOO-1040): summarizeOnePart skips it. Nor
 // is any part of an account with a begun delete: no model work runs for it until the delete is
 // finished or cancelled (account-delete-gate.ts), and the write fence refuses one begun mid-call.
+// Each test counts the sealed copy (GOO-1120): a field is there when either copy is.
 const BACKFILLABLE = sql`
-  p.summary is null
+  p.summary is null and p.summary_enc is null
   and not exists (select 1 from public.entries d where d.user_id = p.user_id and d.deleting_at is not null)
-  and (p.description is not null
+  and ((p.description is not null or p.description_enc is not null)
        or exists (select 1 from public.entry_parts ep
                     join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-                   where ep.part_id = p.id and ep.quote is not null))
+                   where ep.part_id = p.id and (ep.quote is not null or ep.quote_enc is not null)))
 `;
 
 /**
@@ -178,16 +203,22 @@ const BACKFILLABLE = sql`
  * summary. A stale row would pass the fence, since nothing moved after the epoch was read. A part
  * that no longer qualifies is skipped.
  */
-async function backfillOnePart(partId: string, userId: string): Promise<boolean> {
+async function backfillOnePart(partId: string, userId: string, openerDeps: OpenerDeps): Promise<boolean> {
   const contentEpoch = await startContentEpoch(sql, userId);
-  const [part] = await sql<PartRow[]>`
-    select p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
+  const rows = await sql<SealedPartRow[]>`
+    select p.id, p.user_id, p.name, p.name_enc, p.role_category, p.description, p.description_enc, p.frequency
     from public.parts p
     where p.id = ${partId} and p.user_id = ${userId} and ${BACKFILLABLE}
   `;
+  const [part] = await openParts(userId, rows, openerDeps);
   if (part === undefined) return false;
   try {
-    return await summarizeOnePart(part, undefined, { entryId: "", userId: part.user_id, contentEpoch, accountScoped: true });
+    return await summarizeOnePart(
+      part,
+      undefined,
+      { entryId: "", userId: part.user_id, contentEpoch, accountScoped: true },
+      { openerDeps },
+    );
   } catch (err) {
     if (!isContentEpochMoved(err)) throw err;
     console.warn("backfill: content epoch moved during a part summary, skipped", part.id);
@@ -200,7 +231,10 @@ async function backfillOnePart(partId: string, userId: string): Promise<boolean>
  * yet. Idempotent — already-summarized parts are skipped. Returns how many were
  * written this batch and how many backfillable parts remain (loop until written 0).
  */
-export async function backfillPartSummaries(limit: number): Promise<{ written: number; remaining: number }> {
+export async function backfillPartSummaries(
+  limit: number,
+  openerDeps: OpenerDeps = {},
+): Promise<{ written: number; remaining: number }> {
   // Sanitize — this is exported; keep the batch a sane bounded integer.
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 25;
   const parts = await sql<{ id: string; user_id: string }[]>`
@@ -213,26 +247,32 @@ export async function backfillPartSummaries(limit: number): Promise<{ written: n
 
   let written = 0;
   for (const part of parts) {
-    if (await backfillOnePart(part.id, part.user_id)) written++;
+    if (await backfillOnePart(part.id, part.user_id, openerDeps)) written++;
   }
 
   const rem = await sql<{ n: number }[]>`select count(*)::int as n from public.parts p where ${BACKFILLABLE}`;
   return { written, remaining: rem[0]?.n ?? 0 };
 }
 
+/** Parts surfaced in this entry, joined to the parts catalog row, opened (GOO-1120). */
+export async function loadEntryParts(userId: string, entryId: string, openerDeps: OpenerDeps = {}): Promise<PartRow[]> {
+  const rows = await sql<SealedPartRow[]>`
+    select distinct p.id, p.user_id, p.name, p.name_enc, p.role_category, p.description, p.description_enc, p.frequency
+    from public.entry_parts ep
+    join public.parts p on p.id = ep.part_id and p.user_id = ${userId}
+    where ep.entry_id = ${entryId} and ep.user_id = ${userId}
+      and ep.part_id is not null
+    order by p.frequency desc
+    limit ${MAX_PARTS}
+  `;
+  return openParts(userId, rows, openerDeps);
+}
+
 export const summarizePartsStage: Stage = {
   name: "summarizing_parts",
   async run(ctx) {
     // Parts surfaced in THIS entry, joined to the parts catalog row.
-    const parts = await sql<PartRow[]>`
-      select distinct p.id, p.user_id, p.name, p.role_category, p.description, p.frequency
-      from public.entry_parts ep
-      join public.parts p on p.id = ep.part_id and p.user_id = ${ctx.userId}
-      where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
-        and ep.part_id is not null
-      order by p.frequency desc
-      limit ${MAX_PARTS}
-    `;
+    const parts = await loadEntryParts(ctx.userId, ctx.entryId);
 
     // One read for the whole stage, from the ENTRY's owner rather than from a row reached
     // through the join above (review catch on #482). Deriving the roster's tenant from

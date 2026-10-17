@@ -227,7 +227,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
 
 describe("KNOWN SUBJECTS leaves part-named persons out (GOO-976)", () => {
   const knownQuery = (): Issued => {
-    const found = matching("select p.name, p.name_aliases from public.persons");
+    const found = matching("select p.name, p.name_enc, p.name_aliases, p.name_aliases_enc from public.persons");
     expect(found).toHaveLength(1);
     return found[0]!;
   };

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
-import { replaceOpenPartDisambiguations, type ConfirmedPair, type DupPart } from "../../stages/detect-duplicates.ts";
+import { replaceOpenPartDisambiguations, type ConfirmedPair, type LoadedDupPart } from "../../stages/detect-duplicates.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -15,8 +15,8 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 let fx: Fixture;
 const ids = { editor: "", critic: "", pleaser: "", helper: "", worrier: "", fretter: "" };
 
-const part = (id: string, name: string): DupPart =>
-  ({ id, name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as DupPart;
+const part = (id: string, name: string): LoadedDupPart =>
+  ({ id, name, stored_name: name, canonical_name: name.toLowerCase(), role_category: "MANAGER", description: null, frequency: 1 }) as LoadedDupPart;
 
 const confirmed = (a: [string, string], b: [string, string]): ConfirmedPair => ({
   a: part(...a),
@@ -76,7 +76,7 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
     await sql.begin((tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.worrier, "The Worrier"], [ids.fretter, "The Fretter"]),
-      ], randomUUID()),
+      ], randomUUID(), {}),
     );
 
     const open = await openPartPrompts();
@@ -93,7 +93,7 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
     await sql.begin((tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.critic, "The Critic"], [ids.editor, "The Vigilant Editor"]),
-      ], randomUUID()),
+      ], randomUUID(), {}),
     );
 
     const open = await openPartPrompts();

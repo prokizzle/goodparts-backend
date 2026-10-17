@@ -5,13 +5,27 @@ import { sql } from "../db.ts";
 import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { BEDROCK_WIDTH, embeddingColumns, type EmbeddingWidth } from "../embedding-width.ts";
 import { captureError } from "../sentry.ts";
-import { BLEND_WEIGHTS, blendScore, cosineSim, passesCandidateGate, type BlendWeights } from "./detect-duplicates.ts";
+import {
+  BLEND_WEIGHTS,
+  blendScore,
+  cosineSim,
+  openCachedEmbeddings,
+  passesCandidateGate,
+  PROMPT_PAYLOAD,
+  promptIdsBySource,
+  promptPayloadSource,
+  type BlendWeights,
+  type SealedEmbeddingRow,
+} from "./detect-duplicates.ts";
 import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.ts";
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
 import { embedHasherFor } from "../sealing/hook.ts";
 import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
+import { preloadedOpenerDeps } from "../sealing/preload.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 
 // Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
 // the SAME person recorded two ways (e.g. "Mom" and "my mother"), and write
@@ -54,21 +68,31 @@ const EMBED_CONCURRENCY = 4;
 
 export interface DupPerson extends EmbeddingCacheRow {
   id: string;
+  /** Opened (the sealed copy decrypted) when loaded: the model and the matching read it. */
   name: string;
   canonical_name: string;
   relationship: string | null;
   frequency: number;
 }
 
-export interface CandidatePersonPair {
-  a: DupPerson;
-  b: DupPerson;
+/**
+ * A person as loadDupPeople returns it: beside the opened `name`, the plaintext column as stored.
+ * The prompt's plaintext text and payload carry `stored_name` only: decision 031 never copies an
+ * opened value into a plaintext column (GOO-1120).
+ */
+export interface LoadedDupPerson extends DupPerson {
+  stored_name: string;
+}
+
+export interface CandidatePersonPair<P extends DupPerson = DupPerson> {
+  a: P;
+  b: P;
   score: number;
 }
 
 export interface ConfirmedPersonPair {
-  a: DupPerson;
-  b: DupPerson;
+  a: LoadedDupPerson;
+  b: LoadedDupPerson;
   suggestedName: string;
   confidence: number;
   reason: string;
@@ -113,18 +137,18 @@ export function heuristicScore(a: DupPerson, b: DupPerson): number {
  * All-pairs → blended score → gate → top-N by score. `embeddings` index-aligned to `people`.
  * `settled` pairs are skipped before the cap, so a dismissed pair cannot crowd out a new one.
  */
-export function selectCandidatePairs(
-  people: DupPerson[],
+export function selectCandidatePairs<P extends DupPerson>(
+  people: P[],
   embeddings: (number[] | null)[],
   blendedGate: number = PERSON_DUPLICATE_GATE,
   weights: BlendWeights = BLEND_WEIGHTS,
   settled: ReadonlySet<string> = new Set(),
-): CandidatePersonPair[] {
-  const pairs: CandidatePersonPair[] = [];
+): CandidatePersonPair<P>[] {
+  const pairs: CandidatePersonPair<P>[] = [];
   for (let i = 0; i < people.length; i++) {
-    const pi = people[i] as DupPerson;
+    const pi = people[i] as P;
     for (let j = i + 1; j < people.length; j++) {
-      const pj = people[j] as DupPerson;
+      const pj = people[j] as P;
       // A pair the user already dismissed or answered never reaches the model (GOO-939).
       if (settled.has(pairKey(pi.id, pj.id))) continue;
       const embA = embeddings[i] ?? null;
@@ -197,7 +221,7 @@ export function parseDuplicateResults(raw: string): RawResult[] {
 /** Keep confirmed duplicates (conf >= threshold), highest-confidence first, capped. */
 export function resolveConfirmed(
   results: RawResult[],
-  pairs: CandidatePersonPair[],
+  pairs: CandidatePersonPair<LoadedDupPerson>[],
 ): ConfirmedPersonPair[] {
   const out: ConfirmedPersonPair[] = [];
   for (const r of results) {
@@ -208,7 +232,8 @@ export function resolveConfirmed(
     out.push({
       a: pair.a,
       b: pair.b,
-      suggestedName: r.suggestedName || pair.a.name,
+      // Model output, or the first person's STORED name: the payload is plaintext (GOO-1120).
+      suggestedName: r.suggestedName || pair.a.stored_name,
       confidence: r.confidence,
       reason: r.reason,
     });
@@ -245,14 +270,27 @@ export function excludePairsAlreadyAsked(
  * claim_anonymous_data all leave them behind. The app already hides such a prompt; this stops
  * them accumulating. Runs on every pass of the stage, including one that confirms nothing.
  */
-export async function deleteOrphanGuardPrompts(tx: any, userId: string): Promise<void> {
-  await tx`
-    delete from public.prompts q
+export async function deleteOrphanGuardPrompts(tx: any, userId: string, openerDeps: OpenerDeps = {}): Promise<void> {
+  // The payload is sealed (GOO-1120): the orphans are found in SQL, their source matched after opening.
+  const orphans: { id: string; payload: unknown; payload_enc: Uint8Array | null }[] = await tx`
+    select q.id, q.payload, q.payload_enc from public.prompts q
     where q.user_id = ${userId} and q.type = 'disambiguate' and q.target_kind = 'person'
-      and q.payload->>'source' = ${RELATIONSHIP_GUARD_SOURCE}
       and (not exists (select 1 from public.persons p where p.id = q.target_id and p.user_id = q.user_id)
         or not exists (select 1 from public.persons p where p.id = q.target_id_2 and p.user_id = q.user_id))
   `;
+  const ids = await promptIdsBySource(userId, orphans, (s) => s === RELATIONSHIP_GUARD_SOURCE, openerDeps);
+  if (ids.length === 0) return;
+  await tx`delete from public.prompts where id in ${tx(ids)} and user_id = ${userId}`;
+}
+
+/** A person disambiguate prompt as replaceOpenPersonDisambiguations reads it, payload sealed. */
+interface PersonPromptRow {
+  id: string;
+  status: string;
+  targetId: string | null;
+  targetId2: string | null;
+  payload: unknown;
+  payload_enc: Uint8Array | null;
 }
 
 /**
@@ -273,22 +311,31 @@ export async function replaceOpenPersonDisambiguations(
   userId: string,
   confirmed: readonly ConfirmedPersonPair[],
   entryId: string,
+  /** Keys loaded before the caller's lock: preloadedOpenerDeps (GOO-1120). Required, so no
+   *  caller can fall back to a key fetch under the account lock. */
+  openerDeps: OpenerDeps,
 ): Promise<void> {
   await tx`select public.lock_account_for_write(${userId}::uuid)`;
-  await tx`
-    delete from public.prompts
-    where user_id = ${userId} and status = 'open'
-      and type = 'disambiguate' and target_kind = 'person'
-      and coalesce(payload->>'source', '') <> ${RELATIONSHIP_GUARD_SOURCE}
-  `;
-  const asked: PromptPair[] = await tx`
-    select target_id as "targetId", target_id_2 as "targetId2" from public.prompts
+  // The payload is sealed (GOO-1120), so its source is matched after opening. One read serves the
+  // delete and the asked pairs: the delete never removes a guard prompt, so reading before it sees
+  // the same guard prompts the old read after it did, under the lock above.
+  const prompts: PersonPromptRow[] = await tx`
+    select id, status, target_id as "targetId", target_id_2 as "targetId2", payload, payload_enc
+    from public.prompts
     where user_id = ${userId} and type = 'disambiguate' and target_kind = 'person'
-      and payload->>'source' = ${RELATIONSHIP_GUARD_SOURCE}
-      and target_id is not null and target_id_2 is not null
   `;
+  const opened = (await openRows(userId, prompts, { payload: PROMPT_PAYLOAD }, openerDeps)).rows;
+  const isGuard = (r: { payload: unknown }) => promptPayloadSource(r.payload) === RELATIONSHIP_GUARD_SOURCE;
+  const stale = opened.filter((r) => r.status === "open" && !isGuard(r)).map((r) => r.id);
+  if (stale.length > 0) {
+    await tx`delete from public.prompts where id in ${tx(stale)} and user_id = ${userId} and status = 'open'`;
+  }
+  const asked: PromptPair[] = opened
+    .filter((r) => isGuard(r) && r.targetId !== null && r.targetId2 !== null)
+    .map((r) => ({ targetId: r.targetId as string, targetId2: r.targetId2 as string }));
   for (const c of excludePairsAlreadyAsked(confirmed, asked)) {
-    const text = `"${c.a.name}" and "${c.b.name}" might be the same person. Merge them?`;
+    // Stored names: prompts.text is a plaintext column (GOO-1120).
+    const text = `"${c.a.stored_name}" and "${c.b.stored_name}" might be the same person. Merge them?`;
     const payload = JSON.stringify({
       suggestedName: c.suggestedName,
       confidence: c.confidence,
@@ -361,24 +408,48 @@ async function embedPeople(people: DupPerson[], userId: string): Promise<(number
   return plan.cached;
 }
 
+const PERSON_FIELDS = {
+  name: { table: "persons", column: "name" },
+  relationship: { table: "persons", column: "relationship" },
+} as const;
+
+const PERSON_VECTOR = { table: "persons", column: embeddingColumns.vector } as const;
+
+type SealedDupPerson = DupPerson & { name_enc: Uint8Array | null; relationship_enc: Uint8Array | null } & SealedEmbeddingRow;
+
+/**
+ * The people this stage considers, sealed values opened (GOO-1120): name and relationship beside
+ * their plaintext, the cached vector included, which the cache reads as a literal.
+ *
+ * People only: this stage's semantics are "same PERSON recorded two ways" (prompt text + the
+ * client's merge banner say so), so the non-person rows (pets/places since GOO-328, situations
+ * since GOO-461) must not pair into person-merge suggestions. Same-kind dedup for the other kinds
+ * is a follow-up.
+ */
+export async function loadDupPeople(userId: string, openerDeps: OpenerDeps = {}): Promise<LoadedDupPerson[]> {
+  const rows = await sql<SealedDupPerson[]>`
+    select id, name, name_enc, canonical_name, relationship, relationship_enc, frequency,
+           ${sql(embeddingColumns.vector)} as embedding, ${sql(`${embeddingColumns.vector}_enc`)} as embedding_enc,
+           ${sql(embeddingColumns.hash)} as embedding_hash
+    from public.persons
+    where user_id = ${userId} and kind = 'person'
+    order by frequency desc, last_mentioned desc nulls last
+    limit ${LOAD_CAP}
+  `;
+  const opened = await openRows(userId, rows, PERSON_FIELDS, openerDeps);
+  // The stored plaintext name rides beside the opened one, for the prompt's plaintext writes.
+  const withStored = opened.rows.map((r, i) => ({ ...r, stored_name: rows[i]!.name }));
+  return openCachedEmbeddings(userId, withStored, PERSON_VECTOR, openerDeps);
+}
+
 export const detectPersonDuplicatesStage: Stage = {
   name: "detecting_person_duplicates",
   async run(ctx) {
     // GOO-938: before any early return, so a run that confirms nothing still cleans up.
     await deleteOrphanGuardPrompts(sql, ctx.userId);
 
-    // People only: this stage's semantics are "same PERSON recorded two ways"
-    // (prompt text + the client's merge banner say so), so the non-person rows
-    // (pets/places since GOO-328, situations since GOO-461) must not pair into
-    // person-merge suggestions. Same-kind dedup for the other kinds is a follow-up.
-    const people = await sql<DupPerson[]>`
-      select id, name, canonical_name, relationship, frequency,
-             ${sql(embeddingColumns.vector)} as embedding, ${sql(embeddingColumns.hash)} as embedding_hash
-      from public.persons
-      where user_id = ${ctx.userId} and kind = 'person'
-      order by frequency desc, last_mentioned desc nulls last
-      limit ${LOAD_CAP}
-    `;
+    // People only (loadDupPeople).
+    const people = await loadDupPeople(ctx.userId);
     if (people.length < 2) return;
 
     const embeddings = await embedPeople(people, ctx.userId);
@@ -401,13 +472,20 @@ export const detectPersonDuplicatesStage: Stage = {
     if (confirmed.length === 0) return;
 
     // Replace this stage's open slice atomically (replaceOpenPersonDisambiguations).
-    await sql.begin(async (tx) => {
-      // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
-      // is either visible to the check or waits for this transaction.
-      await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await stageWriteFence(tx, ctx))) return;
-      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
-    });
+    // GOO-1120: the prompts' payloads are sealed; their keys load before the account lock, so
+    // no DynamoDB/KMS wait holds it (sealing/preload.ts).
+    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["prompts"]);
+    try {
+      await sql.begin(async (tx) => {
+        // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
+        // is either visible to the check or waits for this transaction.
+        await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
+        // GOO-835: the journal this run read may have been deleted during the model call.
+        if (!(await stageWriteFence(tx, ctx))) return;
+        await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys);
+      });
+    } finally {
+      promptKeys.release();
+    }
   },
 };

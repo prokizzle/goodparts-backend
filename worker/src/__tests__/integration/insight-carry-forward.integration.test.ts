@@ -103,7 +103,7 @@ describeDb("insight carry-forward (real database)", () => {
     const { readAt } = await loadSynthesisStats(sql, fx.userId);
     await writeInsightTransaction({ entryId: latest, userId: fx.userId }, { takeCount: 8, readAt }, writes, gateThresholds(8), (tx, keyInsights) =>
       writes.length > 0
-        ? upsertMemory(tx, fx.userId, { summary: "a summary", activeParts: [], recurringThemes: [], triggerPatterns: [], growthAreas: [], insights: [] }, "", keyInsights)
+        ? upsertMemory(tx, fx.userId, { summary: "a summary", activeParts: [], recurringThemes: [], triggerPatterns: [], growthAreas: [], insights: [] }, keyInsights)
         : updateKeyInsightsOnly(tx, fx.userId, keyInsights),
     );
   };

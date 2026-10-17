@@ -2,6 +2,8 @@ import { config } from "./config.ts";
 import { sql } from "./db.ts";
 import { chat, extractJsonObject } from "./llm.ts";
 import { llmContext } from "./observability.ts";
+import { openRows } from "./sealing/open-rows.ts";
+import type { OpenerDeps } from "./sealing/opener.ts";
 import { ROLE_CATEGORY_GUIDE } from "./stages/analyze.ts";
 import { DeleteBegunError } from "./stages/entry-alive-fence.ts";
 
@@ -160,12 +162,58 @@ interface PartRow {
 const REVIEWABLE = sql`
   p.role_category_reviewed_at is null and p.role_category_set_by = 'model'
   and not exists (select 1 from public.entries d where d.user_id = p.user_id and d.deleting_at is not null)
-  and (p.description is not null
-       or p.summary is not null
+  and ((p.description is not null or p.description_enc is not null)
+       or (p.summary is not null or p.summary_enc is not null)
        or exists (select 1 from public.entry_parts ep
                     join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-                   where ep.part_id = p.id and ep.quote is not null))
+                   where ep.part_id = p.id and (ep.quote is not null or ep.quote_enc is not null)))
 `;
+
+/** The part's sealed text (decision 031 step 9b, GOO-1120): the sealed copy when it opens. */
+const PART_TEXT = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+  summary: { table: "parts", column: "summary" },
+} as const;
+
+const QUOTE = { quote: { table: "entry_parts", column: "quote" } } as const;
+
+export interface ReviewEvidence {
+  part: PartRow;
+  /** The part's newest quotes, opened, at most MAX_QUOTES. */
+  quotes: string[];
+}
+
+/**
+ * One part to review, re-read fresh, with its quotes; null when it is no longer reviewable.
+ * Its text is opened through the owner's keys, the sealed copy when it opens, else the plaintext
+ * until step 15. Exported for the tests.
+ */
+export async function loadReviewEvidence(partId: string, openerDeps: OpenerDeps = {}): Promise<ReviewEvidence | null> {
+  // GOO-1040: re-read now, not trusted from the batch: a delete begun on the account since the
+  // batch was read (REVIEWABLE's account check) skips the part, and its text is read fresh.
+  const [row] = await sql<PartRow[]>`
+    select p.id, p.user_id, p.name, p.name_enc, p.role_category, p.description, p.description_enc,
+           p.summary, p.summary_enc
+    from public.parts p
+    where p.id = ${partId} and ${REVIEWABLE}
+  `;
+  if (row === undefined) return null;
+  // GOO-1040: never a quote from an entry under a begun delete (deleting_at); nothing sends
+  // a deleting entry to a model.
+  const quoteRows = await sql<{ quote: string | null }[]>`
+    select ep.quote, ep.quote_enc from public.entry_parts ep
+    join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+    where ep.part_id = ${row.id} and (ep.quote is not null or ep.quote_enc is not null)
+    order by ep.created_at desc
+    limit ${MAX_QUOTES}
+  `;
+  const [part] = (await openRows(row.user_id, [row], PART_TEXT, openerDeps)).rows;
+  const quotes = (await openRows(row.user_id, quoteRows, QUOTE, openerDeps)).rows;
+  if (part === undefined) return null;
+  // A sealed quote that did not open, with no plaintext left, has nothing to show the model.
+  return { part, quotes: quotes.flatMap((r) => (r.quote === null ? [] : [String(r.quote)])) };
+}
 
 /**
  * GOO-1040: run `write` in a transaction that holds the account's write lock, and only when no
@@ -201,10 +249,11 @@ export interface ReclassifyResult {
  * already right" is a completed review, and not marking it would make the pass loop on
  * the parts it agrees with.
  */
-export async function reclassifyParts(limit: number): Promise<ReclassifyResult> {
+export async function reclassifyParts(limit: number, openerDeps: OpenerDeps = {}): Promise<ReclassifyResult> {
   const n = Number.isFinite(limit) && limit > 0 ? Math.min(Math.floor(limit), 200) : 25;
-  const parts = await sql<PartRow[]>`
-    select p.id, p.user_id, p.name, p.role_category, p.description, p.summary
+  // Ids only: each part's text is read fresh, and opened, when its turn comes.
+  const parts = await sql<{ id: string }[]>`
+    select p.id
     from public.parts p
     where ${REVIEWABLE}
     order by p.frequency desc
@@ -216,23 +265,9 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
   const changes: ReclassifyResult["changes"] = [];
 
   for (const batched of parts) {
-    // GOO-1040: re-read now, not trusted from the batch: a delete begun on the account since the
-    // batch was read (REVIEWABLE's account check) skips the part, and its text is read fresh.
-    const [part] = await sql<PartRow[]>`
-      select p.id, p.user_id, p.name, p.role_category, p.description, p.summary
-      from public.parts p
-      where p.id = ${batched.id} and ${REVIEWABLE}
-    `;
-    if (part === undefined) continue;
-    // GOO-1040: never a quote from an entry under a begun delete (deleting_at); nothing sends
-    // a deleting entry to a model.
-    const quoteRows = await sql<{ quote: string | null }[]>`
-      select ep.quote from public.entry_parts ep
-      join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-      where ep.part_id = ${part.id} and ep.quote is not null
-      order by ep.created_at desc
-      limit ${MAX_QUOTES}
-    `;
+    const evidence = await loadReviewEvidence(batched.id, openerDeps);
+    if (evidence === null) continue;
+    const { part, quotes } = evidence;
 
     // Attributed to the part's account, so the model call re-checks it for a begun delete (model-gate.ts).
     const job = llmContext.getStore();
@@ -245,7 +280,7 @@ export async function reclassifyParts(limit: number): Promise<ReclassifyResult> 
           name: part.name,
           description: part.description,
           summary: part.summary,
-          quotes: quoteRows.map((r) => String(r.quote)),
+          quotes,
         }),
         temperature: 0.2,
         maxTokens: 256,

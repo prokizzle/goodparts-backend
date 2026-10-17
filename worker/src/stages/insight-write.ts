@@ -1,4 +1,6 @@
 import { sql } from "../db.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { preloadedOpenerDeps } from "../sealing/preload.ts";
 import { stageWriteFence, type ContentEpoch } from "./entry-alive-fence.ts";
 import { activeTitlesAfter, applyCarryForward, expireInsights, type InsightWrite } from "./insight-carry-forward.ts";
 import { revalidateActiveInsights } from "./insight-evidence.ts";
@@ -61,39 +63,49 @@ export async function writeInsightTransaction(
   writes: ReadonlyArray<InsightWrite>,
   thresholds: GateThresholds,
   write: (tx: Tx, keyInsights: string[]) => Promise<void>,
+  openerDeps: OpenerDeps = {},
 ): Promise<void> {
-  await sql.begin(async (rawTx) => {
-    const tx = rawTx as unknown as Tx;
-    // GOO-835: the journal this run read may have been deleted during the model call. The fence
-    // takes lock_account_for_write(user), which also serializes this write with part renames and
-    // merges (GOO-1007): it must stay before the insights lock and every insight read.
-    // GOO-1040: the same fence re-reads the content epoch under that lock and throws when a delete
-    // moved it, so neither the memory text nor the cadence stamp lands over a cleared synthesis. A
-    // resynthesis run has no triggering entry and fences on the account and the epoch alone.
-    if (!(await stageWriteFence(tx, ctx))) return;
-    // GOO-1005: serialise this user's insight writes, so two runs cannot interleave their reads
-    // and writes of the active set. Namespaced like lock_account_for_write's two-int key, so it
-    // cannot collide with an advisory lock taken elsewhere for another purpose.
-    await tx`select pg_advisory_xact_lock(hashtext('goodparts.insights_write'), hashtext(${ctx.userId}::text))`;
-    // GOO-1040: a null stamp records no run (a content_removed run whose reply had nothing usable),
-    // so memory.stale_since keeps the cleared memory due. Its expiries are then dated now().
-    const stamped = stamp !== null && (await stampSynthesisRun(tx, ctx.userId, stamp));
-    const { survivors, now } = await revalidateActiveInsights(
-      tx,
-      ctx.userId,
-      thresholds,
-      stamped ? stamp.readAt : null,
-    );
-    if (writes.length === 0) {
-      const duplicate = duplicateTitleRows(survivors);
-      await write(tx, survivors.filter((s) => !duplicate.has(s.id)).map((s) => s.title));
-      await expireInsights(tx, ctx.userId, [...duplicate]);
-      return;
-    }
-    const plan = matchCarryForward(survivors, writes, now);
-    await write(tx, activeTitlesAfter(plan, survivors, writes));
-    await applyCarryForward(tx, ctx.userId, plan, writes);
-  });
+  // GOO-1120: the active titles are sealed. Their keys load here, before the account and
+  // insights locks, so a cold DynamoDB/KMS fetch never holds them (sealing/preload.ts).
+  const titleKeys = await preloadedOpenerDeps(ctx.userId, ["insights"], openerDeps);
+  try {
+    await sql.begin(async (rawTx) => {
+      const tx = rawTx as unknown as Tx;
+      // GOO-835: the journal this run read may have been deleted during the model call. The fence
+      // takes lock_account_for_write(user), which also serializes this write with part renames and
+      // merges (GOO-1007): it must stay before the insights lock and every insight read.
+      // GOO-1040: the same fence re-reads the content epoch under that lock and throws when a delete
+      // moved it, so neither the memory text nor the cadence stamp lands over a cleared synthesis. A
+      // resynthesis run has no triggering entry and fences on the account and the epoch alone.
+      if (!(await stageWriteFence(tx, ctx))) return;
+      // GOO-1005: serialise this user's insight writes, so two runs cannot interleave their reads
+      // and writes of the active set. Namespaced like lock_account_for_write's two-int key, so it
+      // cannot collide with an advisory lock taken elsewhere for another purpose.
+      await tx`select pg_advisory_xact_lock(hashtext('goodparts.insights_write'), hashtext(${ctx.userId}::text))`;
+      // GOO-1040: a null stamp records no run (a content_removed run whose reply had nothing usable),
+      // so memory.stale_since keeps the cleared memory due. Its expiries are then dated now().
+      const stamped = stamp !== null && (await stampSynthesisRun(tx, ctx.userId, stamp));
+      const { survivors, now } = await revalidateActiveInsights(
+        tx,
+        ctx.userId,
+        thresholds,
+        stamped ? stamp.readAt : null,
+        titleKeys,
+      );
+      if (writes.length === 0) {
+        const duplicate = duplicateTitleRows(survivors);
+        // GOO-1120: duplicates are found on the opened titles, and named by the stored plaintext.
+        await write(tx, survivors.filter((s) => !duplicate.has(s.id)).map((s) => s.storedTitle));
+        await expireInsights(tx, ctx.userId, [...duplicate]);
+        return;
+      }
+      const plan = matchCarryForward(survivors, writes, now);
+      await write(tx, activeTitlesAfter(plan, survivors, writes));
+      await applyCarryForward(tx, ctx.userId, plan, writes);
+    });
+  } finally {
+    titleKeys.release();
+  }
 }
 
 /**
@@ -146,11 +158,17 @@ export async function updateKeyInsightsOnly(tx: Tx, userId: string, keyInsights:
   await tx`update public.memory set key_insights = ${keyInsights} where user_id = ${userId}`;
 }
 
+/**
+ * The reflection write. A reply with no summary keeps the stored one, decided in SQL from the row
+ * as it stands: the prior summary the prompt read was opened, and decision 031 never copies an
+ * opened value into a plaintext column (GOO-1120). With no row the summary is ''. A stored null
+ * becomes '' too, as before, unless a sealed copy is stored: then the row is left as it is, so the
+ * seal guard does not drop that copy over a blank the user never wrote.
+ */
 export async function upsertMemory(
   tx: Tx,
   userId: string,
   memory: ParsedReply["memory"],
-  priorSummary: string,
   keyInsights: string[],
 ): Promise<void> {
   await tx`
@@ -158,7 +176,7 @@ export async function upsertMemory(
       (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
     values (
       ${userId},
-      ${memory.summary || priorSummary},
+      ${memory.summary},
       ${keyInsights},
       ${memory.activeParts},
       ${memory.recurringThemes},
@@ -167,7 +185,11 @@ export async function upsertMemory(
       now()
     )
     on conflict (user_id) do update
-      set summary          = excluded.summary,
+      set summary          = case
+                               when excluded.summary <> '' then excluded.summary
+                               when public.memory.summary is null and public.memory.summary_enc is null then ''
+                               else public.memory.summary
+                             end,
           key_insights     = excluded.key_insights,
           active_parts     = excluded.active_parts,
           recurring_themes = excluded.recurring_themes,

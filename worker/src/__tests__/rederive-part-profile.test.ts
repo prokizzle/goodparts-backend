@@ -1,12 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ epoch: 1, statements: [] as string[], updated: [{ "?column?": 1 }] as unknown[] }));
+const h = vi.hoisted(() => ({
+  epoch: 1,
+  statements: [] as string[],
+  updated: [{ "?column?": 1 }] as unknown[],
+  lists: [{ triggers: [], triggers_enc: null, beliefs: [], beliefs_enc: null }] as unknown[],
+  parts: [] as unknown[],
+  quotes: [{ quote: "a quote that is left" }] as unknown[],
+}));
 vi.mock("../db.ts", () => {
   const sql = vi.fn(async (strings: TemplateStringsArray) => {
     const text = strings.join("?");
     h.statements.push(text);
     if (text.includes("content_epoch")) return [{ content_epoch: h.epoch }];
-    if (text.includes("from public.entry_parts")) return [{ quote: "a quote that is left" }];
+    if (text.includes("from public.entry_parts")) return h.quotes;
+    if (text.includes("for update")) return h.lists;
+    if (text.includes("from public.parts p")) return h.parts;
     if (text.includes("update public.parts")) return h.updated;
     return [];
   });
@@ -17,6 +26,7 @@ vi.mock("../llm.ts", () => ({ chat: vi.fn(), extractJsonObject: JSON.parse }));
 import { chat } from "../llm.ts";
 import { ContentEpochMovedError } from "../stages/entry-alive-fence.ts";
 import {
+  loadRederiveParts,
   PartRebuildUnusableError,
   parseRederivedProfile,
   rederiveNeeds,
@@ -43,6 +53,9 @@ beforeEach(() => {
   h.epoch = 1;
   h.statements = [];
   h.updated = [{ "?column?": 1 }];
+  h.lists = [{ triggers: [], triggers_enc: null, beliefs: [], beliefs_enc: null }];
+  h.parts = [];
+  h.quotes = [{ quote: "a quote that is left" }];
   vi.mocked(chat).mockResolvedValue(REPLY);
 });
 
@@ -81,7 +94,8 @@ describe("rederive-part-profile (GOO-1040)", () => {
   it("writes the description under the fence, re-checking it is still empty and the model's", async () => {
     expect(await rederivePartProfile(part(), null, fence)).toBe(true);
     const write = h.statements.find((s) => s.includes("update public.parts"))!;
-    expect(write).toContain("description is null and description_set_by = 'model'");
+    expect(write).toContain("description is null and description_enc is null");
+    expect(write).toContain("description_set_by = 'model'");
     expect(h.statements.findIndex((s) => s.includes("lock_account_for_write"))).toBeLessThan(
       h.statements.findIndex((s) => s.includes("update public.parts")),
     );
@@ -89,10 +103,41 @@ describe("rederive-part-profile (GOO-1040)", () => {
     expect(h.statements.some((s) => s.includes("set triggers"))).toBe(false);
   });
 
-  it("writes the lists only while both are still empty", async () => {
+  it("writes the lists only while both are still empty, re-read under the row lock", async () => {
     await rederivePartProfile(part({ description: "kept", has_suggestion_lists: true }), null, fence);
-    const write = h.statements.find((s) => s.includes("set triggers"))!;
-    expect(write).toContain("coalesce(cardinality(triggers), 0) = 0 and coalesce(cardinality(beliefs), 0) = 0");
+    const lock = h.statements.findIndex((s) => s.includes("for update"));
+    expect(h.statements[lock]).toContain("triggers_enc");
+    expect(h.statements[lock]).toContain("beliefs_enc");
+    expect(lock).toBeLessThan(h.statements.findIndex((s) => s.includes("set triggers")));
+  });
+
+  it.each([
+    ["a plaintext trigger", { triggers: ["x"], triggers_enc: null, beliefs: [], beliefs_enc: null }],
+    ["a sealed copy of the beliefs", { triggers: null, triggers_enc: null, beliefs: null, beliefs_enc: new Uint8Array([1]) }],
+    ["a part that is gone", undefined],
+  ])("writes no lists once the locked re-read finds %s", async (_label, row) => {
+    h.lists = row === undefined ? [] : [row];
+    expect(await rederivePartProfile(part({ description: "kept", has_suggestion_lists: true }), null, fence)).toBe(false);
+    expect(h.statements.some((s) => s.includes("set triggers"))).toBe(false);
+  });
+
+  it("reads the quotes with their sealed copies (GOO-1120)", async () => {
+    await rederivePartProfile(part(), null, fence);
+    const read = h.statements.find((s) => s.includes("from public.entry_parts"))!;
+    expect(read).toContain("ep.quote_enc");
+    expect(read).toContain("(ep.quote is not null or ep.quote_enc is not null)");
+  });
+
+  it("loads the parts with their sealed copies, flagging which are sealed (GOO-1120)", async () => {
+    h.parts = [
+      { id: "p1", name: "Critic", name_enc: null, role_category: "MANAGER", description: null, description_enc: new Uint8Array([1]),
+        description_set_by: "model", triggers: [], triggers_enc: null, beliefs: null, beliefs_enc: null, has_suggestion_lists: true },
+    ];
+    const [loaded] = await loadRederiveParts("u", ["p1"]);
+    expect(loaded).toMatchObject({ name: "Critic", description_sealed: true, lists_sealed: false });
+    expect(loaded).not.toHaveProperty("description_enc");
+    const read = h.statements.find((s) => s.includes("from public.parts p"))!;
+    for (const col of ["name_enc", "description_enc", "triggers_enc", "beliefs_enc"]) expect(read).toContain(`p.${col}`);
   });
 
   it("writes nothing once a delete moved the epoch", async () => {

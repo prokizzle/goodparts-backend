@@ -4,6 +4,8 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
 import type { Stage } from "./types.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
@@ -572,13 +574,135 @@ interface LatestRow {
  * GOO-1040: no run starts while a delete is begun on the account (account-delete-gate.ts), and one
  * that a begin overtakes cannot write (DeleteBegunError), so no insight is filtered here per entry.
  */
-async function loadActiveInsightTitles(db: typeof sql, userId: string): Promise<string[]> {
-  const rows = await db<{ title: string }[]>`
-    select title
+export async function loadActiveInsightTitles(db: typeof sql, userId: string, openerDeps: OpenerDeps = {}): Promise<string[]> {
+  const rows = await db<{ title: string; title_enc: Uint8Array | null }[]>`
+    select title, title_enc
       from public.insights where user_id = ${userId} and (expires_at is null or expires_at > now())
      order by created_at desc, priority desc
   `;
-  return rows.map((r) => r.title);
+  return (await openRows(userId, rows, SEALED.insightTitle, openerDeps)).rows.map((r) => r.title);
+}
+
+/**
+ * The sealed columns synthesis reads (decision 031 step 9b, GOO-1120). Each query selects
+ * `<key>_enc` beside `<key>`, and openRows opens it, the plaintext the fallback until step 15.
+ */
+const SEALED = {
+  insightTitle: { title: { table: "insights", column: "title" } },
+  memory: {
+    summary: { table: "memory", column: "summary" },
+    recurring_themes: { table: "memory", column: "recurring_themes" },
+    trigger_patterns: { table: "memory", column: "trigger_patterns" },
+  },
+  partName: { name: { table: "parts", column: "name" } },
+  entry: {
+    summary: { table: "entries", column: "summary" },
+    themes: { table: "entries", column: "themes" },
+  },
+} as const;
+
+type Sealed<R, F> = R & Record<`${keyof F & string}_enc`, Uint8Array | null>;
+
+/**
+ * The stored memory, without key_insights: the prompt names the active insights' titles instead
+ * (loadActiveInsightTitles), so the stored array is never read.
+ */
+export async function loadStoredMemory(
+  userId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<Omit<MemoryRow, "key_insights"> | null> {
+  const rows = await sql<Sealed<Omit<MemoryRow, "key_insights">, typeof SEALED.memory>[]>`
+    select summary, summary_enc, recurring_themes, recurring_themes_enc, trigger_patterns, trigger_patterns_enc
+    from public.memory where user_id = ${userId}
+  `;
+  return (await openRows(userId, rows, SEALED.memory, openerDeps)).rows[0] ?? null;
+}
+
+/** The user's parts as the prompt lists them, most seen first. */
+export async function loadPromptParts(userId: string, openerDeps: OpenerDeps = {}): Promise<PartRow[]> {
+  const rows = await sql<Sealed<PartRow, typeof SEALED.partName>[]>`
+    select id, name, name_enc, role_category, frequency
+    from public.parts
+    where user_id = ${userId}
+    order by frequency desc, last_seen desc nulls last
+    limit 50
+  `;
+  return (await openRows(userId, rows, SEALED.partName, openerDeps)).rows;
+}
+
+/**
+ * The entry this run is for, owner-scoped (an entry a claim moved to another account yields
+ * nothing rather than crossing owner scopes into this user's prompt, Copilot on #795).
+ * GOO-927: its written date by retrieval.ts's expression, so the model dates it as it dates the
+ * echoes; an undated import stays undated. GOO-1005: its summary and themes too, because
+ * post-enrichment builds its StageContext without `analysis` (pipeline.ts), and LATEST used to
+ * reach the model as "(no summary)" with no themes: the newest entry was invisible.
+ * GOO-1040: deleting_at too. A delete begun on this take after the run passed the gate (the
+ * resynthesis handler picks its latest take minutes before this stage runs) aborts it as a
+ * begun delete: nothing goes to the model, and the runner re-sends rather than counting a failure.
+ */
+export async function loadLatestEntry(
+  entryId: string,
+  userId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<LatestRow | undefined> {
+  const rows = await sql<Sealed<LatestRow, typeof SEALED.entry>[]>`
+    select summary, summary_enc, themes, themes_enc, deleting_at,
+           case when source = 'import' and occurred_at is null then null
+                else coalesce(occurred_at, created_at) end as written_at
+    from public.entries where id = ${entryId} and user_id = ${userId}
+  `;
+  return (await openRows(userId, rows, SEALED.entry, openerDeps)).rows[0];
+}
+
+/**
+ * GOO-620: takes only. Recency is by created_at, so an import here would be presented as recent
+ * writing (017:28-30). GOO-1005: imports are not insight evidence at all, so no part of the pool
+ * reads them.
+ */
+export async function loadNewestTakes(
+  userId: string,
+  entryId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<InsightSourceEntry[]> {
+  const rows = await sql<Sealed<InsightSourceEntry, typeof SEALED.entry>[]>`
+    select id, summary, summary_enc, themes, themes_enc, created_at
+    from public.entries
+    where user_id = ${userId} and status = 'enriched' and source = 'take' and id <> ${entryId} and deleting_at is null
+    order by created_at desc
+    limit ${INSIGHT_GATE.pool.newestTakes}
+  `;
+  return (await openRows(userId, rows, SEALED.entry, openerDeps)).rows;
+}
+
+/**
+ * GOO-1005: one take per active day, newest day first, so the model sees the user's spread of
+ * days and not one afternoon. Over-fetched by newestTakes because a day whose newest take is
+ * already in `newest` is skipped by shapeInsightPool.
+ */
+export async function loadPerDayTakes(
+  userId: string,
+  entryId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<InsightSourceEntry[]> {
+  const { pool } = INSIGHT_GATE;
+  const rows = await sql<Sealed<InsightSourceEntry, typeof SEALED.entry>[]>`
+    select id, summary, summary_enc, themes, themes_enc, written as created_at
+    from (
+      select distinct on (day) id, summary, summary_enc, themes, themes_enc, written, day
+      from (
+        select id, summary, summary_enc, themes, themes_enc, coalesce(occurred_at, created_at) as written,
+               (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
+        from public.entries
+        where user_id = ${userId} and status = 'enriched' and source = 'take' and id <> ${entryId} and deleting_at is null
+          and coalesce(occurred_at, created_at) >= now() - make_interval(days => ${pool.perDayDays})
+      ) takes
+      order by day desc, written desc
+    ) per_day
+    order by day desc
+    limit ${pool.perDayMax + pool.newestTakes}
+  `;
+  return (await openRows(userId, rows, SEALED.entry, openerDeps)).rows;
 }
 
 /** GOO-454: roster failures degrade to no name corrections, never a failed stage. */
@@ -620,21 +744,11 @@ export const synthesizeMemoryStage: Stage = {
     }
     const history: InsightHistory = { takeCount: stats.takeCount, firstDay: stats.firstDay, lastDay: stats.lastDay };
 
-    const currentRows = await sql<MemoryRow[]>`
-      select summary, key_insights, recurring_themes, trigger_patterns
-      from public.memory where user_id = ${ctx.userId}
-    `;
-    const stored = currentRows[0] ?? null;
+    const stored = await loadStoredMemory(ctx.userId);
     // GOO-1005: the model is told only the titles of insights still active, never ones expired.
     const current = stored ? { ...stored, key_insights: await loadActiveInsightTitles(sql, ctx.userId) } : null;
 
-    const parts = await sql<PartRow[]>`
-      select id, name, role_category, frequency
-      from public.parts
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_seen desc nulls last
-      limit 50
-    `;
+    const parts = await loadPromptParts(ctx.userId);
 
     let entryParts: DepthGatePart[] = [];
     try {
@@ -653,21 +767,8 @@ export const synthesizeMemoryStage: Stage = {
         where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
       `;
     }
-    // The entry this run is for, owner-scoped (an entry a claim moved to another account yields
-    // nothing rather than crossing owner scopes into this user's prompt, Copilot on #795).
-    // GOO-927: its written date by retrieval.ts's expression, so the model dates it as it dates the
-    // echoes; an undated import stays undated. GOO-1005: its summary and themes too, because
-    // post-enrichment builds its StageContext without `analysis` (pipeline.ts), and LATEST used to
-    // reach the model as "(no summary)" with no themes: the newest entry was invisible.
-    // GOO-1040: deleting_at too. A delete begun on this take after the run passed the gate (the
-    // resynthesis handler picks its latest take minutes before this stage runs) aborts it as a
-    // begun delete: nothing goes to the model, and the runner re-sends rather than counting a failure.
-    const [latestRow] = await sql<LatestRow[]>`
-      select summary, themes, deleting_at,
-             case when source = 'import' and occurred_at is null then null
-                  else coalesce(occurred_at, created_at) end as written_at
-      from public.entries where id = ${ctx.entryId} and user_id = ${ctx.userId}
-    `;
+    // The entry this run is for: see loadLatestEntry.
+    const latestRow = await loadLatestEntry(ctx.entryId, ctx.userId);
     // A resynthesis rebuild (account-scoped, content_removed) that skips is not done: delete_entry
     // left the memory blank and the run is its only rebuild. It throws instead, recording nothing,
     // so the handler re-sends it and the next run picks another latest take (resynthesis.ts).
@@ -691,36 +792,8 @@ export const synthesizeMemoryStage: Stage = {
     const thresholds = gateThresholds(history.takeCount);
     const { pool } = INSIGHT_GATE;
 
-    // GOO-620: takes only. Recency is by created_at, so an import here would be presented as recent
-    // writing (017:28-30). GOO-1005: imports are not insight evidence at all, so no part of the
-    // pool reads them.
-    const newest = await sql<InsightSourceEntry[]>`
-      select id, summary, themes, created_at
-      from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId} and deleting_at is null
-      order by created_at desc
-      limit ${pool.newestTakes}
-    `;
-
-    // GOO-1005: one take per active day, newest day first, so the model sees the user's spread of
-    // days and not one afternoon. Over-fetched by newestTakes because a day whose newest take is
-    // already in `newest` is skipped by shapeInsightPool.
-    const perDay = await sql<InsightSourceEntry[]>`
-      select id, summary, themes, written as created_at
-      from (
-        select distinct on (day) id, summary, themes, written, day
-        from (
-          select id, summary, themes, coalesce(occurred_at, created_at) as written,
-                 (coalesce(occurred_at, created_at) at time zone 'UTC')::date as day
-          from public.entries
-          where user_id = ${ctx.userId} and status = 'enriched' and source = 'take' and id <> ${ctx.entryId} and deleting_at is null
-            and coalesce(occurred_at, created_at) >= now() - make_interval(days => ${pool.perDayDays})
-        ) takes
-        order by day desc, written desc
-      ) per_day
-      order by day desc
-      limit ${pool.perDayMax + pool.newestTakes}
-    `;
+    const newest = await loadNewestTakes(ctx.userId, ctx.entryId);
+    const perDay = await loadPerDayTakes(ctx.userId, ctx.entryId);
     const { recent } = shapeInsightPool(ctx.entryId, newest, perDay);
 
     // Hybrid retrieval: older entries closest in meaning, for a pattern that last surfaced outside
@@ -824,7 +897,7 @@ export const synthesizeMemoryStage: Stage = {
     // store the same tokenized prose.
     const writes = kept.map((ins) => toInsightWrite(ins, sourceEntries, parts, citedDays));
     await writeInsightTransaction(ctx, stats, writes, thresholds, (tx, keyInsights) =>
-      upsertMemory(tx, ctx.userId, memory, current?.summary ?? "", keyInsights),
+      upsertMemory(tx, ctx.userId, memory, keyInsights),
     );
   },
 };

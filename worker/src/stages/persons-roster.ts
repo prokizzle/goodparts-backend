@@ -1,4 +1,6 @@
 import { sql } from "../db.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { openRows } from "../sealing/open-rows.ts";
 
 /** GOO-454: the forward half of rename propagation. GOO-372 backfills the
  *  app's prose when a person is renamed; this module stops NEW entries from
@@ -22,18 +24,28 @@ export const ROSTER_CAP = 40;
  *  and same reason, as MAX_ALIASES in parts-roster.ts. */
 export const ALIAS_CAP = 12;
 
-export async function loadPersonsRoster(userId: string): Promise<RosterPerson[]> {
+/** The sealed text the roster reads (decision 031 step 9b, GOO-1120). */
+const ROSTER_TEXT = {
+  name: { table: "persons", column: "name" },
+  name_aliases: { table: "persons", column: "name_aliases" },
+} as const;
+
+export async function loadPersonsRoster(userId: string, openerDeps: OpenerDeps = {}): Promise<RosterPerson[]> {
   // Aliased people only, BEFORE the cap — a user with many frequently
   // mentioned alias-less people must not push the renamed ones out of the
-  // window (review catch on #138).
-  return await sql<RosterPerson[]>`
-    select name, name_aliases[1:${ALIAS_CAP}] as name_aliases
+  // window (review catch on #138). The alias test and both caps read sealed
+  // content, so they run on the opened rows, in the query's order (GOO-1120).
+  const sealed = await sql<RosterPerson[]>`
+    select name, name_enc, name_aliases, name_aliases_enc
     from public.persons
     where user_id = ${userId}
-      and cardinality(name_aliases) > 0
     order by frequency desc nulls last, created_at asc
-    limit ${ROSTER_CAP}
   `;
+  const { rows } = await openRows(userId, sealed, ROSTER_TEXT, openerDeps);
+  return rows
+    .filter((p) => Array.isArray(p.name_aliases) && p.name_aliases.length > 0)
+    .slice(0, ROSTER_CAP)
+    .map((p) => ({ ...p, name_aliases: (p.name_aliases as string[]).slice(0, ALIAS_CAP) }) as RosterPerson);
 }
 
 /** The prompt block. Only people with aliases are listed — a name with no

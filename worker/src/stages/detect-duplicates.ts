@@ -12,6 +12,10 @@ import { embedHasherFor } from "../sealing/hook.ts";
 import { ANALYZE_USER_LABEL_SOURCE, type Stage } from "./types.ts";
 import { mayBeMergeSuggested } from "./part-merge-eligibility.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
+import type { FieldContext } from "../crypto/field.ts";
+import { preloadedOpenerDeps } from "../sealing/preload.ts";
+import { openRows, type SealedFields } from "../sealing/open-rows.ts";
+import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
 // parts that look like the SAME part named two ways, and write `disambiguate`
@@ -63,6 +67,7 @@ const MAX_PROMPTS_WRITTEN = 5; // don't flood the user with merge suggestions
 
 export interface DupPart extends EmbeddingCacheRow {
   id: string;
+  /** Opened (the sealed copy decrypted) when loaded: the model and the matching read it. */
   name: string;
   canonical_name: string;
   role_category: string;
@@ -75,15 +80,24 @@ export interface DupPart extends EmbeddingCacheRow {
   triggers?: string[] | null;
 }
 
-export interface CandidatePair {
-  a: DupPart;
-  b: DupPart;
+/**
+ * A part as loadDupParts returns it: beside the opened `name`, the plaintext column as stored. The
+ * prompt's plaintext text and payload carry `stored_name` only: decision 031 never copies an
+ * opened value into a plaintext column (GOO-1120).
+ */
+export interface LoadedDupPart extends DupPart {
+  stored_name: string;
+}
+
+export interface CandidatePair<P extends DupPart = DupPart> {
+  a: P;
+  b: P;
   score: number;
 }
 
 export interface ConfirmedPair {
-  a: DupPart;
-  b: DupPart;
+  a: LoadedDupPart;
+  b: LoadedDupPart;
   suggestedName: string;
   confidence: number;
   reason: string;
@@ -182,19 +196,19 @@ export function blendScore(
  * All-pairs → blended score → gate → top-N by score. `embeddings` is index-aligned to `parts`.
  * `settled` pairs are skipped before the cap, so a dismissed pair cannot crowd out a new one.
  */
-export function selectCandidatePairs(
-  parts: DupPart[],
+export function selectCandidatePairs<P extends DupPart>(
+  parts: P[],
   embeddings: (number[] | null)[],
   blendedGate: number = PART_DUPLICATE_GATE,
   weights: BlendWeights = BLEND_WEIGHTS,
   settled: ReadonlySet<string> = new Set(),
   eligible: (a: DupPart, b: DupPart) => boolean = mayBeMergeSuggested,
-): CandidatePair[] {
-  const pairs: CandidatePair[] = [];
+): CandidatePair<P>[] {
+  const pairs: CandidatePair<P>[] = [];
   for (let i = 0; i < parts.length; i++) {
-    const pi = parts[i] as DupPart;
+    const pi = parts[i] as P;
     for (let j = i + 1; j < parts.length; j++) {
-      const pj = parts[j] as DupPart;
+      const pj = parts[j] as P;
       // GOO-940: never across IFS roles, never a self-harm or suicidal part. Injectable only so
       // the GOO-880 gate replay can measure the embedding gate on its own.
       if (!eligible(pi, pj)) continue;
@@ -285,6 +299,82 @@ export function mergeableSuggestedName(
   return taken ? null : pair.suggestedName;
 }
 
+/** A prompt's sealed payload (decision 031, GOO-1120): opened, then matched in memory. */
+export const PROMPT_PAYLOAD = { table: "prompts", column: "payload" } as const;
+
+/**
+ * `payload->>'source'` over an opened payload: the key's text, or null when the payload is not an
+ * object or has no such key (a JSON null included, as `->>` gives). The source tag moved out of
+ * SQL because the payload is sealed and step 15 drops its plaintext.
+ */
+export function promptPayloadSource(payload: unknown): string | null {
+  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const source = (payload as Readonly<Record<string, unknown>>).source;
+  if (source === undefined || source === null) return null;
+  return typeof source === "string" ? source : JSON.stringify(source);
+}
+
+/** A row carrying a sealed vector beside the plaintext literal the embedding cache parses. */
+export interface SealedEmbeddingRow extends EmbeddingCacheRow {
+  embedding_enc?: Uint8Array | null;
+}
+
+/**
+ * Each row's cached embedding read through the opener (GOO-1120): an opened `embedding_enc` comes
+ * back as the bracketed literal the cache parses, and a row not sealed, or whose sealed vector does
+ * not open, keeps its plaintext literal. Returns new rows without `embedding_enc`.
+ */
+export async function openCachedEmbeddings<R extends SealedEmbeddingRow>(
+  userId: string,
+  rows: readonly R[],
+  ctx: FieldContext,
+  deps: OpenerDeps = {},
+): Promise<Omit<R, "embedding_enc">[]> {
+  const sealed = rows.map((r) => (r.embedding_enc instanceof Uint8Array ? r.embedding_enc : null));
+  const opener = await openerFor(userId, sealed, deps);
+  // No await from here: the opener's keys are only good until the next one (opener.ts).
+  return rows.map(({ embedding_enc: _enc, ...row }, i) => {
+    const enc = sealed[i] ?? null;
+    const vector = enc === null ? null : opener.vector(ctx, enc, null);
+    return vector === null ? row : { ...row, embedding: `[${Array.from(vector).join(",")}]` };
+  });
+}
+
+/** The ids of `rows` whose opened payload source passes `keep`. */
+export async function promptIdsBySource(
+  userId: string,
+  rows: readonly { id: string; payload: unknown; payload_enc?: Uint8Array | null }[],
+  keep: (source: string | null) => boolean,
+  deps: OpenerDeps = {},
+): Promise<string[]> {
+  const opened = await openRows(userId, rows, { payload: PROMPT_PAYLOAD }, deps);
+  return opened.rows.filter((r) => keep(promptPayloadSource(r.payload))).map((r) => r.id);
+}
+
+/** One side of a pair as withdrawIneligibleOpenPrompts selects it: `<side>_<column>`, sealed copies beside. */
+const PART_SIDE_COLUMNS = ["name", "description", "summary", "name_aliases", "beliefs", "triggers"] as const;
+
+function partSideFields(side: "a" | "b"): SealedFields {
+  return Object.fromEntries(PART_SIDE_COLUMNS.map((column) => [`${side}_${column}`, { table: "parts", column }]));
+}
+
+const WITHDRAW_FIELDS: SealedFields = { payload: PROMPT_PAYLOAD, ...partSideFields("a"), ...partSideFields("b") };
+
+type EligibleSide = Parameters<typeof mayBeMergeSuggested>[0];
+
+function sideOf(row: Readonly<Record<string, unknown>>, side: "a" | "b"): EligibleSide {
+  const field = (column: string) => row[`${side}_${column}`] as never;
+  return {
+    role_category: field("role_category"),
+    name: field("name"),
+    description: field("description"),
+    summary: field("summary"),
+    name_aliases: field("name_aliases"),
+    beliefs: field("beliefs"),
+    triggers: field("triggers"),
+  };
+}
+
 /**
  * Withdraw this stage's open merge questions that mayBeMergeSuggested now refuses (GOO-940): a
  * pair across IFS roles, or with a self-harm or suicidal part. Written before the rule existed,
@@ -294,22 +384,37 @@ export function mergeableSuggestedName(
  * back. Analyze's user-label questions are not this stage's and are left alone. Runs on every
  * pass, including one that confirms nothing.
  */
-export async function withdrawIneligibleOpenPrompts(db: any, userId: string): Promise<number> {
-  type Side = { role_category: string; name: string; description: string | null; summary: string | null;
-    name_aliases: string[] | null; beliefs: string[] | null; triggers: string[] | null };
-  const rows: { id: string; a: Side; b: Side }[] = await db`
-    select q.id,
-           jsonb_build_object('role_category', a.role_category, 'name', a.name, 'description', a.description,
-             'summary', a.summary, 'name_aliases', a.name_aliases, 'beliefs', a.beliefs, 'triggers', a.triggers) as a,
-           jsonb_build_object('role_category', b.role_category, 'name', b.name, 'description', b.description,
-             'summary', b.summary, 'name_aliases', b.name_aliases, 'beliefs', b.beliefs, 'triggers', b.triggers) as b
+export async function withdrawIneligibleOpenPrompts(
+  db: any,
+  userId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<number> {
+  // Each side's sealed columns beside their plaintext (GOO-1120); the payload's source is matched
+  // after opening, as `coalesce(payload->>'source', '') <> label` was.
+  const rows: ({ id: string } & Record<string, unknown>)[] = await db`
+    select q.id, q.payload, q.payload_enc,
+           a.role_category as a_role_category, a.name as a_name, a.name_enc as a_name_enc,
+           a.description as a_description, a.description_enc as a_description_enc,
+           a.summary as a_summary, a.summary_enc as a_summary_enc,
+           a.name_aliases as a_name_aliases, a.name_aliases_enc as a_name_aliases_enc,
+           a.beliefs as a_beliefs, a.beliefs_enc as a_beliefs_enc,
+           a.triggers as a_triggers, a.triggers_enc as a_triggers_enc,
+           b.role_category as b_role_category, b.name as b_name, b.name_enc as b_name_enc,
+           b.description as b_description, b.description_enc as b_description_enc,
+           b.summary as b_summary, b.summary_enc as b_summary_enc,
+           b.name_aliases as b_name_aliases, b.name_aliases_enc as b_name_aliases_enc,
+           b.beliefs as b_beliefs, b.beliefs_enc as b_beliefs_enc,
+           b.triggers as b_triggers, b.triggers_enc as b_triggers_enc
     from public.prompts q
     join public.parts a on a.id = q.target_id and a.user_id = q.user_id
     join public.parts b on b.id = q.target_id_2 and b.user_id = q.user_id
     where q.user_id = ${userId} and q.status = 'open' and q.type = 'disambiguate' and q.target_kind = 'part'
-      and coalesce(q.payload->>'source', '') <> ${ANALYZE_USER_LABEL_SOURCE}
   `;
-  const ineligible = rows.filter((r) => !mayBeMergeSuggested(r.a, r.b)).map((r) => r.id);
+  const opened = (await openRows(userId, rows, WITHDRAW_FIELDS, openerDeps)).rows as Readonly<Record<string, unknown>>[];
+  const ineligible = opened
+    .filter((r) => (promptPayloadSource(r.payload) ?? "") !== ANALYZE_USER_LABEL_SOURCE)
+    .filter((r) => !mayBeMergeSuggested(sideOf(r, "a"), sideOf(r, "b")))
+    .map((r) => r.id as string);
   if (ineligible.length === 0) return 0;
   await db`delete from public.prompts where id in ${db(ineligible)} and status = 'open'`;
   return ineligible.length;
@@ -321,22 +426,30 @@ export async function replaceOpenPartDisambiguations(
   userId: string,
   confirmed: ConfirmedPair[],
   entryId: string,
+  /** Keys loaded before the caller's lock: preloadedOpenerDeps (GOO-1120). Required, so no
+   *  caller can fall back to a key fetch under the account lock. */
+  openerDeps: OpenerDeps,
 ): Promise<void> {
   // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
   // set (detect-person-duplicates owns that slice, GOO-330). Analyze's question about a part the
   // user named themselves (source 'analyze_user_label', GOO-928) is not this stage's to replace:
   // analyze runs earlier in the same pipeline, so deleting it would undo "ask instead of merge".
-  await tx`
-    delete from public.prompts
+  // The payload is sealed (GOO-1120), so its source is matched after opening, not in the delete.
+  const open: { id: string; payload: unknown; payload_enc: Uint8Array | null }[] = await tx`
+    select id, payload, payload_enc from public.prompts
     where user_id = ${userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'
-      and coalesce(payload->>'source', '') <> ${ANALYZE_USER_LABEL_SOURCE}
   `;
+  const stale = await promptIdsBySource(userId, open, (s) => (s ?? "") !== ANALYZE_USER_LABEL_SOURCE, openerDeps);
+  if (stale.length > 0) {
+    await tx`delete from public.prompts where id in ${tx(stale)} and user_id = ${userId} and status = 'open'`;
+  }
   // Every part, not the stage's top-60 load: a collision with an older part fails the merge too.
   const roster: { id: string; canonical_name: string }[] = await tx`
     select id, canonical_name from public.parts where user_id = ${userId}
   `;
   for (const c of confirmed) {
-    const text = `"${c.a.name}" and "${c.b.name}" seem like the same part. Merge them?`;
+    // Stored names: prompts.text is a plaintext column (GOO-1120).
+    const text = `"${c.a.stored_name}" and "${c.b.stored_name}" seem like the same part. Merge them?`;
     const suggestedName = mergeableSuggestedName(c, roster);
     const payload = JSON.stringify({
       ...(suggestedName === null ? {} : { suggestedName }),
@@ -360,8 +473,12 @@ export async function replaceOpenPartDisambiguations(
 }
 
 
-/** Keep confirmed duplicates (conf >= threshold), highest-confidence first, capped. */
-export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): ConfirmedPair[] {
+/**
+ * Keep confirmed duplicates (conf >= threshold), highest-confidence first, capped. The model's
+ * suggested name is model output; without one, the first part's STORED name, since the payload
+ * is a plaintext column (GOO-1120).
+ */
+export function resolveConfirmed(results: RawResult[], pairs: CandidatePair<LoadedDupPart>[]): ConfirmedPair[] {
   const out: ConfirmedPair[] = [];
   for (const r of results) {
     if (!r.isDuplicate || r.confidence < LLM_CONFIDENCE_THRESHOLD) continue;
@@ -370,7 +487,7 @@ export function resolveConfirmed(results: RawResult[], pairs: CandidatePair[]): 
     out.push({
       a: pair.a,
       b: pair.b,
-      suggestedName: r.suggestedName || pair.a.name,
+      suggestedName: r.suggestedName || pair.a.stored_name,
       confidence: r.confidence,
       reason: r.reason,
     });
@@ -443,20 +560,48 @@ async function embedParts(parts: DupPart[], userId: string): Promise<(number[] |
   return plan.cached;
 }
 
+const PART_FIELDS = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+  summary: { table: "parts", column: "summary" },
+  name_aliases: { table: "parts", column: "name_aliases" },
+  beliefs: { table: "parts", column: "beliefs" },
+  triggers: { table: "parts", column: "triggers" },
+} as const;
+
+const PART_VECTOR = { table: "parts", column: embeddingColumns.vector } as const;
+
+type SealedDupPart = DupPart & {
+  [K in `${keyof typeof PART_FIELDS}_enc`]: Uint8Array | null;
+} & SealedEmbeddingRow;
+
+/**
+ * The parts this stage considers, sealed values opened (GOO-1120): each sealed column beside its
+ * plaintext, the cached vector included, which the cache reads as a literal. The stored plaintext
+ * name rides beside the opened one, for the prompt's plaintext text and payload.
+ */
+export async function loadDupParts(userId: string, openerDeps: OpenerDeps = {}): Promise<LoadedDupPart[]> {
+  const rows = await sql<SealedDupPart[]>`
+    select id, name, name_enc, canonical_name, role_category, description, description_enc, frequency,
+           summary, summary_enc, name_aliases, name_aliases_enc, beliefs, beliefs_enc, triggers, triggers_enc,
+           ${sql(embeddingColumns.vector)} as embedding, ${sql(`${embeddingColumns.vector}_enc`)} as embedding_enc,
+           ${sql(embeddingColumns.hash)} as embedding_hash
+    from public.parts
+    where user_id = ${userId}
+    order by frequency desc, last_seen desc nulls last
+    limit ${LOAD_CAP}
+  `;
+  const opened = await openRows(userId, rows, PART_FIELDS, openerDeps);
+  const withStored = opened.rows.map((r, i) => ({ ...r, stored_name: rows[i]!.name }));
+  return openCachedEmbeddings(userId, withStored, PART_VECTOR, openerDeps);
+}
+
 export const detectDuplicatesStage: Stage = {
   name: "detecting_duplicates",
   async run(ctx) {
     // GOO-940: before any early return, so a run that confirms nothing still withdraws them.
     await withdrawIneligibleOpenPrompts(sql, ctx.userId);
-    const parts = await sql<DupPart[]>`
-      select id, name, canonical_name, role_category, description, frequency,
-             summary, name_aliases, beliefs, triggers,
-             ${sql(embeddingColumns.vector)} as embedding, ${sql(embeddingColumns.hash)} as embedding_hash
-      from public.parts
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_seen desc nulls last
-      limit ${LOAD_CAP}
-    `;
+    const parts = await loadDupParts(ctx.userId);
     if (parts.length < 2) return;
 
     const embeddings = await embedParts(parts, ctx.userId);
@@ -483,10 +628,17 @@ export const detectDuplicatesStage: Stage = {
 
     // Replace this stage's open slice atomically (disambiguate only; leave other
     // prompt types and answered/dismissed history untouched).
-    await sql.begin(async (tx) => {
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await stageWriteFence(tx, ctx))) return;
-      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
-    });
+    // GOO-1120: the open prompts' payloads are sealed; their keys load before the fence's
+    // account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
+    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["prompts"]);
+    try {
+      await sql.begin(async (tx) => {
+        // GOO-835: the journal this run read may have been deleted during the model call.
+        if (!(await stageWriteFence(tx, ctx))) return;
+        await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys);
+      });
+    } finally {
+      promptKeys.release();
+    }
   },
 };

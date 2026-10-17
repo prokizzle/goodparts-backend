@@ -1,5 +1,70 @@
 # Changelog
 
+## 2026-10-16 — Worker reads open every sealed column (GOO-1120, encryption 9b/17)
+
+- `worker/src/sealing/open-rows.ts`: `openRows(userId, rows, fields)` opens a query's sealed
+  text and json fields from `<key>_enc` through GOO-1030's opener and drops the `_enc` keys. A
+  value not sealed yet, or one that does not open, reads as its plaintext until step 15.
+- `__tests__/sealed-reads-guard.test.ts`: a static guard over every `sql`, `tx` and `db`
+  template outside `sealing/`. A sealed column in a select list needs its `_enc` beside it; in a
+  predicate it must be the enc-aware null test. Every other site is listed with its reason, and
+  the list must match exactly.
+- `db.ts`: `getEntry` opens `transcript` and `cleaned_transcript` (the opener is imported on first
+  use, so `jev/` still loads no keyring). The transcription write guards in `db.ts` and
+  `withdrawalGate.ts` test both copies: `transcript is null and transcript_enc is null`.
+- The name, roster and profile stages read opened values: `parts-roster`, `persons-roster`,
+  `analyze`, `map-relationships`, `detect-rename-candidates`, `detect-persons`,
+  `detect-duplicates`, `detect-person-duplicates`, `rederive-part-profile`, `summarize-parts`,
+  `summarize-persons` and `suggest-parts`. Content SQL computed on a sealed column (alias counts
+  and slices, `left(description, n)`, payload matches) now runs in TypeScript on the opened rows,
+  with the same order, caps and nulls. The rosters read every part or person of the user and filter
+  in memory, since an empty alias list seals as non-null. Cached part and person embeddings open
+  from `embedding_1024_enc`. The guard also reads type arguments holding `;` and ignores `::text`
+  casts. One site waits for step 10: `embedParts`' cache write keeps its plaintext
+  `description is not distinct from` compare-and-set until GOO-1031 gives it a sealed fence.
+- The prompt-building stages read opened values: `suggest-prompts`, `reflect-entry`,
+  `synthesize-memory` (its non-echo reads), `forecast` and `insight-evidence`. The quote-back and
+  category-gap history matches, and a typed letter addressee's roster match, run in memory on the
+  opened rows. A row whose sealed name, transcript or anchor does not open and has no plaintext is
+  left out, as the old `is not null` filters left it out.
+- No key fetch under a lock (review): `sealing/preload.ts` `preloadedOpenerDeps` reads which key
+  versions the user's rows carry and loads those keys before a locked write transaction, and the
+  reads inside it may use only those. `writeInsightTransaction` (insight titles, under the account
+  and insights locks), the part and person disambiguation replaces (prompt payloads, required
+  `openerDeps`) and suggest-parts' `settle` (parts and suggestions, under `writeUnderEntryOwner`)
+  use it, so a cold DynamoDB or KMS fetch (5 s timeout each) never holds `lock_account_for_write`
+  past the app RPCs' 8 s lock wait. A value sealed after the probe falls back to its plaintext.
+  The preloaded keys are the caller's own copies (`KeySet.clone`), released in a `finally` around the
+  transaction: the keyring's LRU zeroes its own sets on eviction, which another job's load could
+  trigger while the transaction waits on its lock.
+- suggest-parts writes the suggestion's plaintext columns from the stored plaintext only: the
+  draft merge in `writeDraft` and the evidence in `linkToConfirmed` no longer start from opened
+  values, and `linkToConfirmed` passes `reconcile_part` the part's stored name (it may insert it into
+  `parts.name`). Both updates match `user_id`. The sealer reseals from that plaintext.
+- `reclassify-parts` and `resynthesis` read opened values. The crisis check on the latest take
+  reads its opened transcript and summary.
+- An opened value never reaches a plaintext column (decision 031's GOO-1120 note). Opened values
+  still drive decisions, ranking and prompts, but each write below now copies only stored
+  plaintext, user input or new model output:
+  - `synthesize-memory`: `upsertMemory` keeps the stored summary in SQL when the model's summary is
+    empty, and no longer takes the opened prior summary.
+  - `insight-write` / `insight-carry-forward`: survivors carry `storedTitle`; the active-title list
+    and the zero-pass branch write it, not the opened title.
+  - `analyze`: `reconcile_part`'s `p_name` and the label-disambiguation prompt text use the part's
+    stored name.
+  - `detect-duplicates`, `detect-person-duplicates`, `detect-rename-candidates`: prompt text and
+    the `suggestedName` fallback use stored names. A name the model writes itself stays.
+  - `suggest-prompts`: the quote-back snippet is cut from the stored transcript or anchor. With no
+    stored text, no prompt is written for that subject.
+  - `cleanup`: the empty or truncated fallback calls `copyTranscriptToCleaned`, which copies
+    `transcript` to `cleaned_transcript` in SQL under the same generation guard.
+  Model output that echoes an opened name back is the one channel left (GOO-1139).
+- Done: outside `sealing/`, the only plaintext read of a sealed column is the step-10 site above.
+  Still plaintext, and outside this guard (writes, or SQL functions): `reconcile_part` returns the
+  plaintext name and description `analyze` passes on; `suggest-parts`' `linkToConfirmed` merges
+  triggers and beliefs with `union_capped_text` in an UPDATE; and `canonical_name` matches. Each
+  needs step 10 or a sealed-form RPC before step 15 (GOO-1036).
+
 ## 2026-10-16 — The security notice push (GOO-920)
 
 - `worker/src/push.ts` adds `PUSH_COPY.notice` (breach-notice template 3) and `NoticePushData`.

@@ -1,4 +1,6 @@
 import { sql } from "../db.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { openRows } from "../sealing/open-rows.ts";
 
 export interface RosterPart {
   name: string;
@@ -38,6 +40,18 @@ export interface PartsRoster {
   cappedByRowLimit: boolean;
 }
 
+/** The sealed text the roster reads (decision 031 step 9b, GOO-1120). */
+const ROSTER_TEXT = {
+  name: { table: "parts", column: "name" },
+  name_aliases: { table: "parts", column: "name_aliases" },
+  description: { table: "parts", column: "description" },
+} as const;
+
+/** Postgres `left(s, n)`: the first n characters, counted in code points, not UTF-16 units. */
+function leftChars(value: string, n: number): string {
+  return Array.from(value).slice(0, n).join("");
+}
+
 /**
  * Corrections only, without a popularity cap that could hide a user's verdict.
  *
@@ -45,19 +59,31 @@ export interface PartsRoster {
  * counts omissions as `parts.length - kept.length`, which is zero when the cap did the
  * dropping, so a tenant past 200 corrections got no truncation notice at all (review catch
  * on #482). The extra row is a marker, not content -- it is trimmed here.
+ *
+ * The alias test, the alias cap and the description cap run here, after opening, not in SQL:
+ * they read sealed content (GOO-1120). So the query reads every one of the user's parts in the
+ * same order, and the filter and the row cap apply to the opened rows, as the SQL did.
  */
-export async function loadPartsRoster(userId: string): Promise<PartsRoster> {
-  const rows = await sql<RosterPart[]>`
-    select name,
-           name_aliases[1:${MAX_ALIASES}] as name_aliases,
+export async function loadPartsRoster(userId: string, openerDeps: OpenerDeps = {}): Promise<PartsRoster> {
+  const sealed = await sql<RosterPart[]>`
+    select name, name_enc, name_aliases, name_aliases_enc,
            role_category, role_category_set_by,
-           left(description, ${MAX_DESCRIPTION_CHARS}) as description,
-           description_set_by
+           description, description_enc, description_set_by
     from public.parts where user_id = ${userId}
-      and (cardinality(name_aliases) > 0 or role_category_set_by = 'user' or description_set_by = 'user')
     order by (role_category_set_by = 'user' or description_set_by = 'user') desc, created_at, id
-    limit ${MAX_ROSTER_PARTS + 1}
   `;
+  const { rows: opened } = await openRows(userId, sealed, ROSTER_TEXT, openerDeps);
+  const rows = opened
+    .filter((p) =>
+      (Array.isArray(p.name_aliases) && p.name_aliases.length > 0) ||
+      p.role_category_set_by === "user" ||
+      p.description_set_by === "user")
+    .slice(0, MAX_ROSTER_PARTS + 1)
+    .map((p) => ({
+      ...p,
+      name_aliases: Array.isArray(p.name_aliases) ? p.name_aliases.slice(0, MAX_ALIASES) : p.name_aliases,
+      description: typeof p.description === "string" ? leftChars(p.description, MAX_DESCRIPTION_CHARS) : p.description,
+    }) as RosterPart);
   return rows.length > MAX_ROSTER_PARTS
     ? { parts: rows.slice(0, MAX_ROSTER_PARTS), cappedByRowLimit: true }
     : { parts: rows, cappedByRowLimit: false };
@@ -110,6 +136,6 @@ export function applyPartsRoster(system: string, block: string | null): string {
 }
 
 /** Intentionally fail closed: unavailable corrections must not look like no corrections. */
-export async function withPartsRoster(system: string, userId: string): Promise<string> {
-  return applyPartsRoster(system, partsRosterBlock(await loadPartsRoster(userId)));
+export async function withPartsRoster(system: string, userId: string, openerDeps: OpenerDeps = {}): Promise<string> {
+  return applyPartsRoster(system, partsRosterBlock(await loadPartsRoster(userId, openerDeps)));
 }

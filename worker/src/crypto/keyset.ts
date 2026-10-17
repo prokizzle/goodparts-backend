@@ -91,6 +91,21 @@ export class KeySet {
     return this.#live(this.#hashKey);
   }
 
+  /**
+   * An independent copy of the sub-keys, for a caller that must hold keys across awaits (a locked
+   * transaction, sealing/preload.ts). The keyring's cache zeroes ITS set on eviction; the copy is
+   * the caller's to destroy, and it must. Throws on a destroyed set, like every accessor.
+   */
+  clone(): KeySet {
+    return new KeySet(
+      this.userId,
+      this.version,
+      Buffer.from(this.encKey),
+      Buffer.from(this.bidxKey),
+      Buffer.from(this.hashKey),
+    );
+  }
+
   /** Zero every sub-key. Idempotent. */
   destroy(): void {
     this.#encKey.fill(0);

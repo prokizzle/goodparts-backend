@@ -17,6 +17,7 @@ export type { PipelineMessage, ResynthesisMessage, SeedMessage } from "./queue-m
 // Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
 // imports nothing at all, so this cannot cycle. withdrawalGate.ts is the module that must NOT
 // be imported here: it imports `sql` from this file.
+import type { OpenerDeps } from "./sealing/opener.ts";
 import { queueWithdrawalAction } from "./withdrawalQueue.ts";
 
 // `prepare: false` is required behind the Supabase transaction-mode pooler
@@ -485,17 +486,32 @@ export async function userExistsForWrite(userId: string): Promise<boolean> {
   }) as boolean;
 }
 
-export async function getEntry(entryId: string): Promise<EntryRow | null> {
+/**
+ * One entry, its transcripts opened (decision 031 step 9b, GOO-1120): the sealed copy when it
+ * opens, else the plaintext until step 15.
+ */
+export async function getEntry(entryId: string, openerDeps: OpenerDeps = {}): Promise<EntryRow | null> {
   // The one join 20260929000001's header documents for per-entry provenance (GOO-785).
-  const rows = await sql<EntryRow[]>`
-    select e.id, e.user_id, e.transcript, e.cleaned_transcript, e.status, e.transcript_provider_id,
-           e.analysis_error, e.analysis_error_code, e.source, i.source_kind as import_source_kind,
-           e.deleting_at
+  const rows = await sql<(EntryRow & { transcript_enc: Uint8Array | null; cleaned_transcript_enc: Uint8Array | null })[]>`
+    select e.id, e.user_id, e.transcript, e.transcript_enc, e.cleaned_transcript, e.cleaned_transcript_enc,
+           e.status, e.transcript_provider_id, e.analysis_error, e.analysis_error_code, e.source,
+           i.source_kind as import_source_kind, e.deleting_at
     from public.entries e left join public.entry_imports i on i.id = e.import_id
     where e.id = ${entryId}
   `;
-  return rows[0] ?? null;
+  const row = rows[0];
+  if (!row) return null;
+  // Loaded on first use: the opener brings the keyring and Sentry, which modules that import
+  // db.ts for its pool (jev/config.ts) must not load (jev-boundary.test.ts).
+  const { openRows } = await import("./sealing/open-rows.ts");
+  const opened = await openRows(row.user_id, [row], ENTRY_TRANSCRIPTS, openerDeps);
+  return opened.rows[0] ?? null;
 }
+
+const ENTRY_TRANSCRIPTS = {
+  transcript: { table: "entries", column: "transcript" },
+  cleaned_transcript: { table: "entries", column: "cleaned_transcript" },
+} as const;
 
 /** The Storage object path for an entry awaiting async transcription (set by the
  * upload RPC, cleared once the worker submits the audio to AssemblyAI), plus the
@@ -639,6 +655,34 @@ export async function updateEntryForGeneration(
 }
 
 /**
+ * Set an entry's cleaned transcript to its own stored transcript, in SQL (GOO-1120 review):
+ * cleanup's fallback when the model gave back nothing usable. The worker's copy of the
+ * transcript is the opened value (getEntry), and an opened value never reaches a plaintext
+ * column (decision 031); the sealer seals the copy from this plaintext. With `attempt`, applied
+ * only while the job still holds it, under exactly updateEntryForGeneration's guard.
+ */
+export async function copyTranscriptToCleaned(entryId: string, attempt?: number): Promise<boolean> {
+  if (attempt === undefined) {
+    const rows = await sql`
+      update public.entries set cleaned_transcript = transcript where id = ${entryId} returning id
+    `;
+    return rows.length > 0;
+  }
+  const rows = await sql`
+    update public.entries e
+       set cleaned_transcript = e.transcript
+      from public.pipeline_jobs j
+     where e.id = ${entryId}
+       and j.entry_id = e.id
+       and j.attempt = ${attempt}
+       and j.status = 'running'
+       and e.status <> 'failed'
+    returning e.id
+  `;
+  return rows.length > 0;
+}
+
+/**
  * Thrown when the entry was re-owned between the unlocked owner read and the account lock.
  *
  * {@link completeTranscription} refuses rather than re-targets, which is the opposite of
@@ -742,7 +786,8 @@ export async function completeTranscription(
              analysis_error = null,
              analysis_error_code = null
        where id = ${entryId}
-         and transcript is null
+         -- Not written yet, in either copy (GOO-1120): the sealed one outlives the plaintext.
+         and transcript is null and transcript_enc is null
          and transcript_provider_id = ${expectedProviderId}
          and (
            status = 'transcribing'

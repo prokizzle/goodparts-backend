@@ -2,6 +2,8 @@ import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { chat, embed, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
+import { openRows } from "../sealing/open-rows.ts";
 import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { canonicalize, resultsListBudget } from "../util.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
@@ -48,14 +50,24 @@ const PART_N = /^part\s*\d+$/i; // "Part 1", "part2", "Part  3"
 
 export interface RenamePart {
   id: string;
+  /** Opened (the sealed copy decrypted) when loaded: the gate and the model read it. */
   name: string;
   canonical_name: string;
   role_category: string;
   description: string | null;
 }
 
+/**
+ * A part as loadRenameParts returns it: beside the opened `name`, the plaintext column as stored.
+ * The prompt's plaintext text carries `stored_name` only: decision 031 never copies an opened
+ * value into a plaintext column (GOO-1120).
+ */
+export interface LoadedRenamePart extends RenamePart {
+  stored_name: string;
+}
+
 export interface ConfirmedRename {
-  part: RenamePart;
+  part: LoadedRenamePart;
   suggestedName: string;
   suggestedCanonical: string;
   confidence: number;
@@ -76,7 +88,7 @@ export function isRenameCandidate(part: RenamePart): boolean {
 }
 
 /** Filter to gated candidates, capped. */
-export function selectRenameCandidates(parts: RenamePart[]): RenamePart[] {
+export function selectRenameCandidates<P extends RenamePart>(parts: P[]): P[] {
   return parts.filter(isRenameCandidate).slice(0, MAX_CANDIDATES);
 }
 
@@ -172,7 +184,7 @@ export function parseRenameResults(raw: string): RawRename[] {
  */
 export function resolveRenames(
   results: RawRename[],
-  candidates: RenamePart[],
+  candidates: LoadedRenamePart[],
   existingCanonicals: Set<string>,
 ): ConfirmedRename[] {
   // Clone so a confirmed suggestion can be registered without mutating the caller's
@@ -223,16 +235,66 @@ export function groupQuotes(
   return map;
 }
 
+/** The sealed text this stage reads (decision 031 step 9b, GOO-1120). */
+const PART_TEXT = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+} as const;
+const QUOTE = { quote: { table: "entry_parts", column: "quote" } } as const;
+
+/**
+ * The user's most-seen parts, their text opened, the stored plaintext name beside the opened one.
+ * Exported for the tests.
+ */
+export async function loadRenameParts(userId: string, openerDeps: OpenerDeps = {}): Promise<LoadedRenamePart[]> {
+  const sealed = await sql<RenamePart[]>`
+    select id, name, name_enc, canonical_name, role_category, description, description_enc
+    from public.parts
+    where user_id = ${userId}
+    order by frequency desc, last_seen desc nulls last
+    limit ${LOAD_CAP}
+  `;
+  const opened = (await openRows(userId, sealed, PART_TEXT, openerDeps)).rows;
+  return opened.map((r, i) => ({ ...r, stored_name: sealed[i]!.name }));
+}
+
+/**
+ * The most recent QUOTES_PER_PART quotes per candidate, newest first, opened. Exported for the
+ * tests.
+ *
+ * Bounded in SQL to the most recent QUOTES_PER_PART quotes per candidate so a
+ * long-lived user's entry_parts can't pull an unbounded result set per run.
+ * GOO-1040: never from an entry under a begun delete (deleting_at), as every other
+ * cross-entry read: the model's `reason` lands in a rename prompt keyed on THIS entry,
+ * which delete_entry's prompt scrub does not reach.
+ */
+export async function loadRecentQuotes(
+  userId: string,
+  partIds: readonly string[],
+  openerDeps: OpenerDeps = {},
+): Promise<{ part_id: string; quote: string | null }[]> {
+  const sealed = await sql<{ part_id: string; quote: string | null; quote_enc: Uint8Array | null }[]>`
+    select part_id, quote, quote_enc from (
+      select
+        ep.part_id,
+        ep.quote,
+        ep.quote_enc,
+        row_number() over (partition by ep.part_id order by ep.created_at desc) as rn
+      from public.entry_parts ep
+      join public.entries e on e.id = ep.entry_id and e.deleting_at is null
+      where ep.user_id = ${userId}
+        and ep.part_id in ${sql([...partIds])}
+        and (ep.quote is not null or ep.quote_enc is not null)
+    ) ranked
+    where rn <= ${QUOTES_PER_PART}
+  `;
+  return (await openRows(userId, sealed, QUOTE, openerDeps)).rows;
+}
+
 export const detectRenameCandidatesStage: Stage = {
   name: "detecting_rename_candidates",
   async run(ctx) {
-    const parts = await sql<RenamePart[]>`
-      select id, name, canonical_name, role_category, description
-      from public.parts
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_seen desc nulls last
-      limit ${LOAD_CAP}
-    `;
+    const parts = await loadRenameParts(ctx.userId);
     if (parts.length === 0) return;
 
     // A part whose rename suggestion the user already dismissed or answered is not sent (GOO-939).
@@ -240,27 +302,10 @@ export const detectRenameCandidatesStage: Stage = {
     const candidates = selectRenameCandidates(parts.filter((p) => !settled.has(p.id)));
     if (candidates.length === 0) return;
 
-    const candidateIds = candidates.map((p) => p.id);
-    // Bounded in SQL to the most recent QUOTES_PER_PART quotes per candidate so a
-    // long-lived user's entry_parts can't pull an unbounded result set per run.
-    // GOO-1040: never from an entry under a begun delete (deleting_at), as every other
-    // cross-entry read: the model's `reason` lands in a rename prompt keyed on THIS entry,
-    // which delete_entry's prompt scrub does not reach.
-    const quoteRows = await sql<{ part_id: string; quote: string | null }[]>`
-      select part_id, quote from (
-        select
-          ep.part_id,
-          ep.quote,
-          row_number() over (partition by ep.part_id order by ep.created_at desc) as rn
-        from public.entry_parts ep
-        join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-        where ep.user_id = ${ctx.userId}
-          and ep.part_id in ${sql(candidateIds)}
-          and ep.quote is not null
-      ) ranked
-      where rn <= ${QUOTES_PER_PART}
-    `;
-    const quotesByPart = groupQuotes(quoteRows, QUOTES_PER_PART);
+    const quotesByPart = groupQuotes(
+      await loadRecentQuotes(ctx.userId, candidates.map((p) => p.id)),
+      QUOTES_PER_PART,
+    );
 
     // Ground each candidate in the shared archetype corpus, where one is close enough
     // (GOO-363). Sequential rather than parallel: this runs on at most MAX_CANDIDATES
@@ -325,7 +370,9 @@ export async function replaceOpenRenamePrompts(
 ): Promise<void> {
   await tx`delete from public.prompts where user_id = ${userId} and status = 'open' and type = 'rename'`;
   for (const c of confirmed) {
-    const text = `Your part "${c.part.name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
+    // The part's STORED name: prompts.text is a plaintext column (GOO-1120). The suggestion is
+    // model output.
+    const text = `Your part "${c.part.stored_name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
     const payload = JSON.stringify({
       suggestedName: c.suggestedName,
       confidence: c.confidence,

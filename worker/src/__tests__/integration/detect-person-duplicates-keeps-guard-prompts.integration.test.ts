@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import * as stage from "../../stages/detect-person-duplicates.ts";
-import type { ConfirmedPersonPair, DupPerson } from "../../stages/detect-person-duplicates.ts";
+import type { ConfirmedPersonPair, LoadedDupPerson } from "../../stages/detect-person-duplicates.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -26,9 +26,10 @@ const deleteOrphanGuardPrompts = (stage as unknown as { deleteOrphanGuardPrompts
 let fx: Fixture;
 const ids = { mom: "", step: "", jon: "", jonathan: "", ana: "", anna: "" };
 
-const person = (id: string, name: string): DupPerson => ({
+const person = (id: string, name: string): LoadedDupPerson => ({
   id,
   name,
+  stored_name: name,
   canonical_name: name.toLowerCase(),
   relationship: null,
   frequency: 1,

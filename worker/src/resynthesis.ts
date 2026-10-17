@@ -2,6 +2,8 @@ import { config } from "./config.ts";
 import { detectCrisisSignal } from "./crisisSignal.ts";
 import { handOffMessage, sql, userExists, type ResynthesisMessage } from "./db.ts";
 import { llmContext } from "./observability.ts";
+import { openRows } from "./sealing/open-rows.ts";
+import type { OpenerDeps } from "./sealing/opener.ts";
 import { captureError } from "./sentry.ts";
 import {
   EPOCH_ABORT_MAX_DELAY_SECONDS,
@@ -98,6 +100,26 @@ interface LatestTake {
 const LATEST_TAKE_SCAN = 20;
 
 /**
+ * The sealed text each loader opens (decision 031 step 9b, GOO-1120): the sealed copy when it
+ * opens, else the plaintext until step 15.
+ */
+const TAKE_TEXT = {
+  transcript: { table: "entries", column: "transcript" },
+  cleaned_transcript: { table: "entries", column: "cleaned_transcript" },
+  summary: { table: "entries", column: "summary" },
+} as const;
+
+const PART_TEXT = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+} as const;
+
+const PERSON_TEXT = {
+  name: { table: "persons", column: "name" },
+  relationship: { table: "persons", column: "relationship" },
+} as const;
+
+/**
  * The newest take with no crisis signal, or the newest take when every one scanned has it.
  *
  * The memory stage writes nothing when its latest entry carries a crisis signal (its texts, as
@@ -105,35 +127,40 @@ const LATEST_TAKE_SCAN = 20;
  * delete_entry cleared blank. A post-enrichment run is for the take that triggered it; this run is
  * for no take, and any surviving one serves.
  */
-async function loadLatestTake(userId: string): Promise<LatestTake | null> {
-  const rows = await sql<LatestTake[]>`
-    select id, transcript, cleaned_transcript, summary
+export async function loadLatestTake(userId: string, openerDeps: OpenerDeps = {}): Promise<LatestTake | null> {
+  const sealed = await sql<LatestTake[]>`
+    select id, transcript, transcript_enc, cleaned_transcript, cleaned_transcript_enc, summary, summary_enc
       from public.entries
      where user_id = ${userId} and status = 'enriched' and source = 'take'
        and deleting_at is null
      order by created_at desc
      limit ${LATEST_TAKE_SCAN}
   `;
+  const { rows } = await openRows(userId, sealed, TAKE_TEXT, openerDeps);
   const calm = rows.find((r) => !detectCrisisSignal([r.cleaned_transcript, r.transcript, r.summary]).detected);
   return calm ?? rows[0] ?? null;
 }
 
-async function loadParts(userId: string, partIds: readonly string[]): Promise<PartRow[]> {
+/** The named parts, their text opened. Exported for the tests. */
+export async function loadParts(userId: string, partIds: readonly string[], openerDeps: OpenerDeps = {}): Promise<PartRow[]> {
   if (partIds.length === 0) return [];
-  return await sql<PartRow[]>`
-    select id, user_id, name, role_category, description, frequency
+  const rows = await sql<PartRow[]>`
+    select id, user_id, name, name_enc, role_category, description, description_enc, frequency
       from public.parts
      where user_id = ${userId} and id = any(${[...partIds]}::uuid[])
   `;
+  return (await openRows(userId, rows, PART_TEXT, openerDeps)).rows;
 }
 
-async function loadPersons(userId: string, personIds: readonly string[]): Promise<PersonRow[]> {
+/** The named persons, their text opened. Exported for the tests. */
+export async function loadPersons(userId: string, personIds: readonly string[], openerDeps: OpenerDeps = {}): Promise<PersonRow[]> {
   if (personIds.length === 0) return [];
-  return await sql<PersonRow[]>`
-    select id, name, kind, relationship, frequency
+  const rows = await sql<PersonRow[]>`
+    select id, name, name_enc, kind, relationship, relationship_enc, frequency
       from public.persons
      where user_id = ${userId} and id = any(${[...personIds]}::uuid[])
   `;
+  return (await openRows(userId, rows, PERSON_TEXT, openerDeps)).rows;
 }
 
 /** The account-scoped context every step shares. `entryId` is the latest take, or empty. */

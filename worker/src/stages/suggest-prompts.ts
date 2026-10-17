@@ -5,8 +5,15 @@ import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
 import { stageWriteFence } from "./entry-alive-fence.ts";
 import { detectCrisisSignal } from "../crisisSignal.ts";
-import { selectFollowUp, type FollowUpAppearance, type FollowUpSubject } from "./followUpSelection.ts";
-import type { Stage } from "./types.ts";
+import {
+  selectFollowUp,
+  transcriptQuote,
+  type FollowUpAppearance,
+  type FollowUpSubject,
+} from "./followUpSelection.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import {
   CATEGORY_GAP_PRIORITY,
   categoryGapIntent,
@@ -199,22 +206,95 @@ export function resolveSuggestions(
   return out;
 }
 
-export const suggestPromptsStage: Stage = {
+// Each sealed field this stage reads, by the result key its query selects it under, beside its
+// `<key>_enc` (decision 031 step 9b, GOO-1120). Opened through openRows; the plaintext is the
+// fallback until step 15.
+const PART_FIELDS = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+  summary: { table: "parts", column: "summary" },
+} as const;
+const PERSON_FIELDS = {
+  name: { table: "persons", column: "name" },
+  relationship: { table: "persons", column: "relationship" },
+  summary: { table: "persons", column: "summary" },
+} as const;
+const PROMPT_TEXT = { text: { table: "prompts", column: "text" } } as const;
+const PROMPT_PAYLOAD = { payload: { table: "prompts", column: "payload" } } as const;
+const PROMPT_TEXT_PAYLOAD = { ...PROMPT_TEXT, ...PROMPT_PAYLOAD } as const;
+const PART_APPEARANCE_FIELDS = {
+  subjectName: { table: "parts", column: "name" },
+  transcript: { table: "entries", column: "transcript" },
+  anchor: { table: "entry_parts", column: "quote" },
+} as const;
+const PERSON_APPEARANCE_FIELDS = {
+  subjectName: { table: "persons", column: "name" },
+  transcript: { table: "entries", column: "transcript" },
+  anchor: { table: "entry_persons", column: "context" },
+} as const;
+
+type Sealed<K extends string> = { [P in `${K}_enc`]: Uint8Array | null };
+
+/**
+ * A string field of a prompt's payload, or null: what `payload->>key` compared in SQL before the
+ * payload was sealed. Only an object has fields, and only a string can equal the values compared.
+ */
+export function payloadString(payload: unknown, key: string): string | null {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+  const value = (payload as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : null;
+}
+
+/**
+ * The parts and people the model reads, opened. A record whose name did not open is left out:
+ * the column is not null, so a null here is a failed open, and a nameless record is no anchor.
+ */
+export async function readSuggestRecords(
+  userId: string,
+  openerDeps: OpenerDeps = {},
+): Promise<{ parts: PartRow[]; persons: PersonRow[] }> {
+  const partRows = await sql<(PartRow & Sealed<keyof typeof PART_FIELDS>)[]>`
+    select id, name, name_enc, role_category, description, description_enc, summary, summary_enc, frequency
+      from public.parts
+     where user_id = ${userId}
+     order by frequency desc, last_seen desc nulls last limit 40
+  `;
+  // People only: the PEOPLE prompt section (and its person-phrased questions)
+  // shouldn't consume the non-person rows (pets/places since GOO-328, situations
+  // since GOO-461); kind-aware prompts for those are a follow-up.
+  const personRows = await sql<(PersonRow & Sealed<keyof typeof PERSON_FIELDS>)[]>`
+    select id, name, name_enc, relationship, relationship_enc, summary, summary_enc from public.persons
+     where user_id = ${userId} and kind = 'person'
+     order by frequency desc, last_mentioned desc nulls last limit 40
+  `;
+  const parts = (await openRows(userId, partRows, PART_FIELDS, openerDeps)).rows;
+  const persons = (await openRows(userId, personRows, PERSON_FIELDS, openerDeps)).rows;
+  return {
+    parts: parts.filter((p) => p.name !== null),
+    persons: persons.filter((m) => m.name !== null),
+  };
+}
+
+/** The newest MAX_ASKED enrich/gap_fill questions this user answered or dismissed, opened. */
+export async function readAskedPrompts(userId: string, openerDeps: OpenerDeps = {}): Promise<string[]> {
+  const rows = await sql<{ text: string | null; text_enc: Uint8Array | null }[]>`
+    select text, text_enc from public.prompts
+     where user_id = ${userId}
+       and status in ('answered', 'dismissed')
+       and type in ('enrich', 'gap_fill')
+     order by updated_at desc
+     limit ${MAX_ASKED}
+  `;
+  const opened = await openRows(userId, rows, PROMPT_TEXT, openerDeps);
+  return opened.rows.flatMap((r) => (r.text === null ? [] : [r.text]));
+}
+
+// `satisfies` rather than `: Stage` so tests can pass the opener's seam (GOO-1120); the pipeline
+// calls run(ctx) alone, and sealing then follows the environment.
+export const suggestPromptsStage = {
   name: "suggesting_prompts",
-  async run(ctx) {
-    const parts = await sql<PartRow[]>`
-      select id, name, role_category, description, summary, frequency from public.parts
-      where user_id = ${ctx.userId}
-      order by frequency desc, last_seen desc nulls last limit 40
-    `;
-    // People only: the PEOPLE prompt section (and its person-phrased questions)
-    // shouldn't consume the non-person rows (pets/places since GOO-328, situations
-    // since GOO-461); kind-aware prompts for those are a follow-up.
-    const persons = await sql<PersonRow[]>`
-      select id, name, relationship, summary from public.persons
-      where user_id = ${ctx.userId} and kind = 'person'
-      order by frequency desc, last_mentioned desc nulls last limit 40
-    `;
+  async run(ctx: StageContext, openerDeps: OpenerDeps = {}): Promise<void> {
+    const { parts, persons } = await readSuggestRecords(ctx.userId, openerDeps);
 
     // Questions this user has already dealt with (GOO-374). The stage deliberately preserves
     // answered/dismissed rows when it replaces the open set — but until now nothing read
@@ -225,15 +305,7 @@ export const suggestPromptsStage: Stage = {
     // "is this part still called that?" — and this stage will never regenerate one, so they
     // are pure noise. Left unfiltered they would also eat the MAX_ASKED budget and push out
     // the enrich/gap_fill history that is the whole point of the list.
-    const askedRows = await sql<{ text: string }[]>`
-      select text from public.prompts
-       where user_id = ${ctx.userId}
-         and status in ('answered', 'dismissed')
-         and type in ('enrich', 'gap_fill')
-       order by updated_at desc
-       limit ${MAX_ASKED}
-    `;
-    const asked = askedRows.map((r) => r.text);
+    const asked = await readAskedPrompts(ctx.userId, openerDeps);
 
     const raw = parts.length === 0 && persons.length === 0 ? null : await chat({
       model: config.models.analyze,
@@ -248,7 +320,7 @@ export const suggestPromptsStage: Stage = {
       ? []
       : dropAlreadyAsked(resolveSuggestions(parseSuggestions(raw), parts, persons), asked);
 
-    const followUp = await buildQuoteBackPrompt(ctx.userId, parts, ctx.entryId);
+    const followUp = await buildQuoteBackPrompt(ctx.userId, parts, ctx.entryId, openerDeps);
 
     // A category the user has no parts in cannot be asked about by the block above: every
     // question there is anchored in a record that exists, and this one has none. Counted
@@ -256,7 +328,7 @@ export const suggestPromptsStage: Stage = {
     // whole distribution, and the limit above is a context budget, not a sample (GOO-373).
     const gapPrompt = parts.length === 0 && persons.length === 0
       ? null
-      : await buildCategoryGapPrompt(ctx.userId);
+      : await buildCategoryGapPrompt(ctx.userId, openerDeps);
 
     // Don't wipe the existing open set on a failed/empty generation — only
     // replace when we actually have new prompts to write. A targeted prompt counts:
@@ -295,23 +367,28 @@ export const suggestPromptsStage: Stage = {
       }
     });
   },
-};
+} satisfies Stage;
 
 /**
  * Build at most one quote-back from the user's own, settled writing. The database joins are
  * owner-scoped at every edge; letters/imports are excluded in SQL, and the crisis detector plus
  * transcriptQuote verification below fail closed before any quote is stored in prompts.payload.
  */
-async function buildQuoteBackPrompt(
+export async function buildQuoteBackPrompt(
   userId: string,
   parts: readonly PartRow[],
   currentEntryId: string,
+  openerDeps: OpenerDeps = {},
 ): Promise<ReturnType<typeof selectFollowUp>> {
   const partIds = parts.map((part) => part.id);
-  const partRows = partIds.length === 0 ? [] : await sql<FollowUpAppearanceRow[]>`
+  // The subject's name, the transcript and the anchor are sealed: each is selected beside its
+  // sealed copy and opened below, and the not-null tests accept either copy (GOO-1120).
+  const partRows = partIds.length === 0 ? [] : await sql<SealedAppearanceRow[]>`
     with appearances as (
-      select p.id as "subjectId", 'part' as "subjectKind", p.name as "subjectName",
-             e.id as "entryId", e.transcript, ep.quote as anchor, e.created_at as "createdAt",
+      select p.id as "subjectId", 'part' as "subjectKind",
+             p.name as "subjectName", p.name_enc as "subjectName_enc",
+             e.id as "entryId", e.transcript, e.transcript_enc, ep.quote as anchor, ep.quote_enc as anchor_enc,
+             e.created_at as "createdAt",
              row_number() over (partition by p.id order by e.created_at desc) as recent_rank,
              row_number() over (partition by p.id order by e.created_at asc) as oldest_rank
         from public.entry_parts ep
@@ -321,18 +398,22 @@ async function buildQuoteBackPrompt(
          and ep.part_id = any(${partIds}::uuid[]) and e.id <> ${currentEntryId}::uuid
          and e.status = 'enriched' and e.letter_kind is null and e.import_id is null
          and e.deleting_at is null
-         and e.transcript is not null and ep.quote is not null
+         and (e.transcript is not null or e.transcript_enc is not null)
+         and (ep.quote is not null or ep.quote_enc is not null)
     )
-    select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"
+    select "subjectId", "subjectKind", "subjectName", "subjectName_enc", "entryId",
+           transcript, transcript_enc, anchor, anchor_enc, "createdAt"
       from appearances where recent_rank <= 2 or oldest_rank = 1
   `;
-  const personRows = await sql<FollowUpAppearanceRow[]>`
+  const personRows = await sql<SealedAppearanceRow[]>`
     with selected_subjects as (
       select id from public.persons where user_id = ${userId} and kind in ('person', 'situation')
        order by frequency desc, last_mentioned desc nulls last limit 40
     ), appearances as (
-      select p.id as "subjectId", p.kind as "subjectKind", p.name as "subjectName",
-             e.id as "entryId", e.transcript, ep.context as anchor, e.created_at as "createdAt",
+      select p.id as "subjectId", p.kind as "subjectKind",
+             p.name as "subjectName", p.name_enc as "subjectName_enc",
+             e.id as "entryId", e.transcript, e.transcript_enc, ep.context as anchor, ep.context_enc as anchor_enc,
+             e.created_at as "createdAt",
              row_number() over (partition by p.id order by e.created_at desc) as recent_rank,
              row_number() over (partition by p.id order by e.created_at asc) as oldest_rank
         from public.entry_persons ep
@@ -343,12 +424,22 @@ async function buildQuoteBackPrompt(
          and e.id <> ${currentEntryId}::uuid and e.status = 'enriched'
          and e.letter_kind is null and e.import_id is null
          and e.deleting_at is null
-         and e.transcript is not null and ep.context is not null
+         and (e.transcript is not null or e.transcript_enc is not null)
+         and (ep.context is not null or ep.context_enc is not null)
     )
-    select "subjectId", "subjectKind", "subjectName", "entryId", transcript, anchor, "createdAt"
+    select "subjectId", "subjectKind", "subjectName", "subjectName_enc", "entryId",
+           transcript, transcript_enc, anchor, anchor_enc, "createdAt"
       from appearances where recent_rank <= 2 or oldest_rank = 1
   `;
-  const rows = [...partRows, ...personRows].filter((row) =>
+  // Each opened row keeps the STORED plaintext transcript and anchor it was opened from (openRows
+  // returns its rows in order). Selection reads the opened values; the snippet written to the
+  // plaintext payload is quoted from the stored ones (storedQuote below).
+  const stored = [...partRows, ...personRows].map(({ transcript, anchor }) => ({ transcript, anchor }));
+  const opened = [
+    ...(await openRows(userId, partRows, PART_APPEARANCE_FIELDS, openerDeps)).rows,
+    ...(await openRows(userId, personRows, PERSON_APPEARANCE_FIELDS, openerDeps)).rows,
+  ].map((row, i) => ({ ...row, stored: stored[i] ?? { transcript: null, anchor: null } }));
+  const rows = opened.filter(isOpenedAppearance).filter((row) =>
     !detectCrisisSignal([row.transcript]).detected,
   );
   if (rows.length === 0) return null;
@@ -356,16 +447,8 @@ async function buildQuoteBackPrompt(
   const targetKey = (row: Pick<FollowUpAppearanceRow, "subjectKind" | "subjectId">) =>
     `${row.subjectKind === "part" ? "part" : "person"}:${row.subjectId}`;
   const subjectKeys = [...new Set(rows.map(targetKey))];
-  const historyRows = await sql<FollowUpHistoryRow[]>`
-    select target_kind, target_id, max(updated_at)::text as last_follow_up_at,
-           bool_or(status = 'dismissed') as retired
-      from public.prompts
-     where user_id = ${userId} and payload->>'source' = 'quote_back'
-       and target_id is not null and (target_kind || ':' || target_id::text) = any(${subjectKeys})
-     group by target_kind, target_id
-  `;
-  const history = new Map(historyRows.map((row) => [`${row.target_kind}:${row.target_id}`, row]));
-  const grouped = new Map<string, FollowUpAppearanceRow[]>();
+  const history = await readQuoteBackHistory(userId, subjectKeys, openerDeps);
+  const grouped = new Map<string, (typeof rows)[number][]>();
   for (const row of rows) {
     const key = targetKey(row);
     grouped.set(key, [...(grouped.get(key) ?? []), row]);
@@ -389,9 +472,108 @@ async function buildQuoteBackPrompt(
       retired: prior?.retired ?? false,
     };
     const selection = selectFollowUp(subject, new Date().toISOString());
-    if (selection) return selection;
+    if (!selection) continue;
+    // The chosen appearance: selectFollowUp keeps an entry's first row, so this one.
+    const chosen = appearances.find((row) => row.entryId === selection.sourceEntryId);
+    const quotedSnippet = chosen ? storedQuote(chosen.stored) : null;
+    if (quotedSnippet) return { ...selection, quotedSnippet };
   }
   return null;
+}
+
+/**
+ * The snippet a quote-back writes to `prompts.payload`, a plaintext column: transcriptQuote over
+ * the appearance's STORED plaintext transcript and anchor, never the opened ones. Decision 031
+ * never derives plaintext from a decrypted value (no-plaintext-derived-output); once the vault
+ * writes sealed-only values, a quote of an opened transcript would recreate plaintext the user
+ * never stored. Null when either is not stored as plaintext (sealed-only), when the stored
+ * transcript carries a crisis signal, or when the stored anchor is not in it: no quote-back then,
+ * and no fallback to the opened text. While sealing is off, and whenever the opened values are
+ * the stored ones, this is the quote selectFollowUp chose.
+ */
+export function storedQuote(stored: { transcript: string | null; anchor: string | null }): string | null {
+  if (stored.transcript === null || stored.anchor === null) return null;
+  if (detectCrisisSignal([stored.transcript]).detected) return null;
+  return transcriptQuote(stored.transcript, stored.anchor);
+}
+
+/** An appearance row as selected: its sealed fields beside their plaintext. */
+type SealedAppearanceRow = Omit<FollowUpAppearanceRow, "subjectName" | "transcript" | "anchor"> & {
+  subjectName: string | null;
+  transcript: string | null;
+  anchor: string | null;
+} & Sealed<"subjectName" | "transcript" | "anchor">;
+
+/**
+ * Whether an opened appearance has everything the SQL's not-null tests promised. A null here is a
+ * value that did not open; the row is left out as the plaintext query would have left it out.
+ */
+function isOpenedAppearance<R extends Omit<SealedAppearanceRow, `${string}_enc`>>(
+  row: R,
+): row is R & FollowUpAppearanceRow & { anchor: string } {
+  return row.subjectName !== null && row.transcript !== null && row.anchor !== null;
+}
+
+/**
+ * Each subject's quote-back history: when it was last asked, and whether it was ever dismissed.
+ *
+ * The `payload->>'source' = 'quote_back'` test moved into memory with the payload's seal
+ * (GOO-1120), and the grouping with it. The rows are bounded by the user and by `subjectKeys`,
+ * at most 80 subjects. `::varchar` rather than `::text` only so the sealed-reads guard does not
+ * read the cast as the prompts.text column; the two casts are the same output.
+ */
+async function readQuoteBackHistory(
+  userId: string,
+  subjectKeys: readonly string[],
+  openerDeps: OpenerDeps,
+): Promise<Map<string, FollowUpHistoryRow>> {
+  const rows = await sql<QuoteBackHistoryRow[]>`
+    select target_kind, target_id, updated_at, status, payload, payload_enc
+      from public.prompts
+     where user_id = ${userId} and (payload is not null or payload_enc is not null)
+       and target_id is not null and (target_kind || ':' || target_id::varchar) = any(${subjectKeys})
+  `;
+  const opened = await openRows(userId, rows, PROMPT_PAYLOAD, openerDeps);
+  return foldQuoteBackHistory(opened.rows);
+}
+
+interface QuoteBackHistoryRow {
+  target_kind: string;
+  target_id: string;
+  updated_at: Date | string;
+  status: string;
+  payload: unknown;
+  payload_enc: Uint8Array | null;
+}
+
+/**
+ * The aggregate the SQL used to compute, over opened rows: per `kind:id`, the newest
+ * `updated_at` of a quote-back prompt and whether any was dismissed. Rows of other sources, and
+ * rows whose time does not parse, are not quote-back history.
+ */
+export function foldQuoteBackHistory(
+  rows: readonly Omit<QuoteBackHistoryRow, "payload_enc">[],
+): Map<string, FollowUpHistoryRow> {
+  const folded = new Map<string, { kind: string; id: string; lastMs: number; retired: boolean }>();
+  for (const row of rows) {
+    if (payloadString(row.payload, "source") !== "quote_back") continue;
+    const ms = new Date(row.updated_at).getTime();
+    if (!Number.isFinite(ms)) continue;
+    const key = `${row.target_kind}:${row.target_id}`;
+    const prior = folded.get(key);
+    folded.set(key, {
+      kind: row.target_kind,
+      id: row.target_id,
+      lastMs: Math.max(prior?.lastMs ?? ms, ms),
+      retired: (prior?.retired ?? false) || row.status === "dismissed",
+    });
+  }
+  return new Map(
+    [...folded].map(([key, h]) => [
+      key,
+      { target_kind: h.kind, target_id: h.id, last_follow_up_at: new Date(h.lastMs).toISOString(), retired: h.retired },
+    ]),
+  );
 }
 
 /**
@@ -440,6 +622,7 @@ export async function insertCategoryGapPrompt(
  */
 export async function buildCategoryGapPrompt(
   userId: string,
+  openerDeps: OpenerDeps = {},
 ): Promise<{ text: string; intent: ReturnType<typeof categoryGapIntent> } | null> {
   const rows = await sql<{ role_category: string; n: number }[]>`
     select role_category, count(*)::int as n from public.parts
@@ -463,14 +646,24 @@ export async function buildCategoryGapPrompt(
   // than the redundant rows this reads. CATEGORY_PROMPTS is asserted globally unique for
   // the same reason, so in practice the two behave identically and only diverge if that
   // invariant is ever broken; this is the side to be on when it is.
-  const askedGapRows = await sql<{ text: string }[]>`
-    select text from public.prompts
+  //
+  // The payload is sealed, so the `payload->>'kind'` test runs in memory after opening
+  // (GOO-1120). The rows are this user's settled prompts that carry a payload: still unbounded,
+  // and wider than before only by the other payload kinds (quote-backs), a handful per subject.
+  const askedGapRows = await sql<
+    { text: string | null; text_enc: Uint8Array | null; payload: unknown; payload_enc: Uint8Array | null }[]
+  >`
+    select text, text_enc, payload, payload_enc from public.prompts
      where user_id = ${userId}
        and status in ('answered', 'dismissed')
-       and payload->>'kind' = 'role_category_gap'
+       and (payload is not null or payload_enc is not null)
   `;
+  const opened = await openRows(userId, askedGapRows, PROMPT_TEXT_PAYLOAD, openerDeps);
+  const askedGap = opened.rows.flatMap((r) =>
+    r.text !== null && payloadString(r.payload, "kind") === "role_category_gap" ? [r.text] : [],
+  );
 
-  const text = pickCategoryPrompt(category, askedGapRows.map((r) => r.text), normalizePromptText);
+  const text = pickCategoryPrompt(category, askedGap, normalizePromptText);
   if (!text) return null;
 
   return { text, intent: categoryGapIntent(category) };

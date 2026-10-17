@@ -602,7 +602,8 @@ export async function withholdCompletedTranscription(
              analysis_error = null,
              analysis_error_code = null
        where id = ${entryId}
-         and transcript is null
+         -- Not written yet, in either copy (GOO-1120): the sealed one outlives the plaintext.
+         and transcript is null and transcript_enc is null
          and transcript_provider_id = ${transcriptId}
          and (
            status = 'transcribing'

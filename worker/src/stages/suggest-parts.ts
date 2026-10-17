@@ -18,6 +18,9 @@ import {
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import type { Stage, StageContext } from "./types.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import { preloadedOpenerDeps } from "../sealing/preload.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 
 /**
  * suggest-parts (GOO-785, decision 020): the post-enrichment stage that turns a suggest-only
@@ -83,6 +86,14 @@ interface PartRow {
   name_aliases: string[];
 }
 
+/** The sealed fields each read opens (GOO-1120). Suggestions are opened under the entry's owner. */
+const PART_NAMES = {
+  name: { table: "parts", column: "name" },
+  name_aliases: { table: "parts", column: "name_aliases" },
+} as const;
+
+const PART_NAME = { name: { table: "parts", column: "name" } } as const;
+
 async function loadBatch(entryId: string): Promise<ImportBatch | null> {
   const rows = await sql<{ import_id: string; source_kind: string; entry_count: number }[]>`
     select i.id as import_id, i.source_kind, i.entry_count
@@ -104,33 +115,34 @@ async function loadRunState(importId: string, entryId: string): Promise<{ settle
   return rows[0] ?? { settled: false, dismissed: false };
 }
 
-async function loadParts(db: any, userId: string, limit: number): Promise<PartRow[]> {
-  return await db`
-    select id, name, canonical_name, name_aliases
+async function loadParts(db: any, userId: string, limit: number, openerDeps: OpenerDeps): Promise<PartRow[]> {
+  const rows: (PartRow & { name_enc: Uint8Array | null; name_aliases_enc: Uint8Array | null })[] = await db`
+    select id, name, name_enc, canonical_name, name_aliases, name_aliases_enc
       from public.parts where user_id = ${userId}
      order by frequency desc, last_seen desc nulls last
      limit ${limit}
   `;
+  return (await openRows(userId, rows, PART_NAMES, openerDeps)).rows;
 }
 
 /** Context only: a failure means asking without the names, never a failed stage. */
-async function loadPartNames(userId: string): Promise<string[]> {
+async function loadPartNames(userId: string, openerDeps: OpenerDeps): Promise<string[]> {
   try {
-    return (await loadParts(sql, userId, PROMPT_PART_NAMES)).map((p) => p.name);
+    return (await loadParts(sql, userId, PROMPT_PART_NAMES, openerDeps)).map((p) => p.name);
   } catch (e) {
     console.warn("suggest-parts: part names unavailable; asking without them", e);
     return [];
   }
 }
 
-async function extract(ctx: StageContext, batch: ImportBatch): Promise<Settlement> {
+async function extract(ctx: StageContext, batch: ImportBatch, openerDeps: OpenerDeps): Promise<Settlement> {
   const text = ctx.cleanedTranscript ?? ctx.transcript;
   let raw: string;
   try {
     raw = await chat({
       model: config.models.analyze,
       system: SUGGEST_PARTS_SYSTEM,
-      user: buildSuggestUser(text, await loadPartNames(ctx.userId)),
+      user: buildSuggestUser(text, await loadPartNames(ctx.userId, openerDeps)),
       temperature: 0.3,
       maxTokens: 2048,
       json: true,
@@ -194,15 +206,21 @@ async function writeDraft(
   entryId: string,
   draft: PartSuggestionDraft,
   parts: KnownPart[],
+  openerDeps: OpenerDeps,
 ): Promise<void> {
-  const rows: SuggestionRow[] = await tx`
-    select id, status, name, canonical_name, role_category, description, triggers, beliefs,
-           confidence, evidence, existing_part_id, resolved_part_id
+  const sealed: SuggestionRow[] = await tx`
+    select id, status, name, name_enc, canonical_name, role_category, description, description_enc,
+           triggers, triggers_enc, beliefs, beliefs_enc, confidence, evidence, evidence_enc,
+           existing_part_id, resolved_part_id
       from public.part_suggestions where run_id = ${runId} and canonical_name = ${draft.canonicalName}
        for update
   `;
-  const row = rows[0];
-  if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft);
+  // The plaintext columns below merge over the STORED PLAINTEXT only: decision 031 never derives
+  // plaintext from a decrypted value (no-plaintext-derived-output). The sealed copies are left to
+  // the sealer, which redoes them from this plaintext; the same-statement sealed merge comes with
+  // GOO-1031. The _enc columns are selected so that step can use them.
+  const row: SuggestionRow | undefined = sealed[0];
+  if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft, openerDeps);
   // Dismissed: the user said no to this name, and a later entry does not reopen it.
   if (row && row.status !== "open") return;
   const merged = mergeDraft(row ? toStored(row) : null, draft, entryId, matchExistingPart(draft.canonicalName, parts));
@@ -213,7 +231,7 @@ async function writeDraft(
              triggers = ${merged.triggers}::text[], beliefs = ${merged.beliefs}::text[],
              evidence = ${evidenceJson(merged)}::text::jsonb, confidence = ${merged.confidence},
              existing_part_id = ${merged.existingPartId}
-       where id = ${row.id}
+       where id = ${row.id} and user_id = ${owner}
     `;
     return;
   }
@@ -240,22 +258,25 @@ async function linkToConfirmed(
   entryId: string,
   row: SuggestionRow,
   draft: PartSuggestionDraft,
+  openerDeps: OpenerDeps,
 ): Promise<void> {
   if (row.resolved_part_id === null) return;
-  const parts: { id: string; name: string; role_category: SuggestionRole }[] = await tx`
-    select id, name, role_category from public.parts where id = ${row.resolved_part_id} and user_id = ${owner}
+  const parts: { id: string; name: string; name_enc: Uint8Array | null; role_category: SuggestionRole }[] = await tx`
+    select id, name, name_enc, role_category from public.parts where id = ${row.resolved_part_id} and user_id = ${owner}
   `;
-  const part = parts[0];
+  const part = (await openRows(owner, parts, PART_NAME, openerDeps)).rows[0];
   if (!part) return;
   const linked = await tx`
     select 1 from public.entry_parts where entry_id = ${entryId} and part_id = ${part.id}
   `;
   if (linked.length > 0) return;
-  // By the part's current name, which reconcile_part resolves to this part by canonical name.
+  // By the part's current STORED name, which reconcile_part resolves to this part by canonical
+  // name. Not the opened one: reconcile_part may insert p_name into parts.name, a plaintext column.
   // Its current role, too: the user confirmed a part, not this entry's reading of its role.
+  const storedName = parts[0]?.name ?? part.name;
   await tx`
     select part_id from public.reconcile_part(
-      ${owner}, ${entryId}, ${part.name}, ${part.role_category}::public.role_category, null, null, ${draft.quote}, null)
+      ${owner}, ${entryId}, ${storedName}, ${part.role_category}::public.role_category, null, null, ${draft.quote}, null)
   `;
   await tx`
     update public.parts
@@ -266,60 +287,74 @@ async function linkToConfirmed(
   `;
   const merged = mergeDraft(toStored(row), draft, entryId, row.existing_part_id);
   await tx`
-    update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb where id = ${row.id}
+    update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb
+     where id = ${row.id} and user_id = ${owner}
   `;
 }
 
-async function settle(ctx: StageContext, batch: ImportBatch, settlement: Settlement): Promise<void> {
+async function settle(
+  ctx: StageContext,
+  batch: ImportBatch,
+  settlement: Settlement,
+  openerDeps: OpenerDeps = {},
+): Promise<void> {
   const generation = ctx.deliveryGeneration ?? null;
-  await writeUnderEntryOwner(ctx.entryId, ctx.userId, undefined, async (tx, owner) => {
-    // A reanalysis that started meanwhile owns the entry now; its own delivery settles it.
-    if (generation !== null) {
-      const newer = await tx`
-        select 1 from public.pipeline_jobs where entry_id = ${ctx.entryId} and attempt <> ${generation}::int
-      `;
-      if (newer.length > 0) return;
-    }
-    await tx`
-      insert into public.part_suggestion_runs (user_id, source_kind, import_id, entry_count, extractor_version)
-      values (${owner}, ${batch.sourceKind}, ${batch.importId}, ${batch.entryCount}, ${EXTRACTOR_VERSION})
-      on conflict (import_id) do nothing
-    `;
-    const runs: { id: string; dismissed: boolean }[] = await tx`
-      select id, dismissed_at is not null as dismissed from public.part_suggestion_runs where import_id = ${batch.importId}
-    `;
-    const run = runs[0];
-    if (!run) return;
-    // Settled already, unless as 'failed': that entry's text was never read, so this delivery
-    // replaces the row below.
-    const done = await tx`
-      select 1 from public.part_suggestion_run_entries
-       where run_id = ${run.id} and entry_id = ${ctx.entryId} and outcome <> 'failed'
-    `;
-    if (done.length > 0) return;
-
-    // Dismissed while the model was answering: the user has closed the batch, so take nothing.
-    const outcome: SuggestionOutcome = run.dismissed && settlement.outcome === "suggested" ? "skipped" : settlement.outcome;
-    if (outcome === "suggested") {
-      // Matched under the owner re-read above, not ctx.userId: a claim during the model call
-      // moved the parts with the entry.
-      const parts: KnownPart[] = (await loadParts(tx, owner, MATCH_PARTS)).map((p) => ({
-        id: p.id,
-        canonicalName: p.canonical_name,
-        aliases: p.name_aliases ?? [],
-      }));
-      for (const draft of settlement.drafts) {
-        await writeDraft(tx, owner, run.id, batch, ctx.entryId, draft, parts);
+  // GOO-1120: the parts and suggestions read below are sealed. Their keys load here, before the
+  // account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts). Should a claim have moved
+  // the entry meanwhile, the new owner's values fall back to their plaintext.
+  const keys = await preloadedOpenerDeps(ctx.userId, ["parts", "part_suggestions"], openerDeps);
+  try {
+    await writeUnderEntryOwner(ctx.entryId, ctx.userId, undefined, async (tx, owner) => {
+      // A reanalysis that started meanwhile owns the entry now; its own delivery settles it.
+      if (generation !== null) {
+        const newer = await tx`
+          select 1 from public.pipeline_jobs where entry_id = ${ctx.entryId} and attempt <> ${generation}::int
+        `;
+        if (newer.length > 0) return;
       }
-    }
-    await tx`
-      insert into public.part_suggestion_run_entries (run_id, entry_id, user_id, outcome)
-      values (${run.id}, ${ctx.entryId}, ${owner}, ${outcome})
-      on conflict (run_id, entry_id) do update
-        set outcome = excluded.outcome, created_at = now()
-        where part_suggestion_run_entries.outcome = 'failed'
-    `;
-  }, ctx.contentEpoch);
+      await tx`
+        insert into public.part_suggestion_runs (user_id, source_kind, import_id, entry_count, extractor_version)
+        values (${owner}, ${batch.sourceKind}, ${batch.importId}, ${batch.entryCount}, ${EXTRACTOR_VERSION})
+        on conflict (import_id) do nothing
+      `;
+      const runs: { id: string; dismissed: boolean }[] = await tx`
+        select id, dismissed_at is not null as dismissed from public.part_suggestion_runs where import_id = ${batch.importId}
+      `;
+      const run = runs[0];
+      if (!run) return;
+      // Settled already, unless as 'failed': that entry's text was never read, so this delivery
+      // replaces the row below.
+      const done = await tx`
+        select 1 from public.part_suggestion_run_entries
+         where run_id = ${run.id} and entry_id = ${ctx.entryId} and outcome <> 'failed'
+      `;
+      if (done.length > 0) return;
+
+      // Dismissed while the model was answering: the user has closed the batch, so take nothing.
+      const outcome: SuggestionOutcome = run.dismissed && settlement.outcome === "suggested" ? "skipped" : settlement.outcome;
+      if (outcome === "suggested") {
+        // Matched under the owner re-read above, not ctx.userId: a claim during the model call
+        // moved the parts with the entry.
+        const parts: KnownPart[] = (await loadParts(tx, owner, MATCH_PARTS, keys)).map((p) => ({
+          id: p.id,
+          canonicalName: p.canonical_name,
+          aliases: p.name_aliases ?? [],
+        }));
+        for (const draft of settlement.drafts) {
+          await writeDraft(tx, owner, run.id, batch, ctx.entryId, draft, parts, keys);
+        }
+      }
+      await tx`
+        insert into public.part_suggestion_run_entries (run_id, entry_id, user_id, outcome)
+        values (${run.id}, ${ctx.entryId}, ${owner}, ${outcome})
+        on conflict (run_id, entry_id) do update
+          set outcome = excluded.outcome, created_at = now()
+          where part_suggestion_run_entries.outcome = 'failed'
+      `;
+    }, ctx.contentEpoch);
+  } finally {
+    keys.release();
+  }
 }
 
 /**
@@ -353,7 +388,7 @@ async function settleAfterThrow(ctx: StageContext, batch: ImportBatch, err: unkn
   throw err;
 }
 
-async function runForBatch(ctx: StageContext, batch: ImportBatch): Promise<void> {
+async function runForBatch(ctx: StageContext, batch: ImportBatch, openerDeps: OpenerDeps): Promise<void> {
   const state = await loadRunState(batch.importId, ctx.entryId);
   if (state.settled) return;
   if (state.dismissed) return settle(ctx, batch, { outcome: "skipped", drafts: [] });
@@ -361,20 +396,23 @@ async function runForBatch(ctx: StageContext, batch: ImportBatch): Promise<void>
   if (detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected) {
     return settle(ctx, batch, { outcome: "crisis", drafts: [] });
   }
-  await settle(ctx, batch, await extract(ctx, batch));
+  await settle(ctx, batch, await extract(ctx, batch, openerDeps), openerDeps);
+}
+
+/** The stage's body; `openerDeps` is how its sealed reads are opened (GOO-1120), for tests. */
+export async function runSuggestParts(ctx: StageContext, openerDeps: OpenerDeps = {}): Promise<void> {
+  if (!isSuggestOnlySource(ctx.importSourceKind)) return;
+  const batch = await loadBatch(ctx.entryId);
+  // The batch's own class decides, not the context's copy of it.
+  if (batch === null || !isSuggestOnlySource(batch.sourceKind)) return;
+  try {
+    await runForBatch(ctx, batch, openerDeps);
+  } catch (err) {
+    await settleAfterThrow(ctx, batch, err);
+  }
 }
 
 export const suggestPartsStage: Stage = {
   name: SUGGEST_PARTS_STAGE_NAME,
-  async run(ctx) {
-    if (!isSuggestOnlySource(ctx.importSourceKind)) return;
-    const batch = await loadBatch(ctx.entryId);
-    // The batch's own class decides, not the context's copy of it.
-    if (batch === null || !isSuggestOnlySource(batch.sourceKind)) return;
-    try {
-      await runForBatch(ctx, batch);
-    } catch (err) {
-      await settleAfterThrow(ctx, batch, err);
-    }
-  },
+  run: (ctx) => runSuggestParts(ctx),
 };

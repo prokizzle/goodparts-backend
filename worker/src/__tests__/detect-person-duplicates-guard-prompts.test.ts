@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import * as stage from "../stages/detect-person-duplicates.ts";
-import type { ConfirmedPersonPair, DupPerson } from "../stages/detect-person-duplicates.ts";
+import type { ConfirmedPersonPair, LoadedDupPerson } from "../stages/detect-person-duplicates.ts";
 
 // GOO-938: reconcile_person queues its own person disambiguate prompt when it refuses a
 // relationship-only fold (payload.source = 'relationship_guard'). The duplicate stage replaces its
@@ -17,10 +17,11 @@ type Exclude = (confirmed: ConfirmedPersonPair[], askedPairs: AskedPair[]) => Co
 const excludePairsAlreadyAsked = (stage as unknown as { excludePairsAlreadyAsked?: Exclude })
   .excludePairsAlreadyAsked;
 
-function person(id: string, name: string, relationship: string | null): DupPerson {
+function person(id: string, name: string, relationship: string | null): LoadedDupPerson {
   return {
     id,
     name,
+    stored_name: name,
     canonical_name: name.toLowerCase().replace(/\s+/g, "_"),
     relationship,
     frequency: 1,
@@ -29,7 +30,7 @@ function person(id: string, name: string, relationship: string | null): DupPerso
   };
 }
 
-function pair(a: DupPerson, b: DupPerson): ConfirmedPersonPair {
+function pair(a: LoadedDupPerson, b: LoadedDupPerson): ConfirmedPersonPair {
   return { a, b, suggestedName: a.name, confidence: 0.8, reason: "synthetic" };
 }
 

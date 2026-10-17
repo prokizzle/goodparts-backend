@@ -9,13 +9,15 @@ import {
   buildDuplicateUser,
   parseDuplicateResults,
   resolveConfirmed,
-  type DupPart,
+  type LoadedDupPart,
   type CandidatePair,
 } from "../stages/detect-duplicates.ts";
 
-function part(p: Partial<DupPart> & { id: string }): DupPart {
+function part(p: Partial<LoadedDupPart> & { id: string }): LoadedDupPart {
   return {
     name: p.name ?? p.id,
+    // The loader's stored plaintext name; the same as the opened one unless a test says otherwise.
+    stored_name: p.stored_name ?? p.name ?? p.id,
     canonical_name: p.canonical_name ?? (p.name ?? p.id).toLowerCase().replace(/\s+/g, "_"),
     role_category: p.role_category ?? "UNKNOWN",
     description: p.description ?? null,
@@ -108,7 +110,7 @@ describe("selectCandidatePairs", () => {
 
 describe("buildDuplicateUser", () => {
   it("numbers pairs and shows (none) for missing descriptions", () => {
-    const pairs: CandidatePair[] = [
+    const pairs: CandidatePair<LoadedDupPart>[] = [
       { a: part({ id: "a", name: "The Critic", role_category: "MANAGER", description: "judges me" }), b: part({ id: "b", name: "Inner Critic", role_category: "MANAGER" }), score: 0.6 },
     ];
     const out = buildDuplicateUser(pairs);
@@ -145,7 +147,7 @@ describe("parseDuplicateResults", () => {
 });
 
 describe("resolveConfirmed", () => {
-  const pairs: CandidatePair[] = [
+  const pairs: CandidatePair<LoadedDupPart>[] = [
     { a: part({ id: "a", name: "The Critic" }), b: part({ id: "b", name: "Inner Critic" }), score: 0.6 },
     { a: part({ id: "c", name: "Wanderer" }), b: part({ id: "d", name: "Explorer" }), score: 0.5 },
   ];

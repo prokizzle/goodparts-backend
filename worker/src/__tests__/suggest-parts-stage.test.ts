@@ -24,9 +24,13 @@ const h = vi.hoisted(() => {
     calls: [] as { text: string; values: unknown[] }[],
     /** The owner writeUnderEntryOwner hands the write, when a test moves the entry. */
     owner: null as string | null,
+    /** True while writeUnderEntryOwner's write runs: the account lock is held. */
+    inLock: false,
     respond: (_text: string, _values: unknown[]): unknown[] => [],
   };
   function tag(strings: TemplateStringsArray, ...values: unknown[]): Promise<unknown[]> {
+    // `sql(identifier)` is a fragment, not a query: hand it back to the template it goes into.
+    if (!Array.isArray(strings)) return strings as unknown as Promise<unknown[]>;
     const text = strings.join("?").replace(/\s+/g, " ").trim();
     state.calls.push({ text, values });
     return Promise.resolve(state.respond(text, values));
@@ -39,14 +43,22 @@ vi.mock("../llm.ts", () => ({ chat: vi.fn() }));
 vi.mock("../stages/entry-owner-lock.ts", () => ({
   writeUnderEntryOwner: vi.fn(
     async (_entryId: string, guessed: string, _attempt: number | undefined, write: (tx: unknown, owner: string) => Promise<void>) => {
-      await write(h.tag, h.state.owner ?? guessed);
+      h.state.inLock = true;
+      try {
+        await write(h.tag, h.state.owner ?? guessed);
+      } finally {
+        h.state.inLock = false;
+      }
     },
   ),
 }));
 
 import { chat } from "../llm.ts";
 import { writeUnderEntryOwner } from "../stages/entry-owner-lock.ts";
-import { SUGGEST_PARTS_STAGE_NAME, suggestPartsStage } from "../stages/suggest-parts.ts";
+import { runSuggestParts, SUGGEST_PARTS_STAGE_NAME, suggestPartsStage } from "../stages/suggest-parts.ts";
+import { sealText } from "../crypto/field.ts";
+import { KeySet } from "../crypto/keyset.ts";
+import { FIXED_DEK, USER_A } from "./crypto/fakes.ts";
 import { EXTRACTOR_VERSION } from "../part-suggestions/types.ts";
 import type { StageContext } from "../stages/types.ts";
 
@@ -67,6 +79,8 @@ interface World {
 let world: World;
 
 function respond(text: string): unknown[] {
+  // GOO-1120: the key versions preloaded before the account lock (sealing/preload.ts).
+  if (text.includes("select distinct key_version from")) return [{ key_version: 1 }];
   if (text.includes("from public.entries e join public.entry_imports i")) {
     return world.batch ? [{ import_id: IMPORT, source_kind: world.sourceKind, entry_count: 3 }] : [];
   }
@@ -281,7 +295,7 @@ describe("writing suggestions", () => {
     expect(update?.values).toEqual([
       "MANAGER", "keeps you working", ["praise", "deadlines"], ["rest is lazy"],
       JSON.stringify([{ entry_id: "e-0", quote: "earlier" }, { entry_id: "e-1", quote: "would not let me rest" }]),
-      0.9, null, "s-1",
+      0.9, null, "s-1", "u-1",
     ]);
   });
 
@@ -521,7 +535,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     expect(evidence?.text).toContain("set evidence =");
     expect(evidence?.values).toEqual([
       JSON.stringify([{ entry_id: "e-0", quote: "earlier" }, { entry_id: "e-1", quote: "would not let me rest" }]),
-      "s-1",
+      "s-1", "u-owner",
     ]);
     expect(outcomeOf(ledger()[0])).toBe("suggested");
   });
@@ -549,5 +563,89 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     await suggestPartsStage.run(ctx());
     expect(calls().some((c) => c.text.includes("reconcile_part("))).toBe(false);
     expect(suggestionWrites()).toEqual([]);
+  });
+});
+
+describe("sealed reads (GOO-1120)", () => {
+  const keys = KeySet.fromDek(FIXED_DEK, USER_A, 1);
+  const withKeys = { enabled: true, keysFor: async () => keys };
+  const seal = (table: string, column: string, text: string) => sealText(keys, { table, column }, text);
+  const critic = { name: "The Critic", roleCategory: "MANAGER", description: "keeps you working", triggers: ["deadlines"],
+    beliefs: ["rest is lazy"], quote: "would not let me rest", confidence: 0.8 };
+
+  it("shows the model the parts' opened names, and matches against their opened aliases", async () => {
+    world.parts = [{
+      id: "p-1", canonical_name: "the_planner", name: "stale name", name_enc: seal("parts", "name", "The Planner"),
+      name_aliases: [], name_aliases_enc: seal("parts", "name_aliases", '["The Critic"]'),
+    } as World["parts"][number]];
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+
+    const read = calls().find((c) => c.text.includes("from public.parts where user_id"));
+    expect(read?.text).toContain("name_enc");
+    expect(read?.text).toContain("name_aliases_enc");
+    expect(vi.mocked(chat).mock.calls[0]?.[0].user).toContain("- The Planner");
+    expect(vi.mocked(chat).mock.calls[0]?.[0].user).not.toContain("stale name");
+    // The sealed alias matched the draft, so the new suggestion adds to the existing part.
+    const [insert] = suggestionWrites();
+    expect(insert?.values[insert.values.length - 1]).toBe("p-1");
+  });
+
+  it("loads every key before the account lock, and none under it", async () => {
+    world.parts = [{
+      id: "p-1", canonical_name: "the_planner", name: "stale name", name_enc: seal("parts", "name", "The Planner"),
+      name_aliases: [], name_aliases_enc: null,
+    } as World["parts"][number]];
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    const underLock: boolean[] = [];
+    const keysFor = vi.fn(async () => {
+      underLock.push(h.state.inLock);
+      return keys;
+    });
+    await runSuggestParts(ctx({ userId: USER_A }), { enabled: true, keysFor });
+    expect(underLock.length).toBeGreaterThan(0);
+    expect(underLock.every((held) => !held)).toBe(true);
+  });
+
+  it("merges the plaintext columns over the stored plaintext, never over the opened copy", async () => {
+    world.suggestion = {
+      id: "s-1", status: "open", name: "The Critic", name_enc: null, canonical_name: "the_critic", role_category: "MANAGER",
+      description: null, description_enc: seal("part_suggestions", "description", "sealed note"),
+      triggers: [], triggers_enc: seal("part_suggestions", "triggers", '["praise"]'), beliefs: [], beliefs_enc: null,
+      confidence: 0.9, evidence: [], evidence_enc: seal("part_suggestions", "evidence", '[{"entry_id":"e-0","quote":"earlier"}]'),
+      existing_part_id: null,
+    };
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+
+    const read = calls().find((c) => c.text.includes("from public.part_suggestions where run_id"));
+    for (const col of ["name_enc", "description_enc", "triggers_enc", "beliefs_enc", "evidence_enc"]) expect(read?.text).toContain(col);
+    const [update] = suggestionWrites();
+    // Only stored plaintext and this draft reach the plaintext columns (decision 031: no
+    // plaintext is ever derived from a decrypted value), and the write names its owner.
+    expect(update?.values.slice(1, 5)).toEqual([
+      "keeps you working", ["deadlines"], ["rest is lazy"],
+      JSON.stringify([{ entry_id: "e-1", quote: "would not let me rest" }]),
+    ]);
+    expect(JSON.stringify(update?.values)).not.toMatch(/sealed note|praise|earlier/);
+    expect(update?.text).toMatch(/and user_id = \?/);
+  });
+
+  it("links a confirmed suggestion's entry by the part's stored name, never the opened one", async () => {
+    world.suggestion = {
+      id: "s-1", status: "confirmed", name: "The Critic", canonical_name: "the_critic", role_category: "MANAGER",
+      description: null, triggers: [], beliefs: [], confidence: 0.9, evidence: [], existing_part_id: null,
+      resolved_part_id: "p-critic",
+    };
+    h.state.respond = (text) =>
+      text.includes("from public.parts where id =")
+        ? [{ id: "p-critic", name: "stale", name_enc: seal("parts", "name", "Critic"), role_category: "PROTECTOR" }]
+        : respond(text);
+    vi.mocked(chat).mockResolvedValue(answer([critic]));
+    await runSuggestParts(ctx({ userId: USER_A }), withKeys);
+
+    expect(calls().find((c) => c.text.includes("from public.parts where id ="))?.text).toContain("name_enc");
+    // reconcile_part may insert p_name into parts.name, so it gets the stored plaintext.
+    expect(calls().find((c) => c.text.includes("public.reconcile_part("))?.values[2]).toBe("stale");
   });
 });

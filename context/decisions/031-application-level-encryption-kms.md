@@ -301,6 +301,30 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
   KMS outage degrades nothing today. Recall alone treats an unreadable value with no plaintext as
   `lookup_failed`, never as a missing row. Step 15 removes the fallback with the columns.
 
+## Implementation notes (GOO-1120) — 2026-10-17: step 9b, reads, and what "decrypted-derived" means
+
+- **Every worker read of a sealed column goes through the opener.** `sealing/open-rows.ts` opens a
+  query's sealed fields, with plaintext as the step-15 fallback. `sealed-reads-guard.test.ts` fails
+  on a template that reads a sealed column without its `_enc`. Keys for a locked transaction load
+  before the lock, as the caller's own copies (`sealing/preload.ts`).
+- **Line 36, during the dual shape.** A plaintext column is written only from plaintext sources:
+  stored plaintext, user input, or new model output, which the sealer seals. An opened value is
+  never copied into one, verbatim or by a deterministic transform (a name in a sentence, an
+  excerpt, a fallback, a list of titles). Once the vault writes sealed-only values (GOO-1121, step
+  13), such a copy would recreate plaintext the user never stored. Opened values still drive
+  decisions, ranking and model prompts.
+- **Review fixes applied that rule at these sites.** Each carries the stored plaintext beside the
+  opened value, or lets SQL copy the stored column:
+  - the suggest-parts merges;
+  - the memory summary fallback;
+  - `memory.key_insights`;
+  - analyze's label path;
+  - the duplicate and rename prompt texts;
+  - the quote-back snippet;
+  - cleanup's transcript fallback.
+- **One channel left (GOO-1139).** Model output that echoes the opened names it was shown. It is
+  harmless until opened and stored text can differ.
+
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 
 - **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in

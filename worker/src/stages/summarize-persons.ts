@@ -9,6 +9,8 @@ import { canonicalize, mapWithConcurrency } from "../util.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import type { Stage } from "./types.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 
 // GOO-459: register follows kind. Pets and places used to get the person
 // prompt ("a person's role in the user's inner world") — a dog summarized as
@@ -57,8 +59,20 @@ export interface PersonRow {
 
 interface MentionRow {
   context: string | null;
+  context_enc: Uint8Array | null;
   triggered_parts: string[];
+  triggered_parts_enc: Uint8Array | null;
 }
+
+const MENTION_FIELDS = {
+  context: { table: "entry_persons", column: "context" },
+  triggered_parts: { table: "entry_persons", column: "triggered_parts" },
+} as const;
+
+const PERSON_FIELDS = {
+  name: { table: "persons", column: "name" },
+  relationship: { table: "persons", column: "relationship" },
+} as const;
 
 export interface SummaryPromptInput {
   subjectName: string;
@@ -120,6 +134,8 @@ export class PersonRebuildUnusableError extends Error {
 export interface SummarizePersonsOptions {
   /** The resynthesis: a person with mentions whose reply has no usable summary is failed, not skipped. */
   requireSummary?: boolean;
+  /** How the sealed mentions are opened (GOO-1120); tests inject keys. */
+  openerDeps?: OpenerDeps;
 }
 
 /** A person's new summary, ready to write. */
@@ -133,22 +149,24 @@ interface PersonSummary {
  *  It writes nothing: summarizePersons writes every summary in one fenced transaction. */
 async function summarizeOnePersonUnguarded(
   person: PersonRow,
+  ownerId: string,
   roster: string | null,
-  requireSummary: boolean,
+  { requireSummary = false, openerDeps = {} }: SummarizePersonsOptions,
 ): Promise<PersonSummary | null> {
   const cn = canonicalize(person.name);
   if (!cn) return null; // skip non-canonicalizable names (matches the Firestore backend)
 
   // Recent mention contexts for this person across all of the user's entries. GOO-1040: never
   // from an entry being deleted (deleting_at set); a deleted one's mentions cascaded with it.
-  const mentionRows = await sql<MentionRow[]>`
-    select ep.context, ep.triggered_parts
+  const sealedRows = await sql<MentionRow[]>`
+    select ep.context, ep.triggered_parts, ep.context_enc, ep.triggered_parts_enc
     from public.entry_persons ep
     join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-    where ep.person_id = ${person.id} and ep.context is not null
+    where ep.person_id = ${person.id} and (ep.context is not null or ep.context_enc is not null)
     order by ep.created_at desc
     limit ${MAX_MENTIONS}
   `;
+  const mentionRows = (await openRows(ownerId, sealedRows, MENTION_FIELDS, openerDeps)).rows;
 
   const mentions = mentionRows
     .filter((m) => m.context && m.context.trim().length > 0)
@@ -217,10 +235,11 @@ async function summarizeOnePerson(
   person: PersonRow,
   ctx: WriteFenceContext,
   roster: string | null,
-  requireSummary: boolean,
+  options: SummarizePersonsOptions,
 ): Promise<PersonSummary | null | typeof PERSON_FAILED> {
   try {
-    return await summarizeOnePersonUnguarded(person, roster, requireSummary);
+    // The person's mentions are its owner's, the account the run belongs to.
+    return await summarizeOnePersonUnguarded(person, ctx.userId, roster, options);
   } catch (err) {
     // GOO-1040: a begun delete or a moved epoch aborts the run; it is not this person's failure.
     rethrowIfFenced(err);
@@ -251,14 +270,7 @@ export const summarizePersonsStage: Stage = {
   name: "summarizing_persons",
   async run(ctx) {
     // Persons mentioned in THIS entry, joined to the persons catalog row.
-    const persons = await sql<PersonRow[]>`
-      select distinct p.id, p.name, p.kind, p.relationship, p.frequency
-      from public.entry_persons ep
-      join public.persons p on p.id = ep.person_id and p.user_id = ${ctx.userId}
-      where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
-        and ep.person_id is not null
-      limit ${MAX_PERSONS}
-    `;
+    const persons = await loadEntryPersons(ctx.userId, ctx.entryId);
 
     // Bounded, not serial: the per-person summaries are independent (each reads its own
     // mentions, writes its own persons row). 4 matches detect-duplicates'
@@ -280,6 +292,19 @@ export const summarizePersonsStage: Stage = {
   },
 };
 
+/** Persons mentioned in this entry, joined to the persons catalog row, opened (GOO-1120). */
+export async function loadEntryPersons(userId: string, entryId: string, openerDeps: OpenerDeps = {}): Promise<PersonRow[]> {
+  const rows = await sql<(PersonRow & { name_enc: Uint8Array | null; relationship_enc: Uint8Array | null })[]>`
+    select distinct p.id, p.name, p.name_enc, p.kind, p.relationship, p.relationship_enc, p.frequency
+    from public.entry_persons ep
+    join public.persons p on p.id = ep.person_id and p.user_id = ${userId}
+    where ep.entry_id = ${entryId} and ep.user_id = ${userId}
+      and ep.person_id is not null
+    limit ${MAX_PERSONS}
+  `;
+  return (await openRows(userId, rows, PERSON_FIELDS, openerDeps)).rows;
+}
+
 /**
  * Summarize each person, bounded at 4 in flight, and never reject until every one has settled.
  * Shared by the stage and the resynthesis handler.
@@ -300,11 +325,9 @@ export async function summarizePersons(
   persons: PersonRow[],
   roster: string | null,
   fence: WriteFenceContext,
-  { requireSummary = false }: SummarizePersonsOptions = {},
+  options: SummarizePersonsOptions = {},
 ): Promise<string[]> {
-  const built = await mapWithConcurrency(persons, 4, (person) =>
-    summarizeOnePerson(person, fence, roster, requireSummary),
-  );
+  const built = await mapWithConcurrency(persons, 4, (person) => summarizeOnePerson(person, fence, roster, options));
   // The ids whose model call failed: the resynthesis handler re-sends them (GOO-1040). The stage
   // ignores them, as before; the next entry that mentions the person summarizes it again.
   const failed = persons.filter((_, i) => built[i] === PERSON_FAILED).map((p) => p.id);

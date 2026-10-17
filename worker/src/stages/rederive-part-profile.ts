@@ -6,6 +6,8 @@ import { sql } from "../db.ts";
 import { cleanList, cleanText } from "../part-suggestions/normalize.ts";
 import { PART_LIST_CAP, SUGGESTION_LIMITS } from "../part-suggestions/types.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 
 /**
  * GOO-1040 (decision 032, design amendment 2): write again what delete_entry cleared on a part the
@@ -107,19 +109,58 @@ export function rederiveNeeds(part: RederivePart): { description: boolean; lists
   };
 }
 
-/** The parts the resynthesis names, scoped to the account. Ids that no longer exist are absent. */
-export async function loadRederiveParts(userId: string, partIds: readonly string[]): Promise<RederivePart[]> {
+const PART_PROFILE = {
+  name: { table: "parts", column: "name" },
+  description: { table: "parts", column: "description" },
+  triggers: { table: "parts", column: "triggers" },
+  beliefs: { table: "parts", column: "beliefs" },
+} as const;
+
+const APPEARANCE_QUOTE = { quote: { table: "entry_parts", column: "quote" } } as const;
+
+type SealedProfileRow = Omit<RederivePart, "description_sealed" | "lists_sealed"> & {
+  name_enc: Uint8Array | null;
+  description_enc: Uint8Array | null;
+  triggers_enc: Uint8Array | null;
+  beliefs_enc: Uint8Array | null;
+};
+
+/** The parts the resynthesis names, scoped to the account. Ids that no longer exist are absent.
+ *  Their sealed fields are opened (GOO-1120); "sealed" is whether the sealed copy is there. */
+export async function loadRederiveParts(
+  userId: string,
+  partIds: readonly string[],
+  openerDeps: OpenerDeps = {},
+): Promise<RederivePart[]> {
   if (partIds.length === 0) return [];
-  return await sql<RederivePart[]>`
-    select p.id, p.name, p.role_category, p.description, p.description_set_by, p.triggers, p.beliefs,
+  const rows = await sql<SealedProfileRow[]>`
+    select p.id, p.name, p.name_enc, p.role_category, p.description, p.description_enc, p.description_set_by,
+           p.triggers, p.triggers_enc, p.beliefs, p.beliefs_enc,
            exists (select 1 from public.part_suggestions s
                     where s.user_id = p.user_id and s.status = 'confirmed'
-                      and (s.resolved_part_id = p.id or s.existing_part_id = p.id)) as has_suggestion_lists,
-           p.description_enc is not null as description_sealed,
-           (p.triggers_enc is not null or p.beliefs_enc is not null) as lists_sealed
+                      and (s.resolved_part_id = p.id or s.existing_part_id = p.id)) as has_suggestion_lists
       from public.parts p
      where p.user_id = ${userId} and p.id = any(${[...partIds]}::uuid[])
   `;
+  const opened = await openRows(userId, rows, PART_PROFILE, openerDeps);
+  return opened.rows.map((part, i) => ({
+    ...part,
+    description_sealed: rows[i]?.description_enc != null,
+    lists_sealed: rows[i]?.triggers_enc != null || rows[i]?.beliefs_enc != null,
+  }));
+}
+
+/** Lists that are empty, sealed copies included: no sealed copy, and no plaintext items. */
+interface LockedLists {
+  triggers: string[] | null;
+  triggers_enc: Uint8Array | null;
+  beliefs: string[] | null;
+  beliefs_enc: Uint8Array | null;
+}
+
+function listsEmpty(row: LockedLists): boolean {
+  const empty = (list: string[] | null) => list === null || list.length === 0;
+  return row.triggers_enc == null && row.beliefs_enc == null && empty(row.triggers) && empty(row.beliefs);
 }
 
 /**
@@ -138,18 +179,21 @@ export async function rederivePartProfile(
   part: RederivePart,
   roster: string | null,
   fence: WriteFenceContext,
+  openerDeps: OpenerDeps = {},
 ): Promise<boolean> {
   const needs = rederiveNeeds(part);
   if (!needs.description && !needs.lists) return false;
-  const rows = await sql<{ quote: string | null }[]>`
-    select ep.quote
+  const rows = await sql<{ quote: string | null; quote_enc: Uint8Array | null }[]>`
+    select ep.quote, ep.quote_enc
       from public.entry_parts ep
       join public.entries e on e.id = ep.entry_id and e.deleting_at is null
-     where ep.part_id = ${part.id} and ep.quote is not null
+     where ep.part_id = ${part.id} and (ep.quote is not null or ep.quote_enc is not null)
      order by ep.created_at desc
      limit ${REDERIVE_APPEARANCES}
   `;
-  const quotes = rows.map((r) => String(r.quote ?? "").trim()).filter((q) => q.length > 0);
+  // The part's appearances are its owner's, the account the fence names.
+  const opened = await openRows(fence.userId, rows, APPEARANCE_QUOTE, openerDeps);
+  const quotes = opened.rows.map((r) => String(r.quote ?? "").trim()).filter((q) => q.length > 0);
   if (quotes.length === 0) return false;
 
   const raw = await chat({
@@ -180,21 +224,28 @@ export async function rederivePartProfile(
       const updated = await db`
         update public.parts
            set description = ${description}, updated_at = now()
-         where id = ${part.id} and description is null and description_set_by = 'model'
-           and description_enc is null
+         where id = ${part.id} and description is null and description_enc is null
+           and description_set_by = 'model'
         returning 1
       `;
       written ||= Array.isArray(updated) && updated.length > 0;
     }
     if (lists) {
-      const updated = await db`
-        update public.parts
-           set triggers = ${profile.triggers}::text[], beliefs = ${profile.beliefs}::text[], updated_at = now()
-         where id = ${part.id} and coalesce(cardinality(triggers), 0) = 0 and coalesce(cardinality(beliefs), 0) = 0
-           and triggers_enc is null and beliefs_enc is null
-        returning 1
+      // Re-checked under the row lock: the user may have written them during the model call. The
+      // emptiness test runs here rather than in the update's predicate, so no content predicate
+      // reads the plaintext lists (GOO-1120); a sealed copy is never empty, as above.
+      const [current] = await db`
+        select triggers, triggers_enc, beliefs, beliefs_enc from public.parts where id = ${part.id} for update
       `;
-      written ||= Array.isArray(updated) && updated.length > 0;
+      if (current !== undefined && listsEmpty(current)) {
+        const updated = await db`
+          update public.parts
+             set triggers = ${profile.triggers}::text[], beliefs = ${profile.beliefs}::text[], updated_at = now()
+           where id = ${part.id}
+          returning 1
+        `;
+        written ||= Array.isArray(updated) && updated.length > 0;
+      }
     }
   });
   if (needs.description && description === null) throw new PartRebuildUnusableError();

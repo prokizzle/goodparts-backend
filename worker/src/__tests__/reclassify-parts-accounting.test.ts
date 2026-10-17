@@ -26,6 +26,8 @@ describe("reclassifyParts counts writes, not intentions", () => {
   function install(updateReturns: { id: string }[]) {
     (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray) => {
       const text = strings.join("");
+      // The batch reads ids only; each part's text is re-read, and opened, in its turn.
+      if (text.includes("order by p.frequency")) return [{ id: "p1" }];
       if (text.includes("select p.id, p.user_id, p.name")) {
         return [{ id: "p1", user_id: "u1", name: "Critic", role_category: "MANAGER", description: "d", summary: null }];
       }
@@ -63,6 +65,8 @@ describe("reclassifyParts under a begun delete", () => {
   it("skips the part whose model call the gate refused, and carries on", async () => {
     (sql as unknown as Mock).mockImplementation((async (strings: TemplateStringsArray) => {
       const text = strings.join("");
+      // The batch reads ids only; each part's text is re-read, and opened, in its turn.
+      if (text.includes("order by p.frequency")) return [{ id: "p1" }];
       if (text.includes("select p.id, p.user_id, p.name")) {
         return [{ id: "p1", user_id: "u1", name: "Critic", role_category: "MANAGER", description: "d", summary: null }];
       }

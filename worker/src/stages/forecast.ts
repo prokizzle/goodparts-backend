@@ -3,6 +3,8 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { openRows } from "../sealing/open-rows.ts";
+import type { OpenerDeps } from "../sealing/opener.ts";
 import { stageWriteFence } from "./entry-alive-fence.ts";
 import type { Stage } from "./types.ts";
 
@@ -75,20 +77,35 @@ export function moodHistoryLine(r: MoodHistoryRow): string {
   return `${date}: ${mood} (score: ${score}) — themes: ${themes.join(", ") || "none"}`;
 }
 
+/** The sealed columns the mood history reads (decision 031 step 9b, GOO-1120). */
+const MOOD_FIELDS = {
+  mood_primary: { table: "entries", column: "mood_primary" },
+  mood_score: { table: "entries", column: "mood_score" },
+  themes: { table: "entries", column: "themes" },
+} as const;
+
+/**
+ * GOO-620: the mood history is the user's recent TAKES. An import's created_at is the day it was
+ * admitted, so fifty imported entries would read as this week's mood (017:28-30). GOO-1120: each
+ * content column with its sealed copy, opened.
+ */
+export async function loadMoodHistory(userId: string, openerDeps: OpenerDeps = {}): Promise<MoodHistoryRow[]> {
+  const rows = await sql<(MoodHistoryRow & Record<`${keyof typeof MOOD_FIELDS}_enc`, Uint8Array | null>)[]>`
+    select mood_primary, mood_primary_enc, mood_score, mood_score_enc, themes, themes_enc, created_at
+    from public.entries
+    where user_id = ${userId} and status = 'enriched' and source = 'take'
+      -- GOO-1040: never an entry being deleted.
+      and deleting_at is null
+    order by created_at desc
+    limit 20
+  `;
+  return (await openRows(userId, rows, MOOD_FIELDS, openerDeps)).rows;
+}
+
 export const forecastStage: Stage = {
   name: "forecasting",
   async run(ctx) {
-    // GOO-620: the mood history is the user's recent TAKES. An import's created_at is the day it
-    // was admitted, so fifty imported entries would read as this week's mood (017:28-30).
-    const rows = await sql<MoodHistoryRow[]>`
-      select mood_primary, mood_score, themes, created_at
-      from public.entries
-      where user_id = ${ctx.userId} and status = 'enriched' and source = 'take'
-        -- GOO-1040: never an entry being deleted.
-        and deleting_at is null
-      order by created_at desc
-      limit 20
-    `;
+    const rows = await loadMoodHistory(ctx.userId);
 
     // Fewer than 5 enriched entries → not enough signal; skip the forecast.
     if (rows.length < 5) return;
