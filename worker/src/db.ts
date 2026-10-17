@@ -6,14 +6,16 @@ import { isUuid, TRANSCRIPTION_TIMEOUT_CODE } from "./util.ts";
 import { analysisErrorCopy, type AnalysisErrorCode } from "./analysis-error.ts";
 import {
   pipelineMessageFromRow,
+  renamePropagationMessageFromRow,
   resynthesisMessageFromRow,
   seedMessageFromRow,
   type PipelineMessage,
   type QueueMessageRow,
+  type RenamePropagationMessage,
   type ResynthesisMessage,
   type SeedMessage,
 } from "./queue-messages.ts";
-export type { PipelineMessage, ResynthesisMessage, SeedMessage } from "./queue-messages.ts";
+export type { PipelineMessage, RenamePropagationMessage, ResynthesisMessage, SeedMessage } from "./queue-messages.ts";
 // Policy only -- which queues a withdrawn account still gets messages on. withdrawalQueue.ts
 // imports nothing at all, so this cannot cycle. withdrawalGate.ts is the module that must NOT
 // be imported here: it imports `sql` from this file.
@@ -91,6 +93,18 @@ export async function readResynthesisJobs(queue: string): Promise<ResynthesisMes
     from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
   `;
   return rows.map(resynthesisMessageFromRow);
+}
+
+/**
+ * A rename_propagation message (GOO-1031): `{user_id}`, sent by the parts rename trigger
+ * (20261017000100_name_events.sql) or re-sent by the stranded-event sweep (rename-propagation.ts).
+ */
+export async function readRenamePropagationJobs(queue: string): Promise<RenamePropagationMessage[]> {
+  const rows = await sql<QueueMessageRow[]>`
+    select msg_id, read_ct, enqueued_at, message
+    from pgmq.read(${queue}, ${config.visibilityTimeoutSec}, ${config.batchSize})
+  `;
+  return rows.map(renamePropagationMessageFromRow);
 }
 
 /** A seed_prompts message: user-level (no entry_id), carries the transient

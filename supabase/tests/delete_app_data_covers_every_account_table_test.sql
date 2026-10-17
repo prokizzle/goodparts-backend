@@ -77,6 +77,10 @@ insert into _assigned values
   -- GOO-1048: GoodParts rebuilds a withdrawal dropped. Ids only; it names parts a per-app delete
   -- removes, and the resynthesis then skips ids that no longer exist.
   ('public.resynthesis_owed.user_id', 'account'),
+  -- GOO-1031: GoodParts' rename log. delete_app_data_goodparts deletes it with the parts.
+  ('private.name_events.user_id', 'goodparts'),
+  -- Whose key sealed the old name: the same rows, deleted by user_id above.
+  ('private.name_events.key_user_id', 'goodparts'),
   -- GOO-1041: name keys of deleted GoodParts people. Digests only, kept 30 days; a per-app delete
   -- removes the entries they fence, so a key left behind fences nothing.
   ('public.person_delete_fences.user_id', 'account'),

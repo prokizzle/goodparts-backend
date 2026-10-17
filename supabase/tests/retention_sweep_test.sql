@@ -571,7 +571,8 @@ insert into _not_signals values
   ('public.app_analytics_ids', 'written by an RPC only (analytics_identity, GOO-1017); it needs a live access token, whose refresh auth.sessions records'),
   ('public.claimed_analytics_ids', 'names a claim destination, a signed-in account the sweep never selects'),
   ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects'),
-  ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal');
+  ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal'),
+  ('private.name_events', 'written by a part rename (GOO-1031) and deleted once the worker applies it; the rename is on parts, which is the signal');
 
 create function pg_temp.account_fk_tables() returns setof text language sql stable as $$
   select distinct n.nspname || '.' || r.relname

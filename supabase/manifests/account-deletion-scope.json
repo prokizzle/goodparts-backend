@@ -6,6 +6,7 @@
       "key": "goodparts",
       "holds": ["entries", "parts", "the people you have mentioned", "insights"],
       "columns": [
+        "private.name_events.user_id",
         "public.entries.user_id",
         "public.entry_deletions.user_id",
         "public.entry_imports.user_id",
@@ -31,7 +32,7 @@
         "public.prompts.user_id",
         "public.push_tokens.user_id"
       ],
-      "nonFkColumns": ["public.llm_calls.user_id"]
+      "nonFkColumns": ["private.name_events.key_user_id", "public.llm_calls.user_id"]
     },
     {
       "app": "BecomingOne",

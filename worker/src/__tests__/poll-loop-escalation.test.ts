@@ -75,6 +75,11 @@ vi.mock("../withdrawalGate.ts", () => ({
 vi.mock("../sentry.ts", () => ({ captureError: h.captureError }));
 // GOO-1048: the owed-resynthesis sweep runs every pass; it never throws and is not under test here.
 vi.mock("../resynthesisOwed.ts", () => ({ sweepOwedResynthesis: vi.fn(async () => 0) }));
+// GOO-1031: the rename_propagation drain and its sweep, likewise not under test here.
+vi.mock("../rename-propagation.ts", () => ({
+  drainRenamePropagation: vi.fn(async () => 0),
+  sweepStrandedNameEvents: vi.fn(async () => 0),
+}));
 
 /**
  * The idle sleep between passes, pinned into the environment before each import of
@@ -232,6 +237,15 @@ afterEach(() => {
 });
 
 describe("runLoop — failed passes", () => {
+  it("drains rename_propagation and sweeps stranded name events on every clean pass (GOO-1031)", async () => {
+    const renames = await import("../rename-propagation.ts");
+    vi.mocked(renames.drainRenamePropagation).mockClear();
+    vi.mocked(renames.sweepStrandedNameEvents).mockClear();
+    await runPasses(repeat(3, ["ok"]));
+    expect(renames.drainRenamePropagation).toHaveBeenCalledTimes(3);
+    expect(renames.sweepStrandedNameEvents).toHaveBeenCalledTimes(3);
+  });
+
   it("reports once when passes have kept failing for ESCALATE_AFTER_MS", async () => {
     await runPasses(repeat(PASSES_TO_ESCALATE, ["reset"]));
 

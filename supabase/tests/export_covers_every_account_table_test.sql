@@ -59,7 +59,8 @@ insert into _excluded values
   ('private.session_apps', 'which app each session belongs to and how that was proven (GOO-855): session bookkeeping for the access token''s app claim, gone with the session; nothing the account said or chose'),
   ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted'),
   ('public.person_delete_fences', 'digests of names a deleted person answered to (GOO-1041); operational (an in-flight fence lasts a day, a linked one as long as its entry), nothing readable the account said'),
-  ('public.resynthesis_owed', 'the worker''s ids of summary rebuilds a collection withdrawal dropped (GOO-1048); operational, ids only, nothing the account said or chose');
+  ('public.resynthesis_owed', 'the worker''s ids of summary rebuilds a collection withdrawal dropped (GOO-1048); operational, ids only, nothing the account said or chose'),
+  ('private.name_events', 'the worker''s rename log (GOO-1031): ids and the old name''s sealed copy, deleted once applied; the parts and persons themselves are exported');
 
 -- Every account table, as schema.table.
 create function pg_temp.account_tables() returns setof text language sql stable as $$

@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-17 — Part renames are logged for the worker's rename drain (GOO-1031, encryption 10/17, PR1b)
+
+- `supabase/migrations/…_name_events.sql`:
+  - `private.name_events`: no client grant, and RLS on.
+  - The `rename_propagation` queue; messages hold only `{user_id}`. `worker_job_runs` accepts the
+    queue.
+  - A statement-level trigger on `parts` logs each rename and sends one message per user. Each
+    event holds the old name's sealed copy and its key version, verbatim, with no plaintext. Every
+    event is `applied_sync` until the propagation switch.
+  - The trigger skips seal-only writes and catches every error, so a rename never fails. Each send
+    has its own block, so a failed send keeps the events for the sweep below.
+    `delete_app_data_goodparts` deletes the user's events (by owner and by the key that sealed the
+    old name); an account delete cascades.
+  - The account-table guards list the table, and so does `account-deletion-scope.json` (with the
+    app's generated copy).
+- `worker/src/rename-propagation.ts`:
+  - `drainRenamePropagation` runs after the resynthesis drain. Under the account lock it deletes the
+    user's applied events, then reseals the renamed rows (`sealAfterWork`). It leaves async events
+    alone and reports `name_events_async_unhandled` (for PR3's worker).
+  - It re-sends over its 100-event cap, defers while a delete has begun, and retires poison and
+    malformed messages with a code.
+  - `sweepStrandedNameEvents` re-sends for users whose events have waited over 5 minutes, and
+    reports `name_events_backlog` past 15 minutes, at most hourly. Each re-send takes the account
+    lock and asks again, so a deletion between the selection and the send leaves no message.
+- Deploy order: the migration is additive and safe under the deployed worker, whose messages and
+  events wait. Merge it, confirm it applied, then deploy the worker.
+
 ## 2026-10-17 — Parts match and write by blind index (GOO-1031, encryption 10/17, PR1a)
 
 - `supabase/migrations/…_reconcile_part_v2.sql`:

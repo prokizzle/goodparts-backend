@@ -151,6 +151,8 @@ export const config = {
     seedPrompts: "seed_prompts",
     // GOO-1040: {user_id, part_ids, person_ids, epoch}, sent by delete_entry (resynthesis.ts).
     resynthesis: "resynthesis",
+    // GOO-1031: {user_id}, sent by the parts rename trigger (rename-propagation.ts).
+    renamePropagation: "rename_propagation",
   },
 
   // Was 300, which is SHORTER than a worst-case pipeline run. That was survivable with

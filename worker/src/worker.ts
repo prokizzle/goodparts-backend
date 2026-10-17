@@ -39,6 +39,7 @@ import { processEntry, processPostEnrichment, processTranscription } from "./pip
 import { processSeed } from "./stages/seed-prompts.ts";
 import { handlePoisonResynthesis, processResynthesis, type ResynthesisOutcome } from "./resynthesis.ts";
 import { sweepOwedResynthesis } from "./resynthesisOwed.ts";
+import { drainRenamePropagation, sweepStrandedNameEvents } from "./rename-propagation.ts";
 import { llmContext } from "./observability.ts";
 import { deferWhileDeleteBegun } from "./account-delete-gate.ts";
 import { DeleteBegunError } from "./stages/entry-alive-fence.ts";
@@ -1137,6 +1138,8 @@ export async function runLoop(): Promise<void> {
     config.queues.seedPrompts,
     "+",
     config.queues.resynthesis,
+    "+",
+    config.queues.renamePropagation,
   );
   // Passes that threw into the catch below for anything but a dropped connection (GOO-756);
   // dropped connections go into db-transient.ts's dbConnectionStreak. Either streak, once it
@@ -1153,6 +1156,8 @@ export async function runLoop(): Promise<void> {
       processed += await drainPostEnrichment();
       processed += await drainSeedPrompts();
       processed += await drainResynthesis();
+      // GOO-1031: deletes applied name events and reseals the renamed rows (rename-propagation.ts).
+      processed += await drainRenamePropagation();
       // The deletion-register drain (GOO-670) runs last and its count is deliberately NOT
       // added to `processed`. Two reasons, both about not letting departed users' cleanup
       // interfere with present users' work:
@@ -1165,6 +1170,9 @@ export async function runLoop(): Promise<void> {
       // GOO-1048: re-send the resyntheses a collection withdrawal dropped, once it is lifted. Paced
       // on a clock and never throws, so, like the drains around it, it is not counted.
       await sweepOwedResynthesis();
+      // GOO-1031: re-sends a message for name events left without one. Paced on a clock and never
+      // throws, so it is not counted either.
+      await sweepStrandedNameEvents();
       // The stranded-completion sweep (GOO-685) is likewise NOT counted into `processed`,
       // and for the first of drainDeletionRegister's two reasons: it paces itself on a
       // clock, so counting the entries it finished would suppress the idle sleep on the one

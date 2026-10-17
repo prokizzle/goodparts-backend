@@ -371,6 +371,13 @@ Rules every step-10 write follows:
   yet. `matched_by` telemetry flags a bidx-only hit, which means the canonicalizers diverged.
 - Keys load before the account lock (`sealing/name-keys.ts`).
 
+**PR1b and PR3, as built (2026-10-17).**
+- PR1b logs part renames only. Its events hold the old name's sealed copy and no plaintext, and
+  every event is `applied_sync`, so its drain only reseals the renamed row.
+- Part deletes, the persons and 'verify' events, the plaintext `old_name` arm and the drain's
+  asynchronous branch (the TypeScript ports and the parity check) arrive with PR3. PR3 splits into
+  a worker PR, deployed first, and then the switch migration.
+
 **Not step 10:**
 - The claim's folds cannot use per-user blind indexes (GOO-1132).
 - Uniqueness across key versions waits for `rekey_user` (GOO-1136).

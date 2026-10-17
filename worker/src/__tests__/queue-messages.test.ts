@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   pipelineMessageFromRow,
+  renamePropagationMessageFromRow,
   resynthesisMessageFromRow,
   seedMessageFromRow,
 } from "../queue-messages.ts";
@@ -136,5 +137,39 @@ describe("seedMessageFromRow", () => {
       focus: null,
       payload: {},
     });
+  });
+});
+
+describe("renamePropagationMessageFromRow (GOO-1031)", () => {
+  it("maps a {user_id} payload, parsed or as a JSON string", () => {
+    const enqueuedAt = new Date("2026-10-17T12:00:00Z");
+    for (const message of [{ user_id: UUID_A }, JSON.stringify({ user_id: UUID_A })]) {
+      expect(renamePropagationMessageFromRow({ msg_id: "5", read_ct: "2", enqueued_at: enqueuedAt, message })).toEqual({
+        msgId: 5,
+        readCt: 2,
+        enqueuedAt,
+        userId: UUID_A,
+        payload: { user_id: UUID_A },
+      });
+    }
+  });
+
+  it("keeps the begun-delete gate's keys in the payload it re-sends", () => {
+    const message = { user_id: UUID_A, deferred_since: "2026-10-17T12:00:00.000Z" };
+    expect(renamePropagationMessageFromRow({ msg_id: 1, read_ct: 1, enqueued_at: null, message })).toMatchObject({
+      userId: UUID_A,
+      payload: message,
+    });
+  });
+
+  it.each([
+    ["null payload", null],
+    ["malformed JSON", "{"],
+    ["JSON primitive", "42"],
+    ["no user_id", {}],
+    ["a non-uuid user_id", { user_id: "not-a-uuid" }],
+    ["a numeric user_id", { user_id: 7 }],
+  ])("parses %s as malformed: an empty userId", (_label, message) => {
+    expect(renamePropagationMessageFromRow({ msg_id: 1, read_ct: 1, enqueued_at: undefined, message }).userId).toBe("");
   });
 });

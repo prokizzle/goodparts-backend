@@ -55,6 +55,14 @@
   now refreshes the banner too.
 - Needs the migration, then a manual worker deploy. Until the worker is deployed, a published
   notice shows only in the app.
+## 2026-10-17 — Account-deletion scope lists the worker's rename log (GOO-1031)
+
+- Cross-surface: `backend/supabase/manifests/account-deletion-scope.json` gains
+  `private.name_events.user_id` (a GoodParts column) and `private.name_events.key_user_id` (a
+  GoodParts non-foreign-key column). `node scripts/generate-app-contracts.mjs` regenerated the
+  app's copy, `apps/goodparts/src/data/account-deletion-scope.json`. The delete dialog's copy is
+  unchanged (`deleteAccountCopy.test.ts` passes), and the change is src-only, so it is OTA-safe.
+
 ## 2026-10-16 — Chunk-built Shanks meditations run at least 10 minutes (SAT-143)
 
 - Cross-surface, two parts:

@@ -47,6 +47,19 @@ export interface SeedMessage {
 }
 
 /**
+ * A rename_propagation message (GOO-1031): `{user_id}` and nothing else, since queues hold no
+ * content. The begun-delete gate's deferral adds its own keys, kept in `payload`. `userId` is ""
+ * unless the payload's user_id is a uuid: the drain retires that as malformed.
+ */
+export interface RenamePropagationMessage {
+  msgId: number;
+  readCt: number;
+  enqueuedAt?: Date | null;
+  userId: string;
+  payload?: Record<string, unknown>;
+}
+
+/**
  * pgmq's jsonb `message` may arrive parsed or raw as a string. The string form remains
  * for rows queued before `enqueue` stopped binding payloads as `$1::jsonb`, which stored a
  * JSON string. Malformed payloads become empty objects: throwing here would abort a whole
@@ -136,6 +149,18 @@ export function seedMessageFromRow(row: QueueMessageRow): SeedMessage {
     userId: payload.user_id ?? "",
     firstPart: payload.first_part ?? null,
     focus: payload.focus ?? null,
+    payload: raw,
+  };
+}
+
+export function renamePropagationMessageFromRow(row: QueueMessageRow): RenamePropagationMessage {
+  const raw = parsePgmqMessage(row.message);
+  const userId = raw.user_id;
+  return {
+    msgId: Number(row.msg_id),
+    readCt: Number(row.read_ct),
+    enqueuedAt: row.enqueued_at ?? null,
+    userId: typeof userId === "string" && isUuid(userId) ? userId : "",
     payload: raw,
   };
 }
