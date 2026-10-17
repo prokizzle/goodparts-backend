@@ -150,12 +150,6 @@ type Reason = "pending" | "step10" | "not-content" | "dual";
 
 /** `<file> <select|predicate> <column>` → why it stays, one entry per occurrence. */
 const ALLOWED: readonly (readonly [string, Reason])[] = [
-  // The persons sites of GOO-1129, which move to in-memory matches over opened names in step 10's
-  // PR 2 (persons): the existing-person probe (`canonical_name = any(...)`), and the analysed-part
-  // exclusion and its persons-to-parts join in the roster read.
-  ["stages/detect-persons.ts predicate canonical_name", "step10"],
-  ["stages/detect-persons.ts predicate canonical_name", "step10"],
-  ["stages/detect-persons.ts predicate canonical_name", "step10"],
   // suggest-parts' same-run draft lookup on part_suggestions matches the run's name_bidx OR, until
   // step 15 drops the column, the plaintext canonical name (rows not sealed yet have no index).
   ["stages/suggest-parts.ts predicate canonical_name", "dual"],

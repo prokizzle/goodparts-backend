@@ -153,7 +153,11 @@ export function coerceStance(value: unknown): DetectedPart["stance"] {
   return (VALID_STANCES.has(v) ? v : null) as DetectedPart["stance"];
 }
 
-/** The payload source analyze stamps on its user-label disambiguate prompts (GOO-928). */
+/**
+ * The source analyze stamps on its user-label disambiguate prompts (GOO-928). These three tags
+ * are prompts.source's CHECK set (GOO-1031 PR2): the column readers filter on, written beside
+ * payload.source, which stays until step 15 drops the plaintext payload.
+ */
 export const ANALYZE_USER_LABEL_SOURCE = "analyze_user_label";
 
 /**
@@ -162,3 +166,6 @@ export const ANALYZE_USER_LABEL_SOURCE = "analyze_user_label";
  * (GOO-938, 20261002000017).
  */
 export const RELATIONSHIP_GUARD_SOURCE = "relationship_guard";
+
+/** The source suggest-prompts stamps on its quote-back follow-up prompt. */
+export const QUOTE_BACK_SOURCE = "quote_back";

@@ -77,7 +77,9 @@ select set_eq(
   $$ select table_name::text, column_name::text from information_schema.columns
       where table_schema = 'public'
         and (column_name ~ '(_enc|_bidx)$' or column_name = 'key_version') $$,
-  $$ select tbl, col from _expected $$,
+  -- GOO-1031: person_delete_fences.key_version names the version of a blind-index fence; the
+  -- table holds no sealed value, so it has no seal guard and is not in _expected.
+  $$ select tbl, col from _expected union all select 'person_delete_fences', 'key_version' $$,
   'exactly the expected sealed, blind-index and key_version columns exist in public');
 
 select is_empty(
@@ -98,7 +100,8 @@ select set_eq(
   $$ select tbl, tbl || '_' || col || '_sealed' from _expected where col like '%\_enc'
      union all select distinct tbl, tbl || '_key_version_range' from _expected
      union all select tbl, tbl || '_name_bidx_length' from _expected where col = 'name_bidx'
-     union all select tbl, tbl || '_alias_bidx_length' from _expected where col = 'alias_bidx' $$,
+     union all select tbl, tbl || '_alias_bidx_length' from _expected where col = 'alias_bidx'
+     union all select 'person_delete_fences', 'person_delete_fences_key_version_range' $$,
   'one CHECK per sealed column, per key_version, per blind index');
 
 select is_empty(

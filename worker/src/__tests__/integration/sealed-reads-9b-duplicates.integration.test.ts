@@ -24,8 +24,9 @@ import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
 
 /**
  * Decision 031 step 9b (GOO-1120): the duplicate stages open what the sealer wrote: the parts and
- * people they compare, the cached vectors, and the prompt payload whose source decides which
- * questions are theirs.
+ * people they compare, and the cached vectors. Which questions are theirs reads prompts.source
+ * (GOO-1031 PR2), which the fill trigger sets from the payload as written: a sealed payload that
+ * says otherwise no longer decides.
  *
  * As in sealed-reads-9b.integration.test.ts, a value's `_enc` is rewritten under `app.seal_only`
  * to a value its plaintext column does not hold, so a reader that returns it read the sealed copy.
@@ -139,17 +140,19 @@ describeDb("sealed reads (9b): the duplicate stages open sealed values", () => {
     expect(await promptExists(q)).toBe(false);
   });
 
-  it("replaceOpenPartDisambiguations matches the opened payload source", async () => {
+  it("replaceOpenPartDisambiguations goes by prompts.source, not the sealed payload", async () => {
     const a = await insertPart("The Planner");
     const b = await insertPart("The Organizer");
-    const q = await insertPrompt("part", a, b, { source: ANALYZE_USER_LABEL_SOURCE });
+    const c = await insertPart("The Archivist");
+    const analyze = await insertPrompt("part", a, b, { source: ANALYZE_USER_LABEL_SOURCE });
+    const mine = await insertPrompt("part", a, c, { confidence: 0.7 });
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("prompts", "payload", q, JSON.stringify({ confidence: 0.7 }));
+    await sealOnly("prompts", "payload", analyze, JSON.stringify({ confidence: 0.7 }));
+    await sealOnly("prompts", "payload", mine, JSON.stringify({ source: ANALYZE_USER_LABEL_SOURCE }));
 
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [], randomUUID(), off));
-    expect(await promptExists(q)).toBe(true);
     await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [], randomUUID(), withKeys()));
-    expect(await promptExists(q)).toBe(false);
+    expect(await promptExists(analyze)).toBe(true);
+    expect(await promptExists(mine)).toBe(false);
   });
 
   it("loadDupPeople opens name and relationship", async () => {
@@ -169,28 +172,31 @@ describeDb("sealed reads (9b): the duplicate stages open sealed values", () => {
     });
   });
 
-  it("deleteOrphanGuardPrompts matches the opened payload source", async () => {
+  it("deleteOrphanGuardPrompts goes by prompts.source, not the sealed payload", async () => {
     const a = await insertPerson("Avery");
-    const q = await insertPrompt("person", a, randomUUID(), { confidence: 0.7 });
+    const guard = await insertPrompt("person", a, randomUUID(), { source: RELATIONSHIP_GUARD_SOURCE });
+    const other = await insertPrompt("person", randomUUID(), a, { confidence: 0.7 });
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("prompts", "payload", q, JSON.stringify({ source: RELATIONSHIP_GUARD_SOURCE }));
+    await sealOnly("prompts", "payload", guard, JSON.stringify({ confidence: 0.7 }));
+    await sealOnly("prompts", "payload", other, JSON.stringify({ source: RELATIONSHIP_GUARD_SOURCE }));
 
-    await deleteOrphanGuardPrompts(sql, fx.userId, off);
-    expect(await promptExists(q)).toBe(true);
-    await deleteOrphanGuardPrompts(sql, fx.userId, withKeys());
-    expect(await promptExists(q)).toBe(false);
+    await deleteOrphanGuardPrompts(sql, fx.userId);
+    expect(await promptExists(guard)).toBe(false);
+    expect(await promptExists(other)).toBe(true);
   });
 
-  it("replaceOpenPersonDisambiguations matches the opened payload source", async () => {
+  it("replaceOpenPersonDisambiguations goes by prompts.source, not the sealed payload", async () => {
     const a = await insertPerson("Avery");
     const b = await insertPerson("Blake");
-    const q = await insertPrompt("person", a, b, { source: RELATIONSHIP_GUARD_SOURCE });
+    const c = await insertPerson("Casey");
+    const guard = await insertPrompt("person", a, b, { source: RELATIONSHIP_GUARD_SOURCE });
+    const mine = await insertPrompt("person", a, c, { confidence: 0.7 });
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("prompts", "payload", q, JSON.stringify({ confidence: 0.7 }));
+    await sealOnly("prompts", "payload", guard, JSON.stringify({ confidence: 0.7 }));
+    await sealOnly("prompts", "payload", mine, JSON.stringify({ source: RELATIONSHIP_GUARD_SOURCE }));
 
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [], randomUUID(), off));
-    expect(await promptExists(q)).toBe(true);
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [], randomUUID(), withKeys()));
-    expect(await promptExists(q)).toBe(false);
+    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [], randomUUID()));
+    expect(await promptExists(guard)).toBe(true);
+    expect(await promptExists(mine)).toBe(false);
   });
 });

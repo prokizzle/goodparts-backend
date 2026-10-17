@@ -70,10 +70,10 @@ describe("payloadString", () => {
 describe("foldQuoteBackHistory", () => {
   it("keeps the newest quote-back per subject and whether any was dismissed", () => {
     const history = foldQuoteBackHistory([
-      { target_kind: "part", target_id: "a", updated_at: "2026-09-01T00:00:00Z", status: "answered", payload: { source: "quote_back" } },
-      { target_kind: "part", target_id: "a", updated_at: new Date("2026-10-01T00:00:00Z"), status: "dismissed", payload: { source: "quote_back" } },
-      { target_kind: "part", target_id: "a", updated_at: "2026-10-10T00:00:00Z", status: "answered", payload: { kind: "role_category_gap" } },
-      { target_kind: "person", target_id: "b", updated_at: "2026-08-01T00:00:00Z", status: "open", payload: { source: "quote_back" } },
+      { target_kind: "part", target_id: "a", updated_at: "2026-09-01T00:00:00Z", status: "answered", source: "quote_back" },
+      { target_kind: "part", target_id: "a", updated_at: new Date("2026-10-01T00:00:00Z"), status: "dismissed", source: "quote_back" },
+      { target_kind: "part", target_id: "a", updated_at: "2026-10-10T00:00:00Z", status: "answered", source: null },
+      { target_kind: "person", target_id: "b", updated_at: "2026-08-01T00:00:00Z", status: "open", source: "quote_back" },
     ]);
     expect(history.get("part:a")).toEqual({
       target_kind: "part",
@@ -216,8 +216,9 @@ describe("buildQuoteBackPrompt", () => {
     }
     expect(partQuery).toContain("quote_enc");
     expect(personQuery).toContain("context_enc");
-    expect(historyQuery).toContain("payload_enc");
-    expect(historyQuery).not.toContain("->>");
+    // Quote-back history is picked by prompts.source (GOO-1031 PR2): no payload is read or opened.
+    expect(historyQuery).toContain("source = ");
+    expect(historyQuery).not.toContain("payload");
   });
 
   it("writes no quote-back when the chosen appearance is sealed-only, rather than quote the opened text", async () => {

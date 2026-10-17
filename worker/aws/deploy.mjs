@@ -15,6 +15,12 @@ export function validateRuntime(config) {
   if (config.secrets?.includes('REVENUECAT_V2_SECRET_API_KEY') && !/^proj[0-9a-f]+$/.test(config.environment.REVENUECAT_PROJECT_ID)) {
     throw new Error('AWS runtime needs a valid REVENUECAT_PROJECT_ID before mounting the v2 secret');
   }
+  // The worker reads anything but exactly "apply" as shadow (names/reconcile-person/mode.ts), so a
+  // misspelt flip would release silently in shadow mode. Refuse it here instead (GOO-1031 PR2).
+  const mode = config.environment?.PERSON_RECONCILE_MODE;
+  if (mode !== undefined && mode !== 'shadow' && mode !== 'apply') {
+    throw new Error('PERSON_RECONCILE_MODE must be shadow or apply');
+  }
 }
 validateRuntime(runtime);
 export function command(bin, args, options = {}) {

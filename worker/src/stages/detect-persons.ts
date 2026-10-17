@@ -1,12 +1,23 @@
 import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import type { RosterPerson } from "../names/reconcile-person/decide.ts";
+import { reconcileApply } from "../names/reconcile-person/apply.ts";
+import { type PersonReconcileMode, personReconcileMode } from "../names/reconcile-person/mode.ts";
+import { loadPersonRoster } from "../names/reconcile-person/roster.ts";
+import { reconcileShadow } from "../names/reconcile-person/shadow.ts";
+import type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
-import { canonicalize, clampConfidence } from "../util.ts";
+import { clampConfidence } from "../util.ts";
 import type { Stage } from "./types.ts";
+
+export type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
 
 /**
  * Completion budget for the detection call. Was 1024, sized for the JSON roster alone.
@@ -160,19 +171,6 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
 /** Pure mapping from a parsed detection to reconcile_person's params — the unit-
  *  testable seam in front of the RPC call (the merge semantics themselves are
  *  pgTAP-tested on the SQL side, GOO-329). */
-export interface ReconcileArgs {
-  userId: string;
-  entryId: string;
-  name: string;
-  kind: MentionKind;
-  relationship: string | null;
-  valence: number | null;
-  kindConfidence: number;
-  relationshipConfidence: number;
-  context: string | null;
-  triggeredParts: string[];
-}
-
 export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson): ReconcileArgs {
   const name = p.name.trim();
   return {
@@ -198,9 +196,13 @@ export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson
  */
 export const PART_NAME_EXEMPTION_CONFIDENCE = 0.8;
 
-/** Canonical keys for part names, computed as parts.canonical_name is (role suffix stripped). */
+/**
+ * Canonical keys for part names, computed as parts.canonical_name is (role suffix stripped):
+ * canonicalizeName, the port of canonicalize_part_name, since the keys meet canonicals computed
+ * over opened names in memory (GOO-1129), not the column.
+ */
 export function partNameKeys(names: Iterable<string>): Set<string> {
-  return new Set([...names].map(canonicalize).filter((k) => k.length > 0));
+  return new Set([...names].map(canonicalizeName).filter((k) => k.length > 0));
 }
 
 function isExplicitExternalPerson(p: DetectedPerson): boolean {
@@ -229,26 +231,25 @@ export function dropPartNamedSubjects(
   partKeys: ReadonlySet<string>,
 ): { kept: DetectedPerson[]; dropped: number } {
   if (partKeys.size === 0) return { kept: persons, dropped: 0 };
-  const kept = persons.filter((p) => !partKeys.has(canonicalize(p.name)) || isExplicitExternalPerson(p));
+  const kept = persons.filter((p) => !partKeys.has(canonicalizeName(p.name)) || isExplicitExternalPerson(p));
   return { kept, dropped: persons.length - kept.length };
 }
 
 /**
- * The owner's current part names, read on the write transaction (GOO-976).
+ * The owner's current part names, read on the write transaction (GOO-976), as canonicals of the
+ * opened names (GOO-1129): the stored canonical_name is name data step 15 drops.
  *
  * Keyed on `owner`, the uid writeUnderEntryOwner re-read under the account lock, not on
  * `ctx.userId`: an anonymous claim re-owns the parts along with the entry, so a read under the
  * old uid finds none and the guard would let every part through.
  */
-async function currentPartKeys(tx: any, owner: string): Promise<string[]> {
-  const rows = await tx<{ canonical_name: string }[]>`
-    select canonical_name from public.parts where user_id = ${owner}
-  `;
-  return Array.isArray(rows) ? rows.map((r) => r.canonical_name) : [];
+async function currentPartKeys(tx: any, owner: string, openerDeps: OpenerDeps): Promise<string[]> {
+  return (await loadPartCanonicals(tx, owner, openerDeps)).map((p) => p.canonical_name);
 }
 
 /**
- * Which of `keys` name a person the user has confirmed as real (GOO-976 review).
+ * Which of `keys` name a person the user has confirmed as real (GOO-976 review), from the
+ * roster read under the lock: canonicals of opened names (GOO-1129).
  *
  * `relationship_set_by = 'user'` is set only when the user gives the person a relationship
  * themselves, so it is the user's own word that this is a person. Such a person is never dropped
@@ -256,54 +257,74 @@ async function currentPartKeys(tx: any, owner: string): Promise<string[]> {
  * not state who Juniper is, and dropping it would stop the confirmed person collecting mentions.
  * A model-set relationship proves nothing here; a part filed as a person is the bug itself.
  */
-async function confirmedPersonKeys(tx: any, owner: string, keys: ReadonlySet<string>): Promise<string[]> {
-  if (keys.size === 0) return [];
-  const rows = await tx<{ canonical_name: string }[]>`
-    select canonical_name from public.persons
-    where user_id = ${owner}
-      and relationship_set_by = 'user'
-      and canonical_name = any(${[...keys]}::text[])
-  `;
-  return Array.isArray(rows) ? rows.map((r) => r.canonical_name) : [];
+function confirmedPersonKeys(roster: readonly RosterPerson[], keys: ReadonlySet<string>): string[] {
+  return roster.filter((p) => p.relationshipSetBy === "user" && keys.has(p.canonical)).map((p) => p.canonical);
 }
 
 /** The part names the guard drops on: every part key, minus persons the user confirmed. */
-async function guardedPartKeys(tx: any, owner: string, analysed: string[]): Promise<Set<string>> {
-  const keys = new Set([...analysed, ...(await currentPartKeys(tx, owner))]);
-  for (const confirmed of await confirmedPersonKeys(tx, owner, keys)) keys.delete(confirmed);
-  return keys;
+async function guardedPartKeys(
+  tx: any,
+  owner: string,
+  analysed: readonly string[],
+  roster: readonly RosterPerson[],
+  openerDeps: OpenerDeps,
+): Promise<Set<string>> {
+  const keys = new Set([...analysed, ...(await currentPartKeys(tx, owner, openerDeps))]);
+  const confirmed = new Set(confirmedPersonKeys(roster, keys));
+  return new Set([...keys].filter((k) => !confirmed.has(k)));
 }
 
-async function upsertPersons(
+/**
+ * Each mention through reconcile_person, on the caller's transaction (decision 031 step 10,
+ * GOO-1031 PR2). `mode` is PERSON_RECONCILE_MODE: in shadow, v1 reconcile_person writes and
+ * decide() is compared beside it; in apply, decide()'s decision is written by
+ * reconcile_person_sealed (names/reconcile-person). `roster` is the owner's persons read under the
+ * lock and opened with `keys` (the owner's, loaded before the lock); each write refreshes it.
+ *
+ * On the caller's transaction, not the pool, so every person in one detection lands under one
+ * account lock and one answer from the generation fence. Issued loose they straddled both.
+ */
+export async function upsertPersons(
   tx: any,
   userId: string,
   entryId: string,
   persons: DetectedPerson[],
+  roster: readonly RosterPerson[],
+  keys: NameKeys,
+  mode: PersonReconcileMode,
 ): Promise<void> {
+  let current: readonly RosterPerson[] = roster;
   for (const p of persons) {
     const a = reconcileArgs(userId, entryId, p);
-    const cn = canonicalize(a.name);
-    if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
-
-    // The RPC owns the persons upsert (confidence-gated retyping, GOO-329) and the
-    // entry_persons mention insert, atomically. service_role connection required.
-    //
-    // On the caller's transaction, not the pool, so every person in one detection lands
-    // under one account lock and one answer from the generation fence. Issued loose they
-    // straddled both.
-    const rows = await tx<{ person_id: string; old_kind: string; new_kind: string; retyped: boolean }[]>`
-      select * from public.reconcile_person(
-        ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
-        ${a.kindConfidence}, ${a.relationshipConfidence},
-        ${a.entryId}, ${a.context}, ${a.triggeredParts}
-      )
-    `;
-    const r = rows[0];
-    if (r?.retyped) {
-      // Cheap thrash observability: retypes should be rare and evidence-driven.
-      console.log(`reconcile_person retyped ${r.person_id}: ${r.old_kind} -> ${r.new_kind}`, entryId);
-    }
+    // Skip non-canonicalizable names (matches the Firestore backend); reconcile_person would no-op.
+    if (!canonicalizeName(a.name)) continue;
+    current =
+      mode === "apply" ? await reconcileApply(tx, a, current, keys) : await reconcileShadow(tx, a, current, keys.openerDeps);
   }
+}
+
+/**
+ * The detection's whole write, under the lock writeUnderEntryOwner holds: the owner's persons
+ * (the decision's roster and the guard's confirmed names), the part-name guard, then the
+ * mentions. Exported for the integration tests.
+ */
+export async function writeDetectedPersons(
+  tx: any,
+  owner: string,
+  entryId: string,
+  persons: DetectedPerson[],
+  analysedPartKeys: readonly string[],
+  keys: NameKeys,
+  mode: PersonReconcileMode,
+): Promise<void> {
+  const roster = await loadPersonRoster(tx, owner, keys.openerDeps);
+  const partKeys = await guardedPartKeys(tx, owner, analysedPartKeys, roster, keys.openerDeps);
+  const { kept, dropped } = dropPartNamedSubjects(persons, partKeys);
+  if (dropped > 0) {
+    // A count only: subject names are journal content.
+    console.log(`detect-persons dropped ${dropped} part-named subject(s)`, entryId);
+  }
+  await upsertPersons(tx, owner, entryId, kept, roster, keys, mode);
 }
 
 const KNOWN_PERSON_FIELDS = {
@@ -311,11 +332,16 @@ const KNOWN_PERSON_FIELDS = {
   name_aliases: { table: "persons", column: "name_aliases" },
 } as const;
 
+/** How many persons KNOWN SUBJECTS seeds the model with. */
+export const KNOWN_PERSONS_CAP = 40;
+
 /**
  * The 40 persons the model is seeded with, names and former spellings opened (decision 031 step
- * 9b, GOO-1120). The part-name exclusion matches canonical_name, which is not sealed. A person
- * whose name reads as nothing (a sealed value that does not open, with no plaintext) is left out,
- * as a null name never reached the prompt before.
+ * 9b, GOO-1120). The part-name exclusion matches canonicals of the opened person and part names
+ * in memory (GOO-1129), so every person is read and the exclusion runs before the cap, as the SQL
+ * ran it before its `limit 40`. A person whose name reads as nothing (a sealed value that does
+ * not open, with no plaintext) is left out after the cap, as a null name never reached the prompt
+ * before.
  */
 export async function loadKnownPersons(
   userId: string,
@@ -323,22 +349,25 @@ export async function loadKnownPersons(
   openerDeps: OpenerDeps = {},
 ): Promise<{ name: string; name_aliases: string[] }[]> {
   const rows = await sql<
-    { name: string | null; name_enc: Uint8Array | null; name_aliases: string[] | null; name_aliases_enc: Uint8Array | null }[]
+    {
+      name: string | null;
+      name_enc: Uint8Array | null;
+      name_aliases: string[] | null;
+      name_aliases_enc: Uint8Array | null;
+      relationship_set_by: string | null;
+    }[]
   >`
-    select p.name, p.name_enc, p.name_aliases, p.name_aliases_enc from public.persons p
+    select p.name, p.name_enc, p.name_aliases, p.name_aliases_enc, p.relationship_set_by from public.persons p
     where p.user_id = ${userId}
-      and (p.relationship_set_by = 'user' or (
-        not (p.canonical_name = any(${[...analysedPartKeys]}::text[]))
-        and not exists (
-          select 1 from public.parts pt
-          where pt.user_id = p.user_id and pt.canonical_name = p.canonical_name
-        )
-      ))
     order by p.frequency desc, p.last_mentioned desc nulls last
-    limit 40
   `;
+  const partKeys = (await loadPartCanonicals(sql, userId, openerDeps)).map((p) => p.canonical_name);
+  const excluded = new Set([...analysedPartKeys, ...partKeys]);
   const opened = await openRows(userId, rows, KNOWN_PERSON_FIELDS, openerDeps);
-  return opened.rows.flatMap((p) => {
+  const kept = opened.rows.filter(
+    (p) => p.relationship_set_by === "user" || !excluded.has(canonicalizeName(typeof p.name === "string" ? p.name : null)),
+  );
+  return kept.slice(0, KNOWN_PERSONS_CAP).flatMap((p) => {
     if (typeof p.name !== "string") return [];
     const aliases = Array.isArray(p.name_aliases) ? p.name_aliases.filter((a): a is string => typeof a === "string") : [];
     return [{ name: p.name, name_aliases: aliases }];
@@ -357,14 +386,14 @@ export const detectPersonsStage: Stage = {
     // when an entry still uses an old one, which is the cheap half of the fix; the alias
     // redirect in reconcile_person is the deterministic backstop for when it does not.
     //
-    // Persons named after a part are left out (GOO-976), in the SQL and before the limit, so
+    // Persons named after a part are left out (GOO-976), before the cap, so
     // they neither take one of the 40 slots nor come back with "reuse the exact name" and
     // recreate themselves. FORMER SPELLINGS is built from these same rows, so they drop out of
     // it too. Matched on current part names and this entry's analysed parts, not on aliases
     // (see dropPartNamedSubjects). A person the user confirmed (relationship_set_by = 'user')
     // is kept, as the guard keeps them (see confirmedPersonKeys). Any other same-named person
     // hidden here still lands on its own row: reconcile_person matches on the canonical name,
-    // not on this list.
+    // not on this list. The match runs over opened names in memory (GOO-1129).
     const analysedPartKeys = [...partNameKeys(partNames)];
     const known = await loadKnownPersons(ctx.userId, analysedPartKeys);
 
@@ -399,14 +428,18 @@ export const detectPersonsStage: Stage = {
     //
     // The part-name guard runs in here, not before: the owner's parts are only right once the
     // owner has been re-read under the lock (GOO-976).
-    await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-      const partKeys = await guardedPartKeys(tx, owner, analysedPartKeys);
-      const { kept, dropped } = dropPartNamedSubjects(persons, partKeys);
-      if (dropped > 0) {
-        // A count only: subject names are journal content.
-        console.log(`detect-persons dropped ${dropped} part-named subject(s)`, ctx.entryId);
-      }
-      await upsertPersons(tx, owner, ctx.entryId, kept);
-    }, ctx.contentEpoch);
+    //
+    // The keys that open the roster and seal the apply mode's half are loaded here, before the
+    // lock, so no key fetch waits while it is held (sealing/name-keys.ts), and released after.
+    // forOwner: a claim that moved the entry leaves them off for the new owner.
+    const nameKeys = await loadNameKeys(ctx.userId);
+    try {
+      const mode = personReconcileMode();
+      await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
+        await writeDetectedPersons(tx, owner, ctx.entryId, persons, analysedPartKeys, nameKeys.forOwner(owner), mode);
+      }, ctx.contentEpoch);
+    } finally {
+      nameKeys.release();
+    }
   },
 };

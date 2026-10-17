@@ -1487,9 +1487,9 @@ export async function processPostEnrichment(
   //
   // Four stages write public.prompts, each scoped to its own disjoint slice — verified
   // before parallelizing any of them: detect-duplicates deletes
-  // type='disambiguate'/target_kind='part' (except analyze's payload source
+  // type='disambiguate'/target_kind='part' (except analyze's prompts.source
   // 'analyze_user_label' rows, written earlier in the core, GOO-928), detect-person-duplicates
-  // 'disambiguate'/'person' (except reconcile_person's payload source 'relationship_guard' rows,
+  // 'disambiguate'/'person' (except reconcile_person's prompts.source 'relationship_guard' rows,
   // written by detect-persons in the core, GOO-938), detect-rename-candidates 'rename', suggest-prompts its own
   // types ('enrich'/'gap_fill'). suggest-prompts used to run BEFORE the three detect-*
   // stages; moving it after them (as the tail) is safe on two counts: the prompts

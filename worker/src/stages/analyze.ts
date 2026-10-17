@@ -570,9 +570,11 @@ export async function queueLabelDisambiguation(
     source: ANALYZE_USER_LABEL_SOURCE,
     entryId,
   });
+  // prompts.source is what readers filter on (GOO-1031 PR2); payload.source stays until step 15.
   await tx`
-    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-    select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${roster.id}::uuid, ${kept.id}::uuid, ${payload}::text::jsonb, 4
+    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, source)
+    select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${roster.id}::uuid, ${kept.id}::uuid, ${payload}::text::jsonb, 4,
+           ${ANALYZE_USER_LABEL_SOURCE}
     where not exists (
       select 1 from public.prompts
       where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')

@@ -126,7 +126,7 @@ describeDb("settled prompts are not asked again (real database)", () => {
       replaceOpenPersonDisambiguations(tx, fx.userId, [
         personPair(ids.b, "Raphael", ids.a, "Rafe"),
         personPair(ids.d, "Jonathan", ids.c, "Jon"),
-      ], randomUUID(), {}),
+      ], randomUUID()),
     );
 
     expect(await openPrompts("disambiguate", "person")).toEqual([]);

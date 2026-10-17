@@ -140,7 +140,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId, {}));
+    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId));
     expect(await payloadOf("disambiguate")).toEqual([
       { shape: "object", reason: "synthetic", suggested: "Jonathan", kind: null, entryId },
     ]);

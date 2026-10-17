@@ -301,16 +301,22 @@ describe("detect-persons has the same hole and closes it the same way", () => {
     const stubbed = sqlMock.getMockImplementation()!;
     sqlMock.mockImplementation((strings: unknown, ...values: unknown[]) => {
       const query = (strings as string[]).join("?");
-      if (query.includes("select canonical_name from public.parts")) {
-        return Promise.resolve(values[0] === DEST ? [{ canonical_name: "sarah" }] : []) as never;
+      if (query.includes("select id, name, name_enc from public.parts")) {
+        return Promise.resolve(values[0] === DEST ? [{ id: "part", name: "Sarah", name_enc: null }] : []) as never;
       }
       return stubbed(strings, ...values);
     });
 
     await detectPersonsStage.run(ctx());
 
-    const reads = matching("select canonical_name from public.parts");
-    expect(reads.map((r) => r.values[0])).toEqual([DEST]);
+    // KNOWN SUBJECTS reads parts too, on the pool before the model call; the guard's read is the
+    // one inside the lock, after it (GOO-1129: opened names, canonicalized in memory).
+    const reads = matching("select id, name, name_enc from public.parts");
+    const texts = sqlMock.mock.calls.map((c: unknown[]) => (c[0] as string[]).join("?"));
+    const lockAt = texts.map((t: string) => t.includes("lock_account_for_write")).lastIndexOf(true);
+    const guardRead = texts.map((t: string) => t.includes("from public.parts")).lastIndexOf(true);
+    expect(guardRead).toBeGreaterThan(lockAt);
+    expect(reads.at(-1)!.values[0]).toBe(DEST);
     expect(matching("reconcile_person")).toHaveLength(0);
   });
 });

@@ -22,6 +22,11 @@ import { isUuid } from "./util.ts";
  * reseals the renamed row promptly instead of on the user's next job. It opens nothing and loads
  * no key.
  *
+ * Person events (PR2's person branch, GOO-1031 2/4) drain the same way: an applied event is applied
+ * whichever row it names, and the seal after the message reseals persons rows as it does parts.
+ * Nothing logs one yet (person renames are logged from PR3), so the drain only counts them,
+ * `name_events_person_applied`, by number.
+ *
  * Events with `applied_sync = false` belong to PR3's worker. This drain never touches them, and
  * reports `name_events_async_unhandled` once per process if it sees any.
  *
@@ -64,6 +69,8 @@ function reportOnce(code: string): void {
 export interface RenameEventsApplied {
   /** Applied events this call deleted. */
   deleted: number;
+  /** How many of them named a person. */
+  persons: number;
   /** Applied events still there past the cap. */
   more: boolean;
   /** Events left for PR3's worker (applied_sync = false). */
@@ -81,21 +88,26 @@ export async function applyRenameEvents(
 ): Promise<RenameEventsApplied> {
   return await db.sql.begin(async (tx: Db) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
-    const deleted: { id: string }[] = await tx`
+    const deleted: { id: string; entity_kind: string }[] = await tx`
       delete from private.name_events e
        where e.user_id = ${userId}::uuid
          and e.id in (select n.id from private.name_events n
                        where n.user_id = ${userId}::uuid and applied_sync
                        order by n.id
                        limit ${cap})
-      returning e.id
+      returning e.id, e.entity_kind
     `;
     const left: { more: boolean; async_pending: boolean }[] = await tx`
       select exists (select 1 from private.name_events where user_id = ${userId}::uuid and applied_sync) as more,
              exists (select 1 from private.name_events where user_id = ${userId}::uuid and not applied_sync)
                as async_pending
     `;
-    return { deleted: deleted.length, more: left[0]?.more === true, asyncPending: left[0]?.async_pending === true };
+    return {
+      deleted: deleted.length,
+      persons: deleted.filter((e) => e.entity_kind === "person").length,
+      more: left[0]?.more === true,
+      asyncPending: left[0]?.async_pending === true,
+    };
   });
 }
 
@@ -155,6 +167,16 @@ async function propagateOne(m: RenamePropagationMessage): Promise<void> {
     return;
   }
   if (applied.asyncPending) reportOnce("name_events_async_unhandled");
+  if (applied.persons > 0) {
+    console.info(
+      JSON.stringify({
+        severity: "INFO",
+        message: "rename propagation: person events applied",
+        code: "name_events_person_applied",
+        persons: applied.persons,
+      }),
+    );
+  }
   if (applied.more) {
     // More than one message's worth. RE-SENT rather than left: a fresh {user_id} at read_ct 0,
     // retiring this one in the same transaction (handOffMessage), so the rest drains on the next

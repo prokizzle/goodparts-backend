@@ -52,11 +52,16 @@ function message(over: Partial<RenamePropagationMessage> = {}): RenamePropagatio
   return { msgId: 7, readCt: 1, enqueuedAt: null, userId: USER, payload: { user_id: USER }, ...over };
 }
 
-/** The transaction's three statements: the lock, the delete (deleted ids), the leftovers. */
-function txAnswers(deleted: number, more = false, asyncPending = false): void {
+/**
+ * The transaction's three statements: the lock, the delete (deleted ids, the last `persons` of them
+ * person events), the leftovers.
+ */
+function txAnswers(deleted: number, more = false, asyncPending = false, persons = 0): void {
   h.tx
     .mockResolvedValueOnce([])
-    .mockResolvedValueOnce(Array.from({ length: deleted }, (_, i) => ({ id: String(i + 1) })))
+    .mockResolvedValueOnce(
+      Array.from({ length: deleted }, (_, i) => ({ id: String(i + 1), entity_kind: i >= deleted - persons ? "person" : "part" })),
+    )
     .mockResolvedValueOnce([{ more, async_pending: asyncPending }]);
 }
 
@@ -112,6 +117,28 @@ describe("drainRenamePropagation", () => {
     expect(h.retire.mock.invocationCallOrder[0]).toBeLessThan(h.seal.mock.invocationCallOrder[0] ?? 0);
     // Timed like every other drain, with the depth read once for the batch.
     expect(h.timed).toEqual([{ queue: QUEUE, msgId: 7, length: 3 }]);
+  });
+
+  it("drains person events like part events, and reports how many by count only (PR2's person branch)", async () => {
+    h.read.mockResolvedValueOnce([message()]);
+    txAnswers(3, false, false, 2);
+    await drainRenamePropagation();
+    const statements = h.tx.mock.calls.map((c) => (c[0] as readonly string[]).join("?"));
+    // One delete for both kinds: an applied event is applied, whichever row it names.
+    expect(statements[1]).not.toContain("entity_kind =");
+    expect(statements[1]).toContain("returning e.id, e.entity_kind");
+    expect(h.retire).toHaveBeenCalledWith(QUEUE, 7);
+    expect(h.seal).toHaveBeenCalledWith(USER, undefined);
+    const info = vi.mocked(console.info).mock.calls.map((c) => JSON.parse(String(c[0])));
+    expect(info).toContainEqual(expect.objectContaining({ code: "name_events_person_applied", persons: 2 }));
+    expect(everythingLogged()).not.toContain(USER);
+  });
+
+  it("logs nothing about persons when only part events were applied", async () => {
+    h.read.mockResolvedValueOnce([message()]);
+    txAnswers(2);
+    await drainRenamePropagation();
+    expect(everythingLogged()).not.toContain("name_events_person_applied");
   });
 
   it("passes the injected sealer through to sealAfterWork", async () => {

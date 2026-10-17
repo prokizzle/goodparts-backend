@@ -14,7 +14,9 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
  *   - not ask again about a pair a guard prompt already asked about, open or dismissed, in either order,
  *   - delete a guard prompt whose person was merged away or deleted, on every run, including a run
  *     that confirms nothing (prompts are soft references, and nothing else cleans these up).
- * Same pattern as GOO-928's detect-duplicates fix. Synthetic names only.
+ * Same pattern as GOO-928's detect-duplicates fix. Since GOO-1031 PR2 a guard prompt is known by
+ * prompts.source, which the fill trigger sets from the payload and reconcile_person_sealed writes
+ * itself; the payload's own source no longer decides. Synthetic names only.
  */
 
 type Replace = (tx: unknown, userId: string, confirmed: ConfirmedPersonPair[]) => Promise<void>;
@@ -47,17 +49,17 @@ const confirmed = (a: [string, string], b: [string, string]): ConfirmedPersonPai
 
 async function personPrompts() {
   return sql<{ target_id: string; target_id_2: string; source: string | null; status: string }[]>`
-    select target_id, target_id_2, payload->>'source' as source, status::text as status from public.prompts
+    select target_id, target_id_2, source, status::text as status from public.prompts
     where user_id = ${fx.userId} and type = 'disambiguate' and target_kind = 'person'
     order by created_at, target_id
   `;
 }
 
-async function insertPrompt(a: string, b: string, payload: Record<string, unknown>, status = "open") {
+async function insertPrompt(a: string, b: string, payload: Record<string, unknown>, status = "open", source: string | null = null) {
   await sql`
-    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, status)
+    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, status, source)
     values (${fx.userId}, 'disambiguate', 'synthetic', 'person', ${a}, ${b}, ${JSON.stringify(payload)}::text::jsonb, 4,
-            ${status}::public.prompt_status)
+            ${status}::public.prompt_status, ${source})
   `;
 }
 
@@ -94,6 +96,22 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
   it("exports the replace and the orphan cleanup", () => {
     expect(typeof replaceOpenPersonDisambiguations).toBe("function");
     expect(typeof deleteOrphanGuardPrompts).toBe("function");
+  });
+
+  it("knows a guard prompt by prompts.source: the fill trigger's, and one whose payload carries none", async () => {
+    // The fill trigger sets source from the payload (the deployed v1 reconcile_person's prompts).
+    await insertPrompt(ids.mom, ids.step, GUARD);
+    // A guard prompt as reconcile_person_sealed writes it once step 15 drops the payload's copy.
+    await insertPrompt(ids.ana, ids.anna, { suggestedName: "Ana", reason: "synthetic" }, "dismissed", "relationship_guard");
+
+    await sql.begin((tx) =>
+      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.anna, "Anna"], [ids.ana, "Ana"])]),
+    );
+
+    expect((await personPrompts()).map((p) => [p.target_id, p.target_id_2, p.source, p.status])).toEqual([
+      [ids.mom, ids.step, "relationship_guard", "open"],
+      [ids.ana, ids.anna, "relationship_guard", "dismissed"],
+    ]);
   });
 
   it("replaces its own open prompts but keeps the relationship_guard one", async () => {

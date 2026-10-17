@@ -483,6 +483,15 @@ describe("runtime secrets and provider contract", () => {
     expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, LLM_PROVIDER: "other" } })).toThrow(/reviewed Bedrock/);
     expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, REVENUECAT_PROJECT_ID: "" } })).toThrow(/REVENUECAT_PROJECT_ID/);
   });
+  it("releases the person reconcile in shadow, and refuses a mode the worker would not read (GOO-1031 PR2)", () => {
+    expect(runtime.environment.PERSON_RECONCILE_MODE).toBe("shadow");
+    for (const mode of ["apply", "shadow"]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, PERSON_RECONCILE_MODE: mode } })).not.toThrow();
+    }
+    for (const mode of ["Apply", "on", ""]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, PERSON_RECONCILE_MODE: mode } })).toThrow(/PERSON_RECONCILE_MODE/);
+    }
+  });
   it("copies the running plaintext RevenueCat secret instead of a stale similarly named secret", () => {
     expect(secretSource([{ name: "REVENUECAT_WEBHOOK_SECRET", value: "current" }], "REVENUECAT_WEBHOOK_SECRET")).toEqual({ kind: "environment", value: "current" });
     expect(() => secretSource([], "DATABASE_URL")).toThrow(/no effective value/);

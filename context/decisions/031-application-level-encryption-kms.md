@@ -378,6 +378,35 @@ Rules every step-10 write follows:
   asynchronous branch (the TypeScript ports and the parity check) arrive with PR3. PR3 splits into
   a worker PR, deployed first, and then the switch migration.
 
+**PR2, as built (2026-10-17).**
+- `decide()` (`worker/src/names/reconcile-person/decide.ts`) restates `reconcile_person`'s decision
+  from the live body, over the opened roster read under the account lock. Canonical names come
+  from `canonicalizeName` and the relationship helpers from `names/relationships.ts`, so the port
+  matches the SQL to the character. Both are held to goldens the local database wrote: every input
+  the pgTAP suites give the helpers plus a label corpus, and every `reconcile_person` call of the
+  two guard suites with the roster before it.
+- `PERSON_RECONCILE_MODE` is an environment value in `aws/runtime.json`, like
+  `CONTENT_SEALING_ENABLED`, not an SSM secret: every `secrets` name must exist before a release,
+  and either way a flip is a release. It ships as `shadow`. Shadow lets v1 write and logs
+  `person_reconcile_drift` with a fixed reason (`outcome`, `target`, `create`, `kind`,
+  `relationship`, `guard`, `written_name`) when what v1 wrote is not what `decide()` chose: the
+  row, its kind and relationship, the GOO-938 guard prompt (which pair, or none, unless v1's
+  once-per-pair dedupe stood in the way) and the name on the mention.
+- Apply sends the decision to `reconcile_person_sealed` in a savepoint. A stale answer re-reads
+  the roster and decides once more; a second one, `name_unavailable` or an error leaves the mention
+  to v1 (`person_reconcile_stale`, `person_reconcile_fallback`, codes only). A throw would fail the
+  entry terminally. The CAS values travel as text: postgres.js drops a timestamptz parameter's
+  microseconds.
+- Prompt readers in the worker (detect-duplicates, detect-person-duplicates, suggest-prompts)
+  filter on `prompts.source`. They no longer open the payload to find its source. The producers
+  write the column, and keep `payload.source` for the deployed v1 dedupe until step 15.
+- GOO-1129's persons sites match canonicals of opened names in memory: the part-name guard, its
+  confirmed-person exemption (from the roster), KNOWN SUBJECTS (filtered before the 40-person cap)
+  and `loadDupPeople`. The guard keys moved from `util.canonicalize` to `canonicalizeName`, which
+  changes behaviour only on the five divergent inputs `canonicalize.test.ts` lists.
+- The rename drain counts applied person events (`name_events_person_applied`) and reseals the
+  person as it does a part. Nothing logs a person event until PR3.
+
 **Not step 10:**
 - The claim's folds cannot use per-user blind indexes (GOO-1132).
 - Uniqueness across key versions waits for `rekey_user` (GOO-1136).

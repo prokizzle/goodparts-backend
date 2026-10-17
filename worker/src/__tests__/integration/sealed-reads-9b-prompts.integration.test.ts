@@ -155,18 +155,23 @@ describeDb("sealed reads (9b): suggest-prompts opens sealed values", () => {
     expect((await buildQuoteBackPrompt(fx.userId, parts, randomUUID(), { enabled: false }))?.quotedSnippet).toBe(PLAIN_ANCHOR);
   });
 
-  it("retires a subject on its sealed quote-back history", async () => {
+  // GOO-1031 PR2: quote-back history is picked by prompts.source, which the fill trigger set from
+  // the payload as written. A sealed payload that says otherwise no longer decides, either way.
+  it("retires a subject on its quote-back history by prompts.source, not the sealed payload", async () => {
     const partId = await insertPart("The Planner");
     const appearances = await seedAppearances(partId);
-    const historyId = await insertPrompt("reflect", "dismissed", "What feels different about this now?", { source: "other" }, partId);
+    const other = await insertPrompt("reflect", "dismissed", "What feels different about this now?", { source: "other" }, partId);
     await sealUser(sql, keyring, fx.userId);
     await sealAppearances(appearances);
     const parts = [{ id: partId, name: "The Planner", role_category: "MANAGER", description: null, summary: null, frequency: 2 }];
 
-    // Plaintext history is not a quote-back, so the subject is still open to one.
+    // Not a quote-back, whatever its sealed payload says: the subject is still open to one.
+    await sealOnly("prompts", "payload", other, JSON.stringify({ source: "quote_back" }));
     expect(await buildQuoteBackPrompt(fx.userId, parts, randomUUID(), withKeys())).not.toBeNull();
 
-    await sealOnly("prompts", "payload", historyId, JSON.stringify({ source: "quote_back" }));
+    const quoteBack = await insertPrompt("reflect", "dismissed", "What feels different about this now?", { source: "quote_back" }, partId);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("prompts", "payload", quoteBack, JSON.stringify({ source: "other" }));
     expect(await buildQuoteBackPrompt(fx.userId, parts, randomUUID(), withKeys())).toBeNull();
   });
 });

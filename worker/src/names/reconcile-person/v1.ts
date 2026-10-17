@@ -1,0 +1,59 @@
+import type { MentionKind } from "../../stages/detect-persons.ts";
+import type { PersonMention } from "./decide.ts";
+
+/**
+ * reconcile_person (v1), the write detect-persons has always made: in shadow mode for every
+ * mention, in apply mode as the fallback for a decision reconcile_person_sealed keeps refusing.
+ * Unchanged SQL; the caller holds lock_account_for_write (writeUnderEntryOwner).
+ */
+
+// biome-ignore lint/suspicious/noExplicitAny: postgres.js' Sql and TransactionSql types differ; both are called the same way.
+export type Tx = any;
+
+/** A detected mention, mapped to reconcile_person's parameters (detect-persons' reconcileArgs). */
+export interface ReconcileArgs {
+  userId: string;
+  entryId: string;
+  name: string;
+  kind: MentionKind;
+  relationship: string | null;
+  valence: number | null;
+  kindConfidence: number;
+  relationshipConfidence: number;
+  context: string | null;
+  triggeredParts: string[];
+}
+
+export interface V1Result {
+  person_id: string;
+  old_kind: MentionKind;
+  new_kind: MentionKind;
+  retyped: boolean;
+}
+
+export const mentionOf = (a: ReconcileArgs): PersonMention => ({
+  name: a.name,
+  kind: a.kind,
+  relationship: a.relationship,
+  kindConfidence: a.kindConfidence,
+  relationshipConfidence: a.relationshipConfidence,
+});
+
+/** reconcile_person for one mention; undefined when it wrote nothing (fenced, or no name). */
+export async function reconcileV1(tx: Tx, a: ReconcileArgs): Promise<V1Result | undefined> {
+  // The RPC owns the persons upsert (confidence-gated retyping, GOO-329) and the entry_persons
+  // mention insert, atomically. service_role connection required.
+  const rows: V1Result[] = await tx`
+    select * from public.reconcile_person(
+      ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
+      ${a.kindConfidence}, ${a.relationshipConfidence},
+      ${a.entryId}, ${a.context}, ${a.triggeredParts}
+    )
+  `;
+  return Array.isArray(rows) ? rows[0] : undefined;
+}
+
+/** Cheap thrash observability: retypes should be rare and evidence-driven. Ids and kinds only. */
+export function logRetype(personId: string, oldKind: string, newKind: string, entryId: string): void {
+  console.log(`reconcile_person retyped ${personId}: ${oldKind} -> ${newKind}`, entryId);
+}

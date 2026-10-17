@@ -48,7 +48,7 @@ export const PG_NON_ASCII_LOWER: ReadonlyMap<number, string> = new Map([
 ]);
 
 /** `\s` as Postgres means it, built from the frozen list so the two cannot disagree. */
-const PG_WHITESPACE = `[${PG_WHITESPACE_CODE_POINTS.map((cp) => `\\u${cp.toString(16).padStart(4, "0")}`).join("")}]`;
+export const PG_WHITESPACE = `[${PG_WHITESPACE_CODE_POINTS.map((cp) => `\\u${cp.toString(16).padStart(4, "0")}`).join("")}]`;
 
 /** Role suffixes, in the SQL's order. */
 export const ROLE_SUFFIXES = ["PROTECTOR", "EXILE", "FIREFIGHTER", "MANAGER", "SELF", "UNKNOWN"] as const;

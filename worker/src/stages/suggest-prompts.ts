@@ -11,7 +11,7 @@ import {
   type FollowUpAppearance,
   type FollowUpSubject,
 } from "./followUpSelection.ts";
-import type { Stage, StageContext } from "./types.ts";
+import { QUOTE_BACK_SOURCE, type Stage, type StageContext } from "./types.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import {
@@ -350,18 +350,19 @@ export const suggestPromptsStage = {
       }
       if (gapPrompt) await insertCategoryGapPrompt(tx, ctx.userId, gapPrompt);
       if (followUp) {
+        // prompts.source is written here; payload.source stays until step 15 drops the payload.
         await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source)
           values (
             ${ctx.userId}, 'reflect', 'What feels different about this now?',
             ${followUp.subject.kind === "part" ? "part" : "person"}, ${followUp.subject.id},
             ${JSON.stringify({
-              source: "quote_back",
+              source: QUOTE_BACK_SOURCE,
               subject: { kind: followUp.subject.kind, id: followUp.subject.id },
               quoted_snippet: followUp.quotedSnippet,
               source_entry_id: followUp.sourceEntryId,
             })}::text::jsonb,
-            4
+            4, ${QUOTE_BACK_SOURCE}
           )
         `;
       }
@@ -447,7 +448,7 @@ export async function buildQuoteBackPrompt(
   const targetKey = (row: Pick<FollowUpAppearanceRow, "subjectKind" | "subjectId">) =>
     `${row.subjectKind === "part" ? "part" : "person"}:${row.subjectId}`;
   const subjectKeys = [...new Set(rows.map(targetKey))];
-  const history = await readQuoteBackHistory(userId, subjectKeys, openerDeps);
+  const history = await readQuoteBackHistory(userId, subjectKeys);
   const grouped = new Map<string, (typeof rows)[number][]>();
   for (const row of rows) {
     const key = targetKey(row);
@@ -517,24 +518,19 @@ function isOpenedAppearance<R extends Omit<SealedAppearanceRow, `${string}_enc`>
 /**
  * Each subject's quote-back history: when it was last asked, and whether it was ever dismissed.
  *
- * The `payload->>'source' = 'quote_back'` test moved into memory with the payload's seal
- * (GOO-1120), and the grouping with it. The rows are bounded by the user and by `subjectKeys`,
- * at most 80 subjects. `::varchar` rather than `::text` only so the sealed-reads guard does not
- * read the cast as the prompts.text column; the two casts are the same output.
+ * Quote-back prompts are picked by prompts.source (GOO-1031 PR2), never by the sealed payload
+ * (GOO-1120), so nothing is opened. The rows are bounded by the user and by `subjectKeys`, at most
+ * 80 subjects. `::varchar` rather than `::text` only so the sealed-reads guard does not read the
+ * cast as the prompts.text column; the two casts are the same output.
  */
-async function readQuoteBackHistory(
-  userId: string,
-  subjectKeys: readonly string[],
-  openerDeps: OpenerDeps,
-): Promise<Map<string, FollowUpHistoryRow>> {
+async function readQuoteBackHistory(userId: string, subjectKeys: readonly string[]): Promise<Map<string, FollowUpHistoryRow>> {
   const rows = await sql<QuoteBackHistoryRow[]>`
-    select target_kind, target_id, updated_at, status, payload, payload_enc
+    select target_kind, target_id, updated_at, status, source
       from public.prompts
-     where user_id = ${userId} and (payload is not null or payload_enc is not null)
+     where user_id = ${userId} and source = ${QUOTE_BACK_SOURCE}
        and target_id is not null and (target_kind || ':' || target_id::varchar) = any(${subjectKeys})
   `;
-  const opened = await openRows(userId, rows, PROMPT_PAYLOAD, openerDeps);
-  return foldQuoteBackHistory(opened.rows);
+  return foldQuoteBackHistory(rows);
 }
 
 interface QuoteBackHistoryRow {
@@ -542,21 +538,18 @@ interface QuoteBackHistoryRow {
   target_id: string;
   updated_at: Date | string;
   status: string;
-  payload: unknown;
-  payload_enc: Uint8Array | null;
+  source: string | null;
 }
 
 /**
- * The aggregate the SQL used to compute, over opened rows: per `kind:id`, the newest
- * `updated_at` of a quote-back prompt and whether any was dismissed. Rows of other sources, and
- * rows whose time does not parse, are not quote-back history.
+ * The aggregate the SQL used to compute: per `kind:id`, the newest `updated_at` of a quote-back
+ * prompt and whether any was dismissed. Rows of other sources, and rows whose time does not
+ * parse, are not quote-back history.
  */
-export function foldQuoteBackHistory(
-  rows: readonly Omit<QuoteBackHistoryRow, "payload_enc">[],
-): Map<string, FollowUpHistoryRow> {
+export function foldQuoteBackHistory(rows: readonly QuoteBackHistoryRow[]): Map<string, FollowUpHistoryRow> {
   const folded = new Map<string, { kind: string; id: string; lastMs: number; retired: boolean }>();
   for (const row of rows) {
-    if (payloadString(row.payload, "source") !== "quote_back") continue;
+    if (row.source !== QUOTE_BACK_SOURCE) continue;
     const ms = new Date(row.updated_at).getTime();
     if (!Number.isFinite(ms)) continue;
     const key = `${row.target_kind}:${row.target_id}`;

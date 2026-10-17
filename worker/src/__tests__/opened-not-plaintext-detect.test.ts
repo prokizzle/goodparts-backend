@@ -100,7 +100,7 @@ describe("detect-person-duplicates", () => {
     const { tx, inserts } = fakeTx();
     const a = person("a", "Plain Avery");
     const b = person("b", "Plain Avery Stone");
-    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, suggestedName: "Plain Avery", confidence: 0.9, reason: "same" }], "entry", off);
+    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, suggestedName: "Plain Avery", confidence: 0.9, reason: "same" }], "entry");
 
     const [insert] = inserts();
     expect(insert?.values[1]).toBe('"Plain Avery" and "Plain Avery Stone" might be the same person. Merge them?');

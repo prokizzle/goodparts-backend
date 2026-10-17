@@ -327,18 +327,6 @@ export async function loadPartCanonicals(db: any, userId: string, openerDeps: Op
 /** A prompt's sealed payload (decision 031, GOO-1120): opened, then matched in memory. */
 export const PROMPT_PAYLOAD = { table: "prompts", column: "payload" } as const;
 
-/**
- * `payload->>'source'` over an opened payload: the key's text, or null when the payload is not an
- * object or has no such key (a JSON null included, as `->>` gives). The source tag moved out of
- * SQL because the payload is sealed and step 15 drops its plaintext.
- */
-export function promptPayloadSource(payload: unknown): string | null {
-  if (payload === null || typeof payload !== "object" || Array.isArray(payload)) return null;
-  const source = (payload as Readonly<Record<string, unknown>>).source;
-  if (source === undefined || source === null) return null;
-  return typeof source === "string" ? source : JSON.stringify(source);
-}
-
 /** A row carrying a sealed vector beside the plaintext literal the embedding cache parses. */
 export interface SealedEmbeddingRow extends EmbeddingCacheRow {
   embedding_enc?: Uint8Array | null;
@@ -365,17 +353,6 @@ export async function openCachedEmbeddings<R extends SealedEmbeddingRow>(
   });
 }
 
-/** The ids of `rows` whose opened payload source passes `keep`. */
-export async function promptIdsBySource(
-  userId: string,
-  rows: readonly { id: string; payload: unknown; payload_enc?: Uint8Array | null }[],
-  keep: (source: string | null) => boolean,
-  deps: OpenerDeps = {},
-): Promise<string[]> {
-  const opened = await openRows(userId, rows, { payload: PROMPT_PAYLOAD }, deps);
-  return opened.rows.filter((r) => keep(promptPayloadSource(r.payload))).map((r) => r.id);
-}
-
 /** One side of a pair as withdrawIneligibleOpenPrompts selects it: `<side>_<column>`, sealed copies beside. */
 const PART_SIDE_COLUMNS = ["name", "description", "summary", "name_aliases", "beliefs", "triggers"] as const;
 
@@ -383,7 +360,7 @@ function partSideFields(side: "a" | "b"): SealedFields {
   return Object.fromEntries(PART_SIDE_COLUMNS.map((column) => [`${side}_${column}`, { table: "parts", column }]));
 }
 
-const WITHDRAW_FIELDS: SealedFields = { payload: PROMPT_PAYLOAD, ...partSideFields("a"), ...partSideFields("b") };
+const WITHDRAW_FIELDS: SealedFields = { ...partSideFields("a"), ...partSideFields("b") };
 
 type EligibleSide = Parameters<typeof mayBeMergeSuggested>[0];
 
@@ -414,10 +391,10 @@ export async function withdrawIneligibleOpenPrompts(
   userId: string,
   openerDeps: OpenerDeps = {},
 ): Promise<number> {
-  // Each side's sealed columns beside their plaintext (GOO-1120); the payload's source is matched
-  // after opening, as `coalesce(payload->>'source', '') <> label` was.
+  // Each side's sealed columns beside their plaintext (GOO-1120). Whose question it is reads the
+  // prompt's source column (GOO-1031 PR2), not its sealed payload.
   const rows: ({ id: string } & Record<string, unknown>)[] = await db`
-    select q.id, q.payload, q.payload_enc,
+    select q.id, q.source,
            a.role_category as a_role_category, a.name as a_name, a.name_enc as a_name_enc,
            a.description as a_description, a.description_enc as a_description_enc,
            a.summary as a_summary, a.summary_enc as a_summary_enc,
@@ -437,7 +414,7 @@ export async function withdrawIneligibleOpenPrompts(
   `;
   const opened = (await openRows(userId, rows, WITHDRAW_FIELDS, openerDeps)).rows as Readonly<Record<string, unknown>>[];
   const ineligible = opened
-    .filter((r) => (promptPayloadSource(r.payload) ?? "") !== ANALYZE_USER_LABEL_SOURCE)
+    .filter((r) => r.source !== ANALYZE_USER_LABEL_SOURCE)
     .filter((r) => !mayBeMergeSuggested(sideOf(r, "a"), sideOf(r, "b")))
     .map((r) => r.id as string);
   if (ineligible.length === 0) return 0;
@@ -459,12 +436,12 @@ export async function replaceOpenPartDisambiguations(
   // set (detect-person-duplicates owns that slice, GOO-330). Analyze's question about a part the
   // user named themselves (source 'analyze_user_label', GOO-928) is not this stage's to replace:
   // analyze runs earlier in the same pipeline, so deleting it would undo "ask instead of merge".
-  // The payload is sealed (GOO-1120), so its source is matched after opening, not in the delete.
-  const open: { id: string; payload: unknown; payload_enc: Uint8Array | null }[] = await tx`
-    select id, payload, payload_enc from public.prompts
+  // Whose question it is reads prompts.source (GOO-1031 PR2): the payload is sealed (GOO-1120).
+  const open: { id: string; source: string | null }[] = await tx`
+    select id, source from public.prompts
     where user_id = ${userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'
   `;
-  const stale = await promptIdsBySource(userId, open, (s) => (s ?? "") !== ANALYZE_USER_LABEL_SOURCE, openerDeps);
+  const stale = open.filter((r) => r.source !== ANALYZE_USER_LABEL_SOURCE).map((r) => r.id);
   if (stale.length > 0) {
     await tx`delete from public.prompts where id in ${tx(stale)} and user_id = ${userId} and status = 'open'`;
   }
@@ -694,10 +671,10 @@ export const detectDuplicatesStage: Stage = {
 
     // Replace this stage's open slice atomically (disambiguate only; leave other
     // prompt types and answered/dismissed history untouched).
-    // GOO-1120: the open prompts' payloads are sealed; their keys load before the fence's
-    // account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
-    // The parts too: the merge-name collision check opens every part's name (GOO-1129).
-    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["prompts", "parts"]);
+    // GOO-1120: the merge-name collision check opens every part's name (GOO-1129); the keys load
+    // before the fence's account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
+    // Whose prompt is whose reads prompts.source, which opens nothing (GOO-1031 PR2).
+    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
     try {
       await sql.begin(async (tx) => {
         // GOO-835: the journal this run read may have been deleted during the model call.

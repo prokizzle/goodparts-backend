@@ -8,14 +8,15 @@ vi.mock("../stages/parts-roster.ts", () => ({
 
 import { sql } from "../db.ts";
 import { chat } from "../llm.ts";
-import { detectPersonsStage } from "../stages/detect-persons.ts";
+import { detectPersonsStage, KNOWN_PERSONS_CAP, loadKnownPersons } from "../stages/detect-persons.ts";
 import type { StageContext } from "../stages/types.ts";
 
 /**
  * GOO-976: parts were stored as people. detect-persons showed the model the entry's DETECTED
  * PARTS, and only a prompt line (#831) said not to copy them; no code filtered the subjects
  * before reconcile_person. These tests pin the worker guard and the KNOWN SUBJECTS exclusion.
- * Synthetic names only.
+ * Since GOO-1031 PR2 (GOO-1129) both match canonicals of OPENED names in memory: the parts and
+ * persons reads return names, never compare canonical_name. Synthetic names only.
  */
 const OWNER = "owner-uid";
 const sqlMock = sql as unknown as Mock;
@@ -29,23 +30,35 @@ const calls = (): Issued[] =>
 const matching = (fragment: string): Issued[] => calls().filter((c) => c.text.includes(fragment));
 const reconciledNames = (): unknown[] => matching("reconcile_person").map((c) => c.values[1]);
 
-/** The guard's read of persons the user confirmed as real people (relationship_set_by = 'user'). */
-const CONFIRMED_READ = "select canonical_name from public.persons";
+/** The parts read (loadPartCanonicals): names, opened and canonicalized in memory. */
+const PARTS_READ = "select id, name, name_enc from public.parts";
+/** The persons roster read under the lock (names/reconcile-person/roster.ts). */
+const ROSTER_READ = "relationship_set_by, kind, frequency";
+/** KNOWN SUBJECTS' persons read, on the pool before the model call. */
+const KNOWN_READ = "p.relationship_set_by from public.persons";
+
+const personRow = (name: string, setBy: string) => ({
+  id: `person-${name}`, name, name_enc: null, name_aliases: [], name_aliases_enc: null, relationship: null,
+  relationship_enc: null, relationship_set_by: setBy, kind: "person", frequency: 1, last_mentioned_us: null, updated_at: "t",
+});
 
 /**
- * The owner's CURRENT part names, as public.parts.canonical_name holds them, and the canonical
- * names of persons the user has confirmed (the guard's second read, GOO-976 review).
+ * The owner's CURRENT part names as stored, and its persons: confirmed by the user (the guard's
+ * exemption, GOO-976 review) or set by the model.
  */
-const stub = (partCanonicals: string[], confirmedCanonicals: string[] = []) => {
+const stub = (partNames: string[], confirmed: string[] = [], modelSet: string[] = []) => {
   sqlMock.mockImplementation((strings: unknown) => {
     const query = (strings as string[]).join("?");
     if (query.includes("select user_id from public.entries")) return Promise.resolve([{ user_id: OWNER }]) as never;
     if (query.includes("public.pipeline_jobs")) return Promise.resolve([{ ok: 1 }]) as never;
-    if (query.includes("select canonical_name from public.parts")) {
-      return Promise.resolve(partCanonicals.map((canonical_name) => ({ canonical_name }))) as never;
+    if (query.includes(PARTS_READ)) {
+      return Promise.resolve(partNames.map((name) => ({ id: `part-${name}`, name, name_enc: null }))) as never;
     }
-    if (query.includes(CONFIRMED_READ)) {
-      return Promise.resolve(confirmedCanonicals.map((canonical_name) => ({ canonical_name }))) as never;
+    if (query.includes(ROSTER_READ) || query.includes(KNOWN_READ)) {
+      return Promise.resolve([
+        ...confirmed.map((n) => personRow(n, "user")),
+        ...modelSet.map((n) => personRow(n, "model")),
+      ]) as never;
     }
     return Promise.resolve([]) as never;
   });
@@ -78,7 +91,7 @@ beforeEach(() => {
 
 describe("the part-name guard before reconcile_person (GOO-976)", () => {
   it("drops a subject named after one of the user's current parts", async () => {
-    stub(["the_critic"]);
+    stub(["The Critic"]);
     detect([
       { name: "The Critic", kind: "person" },
       { name: "Mom", kind: "person", relationship: "parent", relationshipConfidence: 0.9 },
@@ -98,7 +111,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   });
 
   it("drops a role-suffixed variant of a part name", async () => {
-    stub(["the_critic"]);
+    stub(["The Critic"]);
     detect([{ name: "The Critic (PROTECTOR)", kind: "person" }]);
 
     await detectPersonsStage.run(ctx());
@@ -117,7 +130,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   // (d) Deliberate: a part name is never a pet, place or situation either. One measured
   // collision was filed as a situation.
   it("applies to every kind, not only persons", async () => {
-    stub(["the_spiral", "the_vault", "the_watcher"]);
+    stub(["The Spiral", "the vault", "The Watcher (MANAGER)"]);
     detect([
       { name: "The Spiral", kind: "situation", kindConfidence: 0.9 },
       { name: "The Vault", kind: "place", kindConfidence: 0.9 },
@@ -132,7 +145,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   // (e) The prompt's exemption: an entry that clearly means an external person who shares a
   // part's name. An explicit relationship at >= 0.8 is that evidence.
   it("keeps a same-named subject with an explicit relationship at confidence >= 0.8", async () => {
-    stub(["juniper"]);
+    stub(["Juniper"]);
     detect([{ name: "Juniper", kind: "person", relationship: "coworker", relationshipConfidence: 0.8 }]);
 
     await detectPersonsStage.run(ctx());
@@ -141,7 +154,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   });
 
   it("does not exempt a relationship below 0.8, or a confident empty relationship", async () => {
-    stub(["juniper", "the_critic"]);
+    stub(["Juniper", "The Critic"]);
     detect([
       { name: "Juniper", kind: "person", relationship: "coworker", relationshipConfidence: 0.79 },
       { name: "The Critic", kind: "person", relationship: "", relationshipConfidence: 0.95 },
@@ -159,10 +172,10 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
 
     await detectPersonsStage.run(ctx());
 
-    // The guard's own read. The KNOWN SUBJECTS exclusion is held to the same rule below.
-    const partsRead = matching("select canonical_name from public.parts");
-    expect(partsRead).toHaveLength(1);
-    expect(partsRead[0]!.text).not.toContain("name_aliases");
+    // The guard's own read, and KNOWN SUBJECTS' before the model call: names only, no aliases.
+    const partsRead = matching("from public.parts");
+    expect(partsRead).toHaveLength(2);
+    for (const read of partsRead) expect(read.text).not.toContain("name_aliases");
     expect(reconciledNames()).toEqual(["Dad"]);
   });
 
@@ -170,7 +183,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   // person the user has confirmed, named in an entry that does not spell out who they are,
   // was dropped whenever a current part shared the name, and lost every such mention.
   it("keeps a subject the user confirmed as a real person, though a current part shares its name", async () => {
-    stub(["juniper"], ["juniper"]);
+    stub(["Juniper"], ["Juniper"]);
     detect([{ name: "Juniper", kind: "person", relationship: "coworker", relationshipConfidence: 0.5 }]);
 
     await detectPersonsStage.run(ctx());
@@ -179,7 +192,7 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
   });
 
   it("keeps a confirmed person even when this entry's analysis also named a part after them", async () => {
-    stub([], ["juniper"]);
+    stub([], ["Juniper"]);
     detect([{ name: "Juniper", kind: "person" }]);
 
     await detectPersonsStage.run(ctx({ analysis: analysisWith(["Juniper"]) }));
@@ -187,33 +200,31 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
     expect(reconciledNames()).toEqual(["Juniper"]);
   });
 
-  it("asks only for user-set relationships, on the owner, among the part names", async () => {
-    stub(["juniper"]);
+  it("exempts only user-set relationships, read from the owner's roster", async () => {
+    // A model-set row with the same name is the bug itself, so it exempts nothing.
+    stub(["Juniper"], [], ["Juniper"]);
     detect([{ name: "Juniper", kind: "person" }]);
 
     await detectPersonsStage.run(ctx({ analysis: analysisWith(["The Planner"]) }));
 
-    const confirmedRead = matching(CONFIRMED_READ);
-    expect(confirmedRead).toHaveLength(1);
-    expect(confirmedRead[0]!.text).toContain("relationship_set_by = 'user'");
-    expect(confirmedRead[0]!.values).toContain(OWNER);
-    expect(confirmedRead[0]!.values).toContainEqual(expect.arrayContaining(["juniper", "the_planner"]));
-    // A model-set row with the same name is the bug itself, so it exempts nothing.
+    const rosterRead = matching(ROSTER_READ);
+    expect(rosterRead).toHaveLength(1);
+    expect(rosterRead[0]!.values).toContain(OWNER);
     expect(matching("reconcile_person")).toHaveLength(0);
   });
 
-  it("skips the confirmed-person read when no part name is in play", async () => {
-    detect([{ name: "Mom", kind: "person" }]);
+  it("matches a confirmed person by the canonical of its name, as canonicalize_part_name gives it", async () => {
+    stub(["Juniper (EXILE)"], ["juniper"]);
+    detect([{ name: "JUNIPER", kind: "person" }]);
 
     await detectPersonsStage.run(ctx());
 
-    expect(matching(CONFIRMED_READ)).toHaveLength(0);
-    expect(reconciledNames()).toEqual(["Mom"]);
+    expect(reconciledNames()).toEqual(["JUNIPER"]);
   });
 
   it("logs how many it dropped, without the names", async () => {
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    stub(["the_critic"]);
+    stub(["The Critic"]);
     detect([{ name: "The Critic", kind: "person" }]);
 
     await detectPersonsStage.run(ctx());
@@ -226,47 +237,57 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
 });
 
 describe("KNOWN SUBJECTS leaves part-named persons out (GOO-976)", () => {
-  const knownQuery = (): Issued => {
-    const found = matching("select p.name, p.name_enc, p.name_aliases, p.name_aliases_enc from public.persons");
-    expect(found).toHaveLength(1);
-    return found[0]!;
+  const known = (persons: { name: string; setBy?: string }[], partNames: string[] = []) => {
+    sqlMock.mockImplementation((strings: unknown) => {
+      const query = (strings as string[]).join("?");
+      if (query.includes(PARTS_READ)) {
+        return Promise.resolve(partNames.map((name) => ({ id: `part-${name}`, name, name_enc: null }))) as never;
+      }
+      if (query.includes(KNOWN_READ)) {
+        return Promise.resolve(
+          persons.map((p) => ({ name: p.name, name_enc: null, name_aliases: [], name_aliases_enc: null, relationship_set_by: p.setBy ?? "model" })),
+        ) as never;
+      }
+      return Promise.resolve([]) as never;
+    });
   };
+  const names = (rows: { name: string }[]) => rows.map((r) => r.name);
 
-  it("excludes persons whose canonical name is a current part's, before the limit", async () => {
-    detect([]);
+  it("excludes persons whose canonical name is a current part's, before the cap", async () => {
+    const rest = Array.from({ length: KNOWN_PERSONS_CAP }, (_, i) => ({ name: `Person ${i + 1}` }));
+    known([{ name: "The Critic" }, ...rest], ["the critic (PROTECTOR)"]);
 
-    await detectPersonsStage.run(ctx());
+    const got = names(await loadKnownPersons(OWNER, []));
 
-    const { text } = knownQuery();
-    const exclusion = text.indexOf("from public.parts");
-    expect(exclusion).toBeGreaterThan(-1);
-    expect(text).toMatch(/not exists\s*\(\s*select 1 from public\.parts/);
-    expect(exclusion).toBeLessThan(text.indexOf("limit"));
-    expect(text.slice(exclusion, text.indexOf("limit"))).not.toContain("name_aliases");
+    expect(got).not.toContain("The Critic");
+    expect(got).toHaveLength(KNOWN_PERSONS_CAP);
+    expect(got.at(-1)).toBe(`Person ${KNOWN_PERSONS_CAP}`);
   });
 
-  it("excludes persons named after this entry's analysed parts, before the limit", async () => {
-    detect([]);
+  it("excludes persons named after this entry's analysed parts", async () => {
+    known([{ name: "The Planner" }, { name: "Ondine" }]);
 
-    await detectPersonsStage.run(ctx({ analysis: analysisWith(["The Planner (MANAGER)", "The Critic"]) }));
-
-    const { text, values } = knownQuery();
-    expect(values).toContainEqual(["the_planner", "the_critic"]);
-    expect(text.indexOf("any(")).toBeLessThan(text.indexOf("limit"));
+    expect(names(await loadKnownPersons(OWNER, ["the_planner"]))).toEqual(["Ondine"]);
   });
 
-  it("keeps a person the user confirmed in KNOWN SUBJECTS, inside the exclusion", async () => {
-    detect([]);
+  it("keeps a person the user confirmed, though a part shares the name", async () => {
+    known([{ name: "Juniper", setBy: "user" }, { name: "The Critic" }], ["Juniper", "The Critic"]);
 
-    await detectPersonsStage.run(ctx());
+    expect(names(await loadKnownPersons(OWNER, []))).toEqual(["Juniper"]);
+  });
 
-    const { text } = knownQuery();
-    expect(text).toMatch(/p\.relationship_set_by = 'user'\s+or\s*\(/);
-    expect(text.indexOf("relationship_set_by")).toBeLessThan(text.indexOf("from public.parts"));
+  it("matches no canonical_name in SQL: every person is read and filtered in memory (GOO-1129)", async () => {
+    known([]);
+
+    await loadKnownPersons(OWNER, ["the_planner"]);
+
+    const read = matching(KNOWN_READ);
+    expect(read).toHaveLength(1);
+    expect(read[0]!.text).not.toContain("canonical_name");
+    expect(read[0]!.text).not.toContain("limit");
   });
 
   // That the exclusion filters the right rows, and that FORMER SPELLINGS is built only from the
   // rows it kept, is proved against a real Postgres in
-  // integration/detect-persons-known-subjects.integration.test.ts: a mocked `sql` returns
-  // whatever it is told, so a test here could only assert the SQL's shape (review, GOO-976).
+  // integration/detect-persons-known-subjects.integration.test.ts.
 });

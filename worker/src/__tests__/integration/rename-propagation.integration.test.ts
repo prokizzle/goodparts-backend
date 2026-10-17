@@ -126,15 +126,41 @@ describeDb("rename_propagation drain (real database)", () => {
     expect(await queued()).toEqual([]);
   });
 
+  // PR2's person branch: nothing logs a person event until PR3, so the event is written here as
+  // PR3's trigger will write it, beside a person renamed with plain SQL (rule A drops its seal).
+  it("drains an applied person event and reseals the renamed person; leaves an async one to PR3", async () => {
+    const [person] = await sql<{ id: string }[]>`
+      insert into public.persons (user_id, name, canonical_name, kind, frequency)
+      values (${fx.userId}, 'Synthetic Ondine', 'synthetic_ondine', 'person', 1) returning id
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    await sql`update public.persons set name = 'Synthetic Marlow', canonical_name = 'synthetic_marlow' where id = ${person!.id}`;
+    await sql`
+      insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, applied_sync)
+      values (${fx.userId}, ${fx.userId}, 'person', ${person!.id}, 'rename', true),
+             (${fx.userId}, ${fx.userId}, 'person', ${person!.id}, 'rename', false)
+    `;
+    await sql`select pgmq.send('rename_propagation', jsonb_build_object('user_id', ${fx.userId}::uuid))`;
+
+    expect(await drainRenamePropagation({ seal: sealing() })).toBe(1);
+
+    const left = await events();
+    expect(left).toHaveLength(1);
+    expect(left[0]?.applied_sync).toBe(false);
+    const [row] = await sql<{ name_enc: Uint8Array | null }[]>`select name_enc from public.persons where id = ${person!.id}`;
+    const keys = await keyring.currentKeys(fx.userId);
+    expect(openText(keys, { table: "persons", column: "name" }, row!.name_enc!)).toBe("Synthetic Marlow");
+  });
+
   it("deletes at most the cap, oldest first, and says more remain", async () => {
     await rename("Synthetic Gardener");
     await rename("Synthetic Keeper");
     const [first, second] = await events();
 
-    expect(await applyRenameEvents(fx.userId, 1)).toEqual({ deleted: 1, more: true, asyncPending: false });
+    expect(await applyRenameEvents(fx.userId, 1)).toEqual({ deleted: 1, persons: 0, more: true, asyncPending: false });
     expect((await events()).map((e) => e.id)).toEqual([second!.id]);
     expect(first).toBeDefined();
-    expect(await applyRenameEvents(fx.userId, 1)).toEqual({ deleted: 1, more: false, asyncPending: false });
+    expect(await applyRenameEvents(fx.userId, 1)).toEqual({ deleted: 1, persons: 0, more: false, asyncPending: false });
   });
 
   it("re-sends one message for a user whose applied event is past the grace with none queued, once", async () => {

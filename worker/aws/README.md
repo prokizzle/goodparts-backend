@@ -231,6 +231,25 @@ database's seal guard nulls any sealed value that a later plaintext write makes 
 sealing is off, the duplicate stages cannot check keyed embedding hashes. They re-embed those
 parts and persons, within each run's embed budget.
 
+**Person reconcile mode (decision 031 step 10, GOO-1031 PR2).** `PERSON_RECONCILE_MODE` in
+`environment` decides how detect-persons writes a mention. It ships as `shadow`: v1
+`reconcile_person` does every write, and the worker's own decision, made on the opened names, is
+compared beside it. A disagreement logs `person_reconcile_drift` with a fixed `reason` (`outcome`,
+`target`, `create`, `kind`, `relationship`, `guard` for the GOO-938 merge prompt, or
+`written_name` for the mention's name) and nothing else. It is an environment value, not
+an SSM parameter, like `CONTENT_SEALING_ENABLED`: every `secrets` name must exist in SSM before a
+release, and the container's environment is fixed when it is created, so a flip is a release
+either way. `deploy.mjs` refuses any value but `shadow` or `apply`.
+
+To switch to `apply`, only after `person_reconcile_drift` has stayed quiet on the released worker:
+
+1. Set `"PERSON_RECONCILE_MODE": "apply"` in `runtime.json` and run a code release.
+2. Watch `person_reconcile_stale` (a decision `reconcile_person_sealed` found stale, retried once)
+   and `person_reconcile_fallback` (left to v1 after the retry, with its `reason`). A steady
+   fallback rate means the decision and the stored rows disagree; switch back.
+
+To switch back, set `shadow` and release again. Both modes write the same rows.
+
 **Rollback.** Removing these resources from the template deletes the alias, topic and rules,
 but leaves the key and table in place, because both are retained. A key scheduled for deletion
 can be recovered with `cancel-key-deletion` during its 30-day window.

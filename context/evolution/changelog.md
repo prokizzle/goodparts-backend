@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-10-17 — Persons decide on opened names, in shadow (GOO-1031, encryption 10/17, PR2)
+
+- `supabase/migrations/…_names_persons_step10.sql`:
+  - `prompts.source`, filled from the payload by a trigger and backfilled with `updated_at` kept.
+  - Blind-index fences from `delete_person` beside the sha256 ones.
+  - `reconcile_person_sealed`, service_role only, the apply mode's write. `reconcile_person`
+    (v1) is unchanged.
+- `worker/src/names/`:
+  - `relationships.ts` ports the SQL relationship helpers.
+  - `reconcile-person/decide.ts` ports reconcile_person's decision.
+  - Both are held to goldens the local database wrote (`scripts/relationship-goldens.ts`,
+    `scripts/person-decision-goldens.ts`), and two integration tests re-ask Postgres.
+  - `shadow.ts`, `apply.ts` and `roster.ts` hold the two write modes and the roster read under the
+    lock.
+- `detect-persons`:
+  - It loads the name keys before the lock and reads the roster under it.
+  - It writes in the mode `PERSON_RECONCILE_MODE` names (`aws/runtime.json`, `shadow`).
+  - In shadow, v1 writes and `person_reconcile_drift` reports a disagreement by code, over the
+    row, its kind and relationship, the GOO-938 guard prompt and the mention's name. In apply,
+    `reconcile_person_sealed` writes; a stale decision is retried once, then left to v1.
+  - Its part-name guard and KNOWN SUBJECTS match opened names in memory (GOO-1129).
+- `detect-person-duplicates` derives `canonical_name` from the opened name.
+- The prompt readers filter on `prompts.source`, and analyze and suggest-prompts write it. The
+  payload keeps its `source`.
+- The rename drain counts applied person events and reseals the person.
+- Deploy order: the PR1 worker is deployed, then the migration is merged and applies, then the
+  worker is deployed in shadow. Watch `person_reconcile_drift` before any apply flip.
+
 ## 2026-10-17 — Part renames are logged for the worker's rename drain (GOO-1031, encryption 10/17, PR1b)
 
 - `supabase/migrations/…_name_events.sql`:
