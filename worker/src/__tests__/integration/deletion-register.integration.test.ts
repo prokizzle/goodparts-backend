@@ -5,6 +5,7 @@ import { sql } from "../../db.ts";
 import {
   admitVendorErasureKinds,
   analyticsIdsOwned,
+  claimRekeyState,
   countBlockedDeletions,
   markDeletionCovered,
   markDeletionErased,
@@ -41,7 +42,9 @@ describeDb("deletion_register SQL helpers", () => {
       | "assemblyai_transcript"
       | "posthog_person"
       | "revenuecat_subscriber"
-      | "posthog_person_if_orphan",
+      | "posthog_person_if_orphan"
+      | "content_key"
+      | "claim_rekey",
     ref: string,
     over: { attempts?: number; erasedAt?: boolean; recordedAt?: string } = {},
   ): Promise<string> {
@@ -113,6 +116,42 @@ describeDb("deletion_register SQL helpers", () => {
   // GOO-867. A vendor row is not read until it has settled, so a last SDK flush cannot recreate
   // what the drain just deleted; an unconfigured vendor's rows are left out entirely, so they
   // cannot fill the oldest-first batch and starve the erasures that can run.
+  // GOO-1035. A content_key whose claim_rekey is unerased is held, uncharged, so it never ages
+  // out. Left in the work set, a batch's worth of held keys, oldest first, would fill every batch
+  // and starve each newer row behind them.
+  it("leaves content keys a claim rekey still holds out of the batch, so newer rows are read", async () => {
+    const limit = 25;
+    for (let i = 0; i < limit + 1; i++) {
+      const source = randomUUID();
+      await register("claim_rekey", source, { attempts: 10, recordedAt: "2000-01-01T00:00:00Z" });
+      await register("content_key", source, { recordedAt: "2000-01-01T00:00:01Z" });
+    }
+    const openSource = randomUUID();
+    await register("claim_rekey", openSource, { recordedAt: "2000-01-01T00:00:02Z" });
+    const heldByOpen = await register("content_key", openSource, { recordedAt: "2000-01-01T00:00:03Z" });
+    const doneSource = randomUUID();
+    await register("claim_rekey", doneSource, { erasedAt: true, recordedAt: "2000-01-01T00:00:04Z" });
+    const free = await register("content_key", doneSource, { recordedAt: "2000-01-01T00:00:05Z" });
+    const vendor = await register("posthog_person", randomUUID(), { recordedAt: "2000-01-02T00:00:00Z" });
+
+    const batch = await readOutstandingDeletions(limit, 10);
+    expect(batch.map((r) => String(r.id))).toContain(vendor);
+    const keys = batch.filter((r) => r.userId === fx.userId && r.artifactKind === "content_key");
+    expect(keys.map((r) => String(r.id))).toEqual([free]);
+    expect(heldByOpen).not.toBe(free);
+  });
+
+  it("reads a source's claim rekey as none, open, or blocked past the ceiling", async () => {
+    const source = randomUUID();
+    expect(await claimRekeyState(source, 10)).toBe("none");
+    const id = await register("claim_rekey", source, { recordedAt: "2000-01-01T00:00:00Z" });
+    expect(await claimRekeyState(source, 10)).toBe("open");
+    await sql`update public.deletion_register set attempts = 10 where id = ${id}`;
+    expect(await claimRekeyState(source, 10)).toBe("blocked");
+    await sql`update public.deletion_register set erased_at = now() where id = ${id}`;
+    expect(await claimRekeyState(source, 10)).toBe("none");
+  });
+
   it("holds vendor rows until they settle and leaves skipped kinds out of the batch", async () => {
     const settled = `${randomUUID()}`;
     const fresh = `${randomUUID()}`;

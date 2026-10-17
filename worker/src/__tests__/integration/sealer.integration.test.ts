@@ -173,6 +173,28 @@ describeDb("sealer: dual-write by per-user sweep", () => {
     expect(left?.n).toBe(0);
   });
 
+  it("stops between committed chunks once the caller's deadline passes, and the next sweep goes on (GOO-1035 review)", async () => {
+    const n = SEAL_CHUNK_ROWS + 5;
+    await sql`
+      insert into public.insights (user_id, title, body, type)
+      select ${fx.userId}, 'title ' || g, 'body ' || g, 'pattern' from generate_series(1, ${n}) g
+    `;
+    // One chunk may start; every later check reads the clock at the deadline.
+    let checks = 0;
+    const now = () => (checks++ === 0 ? 0 : 1_000);
+    const stopped = await sealUser(sql, keyring, fx.userId, { deadline: 1_000, now });
+    expect(stopped.outOfTime).toBe(true);
+    const sealedFirst = stopped.tables.reduce((sum, t) => sum + t.sealed, 0);
+    expect(sealedFirst).toBeLessThanOrEqual(SEAL_CHUNK_ROWS);
+    const [pending] = await sql`select count(*)::int as n from public.insights where user_id = ${fx.userId} and title_enc is null`;
+    expect(pending?.n).toBeGreaterThan(0);
+
+    const rest = await sealUser(sql, keyring, fx.userId);
+    expect(rest.outOfTime).toBeFalsy();
+    const [left] = await sql`select count(*)::int as n from public.insights where user_id = ${fx.userId} and title_enc is null`;
+    expect(left?.n).toBe(0);
+  });
+
   it("gives way to the user's own write holding the account lock, and seals nothing meanwhile", async () => {
     let release: () => void = () => {};
     const held = new Promise<void>((r) => {

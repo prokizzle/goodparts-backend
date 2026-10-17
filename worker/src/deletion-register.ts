@@ -1,5 +1,14 @@
 import { eraseTranscript } from "./assemblyai.ts";
 import {
+  isKeyArtifactKind,
+  isTransientKeyError,
+  KEY_ARTIFACT_KINDS,
+  type KeyErasureDeps,
+  liveKeyErasureDeps,
+  rekeyClaim,
+  shredContentKey,
+} from "./content-key-erasure.ts";
+import {
   admitVendorErasureKinds,
   analyticsIdsOwned,
   countBlockedDeletions,
@@ -20,6 +29,8 @@ import {
 import { erasePostHogPerson, isPostHogErasureConfigured } from "./posthog-erasure.ts";
 import { erasePostHogPersonIfOrphan } from "./posthog-orphan-erasure.ts";
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "./revenuecat-erasure.ts";
+import { isSealingEnabled } from "./sealing/enabled.ts";
+import { failureCode } from "./sealing/failure-code.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
 import { createVendorBackoff } from "./vendor-backoff.ts";
@@ -116,6 +127,12 @@ function isVendorKind(kind: string): kind is VendorArtifactKind {
 
 /** Vendor kinds paused or suspended after the vendor itself failed (GOO-883). */
 const vendorBackoff = createVendorBackoff(VENDOR_ARTIFACT_KINDS);
+/**
+ * GOO-1035 review: the key kinds pause together on a transient AWS or database failure. Both run
+ * on the same KMS key and DynamoDB table, so a throttled call for one is a throttled call for the
+ * other. A paused kind is left out of the work query and charges nothing, as a paused vendor does.
+ */
+const keyBackoff = createVendorBackoff(KEY_ARTIFACT_KINDS);
 
 const VENDOR_CONFIGURED: Record<VendorArtifactKind, () => boolean> = {
   posthog_person: () => isPostHogErasureConfigured(),
@@ -144,6 +161,7 @@ export function resetUnconfiguredVendorWarnings(): void {
   warnedUnconfigured.clear();
   admitFailureReported = false;
   vendorBackoff.reset();
+  keyBackoff.reset();
 }
 
 /**
@@ -166,7 +184,10 @@ let admitFailureReported = false;
  */
 async function admitVendorRows(): Promise<void> {
   try {
-    await admitVendorErasureKinds(VENDOR_ARTIFACT_KINDS, VENDOR_ADMIT_BATCH);
+    // The content-key kinds (GOO-1035) share the inbox. They are admitted only while sealing is on,
+    // the only time this worker has the AWS rights to act on them; otherwise they wait there.
+    const kinds = isSealingEnabled() ? [...VENDOR_ARTIFACT_KINDS, ...KEY_ARTIFACT_KINDS] : VENDOR_ARTIFACT_KINDS;
+    await admitVendorErasureKinds(kinds, VENDOR_ADMIT_BATCH);
   } catch (err) {
     if (isTransientConnectionError(err)) throw err;
     if (admitFailureReported) return;
@@ -199,6 +220,13 @@ async function recordEraseFailure(row: DeletionRegisterRow, err: unknown): Promi
     registerId: String(row.id),
     artifactKind: row.artifactKind,
   };
+  if (isKeyArtifactKind(row.artifactKind) && isTransientKeyError(err)) {
+    let pausedMs = 0;
+    for (const kind of KEY_ARTIFACT_KINDS) pausedMs = keyBackoff.pause(kind, undefined);
+    console.warn("deletion-register: key erasure unavailable, key kinds paused, row not charged", row.id, failureCode(err), pausedMs);
+    captureError(err, { ...tags, code: failureCode(err) }, "warning");
+    return;
+  }
   if (err instanceof VendorErasureError && isVendorKind(row.artifactKind)) {
     const kind = row.artifactKind;
     switch (err.disposition) {
@@ -301,7 +329,14 @@ type EraseOutcome = "erased" | "covered" | "skipped";
  * before the worker that understands it, so this worker WILL see unknown kinds in that
  * window.
  */
-async function eraseArtifact(row: DeletionRegisterRow): Promise<EraseOutcome> {
+let keyErasureDeps: KeyErasureDeps | null = null;
+
+function keyErasure(): KeyErasureDeps {
+  keyErasureDeps ??= liveKeyErasureDeps(DELETION_MAX_ATTEMPTS);
+  return keyErasureDeps;
+}
+
+async function eraseArtifact(row: DeletionRegisterRow, deadline: number): Promise<EraseOutcome> {
   switch (row.artifactKind) {
     case "storage_object":
       // Gated per kind rather than for the whole pass. Storage and AssemblyAI are separate
@@ -341,6 +376,16 @@ async function eraseArtifact(row: DeletionRegisterRow): Promise<EraseOutcome> {
     // GOO-882: the person of an anonymous account an operator swept. Deleted only when none of
     // its distinct ids belongs to a live account; otherwise the owner's deletion erases it, and
     // the row settles as covered. No person at all is the end state, so it counts as erased.
+    // GOO-1035: crypto-shredding. Both need the AWS rights only sealing has; a row admitted while it
+    // was on waits, uncharged, if it has since been switched off (it is also left out of the work
+    // query then, so it cannot crowd the batch).
+    case "content_key":
+      if (!isSealingEnabled()) return "skipped";
+      return shredContentKey(row.artifactRef, keyErasure());
+    case "claim_rekey":
+      if (!isSealingEnabled()) return "skipped";
+      // The pass's deadline, so ten sweeps cannot hold the polling loop (GOO-1035 review).
+      return rekeyClaim(row.userId, keyErasure(), deadline);
     case "posthog_person_if_orphan": {
       if (!isPostHogErasureConfigured()) {
         warnUnconfiguredOnce("posthog_person_if_orphan");
@@ -392,7 +437,7 @@ export async function drainDeletionRegister(
 
     await admitVendorRows();
     const rows = await readOutstandingDeletions(DELETION_DRAIN_BATCH, DELETION_MAX_ATTEMPTS, {
-      skipKinds: unavailableVendorKinds(),
+      skipKinds: [...unavailableVendorKinds(), ...(isSealingEnabled() ? keyBackoff.unavailable() : KEY_ARTIFACT_KINDS)],
       settleKinds: VENDOR_ARTIFACT_KINDS,
       settleSeconds: VENDOR_SETTLE_SECONDS,
     });
@@ -414,9 +459,10 @@ export async function drainDeletionRegister(
       }
       // A vendor that failed earlier in this batch is not called again for the rest of it.
       if (isVendorKind(row.artifactKind) && vendorBackoff.isUnavailable(row.artifactKind)) continue;
+      if (isKeyArtifactKind(row.artifactKind) && keyBackoff.isUnavailable(row.artifactKind)) continue;
       let outcome: EraseOutcome;
       try {
-        outcome = await eraseArtifact(row);
+        outcome = await eraseArtifact(row, deadline);
       } catch (err) {
         // If the bookkeeping write throws it escapes to the outer catch and abandons the rest
         // of the batch on purpose: the database is the thing that just failed, so the
@@ -426,6 +472,7 @@ export async function drainDeletionRegister(
       }
       if (outcome === "skipped") continue;
       if (isVendorKind(row.artifactKind)) vendorBackoff.succeeded(row.artifactKind);
+      if (isKeyArtifactKind(row.artifactKind)) for (const kind of KEY_ARTIFACT_KINDS) keyBackoff.succeeded(kind);
       if (outcome === "covered") {
         // Nothing was deleted, so it is not counted as erased. Outside the per-row catch for
         // the same reason as markDeletionErased below.

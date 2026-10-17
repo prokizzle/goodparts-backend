@@ -1552,6 +1552,10 @@ export interface OutstandingDeletionOptions {
  * The ceiling is applied in SQL rather than filtered in the worker so a pile of poisoned
  * rows cannot crowd the batch and starve healthy ones behind them forever; they are
  * surfaced separately by {@link countBlockedDeletions}.
+ *
+ * For the same reason a content_key is left out while any claim_rekey for its user is unerased
+ * (GOO-1035): the drain would only skip it, uncharged, so it would never age out of the head of
+ * the batch. A blocked rekey is still counted there, and holds its key until an operator clears it.
  */
 export async function readOutstandingDeletions(
   limit: number,
@@ -1571,6 +1575,11 @@ export async function readOutstandingDeletions(
        and not (artifact_kind = any(${skipKinds}::text[]))
        and (not (artifact_kind = any(${settleKinds}::text[]))
             or recorded_at <= now() - make_interval(secs => ${settleSeconds}))
+       and not (artifact_kind = 'content_key' and exists (
+             select 1 from public.deletion_register rekey
+              where rekey.artifact_kind = 'claim_rekey'
+                and rekey.artifact_ref = deletion_register.artifact_ref
+                and rekey.erased_at is null))
      order by recorded_at
      limit ${limit}
   `;
@@ -1629,6 +1638,28 @@ export async function markDeletionCovered(id: number): Promise<void> {
        set erased_at = now(), settled_as = 'covered'
      where id = ${id} and erased_at is null
   `;
+}
+
+export type ClaimRekeyState = "none" | "open" | "blocked";
+
+/**
+ * The claim_rekey owed for this source, if any (GOO-1035): `open` while the drain still retries
+ * it, `blocked` once it is past the attempts ceiling, `none` when every one is erased. Both open
+ * and blocked hold the source's content_key: a blocked rekey still needs the source's key.
+ */
+export async function claimRekeyState(sourceId: string, maxAttempts: number): Promise<ClaimRekeyState> {
+  const rows = await sql<{ state: ClaimRekeyState }[]>`
+    select case
+             when bool_or(attempts < ${maxAttempts}) then 'open'
+             when count(*) > 0 then 'blocked'
+             else 'none'
+           end as state
+      from public.deletion_register
+     where artifact_kind = 'claim_rekey'
+       and artifact_ref = ${sourceId}
+       and erased_at is null
+  `;
+  return rows[0]?.state ?? "none";
 }
 
 /** Record an UNCONFIRMED erasure attempt: bump attempts, keep the provider's message, and

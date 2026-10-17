@@ -1,0 +1,181 @@
+import { AwsJsonError } from "./crypto/aws-json.ts";
+import { type ClaimRekeyState, claimRekeyState, sql } from "./db.ts";
+import { isTransientConnectionError } from "./db-transient.ts";
+import { SEAL_CHUNK_ROWS, sealUser, type UserSealResult } from "./sealing/sealer.ts";
+import { sharedKeyring } from "./sealing/shared-keyring.ts";
+import { isUuid } from "./util.ts";
+
+/**
+ * The deletion register's content-key kinds (decision 031 step 14, GOO-1035).
+ *
+ *   content_key  ref = a deleted user's id. The user's DynamoDB key item becomes a permanent
+ *                tombstone (`Keyring.shred`: UpdateItem, never DeleteItem), so nothing sealed under
+ *                their DEK, in the database or any backup of it, can be opened again, and no key is
+ *                ever created again for the id.
+ *   claim_rekey  ref = a claimed anonymous source's id, user_id = the destination. The rows the
+ *                claim re-owned are resealed under the destination's keys; until that is done the
+ *                source's content_key waits.
+ *
+ * The ordering is the point. private.seal_guard nulls a re-owned row's sealed values, so the rekey
+ * runs after the claim, from the rows the destination now owns (Nick, 2026-10-08). While the
+ * plaintext columns exist it reseals from them, and the source's key is not needed. Before the
+ * contract step drops them (GOO-1036) the guard must keep the source's sealed values on a re-own,
+ * and the rekey must open them with the source's key: so that key is shredded only once the rekey
+ * is done, and that order is enforced here already. A rekey blocked past the attempts ceiling
+ * still holds it until an operator either resets the claim_rekey's attempts (it is retried) or
+ * confirms it and sets its erased_at. The work query (readOutstandingDeletions) leaves a held key
+ * out of the batch, so held keys cannot starve newer rows; the blocked rekey is counted with the
+ * other blocked rows. The check here covers a rekey admitted between that read and this call, and
+ * logs CLAIM_REKEY_BLOCKED_CODE if the rekey it finds is blocked.
+ *
+ * Which rows a claim re-owned is not recorded: the guard leaves no trace on them. So the rekey
+ * seals every row of the destination's that can be sealed, and is done when none is left but rows
+ * the sealer refuses on every sweep. Today that is safe whoever owns those rows, because they
+ * still hold plaintext and the source's key is not needed to seal them later. GOO-1036 changes
+ * that: its rekey must pick the claim's rows by the key that sealed them, and charge their
+ * refusals.
+ *
+ * Both kinds reach the register only while content sealing is on (deletion-register.ts), the only
+ * time this worker holds the AWS rights to act. Errors name no user and no value.
+ */
+
+export const KEY_ARTIFACT_KINDS = ["claim_rekey", "content_key"] as const;
+export type KeyArtifactKind = (typeof KEY_ARTIFACT_KINDS)[number];
+
+/** Sweeps of `sealUser` one claim_rekey row may run per drain pass (each seals up to 200 rows a table). */
+export const CLAIM_REKEY_MAX_SWEEPS = 10;
+
+/** Logged when a content_key reaches the drain while a blocked claim_rekey holds it back. */
+export const CLAIM_REKEY_BLOCKED_CODE = "claim_rekey_blocked";
+
+export type KeyErasureOutcome = "erased" | "skipped";
+
+export interface KeyErasureDeps {
+  /** Tombstone the user's key item and drop their cached keys. */
+  readonly shred: (userId: string) => Promise<void>;
+  /** One sealing sweep of the user's pending rows, stopping between chunks at `deadline`. */
+  readonly seal: (userId: string, deadline: number) => Promise<UserSealResult>;
+  /** The claim_rekey owed for this source: none, open (being retried), or blocked (past the ceiling). */
+  readonly claimRekey: (sourceId: string) => Promise<ClaimRekeyState>;
+}
+
+/** A rekey sweep sealed nothing, and rows it never read may still be pending: charged and retried. */
+export class ClaimRekeyStalledError extends Error {
+  constructor() {
+    super("claim_rekey: a sweep sealed nothing while unread rows may stay pending");
+    this.name = "ClaimRekeyStalledError";
+  }
+}
+
+/** AWS error types that mean "try again later", never "this request is wrong". */
+const TRANSIENT_AWS_TYPES = new Set([
+  "ThrottlingException",
+  "ThrottledException",
+  "RequestLimitExceeded",
+  "LimitExceededException",
+  "ProvisionedThroughputExceededException",
+  "TransactionConflictException",
+  "RequestTimeout",
+  "RequestTimeoutException",
+  "InternalServerError",
+  "InternalFailure",
+  "KMSInternalException",
+  "ServiceUnavailable",
+  "ServiceUnavailableException",
+]);
+
+/** Postgres conditions a key erasure's own reads and seal chunks can meet under load. */
+const TRANSIENT_DB_CODES = new Set(["55P03", "57014", "40001", "40P01", "53300"]);
+
+/**
+ * Whether a key erasure failed for a reason outside the row: AWS throttling, a 5xx or a call
+ * timeout, a dropped network call, or the database under load. The drain answers these by pausing
+ * the key kinds without charging the row (deletion-register.ts): a throttled KMS would otherwise
+ * spend a row's ten attempts in twenty seconds and block it.
+ */
+export function isTransientKeyError(err: unknown): boolean {
+  if (err instanceof AwsJsonError) {
+    return err.status >= 500 || err.status === 429 || (err.type !== null && TRANSIENT_AWS_TYPES.has(err.type));
+  }
+  const name = (err as { name?: unknown } | null)?.name;
+  if (name === "TimeoutError" || name === "AbortError") return true;
+  if (err instanceof TypeError && err.message === "fetch failed") return true;
+  const code = (err as { code?: unknown } | null)?.code;
+  if (typeof code === "string" && TRANSIENT_DB_CODES.has(code)) return true;
+  return isTransientConnectionError(err);
+}
+
+export function isKeyArtifactKind(kind: string): kind is KeyArtifactKind {
+  return (KEY_ARTIFACT_KINDS as readonly string[]).includes(kind);
+}
+
+/** Tombstone one deleted user's key, once no claim still needs it. */
+export async function shredContentKey(userId: string, deps: KeyErasureDeps): Promise<KeyErasureOutcome> {
+  if (!isUuid(userId)) throw new Error("content_key ref is not a user id");
+  const rekey = await deps.claimRekey(userId);
+  if (rekey === "blocked") {
+    // Still held: shredding now could leave the claim's rows sealed under a key that is gone.
+    console.error("content-key-erasure: content_key held by a blocked claim_rekey", CLAIM_REKEY_BLOCKED_CODE);
+    return "skipped";
+  }
+  if (rekey === "open") return "skipped";
+  await deps.shred(userId);
+  return "erased";
+}
+
+function progressed(result: UserSealResult): boolean {
+  return result.tables.some((t) => t.sealed + t.raced > 0);
+}
+
+/**
+ * After a sweep with no progress: whether every pending row was read and refused. A table that
+ * refused a whole chunk stopped there, so rows behind it may be unread; a table that read nothing
+ * while the precheck saw rows pending is a race. Either way, not settled.
+ */
+function onlyRefusalsLeft(result: UserSealResult): boolean {
+  return result.tables.every((t) => t.failed.length < SEAL_CHUNK_ROWS) && result.tables.some((t) => t.failed.length > 0);
+}
+
+function refusalCodes(result: UserSealResult): string {
+  return [...new Set(result.tables.flatMap((t) => t.failed))].sort().join(",");
+}
+
+/**
+ * Reseal the rows a claim moved to `destinationId`, until none is pending.
+ *
+ * `deadline` is the drain pass's (deletion-register.ts): a rekey may run ten sweeps, and the
+ * drain shares the worker's polling loop with transcription and the entry pipeline. So it stops
+ * before a sweep, and the sealer between committed chunks, once the deadline passes, and answers
+ * 'skipped': nothing is charged and the row stays outstanding for the next pass.
+ */
+export async function rekeyClaim(
+  destinationId: string,
+  deps: KeyErasureDeps,
+  deadline: number = Number.POSITIVE_INFINITY,
+): Promise<KeyErasureOutcome> {
+  if (!isUuid(destinationId)) throw new Error("claim_rekey user is not a user id");
+  for (let sweep = 0; sweep < CLAIM_REKEY_MAX_SWEEPS; sweep++) {
+    if (Date.now() >= deadline) return "skipped";
+    const result = await deps.seal(destinationId, deadline);
+    // An entry delete under way, the destination's own write holding a lock, or the pass out of
+    // time: try next pass.
+    if (result.deleteBegun || result.busy || result.outOfTime) return "skipped";
+    // sealUser reports no tables only when nothing was pending.
+    if (result.tables.length === 0) return "erased";
+    if (progressed(result)) continue;
+    if (!onlyRefusalsLeft(result)) throw new ClaimRekeyStalledError();
+    // The sealer refuses what is left on every sweep; those rows keep their plaintext.
+    console.warn("content-key-erasure: claim_rekey done, rows the sealer refuses stay pending", refusalCodes(result));
+    return "erased";
+  }
+  return "skipped";
+}
+
+/** The live dependencies: the shared keyring and the database, under the drain's attempts ceiling. */
+export function liveKeyErasureDeps(maxAttempts: number): KeyErasureDeps {
+  return {
+    shred: (userId) => sharedKeyring().shred(userId),
+    seal: (userId, deadline) => sealUser(sql, sharedKeyring(), userId, { deadline }),
+    claimRekey: (sourceId) => claimRekeyState(sourceId, maxAttempts),
+  };
+}

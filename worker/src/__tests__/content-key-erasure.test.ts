@@ -1,0 +1,185 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  CLAIM_REKEY_MAX_SWEEPS,
+  CLAIM_REKEY_BLOCKED_CODE,
+  ClaimRekeyStalledError,
+  isTransientKeyError,
+  type KeyErasureDeps,
+  rekeyClaim,
+  shredContentKey,
+} from "../content-key-erasure.ts";
+import { AwsJsonError } from "../crypto/aws-json.ts";
+import { SEAL_CHUNK_ROWS, type UserSealResult } from "../sealing/sealer.ts";
+
+const SOURCE = "a1035000-0000-4000-8000-000000000003";
+const DESTINATION = "d1035000-0000-4000-8000-000000000002";
+
+function sweep(overrides: Partial<UserSealResult> & { sealed?: number; failed?: string[] } = {}): UserSealResult {
+  const { sealed = 0, failed = [], ...rest } = overrides;
+  return {
+    userId: DESTINATION,
+    deleteBegun: false,
+    busy: false,
+    tables: sealed + failed.length > 0 ? [{ table: "entries", sealed, raced: 0, failed }] : [],
+    ...rest,
+  };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
+  shred: ReturnType<typeof vi.fn>;
+  seal: ReturnType<typeof vi.fn>;
+  claimRekey: ReturnType<typeof vi.fn>;
+} {
+  return {
+    shred: vi.fn(async () => {}),
+    seal: vi.fn(async () => sweep()),
+    claimRekey: vi.fn(async () => "none"),
+    ...overrides,
+  } as never;
+}
+
+describe("shredContentKey", () => {
+  it("tombstones the user's key", async () => {
+    const d = deps();
+    expect(await shredContentKey(SOURCE, d)).toBe("erased");
+    expect(d.claimRekey).toHaveBeenCalledWith(SOURCE);
+    expect(d.shred).toHaveBeenCalledWith(SOURCE);
+  });
+
+  it("waits while a claim still has to reseal what this user's key sealed", async () => {
+    const d = deps({ claimRekey: vi.fn(async () => "open" as const) });
+    expect(await shredContentKey(SOURCE, d)).toBe("skipped");
+    expect(d.shred).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting while the claim's rekey is blocked past the attempts ceiling, and says so by code", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const d = deps({ claimRekey: vi.fn(async () => "blocked" as const) });
+    expect(await shredContentKey(SOURCE, d)).toBe("skipped");
+    expect(d.shred).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledTimes(1);
+    const logged = error.mock.calls[0]?.join(" ") ?? "";
+    expect(logged).toContain(CLAIM_REKEY_BLOCKED_CODE);
+    expect(logged).not.toContain(SOURCE);
+  });
+
+  it("refuses a ref that is not a user id, without shredding anything", async () => {
+    const d = deps();
+    await expect(shredContentKey("not-a-uuid", d)).rejects.toThrow(/content_key ref/);
+    expect(d.shred).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed tombstone write throw, so the row is retried", async () => {
+    const d = deps({ shred: vi.fn(async () => Promise.reject(new Error("ProvisionedThroughputExceeded"))) });
+    await expect(shredContentKey(SOURCE, d)).rejects.toThrow();
+  });
+});
+
+describe("rekeyClaim", () => {
+  it("is done when the destination has nothing pending", async () => {
+    const d = deps();
+    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(d.seal).toHaveBeenCalledTimes(1);
+    expect(d.seal).toHaveBeenCalledWith(DESTINATION, Number.POSITIVE_INFINITY);
+  });
+
+  it("sweeps until nothing is pending", async () => {
+    const seal = vi
+      .fn()
+      .mockResolvedValueOnce(sweep({ sealed: 200 }))
+      .mockResolvedValueOnce(sweep({ sealed: 40 }))
+      .mockResolvedValueOnce(sweep());
+    const d = deps({ seal });
+    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(seal).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops after its sweep budget while still making progress, and is retried next pass", async () => {
+    const d = deps({ seal: vi.fn(async () => sweep({ sealed: 200 })) });
+    expect(await rekeyClaim(DESTINATION, d)).toBe("skipped");
+    expect(d.seal).toHaveBeenCalledTimes(CLAIM_REKEY_MAX_SWEEPS);
+  });
+
+  it.each([
+    ["an entry delete has begun", { deleteBegun: true }],
+    ["the destination's own write held a lock", { busy: true }],
+  ])("waits when %s", async (_label, result) => {
+    const d = deps({ seal: vi.fn(async () => sweep(result)) });
+    expect(await rekeyClaim(DESTINATION, d)).toBe("skipped");
+  });
+
+  it("completes, uncharged, when the only rows left are ones the sealer refuses on every sweep", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const seal = vi
+      .fn()
+      .mockResolvedValueOnce(sweep({ sealed: 12, failed: ["verify_failed"] }))
+      .mockResolvedValueOnce(sweep({ failed: ["verify_failed"] }));
+    const d = deps({ seal });
+    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(seal).toHaveBeenCalledTimes(2);
+    const logged = warn.mock.calls.map((c) => c.join(" ")).join("\n");
+    expect(logged).toContain("verify_failed");
+    expect(logged).not.toContain(DESTINATION);
+  });
+
+  it("throws when a table's refusals fill a whole chunk, since rows behind them were never read", async () => {
+    const failed = Array.from({ length: SEAL_CHUNK_ROWS }, () => "23514");
+    const d = deps({ seal: vi.fn(async () => sweep({ failed })) });
+    await expect(rekeyClaim(DESTINATION, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
+  });
+
+  it("throws when a sweep reads nothing at all while rows stay pending", async () => {
+    const d = deps({
+      seal: vi.fn(async () => ({ ...sweep(), tables: [{ table: "entries", sealed: 0, raced: 0, failed: [] }] })),
+    });
+    await expect(rekeyClaim(DESTINATION, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
+  });
+
+  it("stops before a sweep once the pass deadline has passed, uncharged, leaving the rekey outstanding", async () => {
+    const d = deps();
+    expect(await rekeyClaim(DESTINATION, d, Date.now() - 1)).toBe("skipped");
+    expect(d.seal).not.toHaveBeenCalled();
+  });
+
+  it("hands the deadline to each sweep, and stops when a sweep runs out of time mid-way", async () => {
+    const seal = vi
+      .fn()
+      .mockResolvedValueOnce(sweep({ sealed: 200 }))
+      .mockResolvedValueOnce({ ...sweep({ sealed: 25 }), outOfTime: true });
+    const d = deps({ seal });
+    const deadline = Date.now() + 60_000;
+    expect(await rekeyClaim(DESTINATION, d, deadline)).toBe("skipped");
+    expect(seal).toHaveBeenCalledTimes(2);
+    expect(seal).toHaveBeenNthCalledWith(1, DESTINATION, deadline);
+  });
+
+  it("refuses a destination that is not a user id", async () => {
+    const d = deps();
+    await expect(rekeyClaim("nope", d)).rejects.toThrow(/claim_rekey user/);
+    expect(d.seal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new AwsJsonError("kms", "Decrypt", 400, "ThrottlingException"), true],
+    [new AwsJsonError("dynamodb", "UpdateItem", 400, "ProvisionedThroughputExceededException"), true],
+    [new AwsJsonError("kms", "Decrypt", 500, "KMSInternalException"), true],
+    [new AwsJsonError("dynamodb", "GetItem", 503, null), true],
+    [new AwsJsonError("kms", "Decrypt", 429, null), true],
+    [Object.assign(new Error("aborted"), { name: "TimeoutError" }), true],
+    [Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } }), true],
+    [Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }), true],
+    [Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" }), true],
+    [new AwsJsonError("kms", "Decrypt", 400, "AccessDeniedException"), false],
+    [new AwsJsonError("dynamodb", "UpdateItem", 400, "ValidationException"), false],
+    [new ClaimRekeyStalledError(), false],
+    [new Error("content_key ref is not a user id"), false],
+  ])("isTransientKeyError(%o) is %s", (err, transient) => {
+    expect(isTransientKeyError(err)).toBe(transient);
+  });
+
+  it("names no user or value in its stall error", () => {
+    expect(new ClaimRekeyStalledError().message).not.toMatch(/[0-9a-f]{8}-/);
+  });
+});

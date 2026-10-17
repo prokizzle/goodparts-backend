@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-10-16 — The worker shreds deleted users' content keys, after any claim rekey (GOO-1035, decision 031 step 14)
+
+- `worker/src/content-key-erasure.ts`: `content_key` tombstones the user's DynamoDB key item
+  through `Keyring.shred` (`UpdateItem`, never `DeleteItem`), and waits while a `claim_rekey` for
+  that user is open. `claim_rekey` sweeps `sealUser(destination)` until nothing is pending,
+  resealing what a claim re-owned under the destination's keys, after the re-own (the seal guard
+  nulled it). The rows a claim re-owned carry no mark, so the rekey is done when the only rows left
+  are ones the sealer refuses on every sweep; it logs their codes. That is safe while those rows
+  keep plaintext; GOO-1036's rekey must pick the claim's rows by the key that sealed them. A sweep
+  that seals nothing while unread rows may remain is charged. A rekey blocked past the attempts
+  ceiling still holds the shred until an operator resets its attempts or confirms it; it is
+  counted with the other blocked rows.
+- `worker/src/deletion-register.ts`: the drain admits and reads the two kinds only while content
+  sealing is on; otherwise they wait, uncharged, outside the work query. `db.ts`: `claimRekeyState`
+  (none, open or blocked), and `readOutstandingDeletions` leaves out a `content_key` while any
+  `claim_rekey` for its user is unerased. The drain would only skip it, uncharged, so a batch's
+  worth of held keys would sit at the head of every oldest-first batch and starve newer rows.
+- Merges after the content-key registration migration (same issue): its integration tests write
+  the new kinds. The migration is safe under the worker deployed before this one, which admits only
+  the vendor kinds it names and so leaves the new rows in the inbox.
+- Review (#1077):
+  - A transient failure of a key erasure no longer charges the row. That means AWS throttling, a 429 or 5xx, a call timeout, a dropped network call, or the database under load (`isTransientKeyError`).
+  - Such a failure pauses both key kinds with the vendor backoff (30 s, doubling, capped at 15 min). It leaves them out of the work query until the pause ends, so a throttled KMS cannot spend a row's ten attempts in twenty seconds.
+  - A rekey takes the drain pass's deadline. It stops before a sweep, and `sealUser` stops between committed chunks, once the deadline passes. It answers 'skipped', uncharged and still outstanding, so ten sweeps cannot hold the polling loop that transcription and the entry pipeline share.
+
 ## 2026-10-16 — Vault entry writes and import (GOO-1032, decision 031 step 11)
 
 - `worker/src/vault/writes.ts`: six write routes, off with the rest of the vault and wired to no

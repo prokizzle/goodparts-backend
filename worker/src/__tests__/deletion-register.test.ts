@@ -39,6 +39,20 @@ vi.mock("../revenuecat-erasure.ts", () => ({
   eraseRevenueCatSubscriber: vi.fn(async () => {}),
 }));
 vi.mock("../sentry.ts", () => ({ captureError: vi.fn() }));
+// Sealing is off unless a test turns it on, as in production until the operator step.
+vi.mock("../sealing/enabled.ts", () => ({ isSealingEnabled: vi.fn(() => false) }));
+// The key erasures are exercised in content-key-erasure.test.ts; here only their routing.
+vi.mock("../content-key-erasure.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../content-key-erasure.ts")>();
+  return {
+    KEY_ARTIFACT_KINDS: real.KEY_ARTIFACT_KINDS,
+    isKeyArtifactKind: real.isKeyArtifactKind,
+    isTransientKeyError: real.isTransientKeyError,
+    liveKeyErasureDeps: vi.fn(() => ({ live: true })),
+    shredContentKey: vi.fn(async () => "erased"),
+    rekeyClaim: vi.fn(async () => "erased"),
+  };
+});
 
 import {
   DELETION_DRAIN_BATCH,
@@ -51,6 +65,9 @@ import {
   resetUnconfiguredVendorWarnings,
 } from "../deletion-register.ts";
 import { erasePostHogPerson, isPostHogErasureConfigured } from "../posthog-erasure.ts";
+import { KEY_ARTIFACT_KINDS, rekeyClaim, shredContentKey } from "../content-key-erasure.ts";
+import { isSealingEnabled } from "../sealing/enabled.ts";
+import { AwsJsonError } from "../crypto/aws-json.ts";
 import { erasePostHogPersonIfOrphan } from "../posthog-orphan-erasure.ts";
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "../revenuecat-erasure.ts";
 import {
@@ -122,6 +139,9 @@ beforeEach(() => {
   vi.mocked(erasePostHogPerson).mockReset().mockResolvedValue(undefined);
   vi.mocked(eraseRevenueCatSubscriber).mockReset().mockResolvedValue(undefined);
   resetUnconfiguredVendorWarnings();
+  vi.mocked(isSealingEnabled).mockReset().mockReturnValue(false);
+  vi.mocked(shredContentKey).mockReset().mockResolvedValue("erased");
+  vi.mocked(rekeyClaim).mockReset().mockResolvedValue("erased");
 });
 
 describe("drainDeletionRegister — confirmed erasure", () => {
@@ -224,7 +244,7 @@ describe("drainDeletionRegister — bounds", () => {
     expect(readOutstandingDeletions).toHaveBeenCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: [] }),
+      expect.objectContaining({ skipKinds: [...KEY_ARTIFACT_KINDS] }),
     );
     expect(DELETION_DRAIN_BATCH).toBeGreaterThan(0);
   });
@@ -724,7 +744,7 @@ describe("drainDeletionRegister — vendor records", () => {
     expect(readOutstandingDeletions).toHaveBeenCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: ["posthog_person", "posthog_person_if_orphan"] }),
+      expect.objectContaining({ skipKinds: ["posthog_person", "posthog_person_if_orphan", ...KEY_ARTIFACT_KINDS] }),
     );
     warn.mockRestore();
   });
@@ -810,7 +830,7 @@ describe("drainDeletionRegister — vendor failure dispositions", () => {
       expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
         DELETION_DRAIN_BATCH,
         DELETION_MAX_ATTEMPTS,
-        expect.objectContaining({ skipKinds: ["revenuecat_subscriber"] }),
+        expect.objectContaining({ skipKinds: ["revenuecat_subscriber", ...KEY_ARTIFACT_KINDS] }),
       );
       expect(eraseRevenueCatSubscriber).toHaveBeenCalledTimes(1);
       expect(captureError).toHaveBeenCalledTimes(1);
@@ -840,7 +860,7 @@ describe("drainDeletionRegister — vendor failure dispositions", () => {
     expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: ["revenuecat_subscriber"] }),
+      expect.objectContaining({ skipKinds: ["revenuecat_subscriber", ...KEY_ARTIFACT_KINDS] }),
     );
 
     vi.setSystemTime(1_000_000 + 5000);
@@ -848,7 +868,7 @@ describe("drainDeletionRegister — vendor failure dispositions", () => {
     expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: [] }),
+      expect.objectContaining({ skipKinds: [...KEY_ARTIFACT_KINDS] }),
     );
     expect(JSON.stringify(warn.mock.calls)).not.toContain(USER);
     warn.mockRestore();
@@ -1031,7 +1051,7 @@ describe("drainDeletionRegister — conditional orphan PostHog person", () => {
     expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
       DELETION_DRAIN_BATCH,
       DELETION_MAX_ATTEMPTS,
-      expect.objectContaining({ skipKinds: ["posthog_person_if_orphan"] }),
+      expect.objectContaining({ skipKinds: ["posthog_person_if_orphan", ...KEY_ARTIFACT_KINDS] }),
     );
     err.mockRestore();
   });
@@ -1053,5 +1073,115 @@ describe("drainDeletionRegister — conditional orphan PostHog person", () => {
     expect(recordDeletionFailure).not.toHaveBeenCalled();
     expect(markDeletionCovered).not.toHaveBeenCalled();
     warn.mockRestore();
+  });
+});
+
+describe("drainDeletionRegister — content keys (GOO-1035)", () => {
+  const SOURCE = "a1035000-0000-4000-8000-000000000003";
+  const DESTINATION = "d1035000-0000-4000-8000-000000000002";
+
+  it("admits the key kinds and reads them only while sealing is on", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    await drainDeletionRegister();
+    expect(admitVendorErasureKinds).toHaveBeenCalledWith(
+      [...VENDOR_ARTIFACT_KINDS, ...KEY_ARTIFACT_KINDS],
+      VENDOR_ADMIT_BATCH,
+    );
+    expect(readOutstandingDeletions).toHaveBeenCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: [] }),
+    );
+  });
+
+  it("shreds a deleted user's key by its ref, then sets erased_at", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 41, userId: SOURCE, artifactKind: "content_key", artifactRef: SOURCE }),
+    ]);
+    expect(await drainDeletionRegister()).toBe(1);
+    expect(shredContentKey).toHaveBeenCalledWith(SOURCE, { live: true });
+    expect(markDeletionErased).toHaveBeenCalledWith(41);
+  });
+
+  it("rekeys a claim for its destination (user_id), not its source (the ref)", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 42, userId: DESTINATION, artifactKind: "claim_rekey", artifactRef: SOURCE }),
+    ]);
+    await drainDeletionRegister();
+    expect(rekeyClaim).toHaveBeenCalledWith(DESTINATION, { live: true }, expect.any(Number));
+    expect(markDeletionErased).toHaveBeenCalledWith(42);
+  });
+
+  it("leaves a deferred shred outstanding and uncharged", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(shredContentKey).mockResolvedValue("skipped");
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 43, userId: SOURCE, artifactKind: "content_key", artifactRef: SOURCE }),
+    ]);
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+  });
+
+  it("charges a failed tombstone write one attempt when the failure is not transient", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(shredContentKey).mockRejectedValue(new AwsJsonError("dynamodb", "UpdateItem", 400, "ValidationException"));
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 44, userId: SOURCE, artifactKind: "content_key", artifactRef: SOURCE }),
+    ]);
+    await drainDeletionRegister();
+    expect(recordDeletionFailure).toHaveBeenCalledWith(44, expect.any(String));
+    expect(markDeletionErased).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["AWS throttling", new AwsJsonError("kms", "Decrypt", 400, "ThrottlingException")],
+    ["an AWS 5xx", new AwsJsonError("dynamodb", "GetItem", 503, null)],
+    ["an AWS call timeout", Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" })],
+    ["a dropped network call", Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } })],
+  ])("pauses the key kinds after %s, uncharged, and leaves them out of the next pass", async (_label, err) => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(shredContentKey).mockRejectedValueOnce(err);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 47, userId: SOURCE, artifactKind: "content_key", artifactRef: SOURCE }),
+      row({ id: 48, userId: DESTINATION, artifactKind: "claim_rekey", artifactRef: SOURCE }),
+    ]);
+    await drainDeletionRegister();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    // The rest of this batch does not call AWS again.
+    expect(rekeyClaim).not.toHaveBeenCalled();
+
+    await drainDeletionRegister();
+    expect(readOutstandingDeletions).toHaveBeenLastCalledWith(
+      DELETION_DRAIN_BATCH,
+      DELETION_MAX_ATTEMPTS,
+      expect.objectContaining({ skipKinds: expect.arrayContaining(["content_key", "claim_rekey"]) }),
+    );
+  });
+
+  it("hands a rekey the pass deadline, so it stops between chunks rather than hold the loop", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 49, userId: DESTINATION, artifactKind: "claim_rekey", artifactRef: SOURCE }),
+    ]);
+    const before = Date.now();
+    await drainDeletionRegister();
+    const deadline = vi.mocked(rekeyClaim).mock.calls[0]?.[2];
+    expect(deadline).toBeGreaterThanOrEqual(before + DELETION_PASS_BUDGET_MS);
+    expect(deadline).toBeLessThanOrEqual(Date.now() + DELETION_PASS_BUDGET_MS);
+  });
+
+  it("with sealing off, leaves an already-admitted key row alone and uncharged", async () => {
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 45, userId: SOURCE, artifactKind: "content_key", artifactRef: SOURCE }),
+      row({ id: 46, userId: DESTINATION, artifactKind: "claim_rekey", artifactRef: SOURCE }),
+    ]);
+    expect(await drainDeletionRegister()).toBe(0);
+    expect(shredContentKey).not.toHaveBeenCalled();
+    expect(rekeyClaim).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).not.toHaveBeenCalled();
+    expect(admitVendorErasureKinds).toHaveBeenCalledWith(VENDOR_ARTIFACT_KINDS, VENDOR_ADMIT_BATCH);
   });
 });

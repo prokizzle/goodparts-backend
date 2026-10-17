@@ -63,7 +63,15 @@ export interface UserSealResult {
   readonly deleteBegun: boolean;
   /** A chunk gave way to the user's own write (lock_timeout); the next sweep continues. */
   readonly busy: boolean;
+  /** The caller's deadline passed between chunks; the next sweep continues where this stopped. */
+  readonly outOfTime?: boolean;
   readonly tables: readonly TableSealResult[];
+}
+
+export interface SealUserOptions {
+  /** Epoch ms after which no new chunk starts. Committed chunks stay committed. */
+  readonly deadline?: number;
+  readonly now?: () => number;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: postgres.js' Sql and TransactionSql types differ; both are called the same way.
@@ -287,7 +295,14 @@ async function lockedChunk(sql: Db, keyring: Keyring, spec: SealedTable, userId:
  * Throws when keys cannot be had (KMS, DynamoDB, a shredded user); the caller decides whether
  * that may fail its job (hook.ts: it may not).
  */
-export async function sealUser(sql: Db, keyring: Keyring, userId: string): Promise<UserSealResult> {
+export async function sealUser(
+  sql: Db,
+  keyring: Keyring,
+  userId: string,
+  options: SealUserOptions = {},
+): Promise<UserSealResult> {
+  const deadline = options.deadline ?? Number.POSITIVE_INFINITY;
+  const now = options.now ?? Date.now;
   const { deleteBegun, pending } = await precheck(sql, userId);
   if (deleteBegun || !pending) return { userId, deleteBegun, busy: false, tables: [] };
   await keyring.currentKeys(userId);
@@ -299,6 +314,11 @@ export async function sealUser(sql: Db, keyring: Keyring, userId: string): Promi
     let raced = 0;
     const failed: string[] = [];
     for (let done = 0; done < SEAL_BATCH_ROWS; done += SEAL_CHUNK_ROWS) {
+      // Between committed chunks only: a chunk in flight runs to its own statement_timeout.
+      if (now() >= deadline) {
+        tables.push({ table: spec.table, sealed, raced, failed });
+        return { userId, deleteBegun: false, busy: false, outOfTime: true, tables };
+      }
       const outcome = await lockedChunk(sql, keyring, spec, userId);
       if (outcome === "delete_begun" || outcome === "busy") {
         tables.push({ table: spec.table, sealed, raced, failed });
