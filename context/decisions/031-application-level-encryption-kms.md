@@ -302,3 +302,28 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
   KMS outage degrades nothing today. Recall alone treats an unreadable value with no plaintext as
   `lookup_failed`, never as a missing row. Step 15 removes the fallback with the columns.
 
+## Implementation notes (GOO-1035) — 2026-10-16: step 14, deletion and claim keys
+
+- **The database writes the debt; the worker pays it.** A BEFORE DELETE trigger on `auth.users`
+  registers `content_key` (ref = the user id) for every deleted account. That covers every path:
+  `delete_account`, the operator's delete, the orphaned-anonymous sweep, the source a claim
+  deletes, and a dashboard delete. The worker tombstones the key item with `Keyring.shred`
+  (`UpdateItem`, never `DeleteItem`; ports.ts has the tombstone rules).
+- **The rekey comes after the claim.** An AFTER UPDATE trigger on `account_merge_claims.consumed_at`
+  registers `claim_rekey` (ref = the source, `user_id` = the destination, from `auth.uid()`). The
+  worker sweeps `sealUser(destination)` until nothing is pending, so the reseal lands after the
+  re-own that the seal guard nulls, as Nick's constraint requires. The source's `content_key`
+  waits while its `claim_rekey` is open, so the source's key outlives the rekey. A rekey that stops
+  making progress is charged an attempt, and once blocked no longer holds the shred.
+- **What GOO-1036 still needs.** Today the rekey reseals from plaintext. Before the plaintext
+  columns go, the seal guard must keep the source's sealed values on a re-own, and the rekey must
+  open them with the source's key (still alive, by the ordering above) and reseal them under the
+  destination's.
+- **The denylist is the tombstone.** A tombstoned id can never get a key again: `createIfAbsent`
+  fails on it and the keyring refuses it. A deleted user whose `content_key` is not yet drained has
+  no rows, so no sweep asks for their key in between.
+- **Both kinds go through `vendor_erasure_inbox`.** A worker admits them only while content
+  sealing is on, the only time it has the AWS rights. A worker that does not know them never reads
+  them, so they cannot crowd its batch. With sealing off they are also left out of the work query.
+- **Registration never blocks a deletion.** As with the vendor trigger, a failure is a warning
+  carrying the SQLSTATE and no uid.

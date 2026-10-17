@@ -140,7 +140,8 @@ select set_eq(
   'the wrapper leaves the same vendor erasure kinds as delete_account');
 select set_eq(
   $$ select artifact_kind from public.vendor_erasure_inbox
-      where user_id = 'a8950000-0000-0000-0000-00000000000b' $$,
+      where user_id = 'a8950000-0000-0000-0000-00000000000b'
+        and artifact_kind <> 'content_key' $$,
   array['revenuecat_subscriber', 'posthog_person'],
   'RevenueCat subscriber and PostHog person are both registered for the operator deletion');
 select is(

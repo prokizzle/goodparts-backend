@@ -12,6 +12,7 @@ import {
   recordDeletionFailure,
   recordPermanentDeletionFailure,
 } from "../../db.ts";
+import { VENDOR_ARTIFACT_KINDS } from "../../deletion-register.ts";
 import { confirmEnforcedCollectionWithdrawals } from "../../withdrawalGate.ts";
 import { deleteUser, describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
@@ -150,7 +151,8 @@ describeDb("deletion_register SQL helpers", () => {
     try {
       const inbox = await sql<{ artifact_kind: string; recorded_at: Date }[]>`
         select artifact_kind, recorded_at from public.vendor_erasure_inbox
-         where user_id = ${gone.userId} order by artifact_kind
+         where user_id = ${gone.userId} and artifact_kind = any(${[...VENDOR_ARTIFACT_KINDS]}::text[])
+         order by artifact_kind
       `;
       expect(inbox.map((r) => r.artifact_kind)).toEqual(["posthog_person", "revenuecat_subscriber"]);
       const before = await sql`
@@ -170,8 +172,37 @@ describeDb("deletion_register SQL helpers", () => {
       expect(admitted.map((r) => r.recorded_at.getTime())).toEqual(
         inbox.map((r) => r.recorded_at.getTime()),
       );
-      const left = await sql`select 1 from public.vendor_erasure_inbox where user_id = ${gone.userId}`;
+      const left = await sql`
+        select 1 from public.vendor_erasure_inbox
+         where user_id = ${gone.userId} and artifact_kind = any(${[...VENDOR_ARTIFACT_KINDS]}::text[])
+      `;
       expect(left).toHaveLength(0);
+    } finally {
+      await deleteUser(gone.userId);
+    }
+  });
+
+  // GOO-1035. The deletion also writes a content_key row to the inbox. This drain's kinds, and the
+  // older admit_vendor_erasures(), leave it there: a worker that cannot shred keys never reads it.
+  it("leaves a deleted account's content key in the inbox for a worker that knows the kind", async () => {
+    const gone = await seedUser();
+    await sql`delete from auth.users where id = ${gone.userId}`;
+    try {
+      const keyRows = () => sql`
+        select 1 from public.vendor_erasure_inbox
+         where user_id = ${gone.userId} and artifact_kind = 'content_key'
+      `;
+      expect(await keyRows()).toHaveLength(1);
+
+      await admitVendorErasureKinds(VENDOR_ARTIFACT_KINDS, 10_000);
+      await sql`select public.admit_vendor_erasures(10000)`;
+
+      expect(await keyRows()).toHaveLength(1);
+      const registered = await sql`
+        select 1 from public.deletion_register
+         where user_id = ${gone.userId} and artifact_kind not in ('posthog_person', 'revenuecat_subscriber')
+      `;
+      expect(registered).toHaveLength(0);
     } finally {
       await deleteUser(gone.userId);
     }

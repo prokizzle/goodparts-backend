@@ -332,7 +332,8 @@ select set_eq(
        from public.deletion_register where user_id = pg_temp.u(41) $$,
   'the sweep registers exactly the residue delete_account registers');
 select set_eq(
-  $$ select artifact_kind from public.vendor_erasure_inbox where user_id = pg_temp.u(40) $$,
+  $$ select artifact_kind from public.vendor_erasure_inbox where user_id = pg_temp.u(40)
+       and artifact_kind <> 'content_key' $$,
   array['revenuecat_subscriber', 'posthog_person_if_orphan'],
   'the sweep registers the RevenueCat customer and the PostHog person if orphaned');
 select is((select count(*)::int from public.llm_calls where user_id = pg_temp.u(40)), 0,

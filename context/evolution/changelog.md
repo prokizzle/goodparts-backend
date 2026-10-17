@@ -35,6 +35,19 @@
   escalations set explicit fingerprints, so grouping is unchanged.
 - Ship: a manual worker deploy (`deploy.sh`). No app fingerprint changes. After the deploy,
   confirm in Sentry that one worker error event carries no request body, cookies or user IP.
+## 2026-10-16 — Deleted accounts' content keys are registered for shredding (GOO-1035, decision 031 step 14, migration)
+
+- `supabase/migrations/…_content_key_shred_registration.sql`: two new `deletion_register` and
+  `vendor_erasure_inbox` kinds. `content_key` is registered by a BEFORE DELETE trigger on
+  `auth.users` for every deleted account, by any path. `claim_rekey` (ref = the anonymous source,
+  `user_id` = the destination) is registered by an AFTER UPDATE trigger when a claim is first
+  consumed. Both wait in the inbox until a worker that knows them admits them. Registration never
+  blocks a deletion.
+- `supabase/tests/content_key_shred_registration_test.sql` (16). Four existing suites now scope
+  their inbox assertions to vendor kinds (`vendor_erasure_on_user_delete`,
+  `operator_delete_account`, `retention_sweep`, `in_app_rights_requests`), and the
+  `rights_requests` trigger list includes the new trigger.
+- Applies on merge. Harmless before the worker change: no worker admits the new kinds yet.
 
 ## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
 

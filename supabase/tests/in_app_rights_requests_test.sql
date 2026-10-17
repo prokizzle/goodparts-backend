@@ -345,8 +345,9 @@ delete from auth.users where id = 'c3000000-0000-0000-0000-0000000000e5';
 select ok(public.admit_vendor_erasures() >= 1, 'the vendor rows move into deletion_register');
 select is(
   (select count(*)::int from public.vendor_erasure_inbox
-    where user_id = 'c3000000-0000-0000-0000-0000000000e5'),
-  0, 'nothing of Eve''s is left in the inbox');
+    where user_id = 'c3000000-0000-0000-0000-0000000000e5'
+      and artifact_kind <> 'content_key'),
+  0, 'none of Eve''s vendor rows is left in the inbox');
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"c3000000-0000-0000-0000-0000000000e5","role":"authenticated","is_anonymous":true}';
 select throws_ok(

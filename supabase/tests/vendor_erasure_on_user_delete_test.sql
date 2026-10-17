@@ -173,10 +173,11 @@ set local role postgres;
 select is((select count(*)::int from auth.users where id = 'e8670000-0000-0000-0000-000000000005'),
           0, 'the claimed anonymous account is gone');
 select is((select count(*)::int from public.vendor_erasure_inbox
-            where user_id = 'e8670000-0000-0000-0000-000000000005'
-               or artifact_ref in ('e8670000-0000-0000-0000-000000000005',
-                                   (select ref from analytics_ids
-                                     where user_id = 'e8670000-0000-0000-0000-000000000005'))),
+            where artifact_kind not in ('content_key', 'claim_rekey')
+              and (user_id = 'e8670000-0000-0000-0000-000000000005'
+                   or artifact_ref in ('e8670000-0000-0000-0000-000000000005',
+                                       (select ref from analytics_ids
+                                         where user_id = 'e8670000-0000-0000-0000-000000000005')))),
           0, 'the claim handoff registers neither vendor record for its source');
 select is((select count(*)::int from public.vendor_erasure_inbox
             where artifact_kind = 'posthog_person_if_orphan'
@@ -451,8 +452,11 @@ select ok(
 
 
 -- ---- 10. Admitting: the inbox moves into the register, recorded_at kept ----
+-- The content-key kinds (GOO-1035) share the inbox but are not vendor records; they are
+-- admitted only by a worker that seals, and content_key_shred_registration_test covers them.
 create temp table inbox_before on commit drop as
-  select artifact_kind, artifact_ref, recorded_at from public.vendor_erasure_inbox;
+  select artifact_kind, artifact_ref, recorded_at from public.vendor_erasure_inbox
+   where artifact_kind not in ('content_key', 'claim_rekey');
 select ok((select count(*) from inbox_before where artifact_kind <> 'posthog_person_if_orphan') > 0,
           'the deletions above left rows of the old kinds in the inbox');
 select ok((select count(*) from inbox_before where artifact_kind = 'posthog_person_if_orphan') > 0,
@@ -466,7 +470,8 @@ select is_empty(
      except
      select artifact_kind, artifact_ref, recorded_at from public.deletion_register $$,
   'every admitted row is in deletion_register with the deletion''s recorded_at');
-select is((select count(*)::int from public.vendor_erasure_inbox where artifact_kind <> 'posthog_person_if_orphan'),
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind not in ('posthog_person_if_orphan', 'content_key', 'claim_rekey')),
           0, 'no row of the old kinds is left in the inbox');
 select is((select count(*)::int from public.deletion_register where artifact_kind = 'posthog_person_if_orphan'),
           0, 'and no conditional orphan row reached the register: an older worker would starve on it');
@@ -474,7 +479,9 @@ select is(public.admit_vendor_erasures(), 0, 'admitting again is a no-op');
 select is(public.admit_vendor_erasure_kinds(array['posthog_person_if_orphan']),
           (select count(*)::int from inbox_before where artifact_kind = 'posthog_person_if_orphan'),
           'admit_vendor_erasure_kinds moves the kinds its caller names');
-select is((select count(*)::int from public.vendor_erasure_inbox), 0, 'the inbox is empty');
+select is((select count(*)::int from public.vendor_erasure_inbox
+            where artifact_kind not in ('content_key', 'claim_rekey')),
+          0, 'the inbox holds no vendor row');
 select ok(
   not has_function_privilege('authenticated', 'public.admit_vendor_erasures(integer)', 'execute')
   and not has_function_privilege('anon', 'public.admit_vendor_erasures(integer)', 'execute')
