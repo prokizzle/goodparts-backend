@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BodyBudget, bodyRateDeadlineMs, createVaultLimiters, parseLimit, TokenBucketLimiter, VAULT_LIMITS } from "../../vault/limits.ts";
+import { BodyBudget, type BodyClass, bodyRateDeadlineMs, createVaultLimiters, parseLimit, TokenBucketLimiter, VAULT_LIMITS } from "../../vault/limits.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
 
 function clock(start = 0) {
@@ -179,19 +179,76 @@ describe("BodyBudget", () => {
   });
 });
 
+/** A real uplink: nothing for `stallMs` after the first 1 KB (a radio waking), then `kbitPerSecond`. */
+interface Uplink {
+  readonly label: string;
+  readonly kbitPerSecond: number;
+  readonly stallMs: number;
+}
+
+/** Bytes an uplink has delivered `ms` after its first byte. */
+function deliveredBy(uplink: Uplink, ms: number): number {
+  const bytesPerMs = (uplink.kbitPerSecond * 1000) / 8 / 1000;
+  return 1024 + Math.floor(Math.max(0, ms - uplink.stallMs) * bytesPerMs);
+}
+
+/** The first moment (100 ms steps) the body would be cut off before it finished, else null. */
+function firstCutOff(uplink: Uplink, bodyBytes: number, kind: BodyClass): number | null {
+  for (let ms = 0; deliveredBy(uplink, ms) < bodyBytes; ms += 100) {
+    if (bodyRateDeadlineMs(deliveredBy(uplink, ms), kind) <= ms) return ms;
+  }
+  return null;
+}
+
+// GOO-1124: slow uplinks the app must still serve. Imports are a one-off on-boarding upload;
+// writes (a transcript, a letter, a short recording) happen anywhere, 2G included.
+const IMPORT_UPLINKS: readonly Uplink[] = [
+  { label: "3G at 384 kbit/s", kbitPerSecond: 384, stallMs: 1_000 },
+  { label: "a weak 800 kbit/s uplink with a 2 s stall", kbitPerSecond: 800, stallMs: 2_000 },
+  { label: "LTE at the cell edge, 1 Mbit/s with a 3 s stall", kbitPerSecond: 1_000, stallMs: 3_000 },
+];
+const WRITE_UPLINKS: readonly Uplink[] = [
+  { label: "EDGE at 120 kbit/s with a 2 s stall", kbitPerSecond: 120, stallMs: 2_000 },
+  { label: "GPRS at 80 kbit/s", kbitPerSecond: 80, stallMs: 0 },
+  ...IMPORT_UPLINKS,
+];
+
 describe("bodyRateDeadlineMs", () => {
-  it("gives the first bytes a short grace, then requires the minimum average rate", () => {
+  it("gives the first bytes a short grace, then requires the class's minimum average rate", () => {
     expect(VAULT_LIMITS.bodyRateGraceMs).toBe(5_000);
-    expect(bodyRateDeadlineMs(0)).toBe(VAULT_LIMITS.bodyRateGraceMs);
-    expect(bodyRateDeadlineMs(1)).toBe(VAULT_LIMITS.bodyRateGraceMs);
-    expect(bodyRateDeadlineMs(10 * VAULT_LIMITS.bodyMinBytesPerSecond)).toBe(10_000);
+    for (const kind of ["import", "write", "read"] as const) {
+      expect(bodyRateDeadlineMs(0, kind)).toBe(VAULT_LIMITS.bodyRateGraceMs);
+      expect(bodyRateDeadlineMs(1, kind)).toBe(VAULT_LIMITS.bodyRateGraceMs);
+    }
+    expect(bodyRateDeadlineMs(10 * VAULT_LIMITS.bodyMinBytesPerSecond, "write")).toBe(10_000);
+    expect(bodyRateDeadlineMs(10 * VAULT_LIMITS.bodyMinBytesPerSecond, "read")).toBe(10_000);
+    expect(bodyRateDeadlineMs(10 * VAULT_LIMITS.importBodyMinBytesPerSecond, "import")).toBe(10_000);
   });
 
-  it("never cuts off a slow uplink: 800 kbit/s stays well ahead of the floor at every point", () => {
-    const bytesPerMs = (100 * 1024) / 1000;
-    for (const ms of [1, 1_000, 5_000, 20_000, 45_000]) {
-      expect(bodyRateDeadlineMs(Math.floor(bytesPerMs * ms))).toBeGreaterThan(ms);
-    }
+  it("holds imports to 32 KB/s and other bodies to 8 KB/s", () => {
+    expect(VAULT_LIMITS.importBodyMinBytesPerSecond).toBe(32 * 1024);
+    expect(VAULT_LIMITS.bodyMinBytesPerSecond).toBe(8 * 1024);
+  });
+
+  it.each(IMPORT_UPLINKS)("never cuts off a whole import on $label", (uplink) => {
+    expect(firstCutOff(uplink, VAULT_LIMITS.maxImportBodyBytes, "import")).toBeNull();
+  });
+
+  it.each(WRITE_UPLINKS)("never cuts off a whole write on $label", (uplink) => {
+    expect(firstCutOff(uplink, VAULT_LIMITS.maxWriteBodyBytes, "write")).toBeNull();
+  });
+
+  it("does cut off an import trickling below the floor once the grace is over", () => {
+    const trickle: Uplink = { label: "2G", kbitPerSecond: 120, stallMs: 0 };
+    expect(firstCutOff(trickle, VAULT_LIMITS.maxImportBodyBytes, "import")).toBe(VAULT_LIMITS.bodyRateGraceMs);
+  });
+
+  it("makes holding an import's reservation cost most of the upload it reserves", () => {
+    // GOO-1124: a sender kept exactly at the floor holds its reservation until the cap. At 8 KB/s
+    // that took 0.96 MB of upload per 4.5 MB held (six senders at 48 KB/s filled the import share);
+    // at 32 KB/s it takes 3.9 MB, so stalling the share costs about what using it honestly would.
+    const sentAtFloor = (VAULT_LIMITS.importBodyMinBytesPerSecond * VAULT_LIMITS.bodyMaxDurationMs) / 1000;
+    expect(sentAtFloor / VAULT_LIMITS.maxImportBodyBytes).toBeGreaterThan(0.8);
   });
 });
 
@@ -199,12 +256,12 @@ describe("bodyRateDeadlineMs: the absolute cap", () => {
   it("caps a front-loaded body: received bytes cannot buy minutes of drip", () => {
     expect(VAULT_LIMITS.bodyMaxDurationMs).toBe(120_000);
     // 4.4 MB sent fast would earn 550 s against the 8 KB/s floor; the cap holds it to 120 s.
-    expect(bodyRateDeadlineMs(4_400_000)).toBe(VAULT_LIMITS.bodyMaxDurationMs);
-    expect(bodyRateDeadlineMs(VAULT_LIMITS.maxImportBodyBytes)).toBe(VAULT_LIMITS.bodyMaxDurationMs);
+    expect(bodyRateDeadlineMs(4_400_000, "write")).toBe(VAULT_LIMITS.bodyMaxDurationMs);
+    expect(bodyRateDeadlineMs(VAULT_LIMITS.maxImportBodyBytes, "import")).toBe(VAULT_LIMITS.bodyMaxDurationMs);
   });
 
-  it("still lets a whole import finish at 800 kbit/s", () => {
-    const seconds = VAULT_LIMITS.maxImportBodyBytes / (100 * 1024);
+  it("still lets a whole import finish at 384 kbit/s", () => {
+    const seconds = VAULT_LIMITS.maxImportBodyBytes / (384_000 / 8);
     expect(seconds * 1000).toBeLessThan(VAULT_LIMITS.bodyMaxDurationMs);
   });
 });

@@ -241,7 +241,8 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
       }
       // Reserved before a byte is read, and held until the response has left: the body and
       // what the handler builds from it stay in memory until then.
-      const reserved = budget.tryReserve(admission.caller.sub, declared, bodyClassFor(head.url) === "import");
+      const bodyClass = bodyClassFor(head.url);
+      const reserved = budget.tryReserve(admission.caller.sub, declared, bodyClass === "import");
       if (!reserved.ok) {
         req.pause();
         log("vault_busy", { uid: admission.caller.sub, code: reserved.refusal === "sub" ? "rate_limited" : "busy" });
@@ -260,7 +261,7 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
         try {
           body = await readCappedBody(req, cap, {
             idleMs: bodyLimits.bodyIdleTimeoutMs,
-            rateDeadlineMs: (received) => bodyRateDeadlineMs(received, bodyLimits),
+            rateDeadlineMs: (received) => bodyRateDeadlineMs(received, bodyClass, bodyLimits),
           });
         } catch (err) {
           // Refused unread: the allowance goes back. A body that timed out or whose client went

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18 — The vault holds imports to a higher upload floor (GOO-1124)
+
+- `VAULT_LIMITS.importBodyMinBytesPerSecond` (32 KB/s) is an import body's minimum average rate;
+  write and read bodies keep `bodyMinBytesPerSecond` (8 KB/s). `bodyRateDeadlineMs` takes the
+  body's class, and the HTTP layer passes the class it already reads for the budget.
+- Why: at 8 KB/s a sender kept at the floor held a 4.5 MB import reservation until the 120 s cap
+  for under 1 MB of upload, so six anonymous accounts at about 48 KB/s in total filled the 24 MB
+  import share. At 32 KB/s the same hold costs 3.9 MB, near the upload it reserves.
+- Tests: whole imports finish on 3G (384 kbit/s), a weak 800 kbit/s uplink and edge-of-cell LTE,
+  each with a start-up stall; whole writes still finish on EDGE and GPRS; an import trickle is cut
+  at the grace while a write at the same rate completes. Decision 031 records the reasoning.
+- The vault is off in prod (`VAULT_ENABLED` unset); no migration, no client change.
+
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
 
 - Move the worker's content-key and sensitive-parameter policy to `sentry-scrub-policy.ts`,

@@ -411,10 +411,32 @@ describe("node adapter", () => {
     expect(res).toEqual({ status: 408, body: JSON.stringify({ error: "request_timeout" }) });
   });
 
+  it("holds an import to its own, higher floor (GOO-1124)", async () => {
+    // About 1000 B/s: above the 500 B/s floor other bodies get, below the 5000 B/s imports get.
+    const limits = { bodyIdleTimeoutMs: 300, bodyRateGraceMs: 100, bodyMinBytesPerSecond: 500, importBodyMinBytesPerSecond: 5_000 };
+    const { vault } = enabledVault(newId, limits);
+    const base = await serveVault(vault);
+    const auth = await tokenFor(USER_A);
+    const write = JSON.stringify({ transcript: `one two three four five ${"x".repeat(950)}` });
+    expect(await trickle(base, "/vault/v1/entries", auth, write, 20, 50)).toEqual({ status: 200, body: JSON.stringify({ id: NEW_ID }) });
+    const started = Date.now();
+    const imported = `{"source_kind":"text","text":"${"x".repeat(950)}"}`;
+    expect(await trickle(base, "/vault/v1/imports", auth, imported, 20, 50)).toEqual({
+      status: 408,
+      body: JSON.stringify({ error: "request_timeout" }),
+    });
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
   it("refuses a byte-at-a-time import within the grace, whatever length it declares", async () => {
     // One byte every 100 ms never trips the 300 ms idle timeout. A deadline scaled to the
     // declared 4 MB would hold its reservation for minutes; the rate floor ends it at the grace.
-    const { vault } = enabledVault(newId, { bodyIdleTimeoutMs: 300, bodyRateGraceMs: 200, bodyMinBytesPerSecond: 500 });
+    const { vault } = enabledVault(newId, {
+      bodyIdleTimeoutMs: 300,
+      bodyRateGraceMs: 200,
+      bodyMinBytesPerSecond: 500,
+      importBodyMinBytesPerSecond: 500,
+    });
     const base = await serveVault(vault);
     const body = `{"source_kind":"text","text":"${"x".repeat(4_000_000)}"}`;
     const started = Date.now();

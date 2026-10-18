@@ -434,6 +434,26 @@ Rules every step-10 write follows:
   `letter_part_not_owned`, ...) pass through `refusals.ts`'s list. The message is compared with
   the list, never copied.
 
+## Implementation notes (GOO-1124) — 2026-10-18: the import upload floor
+
+- **An import body must average 32 KB/s; other bodies keep 8 KB/s.** The floor applies from a
+  body's first byte, after a 5 s grace, and every body ends at 120 s whatever its rate. A sender
+  kept just above the floor holds its reservation until that cap. What the floor sets is the
+  upload that hold costs. At 8 KB/s a 4.5 MB import reservation cost under 1 MB, so six
+  anonymous accounts sending about 48 KB/s in total kept the 24 MB import share full and every
+  other import got 503. At 32 KB/s the hold costs 3.9 MB, about what an honest upload of that
+  size costs.
+- **Why imports only.** A write is at most 256 KB, so a stalled write holds little memory, and
+  writes happen anywhere, 2G included. A whole write still finishes on EDGE (120 kbit/s) and GPRS
+  (80 kbit/s) at 8 KB/s. An import is a one-off upload at onboarding. A whole 4.5 MB import
+  still finishes on 3G (384 kbit/s) with a 1 s stall at the start, and on a weak 800 kbit/s or
+  1 Mbit/s uplink with a 2 or 3 s stall. A full-size import needs about 37 KB/s to beat the
+  120 s cap anyway. The new floor turns away only imports that outlast the 5 s grace on an
+  uplink below about 260 kbit/s.
+- **What it does not do.** Anyone who really uploads at 32 KB/s or more can still fill the
+  share, as an honest user can. Reserving bytes as they arrive instead of the declared length,
+  or a per-IP concurrency cap, would bound that. Neither is needed before GOO-1034.
+
 ## Implementation notes (GOO-1035) — 2026-10-16: step 14, deletion and claim keys
 
 - **The database writes the debt; the worker pays it.** A BEFORE DELETE trigger on `auth.users`

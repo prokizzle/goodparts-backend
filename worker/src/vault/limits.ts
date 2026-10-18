@@ -44,12 +44,18 @@ export const VAULT_LIMITS = {
   /** No body byte for this long and the request is abandoned: an idle sender frees its bytes early. */
   bodyIdleTimeoutMs: 10_000,
   /**
-   * The slowest average rate kept, measured from a body's first byte once `bodyRateGraceMs` has
-   * passed (http.ts). A slow uplink (800 kbit/s is about 100 KB/s) stays far above it; a trickle
-   * that keeps just inside the idle timeout is refused at the grace, whatever length it declares,
-   * so it cannot hold a 4.5 MB reservation for minutes.
+   * The slowest average rate kept for a write or read body, measured from its first byte once
+   * `bodyRateGraceMs` has passed (http.ts). A trickle that keeps just inside the idle timeout is
+   * refused at the grace, whatever length it declares. Low enough for 2G: a write is at most
+   * 256 KB, so holding one costs a sender little reservation and a stalled write little memory.
    */
   bodyMinBytesPerSecond: 8 * 1024,
+  /**
+   * An import's floor (GOO-1124). Held at 8 KB/s until the cap, a 4.5 MB reservation cost its
+   * sender under 1 MB of upload, and six such senders filled `importBudgetBytes`. At 32 KB/s the
+   * same hold costs 3.9 MB, near the upload it reserves. 3G (384 kbit/s, 48 KB/s) stays above it.
+   */
+  importBodyMinBytesPerSecond: 32 * 1024,
   /** From the first byte, how long a body may run before its average rate is held to the floor. */
   bodyRateGraceMs: 5_000,
   /**
@@ -84,15 +90,20 @@ export function bodyClassFor(url: string): BodyClass {
 }
 
 /**
- * Ms after the first byte by which a body that has `receivedBytes` so far must have sent more:
- * the grace, or the moment its average falls below the floor, whichever is later, and never
- * past the absolute cap.
+ * Ms after the first byte by which a body of class `kind` that has `receivedBytes` so far must
+ * have sent more: the grace, or the moment its average falls below the class's floor, whichever
+ * is later, and never past the absolute cap.
  */
 export function bodyRateDeadlineMs(
   receivedBytes: number,
-  limits: Pick<BodyLimits, "bodyMinBytesPerSecond" | "bodyRateGraceMs" | "bodyMaxDurationMs"> = VAULT_LIMITS,
+  kind: BodyClass,
+  limits: Pick<
+    BodyLimits,
+    "bodyMinBytesPerSecond" | "importBodyMinBytesPerSecond" | "bodyRateGraceMs" | "bodyMaxDurationMs"
+  > = VAULT_LIMITS,
 ): number {
-  const byRate = Math.max(limits.bodyRateGraceMs, Math.floor((receivedBytes / limits.bodyMinBytesPerSecond) * 1000));
+  const floor = kind === "import" ? limits.importBodyMinBytesPerSecond : limits.bodyMinBytesPerSecond;
+  const byRate = Math.max(limits.bodyRateGraceMs, Math.floor((receivedBytes / floor) * 1000));
   return Math.min(byRate, limits.bodyMaxDurationMs);
 }
 
@@ -102,6 +113,7 @@ export interface BodyLimits {
   readonly perSubBodyBytes: number;
   readonly bodyIdleTimeoutMs: number;
   readonly bodyMinBytesPerSecond: number;
+  readonly importBodyMinBytesPerSecond: number;
   readonly bodyRateGraceMs: number;
   readonly bodyMaxDurationMs: number;
 }
