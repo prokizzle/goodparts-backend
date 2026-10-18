@@ -591,6 +591,8 @@ describe("worker-specific error text", () => {
 describe("parity with the app's scrubber (GOO-865)", () => {
   // No shared package in this monorepo, so the app keeps its own copy of the scrubber. The
   // denylists are the part that must not drift: a key the app filters, the worker must too.
+  const APP_POLICY = join(import.meta.dirname, "../../../../apps/goodparts/src/services/sentryScrubPolicy.ts");
+  const WORKER_POLICY = join(import.meta.dirname, "../sentry-scrub-policy.ts");
   const APP_SCRUBBER = join(import.meta.dirname, "../../../../apps/goodparts/src/services/sentryScrub.ts");
   const WORKER_SCRUBBER = join(import.meta.dirname, "../sentry-scrub.ts");
 
@@ -600,9 +602,13 @@ describe("parity with the app's scrubber (GOO-865)", () => {
     return [...block.matchAll(/^\s*["']([a-z0-9]+)["'],$/gm)].map((match) => match[1] as string);
   }
 
+  it("keeps the extracted policy identical", () => {
+    expect(readFileSync(WORKER_POLICY, "utf8")).toBe(readFileSync(APP_POLICY, "utf8"));
+  });
+
   it.each(["const CONTENT_KEYS", "const CONTENT_KEY_SUFFIXES"])("keeps %s identical", (marker) => {
-    const app = listAfter(readFileSync(APP_SCRUBBER, "utf8"), marker);
-    const worker = listAfter(readFileSync(WORKER_SCRUBBER, "utf8"), marker);
+    const app = listAfter(readFileSync(APP_POLICY, "utf8"), marker);
+    const worker = listAfter(readFileSync(WORKER_POLICY, "utf8"), marker);
 
     expect(worker.length).toBeGreaterThan(0);
     expect(worker).toEqual(app);

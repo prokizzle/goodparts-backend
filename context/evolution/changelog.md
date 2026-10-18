@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-18 — Separate Sentry field policy from scrub traversal
+
+- Move the worker's content-key and sensitive-parameter policy to `sentry-scrub-policy.ts`,
+  kept byte-identical to GoodParts' `sentryScrubPolicy.ts` and checked by the worker parity test.
+- `sentry-scrub.ts` retains its public exports and scrubbing behavior, and imports the policy with
+  the `.ts` extension required by the worker's direct-source Node development command.
+- The worker workflow now detects policy-only changes to the app copy and runs the parity test.
+
 ## 2026-10-17 — Relationship edits take the account lock (GOO-1140, GOO-1031 follow-up)
 
 - Migration `person_relationship_edits_lock_the_account`: `update_person_relationship` takes

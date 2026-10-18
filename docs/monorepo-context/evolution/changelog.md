@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-18 — Separate Sentry field policy from scrub traversal
+
+- GoodParts keeps content-key and sensitive-parameter policy in `sentryScrubPolicy.ts`, while
+  retaining the existing `sentryScrub.ts` exports. The worker, BecomingOne, and Simple Rituals
+  carry byte-identical policy copies, and their parity tests check the new module.
+- All three consumer workflows now trigger their parity checks when the policy changes, and
+  their read-set test holds those path filters in place.
+- No runtime behavior changes.
+
 ## 2026-10-17 — The Cloud Run webhook relay is retired (GOO-947)
 
 - Backend: `deploy.sh` stops checking Cloud Run, and the cutover script, relay and secret copier
