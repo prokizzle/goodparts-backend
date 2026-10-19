@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18 — A claim keeps a merge snapshot's Visits (GOO-1135)
+
+- Migration `claim_keeps_merge_snapshot_keys`: `claim_anonymous_data` merges its rewritten
+  `primary`, `secondary`, `entry_parts` and `relationships` onto the original snapshot instead of
+  rebuilding the snapshot from those four keys. Before, every other key was dropped. `visits` was
+  lost, so undoing after sign-in a merge made before it left the secondary's Visits on the survivor.
+  Visit ids need no remapping, because the claim keeps them. Spliced into the live body with an
+  anchor that must match exactly once, as `export_account_data` was in 20261009012000. Snapshots
+  claimed before this stay without `visits`.
+- Test: `claim_keeps_merge_visits_test.sql` (pgTAP). Merge before sign-in, claim with the primary
+  folding into the account's part, then undo: the recreated secondary gets its two Visits back, and
+  the primary's own Visit stays on the survivor.
+
 ## 2026-10-18 — The vault holds imports to a higher upload floor (GOO-1124)
 
 - `VAULT_LIMITS.importBodyMinBytesPerSecond` (32 KB/s) is an import body's minimum average rate;
@@ -12,7 +25,6 @@
   each with a start-up stall; whole writes still finish on EDGE and GPRS; an import trickle is cut
   at the grace while a write at the same rate completes. Decision 031 records the reasoning.
 - The vault is off in prod (`VAULT_ENABLED` unset); no migration, no client change.
-
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
 
 - Move the worker's content-key and sensitive-parameter policy to `sentry-scrub-policy.ts`,
