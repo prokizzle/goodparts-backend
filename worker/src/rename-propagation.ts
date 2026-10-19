@@ -27,6 +27,9 @@ import { isUuid } from "./util.ts";
  * Nothing logs one yet (person renames are logged from PR3), so the drain only counts them,
  * `name_events_person_applied`, by number.
  *
+ * Visits and relationships send here too (GOO-1122, 20261018000000_seal_requests_visits_relationships.sql):
+ * a message with no events deletes nothing, and the seal after it seals the new Visit or relationship.
+ *
  * Events with `applied_sync = false` belong to PR3's worker. This drain never touches them, and
  * reports `name_events_async_unhandled` once per process if it sees any.
  *

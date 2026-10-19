@@ -425,7 +425,28 @@ Rules every step-10 write follows:
   the `_enc` values and blind indexes. Those are migrations, one PR each.
 - **Visits and relationships wait for a sweep.** `create_visit` and `update_person_relationship`
   enqueue no job, so their rows are sealed on the user's next drained job or by the step-8
-  backfill. Every other write enqueues one.
+  backfill. Every other write enqueues one. *Superseded by GOO-1122 (step 11c), below.*
+
+## Implementation notes (GOO-1122) — 2026-10-18: step 11c, visits and relationships sealed promptly
+
+- **A trigger enqueues; the worker seals.** SQL cannot seal (the keys are the worker's), so a
+  "seal trigger" can only ask. Two statement-level AFTER triggers send `{user_id}` on
+  `rename_propagation`: on a `part_visits` insert with a label or note, and on a `persons` update
+  that sets a relationship to a new value. That drain seals the user after every message, and a
+  message with no name events deletes nothing and only seals.
+- **Why a trigger, not a send in each RPC.** The triggers cover every caller of the table,
+  `merge_persons` included, without restating two RPC bodies that have been rewritten several
+  times. **Why this queue, not a new one.** Its drain is deployed, defers while an account delete
+  has begun, and already seals after each message, so this needs no worker change and no deploy.
+  A dedicated queue would add a drain that does the same thing.
+- **Only JWT callers send.** The worker writes with no JWT and seals after its own work; a message
+  for those writes would be a second sweep. Writes that leave nothing to seal send nothing: no
+  label and no note, a cleared or unchanged relationship, a seal-only write.
+- **A lost send is not re-sent.** There is no event row for the stranded-event sweep to find. The
+  row then waits as it did before (next job, or the backfill); the write itself never fails.
+- Test: one drain after `create_visit` or `update_person_relationship` leaves `label_enc` or
+  `relationship_enc` set and opening to the value written
+  (`seal-requests.integration.test.ts`; pgTAP `seal_requests_visits_relationships_test.sql`).
 - **Letters read the roster name through the vault.** The addressee check reads `parts.name`
   or `persons.name` under RLS, through the codec, so at contract it opens the sealed name and
   seals it again under `entries.letter_addressee_name`. The AAD binds the column, so ciphertext

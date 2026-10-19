@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18 — Visits and relationships are sealed after the write (GOO-1122, encryption 11c/17)
+
+- Migration `seal_requests_visits_relationships`: statement-level AFTER triggers on `part_visits`
+  (insert with a label or note) and `persons` (relationship set to a new value) send `{user_id}` on
+  `rename_propagation`. That drain seals the user after every message, so the row is sealed in one
+  job cycle instead of on the user's next job or the step-8 backfill.
+- Only JWT callers send (the app's RPCs, the vault, `merge_persons`); the worker seals after its
+  own writes. A failed send is a warning and never fails the write.
+- Safe before any worker deploy: the drain is live (GOO-1031) and needs no change. Decision 031
+  records the choice of trigger and queue.
+- Tests: `seal_requests_visits_relationships_test.sql` (pgTAP) and
+  `seal-requests.integration.test.ts`: one drain leaves `label_enc` and `relationship_enc` sealed.
+
 ## 2026-10-18 — A claim keeps a merge snapshot's Visits (GOO-1135)
 
 - Migration `claim_keeps_merge_snapshot_keys`: `claim_anonymous_data` merges its rewritten

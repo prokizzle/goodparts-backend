@@ -151,7 +151,8 @@ export const config = {
     seedPrompts: "seed_prompts",
     // GOO-1040: {user_id, part_ids, person_ids, epoch}, sent by delete_entry (resynthesis.ts).
     resynthesis: "resynthesis",
-    // GOO-1031: {user_id}, sent by the parts rename trigger (rename-propagation.ts).
+    // GOO-1031: {user_id}, sent by the parts rename trigger (rename-propagation.ts), and since
+    // GOO-1122 by the part_visits and persons seal-request triggers.
     renamePropagation: "rename_propagation",
   },
 
