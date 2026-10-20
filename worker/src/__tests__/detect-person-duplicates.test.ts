@@ -7,6 +7,7 @@ import {
   buildDuplicateUser,
   parseDuplicateResults,
   resolveConfirmed,
+  SYSTEM,
   type LoadedDupPerson,
   type CandidatePersonPair,
 } from "../stages/detect-person-duplicates.ts";
@@ -108,7 +109,15 @@ describe("parseDuplicateResults", () => {
       '{"results":[{"pair":0,"isDuplicate":true,"confidence":0.8,"suggestedName":"Mom","reason":"same"},{"pair":"x","isDuplicate":true}]}',
     );
     expect(r).toHaveLength(1);
-    expect(r[0]).toMatchObject({ pair: 0, isDuplicate: true, confidence: 0.8, suggestedName: "Mom" });
+    expect(r[0]).toMatchObject({ pair: 0, isDuplicate: true, confidence: 0.8 });
+  });
+
+  // GOO-1134: merge_persons takes no name (the survivor keeps its own), so a merged name the
+  // model proposes has nowhere to go. It is neither asked for nor kept.
+  it("keeps no merged name, which merge_persons has no parameter for", () => {
+    const [r] = parseDuplicateResults('{"results":[{"pair":0,"isDuplicate":true,"confidence":0.8,"suggestedName":"Mom","reason":"same"}]}');
+    expect(r).not.toHaveProperty("suggestedName");
+    expect(SYSTEM).not.toContain("suggestedName");
   });
 
   it("returns [] on garbage", () => {
@@ -121,19 +130,19 @@ describe("resolveConfirmed", () => {
     { a: person({ id: "a", name: "Mom" }), b: person({ id: "b", name: "my mother" }), score: 0.9 },
   ];
 
-  it("keeps high-confidence duplicates and falls back to a name", () => {
+  it("keeps high-confidence duplicates", () => {
     const out = resolveConfirmed(
-      [{ pair: 0, isDuplicate: true, confidence: 0.9, suggestedName: "", reason: "r" }],
+      [{ pair: 0, isDuplicate: true, confidence: 0.9, reason: "r" }],
       pairs,
     );
     expect(out).toHaveLength(1);
-    expect(out[0]?.suggestedName).toBe("Mom");
+    expect(out[0]).not.toHaveProperty("suggestedName");
   });
 
   it("drops below-threshold, non-duplicates, and out-of-range pairs", () => {
-    expect(resolveConfirmed([{ pair: 0, isDuplicate: true, confidence: 0.4, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
-    expect(resolveConfirmed([{ pair: 0, isDuplicate: false, confidence: 0.9, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
-    expect(resolveConfirmed([{ pair: 9, isDuplicate: true, confidence: 0.9, suggestedName: "x", reason: "" }], pairs)).toEqual([]);
+    expect(resolveConfirmed([{ pair: 0, isDuplicate: true, confidence: 0.4, reason: "" }], pairs)).toEqual([]);
+    expect(resolveConfirmed([{ pair: 0, isDuplicate: false, confidence: 0.9, reason: "" }], pairs)).toEqual([]);
+    expect(resolveConfirmed([{ pair: 9, isDuplicate: true, confidence: 0.9, reason: "" }], pairs)).toEqual([]);
   });
 
   it("requires stronger model confidence when names have no shared significant words", () => {
@@ -145,7 +154,7 @@ describe("resolveConfirmed", () => {
       },
     ];
     const response = (confidence: number) => [
-      { pair: 0, isDuplicate: true, confidence, suggestedName: "Tavi", reason: "possible nickname" },
+      { pair: 0, isDuplicate: true, confidence, reason: "possible nickname" },
     ];
     expect(resolveConfirmed(response(0.79), noOverlap)).toEqual([]);
     expect(resolveConfirmed(response(0.8), noOverlap)).toHaveLength(1);

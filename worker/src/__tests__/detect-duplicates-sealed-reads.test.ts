@@ -221,8 +221,8 @@ describe("person prompts", () => {
         : [],
     );
     const confirmed: ConfirmedPersonPair[] = [
-      { a: person("x2", "Avery"), b: person("x1", "Ave"), suggestedName: "Avery", confidence: 0.9, reason: "synthetic" },
-      { a: person("x7", "Blake"), b: person("x8", "Blake B"), suggestedName: "Blake", confidence: 0.9, reason: "synthetic" },
+      { a: person("x2", "Avery"), b: person("x1", "Ave"), confidence: 0.9, reason: "synthetic" },
+      { a: person("x7", "Blake"), b: person("x8", "Blake B"), confidence: 0.9, reason: "synthetic" },
     ];
     await replaceOpenPersonDisambiguations(db, USER_A, confirmed, "e1");
     expect(rec.deleted).toEqual([["mine"]]);

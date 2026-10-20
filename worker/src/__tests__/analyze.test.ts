@@ -93,6 +93,15 @@ describe("parseAnalysis", () => {
     expect(r.parts[0]?.roleCategory).toBe("UNKNOWN");
   });
 
+  // GOO-1134: the 200-character bound is upsertParts' (analyze-reconcile-v2.test.ts). Bounding
+  // here first could cut a role suffix in half, which stripRoleSuffix would then miss.
+  it("leaves a long name and its role suffix whole, for upsertParts to bound", () => {
+    const name = `The ${"Long".repeat(48)}Keeper`.slice(0, 195) + " (MANAGER)";
+    const r = parseAnalysis(JSON.stringify({ parts: [{ name, userLabel: name }] }));
+    expect(r.parts[0]?.name).toBe(name);
+    expect(r.parts[0]?.userLabel).toBe(name);
+  });
+
   it("defaults missing fields", () => {
     const r = parseAnalysis("{}");
     expect(r.title).toBeNull();

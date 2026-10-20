@@ -89,22 +89,23 @@ describe("detect-duplicates", () => {
 });
 
 describe("detect-person-duplicates", () => {
-  it("falls back to the first person's stored name when the model proposes none", () => {
+  it("carries no merged name, opened or stored (GOO-1134)", () => {
     const [c] = resolveConfirmedPeople(confirmedNoName, [
       { a: person("a", "Plain Avery"), b: person("b", "Plain Avery Stone"), score: 1 },
     ]);
-    expect(c?.suggestedName).toBe("Plain Avery");
+    expect(c).not.toHaveProperty("suggestedName");
   });
 
   it("writes the merge question from the stored names", async () => {
     const { tx, inserts } = fakeTx();
     const a = person("a", "Plain Avery");
     const b = person("b", "Plain Avery Stone");
-    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, suggestedName: "Plain Avery", confidence: 0.9, reason: "same" }], "entry");
+    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, confidence: 0.9, reason: "same" }], "entry");
 
     const [insert] = inserts();
     expect(insert?.values[1]).toBe('"Plain Avery" and "Plain Avery Stone" might be the same person. Merge them?');
     expect(JSON.stringify(insert?.values)).not.toContain(DECOY);
+    expect(JSON.stringify(insert?.values)).not.toContain("suggestedName");
   });
 });
 

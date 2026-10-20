@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-18 — Name-function grants and small defects from the GOO-1031 mapping (GOO-1134)
+
+- Backend: a grants-only migration revokes leftover default EXECUTE from the name helpers and
+  three client RPCs; the worker bounds model part names to 200 characters and stops writing an
+  unused person `suggestedName`. GoodParts: `undoMerge` names the account it acts for.
+
 ## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
 
 - New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the

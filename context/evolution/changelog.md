@@ -39,6 +39,28 @@
 - Test: `claim_keeps_merge_visits_test.sql` (pgTAP). Merge before sign-in, claim with the primary
   folding into the account's part, then undo: the recreated secondary gets its two Visits back, and
   the primary's own Visit stays on the survivor.
+## 2026-10-18 — Name-function grants and small defects from the GOO-1031 mapping (GOO-1134)
+
+- Migration `name_function_grants`: `service_role` loses its default EXECUTE on the name helpers
+  (`replace_name_occurrences`, `regex_quote`, `union_capped_text`, the `relationship_*` helpers,
+  `person_merge_relationship_aliases`) and on `merge_parts`, `merge_persons` and
+  `confirm_part_suggestion`. `canonicalize_part_name` loses `authenticated` and `service_role`,
+  which its 2026-07 migration meant it never to have had. Grants only: every caller is the worker
+  (as `postgres`) or a definer function (as its owner), so nothing behaves differently.
+  `supabase/tests/name_function_grants_test.sql` pins the grants, the refusals and the callers.
+- Worker: `upsertParts` bounds the part name it reconciles to 200 characters (`PART_NAME_MAX`),
+  the bound `rename_part` and `confirm_part_suggestion` apply. `reconcile_part_v2` inserts the name
+  unbounded, and the worker seals and indexes the same string, so the bound sits before both. It
+  applies after the role suffix is stripped and after a label becomes a name ("The " added), so a
+  long name never loses half a suffix and a label never passes the bound; a roster name is never cut.
+- Migration: `set lock_timeout` and `statement_timeout` around the grants, for Squawk.
+- Worker: detect-person-duplicates no longer asks the model for a `suggestedName` or writes one
+  into the prompt payload. `merge_persons` takes no name, so the app never applied it.
+- Noted, unchanged: `undo_merge`'s `coalesce(s.triggers, p.triggers)` is intended (a snapshot
+  without the key predates the column, so no union happened at that merge); `lock_account_for_write`
+  holds no client grant since 20260917000004, pinned by `service_role_internal_helpers_test.sql`.
+  `rename_person`'s missing `assert_expected_caller` is left to GOO-1031 PR4's sealed form.
+
 ## 2026-10-18 — The vault holds imports to a higher upload floor (GOO-1124)
 
 - `VAULT_LIMITS.importBodyMinBytesPerSecond` (32 KB/s) is an import body's minimum average rate;

@@ -47,7 +47,6 @@ const partPair = (a: string, an: string, b: string, bn: string): ConfirmedPair =
 const personPair = (a: string, an: string, b: string, bn: string): ConfirmedPersonPair => ({
   a: person(a, an),
   b: person(b, bn),
-  suggestedName: an,
   confidence: 0.9,
   reason: "synthetic",
 });

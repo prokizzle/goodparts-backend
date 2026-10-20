@@ -135,14 +135,14 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
     const pair: ConfirmedPersonPair = {
       a: person(ids.a, "Jon"),
       b: person(ids.b, "Jonathan"),
-      suggestedName: "Jonathan",
       confidence: 0.9,
       reason: "synthetic",
     };
     const entryId = randomUUID();
     await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId));
     expect(await payloadOf("disambiguate")).toEqual([
-      { shape: "object", reason: "synthetic", suggested: "Jonathan", kind: null, entryId },
+      // No merged name: merge_persons takes none (GOO-1134).
+      { shape: "object", reason: "synthetic", suggested: null, kind: null, entryId },
     ]);
   });
 

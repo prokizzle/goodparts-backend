@@ -5,7 +5,7 @@ vi.mock("../db.ts", () => ({ sql: vi.fn(), updateEntry: vi.fn(), updateEntryForG
 import { nameBlindIndex } from "../crypto/blind-index.ts";
 import { openText, sealText } from "../crypto/field.ts";
 import { KeySet } from "../crypto/keyset.ts";
-import { upsertParts } from "../stages/analyze.ts";
+import { PART_NAME_MAX, parseAnalysis, upsertParts } from "../stages/analyze.ts";
 import type { DetectedPart } from "../stages/types.ts";
 import { type NameKeyring, type NameKeys, loadNameKeys } from "../sealing/name-keys.ts";
 import { resetOpenerReportsForTests } from "../sealing/opener.ts";
@@ -210,6 +210,59 @@ describe("upsertParts with sealing on", () => {
     await upsertParts(tx, USER_B, "entry-1", [detected()], [], (await sealedKeys()).forOwner(USER_B));
 
     expect(reconcile(calls)[0]!.values.slice(8)).toEqual([null, null, [], null, null, null]);
+  });
+});
+
+// GOO-1134: reconcile_part_v2 inserts p_name as given, and the worker seals and indexes the same
+// string, so the bound rename_part and confirm_part_suggestion apply in SQL is applied here, to
+// the name reconcile_part_v2 actually gets: after the role suffix is stripped and a label is
+// turned into a name, so neither step can push a name past the bound or cut a suffix in half.
+describe("the part name bound", () => {
+  it("strips a role suffix before bounding, so a long name keeps its identity", async () => {
+    const base = `The ${"Long".repeat(48)}Keeper`.slice(0, 195);
+    const { tx, calls } = fakeTx(storedRow({ name: base }));
+
+    const { parts } = parseAnalysis(JSON.stringify({ parts: [{ name: `${base} (MANAGER)`, roleCategory: "MANAGER" }] }));
+    await upsertParts(tx, USER_A, "entry-1", parts, [], await offKeys());
+
+    expect(PART_NAME_MAX).toBe(200);
+    expect(reconcile(calls)[0]!.values[2]).toBe(base);
+  });
+
+  it("bounds a label that overrides a roster name, after it becomes a part name", async () => {
+    const roster = [{ id: "part-worrier", name: "The Worrier", stored_name: "The Worrier", role_category: "MANAGER" }];
+    const label = "q".repeat(PART_NAME_MAX);
+    const { tx, calls } = fakeTx(storedRow({ part_id: "part-new" }));
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "The Worrier", userLabel: label })], roster, await offKeys());
+
+    const written = reconcile(calls)[0]!.values[2] as string;
+    expect([...written]).toHaveLength(PART_NAME_MAX);
+    expect(written).toBe(`The Q${"q".repeat(PART_NAME_MAX - 5)}`);
+  });
+
+  it("counts characters as SQL's left() does, never splitting a surrogate pair", async () => {
+    const name = "x".repeat(PART_NAME_MAX - 1) + "\u{1F319}\u{1F319}";
+    const { tx, calls } = fakeTx(storedRow());
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name })], [], await offKeys());
+
+    const written = reconcile(calls)[0]!.values[2] as string;
+    expect([...written]).toHaveLength(PART_NAME_MAX);
+    expect(written.endsWith("\u{1F319}")).toBe(true);
+  });
+
+  it("leaves a roster part's stored name as it is, whatever its length", async () => {
+    const longStored = "The " + "Archivist".repeat(30);
+    const roster = [
+      { id: "part-worrier", name: "The Worrier", stored_name: "The Worrier", role_category: "MANAGER" },
+      { id: "part-archivist", name: "The Archivist", stored_name: longStored, role_category: "MANAGER" },
+    ];
+    const { tx, calls } = fakeTx(storedRow({ part_id: "part-archivist", name: longStored }));
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "The Worrier", userLabel: "my archivist" })], roster, await offKeys());
+
+    expect(reconcile(calls)[0]!.values[2]).toBe(longStored);
   });
 });
 

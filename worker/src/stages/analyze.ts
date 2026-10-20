@@ -312,6 +312,24 @@ export function clampTitle(raw: string): string {
   return t.replace(/[.,;:!?\-\u2026\u2013\u2014]+$/u, "").trim();
 }
 
+/**
+ * The longest part name, in characters: the bound rename_part and confirm_part_suggestion apply
+ * with `btrim(left(p_name, 200))`. reconcile_part_v2 inserts the name it is given unbounded, and
+ * the worker seals and indexes that same string, so the name is bounded in the worker, before
+ * either, rather than in SQL, where the plaintext would no longer match its sealed copy (GOO-1134).
+ *
+ * upsertParts applies it to the name reconcile_part_v2 gets, not parseAnalysis to the model's
+ * output: a bound applied first could cut a role suffix in half, which stripRoleSuffix would then
+ * miss, and a label grows by "The " when it becomes a name. A roster name is never bounded: it is
+ * an existing part's identity, and reconcile_part matches it exactly.
+ */
+export const PART_NAME_MAX = 200;
+
+/** `btrim(left(v, PART_NAME_MAX))`: by code point, as left() counts, so no surrogate pair splits. */
+function clampPartName(v: string): string {
+  return [...v].slice(0, PART_NAME_MAX).join("").trim();
+}
+
 export function parseAnalysis(raw: string): AnalysisResult {
   const obj = extractJsonObject(raw) as Record<string, unknown>;
   const mood = (obj.mood ?? {}) as Record<string, unknown>;
@@ -540,7 +558,7 @@ function resolveLabelName(
   );
   const hit = exact ?? candidates.find((r) => namesOf(r).some((n) => sameNameWords(labelWords, nameWords(n))));
   if (hit) return { name: hit.name, stored: hit.stored_name };
-  const own = labelAsPartName(label) || folded;
+  const own = clampPartName(labelAsPartName(label) || folded);
   return { name: own, stored: own };
 }
 
@@ -671,7 +689,7 @@ export async function upsertParts(
 ): Promise<void> {
   const rosterNames = roster.flatMap(namesOf);
   for (const p of parts) {
-    const modelName = stripRoleSuffix(p.name.trim());
+    const modelName = clampPartName(stripRoleSuffix(p.name.trim()));
     // GOO-928: the user's own name for a part beats a roster name the model folded it into.
     // reconcile_part matches on the exact canonical name, so passing the roster name here is
     // what merged the two; passing the label creates (or finds) the part the user meant.

@@ -88,10 +88,13 @@ export interface CandidatePersonPair<P extends DupPerson = DupPerson> {
   score: number;
 }
 
+/**
+ * A pair the model confirmed. It carries no merged name: merge_persons takes none (the survivor
+ * keeps its own), so the app never had one to apply (GOO-1134).
+ */
 export interface ConfirmedPersonPair {
   a: LoadedDupPerson;
   b: LoadedDupPerson;
-  suggestedName: string;
   confidence: number;
   reason: string;
 }
@@ -163,14 +166,14 @@ export function selectCandidatePairs<P extends DupPerson>(
   return pairs.slice(0, MAX_PAIRS_TO_ANALYZE);
 }
 
-const SYSTEM = `You are given numbered PAIRS of people detected from someone's journal. For each
+export const SYSTEM = `You are given numbered PAIRS of people detected from someone's journal. For each
 pair, decide whether the two entries refer to the SAME real person recorded two ways (e.g. "Mom"
 and "my mother", "Dr. Lee" and "my therapist Lee") — NOT merely two people in the same role or with
 similar names. Two clearly different people (e.g. two different coworkers) are NOT duplicates. Be
 conservative: only mark isDuplicate true when they are genuinely the same person.
 
 Return ONLY JSON, with one entry per pair:
-{ "results": [ { "pair": <number>, "isDuplicate": true|false, "confidence": 0.0-1.0, "suggestedName": "best name for the person", "reason": "one short sentence" } ] }`;
+{ "results": [ { "pair": <number>, "isDuplicate": true|false, "confidence": 0.0-1.0, "reason": "one short sentence" } ] }`;
 
 export function buildDuplicateUser(pairs: CandidatePersonPair[]): string {
   const rel = (p: DupPerson) => (p.relationship && p.relationship.trim() ? p.relationship.trim() : "unknown");
@@ -189,7 +192,6 @@ interface RawResult {
   pair: number;
   isDuplicate: boolean;
   confidence: number;
-  suggestedName: string;
   reason: string;
 }
 
@@ -210,7 +212,6 @@ export function parseDuplicateResults(raw: string): RawResult[] {
       pair: typeof r.pair === "number" ? r.pair : NaN,
       isDuplicate: r.isDuplicate === true,
       confidence: clampConfidence(r.confidence),
-      suggestedName: typeof r.suggestedName === "string" ? r.suggestedName.trim() : "",
       reason: typeof r.reason === "string" ? r.reason.trim() : "",
     }))
     .filter((r) => Number.isInteger(r.pair));
@@ -230,8 +231,6 @@ export function resolveConfirmed(
     out.push({
       a: pair.a,
       b: pair.b,
-      // Model output, or the first person's STORED name: the payload is plaintext (GOO-1120).
-      suggestedName: r.suggestedName || pair.a.stored_name,
       confidence: r.confidence,
       reason: r.reason,
     });
@@ -332,7 +331,6 @@ export async function replaceOpenPersonDisambiguations(
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" might be the same person. Merge them?`;
     const payload = JSON.stringify({
-      suggestedName: c.suggestedName,
       confidence: c.confidence,
       reason: c.reason,
       entryId,

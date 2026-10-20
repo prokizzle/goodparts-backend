@@ -31,7 +31,7 @@ function person(id: string, name: string, relationship: string | null): LoadedDu
 }
 
 function pair(a: LoadedDupPerson, b: LoadedDupPerson): ConfirmedPersonPair {
-  return { a, b, suggestedName: a.name, confidence: 0.8, reason: "synthetic" };
+  return { a, b, confidence: 0.8, reason: "synthetic" };
 }
 
 const mom = person("p-mom", "Mom", "mother");

@@ -85,16 +85,16 @@ describeDb("opened values never reach a plaintext column: detect-person-duplicat
     await teardown(fx);
   });
 
-  it("writes the merge question and the fallback suggestedName from the stored names", async () => {
+  it("writes the merge question from the stored names, and no merged name", async () => {
     const a = await insertPerson("Plain Avery");
     const b = await insertPerson("Plain Avery Stone");
     await sealUser(sql, keyring, fx.userId);
     await sealOnly("persons", "name", a, `${DECOY} Avery`);
     await sealOnly("persons", "name", b, `${DECOY} Avery Stone`);
-    // The model confirms the pair and proposes no name, so the stage falls back to the first one's.
+    // The model confirms the pair. A name it proposed would have nowhere to go (GOO-1134).
     vi.mocked(chat).mockImplementation(async (opts: { user: string }) => {
       modelInput.push(opts.user);
-      return JSON.stringify({ results: [{ pair: 0, isDuplicate: true, confidence: 0.9, suggestedName: "", reason: "same" }] });
+      return JSON.stringify({ results: [{ pair: 0, isDuplicate: true, confidence: 0.9, reason: "same" }] });
     });
 
     await detectPersonDuplicatesStage.run(ctx());
@@ -112,6 +112,6 @@ describeDb("opened values never reach a plaintext column: detect-person-duplicat
     expect([prompt?.text]).toContainEqual(
       expect.stringMatching(/^"Plain Avery( Stone)?" and "Plain Avery( Stone)?" might be the same person\. Merge them\?$/),
     );
-    expect(JSON.parse(prompt?.payload ?? "{}").suggestedName).toMatch(/^Plain Avery( Stone)?$/);
+    expect(JSON.parse(prompt?.payload ?? "{}")).not.toHaveProperty("suggestedName");
   });
 });

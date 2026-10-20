@@ -42,7 +42,6 @@ const person = (id: string, name: string): LoadedDupPerson => ({
 const confirmed = (a: [string, string], b: [string, string]): ConfirmedPersonPair => ({
   a: person(...a),
   b: person(...b),
-  suggestedName: a[1],
   confidence: 0.9,
   reason: "synthetic",
 });
