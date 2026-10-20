@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-19 — The claim folds through an explicit map (GOO-1132, encryption 14b/17 PR1)
+
+- Migration `claim_folds_through_a_map`: the part fold, the person fold and the "adds to"
+  suggestion refill move out of `claim_anonymous_data` into private functions that take the map
+  they apply (`claim_fold_parts`, `claim_fold_persons`, `claim_refill_suggestions`). Three
+  builders (`claim_part_fold_map`, `claim_person_fold_map`, `claim_suggestion_refill_map`) compute
+  today's matches in SQL, and the claim passes their result straight through, so nothing changes
+  for a user. The apply bodies are the claim's own, moved verbatim. Each apply function refuses a
+  map that does not describe the two accounts (`claim_fold_map_invalid`). No API role can execute
+  any of them. The claim is spliced in place from its live definition; each region must occur
+  exactly once, and a re-run is a no-op.
+- Why: per-user blind indexes cannot match one account's names against another's. After step 15
+  the worker builds the same maps from opened names after the rekey, and reuses these functions
+  (Nick's decision, 2026-10-18).
+- Decision 031: a GOO-1132 note with the step-14b sequence. It corrects two stale lines: a blocked
+  `claim_rekey` still holds the source's shred, and the reseal lands after the re-own. It also
+  records that the source's `name_events` need carrying once PR3 queues them.
+- Test: `claim_map_driven_fold_test.sql` (pgTAP, 21). It covers the functions and their grants,
+  each builder's matches, the map checks, and a claim with parts colliding by canonical name and
+  by alias and persons colliding same-kind and cross-kind, then an undo of a merge made before
+  sign-in. Two inventories now name the new writers: `delete_entry_review_test.sql` (the definers
+  that write a part's lists) and `persons_writers_account_lock_test.sql` (a persons writer reached
+  only from the claim, after it locks both accounts).
+
 ## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
 
 - New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the
@@ -26,7 +50,6 @@
   records the choice of trigger and queue.
 - Tests: `seal_requests_visits_relationships_test.sql` (pgTAP) and
   `seal-requests.integration.test.ts`: one drain leaves `label_enc` and `relationship_enc` sealed.
-
 ## 2026-10-18 — A claim keeps a merge snapshot's Visits (GOO-1135)
 
 - Migration `claim_keeps_merge_snapshot_keys`: `claim_anonymous_data` merges its rewritten

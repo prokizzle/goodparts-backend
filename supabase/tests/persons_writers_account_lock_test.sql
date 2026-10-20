@@ -9,12 +9,14 @@
 --   * propagate_person_rename and delete_app_data_goodparts: internal, reached only from a caller
 --     that locks (rename_person, delete_app_data), asserted below;
 --   * private.purge_person_delete_fences: the cron purge of in-flight fences older than a day.
+--   * private.claim_fold_persons: the claim's person fold (GOO-1132), reached only from
+--     claim_anonymous_data, which locks both accounts first, asserted below.
 -- update_person_relationship was an exception until GOO-1140: the apply mode decides on the whole
 -- roster (the one holder of a relationship class), which no per-row updated_at check protects.
 -- A new writer that does not lock fails the first assertion; so does an exception that starts
 -- locking, so this list stays the true one.
 begin;
-select plan(5);
+select plan(7);
 
 create temp view writers as
 select n.nspname || '.' || p.proname as fn, p.prosrc,
@@ -26,8 +28,8 @@ select n.nspname || '.' || p.proname as fn, p.prosrc,
 
 select is(
   (select array_agg(distinct fn order by fn) from writers where lock_at = 0),
-  array['private.purge_person_delete_fences', 'public.delete_app_data_goodparts', 'public.propagate_person_rename',
-        'public.reconcile_person'],
+  array['private.claim_fold_persons', 'private.purge_person_delete_fences', 'public.delete_app_data_goodparts',
+        'public.propagate_person_rename', 'public.reconcile_person'],
   'the persons writers that take no account lock are exactly the listed exceptions');
 
 select is(
@@ -56,6 +58,23 @@ select is(
           < least(nullif(position('propagate_person_rename(' in prosrc), 0),
                   nullif(position('delete_app_data_goodparts(' in prosrc), 0))),
   2, 'and both of those take the account lock before calling them');
+
+-- The claim's person fold: called from claim_anonymous_data alone, after it locks both accounts.
+select is(
+  (select array_agg(distinct n.nspname || '.' || p.proname order by n.nspname || '.' || p.proname)
+     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+    where n.nspname in ('public', 'private')
+      and p.prosrc ~ 'claim_fold_persons\s*\('),
+  array['public.claim_anonymous_data'],
+  'claim_fold_persons is called from claim_anonymous_data only');
+select ok(
+  (select position('lock_account_for_write(v_anon)' in prosrc) > 0
+          and position('lock_account_for_write(v_uid)' in prosrc) > 0
+          and greatest(position('lock_account_for_write(v_anon)' in prosrc),
+                       position('lock_account_for_write(v_uid)' in prosrc))
+              < position('claim_fold_persons(' in prosrc)
+     from pg_proc where oid = 'public.claim_anonymous_data(uuid)'::regprocedure),
+  'and the claim locks both accounts before it folds persons');
 
 select * from finish();
 rollback;

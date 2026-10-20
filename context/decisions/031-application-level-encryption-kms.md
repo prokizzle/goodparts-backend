@@ -104,6 +104,7 @@ Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes
 - Supabase backups and PITR copies become undecryptable once DynamoDB's 7-day recovery window passes. There is deliberately no second copy of the wrap in SSM, because that copy would defeat the shredding.
 
 **Anonymous-to-Apple claim:** the worker re-encrypts the anonymous user's rows under the target user's DEK before `claim_anonymous_data` folds them, then tombstones the anonymous user's key item the same way.
+*Superseded by the step-5 and GOO-1132 notes below:* the reseal lands after the claim's re-own, and after step 15 the fold runs after the rekey.
 
 ## Cost and latency
 
@@ -513,7 +514,8 @@ Rules every step-10 write follows:
   worker sweeps `sealUser(destination)` until nothing is pending, so the reseal lands after the
   re-own that the seal guard nulls, as Nick's constraint requires. The source's `content_key`
   waits while its `claim_rekey` is open, so the source's key outlives the rekey. A rekey that stops
-  making progress is charged an attempt, and once blocked no longer holds the shred.
+  making progress is charged an attempt. *Corrected in GOO-1132:* a blocked rekey still holds the
+  shred, because it still needs the source's key; an operator clears it (see the GOO-1132 note).
 - **What GOO-1036 still needs.** Today the rekey reseals from plaintext. Before the plaintext
   columns go, the seal guard must keep the source's sealed values on a re-own, and the rekey must
   open them with the source's key (still alive, by the ordering above) and reseal them under the
@@ -526,3 +528,62 @@ Rules every step-10 write follows:
   them, so they cannot crowd its batch. With sealing off they are also left out of the work query.
 - **Registration never blocks a deletion.** As with the vendor trigger, a failure is a warning
   carrying the SQLSTATE and no uid.
+
+## Implementation notes (GOO-1132) — 2026-10-19: step 14b, the claim's folds without plaintext
+
+Per-user blind indexes cannot match one account's names against another's, so the claim's three
+plaintext matches cannot move onto bidx. These are the part fold, the person fold and the
+suggestion refill. Nick decided the plan on 2026-10-18 (GOO-1132):
+
+- **The fold moves after the rekey.** After step 15 the claim re-owns without folding.
+  `claim_rekey` opens both accounts' names with both keyrings, folds the matches by today's rules,
+  then reseals. Sign-in stays one SQL call, with no app change. Accepted cost: until the rekey
+  runs, a part both accounts had can show twice. Until step 15 the plaintext SQL fold continues.
+- **The rules are kept exactly.** Parts fold on the canonical name or an alias in either
+  direction. Persons fold on the canonical name plus kind only. A change to the person rule gets
+  its own issue after step 15.
+
+**The sequence.**
+
+1. **PR1 (this note): a map-driven fold, no behaviour change.** Migration
+   `claim_folds_through_a_map` moves the three matches out of `claim_anonymous_data` into private
+   functions that take an explicit map. `claim_part_fold_map`/`claim_fold_parts`,
+   `claim_person_fold_map`/`claim_fold_persons` and
+   `claim_suggestion_refill_map`/`claim_refill_suggestions` are the pairs. The claim still builds
+   each map in SQL by today's rules. Either source of the map drives the same apply code.
+2. **PR2 (GOO-1123): the rekey recomputes the embedding hash.** `rekeyClaim` sets
+   `embedding_1024_hash` on re-owned parts and persons to HMAC(destination `k_hash`, embed text),
+   from both keyrings. The hash stays out of `seal_guard`'s arguments: rule C would raise on the
+   first seal of a row that already has one.
+3. **Before step 15.** The seal guard keeps the source's sealed values on a re-own the claim
+   marks, and the rekey opens them with the source's key. The worker then builds the part,
+   person and refill maps from opened names, applies them through the PR1 functions, and reseals
+   the nested `*_enc` in `part_merge_history.snapshot` under the destination's key (owner
+   decision Q4). The claim then stops calling the fold functions.
+
+**The apply functions take the map as data and check it.** Each entry must name a source row of
+the source account and a target row of the destination's. No source may fold twice, and no row
+may be both a source and a target. The person fold must also be one to one, because its date
+carry is an `UPDATE ... FROM`. A map that breaks these rules raises `claim_fold_map_invalid`. The
+part fold still writes its map to the temp table `_part_fold`, because the relationship-evidence
+triggers read it.
+
+**Two places the doc and the code disagreed. Both were the doc.**
+
+- **(a) A blocked rekey still holds the shred.** The GOO-1035 note said that once blocked, a rekey
+  "no longer holds the shred". The code holds the source's `content_key` while its `claim_rekey`
+  is open or blocked (`db.ts` `readOutstandingDeletions` and `claimRekeyState`,
+  `content-key-erasure.ts`). That is deliberate: a blocked rekey still needs the source's key, so
+  shredding it would lose the source's sealed data for good. A blocked hold is logged as
+  `claim_rekey_blocked`, and the held key drops out of the batch so it cannot starve newer rows.
+  An operator clears the hold in one of two ways: resetting the rekey's attempts so it retries, or
+  setting its `erased_at`. No decision promises a time bound on the shred, so the hold breaks no
+  promise. The GOO-1035 line is corrected above. So is the claim line under "Crypto-shredding on
+  deletion", which the step-5 note had already refined.
+- **(b) A source's `name_events` are not applied before it goes.** They cascade with the source
+  user, and the claim never reads them. No data is lost today: every PR1b event is `applied_sync`,
+  and the drain only reseals the renamed row, which the destination's rekey sweep reseals from
+  plaintext anyway. Production held 0 `name_events` rows on 2026-10-18. This becomes a requirement
+  when PR3 adds queued events. The claim must then move the source's unapplied events to the
+  destination, not delete them. Their `old_name_enc` stays sealed under the source's key, which
+  the rekey keeps alive until it finishes, as (a) describes.
