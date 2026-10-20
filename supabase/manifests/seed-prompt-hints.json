@@ -1,0 +1,10 @@
+{
+  "why": "The onboarding hints seed_prompts accepts (GOO-1137, decision 031: queues hold no content). The app offers exactly these answers; seed_prompts maps the label or key it is sent onto a key and drops anything else, private.seed_prompt_requests holds only these keys, and the worker turns a key back into the label the model is shown. 'Someone else' is sent as null and has no key.",
+  "archetypes": [
+    { "key": "inner-critic", "label": "Inner Critic" },
+    { "key": "perfectionist", "label": "The Perfectionist" },
+    { "key": "people-pleaser", "label": "The People-Pleaser" },
+    { "key": "withdrawer", "label": "The Withdrawer" }
+  ],
+  "focuses": ["stress", "relationships", "self", "habits"]
+}

@@ -36,6 +36,7 @@ import { drainDeletionRegister } from "./deletion-register.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { sendEntryPush } from "./push-sender.ts";
 import { processEntry, processPostEnrichment, processTranscription } from "./pipeline.ts";
+import { readSeedRequest, retireSeedRequest } from "./seed-requests.ts";
 import { processSeed } from "./stages/seed-prompts.ts";
 import { handlePoisonResynthesis, processResynthesis, type ResynthesisOutcome } from "./resynthesis.ts";
 import { sweepOwedResynthesis } from "./resynthesisOwed.ts";
@@ -890,13 +891,25 @@ async function seedOne(m: SeedMessage): Promise<void> {
       if (seedAgain === "stop") {
         console.warn("worker: seed dropped at the model gate", m.userId);
       } else {
+      // GOO-1137: a request's hints are keys in its row, read only now, past every gate. A failed
+      // read is left for redelivery, as an unknown existence is above: retiring would lose the
+      // prompts for good, and the readCt ceiling bounds it. The old shape carries them itself.
+      let hints = { firstPart: m.firstPart, focus: m.focus };
+      if (m.fromRequest === true) {
+        try {
+          hints = await readSeedRequest(m.userId);
+        } catch {
+          console.warn("worker: seed request read failed, left for redelivery", m.userId);
+          return;
+        }
+      }
       // entryId is intentionally absent — seeding is user-level, so llm_calls
       // rows carry a null entry_id (buildLlmCallRow handles the missing field).
       // Stage name is "seeding_prompts" (not the queue name) so cost telemetry
       // is attributed to the stage, matching the other pipeline stages.
       try {
         await llmContext.run({ stage: "seeding_prompts", userId: m.userId, origin: "seed_prompts" }, () =>
-          processSeed(m.userId, m.firstPart, m.focus),
+          processSeed(m.userId, hints.firstPart, hints.focus),
         );
       } catch (err) {
         // GOO-1040: a delete begun during the model call is deferred like one begun before it,
@@ -911,8 +924,14 @@ async function seedOne(m: SeedMessage): Promise<void> {
   } catch (err) {
     console.error("worker: seed-prompts error", m.userId, err);
   }
-  // Always retire — seeding is best-effort and must not loop.
-  await retireMessage(config.queues.seedPrompts, m.msgId).catch(() => {});
+  // Always retire — seeding is best-effort and must not loop. A request's row goes in the same
+  // transaction, and only when this delivery retired the message (GOO-1137, retireSeedRequest);
+  // every path that returned above keeps both.
+  const retired =
+    m.fromRequest === true
+      ? retireSeedRequest(config.queues.seedPrompts, m.msgId, m.userId)
+      : retireMessage(config.queues.seedPrompts, m.msgId);
+  await retired.catch(() => {});
 }
 
 /**

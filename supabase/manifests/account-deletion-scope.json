@@ -7,6 +7,7 @@
       "holds": ["entries", "parts", "the people you have mentioned", "insights"],
       "columns": [
         "private.name_events.user_id",
+        "private.seed_prompt_requests.user_id",
         "public.entries.user_id",
         "public.entry_deletions.user_id",
         "public.entry_imports.user_id",

@@ -123,6 +123,7 @@ describe("seedMessageFromRow", () => {
       userId: UUID_A,
       firstPart: "Protector",
       focus: "work",
+      fromRequest: false,
       payload,
     });
   });
@@ -135,8 +136,28 @@ describe("seedMessageFromRow", () => {
       userId: "",
       firstPart: null,
       focus: null,
+      fromRequest: false,
       payload: {},
     });
+  });
+
+  it("reads a {user_id} message as a request whose hints sit in seed_prompt_requests (GOO-1137)", () => {
+    const plain = seedMessageFromRow({ msg_id: 4, read_ct: 1, enqueued_at: null, message: { user_id: UUID_A } });
+    expect(plain).toMatchObject({ userId: UUID_A, firstPart: null, focus: null, fromRequest: true });
+    // A begun delete's deferral adds its own keys; the message is still a request.
+    const deferred = { user_id: UUID_A, delete_deferred_since: "2026-10-18T00:00:00Z" };
+    expect(seedMessageFromRow({ msg_id: 5, read_ct: 1, enqueued_at: null, message: deferred }).fromRequest).toBe(true);
+  });
+
+  it("reads a message carrying either hint key, even null, as the old shape", () => {
+    for (const message of [{ user_id: UUID_A, first_part: null }, { user_id: UUID_A, focus: null }]) {
+      expect(seedMessageFromRow({ msg_id: 6, read_ct: 1, enqueued_at: null, message }).fromRequest).toBe(false);
+    }
+  });
+
+  it("never reads a request for a user_id that is not a uuid: no row could hold it", () => {
+    const message = { user_id: "not-a-uuid" };
+    expect(seedMessageFromRow({ msg_id: 7, read_ct: 1, enqueued_at: null, message }).fromRequest).toBe(false);
   });
 });
 

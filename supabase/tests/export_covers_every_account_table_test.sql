@@ -60,7 +60,8 @@ insert into _excluded values
   ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted'),
   ('public.person_delete_fences', 'digests of names a deleted person answered to (GOO-1041); operational (an in-flight fence lasts a day, a linked one as long as its entry), nothing readable the account said'),
   ('public.resynthesis_owed', 'the worker''s ids of summary rebuilds a collection withdrawal dropped (GOO-1048); operational, ids only, nothing the account said or chose'),
-  ('private.name_events', 'the worker''s rename log (GOO-1031): ids and the old name''s sealed copy, deleted once applied; the parts and persons themselves are exported');
+  ('private.name_events', 'the worker''s rename log (GOO-1031): ids and the old name''s sealed copy, deleted once applied; the parts and persons themselves are exported'),
+  ('private.seed_prompt_requests', 'a seed_prompts request''s onboarding hint keys (GOO-1137), deleted when the worker drains the request; the prompts it seeds are exported with public.prompts');
 
 -- Every account table, as schema.table.
 create function pg_temp.account_tables() returns setof text language sql stable as $$

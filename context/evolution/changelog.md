@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
+
+- New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the
+  app offers. It generates the app's copy and the worker's `seed-prompt-hints.ts`. The required
+  `ci` job pins `private.seed_prompt_requests`' CHECKs to it.
+- Migration (its own commit): `private.seed_prompt_requests (user_id, archetype_key, focus_key)`.
+  RLS is on and no client role has access. `delete_app_data_goodparts` deletes the row, and an
+  account delete cascades. Nothing writes the table yet.
+- Worker: reads both seed_prompts shapes. A `{user_id}` message takes its hints from the row; the
+  row is deleted in the retire transaction, only when that transaction's `pgmq.delete` removed the
+  message. A stale delivery whose message is already gone leaves the hints for the replacement.
+- Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
+  then deploy the worker, then PR2 switches seed_prompts to write the row.
+
 ## 2026-10-18 — Visits and relationships are sealed after the write (GOO-1122, encryption 11c/17)
 
 - Migration `seal_requests_visits_relationships`: statement-level AFTER triggers on `part_visits`
@@ -25,7 +39,6 @@
 - Test: `claim_keeps_merge_visits_test.sql` (pgTAP). Merge before sign-in, claim with the primary
   folding into the account's part, then undo: the recreated secondary gets its two Visits back, and
   the primary's own Visit stays on the survivor.
-
 ## 2026-10-18 — The vault holds imports to a higher upload floor (GOO-1124)
 
 - `VAULT_LIMITS.importBodyMinBytesPerSecond` (32 KB/s) is an import body's minimum average rate;

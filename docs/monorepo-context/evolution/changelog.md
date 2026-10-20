@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
+
+- New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the
+  app offers. It generates the app's copy and the worker's `seed-prompt-hints.ts`. The required
+  `ci` job pins `private.seed_prompt_requests`' CHECKs to it.
+- Migration (its own commit): `private.seed_prompt_requests (user_id, archetype_key, focus_key)`.
+  RLS is on and no client role has access. `delete_app_data_goodparts` deletes the row, and an
+  account delete cascades. Nothing writes the table yet.
+- Worker: reads both seed_prompts shapes. A `{user_id}` message takes its hints from the row; the
+  row is deleted in the retire transaction.
+- Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
+  then deploy the worker, then PR2 switches seed_prompts to write the row.
+
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
 
 - GoodParts keeps content-key and sensitive-parameter policy in `sentryScrubPolicy.ts`, while

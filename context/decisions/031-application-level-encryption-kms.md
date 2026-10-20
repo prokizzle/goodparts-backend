@@ -475,6 +475,32 @@ Rules every step-10 write follows:
   share, as an honest user can. Reserving bytes as they arrive instead of the declared length,
   or a per-IP concurrency cap, would bound that. Neither is needed before GOO-1034.
 
+## Implementation notes (GOO-1137) — 2026-10-18: seed_prompts carries no free text, PR1
+
+- **Keys, not text (Nick's choice, option A).** seed_prompts put the two onboarding hints on
+  pgmq as the text the app sent. Moving that text into a table would only move it, so the hints
+  become keys from one closed list: `supabase/manifests/seed-prompt-hints.json`, four archetypes
+  and four focuses ("Someone else" is sent as null and has no key). The rejected options were the
+  issue's plaintext row, deleted after use, and sealing the hints through the vault, which needs a
+  client change for no gain.
+- **One authority.** `generate-app-contracts.mjs` copies the manifest into the app and
+  generates the worker's `seed-prompt-hints.ts`. `private.seed_prompt_requests`' CHECKs restate
+  the keys, and `backend/scripts/seed-prompt-hints.test.mjs`, a step of the required `ci` job,
+  holds them to the manifest. An app test holds the onboarding answer options to the app's copy.
+- **PR1 is additive.** The table, with RLS on and no client role. `delete_app_data_goodparts`
+  deletes the user's row (an anchored splice), and an account delete cascades. The worker reads
+  both message shapes:
+  - a message with `first_part` or `focus` is read as before;
+  - a `{user_id}` message reads its row, past every gate, and maps keys back to the labels the
+    old message carried, so the model's input is byte-identical;
+  - the row is deleted in the transaction that retires the message;
+  - a deferral or a redelivery keeps both;
+  - a failed row read is left for redelivery, like an unknown existence.
+- **PR2, after this worker is deployed.** seed_prompts maps its arguments onto keys, writes the
+  row and sends `{user_id}`. The claim re-owns the row. pgTAP asserts that no seed_prompts message
+  holds text. The export and claim coverage tests list the table as excluded until then: the row
+  lives one drain, and the prompts it seeds are exported.
+
 ## Implementation notes (GOO-1035) — 2026-10-16: step 14, deletion and claim keys
 
 - **The database writes the debt; the worker pays it.** A BEFORE DELETE trigger on `auth.users`

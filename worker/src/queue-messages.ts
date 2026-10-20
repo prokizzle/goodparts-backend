@@ -43,6 +43,12 @@ export interface SeedMessage {
   userId: string;
   firstPart: string | null;
   focus: string | null;
+  /**
+   * GOO-1137: the message is {user_id} and its hints sit in private.seed_prompt_requests (read and
+   * deleted with the retire, seed-requests.ts). False for the old shape, which carries
+   * first_part/focus itself; absent reads as false.
+   */
+  fromRequest?: boolean;
   payload?: Record<string, unknown>;
 }
 
@@ -149,6 +155,12 @@ export function seedMessageFromRow(row: QueueMessageRow): SeedMessage {
     userId: payload.user_id ?? "",
     firstPart: payload.first_part ?? null,
     focus: payload.focus ?? null,
+    // Either hint key, even null, is the old shape; a request needs a uuid its row can be keyed on.
+    fromRequest:
+      typeof payload.user_id === "string" &&
+      isUuid(payload.user_id) &&
+      !Object.hasOwn(raw, "first_part") &&
+      !Object.hasOwn(raw, "focus"),
     payload: raw,
   };
 }
