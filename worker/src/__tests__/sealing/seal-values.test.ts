@@ -40,6 +40,16 @@ describe("sealPendingRows", () => {
     expect(openText(keys, { table: "parts", column: "name" }, second.values.sealed.name_enc as Buffer)).toBe("Synthetic Critic");
   });
 
+  it("seals each row under the keys picked for it", () => {
+    const a = partRow();
+    const b = partRow({ pk: "00000000-0000-4000-8000-0000000000c2", keyVersion: 2 });
+    const out = sealPendingRows((row) => (row.keyVersion === 2 ? keysV2 : keys), SEALED_TABLES.parts, [a, b]);
+    const [first, second] = out as { values: { sealed: Record<string, Buffer | null>; keyVersion: number } }[];
+    expect(first?.values.keyVersion).toBe(1);
+    expect(second?.values.keyVersion).toBe(2);
+    expect(readKeyVersion(second?.values.sealed.name_enc as Buffer)).toBe(2);
+  });
+
   it("lets an error other than a failed round trip through: the chunk cannot seal without keys", () => {
     const evicted = KeySet.fromDek(FIXED_DEK, USER_A, 1);
     evicted.destroy();
@@ -66,6 +76,14 @@ describe("sealRowValues", () => {
     const out = sealRowValues(keys, SEALED_TABLES.parts, row);
     const opened = open(keys, { table: "parts", column: "embedding_1024" }, out.sealed.embedding_1024_enc as Buffer);
     expect([...opened]).toEqual([...(row.bytes.embedding_1024 as Uint8Array)]);
+  });
+
+  it("leaves a sealed-only column's sealed copy alone: no _enc for it at all (GOO-1146)", () => {
+    const row = partRow({ bytes: { ...partRow().bytes, description: null }, sealedOnly: ["description"] });
+    const out = sealRowValues(keys, SEALED_TABLES.parts, row);
+    expect("description_enc" in out.sealed).toBe(false);
+    expect(openText(keys, { table: "parts", column: "name" }, out.sealed.name_enc as Buffer)).toBe("Synthetic Planner");
+    expect(out.sealed.summary_enc).toBeNull();
   });
 
   it("leaves a null plaintext null: _enc IS NULL means not sealed", () => {

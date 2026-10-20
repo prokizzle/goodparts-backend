@@ -54,6 +54,16 @@ describe("verifyAndRepair", () => {
     expect(calls[0]?.values).toEqual([["triggers", "triggers_enc", "beliefs", "beliefs_enc"], "public.parts", "p-1", USER_A]);
   });
 
+  it("leaves a sealed-only copy: a null plaintext is not a disagreement (GOO-1146)", async () => {
+    row = {
+      triggers: null, triggers_enc: seal("triggers", '["a", "b"]'),
+      beliefs: ["c"], beliefs_enc: seal("beliefs", '["c"]'),
+    };
+    expect(await verifyAndRepair(tx, USER_A, "parts", "p-1", ["triggers", "beliefs"], deps)).toEqual([]);
+    expect(updates()).toEqual([]);
+    expect(markCalls()).toEqual([]);
+  });
+
   it("nulls a mismatched copy under app.seal_only, then clears the mark", async () => {
     row = {
       triggers: ["a"], triggers_enc: seal("triggers", '["not a"]'),

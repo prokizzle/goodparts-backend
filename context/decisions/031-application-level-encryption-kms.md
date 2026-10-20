@@ -565,6 +565,42 @@ Rules every step-10 write follows:
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1146 PR-B1) — 2026-10-20: sealed-only values survive
+
+PR-B writes a model answer sealed-only when its prompt showed any value the stored plaintext does
+not hold (Nick, 2026-10-19, option C). Nick split it on 2026-10-20: B1 makes a sealed-only value
+(plaintext null, `_enc` set) survive the machinery that existed before it; B2 tracks taint through
+the loaders and writes the eight prose sites sealed-only; B3 handles `payload.reason` and the
+memory lists.
+
+- **The sealer keeps a sealed-only column.** Its whole-row reseal wrote `_enc = null` for every
+  column whose plaintext was null, so any other pending column of the row erased a sealed-only
+  value. `readPending` now reads which columns are sealed-only and the row's `key_version`;
+  `sealRowValues` leaves those columns' `_enc` out of the write. Such a row is sealed under the key
+  version that sealed it, not the current one: rule C refuses moving a row off a version while an
+  old value stays. Only version 1 exists today, so this loads no other key in practice.
+- **verifyAndRepair leaves a sealed-only copy.** A null plaintext is not a disagreement.
+- **A sealed-only description keeps its provenance.** `parts_track_description_provenance`
+  counts the sealed copy as a description, keeps the stamp across a reseal under `app.seal_only`,
+  and compares the sealed copy when the plaintext is null. Without that, a sealed-only model
+  description went unmarked and outlived `delete_entry`. The seal-only branch comes first: a
+  stamp a seal-only write changed would trip rule S2 and leave the row pending for good. The seal
+  guard runs after the trigger, so a sealed copy it is about to null (a re-own, rule B; a plaintext
+  change that does not rewrite it, rule A) does not count as a description.
+- **Left to B2.** `parts.triggers` and `beliefs` are NOT NULL, so a sealed-only list cannot exist
+  until B2 drops that for rederive. suggest-parts' `unionLists` computes the plaintext union in
+  SQL and would turn a sealed-only list into the draft alone; B2 fixes it with the drop.
+- **Not here: a claim.** Rule B nulls every sealed value of a re-owned row, and the claim rekey
+  reseals from plaintext, so an anonymous account's sealed-only values are lost at sign-in.
+  GOO-1154 (a claim keeps the source's sealed values, the rekey opens them under the source key)
+  takes it, and blocks GOO-1121 and GOO-1146's effect in prod.
+- **The cascade (accepted gap).** Once one value of an account is tainted, every later prompt
+  that shows it is tainted too, and its answer is written sealed-only. The account's plaintext
+  readers (the app's PostgREST reads, the ChatGPT connector, search) show more and more of it as
+  empty until the app reads through the vault (GOO-1034). The exports name what they cannot
+  include (GOO-1153). A sealed-only `cleaned_transcript` shows the raw transcript in the app,
+  which falls back to it.
+
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 
 - **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in

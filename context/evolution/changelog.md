@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-20 — Sealed-only values survive the sealer and verify-and-repair (GOO-1146 PR-B1)
+
+- Worker: the sealer no longer erases a sealed-only column (plaintext null, `_enc` set) when
+  another column makes its row pending. It reads which columns are sealed-only and leaves their
+  `_enc` out of the write, and seals such a row under its own key version. `verifyAndRepair`
+  leaves a sealed-only copy.
+- Migration: `parts_track_description_provenance` counts a sealed-only description, keeps its
+  stamp across a reseal under `app.seal_only`, and compares the sealed copy when the plaintext is
+  null, so `delete_entry` clears a sealed-only model description. A sealed copy the seal guard is
+  about to null (a re-own, a stale copy) does not count. pgTAP
+  `parts_description_provenance_sealed_only_test.sql` (12).
+- Tests: seal-values and dual-verify unit cases; sealer integration cases for a sealed-only value
+  kept across a reseal, and under its own key version after a second version becomes current.
+- Decision 031: B1 notes, GOO-1154 for the claim, and the taint cascade as an accepted gap.
+
 ## 2026-10-20 — seed_prompts sends keys, not text (GOO-1137 PR2)
 
 - Migration `seed_prompts_sends_keys`: `private.seed_archetype_key` and `private.seed_focus_key`
@@ -22,7 +37,6 @@
   Worker: `retireSeedRequest` keeps the request while another message for the user is queued
   (a claim can leave two; review, Sentry), with unit and integration tests. PR1's worker already
   reads both shapes, so the merge needs no deploy first; the deploy brings that retire rule.
-
 ## 2026-10-20 — The data export opens sealed values (GOO-1153)
 
 - Migration: `export_account_data_sealed()`, `export_account_data()` with each sealed sibling and

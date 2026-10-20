@@ -20,6 +20,8 @@ import { type OpenerDeps, openerFor } from "./opener.ts";
  *   transaction is aborted and the mark goes with it.
  * - One that does not open (keys missing, another column's value) cannot be compared and is left;
  *   the opener reports it by code.
+ * - One whose plaintext is null is sealed-only (GOO-1146): the sealed copy is the value, and there
+ *   is nothing to compare it with. It is left.
  *
  * Text and json columns of text, text[] or jsonb values only: a numeric reads back from
  * postgres.js as a string, never equal to its parsed copy.
@@ -74,7 +76,7 @@ export async function verifyAndRepair(
   const mismatched = specs
     .filter(({ column, encoding }) => {
       const sealed = sealedOf(column);
-      if (sealed === null) return false;
+      if (sealed === null || (row[column] ?? null) === null) return false;
       const ctx = { table, column };
       const opened = encoding === "text" ? opener.text(ctx, sealed, null) : opener.json(ctx, sealed, null);
       if (opened === null) return false;

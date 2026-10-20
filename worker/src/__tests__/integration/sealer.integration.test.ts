@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { blindIndex, nameBlindIndex } from "../../crypto/blind-index.ts";
-import { open, openText } from "../../crypto/field.ts";
+import { open, openText, sealText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
 import { SEAL_CHUNK_ROWS, sealUser } from "../../sealing/sealer.ts";
@@ -126,6 +126,58 @@ describeDb("sealer: dual-write by per-user sweep", () => {
       nameBlindIndex(keys, "parts.name", "The List Keeper"),
       nameBlindIndex(keys, "parts.name", "list keeper"),
     ]);
+  });
+
+  /** Set a part's summary sealed-only, as a tainted model answer leaves it (GOO-1146). */
+  async function sealOnlySummary(keys: Awaited<ReturnType<Keyring["currentKeys"]>>, text: string): Promise<void> {
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.seal_only', 'on', true)`;
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set summary_enc = ${sealText(keys, { table: "parts", column: "summary" }, text)}
+                where id = ${partId} and summary is null`;
+    });
+  }
+
+  it("keeps a sealed-only value when another column makes its row pending (GOO-1146)", async () => {
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnlySummary(await keyring.currentKeys(fx.userId), "A sealed-only summary.");
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set description = 'keeps lists, revised' where id = ${partId}`;
+    });
+
+    const result = await sealUser(sql, keyring, fx.userId);
+
+    expect(result.tables.find((t) => t.table === "parts")).toMatchObject({ sealed: 1, failed: [] });
+    const [part] = await sql`select summary, summary_enc, description_enc, key_version from public.parts where id = ${partId}`;
+    const keys = await keyring.currentKeys(fx.userId);
+    expect(part?.summary).toBeNull();
+    expect(openText(keys, { table: "parts", column: "summary" }, part?.summary_enc)).toBe("A sealed-only summary.");
+    expect(openText(keys, { table: "parts", column: "description" }, part?.description_enc)).toBe("keeps lists, revised");
+  });
+
+  it("reseals such a row under its own key version, never moving it off the sealed-only value's (GOO-1146)", async () => {
+    await sealUser(sql, keyring, fx.userId);
+    const v1 = await keyring.currentKeys(fx.userId);
+    await sealOnlySummary(v1, "A sealed-only summary.");
+    // A second key version becomes current; the row stays under version 1.
+    const record = await store.get(fx.userId);
+    const wrapped = record?.wrappedDeks.get(1) as Uint8Array;
+    store.put({ userId: fx.userId, status: "active", currentVersion: 2, wrappedDeks: new Map([[1, wrapped], [2, wrapped]]) });
+    const rotated = new Keyring({ kms, store });
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set description = 'keeps lists, revised' where id = ${partId}`;
+    });
+
+    const result = await sealUser(sql, rotated, fx.userId);
+
+    expect(result.tables.find((t) => t.table === "parts")).toMatchObject({ sealed: 1, failed: [] });
+    const [part] = await sql`select summary_enc, description_enc, key_version from public.parts where id = ${partId}`;
+    const keysV1 = await rotated.keysFor(fx.userId, 1);
+    expect(part?.key_version).toBe(1);
+    expect(openText(keysV1, { table: "parts", column: "summary" }, part?.summary_enc)).toBe("A sealed-only summary.");
+    expect(openText(keysV1, { table: "parts", column: "description" }, part?.description_enc)).toBe("keeps lists, revised");
   });
 
   it("finds nothing on a second sweep, and reseals what a later plaintext write made stale", async () => {

@@ -1,4 +1,5 @@
 import type { Keyring } from "../crypto/keyring.ts";
+import type { KeySet } from "../crypto/keyset.ts";
 import { SEALED_TABLE_NAMES, SEALED_TABLES, type SealedTable } from "./columns.ts";
 import { ENC_SUFFIX, type PlainRow, sealPendingRows } from "./seal-values.ts";
 
@@ -15,6 +16,10 @@ import { ENC_SUFFIX, type PlainRow, sealPendingRows } from "./seal-values.ts";
  *   stale, so stale and unsealed look the same, and both are found.
  * - **Whole rows.** A pending row is resealed in full from what Postgres stores now
  *   (seal-values.ts), so nothing a stage computed in memory reaches a sealed value.
+ * - **But for sealed-only columns** (plaintext null, `_enc` set: GOO-1146's tainted model
+ *   answers). There is no plaintext to reseal one from, so its `_enc` is left as it is, and the
+ *   rest of the row is sealed under the key version that sealed it rather than the current one:
+ *   rule C would refuse moving the row off it while the old value stays.
  * - **Compare-and-set on xmin.** The UPDATE matches the row version it read. A plaintext write
  *   in between changes xmin, the UPDATE matches nothing, and the row stays pending for the next
  *   sweep, rather than sealing the old text beside the new.
@@ -111,7 +116,12 @@ async function readPending(db: Db, spec: SealedTable, userId: string, limit: num
   const selects: unknown[] = [
     db`${db(spec.pk)}::text as pk`,
     db`xmin::text as xmin`,
+    db`key_version`,
     ...columns.map(([column, encoding], i) => db`${bytesExpression(db, column, encoding)} as ${db(`c${i}`)}`),
+    ...columns.map(
+      ([column], i) =>
+        db`(${db(column)} is null and ${db(`${column}${ENC_SUFFIX}`)} is not null) as ${db(`o${i}`)}`,
+    ),
   ];
   if (spec.nameIndex) {
     selects.push(db`canonical_name`);
@@ -128,6 +138,8 @@ async function readPending(db: Db, spec: SealedTable, userId: string, limit: num
     pk: r.pk as string,
     xmin: r.xmin as string,
     bytes: Object.fromEntries(columns.map(([column], i) => [column, (r[`c${i}`] as Uint8Array | null) ?? null])),
+    sealedOnly: columns.filter((_, i) => r[`o${i}`] === true).map(([column]) => column),
+    keyVersion: r.key_version === null || r.key_version === undefined ? null : Number(r.key_version),
     ...(spec.nameIndex ? { canonicalName: (r.canonical_name as string | null) ?? null } : {}),
     ...(spec.nameIndex?.aliases ? { nameAliases: (r.name_aliases as string[] | null) ?? null } : {}),
   }));
@@ -149,10 +161,29 @@ async function sealChunk(db: Db, keyring: Keyring, spec: SealedTable, userId: st
   if (pending.length === 0) return { table: spec.table, sealed: 0, raced: 0, failed: [], read: 0 };
 
   // Keys after the read, and every seal before the next await: the keyring may zero a KeySet
-  // once control leaves this tick. sealUser fetched them before taking the lock, so this is a
-  // cache hit and makes no network call under the lock.
-  const keys = await keyring.currentKeys(userId);
-  const attempts = sealPendingRows(keys, spec, pending);
+  // once control leaves this tick. sealUser fetched the current ones before taking the lock, so
+  // that is a cache hit and makes no network call under the lock. A row holding a sealed-only
+  // value under an older version is sealed under that version, from a copy taken first (no key
+  // version but the first exists today, so this loads nothing in practice).
+  const older = new Map<number, KeySet>();
+  let attempts: ReturnType<typeof sealPendingRows>;
+  try {
+    for (const row of pending) {
+      const version = row.keyVersion ?? null;
+      if ((row.sealedOnly?.length ?? 0) === 0 || version === null || older.has(version)) continue;
+      older.set(version, (await keyring.keysFor(userId, version)).clone());
+    }
+    const keys = await keyring.currentKeys(userId);
+    older.get(keys.version)?.destroy();
+    older.delete(keys.version);
+    attempts = sealPendingRows(
+      (row) => ((row.sealedOnly?.length ?? 0) > 0 && row.keyVersion != null ? older.get(row.keyVersion) : undefined) ?? keys,
+      spec,
+      pending,
+    );
+  } finally {
+    for (const copy of older.values()) copy.destroy();
+  }
 
   if (spec.correctionsBypass) await db`select set_config('app.part_corrections', 'rpc', true)`;
 
