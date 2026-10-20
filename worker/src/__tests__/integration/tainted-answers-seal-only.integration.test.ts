@@ -439,26 +439,86 @@ describeDb("tainted model answers are written sealed-only (GOO-1146 B2)", () => 
     expect(f?.key_version).toBe(1);
   });
 
-  // ---- rederive-part-profile: withheld while tainted (B2b writes it sealed-only) ------------
+  // ---- rederive-part-profile: parts.description, triggers, beliefs (B2b) --------------------
 
-  it.each([false, true])("rederive writes a needed description in plaintext when untainted, nothing when tainted (tainted: %s)", async (tainted) => {
+  async function seedRederivable(): Promise<string> {
     const { partId } = await seedPart();
-    await sql`update public.parts set description = null, description_set_by = 'model' where id = ${partId}`;
+    // No lists in either copy: a sealed '{}' already counts as lists the part has (rederiveNeeds).
+    await sql`update public.parts set description = null, description_set_by = 'model', triggers = null, beliefs = null
+               where id = ${partId}`;
+    reply = { description: "Shows up at work.", triggers: ["deadlines"], beliefs: ["rest is lazy"] };
+    return partId;
+  }
+
+  async function decoyQuote(partId: string): Promise<void> {
+    const [link] = await sql<{ id: string }[]>`select id from public.entry_parts where part_id = ${partId}`;
+    await sealOnly("entry_parts", "quote", link!.id, DECOY);
+  }
+
+  it("rederive writes a needed description and lists in plaintext when untainted", async () => {
+    const partId = await seedRederivable();
     await sealUser(sql, keyring, fx.userId);
-    if (tainted) {
-      const [link] = await sql<{ id: string }[]>`select id from public.entry_parts where part_id = ${partId}`;
-      await sealOnly("entry_parts", "quote", link!.id, DECOY);
-    }
-    reply = { description: "Shows up at work.", triggers: [], beliefs: [] };
+
+    const [part] = await loadRederiveParts(fx.userId, [partId]);
+    expect(await withTaintScope(() => rederivePartProfile({ ...part!, has_suggestion_lists: true }, null, { entryId: "", userId: fx.userId }))).toBe(true);
+
+    const [row] = await sql`select description, description_enc, triggers, beliefs from public.parts where id = ${partId}`;
+    expect(row?.description).toBe("Shows up at work.");
+    expect(row?.description_enc).toBeNull();
+    expect(row?.triggers).toEqual(["deadlines"]);
+    expect(row?.beliefs).toEqual(["rest is lazy"]);
+  });
+
+  it("rederive writes them sealed-only when the prompt showed a sealed copy the plaintext lacks", async () => {
+    const partId = await seedRederivable();
+    await sealUser(sql, keyring, fx.userId);
+    await decoyQuote(partId);
+
+    const [part] = await loadRederiveParts(fx.userId, [partId]);
+    expect(await withTaintScope(() => rederivePartProfile({ ...part!, has_suggestion_lists: true }, null, { entryId: "", userId: fx.userId }))).toBe(true);
+
+    expect(prompts.map((p) => p.user).join("\n")).toContain(DECOY);
+    const [row] = await sql`
+      select description, description_enc, triggers, triggers_enc, beliefs, beliefs_enc, key_version,
+             description_model_written_at from public.parts where id = ${partId}`;
+    expect([row?.description, row?.triggers, row?.beliefs]).toEqual([null, null, null]);
+    expect(await opened("parts", "description", row?.description_enc ?? null)).toBe("Shows up at work.");
+    expect(JSON.parse((await opened("parts", "triggers", row?.triggers_enc ?? null))!)).toEqual(["deadlines"]);
+    expect(JSON.parse((await opened("parts", "beliefs", row?.beliefs_enc ?? null))!)).toEqual(["rest is lazy"]);
+    expect(row?.key_version).toBe(1);
+    // The provenance trigger counts it as the model's, so delete_entry clears it (B1).
+    expect(row?.description_model_written_at).not.toBeNull();
+  });
+
+  it("rederive writes an empty list as an empty plaintext list, never as a sealed-only one", async () => {
+    const partId = await seedRederivable();
+    reply = { description: "Shows up at work.", triggers: [], beliefs: ["rest is lazy"] };
+    await sealUser(sql, keyring, fx.userId);
+    await decoyQuote(partId);
+
+    const [part] = await loadRederiveParts(fx.userId, [partId]);
+    await withTaintScope(() => rederivePartProfile({ ...part!, has_suggestion_lists: true }, null, { entryId: "", userId: fx.userId }));
+
+    const [row] = await sql`select triggers, triggers_enc, beliefs, beliefs_enc from public.parts where id = ${partId}`;
+    // An empty list says nothing, and a sealed-only one would read to the SQL as a list to keep.
+    expect(row?.triggers).toEqual([]);
+    expect(row?.triggers_enc).toBeNull();
+    expect(row?.beliefs).toBeNull();
+    expect(JSON.parse((await opened("parts", "beliefs", row?.beliefs_enc ?? null))!)).toEqual(["rest is lazy"]);
+  });
+
+  it("rederive withheld for want of keys is a failure the resynthesis re-sends", async () => {
+    const partId = await seedRederivable();
+    await sealUser(sql, keyring, fx.userId);
+    await decoyQuote(partId);
+    vi.spyOn(keyring, "currentKeys").mockRejectedValue(new Error("kms down"));
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const [part] = await loadRederiveParts(fx.userId, [partId]);
-    const written = await withTaintScope(() => rederivePartProfile(part!, null, { entryId: "", userId: fx.userId }));
-
-    const [row] = await sql`select description, description_enc from public.parts where id = ${partId}`;
-    expect(written).toBe(!tainted);
-    expect(row?.description).toBe(tainted ? null : "Shows up at work.");
-    expect(row?.description_enc).toBeNull();
+    await expect(withTaintScope(() => rederivePartProfile({ ...part!, has_suggestion_lists: true }, null, { entryId: "", userId: fx.userId })))
+      .rejects.toBeInstanceOf(ProseWriteWithheldError);
+    const [row] = await sql`select description, description_enc, triggers from public.parts where id = ${partId}`;
+    expect([row?.description, row?.description_enc, row?.triggers]).toEqual([null, null, null]);
     warn.mockRestore();
   });
 

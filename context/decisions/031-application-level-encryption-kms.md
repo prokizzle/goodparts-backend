@@ -571,6 +571,53 @@ Rules every step-10 write follows:
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1146 PR-B2b) — 2026-10-21: a part's description and lists sealed-only
+
+- **rederive-part-profile writes sealed-only.** A tainted run writes the description and lists
+  with their plaintext null and their `_enc` under the part's key version, as the other prose
+  sites do (B2), in place of B2's withhold. Withheld for want of keys, it throws
+  `ProseWriteWithheldError`, so the resynthesis re-sends what `delete_entry` cleared. An empty list
+  says nothing and is written as the empty plaintext list with no sealed copy: sealed as `'[]'`, the
+  SQL below would read it as a sealed-only list to keep.
+- **The SQL that moves them (migration `…_sealed_only_part_profiles.sql`).** `parts.triggers` and
+  `beliefs` drop NOT NULL. `merge_parts` chooses the survivor's description from both copies by
+  the old precedence and carries a sealed-only absorbed one with its sealed copy. A sealed-only
+  survivor list is kept; an absorbed sealed-only list is carried onto an empty survivor list and
+  otherwise stays in the merge snapshot, since SQL cannot union a sealed list (accepted: lists are
+  model-derived, and `undo_merge` restores the absorbed part whole). `undo_merge` restores a
+  description or list the snapshot holds sealed-only, and takes back one the merge carried onto a
+  survivor that had none (a snapshot holding a list as null in both copies is told apart from one
+  taken before the lists existed by the key's presence). `set_part_overrides` clearing a
+  description clears a sealed-only one too: its plaintext is already null, so the seal guard alone
+  would keep the sealed copy. `confirm_part_suggestion` keeps a
+  sealed-only list, and the suggestion's list stays on the suggestion. A sealed copy is carried
+  only within one user and one `table.column` (its AAD holds), under the survivor's key version or
+  onto a survivor with none (rule C). One carried from a part a claim moved, before the claim rekey
+  resealed it, is still under the claimed source's key: `merge_parts` lists the survivor under that
+  part's sources in `private.claim_sealed_reowns` (GOO-1154), as `merge_persons` does. With B2b,
+  `merge_parts` and `undo_merge` join `merge_persons` as functions that copy a sealed value from one
+  row (or a merge snapshot) into another.
+- **Open: a merge snapshot across a claim.** A merge snapshot keeps the sealed bytes its rows held
+  when it was taken. Taken before a claim's rekey, they are under the source's key, and the rekey
+  reseals live rows, not snapshots. `undo_merge` re-inserting the absorbed part (as before B2b) or
+  restoring the survivor's sealed-only description or list (B2b) then writes bytes only the source's
+  key opens, which may be shredded by then. Nothing is sealed-only in production; the claim, the
+  merge, the rekey and the undo have to happen in that order. A follow-up: record the rows'
+  claim sources in the snapshot and list the restored rows on undo, or reseal snapshots in the
+  rekey.
+- **suggest-parts' `unionLists`.** A sealed-only list keeps its plaintext null and the union goes
+  to its sealed copy; a list whose sealed copy does not open is left, never resealed as the draft
+  alone.
+- **System edges fail closed.** The app's crisis check on an edge's endpoints reads their
+  description, summary and lists in plaintext (`systemEdgesMapper.ts`), where a sealed-only one is
+  null, so `private.system_relationship_candidates` offers no edge whose endpoint holds one. Such
+  an edge is hidden until the app reads through the vault (GOO-1034), never shown unchecked. This
+  also covers B2's sealed-only part summaries.
+- **Left.** The claim's fold (`claim_fold_parts`) and its snapshot rewrite are GOO-1154's. suggest-
+  parts' draft lists (model output from a prompt that showed opened names) still reach
+  `parts.triggers`/`beliefs` and `part_suggestions` in plaintext through `unionLists` and the
+  suggestion row: one more channel for GOO-1155.
+
 ## Implementation notes (GOO-1146 PR-B2) — 2026-10-20: tainted model answers written sealed-only
 
 - **Taint (`sealing/taint.ts`).** The opener is the one place every prompt read goes through, so

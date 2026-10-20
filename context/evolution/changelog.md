@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-21 — A part's description and lists can be written sealed-only (GOO-1146 PR-B2b)
+
+- Migration: `parts.triggers`/`beliefs` nullable; `merge_parts`, `undo_merge` and
+  `confirm_part_suggestion` keep and carry sealed-only descriptions and lists instead of rebuilding
+  them from the plaintext; `private.system_relationship_candidates` offers no edge whose endpoint
+  holds a sealed-only description, summary or list. pgTAP `sealed_only_part_profiles_test.sql` (25).
+- Worker: rederive-part-profile writes a tainted description and lists sealed-only (withheld for
+  want of keys, the resynthesis re-sends it); suggest-parts' `unionLists` keeps a sealed-only list
+  and leaves one that does not open.
+- Decision 031: B2b notes; suggest-parts' draft lists noted for GOO-1155.
+
 ## 2026-10-20 — A claim keeps the source's sealed values; the rekey opens them (GOO-1154)
 
 - Migration `claim_keeps_sealed_values`: `private.claim_sealed_reowns` lists the rows a claim moves
@@ -34,7 +45,6 @@
   sealer staying off a listed row, a tampered value, a shredded source key and a gone row. Unit
   tests cover `resealRow` and the rekey's ordering and refusal. Decision 031 records it.
 - Deploy: merge, then the worker. GOO-1121 and GOO-1146 PR-B2/B3 wait for that worker.
-
 ## 2026-10-20 — Tainted model answers are written sealed-only (GOO-1146 PR-B2)
 
 - Worker: taint tracking (`sealing/taint.ts`): the opener marks the job's AsyncLocalStorage scope

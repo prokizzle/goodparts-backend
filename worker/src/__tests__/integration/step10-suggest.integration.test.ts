@@ -206,6 +206,78 @@ describeDb("suggest-parts links a confirmed part through reconcile_part_v2", () 
     expect(JSON.parse((await open("parts", "triggers", resealed!.triggers_enc))!)).toEqual(["plain praise", "deadlines"]);
   });
 
+  it("a sealed-only list keeps its plaintext null; the union goes to its sealed copy (GOO-1146 B2b)", async () => {
+    const { partId, entryId } = await seedConfirmed();
+    const keys = await keyring.currentKeys(fx.userId);
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set triggers = null,
+                      triggers_enc = ${sealText(keys, { table: "parts", column: "triggers" }, '["sealed praise"]')}
+                where id = ${partId}`;
+    });
+    await run(entryId);
+
+    const [part] = await sql<{ triggers: string[] | null; triggers_enc: Uint8Array | null }[]>`
+      select triggers, triggers_enc from public.parts where id = ${partId}
+    `;
+    expect(part?.triggers).toBeNull();
+    expect(JSON.parse((await open("parts", "triggers", part!.triggers_enc))!)).toEqual(["sealed praise", "deadlines"]);
+  });
+
+  it("a list whose sealed copy does not open is left as it is, never resealed as the draft alone (GOO-1146 B2b)", async () => {
+    const { partId, entryId } = await seedConfirmed();
+    const other = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
+    const stray = sealText(await other.currentKeys(randomUUID()), { table: "parts", column: "triggers" }, '["x"]');
+    // Sealed-only, and its sealed copy does not open: the opened list reads as nothing.
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set triggers = null, triggers_enc = ${stray} where id = ${partId}`;
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await run(entryId);
+    warn.mockRestore();
+
+    const [part] = await sql<{ triggers: string[] | null; triggers_enc: Uint8Array | null }[]>`
+      select triggers, triggers_enc from public.parts where id = ${partId}
+    `;
+    expect(part?.triggers).toBeNull();
+    expect(Buffer.from(part!.triggers_enc!)).toEqual(Buffer.from(stray));
+  });
+
+  it("a name that does not open does not stop the lists merging: only the lists' own open counts (GOO-1146 B2b review)", async () => {
+    const { partId, entryId } = await seedConfirmed();
+    // Lists back in sync; the name's sealed copy is another account's and does not open.
+    await sealOnly("parts", "triggers", partId, '["plain praise"]');
+    const other = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
+    const stray = sealText(await other.currentKeys(randomUUID()), { table: "parts", column: "name" }, "x");
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.seal_only', 'on', true)`;
+      await tx`update public.parts set name_enc = ${stray} where id = ${partId}`;
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await run(entryId);
+    warn.mockRestore();
+
+    const [part] = await sql<{ triggers: string[] }[]>`select triggers from public.parts where id = ${partId}`;
+    expect(part?.triggers).toEqual(["plain praise", "deadlines"]);
+  });
+
+  it("a list with a plaintext copy still merges when its sealed copy does not open (GOO-1146 B2b review)", async () => {
+    const { partId, entryId } = await seedConfirmed();
+    const other = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
+    const stray = sealText(await other.currentKeys(randomUUID()), { table: "parts", column: "triggers" }, '["x"]');
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.seal_only', 'on', true)`;
+      await tx`update public.parts set triggers_enc = ${stray} where id = ${partId}`;
+    });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await run(entryId);
+    warn.mockRestore();
+
+    const [part] = await sql<{ triggers: string[] }[]>`select triggers from public.parts where id = ${partId}`;
+    expect(part?.triggers).toEqual(["plain praise", "deadlines"]);
+  });
+
   it("verifyAndRepair nulls a crafted mismatch, keeps updated_at, and leaves app.seal_only unset", async () => {
     const partId = randomUUID();
     await sql`

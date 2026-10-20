@@ -1,4 +1,5 @@
 import { applyPartsRoster } from "./parts-roster.ts";
+import type { NameKeys } from "../sealing/name-keys.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -9,7 +10,7 @@ import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { type EchoSource, writtenDescriptionFor } from "../names/echo.ts";
-import { withheldWhileTainted } from "../sealing/sealed-only.ts";
+import { planProseWrite, ProseWriteWithheldError, sealedOnlyColumns, versionGuard } from "../sealing/sealed-only.ts";
 
 /**
  * GOO-1040 (decision 032, design amendment 2): write again what delete_entry cleared on a part the
@@ -200,6 +201,21 @@ function writtenDescription(parsed: string, whole: string | undefined, echoes: r
   return whole === undefined ? parsed : (writtenDescriptionFor("rederive_part_profile", parsed, echoes) ?? null);
 }
 
+/**
+ * The lists' sealed-only SET (GOO-1146 B2b). An empty list says nothing, so it is written as the
+ * empty plaintext list with no sealed copy: sealed as '[]', the SQL that moves lists would read it
+ * as a sealed-only list to keep (merge_parts, confirm_part_suggestion, the system edges' filter).
+ */
+function sealedLists(keys: NameKeys, triggers: string[], beliefs: string[]): Record<string, unknown> {
+  const lists = { triggers, beliefs };
+  const filled = Object.fromEntries(Object.entries(lists).filter(([, list]) => list.length > 0));
+  const set: Record<string, unknown> = { ...sealedOnlyColumns(keys, "parts", filled) };
+  for (const [column, list] of Object.entries(lists)) {
+    if (list.length === 0) Object.assign(set, { [column]: [], [`${column}_enc`]: null });
+  }
+  return set;
+}
+
 export async function rederivePartProfile(
   part: RederivePart,
   roster: string | null,
@@ -244,44 +260,66 @@ export async function rederivePartProfile(
   if (!profile.parsed) throw new PartRebuildUnusableError();
   if (needs.description && description === null && !lists && !withheld) throw new PartRebuildUnusableError();
   if (description === null && !lists) return false;
-  // A tainted prompt (GOO-1146): nothing is written. The description and lists cannot go
-  // sealed-only yet: merge_parts, undo_merge and confirm_part_suggestion rebuild them from the
-  // plaintext and would delete a sealed-only copy (GOO-1146 B2b). Not a failure to re-send: the
-  // taint stays until B2b, so a re-send would withhold again. A description delete_entry cleared
-  // stays empty until an untainted resynthesis, or B2b.
-  if (withheldWhileTainted("rederive_part_profile")) return false;
+  // Sealed-only when the prompt could have shown what the plaintext does not hold (GOO-1146 B2b):
+  // the description and lists with their plaintext null, under the part's key version. Withheld
+  // for want of keys, it is a failure the resynthesis re-sends: a description delete_entry cleared
+  // must not stay empty.
+  const plan = await planProseWrite(fence.userId, "rederive_part_profile");
+  if (plan.mode === "withhold") throw new ProseWriteWithheldError("rederive_part_profile");
+  const sealed = plan.mode === "sealed" ? plan.keys : null;
 
   let written = false;
-  await writeFenced(fence, async (db) => {
-    if (description !== null) {
-      // Re-checked in the predicate: the user may have written one during the model call.
-      const updated = await db`
-        update public.parts
-           set description = ${description}, updated_at = now()
-         where id = ${part.id} and description is null and description_enc is null
-           and description_set_by = 'model'
-        returning 1
-      `;
-      written ||= Array.isArray(updated) && updated.length > 0;
-    }
-    if (lists) {
-      // Re-checked under the row lock: the user may have written them during the model call. The
-      // emptiness test runs here rather than in the update's predicate, so no content predicate
-      // reads the plaintext lists (GOO-1120); a sealed copy is never empty, as above.
-      const [current] = await db`
-        select triggers, triggers_enc, beliefs, beliefs_enc from public.parts where id = ${part.id} for update
-      `;
-      if (current !== undefined && listsEmpty(current)) {
-        const updated = await db`
+  try {
+    await writeFenced(fence, async (db) => {
+      if (description !== null) {
+        // Re-checked in the predicate: the user may have written one during the model call.
+        const updated =
+          sealed === null
+            ? await db`
           update public.parts
-             set triggers = ${profile.triggers}::text[], beliefs = ${profile.beliefs}::text[], updated_at = now()
-           where id = ${part.id}
+             set description = ${description}, updated_at = now()
+           where id = ${part.id} and description is null and description_enc is null
+             and description_set_by = 'model'
+          returning 1
+        `
+            : await db`
+          update public.parts
+             set ${db(sealedOnlyColumns(sealed, "parts", { description }))}, updated_at = now()
+           where id = ${part.id} and description is null and description_enc is null
+             and description_set_by = 'model' ${versionGuard(db, fence.userId, sealed.version as number)}
           returning 1
         `;
         written ||= Array.isArray(updated) && updated.length > 0;
       }
-    }
-  });
+      if (lists) {
+        // Re-checked under the row lock: the user may have written them during the model call. The
+        // emptiness test runs here rather than in the update's predicate, so no content predicate
+        // reads the plaintext lists (GOO-1120); a sealed copy is never empty, as above.
+        const [current] = await db`
+          select triggers, triggers_enc, beliefs, beliefs_enc from public.parts where id = ${part.id} for update
+        `;
+        if (current !== undefined && listsEmpty(current)) {
+          const updated =
+            sealed === null
+              ? await db`
+            update public.parts
+               set triggers = ${profile.triggers}::text[], beliefs = ${profile.beliefs}::text[], updated_at = now()
+             where id = ${part.id}
+            returning 1
+          `
+              : await db`
+            update public.parts
+               set ${db(sealedLists(sealed, profile.triggers, profile.beliefs))}, updated_at = now()
+             where id = ${part.id} ${versionGuard(db, fence.userId, sealed.version as number)}
+            returning 1
+          `;
+          written ||= Array.isArray(updated) && updated.length > 0;
+        }
+      }
+    });
+  } finally {
+    if (plan.mode === "sealed") plan.release();
+  }
   if (needs.description && description === null && !withheld) throw new PartRebuildUnusableError();
   return written;
 }

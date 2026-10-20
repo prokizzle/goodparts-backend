@@ -106,6 +106,11 @@ const CONFIRMED_PART_FIELDS = {
   beliefs: { table: "parts", column: "beliefs" },
 } as const;
 
+const CONFIRMED_LISTS = {
+  triggers: CONFIRMED_PART_FIELDS.triggers,
+  beliefs: CONFIRMED_PART_FIELDS.beliefs,
+} as const;
+
 /** The sealed values reconcile_part_v2 takes and returns, and the copy entry_parts gets. */
 const PART_NAME_FIELD = { table: "parts", column: "name" } as const;
 const ENTRY_PART_NAME_FIELD = { table: "entry_parts", column: "name" } as const;
@@ -121,8 +126,9 @@ interface ConfirmedPart {
   plain_name: string;
   role_category: SuggestionRole;
   key_version: number | null;
-  triggers: string[];
-  beliefs: string[];
+  /** Opened. Null only when sealed-only and not opened, or empty in both copies (GOO-1146 B2b). */
+  triggers: string[] | null;
+  beliefs: string[] | null;
 }
 
 /** A name's blind indexes, under every live key version, as hex for a text[] bind. */
@@ -363,6 +369,10 @@ async function sealEntryPartName(
  * under the part's own key version: otherwise the plaintext is written alone, rule A takes down
  * the stale copies and the sealer reseals the row. Then the two are compared, and a sealed copy
  * that disagrees is nulled for the sealer (sealing/dual-verify.ts).
+ *
+ * A sealed-only list (GOO-1146 B2b: plaintext null, sealed copy set) keeps its plaintext null; the
+ * union goes to its sealed copy alone, and not at all off the part's key version. SQL's union over
+ * the null would otherwise be the draft alone, and rule A would delete the sealed copy.
  */
 async function unionLists(
   tx: any,
@@ -374,12 +384,14 @@ async function unionLists(
   const sealable = keys.version !== null && part.key_version === keys.version;
   const sealList = (field: typeof PART_TRIGGERS_FIELD | typeof PART_BELIEFS_FIELD, base: string[], add: string[]) =>
     sealable ? keys.sealText(field, JSON.stringify(unionCappedText(base, add, PART_LIST_CAP))) : null;
-  const triggersEnc = sealList(PART_TRIGGERS_FIELD, part.triggers, draft.triggers);
-  const beliefsEnc = sealList(PART_BELIEFS_FIELD, part.beliefs, draft.beliefs);
+  const triggersEnc = sealList(PART_TRIGGERS_FIELD, part.triggers ?? [], draft.triggers);
+  const beliefsEnc = sealList(PART_BELIEFS_FIELD, part.beliefs ?? [], draft.beliefs);
   await tx`
     update public.parts
-       set triggers = public.union_capped_text(triggers, ${draft.triggers}::text[], ${PART_LIST_CAP}),
-           beliefs = public.union_capped_text(beliefs, ${draft.beliefs}::text[], ${PART_LIST_CAP}),
+       set triggers = case when triggers is null and triggers_enc is not null then null
+                           else public.union_capped_text(triggers, ${draft.triggers}::text[], ${PART_LIST_CAP}) end,
+           beliefs = case when beliefs is null and beliefs_enc is not null then null
+                          else public.union_capped_text(beliefs, ${draft.beliefs}::text[], ${PART_LIST_CAP}) end,
            triggers_enc = case when key_version = ${keys.version}::int
                                then coalesce(${triggersEnc}::bytea, triggers_enc) else triggers_enc end,
            beliefs_enc = case when key_version = ${keys.version}::int
@@ -411,15 +423,25 @@ async function linkToConfirmed(
     select id, name, name as plain_name, name_enc, role_category, key_version, triggers, triggers_enc, beliefs, beliefs_enc
       from public.parts where id = ${row.resolved_part_id} and user_id = ${owner}
   `;
-  const part = (await openRows(owner, parts, CONFIRMED_PART_FIELDS, keys.openerDeps)).rows[0];
+  const opened = await openRows(owner, parts, CONFIRMED_PART_FIELDS, keys.openerDeps);
+  const part = opened.rows[0];
   if (!part) return;
+  // A sealed-only list that did not open would be resealed as the draft alone: then the lists are
+  // left. Only the lists' own open counts, read alone (no taint mark: the read above made it), so a
+  // name that did not open does not stop them; nor does a list with a plaintext copy, which the
+  // union reads as before.
+  const raw = parts[0]!;
+  const sealedOnlyList = (raw.triggers === null && raw.triggers_enc !== null) || (raw.beliefs === null && raw.beliefs_enc !== null);
+  const listsOpened =
+    !sealedOnlyList ||
+    (await openRows(owner, parts, CONFIRMED_LISTS, { ...keys.openerDeps, taints: false })).unopened[0] !== true;
   const linked = await tx`
     select 1 from public.entry_parts where entry_id = ${entryId} and part_id = ${part.id}
   `;
   if (linked.length > 0) return;
   const reconciled = await reconcileConfirmed(tx, owner, entryId, part, draft, keys);
   if (reconciled) await sealEntryPartName(tx, owner, reconciled, keys);
-  await unionLists(tx, owner, part, draft, keys);
+  if (listsOpened) await unionLists(tx, owner, part, draft, keys);
   const merged = mergeDraft(toStored(row), draft, entryId, row.existing_part_id);
   await tx`
     update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb
