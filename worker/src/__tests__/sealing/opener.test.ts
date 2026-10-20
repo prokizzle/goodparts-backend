@@ -1,8 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeyNotFoundError } from "../../crypto/errors.ts";
+import { AwsJsonError } from "../../crypto/aws-json.ts";
+import { UserKeyRecordError } from "../../crypto/aws-adapters.ts";
+import { KeyNotFoundError, KeyShreddedError } from "../../crypto/errors.ts";
 import { seal, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
-import { keylessOpener, openerFor, resetOpenerReportsForTests } from "../../sealing/opener.ts";
+import {
+  isPermanentKeyFailure,
+  KeyNotPreloadedError,
+  keylessOpener,
+  openerFor,
+  resetOpenerReportsForTests,
+  SealingKeysUnavailableError,
+} from "../../sealing/opener.ts";
 import { encodeHalfvec } from "../../vector-search.ts";
 import { FIXED_DEK, USER_A, USER_B } from "../crypto/fakes.ts";
 
@@ -167,3 +176,72 @@ describe("keylessOpener", () => {
     expect(opener.unreadable).toBe(1);
   });
 });
+
+describe("strictKeys (GOO-1139): a key that may come back throws instead of falling back", () => {
+  const failing = (err: Error) => ({
+    enabled: true,
+    strictKeys: true,
+    keysFor: async () => {
+      throw err;
+    },
+  });
+
+  it("throws a content-free error for a failure that may pass", async () => {
+    const sealed = sealText(keysV1, SUMMARY, "a sealed summary");
+    const outage = new Error("connect ETIMEDOUT kms.example: arn:aws:kms:key/secret-detail");
+    const thrown = await openerFor(USER_A, [sealed], failing(outage)).catch((e: unknown) => e);
+    expect(thrown).toBeInstanceOf(SealingKeysUnavailableError);
+    expect((thrown as Error).message).not.toMatch(/ETIMEDOUT|arn|secret/);
+  });
+
+  it("still falls back for a key that is gone for good: retrying could never open it", async () => {
+    const sealed = sealText(keysV1, SUMMARY, "a sealed summary");
+    for (const gone of [new KeyNotFoundError(1), new KeyShreddedError(), new KeyNotPreloadedError()]) {
+      const opener = await openerFor(USER_A, [sealed], failing(gone));
+      expect(opener.text(SUMMARY, sealed, "plain")).toBe("plain");
+      expect(opener.unopened).toBe(1);
+    }
+  });
+
+  it("is off by default: the same failure falls back to the plaintext", async () => {
+    const sealed = sealText(keysV1, SUMMARY, "a sealed summary");
+    const { strictKeys: _, ...lenient } = failing(new Error("ETIMEDOUT"));
+    const opener = await openerFor(USER_A, [sealed], lenient);
+    expect(opener.text(SUMMARY, sealed, "plain")).toBe("plain");
+  });
+});
+
+describe("isPermanentKeyFailure (GOO-1139 review)", () => {
+  it("reads a key that is gone, a damaged record and a refused request as permanent", () => {
+    for (const err of [
+      new KeyNotFoundError(1),
+      new KeyShreddedError(),
+      new KeyNotPreloadedError(),
+      new UserKeyRecordError("version missing"),
+      new AwsJsonError("kms", "Decrypt", 400, "InvalidCiphertextException"),
+      new AwsJsonError("kms", "Decrypt", 400, "AccessDeniedException"),
+      new AwsJsonError("dynamodb", "GetItem", 400, "ResourceNotFoundException"),
+    ]) {
+      expect(isPermanentKeyFailure(err), err.message).toBe(true);
+    }
+  });
+
+  it("reads throttling, a server fault and a network fault as passing", () => {
+    for (const err of [
+      new AwsJsonError("kms", "Decrypt", 400, "ThrottlingException"),
+      new AwsJsonError("dynamodb", "GetItem", 400, "ProvisionedThroughputExceededException"),
+      new AwsJsonError("kms", "Decrypt", 429, null),
+      new AwsJsonError("kms", "Decrypt", 500, "KMSInternalException"),
+      new AwsJsonError("kms", "Decrypt", 503, "DependencyTimeoutException"),
+      // Stale credentials and a slow request are the caller's state, not the request's.
+      new AwsJsonError("kms", "Decrypt", 400, "ExpiredTokenException"),
+      new AwsJsonError("dynamodb", "GetItem", 400, "UnrecognizedClientException"),
+      new AwsJsonError("kms", "Decrypt", 400, "InvalidSignatureException"),
+      new AwsJsonError("dynamodb", "GetItem", 408, "RequestTimeout"),
+      new Error("connect ETIMEDOUT"),
+    ]) {
+      expect(isPermanentKeyFailure(err), err.message).toBe(false);
+    }
+  });
+});
+

@@ -15,24 +15,29 @@ import type { ReconcileArgs } from "../../names/reconcile-person/v1.ts";
  * name or an id.
  */
 
-const row = (id: string, name: string, over: Partial<RosterPerson> = {}): RosterPerson => ({
-  id,
-  name,
-  canonical: canonicalizeName(name),
-  aliases: [],
-  relationship: null,
-  relationshipSetBy: "model",
-  kind: "person",
-  frequency: 1,
-  lastMentionedUs: 1n,
-  updatedAt: "t0",
-  ...over,
-});
+const row = (id: string, name: string, over: Partial<RosterPerson> = {}): RosterPerson => {
+  const opened = {
+    id,
+    name,
+    canonical: canonicalizeName(name),
+    aliases: [] as readonly string[],
+    relationship: null,
+    relationshipSetBy: "model",
+    kind: "person" as const,
+    frequency: 1,
+    lastMentionedUs: 1n,
+    updatedAt: "t0",
+    ...over,
+  };
+  // In sync unless a test says otherwise: the stored plaintext is what opens (GOO-1139).
+  return { storedName: opened.name, storedAliases: opened.aliases, ...opened };
+};
 
 const args = (name: string, over: Partial<ReconcileArgs> = {}): ReconcileArgs => ({
   userId: "00000000-0000-4000-8000-0000000000a1",
   entryId: "00000000-0000-4000-8000-0000000000e1",
   name,
+  plainName: name,
   kind: "person",
   relationship: null,
   valence: null,
@@ -196,6 +201,51 @@ describe("reconcileShadow", () => {
     expect(lines).toEqual([expect.objectContaining({ code: PERSON_RECONCILE_DRIFT, reason: "guard" })]);
     expect(JSON.stringify(lines)).not.toMatch(/Mom|Linda|Stepmother|linda|"mom"/);
     expect(issued.findIndex((q) => q.includes("guard_ids"))).toBeLessThan(issued.findIndex((q) => q.includes("reconcile_person(")));
+  });
+
+  it("hands v1 plainName while decide() goes by the echo, and reports the name drift (GOO-1139)", async () => {
+    // A decoy: stored Quillon, opened Marisol; the model echoed Marisol. v1 writes the mention's
+    // plaintext name, Quillon; decide() would seal the echo, Marisol. On an out-of-sync row that is
+    // a real difference, so written_name drift is expected there, and only there: the decoy's
+    // mention is also logged as name_echo_out_of_sync (detect_persons), which tells the two apart.
+    const decoy = row("q", "Marisol", { storedName: "Quillon" });
+    const a = args("Marisol", { plainName: "Quillon" });
+    expect(decide([decoy], m(a)).writtenName).toBe("Marisol");
+    const values: unknown[][] = [];
+    const tx = vi.fn(async (strings: TemplateStringsArray, ...vals: unknown[]) => {
+      const text = strings.join("?");
+      if (text.includes("reconcile_person(")) {
+        values.push(vals);
+        return [{ person_id: "q", old_kind: "person", new_kind: "person", retyped: false }];
+      }
+      if (text.includes("guard_deduped")) return [{ guards: [], guard_deduped: false }];
+      if (text.includes("mention_ids")) return [{ mention_ids: [], guard_ids: [] }];
+      // The mention v1 inserted, as a real database holds it: plaintext only.
+      if (text.includes("from public.entry_persons")) return [{ id: "ep1", name: "Quillon", name_enc: null }];
+      return [];
+    });
+    await reconcileShadow(tx, a, [decoy], { enabled: false });
+    expect(values).toHaveLength(1);
+    expect(values[0]).toContain("Quillon");
+    expect(values[0]).not.toContain("Marisol");
+    // decide() landed on the decoy, as v1 did: the name is the only drift.
+    const lines = warn.mock.calls.map((c: unknown[]) => JSON.parse(String(c[0])));
+    expect(lines).toEqual([expect.objectContaining({ code: PERSON_RECONCILE_DRIFT, reason: "written_name" })]);
+    expect(JSON.stringify(lines)).not.toMatch(/Quillon|Marisol/);
+  });
+
+  it("reports no name drift on an in-sync row", async () => {
+    const quill = row("q", "Quillon");
+    const tx = vi.fn(async (strings: TemplateStringsArray) => {
+      const text = strings.join("?");
+      if (text.includes("reconcile_person(")) return [{ person_id: "q", old_kind: "person", new_kind: "person", retyped: false }];
+      if (text.includes("guard_deduped")) return [{ guards: [], guard_deduped: false }];
+      if (text.includes("mention_ids")) return [{ mention_ids: [], guard_ids: [] }];
+      if (text.includes("from public.entry_persons")) return [{ id: "ep1", name: "Quillon", name_enc: null }];
+      return [];
+    });
+    await reconcileShadow(tx, args("Quillon"), [quill], { enabled: false });
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("logs nothing when v1 agrees", async () => {

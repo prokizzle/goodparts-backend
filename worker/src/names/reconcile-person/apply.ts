@@ -22,7 +22,9 @@ import { logRetype, mentionOf, type ReconcileArgs, reconcileV1, type Tx } from "
  * The sealed values are the worker's: the mention's name (or, for a split, the split row's name,
  * which the worker builds from the opened candidate name and SQL builds from the stored one), the
  * relationship, and the mention's context and triggered parts. Opened values decide and are
- * sealed; they never reach a plaintext argument (GOO-1120).
+ * sealed; they never reach a plaintext argument (GOO-1120). The model's name can echo one, so
+ * p_name (and v1's fallback) takes plainName, the stored name for an echo; the blind indexes and
+ * the sealed names stay the echo's and decide()'s (GOO-1139).
  */
 
 export const PERSON_RECONCILE_STALE = "person_reconcile_stale";
@@ -62,7 +64,7 @@ async function callSealed(tx: Tx, a: ReconcileArgs, d: PersonDecision, keys: Nam
   const rel = trimmedRelationship(a.relationship);
   const rows: SealedResult[] = await tx`
     select status, person_id, old_kind, new_kind, retyped from public.reconcile_person_sealed(
-      p_user_id => ${a.userId}::uuid, p_entry_id => ${a.entryId}::uuid, p_name => ${a.name},
+      p_user_id => ${a.userId}::uuid, p_entry_id => ${a.entryId}::uuid, p_name => ${a.plainName},
       p_kind => ${a.kind}::public.mention_kind, p_relationship => ${a.relationship},
       p_valence => ${a.valence}::numeric, p_kind_confidence => ${a.kindConfidence}::numeric,
       p_relationship_confidence => ${a.relationshipConfidence}::numeric, p_context => ${a.context},

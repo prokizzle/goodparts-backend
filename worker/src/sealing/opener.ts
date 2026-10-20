@@ -1,3 +1,6 @@
+import { UserKeyRecordError } from "../crypto/aws-adapters.ts";
+import { AwsJsonError } from "../crypto/aws-json.ts";
+import { KeyNotFoundError, KeyShreddedError } from "../crypto/errors.ts";
 import { type FieldContext, openText, open as openField, readKeyVersion } from "../crypto/field.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { captureError } from "../sentry.ts";
@@ -37,11 +40,93 @@ export interface ContentOpener {
   vector(ctx: FieldContext, sealed: Uint8Array | null, plainSend: Uint8Array | null): Float32Array | null;
   /** How many reads had a sealed value that did not open and no plaintext to fall back to. */
   readonly unreadable: number;
+  /**
+   * How many reads had a sealed value that did not open, plaintext or not. An opener with sealing
+   * off opens nothing on purpose and counts none.
+   */
+  readonly unopened: number;
 }
 
 export interface OpenerDeps {
   readonly enabled?: boolean;
   readonly keysFor?: (userId: string, version: number) => Promise<KeySet>;
+  /**
+   * Throw SealingKeysUnavailableError, instead of falling back to the plaintext, when a key
+   * cannot be loaded for a reason that may pass: KMS or DynamoDB refused, a network fault, keys
+   * forgotten mid-load. For a read whose fallback loses work rather than degrading it
+   * (names/echo.ts, GOO-1139). A key that is gone for good (not found, shredded, not preloaded
+   * for this transaction) still falls back: no retry could open its values.
+   */
+  readonly strictKeys?: boolean;
+}
+
+/** Raised inside the transaction for a key that was not loaded before it; the opener reports it once. */
+export class KeyNotPreloadedError extends Error {
+  constructor() {
+    super("key not preloaded for this transaction");
+    this.name = "KeyNotPreloadedError";
+  }
+}
+
+/**
+ * A strict opener could not load a key, for a reason that may pass (`strictKeys`). Carries the
+ * failure's code only (failure-code.ts), never its message.
+ */
+export class SealingKeysUnavailableError extends Error {
+  constructor(code: string) {
+    super(`sealing: keys unavailable for now (${code})`);
+    this.name = "SealingKeysUnavailableError";
+  }
+}
+
+/**
+ * AWS 4xx types that pass with time: the caller is over a rate, its credentials went stale, or the
+ * request ran out of time. content-key-erasure.ts's TRANSIENT_AWS_TYPES, plus the credential types.
+ */
+const TRANSIENT_AWS_4XX = new Set([
+  "ThrottlingException",
+  "ThrottledException",
+  "ProvisionedThroughputExceededException",
+  "RequestLimitExceeded",
+  "TooManyRequestsException",
+  "LimitExceededException",
+  "TransactionConflictException",
+  "RequestTimeout",
+  "RequestTimeoutException",
+  "ExpiredToken",
+  "ExpiredTokenException",
+  "UnrecognizedClientException",
+  "InvalidSignatureException",
+]);
+
+/**
+ * A key failure no retry can mend: the key is missing, shredded, or not in this transaction's
+ * set; its stored record is malformed; or AWS refused the request itself (a 4xx other than
+ * throttling, stale credentials or a timeout: a bad ciphertext, denied access, a disabled key).
+ * Those, a 5xx and a network fault may pass (GOO-1139 review; backfill.ts counts the same refusals as key failures).
+ */
+export function isPermanentKeyFailure(err: unknown): boolean {
+  if (
+    err instanceof KeyNotFoundError ||
+    err instanceof KeyShreddedError ||
+    err instanceof KeyNotPreloadedError ||
+    err instanceof UserKeyRecordError
+  ) {
+    return true;
+  }
+  if (!(err instanceof AwsJsonError)) return false;
+  return (
+    err.status >= 400 &&
+    err.status < 500 &&
+    err.status !== 408 &&
+    err.status !== 429 &&
+    !TRANSIENT_AWS_4XX.has(err.type ?? "")
+  );
+}
+
+/** Report a key that could not be loaded, as the opener does: once per code. */
+export function reportKeysUnavailable(err: unknown): void {
+  report("keys unavailable", err);
 }
 
 /** Codes already reported this process, so a KMS outage logs once, not once per read. */
@@ -66,8 +151,9 @@ function headerVersion(field: Uint8Array): number | null {
   }
 }
 
-function makeOpener(keys: ReadonlyMap<number, KeySet>): ContentOpener {
+function makeOpener(keys: ReadonlyMap<number, KeySet>, keyless = false): ContentOpener {
   let unreadable = 0;
+  let unopened = 0;
 
   /** The opened bytes decoded, or null when anything along the way fails. */
   function tryOpen<T>(ctx: FieldContext, sealed: Uint8Array, decode: (keySet: KeySet) => T): T | null {
@@ -87,6 +173,7 @@ function makeOpener(keys: ReadonlyMap<number, KeySet>): ContentOpener {
     if (sealed === null) return plain();
     const value = opened(sealed);
     if (value !== null) return value;
+    if (!keyless) unopened++;
     const fallback = plain();
     if (fallback === null) unreadable++;
     return fallback;
@@ -110,18 +197,21 @@ function makeOpener(keys: ReadonlyMap<number, KeySet>): ContentOpener {
     get unreadable() {
       return unreadable;
     },
+    get unopened() {
+      return unopened;
+    },
   };
 }
 
 /** An opener holding no keys: every value is its plaintext. */
 export function keylessOpener(): ContentOpener {
-  return makeOpener(new Map());
+  return makeOpener(new Map(), true);
 }
 
 /**
  * An opener for `userId`'s values, holding the keys for every version `fields` name. Keys that
- * cannot be had are reported and left out, so those values fall back to their plaintext. Never
- * throws for a key failure.
+ * cannot be had are reported and left out, so those values fall back to their plaintext. Throws
+ * for a key failure only under `strictKeys`, and only for one that may pass.
  */
 export async function openerFor(
   userId: string,
@@ -142,6 +232,7 @@ export async function openerFor(
       keys.set(version, await keysFor(userId, version));
     } catch (err) {
       report("keys unavailable", err);
+      if (deps.strictKeys && !isPermanentKeyFailure(err)) throw new SealingKeysUnavailableError(failureCode(err));
     }
   }
   return makeOpener(keys);

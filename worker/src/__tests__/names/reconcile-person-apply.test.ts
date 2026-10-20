@@ -28,6 +28,7 @@ const args = (name: string, over: Partial<ReconcileArgs> = {}): ReconcileArgs =>
   userId: USER_A,
   entryId: "00000000-0000-4000-8000-0000000000e1",
   name,
+  plainName: name,
   kind: "person",
   relationship: null,
   valence: null,
@@ -86,7 +87,7 @@ describe("reconcileApply", () => {
   it("sends the decision: target and its updated_at as read", async () => {
     const quill = { ...storedRow("p1", "Quillon", "2026-10-17 01:02:03.123456+00") };
     const { tx, issued } = txWith(["applied"], [quill]);
-    const roster = [{ id: "p1", name: "Quillon", canonical: "quillon", aliases: [], relationship: null, relationshipSetBy: "model", kind: "person" as const, frequency: 1, lastMentionedUs: 1n, updatedAt: quill.updated_at }];
+    const roster = [{ id: "p1", name: "Quillon", canonical: "quillon", aliases: [], storedName: "Quillon", storedAliases: [], relationship: null, relationshipSetBy: "model", kind: "person" as const, frequency: 1, lastMentionedUs: 1n, updatedAt: quill.updated_at }];
     await reconcileApply(tx, args("Quillon"), roster, OFF);
     const call = issued.find((q) => q.text.includes("reconcile_person_sealed("))!;
     expect(call.values).toContain("p1");
@@ -117,6 +118,35 @@ describe("reconcileApply", () => {
     ]);
     expect(values).toContain(1);
     keys.release();
+  });
+
+  it("sends the plaintext p_name from plainName and seals the echo (GOO-1139)", async () => {
+    // A decoy: the row stores Quillon, its sealed name opens to Marisol, the model echoed Marisol.
+    const keys = await loadNameKeys(USER_A, { enabled: true, keyring: ring });
+    const { tx, issued } = txWith(["applied"]);
+    await reconcileApply(tx, args("Marisol", { plainName: "Quillon" }), [], keys);
+    const values = issued.find((q) => q.text.includes("reconcile_person_sealed("))!.values;
+    expect(values).toContain("Quillon");
+    expect(values).not.toContain("Marisol");
+    const sealedNames = values
+      .filter((v): v is Buffer => Buffer.isBuffer(v) && v.length > 16)
+      .flatMap((v) => {
+        try {
+          return [openText(keySet, { table: "persons", column: "name" }, v)];
+        } catch {
+          return [];
+        }
+      });
+    expect(sealedNames).toEqual(["Marisol"]);
+    keys.release();
+  });
+
+  it("sends plainName to the v1 fallback too (GOO-1139)", async () => {
+    const { tx, issued } = txWith(["name_unavailable"]);
+    await reconcileApply(tx, args("Marisol", { plainName: "Quillon" }), [], OFF);
+    const v1 = issued.find((q) => q.text.includes("reconcile_person(") && !q.text.includes("reconcile_person_sealed("))!;
+    expect(v1.values).toContain("Quillon");
+    expect(v1.values).not.toContain("Marisol");
   });
 
   it("retries a stale answer once on a re-read roster", async () => {

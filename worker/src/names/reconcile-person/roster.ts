@@ -1,4 +1,5 @@
 import { canonicalizeName } from "../../crypto/canonicalize.ts";
+import type { EchoSource } from "../echo.ts";
 import { openRows } from "../../sealing/open-rows.ts";
 import type { OpenerDeps } from "../../sealing/opener.ts";
 import type { MentionKind } from "../../stages/detect-persons.ts";
@@ -13,9 +14,12 @@ import type { Tx } from "./v1.ts";
  * last_mentioned in microseconds, so the CAS and the SQL order lose no precision.
  */
 
-const PERSON_TEXT = {
+const PERSON_NAMES = {
   name: { table: "persons", column: "name" },
   name_aliases: { table: "persons", column: "name_aliases" },
+} as const;
+
+const PERSON_RELATIONSHIP = {
   relationship: { table: "persons", column: "relationship" },
 } as const;
 
@@ -34,17 +38,29 @@ interface PersonRow {
   updated_at: string;
 }
 
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
+
 async function opened(owner: string, rows: readonly PersonRow[], openerDeps: OpenerDeps): Promise<RosterPerson[]> {
-  const { rows: open } = await openRows(owner, rows, PERSON_TEXT, openerDeps);
-  return open.map((r) => {
+  // Opened apart: `unopened` is about the names alone (GOO-1139). A relationship that does not
+  // open says nothing about what KNOWN SUBJECTS showed of a name that did.
+  const { rows: open, unopened } = await openRows(owner, rows, PERSON_NAMES, openerDeps);
+  const { rows: relationships } = await openRows(owner, rows, PERSON_RELATIONSHIP, openerDeps);
+  return open.map((r, i) => {
+    const relationship = relationships[i]?.relationship;
     const name = typeof r.name === "string" ? r.name : "";
-    const aliases = Array.isArray(r.name_aliases) ? r.name_aliases.filter((a): a is string => typeof a === "string") : [];
+    const aliases = strings(r.name_aliases);
+    // The plaintext beside the opened value, for the echo check (GOO-1139).
+    const stored = rows[i];
     return {
       id: r.id,
       name,
       canonical: canonicalizeName(name),
       aliases,
-      relationship: typeof r.relationship === "string" ? r.relationship : null,
+      storedName: stored?.name ?? "",
+      storedAliases: strings(stored?.name_aliases),
+      unopened: unopened[i] === true,
+      relationship: typeof relationship === "string" ? relationship : null,
       relationshipSetBy: r.relationship_set_by,
       kind: r.kind,
       frequency: Number(r.frequency),
@@ -86,4 +102,18 @@ export async function loadPersonRow(tx: Tx, owner: string, id: string, openerDep
 export function withPersonRow(roster: readonly RosterPerson[], row: RosterPerson | null): RosterPerson[] {
   if (row === null) return [...roster];
   return roster.some((p) => p.id === row.id) ? roster.map((p) => (p.id === row.id ? row : p)) : [...roster, row];
+}
+
+/**
+ * The roster as names/echo.ts reads it: what the model was shown (KNOWN SUBJECTS is opened from
+ * these rows) beside what the plaintext holds (GOO-1139).
+ */
+export function echoSourcesOf(roster: readonly RosterPerson[]): EchoSource[] {
+  return roster.map((p) => ({
+    openedName: p.name,
+    openedAliases: p.aliases,
+    storedName: p.storedName,
+    storedAliases: p.storedAliases,
+    unopened: p.unopened,
+  }));
 }

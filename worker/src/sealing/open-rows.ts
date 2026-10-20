@@ -29,6 +29,11 @@ export interface OpenedRows<T> {
   readonly rows: T[];
   /** Sealed values that did not open and had no plaintext to fall back to (opener.ts). */
   readonly unreadable: number;
+  /**
+   * Per row: whether it held a sealed value that did not open, plaintext or not (opener.ts
+   * `unopened`). Such a row read as its plaintext, which may not be what another read opened.
+   */
+  readonly unopened: readonly boolean[];
 }
 
 function encodingOf(field: SealedField): "text" | "json" {
@@ -53,11 +58,13 @@ export async function openRows<R extends object, F extends SealedFields>(
   deps: OpenerDeps = {},
 ): Promise<OpenedRows<OpenedRow<R, F>>> {
   const specs = Object.entries(fields).map(([key, field]) => ({ key, field, encoding: encodingOf(field) }));
-  if (rows.length === 0) return { rows: [], unreadable: 0 };
+  if (rows.length === 0) return { rows: [], unreadable: 0, unopened: [] };
   const sealed = rows.map((row) => specs.map(({ key }) => sealedOf(row, key)));
   const opener = await openerFor(userId, sealed.flat(), deps);
   // No await from here: the opener's keys are only good until the next one (opener.ts).
+  const unopened: boolean[] = [];
   const opened = rows.map((row, i) => {
+    const before = opener.unopened;
     const out: Record<string, unknown> = {};
     const source = row as Readonly<Record<string, unknown>>;
     for (const [key, value] of Object.entries(source)) {
@@ -71,7 +78,8 @@ export async function openRows<R extends object, F extends SealedFields>(
           ? opener.text(field, enc, typeof plain === "string" ? plain : null)
           : opener.json(field, enc, plain ?? null);
     });
+    unopened.push(opener.unopened > before);
     return out as OpenedRow<R, F>;
   });
-  return { rows: opened, unreadable: opener.unreadable };
+  return { rows: opened, unreadable: opener.unreadable, unopened };
 }

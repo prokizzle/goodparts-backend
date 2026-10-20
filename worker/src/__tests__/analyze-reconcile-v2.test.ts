@@ -5,6 +5,7 @@ vi.mock("../db.ts", () => ({ sql: vi.fn(), updateEntry: vi.fn(), updateEntryForG
 import { nameBlindIndex } from "../crypto/blind-index.ts";
 import { openText, sealText } from "../crypto/field.ts";
 import { KeySet } from "../crypto/keyset.ts";
+import { NAME_ECHO_OUT_OF_SYNC } from "../names/echo.ts";
 import { PART_NAME_MAX, parseAnalysis, upsertParts } from "../stages/analyze.ts";
 import type { DetectedPart } from "../stages/types.ts";
 import { type NameKeyring, type NameKeys, loadNameKeys } from "../sealing/name-keys.ts";
@@ -36,6 +37,20 @@ beforeEach(() => {
 });
 afterEach(() => warn.mockRestore());
 
+/** The out-of-sync signal's outcomes (GOO-1139): a fixed code and the site, never a name. */
+const echoes = () => {
+  const lines = warn.mock.calls.map((c: unknown[]) => {
+    try {
+      return JSON.parse(String(c[0])) as Record<string, string>;
+    } catch {
+      return {};
+    }
+  });
+  const signal = lines.filter((l: Record<string, string>) => l.code === NAME_ECHO_OUT_OF_SYNC);
+  expect(JSON.stringify(signal)).not.toMatch(/Decoyed|Plain|Planner/);
+  return signal.map((l: Record<string, string>) => `${l.site}:${l.outcome}`);
+};
+
 function ring(sets: KeySet[]): NameKeyring {
   return {
     currentKeys: async () => sets[0]!,
@@ -47,13 +62,18 @@ function ring(sets: KeySet[]): NameKeyring {
 const sealedKeys = (): Promise<NameKeys> => loadNameKeys(USER_A, { enabled: true, keyring: ring([v1]) });
 const offKeys = (): Promise<NameKeys> => loadNameKeys(USER_A, { enabled: false });
 
-/** A tx double: reconcile_part_v2 answers `stored`, everything else answers no rows. */
-function fakeTx(stored: Stored | null) {
+/**
+ * A tx double: reconcile_part_v2 answers `stored`, the owner's parts and persons (the echo check,
+ * GOO-1139) answer `partRows` and `personRows`, everything else answers no rows.
+ */
+function fakeTx(stored: Stored | null, partRows: Stored[] = [], personRows: Stored[] = []) {
   const calls: Call[] = [];
   const tx = (strings: TemplateStringsArray, ...values: unknown[]) => {
     const query = strings.join("?");
     calls.push({ query, values });
     if (query.includes("reconcile_part_v2")) return Promise.resolve(stored ? [stored] : []);
+    if (query.includes("from public.parts where user_id")) return Promise.resolve(partRows);
+    if (query.includes("from public.persons where user_id")) return Promise.resolve(personRows);
     return Promise.resolve([]);
   };
   return { tx, calls };
@@ -202,6 +222,71 @@ describe("upsertParts with sealing on", () => {
       ].sort(),
     );
     expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("Plain Critic");
+  });
+
+  /** A part row whose sealed name opens to `opened`, a value its plaintext `name` does not hold. */
+  const partRow = (name: string, opened: string, aliases: string[] = []): Stored => ({
+    name,
+    name_enc: sealText(v1, PART_NAME, opened),
+    name_aliases: aliases,
+    name_aliases_enc: null,
+  });
+
+  it("a no-label echo of an opened part name writes the part's stored name (GOO-1139)", async () => {
+    const { tx, calls } = fakeTx(storedRow({ name: "Plain Vigilant Editor" }), [
+      partRow("Plain Vigilant Editor", "Decoyed Vigilant Editor"),
+    ]);
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "Decoyed Vigilant Editor" })], [], await sealedKeys());
+
+    const values = reconcile(calls)[0]!.values;
+    expect(values[2]).toBe("Plain Vigilant Editor");
+    expect(values[9]).toEqual(nameBlindIndex(v1, "parts.name", "Plain Vigilant Editor"));
+    // The echo still decides: its index rides beside the stored name's.
+    expect([...(values[10] as string[])].sort()).toEqual(
+      [
+        nameBlindIndex(v1, "parts.name", "Decoyed Vigilant Editor")!.toString("hex"),
+        nameBlindIndex(v1, "parts.name", "Plain Vigilant Editor")!.toString("hex"),
+      ].sort(),
+    );
+    expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("Plain Vigilant Editor");
+    expect(echoes()).toEqual(["analyze:mapped"]);
+  });
+
+  it("skips a no-label echo of a part that stores no name (GOO-1139)", async () => {
+    const { tx, calls } = fakeTx(storedRow(), [partRow("", "Decoyed Vigilant Editor")]);
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "Decoyed Vigilant Editor" })], [], await sealedKeys());
+
+    expect(reconcile(calls)).toHaveLength(0);
+    expect(echoes()).toEqual(["analyze:withheld"]);
+  });
+
+  it("skips a part named with a person's opened name (GOO-1139)", async () => {
+    // The prompt shows the persons roster too: that mention names no part, and its text is opened.
+    const person: Stored = {
+      name: "Plain Neighbor",
+      name_enc: sealText(v1, { table: "persons", column: "name" }, "Decoyed Neighbor"),
+      name_aliases: [],
+      name_aliases_enc: null,
+    };
+    const { tx, calls } = fakeTx(storedRow(), [], [person]);
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "Decoyed Neighbor" })], [], await sealedKeys());
+
+    expect(reconcile(calls)).toHaveLength(0);
+    expect(echoes()).toEqual(["analyze:withheld"]);
+  });
+
+  it("writes an in-sync echo as the model gave it, casing and all (GOO-1139)", async () => {
+    const { tx, calls } = fakeTx(storedRow(), [partRow("The Planner", "The Planner")]);
+
+    await upsertParts(tx, USER_A, "entry-1", [detected({ name: "the planner" })], [], await sealedKeys());
+
+    const values = reconcile(calls)[0]!.values;
+    expect(values[2]).toBe("the planner");
+    expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("the planner");
+    expect(echoes()).toEqual([]);
   });
 
   it("indexes and seals nothing for another owner (a claim moved the entry)", async () => {

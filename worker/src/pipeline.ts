@@ -49,9 +49,13 @@ import { captureError } from "./sentry.ts";
 import { sendEntryPush } from "./push-sender.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { isUserGoneFkError, stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
+import { detectCrisisSignal } from "./crisisSignal.ts";
+import { preflightEchoKeys } from "./sealing/key-preflight.ts";
+import { SealingKeysUnavailableError } from "./sealing/opener.ts";
 import type { Stage, StageContext } from "./stages/types.ts";
 import {
   EPOCH_ABORT_REPORT_AT,
+  epochAbortDelaySeconds,
   DeleteBegunError,
   isContentEpochMoved,
   startContentEpoch,
@@ -68,6 +72,13 @@ const entryStages: Record<(typeof ENTRY_STAGE_KEYS)[number], Stage> = {
   mapping: mapRelationshipsStage,
 };
 export const ENTRY_STAGES: Stage[] = ENTRY_STAGE_KEYS.map((key) => entryStages[key]);
+
+/**
+ * How many times an entry is handed to a fresh, delayed message because sealing keys could not
+ * be loaded for now (GOO-1139), before it fails like any other error. With the epoch-abort backoff
+ * (30 s doubling to 300 s) that is about 17 minutes of outage.
+ */
+export const KEY_RETRY_LIMIT = 6;
 
 // Post-enrichment stages — run off the post_enrichment queue, fire-and-forget,
 // each non-fatal (a failure here does not fail the already-enriched entry).
@@ -702,6 +713,7 @@ export async function processEntry(
   stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
+  keyRetries = 0,
 ): Promise<ProcessResult> {
   // The owner is read BEFORE the claim, not after. claimJob increments attempt, so a stale
   // message that claims first bumps the generation out from under the destination's run --
@@ -834,6 +846,10 @@ export async function processEntry(
   };
 
   try {
+    // The keys the echo checks will open with, before any paid stage: an outage then hands the
+    // entry off (the catch below) without having paid for a model call (GOO-1139 review). Not for
+    // a crisis entry: its flow needs no key to finish, and must not wait on one.
+    if (!detectCrisisSignal([entry.transcript, entry.cleaned_transcript]).detected) await preflightEchoKeys(owner);
     for (const stage of stages) {
       await setJobStage(entryId, stage.name, claim.attempt);
       // Checked at every stage boundary, BEFORE the stage runs. A superseded run used to
@@ -976,6 +992,22 @@ export async function processEntry(
       console.warn("pipeline: a delete was begun on the account mid-run, deferring", entryId);
       return { status: "deferred", attempt: claim.attempt, ownerId: owner };
     }
+    // GOO-1139: the echo check (names/echo.ts) could not load a key, for a reason that may pass:
+    // KMS or DynamoDB refused, or a network fault. Failing the entry would show the user an error
+    // for an outage, and finishing without the check would drop every new name. So the entry goes
+    // to a fresh message, held back longer each time, under the generation this run's claim took.
+    // Not the leased message left for redelivery: it carries the generation before the claim,
+    // which the next claim refuses, and the entry would wait for the abandoned-job sweep. After
+    // KEY_RETRY_LIMIT hand-offs it fails below like any other error. The opener has already
+    // reported the failure, once per code.
+    if (err instanceof SealingKeysUnavailableError && keyRetries < KEY_RETRY_LIMIT) {
+      console.warn("pipeline: sealing keys unavailable for now, handing off with a delay", entryId);
+      const handed = await requeueEntryPipeline(entryId, owner, msgId, claim.attempt, {
+        keyRetries: keyRetries + 1,
+        delaySeconds: epochAbortDelaySeconds(keyRetries),
+      });
+      return { status: handed ? (msgId === null ? "skipped" : "handed-off") : "retry" };
+    }
     // THIS IS THE SINK FOR pipeline_jobs.error, AND IT IS RENDERED ON AN OPS PAGE.
     // `message` is written verbatim to pipeline_jobs.error below, and the
     // admin operations dashboard reads that column and displays it to an operator
@@ -1111,14 +1143,18 @@ async function requeueEntryPipeline(
   userId: string,
   msgId: number | null,
   generation: number | null = null,
+  keyRetry: { keyRetries: number; delaySeconds: number } | null = null,
 ): Promise<boolean> {
   try {
-    const payload =
+    const base: Record<string, unknown> =
       generation === null
         ? { entry_id: entryId, user_id: userId }
         : { entry_id: entryId, user_id: userId, generation };
+    const payload = keyRetry === null ? base : { ...base, key_retries: keyRetry.keyRetries };
     if (msgId === null) {
       await enqueue(config.queues.entryPipeline, payload);
+    } else if (keyRetry !== null) {
+      await handOffMessage(config.queues.entryPipeline, msgId, payload, keyRetry.delaySeconds);
     } else {
       await handOffMessage(config.queues.entryPipeline, msgId, payload);
     }

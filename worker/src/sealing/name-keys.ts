@@ -4,7 +4,7 @@ import type { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { isSealingEnabled } from "./enabled.ts";
 import { failureCode } from "./failure-code.ts";
-import type { OpenerDeps } from "./opener.ts";
+import { KeyNotPreloadedError, type OpenerDeps } from "./opener.ts";
 import { sharedKeyring } from "./shared-keyring.ts";
 
 /**
@@ -90,7 +90,7 @@ function on(userId: string, current: KeySet, all: ReadonlyMap<number, KeySet>): 
       enabled: true,
       keysFor: async (id, version) => {
         const keySet = id === userId ? all.get(version) : undefined;
-        if (keySet === undefined || keySet.destroyed) throw new Error("name-keys: version not loaded");
+        if (keySet === undefined || keySet.destroyed) throw new KeyNotPreloadedError();
         return keySet;
       },
     },

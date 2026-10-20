@@ -18,6 +18,8 @@ export interface PipelineMessage {
   enqueuedAt?: Date | null;
   /** Number of post_enrichment retries aborted by a moved content epoch. */
   epochAborts?: number;
+  /** Number of entry_pipeline hand-offs made because sealing keys were unavailable (GOO-1139). */
+  keyRetries?: number;
   /** Original payload, re-sent unchanged if deferred under a begun delete. */
   payload?: Record<string, unknown>;
 }
@@ -101,6 +103,7 @@ export function pipelineMessageFromRow(row: QueueMessageRow): PipelineMessage {
     user_id?: string;
     generation?: number;
     epoch_aborts?: number;
+    key_retries?: number;
   };
   return {
     msgId: Number(row.msg_id),
@@ -111,6 +114,7 @@ export function pipelineMessageFromRow(row: QueueMessageRow): PipelineMessage {
     // Missing is distinct from generation zero, which is valid for a fresh job.
     generation: typeof payload.generation === "number" ? payload.generation : null,
     epochAborts: toRetryCount(payload.epoch_aborts),
+    keyRetries: toRetryCount(payload.key_retries),
     payload: raw,
   };
 }

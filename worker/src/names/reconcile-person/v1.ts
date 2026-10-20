@@ -14,7 +14,14 @@ export type Tx = any;
 export interface ReconcileArgs {
   userId: string;
   entryId: string;
+  /** The model's name: decide() and the sealed values go by it (the opened world). */
   name: string;
+  /**
+   * The text a plaintext column may take for `name` (GOO-1139, decision 031): `name` itself, or,
+   * when it echoes an opened name no stored value holds, that row's stored name. Equal to `name`
+   * on every row whose sealed copy opens to its plaintext.
+   */
+  plainName: string;
   kind: MentionKind;
   relationship: string | null;
   valence: number | null;
@@ -45,7 +52,7 @@ export async function reconcileV1(tx: Tx, a: ReconcileArgs): Promise<V1Result | 
   // mention insert, atomically. service_role connection required.
   const rows: V1Result[] = await tx`
     select * from public.reconcile_person(
-      ${a.userId}, ${a.name}, ${a.kind}, ${a.relationship}, ${a.valence},
+      ${a.userId}, ${a.plainName}, ${a.kind}, ${a.relationship}, ${a.valence},
       ${a.kindConfidence}, ${a.relationshipConfidence},
       ${a.entryId}, ${a.context}, ${a.triggeredParts}
     )

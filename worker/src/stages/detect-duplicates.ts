@@ -17,6 +17,7 @@ import type { FieldContext } from "../crypto/field.ts";
 import { preloadedOpenerDeps } from "../sealing/preload.ts";
 import { openRows, type SealedFields } from "../sealing/open-rows.ts";
 import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
+import { type EchoSource, loadPartEchoSources, writtenNameFor } from "../names/echo.ts";
 
 // Post-enrichment stage (Phase 2 of the prompt loop): find pairs of the user's
 // parts that look like the SAME part named two ways, and write `disambiguate`
@@ -303,6 +304,29 @@ export function mergeableSuggestedName(
   return taken ? null : pair.suggestedName;
 }
 
+/**
+ * The suggestedName the payload carries, or null for none (GOO-1139, decision 031). The model is
+ * shown opened names, the pair's and the roster block's, and may echo one; the payload is
+ * plaintext (the app passes it to merge_parts, into parts.name), so an echo is written as the
+ * echoed row's stored name. The collision check reads the model's own text; only the written
+ * value is mapped. An echo of a row storing no name falls back as an empty suggestion does, and
+ * so does one mapped to a third part's stored name (an alias echo), which merge_parts refuses.
+ */
+export function writtenSuggestedName(
+  pair: { a: { id: string; stored_name: string }; b: { id: string; stored_name: string }; suggestedName: string },
+  roster: readonly { id: string; canonical_name: string }[],
+  sources: readonly EchoSource[],
+): string | null {
+  const mergeable = mergeableSuggestedName(pair, roster);
+  if (mergeable === null) return null;
+  const fallback = () => mergeableSuggestedName({ ...pair, suggestedName: pair.a.stored_name }, roster);
+  const written = writtenNameFor("detect_duplicates", mergeable, sources);
+  if (written === null) return fallback();
+  if (written === mergeable) return written;
+  const own = [pair.a.stored_name, pair.b.stored_name].map(canonicalizeName);
+  return own.includes(canonicalizeName(written)) ? written : fallback();
+}
+
 /** A part's id and the canonical of its opened name. */
 export interface PartCanonical {
   id: string;
@@ -431,6 +455,8 @@ export async function replaceOpenPartDisambiguations(
   /** Keys loaded before the caller's lock: preloadedOpenerDeps (GOO-1120). Required, so no
    *  caller can fall back to a key fetch under the account lock. */
   openerDeps: OpenerDeps,
+  /** The prompt snapshot's parts, read before the model call (GOO-1139, echo.ts). */
+  promptParts: readonly EchoSource[] = [],
 ): Promise<void> {
   // Scoped to target_kind = 'part' so it never clobbers the person disambiguate
   // set (detect-person-duplicates owns that slice, GOO-330). Analyze's question about a part the
@@ -447,10 +473,13 @@ export async function replaceOpenPartDisambiguations(
   }
   // Every part, not the stage's top-60 load: a collision with an older part fails the merge too.
   const roster = await loadPartCanonicals(tx, userId, openerDeps);
+  // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the
+  // prompt snapshot, which still holds a part deleted while the model answered (echo.ts).
+  const echoSources = [...(await loadPartEchoSources(tx, userId, openerDeps)), ...promptParts];
   for (const c of confirmed) {
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" seem like the same part. Merge them?`;
-    const suggestedName = mergeableSuggestedName(c, roster);
+    const suggestedName = writtenSuggestedName(c, roster, echoSources);
     const payload = JSON.stringify({
       ...(suggestedName === null ? {} : { suggestedName }),
       confidence: c.confidence,
@@ -644,6 +673,9 @@ export const detectDuplicatesStage: Stage = {
   async run(ctx) {
     // GOO-940: before any early return, so a run that confirms nothing still withdraws them.
     await withdrawIneligibleOpenPrompts(sql, ctx.userId);
+    // The names the prompt can show, read before its reads (the pairs below, the roster block)
+    // and kept across the model call for the echo check (GOO-1139, echo.ts).
+    const promptParts = await loadPartEchoSources(sql, ctx.userId);
     const parts = await loadDupParts(ctx.userId);
     if (parts.length < 2) return;
 
@@ -679,7 +711,7 @@ export const detectDuplicatesStage: Stage = {
       await sql.begin(async (tx) => {
         // GOO-835: the journal this run read may have been deleted during the model call.
         if (!(await stageWriteFence(tx, ctx))) return;
-        await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys);
+        await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys, promptParts);
       });
     } finally {
       promptKeys.release();

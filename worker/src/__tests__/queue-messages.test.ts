@@ -12,7 +12,7 @@ const UUID_B = "00000000-0000-4000-8000-000000000002";
 describe("pipelineMessageFromRow", () => {
   it("maps a parsed payload and keeps optional values", () => {
     const enqueuedAt = new Date("2026-10-16T12:00:00Z");
-    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: 3, epoch_aborts: 2 };
+    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: 3, epoch_aborts: 2, key_retries: 4 };
     expect(pipelineMessageFromRow({ msg_id: "7", read_ct: "4", enqueued_at: enqueuedAt, message: payload })).toEqual({
       msgId: 7,
       readCt: 4,
@@ -21,6 +21,7 @@ describe("pipelineMessageFromRow", () => {
       userId: UUID_B,
       generation: 3,
       epochAborts: 2,
+      keyRetries: 4,
       payload,
     });
   });
@@ -38,17 +39,19 @@ describe("pipelineMessageFromRow", () => {
       userId: "",
       generation: null,
       epochAborts: 0,
+      keyRetries: 0,
       payload: {},
     });
   });
 
   it("parses legacy JSON string payloads and normalizes malformed generation and abort counts", () => {
-    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: "3", epoch_aborts: -1 };
+    const payload = { entry_id: UUID_A, user_id: UUID_B, generation: "3", epoch_aborts: -1, key_retries: "2" };
     expect(pipelineMessageFromRow({ msg_id: 1, read_ct: 2, enqueued_at: undefined, message: JSON.stringify(payload) })).toMatchObject({
       entryId: UUID_A,
       userId: UUID_B,
       generation: null,
       epochAborts: 0,
+      keyRetries: 0,
       payload,
     });
   });

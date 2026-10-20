@@ -43,13 +43,18 @@ export const DECISION_VECTORS: DecisionVector[] = (
   }
 ).cases;
 
-/** A vector's roster as the worker builds it: canonical computed over the (here plaintext) name. */
+/**
+ * A vector's roster as the worker builds it: canonical computed over the (here plaintext) name,
+ * and the stored plaintext equal to the opened value, as on every row whose sealed copy opens to it.
+ */
 export function rosterOf(v: DecisionVector): RosterPerson[] {
   return v.roster.map((r) => ({
     id: r.id,
     name: r.name,
     canonical: canonicalizeName(r.name),
     aliases: r.aliases ?? [],
+    storedName: r.name,
+    storedAliases: r.aliases ?? [],
     relationship: r.relationship,
     relationshipSetBy: r.setBy,
     kind: r.kind,

@@ -50,10 +50,10 @@ describeDb("opened values never reach a plaintext column: analyze", () => {
     });
   }
 
-  async function insertPart(name: string): Promise<string> {
+  async function insertPart(name: string, aliases: string[] = [], frequency = 1): Promise<string> {
     const [row] = await sql<{ id: string }[]>`
-      insert into public.parts (user_id, name, canonical_name, role_category, frequency)
-      values (${fx.userId}, ${name}, public.canonicalize_part_name(${name}), 'MANAGER', 1)
+      insert into public.parts (user_id, name, canonical_name, role_category, frequency, name_aliases)
+      values (${fx.userId}, ${name}, public.canonicalize_part_name(${name}), 'MANAGER', ${frequency}, ${aliases}::text[])
       returning id
     `;
     return (row as { id: string }).id;
@@ -66,15 +66,18 @@ describeDb("opened values never reach a plaintext column: analyze", () => {
     cleanedTranscript: null,
   });
 
-  /** The model folds the user's "the critic" into the roster name it was shown: the opened one. */
-  function modelAnswers(name: string): void {
+  /**
+   * The model folds the user's "the critic" into the roster name it was shown: the opened one.
+   * With `userLabel` null it answers a roster name of its own accord (GOO-1139).
+   */
+  function modelAnswers(name: string, userLabel: string | null = "the critic"): void {
     vi.mocked(chat).mockResolvedValue(
       JSON.stringify({
         title: "A Long Evening",
         mood: { primary: "tense", score: 4 },
         themes: ["work"],
         summary: "You noticed a voice pushing you.",
-        parts: [{ name, userLabel: "the critic", roleCategory: "MANAGER", description: "pushes" }],
+        parts: [{ name, ...(userLabel === null ? {} : { userLabel }), roleCategory: "MANAGER", description: "pushes" }],
       }),
     );
   }
@@ -136,5 +139,158 @@ describeDb("opened values never reach a plaintext column: analyze", () => {
     expect(prompts[0]?.target_id).toBe(editor);
     expect(prompts[0]?.text).toBe('"The Critic" and "Plain Vigilant Editor" might be the same part. Merge them?');
     expect(prompts[0]?.text).not.toContain(DECOY);
+  });
+
+  /** Every plaintext name analyze may have written for this user: parts and entry_parts. */
+  const plaintextNames = async () => [
+    ...(await sql<{ name: string; name_aliases: string[] }[]>`
+      select name, name_aliases from public.parts where user_id = ${fx.userId}
+    `).flatMap((r) => [r.name, ...r.name_aliases]),
+    ...(await sql<{ name: string }[]>`select name from public.entry_parts where user_id = ${fx.userId}`).map((r) => r.name),
+  ];
+
+  it("reconciles a no-label echo of an opened part name under the part's stored name (GOO-1139)", async () => {
+    const editor = await insertPart("Plain Vigilant Editor");
+    await sealUser(sql, keyring, fx.userId);
+    // sealOnly keeps name_bidx on the stored plaintext, so only the stored name can find the row.
+    await sealOnly("parts", "name", editor, `${DECOY} Vigilant Editor`);
+    modelAnswers(`${DECOY} Vigilant Editor`, null);
+
+    await analyzeStage.run(ctx());
+
+    expect(await partNames()).toEqual(["Plain Vigilant Editor"]);
+    const links = await sql<{ part_id: string; name: string }[]>`
+      select part_id, name from public.entry_parts where entry_id = ${entryId}
+    `;
+    expect(links).toEqual([{ part_id: editor, name: "Plain Vigilant Editor" }]);
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+  });
+
+  it("reconciles a no-label echo of an opened alias under the part's stored name (GOO-1139)", async () => {
+    const critic = await insertPart("Plain Critic", ["Plain Old Critic"]);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name_aliases", critic, JSON.stringify([`${DECOY} Old Critic`]));
+    modelAnswers(`${DECOY} Old Critic`, null);
+
+    await analyzeStage.run(ctx());
+
+    expect(await partNames()).toEqual(["Plain Critic"]);
+    const links = await sql<{ part_id: string; name: string }[]>`
+      select part_id, name from public.entry_parts where entry_id = ${entryId}
+    `;
+    expect(links).toEqual([{ part_id: critic, name: "Plain Critic" }]);
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+  });
+
+  it("writes no part for a no-label echo of a person's opened name (GOO-1139)", async () => {
+    // The persons roster is in the prompt too; a person's opened name names no part.
+    const [person] = await sql<{ id: string }[]>`
+      insert into public.persons (user_id, name, canonical_name, kind, frequency)
+      values (${fx.userId}, 'Plain Neighbor', 'plain neighbor', 'person', 1) returning id
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("persons", "name", person!.id, `${DECOY} Neighbor`);
+    modelAnswers(`${DECOY} Neighbor`, null);
+
+    await analyzeStage.run(ctx());
+
+    expect(await partNames()).toEqual([]);
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+  });
+
+  /**
+   * Forty parts more frequent than any other, so loadExistingParts' top-40 roster holds "Plain
+   * Critic" and these and nothing else: a part outside it reaches the model only through the
+   * corrected parts block, and the label logic cannot find it by its roster names.
+   */
+  async function fillRoster(): Promise<string> {
+    const critic = await insertPart("Plain Critic", [], 50);
+    for (let i = 0; i < 39; i++) await insertPart(`Plain Filler ${i}`, [], 20);
+    return critic;
+  }
+
+  /** The entry's links: which part and under which plaintext name. */
+  const links = async () =>
+    sql<{ part_id: string; name: string }[]>`select part_id, name from public.entry_parts where entry_id = ${entryId}`;
+
+  it("maps a label naming another part's opened alias, outside the top-40 roster, to its stored name (GOO-1139)", async () => {
+    await fillRoster();
+    const mender = await insertPart("Plain Mender", ["Plain Old Mender"]);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name_aliases", mender, JSON.stringify([`${DECOY} Mender`]));
+    // The model folds the mention into the critic and puts the mender's opened alias in userLabel.
+    modelAnswers("Plain Critic", `${DECOY} Mender`);
+
+    await analyzeStage.run(ctx());
+
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+    expect(await links()).toEqual([{ part_id: mender, name: "Plain Mender" }]);
+    const prompts = await sql<{ text: string }[]>`
+      select text from public.prompts where user_id = ${fx.userId} and type = 'disambiguate'
+    `;
+    expect(prompts.map((r) => r.text).join("\n")).not.toContain(DECOY);
+  });
+
+  it("writes no part for a label naming a person's opened name (GOO-1139)", async () => {
+    await fillRoster();
+    const [person] = await sql<{ id: string }[]>`
+      insert into public.persons (user_id, name, canonical_name, kind, frequency)
+      values (${fx.userId}, 'Plain Neighbor', 'plain neighbor', 'person', 1) returning id
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("persons", "name", person!.id, `${DECOY} Neighbor`);
+    modelAnswers("Plain Critic", `${DECOY} Neighbor`);
+
+    await analyzeStage.run(ctx());
+
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+    expect(await links()).toEqual([]);
+    expect((await partNames()).filter((n) => !n.startsWith("Plain Filler"))).toEqual(["Plain Critic"]);
+  });
+
+  it("keeps the label's own name when it echoes nothing (in sync)", async () => {
+    await fillRoster();
+    await insertPart("Plain Mender", ["Plain Old Mender"]);
+    await sealUser(sql, keyring, fx.userId);
+    modelAnswers("Plain Critic", "Plain Old Mender");
+
+    await analyzeStage.run(ctx());
+
+    // As before GOO-1139: a stored alias outside the roster is free, and the label names a new part.
+    expect((await links()).map((l) => l.name)).toEqual(["The Plain Old Mender"]);
+  });
+
+  /** The model's answer, after `during` runs: a write landing while the model call is pending. */
+  function modelAnswersAfter(during: () => Promise<unknown>, name: string, userLabel: string | null): void {
+    vi.mocked(chat).mockImplementation(async () => {
+      await during();
+      return JSON.stringify({
+        title: "A Long Evening",
+        mood: { primary: "tense", score: 4 },
+        themes: ["work"],
+        summary: "You noticed a voice pushing you.",
+        parts: [{ name, ...(userLabel === null ? {} : { userLabel }), roleCategory: "MANAGER", description: "pushes" }],
+      });
+    });
+  }
+
+  it.each([
+    ["the echoed part itself", null],
+    ["a third part, in the label", "Plain Critic"],
+  ])("checks an echo against the prompt's names when %s is deleted while the model answers (GOO-1139)", async (_l, folded) => {
+    if (folded !== null) await fillRoster();
+    const mender = await insertPart("Plain Mender", ["Plain Old Mender"]);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name_aliases", mender, JSON.stringify([`${DECOY} Mender`]));
+    // delete_part's effect: the part is gone, and the content epoch the write fence reads is not advanced.
+    const deleteMender = () => sql`delete from public.parts where id = ${mender} and user_id = ${fx.userId}`;
+    if (folded === null) modelAnswersAfter(deleteMender, `${DECOY} Mender`, null);
+    else modelAnswersAfter(deleteMender, folded, `${DECOY} Mender`);
+
+    await analyzeStage.run(ctx());
+
+    // Mapped through the snapshot to the deleted part's stored name, never the opened alias.
+    expect((await plaintextNames()).join("\n")).not.toContain(DECOY);
+    expect((await links()).map((l) => l.name)).toEqual(["Plain Mender"]);
   });
 });

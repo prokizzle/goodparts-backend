@@ -1,17 +1,26 @@
 import { withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
+import { detectCrisisSignal } from "../crisisSignal.ts";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import {
+  type EchoSource,
+  loadPartEchoSources,
+  loadPromptEchoes,
+  NO_PROMPT_ECHOES,
+  type PromptEchoes,
+  writtenNameFor,
+} from "../names/echo.ts";
 import type { RosterPerson } from "../names/reconcile-person/decide.ts";
 import { reconcileApply } from "../names/reconcile-person/apply.ts";
 import { type PersonReconcileMode, personReconcileMode } from "../names/reconcile-person/mode.ts";
-import { loadPersonRoster } from "../names/reconcile-person/roster.ts";
+import { echoSourcesOf, loadPersonRoster } from "../names/reconcile-person/roster.ts";
 import { reconcileShadow } from "../names/reconcile-person/shadow.ts";
 import type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
-import type { OpenerDeps } from "../sealing/opener.ts";
+import { type OpenerDeps, SealingKeysUnavailableError } from "../sealing/opener.ts";
 import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { clampConfidence } from "../util.ts";
@@ -170,13 +179,26 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
 
 /** Pure mapping from a parsed detection to reconcile_person's params — the unit-
  *  testable seam in front of the RPC call (the merge semantics themselves are
- *  pgTAP-tested on the SQL side, GOO-329). */
-export function reconcileArgs(userId: string, entryId: string, p: DetectedPerson): ReconcileArgs {
+ *  pgTAP-tested on the SQL side, GOO-329).
+ *
+ *  `sources` is the roster the model's name is checked against for an echo (GOO-1139): plainName
+ *  is what a plaintext column may take for it. Null when the echoed row stores no name, so no
+ *  plaintext may be written for the mention at all. */
+export function reconcileArgs(
+  userId: string,
+  entryId: string,
+  p: DetectedPerson,
+  sources: readonly EchoSource[] = [],
+  foreign: readonly EchoSource[] = [],
+): ReconcileArgs | null {
   const name = p.name.trim();
+  const plainName = writtenNameFor("detect_persons", name, sources, foreign);
+  if (plainName === null) return null;
   return {
     userId,
     entryId,
     name,
+    plainName,
     kind: p.kind,
     relationship: p.relationship.length > 0 ? p.relationship : null,
     valence: p.valence,
@@ -292,10 +314,22 @@ export async function upsertPersons(
   roster: readonly RosterPerson[],
   keys: NameKeys,
   mode: PersonReconcileMode,
+  partEchoes: readonly EchoSource[] = [],
+  promptPersons: readonly EchoSource[] = [],
 ): Promise<void> {
   let current: readonly RosterPerson[] = roster;
   for (const p of persons) {
-    const a = reconcileArgs(userId, entryId, p);
+    // plainName from the roster as it stands at this mention, once, so v1, the sealed call and
+    // shadow's comparison all see the same args (GOO-1139).
+    // The parts count too: the prompt shows the parts roster, and a part's opened name can come
+    // back filed as a person. That mention names no person, so it is skipped below.
+    // The persons as they stand at this mention, then the prompt snapshot (echo.ts): a person the
+    // model was shown and that is gone by now still explains its echo. The roster the decision
+    // reads stays `current`.
+    const a = reconcileArgs(userId, entryId, p, [...echoSourcesOf(current), ...promptPersons], partEchoes);
+    // No plaintext to write: an echo of a part's opened name, or of a row storing no name
+    // (persons.name is not null, so that half guards the type).
+    if (a === null) continue;
     // Skip non-canonicalizable names (matches the Firestore backend); reconcile_person would no-op.
     if (!canonicalizeName(a.name)) continue;
     current =
@@ -316,6 +350,7 @@ export async function writeDetectedPersons(
   analysedPartKeys: readonly string[],
   keys: NameKeys,
   mode: PersonReconcileMode,
+  prompt: PromptEchoes = NO_PROMPT_ECHOES,
 ): Promise<void> {
   const roster = await loadPersonRoster(tx, owner, keys.openerDeps);
   const partKeys = await guardedPartKeys(tx, owner, analysedPartKeys, roster, keys.openerDeps);
@@ -324,7 +359,11 @@ export async function writeDetectedPersons(
     // A count only: subject names are journal content.
     console.log(`detect-persons dropped ${dropped} part-named subject(s)`, entryId);
   }
-  await upsertPersons(tx, owner, entryId, kept, roster, keys, mode);
+  // Every part, opened beside stored, for the echo check (GOO-1139), then the prompt snapshot's
+  // parts (echo.ts); preloaded keys, no call out.
+  const partEchoes =
+    kept.length === 0 ? [] : [...(await loadPartEchoSources(tx, owner, keys.openerDeps)), ...prompt.parts];
+  await upsertPersons(tx, owner, entryId, kept, roster, keys, mode, partEchoes, prompt.persons);
 }
 
 const KNOWN_PERSON_FIELDS = {
@@ -395,6 +434,25 @@ export const detectPersonsStage: Stage = {
     // hidden here still lands on its own row: reconcile_person matches on the canonical name,
     // not on this list. The match runs over opened names in memory (GOO-1129).
     const analysedPartKeys = [...partNameKeys(partNames)];
+    // The names the prompt can show, read before its reads and kept across the model call for
+    // the echo check (GOO-1139, echo.ts). DETECTED PARTS are analyze's opened names, read before
+    // this snapshot, so analyze's snapshot comes along too: a part deleted between the stages
+    // still explains its echo.
+    // A crisis entry's flow must finish without keys (GOO-1139 review): when the snapshot cannot
+    // be read for now, its people are not detected rather than the entry held back for the keys.
+    const crisis = detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected;
+    let own: PromptEchoes;
+    try {
+      own = await loadPromptEchoes(sql, ctx.userId);
+    } catch (e) {
+      if (!(crisis && e instanceof SealingKeysUnavailableError)) throw e;
+      console.warn("detect-persons: keys unavailable for a crisis entry; people not detected", ctx.entryId);
+      return;
+    }
+    const promptEchoes: PromptEchoes = {
+      parts: [...own.parts, ...(ctx.promptEchoes?.parts ?? [])],
+      persons: [...own.persons, ...(ctx.promptEchoes?.persons ?? [])],
+    };
     const known = await loadKnownPersons(ctx.userId, analysedPartKeys);
 
     const raw = await chat({
@@ -436,7 +494,16 @@ export const detectPersonsStage: Stage = {
     try {
       const mode = personReconcileMode();
       await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-        await writeDetectedPersons(tx, owner, ctx.entryId, persons, analysedPartKeys, nameKeys.forOwner(owner), mode);
+        await writeDetectedPersons(
+          tx,
+          owner,
+          ctx.entryId,
+          persons,
+          analysedPartKeys,
+          nameKeys.forOwner(owner),
+          mode,
+          promptEchoes,
+        );
       }, ctx.contentEpoch);
     } finally {
       nameKeys.release();

@@ -416,6 +416,67 @@ Rules every step-10 write follows:
 - Uniqueness across key versions waits for `rekey_user` (GOO-1136).
 - Data map items 4.4 to 4.6 and 4.10 to 4.13 belong to steps 11 and 13.
 
+## Implementation notes (GOO-1139) — 2026-10-18: model output that echoes an opened name
+
+- **The last channel for opened text.** The stages show the model opened names and ask it to
+  reuse them exactly, so a reply can carry an opened value back into a plaintext write. Before
+  each name write, `names/echo.ts` checks the model's name against every part or person of the
+  owner. A name that matches (canonically) an opened name or alias, and that no stored name or
+  alias holds, is an echo. The matching row's stored name is written in its place, or nothing
+  when the row stores none. Anything else is new model output, or text the plaintext already
+  holds, and is written as the model gave it.
+- **The identity on today's rows.** The seal guard nulls a sealed copy on any plaintext change,
+  seal-only writes cannot touch plaintext, and the sealer opens every value it seals and
+  compares it with the plaintext first. So every stored row opens to its stored plaintext, the
+  opened and stored sets are equal, and nothing is remapped. The check bites once the vault writes
+  sealed-only values (GOO-1121).
+- **Both rosters count.** A prompt that shows parts and persons (analyze, detect-persons)
+  checks against both. An echo explained only by the other kind (a part's
+  opened alias filed as a person) names no row of this kind, so nothing is written for it:
+  the mention is skipped, or the merge suggestion falls back.
+- **Where it applies.** `reconcile_part_v2`'s `p_name` in analyze (the echo still decides and its
+  blind index is still sent). `suggestedName` in the part duplicate prompt: the merge prompt
+  keeps a mapped name only when it is the pair's own stored name, since `merge_parts` refuses a
+  third part's. The person duplicate prompt carries no merged name since GOO-1134. A rename suggestion that is an echo is dropped, because renaming a part
+  to an echoed value is never new output.
+- **detect-persons: plaintext from stored, decisions from opened.** `ReconcileArgs.plainName` is
+  computed once per mention, from the roster current at that mention. `reconcile_person`'s `p_name`
+  and `reconcile_person_sealed`'s plaintext `p_name` take it. `decide()`, the sealed name and the
+  blind indexes keep the model's name. On today's rows `plainName` equals the name, so v1 and
+  decide() get exactly what they got before and the GOO-1031 shadow sees no new drift. On a
+  row whose sealed copy differs from its plaintext (only seal-only test decoys today), shadow
+  reports `written_name` instead of `target`. In apply mode, an echoed alias there can end
+  `stale_probe` and fall back to v1, which writes plaintext from stored values. A create there
+  stores the stored name in plaintext and the echo sealed, so the new row is out of sync from
+  birth. Both need a decoy row; PR3 and step 15 revisit them. That `written_name` drift is
+  expected on such a row (v1 writes the stored name, decide() would seal the echo), and the
+  signal below marks the same mention, so the evidence window can tell the two apart.
+- **A check whose own load misses a key fails closed.** The check loads its rows after the model
+  answered, apart from the prompt's load. When a sealed value of that load does not open, the
+  row reads as its plaintext and what the prompt showed from it is not known. `openRows` marks
+  such a row (`unopened`, counted by the opener whether or not a plaintext fallback exists), and
+  `storedEcho` then frees only text some stored value holds; any other name is `unverified` and
+  written as nothing: the mention is skipped, the merge suggestion falls back, the rename is
+  dropped. An opener with sealing off opens nothing on purpose and marks nothing.
+- **The signal.** Each write site logs `name_echo_out_of_sync` with its site and the outcome
+  (`mapped`, `withheld`, `unverified`), never a name, whenever the text written is not the
+  model's. In sync it never fires, so any line in the evidence window is a desynced row or a
+  missed key, not a silent skip.
+- **Keys off, check off.** When the name keys fail to load, the stage degrades to plaintext
+  (`loadNameKeys` returns keys off) and the echo check sees opened = stored, while the prompt
+  roster was opened through the shared keyring. Harmless while every row is in sync; before
+  GOO-1121 a stage whose keys are off should not write a model name its prompt could have shown
+  opened.
+- **Left open (follow-ups).** Free text can still quote opened names:
+  - the duplicate stages' `reason`;
+  - `entry_persons.triggered_parts`, which carries part names from the opened DETECTED PARTS list;
+  - `part_suggestions.name` in suggest-parts;
+  - memory `active_parts`, `recurring_themes` and `trigger_patterns`;
+  - a part description echoed from the roster block;
+  - prose columns: transcripts, reflections, summaries, insights.
+  None writes an opened value on today's rows; each needs the same check, or stored names in its
+  prompt, before GOO-1121.
+
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 
 - **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in

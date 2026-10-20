@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { nameBlindIndex } from "../../crypto/blind-index.ts";
-import { sealText } from "../../crypto/field.ts";
+import { openText, sealText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
 import {
@@ -14,7 +14,7 @@ import { loadPersonRoster } from "../../names/reconcile-person/roster.ts";
 import { PERSON_RECONCILE_DRIFT } from "../../names/reconcile-person/shadow.ts";
 import { loadNameKeys, type NameKeys } from "../../sealing/name-keys.ts";
 import { sealUser } from "../../sealing/sealer.ts";
-import { type DetectedPerson, upsertPersons } from "../../stages/detect-persons.ts";
+import { type DetectedPerson, upsertPersons, writeDetectedPersons } from "../../stages/detect-persons.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
 import { DECISION_VECTORS, type DecisionVector } from "../names/person-decision-vectors.ts";
 import { deleteUser, describeDb, seedUser } from "./harness.ts";
@@ -28,8 +28,10 @@ import { deleteUser, describeDb, seedUser } from "./harness.ts";
  *   prompts v1 leaves;
  * - a persons writer outside the lock makes the decision stale: retried once, then v1;
  * - sealOnly decoys (a sealed name its plaintext does not hold) prove the opened name decides:
- *   apply lands on the decoy, shadow reports the drift, and no opened name reaches a plaintext
- *   column.
+ *   both modes land on the decoy, and an echo of its opened name reaches plaintext only as the
+ *   stored name (GOO-1139); shadow reports the mention name it expected sealed.
+ * - an in-sync account (every sealed copy opens to its plaintext) sees no change: an echo in
+ *   another case writes the model's own text and reports no drift.
  * - a sealed alias the plaintext does not hold moves decide()'s GOO-938 guard prompt: shadow
  *   reports it as guard drift, though v1 and decide() land on the same row.
  *
@@ -294,6 +296,14 @@ describeDb("step 10 persons: decide(), shadow and apply against reconcile_person
         select id, name, frequency from public.persons where user_id = ${userId} order by name
       `;
 
+    /** Every plaintext name column of the account: no opened decoy may reach one (GOO-1139). */
+    const plaintextNames = async () =>
+      await sql<{ name: string }[]>`
+        select name from public.persons where user_id = ${userId}
+        union all select unnest(name_aliases) from public.persons where user_id = ${userId}
+        union all select name from public.entry_persons where user_id = ${userId}
+      `;
+
     it("apply lands on the row whose opened name is the mention's, and copies no opened name into plaintext", async () => {
       const keys = await keysFor(userId);
       try {
@@ -302,21 +312,34 @@ describeDb("step 10 persons: decide(), shadow and apply against reconcile_person
         keys.release();
       }
       expect(codes(PERSON_RECONCILE_FALLBACK)).toEqual([]);
+      expect(codes(PERSON_RECONCILE_STALE)).toEqual([]);
       expect(await persons()).toEqual([{ id: decoyId, name: "Quillon", frequency: 4 }]);
-      // The mention's own name is model output, a plaintext source; the stored name is untouched.
-      const [ep] = await sql<{ name: string }[]>`select name from public.entry_persons where person_id = ${decoyId}`;
-      expect(ep?.name).toBe("Marisol");
+      // The model echoed the opened name: the mention's plaintext takes the row's stored name,
+      // its sealed copy the echo (GOO-1139).
+      const [ep] = await sql<{ name: string; name_enc: Uint8Array }[]>`
+        select name, name_enc from public.entry_persons where person_id = ${decoyId}
+      `;
+      expect(ep?.name).toBe("Quillon");
+      const ring = await keyring.currentKeys(userId);
+      expect(openText(ring, { table: "entry_persons", column: "name" }, Buffer.from(ep!.name_enc))).toBe("Marisol");
+      expect((await plaintextNames()).map((r) => r.name)).not.toContain("Marisol");
     });
 
-    it("shadow lets v1 write by the plaintext, and reports the drift by code only", async () => {
+    it("shadow lets v1 write the stored name, lands where decide() does, and reports only the name drift", async () => {
       const keys = await keysFor(userId);
       try {
         await write(userId, entryId, [marisol], keys, "shadow");
       } finally {
         keys.release();
       }
-      expect((await persons()).map((p) => p.name)).toEqual(["Marisol", "Quillon"]);
-      expect(codes(PERSON_RECONCILE_DRIFT)).toEqual([expect.objectContaining({ reason: "target" })]);
+      // v1 gets the stored name for the echo, so it lands on the decoy, as decide() does: no
+      // target drift (GOO-1139; it used to create a Marisol row from the opened name). What is left
+      // is the mention's name: v1 wrote the stored one, decide() expects the echo.
+      expect(await persons()).toEqual([{ id: decoyId, name: "Quillon", frequency: 4 }]);
+      const [ep] = await sql<{ name: string }[]>`select name from public.entry_persons where person_id = ${decoyId}`;
+      expect(ep?.name).toBe("Quillon");
+      expect((await plaintextNames()).map((r) => r.name)).not.toContain("Marisol");
+      expect(codes(PERSON_RECONCILE_DRIFT)).toEqual([expect.objectContaining({ reason: "written_name" })]);
       expect(JSON.stringify(warn.mock.calls)).not.toMatch(/Marisol|Quillon/);
     });
 
@@ -325,6 +348,73 @@ describeDb("step 10 persons: decide(), shadow and apply against reconcile_person
       await write(userId, entryId, [marisol], off, "apply");
       expect((await persons()).map((p) => p.name)).toEqual(["Marisol", "Quillon"]);
       expect(codes(PERSON_RECONCILE_DRIFT)).toEqual([]);
+    });
+  });
+
+  describe("an in-sync account: the echo check is the identity (GOO-1139)", () => {
+    it("shadow: a known person echoed in another case reports no drift and writes the model's text", async () => {
+      const userId = await freshUser();
+      const entryId = await reset(userId);
+      const [p] = await sql<{ id: string }[]>`
+        insert into public.persons (user_id, name, canonical_name, name_aliases, kind, frequency)
+        values (${userId}, 'Quillon', 'quillon', array['Quill'], 'person', 2) returning id
+      `;
+      await sealUser(sql, keyring, userId);
+      const mentions: DetectedPerson[] = ["quillon", "QUILL"].map((name) => ({
+        name, relationship: "", kind: "person", valence: null, kindConfidence: 0.9,
+        relationshipConfidence: 0, context: "synthetic context", triggeredParts: [],
+      }));
+      const keys = await keysFor(userId);
+      try {
+        await write(userId, entryId, mentions, keys, "shadow");
+      } finally {
+        keys.release();
+      }
+      expect(codes(PERSON_RECONCILE_DRIFT)).toEqual([]);
+      const rows = await sql<{ name: string }[]>`
+        select name from public.entry_persons where person_id = ${p!.id} order by name
+      `;
+      // reconcile_person writes the mention's own text, as on main.
+      expect(rows.map((r) => r.name)).toEqual(["QUILL", "quillon"]);
+      expect((await sql<{ frequency: number }[]>`select frequency from public.persons where id = ${p!.id}`)[0]!.frequency).toBe(4);
+    });
+  });
+
+  describe("a part's opened alias filed as a person (GOO-1139)", () => {
+    it("writes nothing for it: the mention names no person, and its text is opened", async () => {
+      const userId = await freshUser();
+      const entryId = await reset(userId);
+      await sql`
+        insert into public.parts (user_id, name, canonical_name, role_category)
+        values (${userId}, 'Quiet Judge', 'quiet judge', 'MANAGER')
+      `;
+      await sealUser(sql, keyring, userId);
+      // The part's sealed aliases say "Grandpa Voice"; its plaintext aliases are empty.
+      const ring = await keyring.currentKeys(userId);
+      const aliases = sealText(ring, { table: "parts", column: "name_aliases" }, pgJsonTextArray(["Grandpa Voice"]));
+      await sql.begin(async (tx) => {
+        await tx`select set_config('app.seal_only', 'on', true)`;
+        await tx`select set_config('app.part_corrections', 'rpc', true)`;
+        await tx`update public.parts set name_aliases_enc = ${aliases} where user_id = ${userId}`;
+      });
+      const echo: DetectedPerson = {
+        name: "Grandpa Voice", relationship: "grandfather", kind: "person", valence: null, kindConfidence: 0.9,
+        relationshipConfidence: 0.9, context: "synthetic context", triggeredParts: [],
+      };
+      const keys = await keysFor(userId);
+      try {
+        await sql.begin(async (tx) => {
+          await tx`select public.lock_account_for_write(${userId}::uuid)`;
+          await writeDetectedPersons(tx, userId, entryId, [echo], [], keys, "shadow");
+        });
+      } finally {
+        keys.release();
+      }
+      const [counts] = await sql<{ persons: number; mentions: number }[]>`
+        select (select count(*)::int from public.persons where user_id = ${userId}) as persons,
+               (select count(*)::int from public.entry_persons where entry_id = ${entryId}) as mentions
+      `;
+      expect(counts).toEqual({ persons: 0, mentions: 0 });
     });
   });
 

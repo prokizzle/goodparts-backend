@@ -53,6 +53,8 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     const sealed = sealText(current, { table, column }, text);
     await sql.begin(async (tx) => {
       await tx`select set_config('app.seal_only', 'on', true)`;
+      // parts_preserve_user_corrections puts back a part's sealed aliases otherwise (columns.ts).
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
       await tx`update ${sql(`public.${table}`)} set ${sql(`${column}_enc`)} = ${sealed} where id = ${id} and user_id = ${fx.userId}`;
     });
   }
@@ -107,5 +109,57 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     );
     expect(prompts[0]?.payload).not.toContain(OPENED);
     expect(JSON.parse(prompts[0]?.payload ?? "{}").suggestedName).toBe("The List Keeper");
+  });
+
+  // GOO-1139: the roster block shows the model every part's opened aliases. Renaming onto one
+  // that no stored value holds is no new output, so no rename prompt is written.
+  it("writes no rename prompt for a suggestion echoing another part's opened alias", async () => {
+    const parts = await sql<{ id: string }[]>`
+      insert into public.parts (user_id, name, canonical_name, role_category, frequency, description)
+      values (${fx.userId}, 'Voice', public.canonicalize_part_name('Voice'), 'MANAGER', 1, 'keeps lists'),
+             (${fx.userId}, 'Quiet Keeper', public.canonicalize_part_name('Quiet Keeper'), 'EXILE', 1, null)
+      returning id
+    `;
+    const [voice, keeper] = parts.map((r) => r.id);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name", voice!, OPENED);
+    await sealOnly("parts", "name_aliases", keeper!, JSON.stringify(["Decoyed Keeper"]));
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        results: [{ index: 0, shouldRename: true, suggestedName: "Decoyed Keeper", confidence: 0.9, reason: "keeps lists" }],
+      }),
+    );
+
+    await detectRenameCandidatesStage.run(ctx());
+
+    const prompts = await sql<{ text: string; payload: string }[]>`
+      select text, payload::text as payload from public.prompts where user_id = ${fx.userId} and type = 'rename'
+    `;
+    expect(prompts).toEqual([]);
+  });
+
+  it("writes no rename prompt for a suggestion echoing an opened alias of a part deleted while the model answers", async () => {
+    const parts = await sql<{ id: string }[]>`
+      insert into public.parts (user_id, name, canonical_name, role_category, frequency, description)
+      values (${fx.userId}, 'Voice', public.canonicalize_part_name('Voice'), 'MANAGER', 1, 'keeps lists'),
+             (${fx.userId}, 'Quiet Keeper', public.canonicalize_part_name('Quiet Keeper'), 'EXILE', 1, null)
+      returning id
+    `;
+    const [voice, keeper] = parts.map((r) => r.id);
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name", voice!, OPENED);
+    await sealOnly("parts", "name_aliases", keeper!, JSON.stringify(["Decoyed Keeper"]));
+    // delete_part's effect: the content epoch the write fence reads is not advanced.
+    vi.mocked(chat).mockImplementation(async () => {
+      await sql`delete from public.parts where id = ${keeper!}`;
+      return JSON.stringify({
+        results: [{ index: 0, shouldRename: true, suggestedName: "Decoyed Keeper", confidence: 0.9, reason: "keeps lists" }],
+      });
+    });
+
+    await detectRenameCandidatesStage.run(ctx());
+
+    const prompts = await sql`select 1 from public.prompts where user_id = ${fx.userId} and type = 'rename'`;
+    expect(prompts).toHaveLength(0);
   });
 });

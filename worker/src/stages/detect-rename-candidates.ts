@@ -8,6 +8,7 @@ import { stageWriteFence, rethrowIfFenced } from "./entry-alive-fence.ts";
 import { resultsListBudget } from "../util.ts";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { loadPartCanonicals } from "./detect-duplicates.ts";
+import { type EchoSource, echoVerdict, loadPartEchoSources } from "../names/echo.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
 import type { Stage } from "./types.ts";
@@ -183,12 +184,14 @@ export function parseRenameResults(raw: string): RawRename[] {
  * canonicalizable suggested name that differs from the current one and does NOT
  * collide with another existing part's canonical (a collision belongs to merge,
  * not rename — rename_part would signal it at apply time anyway). Highest
- * confidence first, capped.
+ * confidence first, capped. A suggestion echoing an opened name or alias that no stored value
+ * holds is dropped too (GOO-1139): it is no new model output, and prompts.text is plaintext.
  */
 export function resolveRenames(
   results: RawRename[],
   candidates: LoadedRenamePart[],
   existingCanonicals: Set<string>,
+  echoSources: readonly EchoSource[] = [],
 ): ConfirmedRename[] {
   // Clone so a confirmed suggestion can be registered without mutating the caller's
   // set: two candidates must not both be renamed onto the SAME new canonical in one
@@ -208,6 +211,7 @@ export function resolveRenames(
     if (suggestedCanonical === "") continue; // non-canonicalizable suggestion
     if (suggestedCanonical === part.canonical_name) continue; // no-op rename
     if (taken.has(suggestedCanonical)) continue; // collides with an existing OR earlier in-batch rename
+    if (echoVerdict("detect_rename_candidates", r.suggestedName, echoSources).kind !== "free") continue; // an opened alias, or unverified
     taken.add(suggestedCanonical);
     out.push({
       part,
@@ -297,6 +301,9 @@ export async function loadRecentQuotes(
 export const detectRenameCandidatesStage: Stage = {
   name: "detecting_rename_candidates",
   async run(ctx) {
+    // The names the prompt can show, read before its reads (the candidates below, the roster
+    // block) and kept across the model call for the echo check (GOO-1139, echo.ts).
+    const promptParts = await loadPartEchoSources(sql, ctx.userId);
     const parts = await loadRenameParts(ctx.userId);
     if (parts.length === 0) return;
 
@@ -345,7 +352,10 @@ export const detectRenameCandidatesStage: Stage = {
     // older, low-frequency part beyond the cap and emit a rename that conflicts at
     // apply time. Over the opened names, in memory (GOO-1129).
     const existingCanonicals = new Set((await loadPartCanonicals(sql, ctx.userId)).map((r) => r.canonical_name));
-    const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals);
+    // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the
+    // prompt snapshot, which still holds a part deleted while the model answered (echo.ts).
+    const echoSources = [...(await loadPartEchoSources(sql, ctx.userId)), ...promptParts];
+    const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals, echoSources);
     // Don't wipe the open set on a failed/empty pass — only replace when we have
     // fresh confirmations (matches suggest-prompts / detect-duplicates).
     if (confirmed.length === 0) return;

@@ -38,19 +38,21 @@ describe("decide() makes reconcile_person's decision on every pgTAP guard call",
 let seq = 0;
 function person(name: string, over: Partial<RosterPerson> = {}): RosterPerson {
   seq += 1;
-  return {
+  const opened = {
     id: over.id ?? `r${seq}`,
     name,
     canonical: canonicalizeName(name),
-    aliases: [],
+    aliases: [] as readonly string[],
     relationship: null,
     relationshipSetBy: "model",
-    kind: "person",
+    kind: "person" as const,
     frequency: 1,
     lastMentionedUs: 1_000n,
     updatedAt: "2026-10-17 00:00:00+00",
     ...over,
   };
+  // In sync unless a test says otherwise: the stored plaintext is what opens (GOO-1139).
+  return { storedName: opened.name, storedAliases: opened.aliases, ...opened };
 }
 
 const mention = (name: string, over: Partial<PersonMention> = {}): PersonMention => ({

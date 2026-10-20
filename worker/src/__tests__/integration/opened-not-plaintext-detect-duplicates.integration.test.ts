@@ -51,6 +51,8 @@ describeDb("opened values never reach a plaintext column: detect-duplicates", ()
     const sealed = sealText(current, { table, column }, text);
     await sql.begin(async (tx) => {
       await tx`select set_config('app.seal_only', 'on', true)`;
+      // parts_preserve_user_corrections puts back a part's sealed aliases otherwise (columns.ts).
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
       await tx`update ${sql(`public.${table}`)} set ${sql(`${column}_enc`)} = ${sealed} where id = ${id} and user_id = ${fx.userId}`;
     });
   }
@@ -113,5 +115,58 @@ describeDb("opened values never reach a plaintext column: detect-duplicates", ()
       expect.stringMatching(/^"Plain Planner( Voice)?" and "Plain Planner( Voice)?" seem like the same part\. Merge them\?$/),
     );
     expect(JSON.parse(prompt?.payload ?? "{}").suggestedName).toMatch(/^Plain Planner( Voice)?$/);
+  });
+
+  // GOO-1139: the model is shown the opened names and may echo one back as its suggestion.
+  it.each([
+    ["an opened name", `${DECOY} Planner Voice`],
+    ["an opened alias", `${DECOY} Alias`],
+  ])("writes the stored name for a suggestedName echoing %s", async (_label, echo) => {
+    const a = await insertPart("Plain Planner");
+    const b = await insertPart("Plain Planner Voice");
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name", a, `${DECOY} Planner`);
+    await sealOnly("parts", "name", b, `${DECOY} Planner Voice`);
+    await sealOnly("parts", "name_aliases", b, JSON.stringify([`${DECOY} Alias`]));
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({ results: [{ pair: 0, isDuplicate: true, confidence: 0.9, suggestedName: echo, reason: "same" }] }),
+    );
+
+    await detectDuplicatesStage.run(ctx());
+
+    const prompts = await sql<{ text: string; payload: string }[]>`
+      select text, payload::text as payload from public.prompts
+      where user_id = ${fx.userId} and type = 'disambiguate' and target_kind = 'part'
+    `;
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.text).not.toContain(DECOY);
+    expect(prompts[0]?.payload).not.toContain(DECOY);
+    expect(JSON.parse(prompts[0]?.payload ?? "{}").suggestedName).toBe("Plain Planner Voice");
+  });
+
+  // GOO-1139: delete_part does not advance the content epoch, so the write fence lets the write
+  // through; the prompt snapshot read before the model call still holds the deleted part.
+  it("falls back for a suggestedName echoing a third part's opened alias, deleted while the model answers", async () => {
+    const a = await insertPart("Plain Planner");
+    const b = await insertPart("Plain Planner Voice");
+    const third = await insertPart("Plain Mender");
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name_aliases", third, JSON.stringify([`${DECOY} Mender`]));
+    vi.mocked(chat).mockImplementation(async () => {
+      await sql`delete from public.parts where id = ${third}`;
+      return JSON.stringify({
+        results: [{ pair: 0, isDuplicate: true, confidence: 0.9, suggestedName: `${DECOY} Mender`, reason: "same" }],
+      });
+    });
+
+    await detectDuplicatesStage.run(ctx());
+
+    const prompts = await sql<{ payload: string }[]>`
+      select payload::text as payload from public.prompts
+      where user_id = ${fx.userId} and type = 'disambiguate' and target_kind = 'part' and target_id in (${a}, ${b}) and target_id_2 in (${a}, ${b})
+    `;
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.payload).not.toContain(DECOY);
+    expect(JSON.parse(prompts[0]?.payload ?? "{}").suggestedName).toMatch(/^Plain Planner( Voice)?$/);
   });
 });

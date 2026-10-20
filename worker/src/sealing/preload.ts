@@ -2,7 +2,7 @@ import type { KeySet } from "../crypto/keyset.ts";
 import { sql } from "../db.ts";
 import type { SealedTableName } from "./columns.ts";
 import { isSealingEnabled } from "./enabled.ts";
-import type { OpenerDeps } from "./opener.ts";
+import { KeyNotPreloadedError, type OpenerDeps } from "./opener.ts";
 import { sharedKeyring } from "./shared-keyring.ts";
 
 /**
@@ -27,15 +27,10 @@ import { sharedKeyring } from "./shared-keyring.ts";
 /** The distinct key versions of the user's rows in `tables`. */
 export type KeyVersionReader = (userId: string, tables: readonly SealedTableName[]) => Promise<number[]>;
 
-/** Raised inside the transaction for a key that was not loaded before it; the opener reports it once. */
-export class KeyNotPreloadedError extends Error {
-  constructor() {
-    super("key not preloaded for this transaction");
-    this.name = "KeyNotPreloadedError";
-  }
-}
+// Defined beside the opener, which tells it apart from a failure that may pass (GOO-1139).
+export { KeyNotPreloadedError } from "./opener.ts";
 
-const readKeyVersions: KeyVersionReader = async (userId, tables) => {
+export const readKeyVersions: KeyVersionReader = async (userId, tables) => {
   const versions = new Set<number>();
   for (const table of tables) {
     const rows = await sql<{ key_version: number }[]>`

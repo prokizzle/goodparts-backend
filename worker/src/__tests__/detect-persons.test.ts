@@ -1,4 +1,9 @@
 import { describe, it, expect } from "vitest";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { decide, type RosterPerson } from "../names/reconcile-person/decide.ts";
+import { echoSourcesOf } from "../names/reconcile-person/roster.ts";
+import { mentionOf } from "../names/reconcile-person/v1.ts";
+import { DECISION_VECTORS, rosterOf } from "./names/person-decision-vectors.ts";
 import {
   parsePersonDetection,
   buildDetectUser,
@@ -165,6 +170,7 @@ describe("reconcileArgs", () => {
       userId: "u-1",
       entryId: "e-1",
       name: "Rex",
+      plainName: "Rex",
       kind: "pet",
       relationship: null,
       valence: 0.5,
@@ -186,9 +192,71 @@ describe("reconcileArgs", () => {
       context: "",
       triggeredParts: [],
     });
-    expect(args.relationship).toBe("boss");
-    expect(args.context).toBeNull();
-    expect(args.valence).toBeNull();
+    expect(args?.relationship).toBe("boss");
+    expect(args?.context).toBeNull();
+    expect(args?.valence).toBeNull();
+  });
+});
+
+describe("reconcileArgs' plainName (GOO-1139)", () => {
+  const detection = (name: string, over: Partial<DetectedPerson> = {}): DetectedPerson => ({
+    name,
+    relationship: "",
+    kind: "person",
+    valence: null,
+    kindConfidence: 0.9,
+    relationshipConfidence: 0,
+    context: "",
+    triggeredParts: [],
+    ...over,
+  });
+
+  /** One person, opened as `name`/`aliases`; the stored plaintext the same unless `over` says not. */
+  const person = (name: string, aliases: string[] = [], over: Partial<RosterPerson> = {}): RosterPerson => ({
+    id: "r1",
+    name,
+    canonical: canonicalizeName(name),
+    aliases,
+    storedName: name,
+    storedAliases: aliases,
+    relationship: null,
+    relationshipSetBy: "model",
+    kind: "person",
+    frequency: 1,
+    lastMentionedUs: 1n,
+    updatedAt: "t0",
+    ...over,
+  });
+
+  it("is the mention itself on every in-sync roster of the decision vectors, so shadow sees today's input", () => {
+    expect(DECISION_VECTORS.length).toBeGreaterThan(100);
+    for (const v of DECISION_VECTORS) {
+      const a = reconcileArgs("u", "e", detection(v.mention.name, { kind: v.mention.kind }), echoSourcesOf(rosterOf(v)));
+      expect(a).not.toBeNull();
+      expect(a!.plainName).toBe(a!.name);
+    }
+  });
+
+  it("is the mention when it differs from a known name only by case (in sync)", () => {
+    expect(reconcileArgs("u", "e", detection("QUILLON"), echoSourcesOf([person("Quillon")]))?.plainName).toBe("QUILLON");
+  });
+
+  it("is the stored name when the mention echoes a decoy's opened name; decide() still targets the decoy", () => {
+    const decoy = person("Marisol", [], { storedName: "Quillon" });
+    const a = reconcileArgs("u", "e", detection("marisol"), echoSourcesOf([decoy]));
+    expect(a?.name).toBe("marisol");
+    expect(a?.plainName).toBe("Quillon");
+    expect(decide([decoy], mentionOf(a!)).target?.id).toBe(decoy.id);
+  });
+
+  it("is the stored name for an echo of a decoy's opened alias", () => {
+    const decoy = person("Quillon", ["Marisol"], { storedAliases: [] });
+    expect(reconcileArgs("u", "e", detection("Marisol"), echoSourcesOf([decoy]))?.plainName).toBe("Quillon");
+  });
+
+  it("is null, and the mention skipped, when the echoed row stores no name", () => {
+    const decoy = person("Marisol", [], { storedName: "" });
+    expect(reconcileArgs("u", "e", detection("Marisol"), echoSourcesOf([decoy]))).toBeNull();
   });
 });
 

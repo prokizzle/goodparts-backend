@@ -15,6 +15,16 @@ import { rethrowIfFenced } from "./entry-alive-fence.ts";
 import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import {
+  type EchoSource,
+  loadPartEchoSources,
+  loadPersonEchoSources,
+  loadPromptEchoes,
+  NO_PROMPT_ECHOES,
+  type PromptEchoes,
+  plaintextFor,
+  writtenNameFor,
+} from "../names/echo.ts";
 
 // Re-exported: reclassify-parts.ts and the tests import them from here. They live in
 // ./ifs-guides.ts, a module with no I/O imports, so the part-suggestion prompt (GOO-785) can
@@ -392,6 +402,12 @@ function crisisSafeAnalysis(raw: string | null): AnalysisResult {
   return { ...parsed, summary: CRISIS_SAFE_SUMMARY, parts: [], crisisDetected: true };
 }
 
+/** The owner's parts and persons, opened beside stored, for the echo check (GOO-1139). */
+interface Echoes {
+  readonly parts: readonly EchoSource[];
+  readonly persons: readonly EchoSource[];
+}
+
 /**
  * `name` and `name_aliases` are opened (sealed copies decrypted) and serve the prompt and the
  * matching. `stored_name` is the plaintext column as stored: the only name a plaintext write may
@@ -514,19 +530,24 @@ export function labelOverridesRosterName(
   return !sameNameWords(labelWords, nameWords(name));
 }
 
-/**
- * The user's label as a part name: role suffix stripped, leading possessives and determiners
- * and a trailing generic noun dropped, then "The" and each word capitalised the way the
- * model's own names are ("my critic" → "The Critic", "our inner editor" → "The Inner Editor").
- */
-export function labelAsPartName(label: string): string {
+/** The label's words, role suffix, leading determiners and a trailing generic noun dropped. */
+function labelCore(label: string): string[] {
   const words = stripRoleSuffix(label).trim().split(/\s+/).filter((w) => w.length > 0);
   const lower = (w: string) => canonicalizeName(w);
   let from = 0;
   while (from < words.length - 1 && LEADING_DETERMINERS.has(lower(words[from]!))) from++;
   let to = words.length;
   while (to - 1 > from && TRAILING_GENERIC.has(lower(words[to - 1]!))) to--;
-  const core = words.slice(from, to);
+  return words.slice(from, to);
+}
+
+/**
+ * The user's label as a part name: role suffix stripped, leading possessives and determiners
+ * and a trailing generic noun dropped, then "The" and each word capitalised the way the
+ * model's own names are ("my critic" → "The Critic", "our inner editor" → "The Inner Editor").
+ */
+export function labelAsPartName(label: string): string {
+  const core = labelCore(label);
   if (core.length === 0) return "";
   return ["The", ...core]
     .join(" ")
@@ -542,12 +563,15 @@ export function labelAsPartName(label: string): string {
  * Two names come back. `name` is the opened roster name (or the label's), which the label logic
  * matches on. `stored` is what reconcile_part gets: for a roster hit its STORED plaintext name,
  * never the opened one, because reconcile_part may insert p_name into parts.name (GOO-1120).
+ * The label's own name and the folded fallback are model output, so each is mapped through the
+ * echo check like any model name; null `stored` means no plaintext may be written (GOO-1139).
  */
 function resolveLabelName(
   label: string,
   roster: readonly RosterPart[],
   folded: string,
-): { name: string; stored: string } {
+  echoes: Echoes,
+): { name: string; stored: string | null } {
   const labelWords = nameWords(label);
   const candidates = roster.filter((r) => canonicalizeName(r.name) !== canonicalizeName(folded));
   const exact = candidates.find((r) =>
@@ -558,8 +582,24 @@ function resolveLabelName(
   );
   const hit = exact ?? candidates.find((r) => namesOf(r).some((n) => sameNameWords(labelWords, nameWords(n))));
   if (hit) return { name: hit.name, stored: hit.stored_name };
-  const own = clampPartName(labelAsPartName(label) || folded);
-  return { name: own, stored: own };
+  const own = clampPartName(labelAsPartName(label));
+  if (own) return { name: own, stored: labelWrittenName(label, own, echoes) };
+  const name = clampPartName(folded);
+  return { name, stored: writtenNameFor("analyze", name, echoes.parts, echoes.persons) };
+}
+
+/**
+ * The plaintext for a label that names no roster part (GOO-1139). userLabel is model output: the
+ * model may put an opened name there, another part's alias (one outside the top-40 roster but in
+ * the corrected parts block) or a person's. So the label is checked as the model wrote it, as its
+ * core words and as the part name made from it ("The Mari" from "Mari"): an echo in any of the
+ * three is written as the echoed part's stored name, or as nothing (a person's, a row storing no
+ * name, unverified). When none echoes, the label's own part name is written, as before.
+ */
+function labelWrittenName(label: string, own: string, echoes: Echoes): string | null {
+  const forms = [stripRoleSuffix(label).trim(), labelCore(label).join(" "), own];
+  const echo = forms.find((f) => plaintextFor(f, echoes.parts, echoes.persons) !== f);
+  return echo === undefined ? own : writtenNameFor("analyze", echo, echoes.parts, echoes.persons);
 }
 
 /**
@@ -686,8 +726,22 @@ export async function upsertParts(
   parts: DetectedPart[],
   roster: readonly RosterPart[],
   keys: NameKeys,
+  prompt: PromptEchoes = NO_PROMPT_ECHOES,
 ): Promise<void> {
   const rosterNames = roster.flatMap(namesOf);
+  // Every part and person of the owner (the prompt shows both rosters), opened beside stored, for
+  // the echo check (GOO-1139); an echo of a person's opened name names no part and is skipped.
+  // The rows as they stand now, then the prompt snapshot read before the model call, which still
+  // holds a row deleted while the model answered (echo.ts). Only the check reads the snapshot:
+  // matching and collisions read `roster` and reconcile_part_v2. The keys are the preloaded
+  // ones, so opening never calls out under the lock.
+  const echoes: Echoes =
+    parts.length === 0
+      ? { parts: [], persons: [] }
+      : {
+          parts: [...(await loadPartEchoSources(tx, userId, keys.openerDeps)), ...prompt.parts],
+          persons: [...(await loadPersonEchoSources(tx, userId, keys.openerDeps)), ...prompt.persons],
+        };
   for (const p of parts) {
     const modelName = clampPartName(stripRoleSuffix(p.name.trim()));
     // GOO-928: the user's own name for a part beats a roster name the model folded it into.
@@ -695,12 +749,15 @@ export async function upsertParts(
     // what merged the two; passing the label creates (or finds) the part the user meant.
     const overridden = labelOverridesRosterName(modelName, p.userLabel, rosterNames);
     // `name` (opened) decides; `written` is the plaintext reconcile_part_v2 gets (resolveLabelName).
-    // The model's own name is new model output, a plaintext source (GOO-1120).
+    // The model's own name is new model output, a plaintext source (GOO-1120), unless it echoes
+    // an opened name: then the part's stored name is written (GOO-1139).
     const { name, stored: written } = overridden
-      ? resolveLabelName(p.userLabel!, roster, modelName)
-      : { name: modelName, stored: modelName };
+      ? resolveLabelName(p.userLabel!, roster, modelName, echoes)
+      : { name: modelName, stored: writtenNameFor("analyze", modelName, echoes.parts, echoes.persons) };
     const cn = canonicalizeName(name);
     if (!cn) continue; // skip non-canonicalizable names (matches the Firestore backend)
+    // An echo of a part that stores no name has no plaintext it may write (GOO-1139).
+    if (written === null) continue;
 
     const stored = await reconcilePart(tx, userId, entryId, { name, written }, p, keys);
     if (!stored) continue;
@@ -785,6 +842,14 @@ export const analyzeStage: Stage = {
     //     seed here, and the corrections roster + the request itself inside the try below;
     //   * the writes, which are the safe outcome rather than context and still throw.
     const crisisDetected = detectCrisisSignal([ctx.transcript, ctx.cleanedTranscript]).detected;
+    // The names the prompt can show, read before the prompt's own reads and kept across the model
+    // call for the echo check (GOO-1139, echo.ts), here and in detect-persons, whose prompt shows
+    // the part names this stage leaves in ctx.analysis. Not for a crisis entry, whose parts are
+    // discarded (nothing merely context may stand in its way, GOO-664). Fatal for an ordinary
+    // entry, as the parts seed below is: without it no model name can be checked.
+    const mayWriteParts = !crisisDetected && !isSuggestOnlySource(ctx.importSourceKind);
+    const promptEchoes = crisisDetected ? NO_PROMPT_ECHOES : await loadPromptEchoes(sql, ctx.userId);
+    ctx.promptEchoes = promptEchoes;
     // Seed the model with existing parts so it reuses names (dupe prevention). Best-effort
     // for a crisis entry and fatal for an ordinary one — see loadExistingParts.
     const existing = await loadExistingParts(ctx.userId, crisisDetected);
@@ -851,7 +916,7 @@ export const analyzeStage: Stage = {
 
     // The keys reconcile_part_v2's sealed half needs, loaded here, before the account lock, so
     // no key fetch waits while it is held (name-keys.ts). Only when parts will be written.
-    const writesParts = !crisisDetected && !isSuggestOnlySource(ctx.importSourceKind) && analysis.parts.length > 0;
+    const writesParts = mayWriteParts && analysis.parts.length > 0;
     const nameKeys = writesParts ? await loadNameKeys(ctx.userId) : null;
 
     // Both part writes go inside ONE account-locked transaction that re-asks the fence
@@ -874,7 +939,7 @@ export const analyzeStage: Stage = {
           `;
         } else if (nameKeys !== null) {
           // forOwner: a claim that moved the entry leaves the keys off for the new owner.
-          await upsertParts(tx, owner, ctx.entryId, analysis.parts, existing, nameKeys.forOwner(owner));
+          await upsertParts(tx, owner, ctx.entryId, analysis.parts, existing, nameKeys.forOwner(owner), promptEchoes);
         }
         // A suggest-only import (a journal export) writes no part here (GOO-785, decision 020,
         // amending 017 §4 for that class). reconcile_part would put parts on the user's map

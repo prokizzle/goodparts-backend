@@ -283,7 +283,15 @@ describe("drainEntryPipeline poison guard", () => {
     // as null rather than be dropped: the claim reads null as "do not check", which is
     // what keeps messages queued before 20260920000015 draining instead of being archived
     // on their first read (GOO-659).
-    expect(processEntry).toHaveBeenCalledWith(ENTRY_ID, USER_ID, undefined, 1, null);
+    expect(processEntry).toHaveBeenCalledWith(ENTRY_ID, USER_ID, undefined, 1, null, 0);
+  });
+
+  it("hands processEntry the key-retry count a hand-off carried (GOO-1139)", async () => {
+    vi.mocked(readJobs).mockResolvedValueOnce([{ ...poisonMessage(), readCt: 1, generation: 4, keyRetries: 2 }]);
+
+    await drainEntryPipeline();
+
+    expect(processEntry).toHaveBeenCalledWith(ENTRY_ID, USER_ID, undefined, 1, 4, 2);
   });
 });
 

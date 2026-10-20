@@ -38,6 +38,14 @@ export interface RosterPerson {
   readonly canonical: string;
   /** Opened. */
   readonly aliases: readonly string[];
+  /**
+   * Stored plaintext, as the row holds it ('' when it holds none): never decides, only says what a
+   * plaintext column may take for an echo of the opened name (GOO-1139, names/echo.ts).
+   */
+  readonly storedName: string;
+  readonly storedAliases: readonly string[];
+  /** A sealed value of the row did not open, so it read as its plaintext (names/echo.ts). */
+  readonly unopened?: boolean;
   /** Opened. */
   readonly relationship: string | null;
   readonly relationshipSetBy: string | null;

@@ -173,9 +173,15 @@ describe("the part-name guard before reconcile_person (GOO-976)", () => {
     await detectPersonsStage.run(ctx());
 
     // The guard's own read, and KNOWN SUBJECTS' before the model call: names only, no aliases.
+    // The echo check (GOO-1139) reads aliases too, but drops nothing a stored alias holds: it only
+    // withholds a name that an opened value, and no stored one, explains. It reads twice: the
+    // prompt snapshot before the model call and the rows at write time.
+    const isEchoRead = (text: string) => text.includes("name_aliases_enc from public.parts where user_id");
     const partsRead = matching("from public.parts");
-    expect(partsRead).toHaveLength(2);
-    for (const read of partsRead) expect(read.text).not.toContain("name_aliases");
+    expect(partsRead.filter((r) => isEchoRead(r.text))).toHaveLength(2);
+    const guardReads = partsRead.filter((r) => !isEchoRead(r.text));
+    expect(guardReads).toHaveLength(2);
+    for (const read of guardReads) expect(read.text).not.toContain("name_aliases");
     expect(reconciledNames()).toEqual(["Dad"]);
   });
 

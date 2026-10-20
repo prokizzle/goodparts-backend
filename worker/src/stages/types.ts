@@ -1,3 +1,4 @@
+import type { PromptEchoes } from "../names/echo.ts";
 import type { ContentEpoch } from "./entry-alive-fence.ts";
 
 /** Shared state threaded through the pipeline stages for one entry. */
@@ -46,6 +47,12 @@ export interface StageContext {
   transcript: string;
   cleanedTranscript: string | null;
   analysis?: AnalysisResult;
+  /**
+   * The names analyze's prompt could show, read before its prompt reads (GOO-1139, echo.ts).
+   * detect-persons shows `analysis.parts` names, opened by analyze, so its echo check needs the
+   * rows analyze read: a part deleted between the two stages is in neither of its own loads.
+   */
+  promptEchoes?: PromptEchoes;
   /**
    * This entry's embedding, set by `embedStage` for the stages that run after it.
    * Absent when embedding failed or the transcript was empty — every consumer must

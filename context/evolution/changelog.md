@@ -1,5 +1,62 @@
 # Changelog
 
+## 2026-10-18 — Model output that echoes an opened name is written as the stored name (GOO-1139)
+
+- `names/echo.ts`: a model name that canonically equals an opened part or person name or alias,
+  held by no stored name or alias, is an echo. The plaintext write takes the matching row's stored
+  name, or nothing when the row stores none. Elsewhere the model's text stands.
+- Applied in four places:
+  - analyze: `reconcile_part_v2`'s `p_name`;
+  - the part duplicate stage: `suggestedName`, kept only when it is the pair's own stored name
+    (the person stage writes none since GOO-1134);
+  - detect-rename-candidates: an echoed suggestion is dropped;
+  - detect-persons: `ReconcileArgs.plainName`, for v1's `p_name` and `reconcile_person_sealed`'s
+    plaintext `p_name`, while `decide()` and the sealed values keep the echo.
+- The identity on every row whose sealed copy opens to its stored plaintext, which the seal guard
+  and the sealer's verify-before-write make every stored row today. So GOO-1031's shadow sees no
+  new drift. Decision 031 lists what is left: free-text `reason`, `triggered_parts`, suggest-parts,
+  memory lists and prose.
+- Tests: `echo.test.ts`, unit tests per stage, and integration tests for each site with seal-only
+  decoys (opened-not-plaintext suites, step10-persons). Where a prompt shows parts and persons,
+  both are checked, and an echo of the other kind is written as nothing. An in-sync, case-shifted echo shows no
+  drift and writes what main writes. No migration; worker deploy only.
+- Review fixes: the check fails closed when its own load cannot open a sealed value (`openRows`
+  marks the row `unopened`; a name no stored value holds is then `unverified`, written as
+  nothing). Each site logs `name_echo_out_of_sync` with site and outcome, never a name, when it
+  writes anything but the model's text. The shadow test now asserts the `written_name` drift a
+  decoy produces, instead of claiming none.
+- Second review: a `userLabel` that names no roster part is model output too, so the label (as
+  written, its core words and the part name made from it) goes through the echo check: another
+  part's opened alias outside the top-40 roster maps to that part's stored name, and a person's
+  opened name writes nothing. Each stage also reads every part and person (`loadPromptEchoes`)
+  before its prompt reads and keeps them across the model call: `delete_part` and `delete_person`
+  take the account lock but do not advance the content epoch, so a row the model was shown and
+  that is deleted meanwhile must still explain its echo. The check lists the current rows first,
+  then that snapshot; the matching and collision rosters stay current. analyze hands its snapshot
+  to detect-persons on the stage context (`ctx.promptEchoes`), because DETECTED PARTS shows the
+  part names analyze opened before detect-persons takes its own. Integration tests delete the
+  echoed row, or a third part or person, while the model call is pending, and a part between
+  analyze and detect-persons.
+- Third review: failing closed is kept for a value that can never open, but not through an outage.
+  The echo loads open with `strictKeys`: a key that could not be loaded for a reason that may
+  pass (KMS or DynamoDB refused, a network fault) throws `SealingKeysUnavailableError`, which
+  carries the failure's code only. `processEntry` hands the entry to a fresh message under the
+  generation its claim took (`key_retries` in the payload), held back 30 s doubling to 300 s, and
+  fails it after `KEY_RETRY_LIMIT` (6) hand-offs. Leaving the leased message for redelivery would
+  not work: it carries the generation before the claim, which the next claim refuses. Before the
+  first stage, `preflightEchoKeys` loads the key versions the user's parts and persons are sealed
+  under, so an outage hands the entry off before any model call. A malformed key record and an
+  AWS 4xx other than throttling, stale credentials or a timeout count as permanent
+  (`isPermanentKeyFailure`) and fail closed. A crisis entry skips the preflight, and its
+  detect-persons skips detection rather than wait on keys: the crisis flow finishes without them.
+  Before, every new part and person name of a user with sealed rows was dropped for good. A key
+  that is missing, shredded or not preloaded still falls back (`KeyNotPreloadedError` now lives
+  in `opener.ts`, and name-keys throws it too). In the three post-enrichment stages the throw is
+  an ordinary stage failure, reported and skipped: the transaction rolls back, so the open
+  proposals stay, and each run rebuilds them from the whole roster on the next entry.
+  The person roster also opens `relationship` apart from the names, so a relationship that does
+  not open no longer marks the row's names unopened.
+
 ## 2026-10-19 — The claim folds through an explicit map (GOO-1132, encryption 14b/17 PR1)
 
 - Migration `claim_folds_through_a_map`: the part fold, the person fold and the "adds to"
@@ -23,7 +80,6 @@
   sign-in. Two inventories now name the new writers: `delete_entry_review_test.sql` (the definers
   that write a part's lists) and `persons_writers_account_lock_test.sql` (a persons writer reached
   only from the claim, after it locks both accounts).
-
 ## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
 
 - New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the
@@ -37,7 +93,6 @@
   message. A stale delivery whose message is already gone leaves the hints for the replacement.
 - Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
   then deploy the worker, then PR2 switches seed_prompts to write the row.
-
 ## 2026-10-18 — Visits and relationships are sealed after the write (GOO-1122, encryption 11c/17)
 
 - Migration `seal_requests_visits_relationships`: statement-level AFTER triggers on `part_visits`

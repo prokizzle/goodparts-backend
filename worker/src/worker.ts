@@ -146,6 +146,7 @@ function pipelinePayload(m: PipelineMessage): Record<string, unknown> {
     user_id: m.userId,
     ...(m.generation !== null ? { generation: m.generation } : {}),
     ...((m.epochAborts ?? 0) > 0 ? { epoch_aborts: m.epochAborts } : {}),
+    ...((m.keyRetries ?? 0) > 0 ? { key_retries: m.keyRetries } : {}),
   };
 }
 
@@ -675,7 +676,7 @@ export async function drainEntryPipeline(): Promise<number> {
         console.warn("worker: poison message retired", m.entryId, job?.status ?? "no job row");
         return;
       }
-      const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation);
+      const result = await processEntry(m.entryId, m.userId, undefined, m.msgId, m.generation, m.keyRetries ?? 0);
       if (result.status === "withdrawn") {
         await parkWithdrawnMessage("entry_pipeline", m.msgId, m.entryId, result.ownerId!, result.attempt!, true);
         console.warn("worker: entry pipeline parked at the claim gate", m.entryId);

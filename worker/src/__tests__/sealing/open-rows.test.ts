@@ -72,6 +72,26 @@ describe("openRows", () => {
     expect(opened.unreadable).toBe(1);
   });
 
+  it("marks each row holding a sealed value that did not open, plaintext or not (GOO-1139)", async () => {
+    const missing = KeySet.fromDek(FIXED_DEK, USER_A, 2);
+    const rows = [
+      { id: "a", name: "Quillon", name_enc: sealText(keys, NAME, "Marisol") },
+      { id: "b", name: "Quillon", name_enc: sealText(missing, NAME, "Marisol") },
+      { id: "c", name: "Robin", name_enc: null },
+    ];
+    const opened = await openRows(USER_A, rows, { name: NAME }, deps());
+    expect(opened.rows.map((r) => r.name)).toEqual(["Marisol", "Quillon", "Robin"]);
+    expect(opened.unopened).toEqual([false, true, false]);
+    expect(opened.unreadable).toBe(0);
+  });
+
+  it("marks nothing with sealing off: that opener opens nothing on purpose", async () => {
+    const rows = [{ name: "Quillon", name_enc: sealText(keys, NAME, "Marisol") }];
+    const opened = await openRows(USER_A, rows, { name: NAME }, { enabled: false });
+    expect(opened.rows).toEqual([{ name: "Quillon" }]);
+    expect(opened.unopened).toEqual([false]);
+  });
+
   it("does not mutate the rows it is given", async () => {
     const row = { name: "x", name_enc: null };
     await openRows(USER_A, [row], { name: NAME }, deps());

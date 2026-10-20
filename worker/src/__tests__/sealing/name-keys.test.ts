@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nameBlindIndex } from "../../crypto/blind-index.ts";
 import { KeyNotFoundError } from "../../crypto/errors.ts";
-import { openText } from "../../crypto/field.ts";
+import { openText, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { type NameKeyring, loadNameKeys } from "../../sealing/name-keys.ts";
 import { openerFor, resetOpenerReportsForTests } from "../../sealing/opener.ts";
@@ -78,6 +78,15 @@ describe("loadNameKeys", () => {
     const opener = await openerFor(USER_A, [sealed], keys.openerDeps);
     expect(opener.text(NAME, sealed, null)).toBe("The Critic");
     expect(calls).toEqual([]);
+  });
+
+  it("a version it did not load falls back even for a strict read: a retry would not load it either (GOO-1139)", async () => {
+    const { ring } = keyring([v1]);
+    const keys = await loadNameKeys(USER_A, { enabled: true, keyring: ring });
+    const unloaded = sealText(v2, NAME, "The Critic");
+    const opener = await openerFor(USER_A, [unloaded], { ...keys.openerDeps, strictKeys: true });
+    expect(opener.text(NAME, unloaded, "plain")).toBe("plain");
+    expect(opener.unopened).toBe(1);
   });
 
   it("holds its own copies: the keyring zeroing its sets after the load does not reach them (GOO-1120 review)", async () => {
