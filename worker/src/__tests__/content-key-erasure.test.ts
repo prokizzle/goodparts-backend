@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   CLAIM_REKEY_MAX_SWEEPS,
   CLAIM_REKEY_BLOCKED_CODE,
+  ClaimResealRefusedError,
   ClaimRekeyStalledError,
   isTransientKeyError,
   type KeyErasureDeps,
@@ -9,6 +10,7 @@ import {
   shredContentKey,
 } from "../content-key-erasure.ts";
 import { AwsJsonError } from "../crypto/aws-json.ts";
+import type { ClaimResealResult } from "../sealing/claim-reseal.ts";
 import { SEAL_CHUNK_ROWS, type UserSealResult } from "../sealing/sealer.ts";
 
 const SOURCE = "a1035000-0000-4000-8000-000000000003";
@@ -26,6 +28,10 @@ function sweep(overrides: Partial<UserSealResult> & { sealed?: number; failed?: 
   };
 }
 
+function resealed(overrides: Partial<ClaimResealResult> = {}): ClaimResealResult {
+  return { resealed: 0, raced: 0, gone: 0, refused: [], deleteBegun: false, busy: false, complete: true, ...overrides };
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
@@ -33,12 +39,14 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
   seal: ReturnType<typeof vi.fn>;
   claimRekey: ReturnType<typeof vi.fn>;
   rehash: ReturnType<typeof vi.fn>;
+  reseal: ReturnType<typeof vi.fn>;
 } {
   return {
     shred: vi.fn(async () => {}),
     seal: vi.fn(async () => sweep()),
     claimRekey: vi.fn(async () => "none"),
     rehash: vi.fn(async () => true),
+    reseal: vi.fn(async () => resealed()),
     ...overrides,
   } as never;
 }
@@ -81,6 +89,43 @@ describe("shredContentKey", () => {
 });
 
 describe("rekeyClaim", () => {
+  it("reseals the rows the claim moved with sealed values first, under the pass's deadline (GOO-1154)", async () => {
+    const order: string[] = [];
+    const d = deps({
+      reseal: vi.fn(async () => {
+        order.push("reseal");
+        return resealed({ resealed: 3 });
+      }),
+      seal: vi.fn(async () => {
+        order.push("seal");
+        return sweep();
+      }),
+    });
+    const deadline = Date.now() + 60_000;
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("erased");
+    expect(d.reseal).toHaveBeenCalledWith(SOURCE, DESTINATION, deadline);
+    expect(order).toEqual(["reseal", "seal"]);
+  });
+
+  it.each([
+    ["an entry delete has begun", { deleteBegun: true, complete: false }],
+    ["the destination's own write held a lock", { busy: true, complete: false }],
+    ["rows raced or the pass ran out", { complete: false }],
+  ])("stays outstanding, uncharged, when the reseal is not finished: %s", async (_, partial) => {
+    const d = deps({ reseal: vi.fn(async () => resealed(partial)) });
+    expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
+    expect(d.seal).not.toHaveBeenCalled();
+    expect(d.rehash).not.toHaveBeenCalled();
+  });
+
+  it("is charged, and never finishes, while a sealed value does not open: the source's key stays", async () => {
+    const d = deps({ reseal: vi.fn(async () => resealed({ refused: [{ table: "parts", column: "description" }] })) });
+    await expect(rekeyClaim(CLAIM, d)).rejects.toBeInstanceOf(ClaimResealRefusedError);
+    await expect(rekeyClaim(CLAIM, d)).rejects.toThrow("parts.description");
+    expect(d.rehash).not.toHaveBeenCalled();
+    expect(isTransientKeyError(new ClaimResealRefusedError([{ table: "parts", column: "description" }]))).toBe(false);
+  });
+
   it("is done when the destination has nothing pending", async () => {
     const d = deps();
     expect(await rekeyClaim(CLAIM, d)).toBe("erased");

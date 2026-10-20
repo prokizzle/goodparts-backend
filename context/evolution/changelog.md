@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-20 — A claim keeps the source's sealed values; the rekey opens them (GOO-1154)
+
+- Migration `claim_keeps_sealed_values`: `private.claim_sealed_reowns` lists the rows a claim moves
+  with sealed values still under the source's key. On a re-own the claim marks (`app.claim_source`
+  = the old owner, the new owner the caller), `seal_guard` rule B keeps the sealed values, blind
+  indexes and key_version and lists the row; every other re-own nulls them as before. The claim and
+  `delete_app_data_goodparts` are anchored splices; `seal_guard` is restated, with rule B the only
+  change.
+  `parts_track_description_provenance` (GOO-1146 B1) is restated so that a marked re-own keeps a
+  sealed-only description's stamp, matching the guard.
+  `merge_persons` (GOO-1146 B2) lists a primary that takes a listed row's sealed-only summary,
+  under every source the secondary was (the list is keyed by table, row and source), so the rekey
+  reseals it. A trigger on `deletion_register` keeps a `claim_rekey` outstanding, uncharged, while
+  its source has listed rows, so a worker that predates the list cannot release the source's key.
+- Worker: the sealer leaves a listed row alone. The claim rekey first reseals the list
+  (`sealing/claim-reseal.ts`): plaintext columns from plaintext, sealed-only ones opened under the
+  source's key version (`keysFor`, never creating a key) or, when a write after the claim sealed
+  one under the destination's key (GOO-1146 B2), under the destination's at that version
+  (`claim_reseal_opened` counts which, per table and column), and the whole row under the
+  destination's current key, compare-and-set on xmin under the account lock and `app.seal_only`. A
+  value that does not open stays listed, is logged as `claim_reseal_refused` by table and column
+  only, and charges the rekey (`ClaimResealRefusedError`), so the source's key is kept.
+  The reseal loads every listed source's keys for a row, holds its own clones of every key set, and
+  reports complete only after a final read under the destination's lock finds nothing listed but
+  the rows it refused.
+- Coverage: the claim, delete, export and retention suites list the table; the deletion-scope
+  manifest and its app copy assign it to GoodParts. The decrypt allowlist names
+  `claim-reseal.ts`, which reports by table and column only.
+- Tests: pgTAP `claim_keeps_sealed_values_test.sql` (26). Integration
+  `claim-reseal.integration.test.ts`: a sealed-only part description and entry summary claim into
+  a signed-in account and open under the claimer's key after the whole rekey. It also covers the
+  sealer staying off a listed row, a tampered value, a shredded source key and a gone row. Unit
+  tests cover `resealRow` and the rekey's ordering and refusal. Decision 031 records it.
+- Deploy: merge, then the worker. GOO-1121 and GOO-1146 PR-B2/B3 wait for that worker.
+
 ## 2026-10-20 — Tainted model answers are written sealed-only (GOO-1146 PR-B2)
 
 - Worker: taint tracking (`sealing/taint.ts`): the opener marks the job's AsyncLocalStorage scope

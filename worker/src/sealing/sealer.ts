@@ -1,7 +1,7 @@
 import type { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { SEALED_TABLE_NAMES, SEALED_TABLES, type SealedTable } from "./columns.ts";
-import { ENC_SUFFIX, type PlainRow, sealPendingRows } from "./seal-values.ts";
+import { ENC_SUFFIX, type PlainRow, type SealedRow, sealPendingRows } from "./seal-values.ts";
 
 /**
  * Dual-write (decision 031 step 6, GOO-1027): seal what the worker and the app wrote in
@@ -92,14 +92,19 @@ function join(db: Db, fragments: unknown[], separator: "," | "or"): unknown {
 }
 
 /** The plaintext of one column as the bytes that get sealed (columns.ts explains each). */
-function bytesExpression(db: Db, column: string, encoding: string): unknown {
+export function bytesExpression(db: Db, column: string, encoding: string): unknown {
   const c = db(assertIdentifier(column));
   if (encoding === "text") return db`convert_to(${c}, 'UTF8')`;
   if (encoding === "json") return db`convert_to(to_jsonb(${c})::text, 'UTF8')`;
   return db`extensions.halfvec_send(${c})`;
 }
 
-/** The predicate for "this row has plaintext without its sealed copy". */
+/**
+ * The predicate for "this row has plaintext without its sealed copy". A row a claim moved with
+ * sealed values still under the source's key (private.claim_sealed_reowns, GOO-1154) is never
+ * pending: sealing it under the owner's key now would leave the rest under the source's in one
+ * row. The claim rekey reseals it whole (claim-reseal.ts) and takes it off the list.
+ */
 function pendingPredicate(db: Db, spec: SealedTable): unknown {
   const conditions: unknown[] = Object.keys(spec.columns).map(
     (column) => db`(${db(column)} is not null and ${db(`${column}${ENC_SUFFIX}`)} is null)`,
@@ -108,7 +113,9 @@ function pendingPredicate(db: Db, spec: SealedTable): unknown {
     conditions.push(db`(coalesce(canonical_name, '') <> '' and name_bidx is null)`);
     if (spec.nameIndex.aliases) conditions.push(db`(name_aliases is not null and alias_bidx is null)`);
   }
-  return db`(${join(db, conditions, "or")})`;
+  return db`((${join(db, conditions, "or")}) and not exists (
+    select 1 from private.claim_sealed_reowns claimed
+     where claimed.table_name = ${spec.table} and claimed.row_id::text = ${db(spec.table)}.${db(spec.pk)}::text))`;
 }
 
 async function readPending(db: Db, spec: SealedTable, userId: string, limit: number): Promise<PlainRow[]> {
@@ -145,7 +152,7 @@ async function readPending(db: Db, spec: SealedTable, userId: string, limit: num
   }));
 }
 
-function sqlState(err: unknown): string {
+export function sqlState(err: unknown): string {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : "unknown";
 }
@@ -196,31 +203,45 @@ async function sealChunk(db: Db, keyring: Keyring, spec: SealedTable, userId: st
       continue;
     }
     const { row, values } = attempt;
-    const set: Record<string, unknown> = { ...values.sealed, key_version: values.keyVersion };
-    if (values.nameBidx !== undefined) set.name_bidx = values.nameBidx;
-    const aliasHex = values.aliasBidx === undefined ? undefined : (values.aliasBidx?.map((b) => b.toString("hex")) ?? null);
     try {
-      const updated: unknown[] = await db.savepoint(
-        (sp: Db) => sp`
-          update ${sp("public")}.${sp(spec.table)}
-             set ${sp(set)}
-                 ${
-                   aliasHex === undefined
-                     ? sp``
-                     : sp`, alias_bidx = case when ${aliasHex === null} then null else
-                         array(select decode(h, 'hex') from unnest(${aliasHex ?? []}::text[]) with ordinality u(h, o) order by o) end`
-                 }
-           where ${sp(spec.pk)} = ${row.pk}::uuid and user_id = ${userId}::uuid and xmin::text = ${row.xmin}
-          returning 1
-        `,
-      );
-      if (updated.length === 1) sealed++;
+      const updated = await db.savepoint((sp: Db) => writeSealedRow(sp, spec, userId, row, values));
+      if (updated) sealed++;
       else raced++;
     } catch (err) {
       failed.push(sqlState(err));
     }
   }
   return { table: spec.table, sealed, raced, failed, read: pending.length };
+}
+
+/**
+ * Write one row's sealed values, blind indexes and key version, only if the row is still the
+ * version that was read (xmin) and still the user's. True when it was written. Callers run it
+ * under app.seal_only, in a savepoint.
+ */
+export async function writeSealedRow(
+  db: Db,
+  spec: SealedTable,
+  userId: string,
+  row: Pick<PlainRow, "pk" | "xmin">,
+  values: SealedRow,
+): Promise<boolean> {
+  const set: Record<string, unknown> = { ...values.sealed, key_version: values.keyVersion };
+  if (values.nameBidx !== undefined) set.name_bidx = values.nameBidx;
+  const aliasHex = values.aliasBidx === undefined ? undefined : (values.aliasBidx?.map((b) => b.toString("hex")) ?? null);
+  const updated: unknown[] = await db`
+    update ${db("public")}.${db(spec.table)}
+       set ${db(set)}
+           ${
+             aliasHex === undefined
+               ? db``
+               : db`, alias_bidx = case when ${aliasHex === null} then null else
+                   array(select decode(h, 'hex') from unnest(${aliasHex ?? []}::text[]) with ordinality u(h, o) order by o) end`
+           }
+     where ${db(spec.pk)} = ${row.pk}::uuid and user_id = ${userId}::uuid and xmin::text = ${row.xmin}
+    returning 1
+  `;
+  return updated.length === 1;
 }
 
 /**

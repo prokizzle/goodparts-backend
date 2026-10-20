@@ -797,7 +797,7 @@ memory lists.
 - **What GOO-1036 still needs.** Today the rekey reseals from plaintext. Before the plaintext
   columns go, the seal guard must keep the source's sealed values on a re-own, and the rekey must
   open them with the source's key (still alive, by the ordering above) and reseal them under the
-  destination's.
+  destination's. *Built in GOO-1154 (2026-10-20); see its note.*
 - **The denylist is the tombstone.** A tombstoned id can never get a key again: `createIfAbsent`
   fails on it and the keyring refuses it. A deleted user whose `content_key` is not yet drained has
   no rows, so no sweep asks for their key in between.
@@ -806,6 +806,80 @@ memory lists.
   them, so they cannot crowd its batch. With sealing off they are also left out of the work query.
 - **Registration never blocks a deletion.** As with the vendor trigger, a failure is a warning
   carrying the SQLSTATE and no uid.
+
+## Implementation notes (GOO-1154) — 2026-10-20: a claim keeps the source's sealed values
+
+A claim used to lose every sealed-only value (plaintext null, `_enc` set): rule B nulled the
+sealed values on the re-own, and the rekey resealed from plaintext, which a sealed-only value does
+not have. Nick (2026-10-20): losing them is not accepted. This blocks GOO-1121 and the production
+effect of GOO-1146 PR-B. Nothing is sealed-only in production yet.
+
+- **The claim marks its re-owns.** `claim_anonymous_data` sets `app.claim_source` to the source
+  (transaction-local) before its folds and re-owns. Rule B keeps the sealed values, blind indexes
+  and `key_version` of a re-own the claim marks: the old owner is that source and the new owner is
+  the caller. It lists the row in `private.claim_sealed_reowns` (table, row id, source,
+  destination). Every other re-own nulls them as before. Rules A, C and D still run after a marked
+  re-own, so a plaintext the same statement changes still drops its stale copy.
+- **The list.** There is no foreign key on the source, because the claim deletes the source at its
+  end. The destination cascades. `delete_app_data_goodparts` deletes the destination's entries. No
+  client role can touch it. This answers "which rows did a claim re-own", which the GOO-1035 note
+  said nothing recorded.
+- **B1's provenance agrees.** `parts_track_description_provenance` predicts which sealed
+  description the guard keeps. It now treats a marked re-own as keeping it, so a sealed-only
+  description the model wrote keeps `description_model_written_at` through the claim, and
+  `delete_entry` still clears it with its entry. The predicate is restated there, not shared: the
+  trigger runs for client updates, which could not call a revoked private helper.
+- **A merge carries the listing.** `merge_persons` (GOO-1146 B2) can move a secondary's sealed-only
+  summary into the primary. Taken from a listed row it is still under the source's key, so the
+  primary is listed under every source the secondary was, and the rekey reseals it. The list is keyed
+  by (table, row, source): with two pending claims into one account, a merge can leave one row
+  holding values only each source's key opens. The reseal of that row loads every listed source's
+  keys, and once the row is resealed whole every listing of it goes. It is the only function that
+  copies a sealed value from one row into another; the reconcile functions write values the worker
+  sealed under the owner's key, which the destination fallback covers.
+- **The sealer leaves a listed row alone.** Its pending predicate excludes listed rows. Sealing one
+  under the destination's key before the rekey would leave the rest of it under the source's key,
+  in one row (B1 seals a row holding sealed-only values under its own `key_version`, which on a
+  claimed row is the source's number).
+- **The rekey reseals the list first** (`sealing/claim-reseal.ts`, before the sealer sweeps and the
+  rehash). Each listed row is resealed whole under the destination's current key:
+  - a column with plaintext is sealed from it, as before, so an in-sync value ends up the same and
+    needs no source key;
+  - a sealed-only column is opened under the source key version its header names
+    (`keysFor`, never `currentKeys`, so no key is ever created for the source) and sealed from what
+    it opens to. One that does not open there is tried under the destination's key at that
+    version. A write between the claim and the rekey, such as a tainted model answer (GOO-1146
+    B2) or `reconcile_*_sealed`, seals under the destination's current key, and its `key_version`
+    guard passes whenever both accounts are on the same version number. The AAD binds owner,
+    table, column and version, so a value opens under the destination's key only if that key
+    sealed it for that column. Counts per table and column of which key opened what are logged as
+    `claim_reseal_opened`, to show how often the mixed case happens;
+  - blind indexes are recomputed from the stored canonical name and aliases.
+
+  Rows and keys are read outside any lock. The writes go one short transaction per chunk, under
+  the destination's write lock, the delete gate and `app.seal_only`, each a compare-and-set on
+  `xmin`. A written row leaves the list in the same transaction, and a gone row leaves it too.
+- **The source's key outlives every listed row.** A trigger on `deletion_register` keeps a
+  `claim_rekey` outstanding (`erased_at` stays null, uncharged) while its source has listed rows. A
+  worker deployed before the list rekeys only pending rows and would otherwise finish the rekey and
+  release the key; with the trigger it reruns it each pass until the new worker reseals the list.
+  The new worker also reports its reseal complete only after a final read, under the destination's
+  lock, finds nothing listed but the rows it refused: a merge between chunks can list a row behind
+  the scan's cursor. An operator giving up on a row deletes its listing first.
+- **Keys the reseal holds are its own.** Each pass clones every key set it loads and destroys the
+  copies in `finally`: the keyring zeroes a cached set it evicts, and a later await may evict it.
+- **A value that does not open is never dropped.** The row is not written and stays listed. The
+  refusal is logged as `claim_reseal_refused` with the table and column only, never an id or a
+  value. The rekey throws `ClaimResealRefusedError`, so it is charged and retried and, past the
+  ceiling, blocked. The source's `content_key` shred waits on it, as for any blocked rekey, until an
+  operator decides.
+- **Deploy.** The migration is safe before the worker. The deployed rekey leaves listed rows as they
+  are and may shred the source's key, but their plaintext is intact and the new worker reseals
+  plaintext columns without that key. GOO-1121 and GOO-1146 PR-B2/B3, the first sealed-only writers,
+  must wait for the worker that ships with this.
+- **Still open (GOO-1132).** This does not cover parts and persons the claim folds into the
+  destination's rows (the step-15 worker fold), or the nested `*_enc` in a
+  `part_merge_history.snapshot`.
 
 ## Implementation notes (GOO-1132) — 2026-10-19: step 14b, the claim's folds without plaintext
 
@@ -840,7 +914,7 @@ suggestion refill. Nick decided the plan on 2026-10-18 (GOO-1132):
    A failed table logs `claim_rehash_failed`, and the rekey still completes, since a stale hash
    only costs a re-embed.
 3. **Before step 15.** The seal guard keeps the source's sealed values on a re-own the claim
-   marks, and the rekey opens them with the source's key. The worker then builds the part,
+   marks, and the rekey opens them with the source's key (*built in GOO-1154, 2026-10-20*). The worker then builds the part,
    person and refill maps from opened names, applies them through the PR1 functions, and reseals
    the nested `*_enc` in `part_merge_history.snapshot` under the destination's key (owner
    decision Q4). The claim then stops calling the fold functions.

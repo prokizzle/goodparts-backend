@@ -2,6 +2,7 @@ import { AwsJsonError } from "./crypto/aws-json.ts";
 import { type ClaimRekeyState, claimRekeyState, sql } from "./db.ts";
 import { isTransientConnectionError } from "./db-transient.ts";
 import { rehashClaimedEmbeddings } from "./sealing/claim-rehash.ts";
+import { type ClaimResealResult, type ResealRefusal, resealClaimedRows } from "./sealing/claim-reseal.ts";
 import { SEAL_CHUNK_ROWS, sealUser, type UserSealResult } from "./sealing/sealer.ts";
 import { sharedKeyring } from "./sealing/shared-keyring.ts";
 import { isUuid } from "./util.ts";
@@ -17,12 +18,13 @@ import { isUuid } from "./util.ts";
  *                claim re-owned are resealed under the destination's keys; until that is done the
  *                source's content_key waits.
  *
- * The ordering is the point. private.seal_guard nulls a re-owned row's sealed values, so the rekey
- * runs after the claim, from the rows the destination now owns (Nick, 2026-10-08). While the
- * plaintext columns exist it reseals from them, and the source's key is not needed. Before the
- * contract step drops them (GOO-1036) the guard must keep the source's sealed values on a re-own,
- * and the rekey must open them with the source's key: so that key is shredded only once the rekey
- * is done, and that order is enforced here already. A rekey blocked past the attempts ceiling
+ * The ordering is the point. The rekey runs after the claim, from the rows the destination now owns
+ * (Nick, 2026-10-08). private.seal_guard nulls a re-owned row's sealed values, except on the
+ * claim's own re-owns (GOO-1154): those keep them, still under the source's key, and are listed in
+ * private.claim_sealed_reowns. The rekey reseals the listed rows first (claim-reseal.ts), opening a
+ * sealed-only value (plaintext null) with the source's key, so that key is shredded only once the
+ * rekey is done. A value that will not open charges the rekey and holds it, and with it the key,
+ * until an operator decides: it is never dropped. Then it seals what else is pending. A rekey blocked past the attempts ceiling
  * still holds it until an operator either resets the claim_rekey's attempts (it is retried) or
  * confirms it and sets its erased_at. The work query (readOutstandingDeletions) leaves a held key
  * out of the batch, so held keys cannot starve newer rows; the blocked rekey is counted with the
@@ -65,6 +67,11 @@ export interface KeyErasureDeps {
    * fails is logged and counted as finished there, never thrown: a stale hash only costs a re-embed.
    */
   readonly rehash: (sourceId: string, destinationId: string, deadline: number) => Promise<boolean>;
+  /**
+   * Reseal the rows the claim moved with sealed values still under the source's key (GOO-1154,
+   * claim-reseal.ts), stopping at `deadline`.
+   */
+  readonly reseal: (sourceId: string, destinationId: string, deadline: number) => Promise<ClaimResealResult>;
 }
 
 /** A claim_rekey row: ref = the claimed anonymous source, user_id = the destination. */
@@ -78,6 +85,18 @@ export class ClaimRekeyStalledError extends Error {
   constructor() {
     super("claim_rekey: a sweep sealed nothing while unread rows may stay pending");
     this.name = "ClaimRekeyStalledError";
+  }
+}
+
+/**
+ * A claimed row holds a sealed value that does not open under the source's key: charged and
+ * retried, so the rekey never finishes and the source's key is never shredded under it. Names
+ * the tables and columns only.
+ */
+export class ClaimResealRefusedError extends Error {
+  constructor(refused: readonly ResealRefusal[]) {
+    super(`claim_rekey: sealed values did not open (${refused.map((r) => `${r.table}.${r.column}`).join(",")})`);
+    this.name = "ClaimResealRefusedError";
   }
 }
 
@@ -175,6 +194,10 @@ export async function rekeyClaim(
 ): Promise<KeyErasureOutcome> {
   if (!isUuid(destinationId)) throw new Error("claim_rekey user is not a user id");
   if (!isUuid(sourceId)) throw new Error("claim_rekey ref is not a user id");
+  if (Date.now() >= deadline) return "skipped";
+  const resealed = await deps.reseal(sourceId, destinationId, deadline);
+  if (resealed.refused.length > 0) throw new ClaimResealRefusedError(resealed.refused);
+  if (!resealed.complete) return "skipped";
   for (let sweep = 0; sweep < CLAIM_REKEY_MAX_SWEEPS; sweep++) {
     if (Date.now() >= deadline) return "skipped";
     const result = await deps.seal(destinationId, deadline);
@@ -210,5 +233,6 @@ export function liveKeyErasureDeps(maxAttempts: number): KeyErasureDeps {
     claimRekey: (sourceId) => claimRekeyState(sourceId, maxAttempts),
     rehash: async (sourceId, destinationId, deadline) =>
       (await rehashClaimedEmbeddings(sql, sourceId, destinationId, deadline)).complete,
+    reseal: (sourceId, destinationId, deadline) => resealClaimedRows(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
   };
 }
