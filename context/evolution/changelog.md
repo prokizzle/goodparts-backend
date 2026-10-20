@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-20 — seed_prompts sends keys, not text (GOO-1137 PR2)
+
+- Migration `seed_prompts_sends_keys`: `private.seed_archetype_key` and `private.seed_focus_key`
+  map an onboarding answer onto its manifest key (exact match; a label or key for the first part,
+  a key for the focus), and anything else onto null. `seed_prompts`, restated from its live body,
+  writes the keys to `private.seed_prompt_requests` (no row when both are null) and sends
+  `{user_id}`.
+- The claim moves the source's request to a destination with none; when both asked, the
+  destination's is kept and the source's deleted (Nick, 2026-10-19), after the re-send so the
+  claim locks the message, then the request, as the worker's retire does (a two-session test
+  reproduced the deadlock the other order caused). `export_account_data()`, and
+  `export_account_data_sealed()` where it exists, carries the pending request as
+  `seed_prompt_request` (Nick, 2026-10-19). Both are anchored splices of the live bodies.
+- `private.purge_seed_prompt_requests()`, hourly by pg_cron (`purge-seed-prompt-requests`),
+  deletes a request older than a day that no queued message names. No client role can run it.
+- Tests: pgTAP `seed_prompts_sends_keys_test.sql` (31), including that no seed_prompts message
+  holds anything but a user_id. The claim, export, export-key and retention coverage suites are
+  updated. `seed-prompt-hints.test.mjs` pins both maps and the send to the manifest. A worker
+  integration test runs the app's call through the drain. Decision 031 and the data map record it.
+  Worker: `retireSeedRequest` keeps the request while another message for the user is queued
+  (a claim can leave two; review, Sentry), with unit and integration tests. PR1's worker already
+  reads both shapes, so the merge needs no deploy first; the deploy brings that retire rule.
+
 ## 2026-10-20 — The data export opens sealed values (GOO-1153)
 
 - Migration: `export_account_data_sealed()`, `export_account_data()` with each sealed sibling and
@@ -23,7 +46,6 @@
   Both exports are `format_version` 2. pgTAP `export_account_data_sealed_only_test.sql` (12); the
   equality test compares the plaintext export without those two keys. Decision 031 records Nick's
   2026-10-20 choices in place of the OTA-adoption condition.
-
 ## 2026-10-19 — The name channels GOO-1139 left: triggered parts, suggestions, descriptions, keys off (GOO-1146 PR-A)
 
 - detect-persons: each triggered part goes through the echo check against the parts;

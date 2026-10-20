@@ -132,7 +132,8 @@ select set_eq(
             ('insight_parts'), ('prompts'), ('forecast'), ('memory'), ('parts_knowledge_base'),
             ('reflections'), ('meditation_sessions'), ('shanks_reflections'),
             ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
-            ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids') $$,
+            ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids'),
+            ('seed_prompt_request') $$,
   'the export has the account, the profile and every exported table, and nothing else');
 
 select is(

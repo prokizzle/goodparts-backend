@@ -70,6 +70,28 @@ describeDb("seed_prompts requests (real database)", () => {
     expect(await queued()).toBe(0);
   });
 
+  it("seeds what the app's seed_prompts call stored, end to end (PR2)", async () => {
+    const claims = JSON.stringify({ sub: fx.userId, role: "authenticated" });
+    const [{ seeded: started }] = await sql.begin(async (tx) => {
+      await tx`select set_config('request.jwt.claims', ${claims}, true)`;
+      return tx<{ seeded: boolean }[]>`select public.seed_prompts('The People-Pleaser', 'relationships') as seeded`;
+    });
+    expect(started).toBe(true);
+    const [message] = await sql<{ m: unknown }[]>`
+      select public.pgmq_payload(message) as m from pgmq.q_seed_prompts
+       where public.pgmq_payload(message)->>'user_id' = ${fx.userId}
+    `;
+    expect(message!.m).toEqual({ user_id: fx.userId });
+    vi.mocked(chat).mockResolvedValueOnce(SEEDS);
+
+    await drainSeedPrompts();
+
+    expect(vi.mocked(chat).mock.calls[0]![0].user).toBe("ARCHETYPE: The People-Pleaser\nFOCUS: relationships");
+    expect(await seeded()).toBe(SEED_PROMPT_COUNT);
+    expect(await requestRows()).toBe(0);
+    expect(await queued()).toBe(0);
+  });
+
   it("seeds the old shape from the message, as before", async () => {
     await send({ user_id: fx.userId, first_part: "Inner Critic", focus: "stress" });
     vi.mocked(chat).mockResolvedValueOnce(SEEDS);
@@ -87,6 +109,43 @@ describeDb("seed_prompts requests (real database)", () => {
     await expect(retireSeedRequest("no_such_queue", id, fx.userId)).rejects.toThrow();
     expect(await requestRows()).toBe(1);
     await retireSeedRequest("seed_prompts", id, fx.userId);
+    expect(await requestRows()).toBe(0);
+    expect(await queued()).toBe(0);
+  });
+
+  it("keeps the row while another message still reads it: a claim can leave two for one account", async () => {
+    await sql`
+      insert into private.seed_prompt_requests (user_id, archetype_key, focus_key)
+      values (${fx.userId}::uuid, 'people-pleaser', 'relationships')
+    `;
+    const first = Number(await send({ user_id: fx.userId }));
+    const second = Number(await send({ user_id: fx.userId }));
+
+    await expect(retireSeedRequest("seed_prompts", first, fx.userId)).resolves.toBe(true);
+    expect(await requestRows()).toBe(1);
+    await expect(retireSeedRequest("seed_prompts", second, fx.userId)).resolves.toBe(true);
+    expect(await requestRows()).toBe(0);
+    expect(await queued()).toBe(0);
+  });
+
+  it("seeds the second message from the hints when the first produced no prompts", async () => {
+    await sql`
+      insert into private.seed_prompt_requests (user_id, archetype_key, focus_key)
+      values (${fx.userId}::uuid, 'people-pleaser', 'relationships')
+    `;
+    await send({ user_id: fx.userId });
+    await send({ user_id: fx.userId });
+    vi.mocked(chat).mockResolvedValueOnce(JSON.stringify({ prompts: [] })).mockResolvedValueOnce(SEEDS);
+
+    await drainSeedPrompts();
+    await drainSeedPrompts();
+
+    const users = vi.mocked(chat).mock.calls.map((c) => c[0].user);
+    expect(users).toEqual([
+      "ARCHETYPE: The People-Pleaser\nFOCUS: relationships",
+      "ARCHETYPE: The People-Pleaser\nFOCUS: relationships",
+    ]);
+    expect(await seeded()).toBe(SEED_PROMPT_COUNT);
     expect(await requestRows()).toBe(0);
     expect(await queued()).toBe(0);
   });

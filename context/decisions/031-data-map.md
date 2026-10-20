@@ -70,7 +70,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
 
 **Storage bucket `entry-audio`** (private): 0 objects. Audio is deleted after transcription, so it exists only for a short time.
 
-**pgmq queues hold no content, with one exception.** The `entry_pipeline`, `transcription`, `post_enrichment` and `notifications` messages are `{entry_id, user_id, generation}` only. *(GOO-1026)* `seed_prompts` carries the onboarding choices `first_part` and `focus` as free text (`20260926000012_import_entries_open_to_clients.sql:110-112`); the retention purge removes them after a day. `seal_backfill` (GOO-1026) will carry `{table, id, user_id}` only. I confirmed this in the `pgmq.send` calls inside `submit_entry`, `submit_audio_entry` and `import_entries`, and all the archives are empty.
+**pgmq queues hold no content, with one exception.** The `entry_pipeline`, `transcription`, `post_enrichment` and `notifications` messages are `{entry_id, user_id, generation}` only. *(GOO-1026)* `seed_prompts` carries the onboarding choices `first_part` and `focus` as free text (`20260926000012_import_entries_open_to_clients.sql:110-112`); the retention purge removes them after a day. *(GOO-1137, 2026-10-20)* No longer: `seed_prompts` sends `{user_id}`, and the hints are allow-listed keys in `private.seed_prompt_requests`. `seal_backfill` (GOO-1026) will carry `{table, id, user_id}` only. I confirmed this in the `pgmq.send` calls inside `submit_entry`, `submit_audio_entry` and `import_entries`, and all the archives are empty.
 
 **Out of scope (no user content):** `llm_calls`, `worker_job_runs`, `pipeline_jobs.error` (all null), `consents`, and the catalog tables (`meditations`, `chunks`, `courses`, `shanks_*`).
 
@@ -183,7 +183,7 @@ Each of these breaks once the column is ciphertext:
 16. *(GOO-1026)* **`related_parts_for_mention`** orders by `p.name` (`20260709000003:46`), the one sort on content.
 17. *(GOO-1026)* **Null tests on plaintext:** `reanalyze_entry` tests `transcript is null` (`20260926000014:478`), and `worker/src/withdrawalGate.ts:597` does the same. At contract each becomes `transcript is null and transcript_enc is null`.
 18. *(GOO-1026)* **GOO-1040's entry delete** (uncommitted when this was written) matches `LIKE '%[entry:<id>]%'` on `insights.body` / `detail_body`, and its residue checks test plaintext `is not null`. Both break once insights are ciphertext-only: the match needs `insight_entries` or a token column, and the residue checks need the `_enc` siblings, before step 15.
-19. *(GOO-1026)* **`seed_prompts`' free text on pgmq** (see section 1).
+19. *(GOO-1026)* **`seed_prompts`' free text on pgmq** (see section 1). *Fixed by GOO-1137 (2026-10-20).*
 
 **What does not compute on content:**
 - No RLS policy predicate references a content column; all are keyed on `user_id`, app scope or connector session.

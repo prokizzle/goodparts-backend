@@ -651,6 +651,39 @@ Rules every step-10 write follows:
   holds text. The export and claim coverage tests list the table as excluded until then: the row
   lives one drain, and the prompts it seeds are exported.
 
+## Implementation notes (GOO-1137) — 2026-10-20: seed_prompts carries no free text, PR2
+
+- **The producer switches.** PR1's worker was deployed on 2026-10-20 (main 3d38611e6), so
+  `seed_prompts` now maps its arguments onto keys and sends `{user_id}`. Two private functions
+  do the mapping: `private.seed_archetype_key` matches a key or its label, since the app sends the
+  label, and `private.seed_focus_key` matches a key. Matching is exact. Anything else maps to null
+  and is dropped. With no key at all there is no row, and the worker seeds from universal prompts.
+  `seed_prompts` is restated from its live body; only the enqueue changes.
+- **Pinned to the manifest.** `seed-prompt-hints.test.mjs` holds both functions' lists, labels
+  included, to the manifest. It also holds the newest `seed_prompts` to one send of
+  `jsonb_build_object('user_id', v_uid)`. pgTAP (`seed_prompts_sends_keys_test.sql`) asserts that
+  no `seed_prompts` message holds anything but a `user_id`.
+- **The claim (Nick, 2026-10-19).** The re-sent message reads the destination's row. The source's
+  row becomes the destination's when the destination has none. When both asked, the destination's
+  is kept and the source's deleted. This is an anchored splice after the re-send: the claim takes
+  the source's message, then its request, the order the worker's retire takes them. The other order
+  deadlocked against a retire in flight (a two-session integration test reproduced 40P01). The
+  claim coverage test lists the column as handled.
+- **The export (Nick, 2026-10-19).** `export_account_data()` carries the pending request as
+  `seed_prompt_request` (`{archetype_key, focus_key, created_at}`, or null). It lives one drain, but
+  until then it is data the server holds for the account. Both exports get it by an anchored splice
+  of the live body: `export_account_data_sealed()` too when it exists (GOO-1153), so its test still
+  holds the two equal. The export coverage test lists the table as exported.
+- **A backstop purge.** `private.purge_seed_prompt_requests()`, hourly by pg_cron, deletes a request
+  older than a day that no queued message names. The worker deletes the row in the transaction that
+  retires its message, so this only catches what that misses.
+- **One worker change.** A message already queued in the old shape is read as before. The
+  retire keeps the request while another message for the user is still queued: a claim can leave
+  two for one account (its own and the source's, re-sent), and when the first seeds nothing the
+  second still needs the hints. The purge removes a request no message names. The merge needs no
+  deploy first; the deployed worker only loses the hints in that double-message case. The worker
+  can drop the old shape once `pgmq.q_seed_prompts` holds none.
+
 ## Implementation notes (GOO-1035) — 2026-10-16: step 14, deletion and claim keys
 
 - **The database writes the debt; the worker pays it.** A BEFORE DELETE trigger on `auth.users`

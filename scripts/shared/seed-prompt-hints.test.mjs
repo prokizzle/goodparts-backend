@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { newestCheckValues, readMigrations } from './sql-definitions.mjs';
+import { newestCheckValues, newestFunctionBody, readMigrations } from './sql-definitions.mjs';
 
 // The onboarding hints seed_prompts accepts are keys from one closed list, never free text
 // (GOO-1137, decision 031: queues hold no content). The manifest is the one authority: the app
@@ -42,6 +42,32 @@ test("private.seed_prompt_requests' CHECKs allow exactly the manifest keys", () 
     newestCheckValues(migrations, 'seed_prompt_requests', 'focus_key', 'private'),
     [...manifest.focuses].sort(),
   );
+});
+
+test("seed_prompts' answer-to-key maps list exactly the manifest, labels included", () => {
+  // seed_prompts maps the answer it is sent onto a key through these two (GOO-1137 PR2). An answer
+  // the manifest gains and these lack would be dropped without a sound; one they keep after the
+  // manifest drops it would fail the CHECK and the whole call.
+  const migrations = readMigrations(new URL('../supabase/migrations/', import.meta.url));
+  const archetypes = newestFunctionBody(migrations, 'seed_archetype_key', 'private');
+  assert.deepEqual(
+    [...archetypes.matchAll(/\(\s*'([^']+)'\s*,\s*'([^']+)'\s*\)/g)].map(([, key, label]) => ({ key, label })),
+    manifest.archetypes,
+  );
+  const focuses = newestFunctionBody(migrations, 'seed_focus_key', 'private');
+  assert.deepEqual([...focuses.matchAll(/\(\s*'([^']+)'\s*\)/g)].map(([, key]) => key), manifest.focuses);
+});
+
+test('seed_prompts stores keys and sends only the user id', () => {
+  // Queues hold no content (decision 031): the newest seed_prompts must send {user_id} and nothing
+  // the client sent.
+  const migrations = readMigrations(new URL('../supabase/migrations/', import.meta.url));
+  const body = newestFunctionBody(migrations, 'seed_prompts');
+  const sends = [...body.matchAll(/pgmq\.send\(\s*'seed_prompts'\s*,([\s\S]*?)\);/g)].map((m) => m[1].replace(/\s+/g, ' ').trim());
+  assert.deepEqual(sends, ["jsonb_build_object('user_id', v_uid)"]);
+  assert.match(body, /private\.seed_archetype_key\(p_first_part\)/);
+  assert.match(body, /private\.seed_focus_key\(p_focus\)/);
+  assert.match(body, /insert\s+into\s+private\.seed_prompt_requests/);
 });
 
 test('the required ci job runs this file on every PR, with no skip condition', () => {

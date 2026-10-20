@@ -573,7 +573,7 @@ insert into _not_signals values
   ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects'),
   ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal'),
   ('private.name_events', 'written by a part rename (GOO-1031) and deleted once the worker applies it; the rename is on parts, which is the signal'),
-  ('private.seed_prompt_requests', 'written by seed_prompts at onboarding (GOO-1137) and deleted once the worker drains it; the prompts it seeds are in public.prompts');
+  ('private.seed_prompt_requests', 'written by seed_prompts at onboarding (GOO-1137) and deleted once the worker drains it, or by the hourly purge; the prompts it seeds are in public.prompts');
 
 create function pg_temp.account_fk_tables() returns setof text language sql stable as $$
   select distinct n.nspname || '.' || r.relname

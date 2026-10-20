@@ -39,14 +39,23 @@ export async function readSeedRequest(userId: string): Promise<SeedHints> {
  * Retire a request's message and delete its row, in one transaction: neither outlives the other.
  * The row goes only when this call removed the message. pgmq.delete returns false, and does not
  * throw, for a message already gone: a stale delivery of a request the app has since replaced must
- * not delete the hints the replacement message reads (as handOffMessage in db.ts). True when this
- * call retired the message.
+ * not delete the hints the replacement message reads (as handOffMessage in db.ts). Nor does it go
+ * while another message for the user is still queued: a claim can leave two for one account (its
+ * own and the source's, re-sent), and when the first seeds nothing, the second still needs the
+ * hints. The hourly purge (private.purge_seed_prompt_requests) removes a row no message names.
+ * True when this call retired the message.
  */
 export async function retireSeedRequest(queue: string, msgId: number, userId: string): Promise<boolean> {
   return await sql.begin(async (tx) => {
     const rows = await tx<{ retired: boolean | null }[]>`select pgmq.delete(${queue}, ${msgId}::bigint) as retired`;
     if (!rows[0]?.retired) return false;
-    await tx`delete from private.seed_prompt_requests where user_id = ${userId}::uuid`;
+    await tx`
+      delete from private.seed_prompt_requests r
+       where r.user_id = ${userId}::uuid
+         and not exists (
+               select 1 from pgmq.${tx(`q_${queue}`)} q
+                where public.pgmq_payload_or_null(q.message) ->> 'user_id' = ${userId})
+    `;
     return true;
   });
 }

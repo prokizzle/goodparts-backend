@@ -4,9 +4,11 @@ const { queries, state, tag } = vi.hoisted(() => {
   const queries: { text: string; values: unknown[]; inTx: boolean }[] = [];
   const state = { rows: [] as unknown[] };
   const tag = (inTx: boolean) =>
-    vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+    vi.fn((strings: TemplateStringsArray | string, ...values: unknown[]): unknown => {
+      // postgres.js' identifier helper, tx("name"), comes back as a marker.
+      if (typeof strings === "string") return { ident: strings };
       queries.push({ text: strings.join("?"), values, inTx });
-      return state.rows;
+      return Promise.resolve(state.rows);
     });
   return { queries, state, tag };
 });
@@ -77,7 +79,9 @@ describe("retireSeedRequest", () => {
       [true, "delete from private.seed_prompt_requests"],
     ]);
     expect(queries[0]!.values).toEqual(["seed_prompts", 41]);
-    expect(queries[1]!.values).toEqual([USER]);
+    // Only when no other message for the user is still queued (a claim can leave two).
+    expect(queries[1]!.values).toEqual([USER, { ident: "q_seed_prompts" }, USER]);
+    expect(queries[1]!.text).toMatch(/not exists \(\s*select 1 from pgmq\.\?/);
   });
 
   it("keeps the row when the message was already gone: a replacement may need its hints", async () => {
