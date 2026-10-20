@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   latest: [{ id: "y", transcript: "a take", cleaned_transcript: null }] as unknown[],
   steps: [] as string[],
   contexts: [] as unknown[],
+  loads: [] as string[],
 }));
 
 vi.mock("../db.ts", () => ({
@@ -22,8 +23,17 @@ vi.mock("../db.ts", () => ({
 vi.mock("../withdrawalGate.ts", () => ({ collectionGate: vi.fn(async () => "proceed") }));
 vi.mock("../sentry.ts", () => ({ captureError: vi.fn() }));
 vi.mock("../resynthesisOwed.ts", () => ({ parkResynthesis: vi.fn(async () => "parked") }));
+vi.mock("../names/echo.ts", () => ({
+  loadPartEchoSources: vi.fn(async () => {
+    h.loads.push("echoes");
+    return [{ openedName: "Guard", openedAliases: [], storedName: "Guard", storedAliases: [] }];
+  }),
+}));
 vi.mock("../stages/parts-roster.ts", () => ({
-  loadPartsRoster: vi.fn(async () => []),
+  loadPartsRoster: vi.fn(async () => {
+    h.loads.push("roster");
+    return [];
+  }),
   partsRosterBlock: vi.fn(() => null),
 }));
 vi.mock("../stages/rederive-part-profile.ts", () => ({
@@ -100,6 +110,7 @@ beforeEach(() => {
   h.latest = [{ id: "y", transcript: "a take", cleaned_transcript: null }];
   h.steps = [];
   h.contexts = [];
+  h.loads = [];
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -107,6 +118,16 @@ describe("processResynthesis (GOO-1040)", () => {
   it("rebuilds descriptions, part and person summaries, the forecast and the memory, in that order", async () => {
     expect(await processResynthesis(message())).toBe("done");
     expect(h.steps).toEqual(["rederive", "part", "persons", "forecast", "memory"]);
+  });
+
+  it("hands the rederive the parts the roster could show, read around the roster (GOO-1146)", async () => {
+    await processResynthesis(message());
+    // Before and after the roster's own read: a value changed between the two is in the second.
+    expect(h.loads).toEqual(["echoes", "roster", "echoes"]);
+    expect(vi.mocked(rederivePartProfile).mock.calls[0]![4]).toEqual([
+      { openedName: "Guard", openedAliases: [], storedName: "Guard", storedAliases: [] },
+      { openedName: "Guard", openedAliases: [], storedName: "Guard", storedAliases: [] },
+    ]);
   });
 
   it("fences every step on the account and the epoch it read, with no triggering entry to anchor on", async () => {

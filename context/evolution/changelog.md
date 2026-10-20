@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-10-19 — The name channels GOO-1139 left: triggered parts, suggestions, descriptions, keys off (GOO-1146 PR-A)
+
+- detect-persons: each triggered part goes through the echo check against the parts;
+  `ReconcileArgs.plainTriggeredParts` is the plaintext `p_triggered_parts` of v1 and the sealed
+  call. An echo becomes the part's stored name; the sealed copy keeps the model's list.
+- suggest-parts: a prompt snapshot of every part (opened beside stored) is read before the
+  opened names and kept across the model call. A suggestion that echoes an opened name is
+  written as the part's stored name and canonical; the match to the part uses the opened name,
+  then the stored one. Without the snapshot the prompt goes without names. When the parts read
+  under the lock fails for now, the check uses the snapshot alone instead of failing the entry.
+  The snapshot is read before and after the prompt's names, so a name sealed anew between the
+  reads is in it. The check reads the model's whole name, not the parser's 60-character cut, and
+  skips an echo whose stored name is longer than the column's 60 characters.
+- analyze: the echo sources carry each part's description, opened apart from the names. A copied
+  opened description (whole or cut at 400 characters, case and spacing aside) that no stored one
+  holds is written as that part's stored description, or none (`writtenDescriptionFor`).
+  rederive-part-profile, which resynthesis prompts with the same block, reads a snapshot before
+  the roster and checks its description the same way, against reads before and after the roster's
+  and on the model's whole description, not the parser's 500-unit cut.
+- name-keys: keys that could not be had rethrow the load's failure from their `openerDeps`, so a
+  strict echo read retries (`SealingKeysUnavailableError`) or fails closed instead of reading the
+  locked rows as opened = stored. Plain reads still fall back to their plaintext. The person
+  roster's names open strictly, as the other echo sources do.
+- Decision 031: GOO-1139's notes record the outage retry and mark the closed channels; a
+  GOO-1146 PR-A section explains each. Tests: unit tests per channel, integration tests with
+  seal-only decoys (detect-persons triggered parts, suggest-parts including a part deleted while
+  the model answers and a key outage under the lock, analyze descriptions). No migration; worker
+  deploy only.
+
 ## 2026-10-19 — The claim rekey moves embedding hashes to the claimer's key (GOO-1132 PR2, GOO-1123)
 
 - Worker: when a `claim_rekey` finishes, `rekeyClaim` rewrites each of the destination's parts and
@@ -19,7 +48,6 @@
 - `rekeyClaim` takes `{ sourceId, destinationId }`; the drain passes the row's ref as the source.
   The hash stays out of `seal_guard`'s arguments: rule C would raise on the first seal of a row that
   already holds one.
-
 ## 2026-10-18 — Model output that echoes an opened name is written as the stored name (GOO-1139)
 
 - `names/echo.ts`: a model name that canonically equals an opened part or person name or alias,

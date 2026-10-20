@@ -44,6 +44,7 @@ export function normalizeDraft(item: unknown): PartSuggestionDraft | null {
   if (canonicalName === "" || canonicalName === SELF_CANONICAL) return null;
   return {
     name,
+    ...(name !== stripped ? { modelName: stripped } : {}),
     canonicalName,
     roleCategory: coerceRole(raw.roleCategory),
     description: cleanText(raw.description, SUGGESTION_LIMITS.maxDescriptionChars),

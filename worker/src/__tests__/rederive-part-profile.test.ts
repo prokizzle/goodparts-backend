@@ -189,4 +189,47 @@ describe("rederive-part-profile (GOO-1040)", () => {
     h.updated = [];
     expect(await rederivePartProfile(part(), null, fence)).toBe(false);
   });
+
+  describe("a description copied from the CORRECTED PARTS block (GOO-1146)", () => {
+    /** Another part whose sealed description opens to text its plaintext never held. */
+    const decoy = {
+      openedName: "Guard", openedAliases: [], storedName: "Guard", storedAliases: [],
+      openedDescription: "Shows up at work.", storedDescription: "Keeps watch at night.",
+    };
+    const written = () => h.statements.filter((t) => t.includes("set description")).length;
+
+    it("writes the copying part's stored description in its place", async () => {
+      vi.mocked(chat).mockResolvedValueOnce(JSON.stringify({ description: "shows up at WORK.", triggers: [], beliefs: [] }));
+      const { sql } = await import("../db.ts");
+      expect(await rederivePartProfile(part(), null, fence, {}, [decoy])).toBe(true);
+      const call = vi.mocked(sql).mock.calls.find((c) => (c[0] as TemplateStringsArray).join("?").includes("set description"));
+      expect(call?.slice(1)).toContain("Keeps watch at night.");
+      expect(JSON.stringify(call)).not.toMatch(/shows up at work/i);
+    });
+
+    it("writes nothing, and is no unusable reply, when no stored description may stand for it", async () => {
+      vi.mocked(chat).mockResolvedValueOnce(JSON.stringify({ description: "Shows up at work.", triggers: [], beliefs: [] }));
+      expect(await rederivePartProfile(part(), null, fence, {}, [{ ...decoy, storedDescription: null }])).toBe(false);
+      expect(written()).toBe(0);
+    });
+
+    it("checks the description the model gave, before the parser cuts it", async () => {
+      // 400 code points, 800 UTF-16 units: the parser's 500-unit cut would leave a prefix that
+      // matches neither form the roster showed.
+      const astral = "\u{1D49C}".repeat(400);
+      vi.mocked(chat).mockResolvedValueOnce(JSON.stringify({ description: astral, triggers: [], beliefs: [] }));
+      const { sql } = await import("../db.ts");
+      expect(await rederivePartProfile(part(), null, fence, {}, [{ ...decoy, openedDescription: astral }])).toBe(true);
+      const call = vi.mocked(sql).mock.calls.find((c) => (c[0] as TemplateStringsArray).join("?").includes("set description"));
+      expect(call?.slice(1)).toContain("Keeps watch at night.");
+      expect(JSON.stringify(call)).not.toContain("\u{1D49C}");
+    });
+
+    it("writes new prose as the model gave it", async () => {
+      expect(await rederivePartProfile(part(), null, fence, {}, [decoy])).toBe(true);
+      const { sql } = await import("../db.ts");
+      const call = vi.mocked(sql).mock.calls.find((c) => (c[0] as TemplateStringsArray).join("?").includes("set description"));
+      expect(call?.slice(1)).toContain("shows up at work");
+    });
+  });
 });

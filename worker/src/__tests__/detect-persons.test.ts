@@ -178,6 +178,7 @@ describe("reconcileArgs", () => {
       relationshipConfidence: 0,
       context: "walked the dog",
       triggeredParts: ["The Caretaker"],
+      plainTriggeredParts: ["The Caretaker"],
     });
   });
 

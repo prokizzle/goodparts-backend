@@ -45,6 +45,7 @@ const args = (name: string, over: Partial<ReconcileArgs> = {}): ReconcileArgs =>
   relationshipConfidence: 0.9,
   context: null,
   triggeredParts: [],
+  plainTriggeredParts: [],
   ...over,
 });
 

@@ -23,6 +23,7 @@ import {
   NO_PROMPT_ECHOES,
   type PromptEchoes,
   plaintextFor,
+  writtenDescriptionFor,
   writtenNameFor,
 } from "../names/echo.ts";
 
@@ -759,7 +760,10 @@ export async function upsertParts(
     // An echo of a part that stores no name has no plaintext it may write (GOO-1139).
     if (written === null) continue;
 
-    const stored = await reconcilePart(tx, userId, entryId, { name, written }, p, keys);
+    // The CORRECTED PARTS block shows opened descriptions, and reconcile_part_v2 writes this one
+    // onto an existing part too: a copied one is written as its part's stored text (GOO-1146).
+    const description = writtenDescriptionFor("analyze", p.description, echoes.parts);
+    const stored = await reconcilePart(tx, userId, entryId, { name, written }, { ...p, description }, keys);
     if (!stored) continue;
     if (stored.matched_by === "bidx") reportBidxOnlyMatch();
     // Later stages use the actual persisted identity/overrides, never the model's alias. A

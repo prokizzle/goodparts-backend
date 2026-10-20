@@ -4,7 +4,7 @@ import { KeyNotFoundError } from "../../crypto/errors.ts";
 import { openText, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { type NameKeyring, loadNameKeys } from "../../sealing/name-keys.ts";
-import { openerFor, resetOpenerReportsForTests } from "../../sealing/opener.ts";
+import { openerFor, resetOpenerReportsForTests, SealingKeysUnavailableError } from "../../sealing/opener.ts";
 import { FIXED_DEK, USER_A, USER_B } from "../crypto/fakes.ts";
 
 /**
@@ -139,5 +139,47 @@ describe("loadNameKeys", () => {
     const logged = warn.mock.calls.map((c: unknown[]) => c.join(" ")).join("\n");
     expect(logged).toContain("KeyNotFoundError");
     expect(logged).not.toContain(USER_A);
+  });
+
+  describe("keys that could not be had are not off (GOO-1146)", () => {
+    // The prompt was opened through the shared keyring, so reading the locked rows as their
+    // plaintext would take the plaintext for what the prompt showed.
+    const failingRing = (err: Error): NameKeyring => ({
+      currentKeys: async () => {
+        throw err;
+      },
+      liveVersions: async () => [],
+      keysFor: async () => {
+        throw err;
+      },
+    });
+
+    it("a plain read still falls back to the plaintext", async () => {
+      const keys = await loadNameKeys(USER_A, { enabled: true, keyring: failingRing(new Error("ETIMEDOUT")) });
+      const sealed = sealText(v1, NAME, "The Critic");
+      const opener = await openerFor(USER_A, [sealed], keys.openerDeps);
+      expect(opener.text(NAME, sealed, "plain")).toBe("plain");
+    });
+
+    it("a strict read retries a failure that may pass", async () => {
+      const keys = await loadNameKeys(USER_A, { enabled: true, keyring: failingRing(new Error("ETIMEDOUT")) });
+      const sealed = sealText(v1, NAME, "The Critic");
+      await expect(openerFor(USER_A, [sealed], { ...keys.openerDeps, strictKeys: true })).rejects.toBeInstanceOf(
+        SealingKeysUnavailableError,
+      );
+    });
+
+    it("a strict read fails closed on one that will not, counting the row unopened", async () => {
+      const keys = await loadNameKeys(USER_A, { enabled: true, keyring: failingRing(new KeyNotFoundError(null)) });
+      const sealed = sealText(v1, NAME, "The Critic");
+      const opener = await openerFor(USER_A, [sealed], { ...keys.openerDeps, strictKeys: true });
+      expect(opener.text(NAME, sealed, "plain")).toBe("plain");
+      expect(opener.unopened).toBe(1);
+    });
+
+    it("another owner's keys are still off", async () => {
+      const keys = await loadNameKeys(USER_A, { enabled: true, keyring: failingRing(new Error("ETIMEDOUT")) });
+      expect(keys.forOwner(USER_B).openerDeps.enabled).toBe(false);
+    });
   });
 });

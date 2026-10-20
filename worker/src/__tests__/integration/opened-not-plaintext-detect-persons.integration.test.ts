@@ -94,6 +94,29 @@ describeDb("opened values never reach a plaintext column: detect-persons", () =>
     await teardown(fx);
   });
 
+  it("writes a triggered part that echoes a part's opened name as the part's stored name (GOO-1146)", async () => {
+    const [part] = await sql<{ id: string }[]>`
+      insert into public.parts (user_id, name, canonical_name, role_category)
+      values (${fx.userId}, 'Plain Judge', public.canonicalize_part_name('Plain Judge'), 'MANAGER') returning id
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "name", part!.id, `${DECOY} Judge`);
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        persons: [
+          { name: "Tobias", kind: "person", context: "synthetic context", triggeredParts: [`${DECOY} Judge`, "Fresh Voice"] },
+        ],
+      }),
+    );
+
+    await detectPersonsStage.run(ctx());
+
+    const rows = await sql<{ triggered_parts: string[] }[]>`
+      select triggered_parts from public.entry_persons where user_id = ${fx.userId}
+    `;
+    expect(rows.map((r) => r.triggered_parts)).toEqual([["Plain Judge", "Fresh Voice"]]);
+  });
+
   it("writes nothing for a part's opened alias when the part is deleted while the model answers", async () => {
     const [part] = await sql<{ id: string }[]>`
       insert into public.parts (user_id, name, canonical_name, role_category)

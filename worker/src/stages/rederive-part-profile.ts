@@ -8,6 +8,7 @@ import { PART_LIST_CAP, SUGGESTION_LIMITS } from "../part-suggestions/types.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { type EchoSource, writtenDescriptionFor } from "../names/echo.ts";
 
 /**
  * GOO-1040 (decision 032, design amendment 2): write again what delete_entry cleared on a part the
@@ -62,6 +63,8 @@ export interface RederivedProfile {
   /** The reply was a JSON object. An unparsed reply (truncated, non-JSON) is never "nothing shown". */
   parsed: boolean;
   description: string | null;
+  /** The model's whole description, when `description` is its cut: what the echo check reads (GOO-1146). */
+  modelDescription?: string;
   triggers: string[];
   beliefs: string[];
 }
@@ -92,9 +95,12 @@ export function parseRederivedProfile(raw: string): RederivedProfile {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return unparsed;
   const obj = value as Record<string, unknown>;
   const listCap = Math.min(SUGGESTION_LIMITS.maxListItems, PART_LIST_CAP);
+  const description = cleanText(obj.description, SUGGESTION_LIMITS.maxDescriptionChars);
+  const whole = cleanText(obj.description, Number.MAX_SAFE_INTEGER);
   return {
     parsed: true,
-    description: cleanText(obj.description, SUGGESTION_LIMITS.maxDescriptionChars),
+    description,
+    ...(whole !== null && whole !== description ? { modelDescription: whole } : {}),
     triggers: cleanList(obj.triggers, listCap, SUGGESTION_LIMITS.maxItemChars),
     beliefs: cleanList(obj.beliefs, listCap, SUGGESTION_LIMITS.maxItemChars),
   };
@@ -174,12 +180,31 @@ function listsEmpty(row: LockedLists): boolean {
  * expected (one sentence). Empty lists in a parsed reply are a usable answer, whether or not a
  * description is also needed, since the prompt tells the model to omit what the quotes do not show:
  * a part that needs only its lists and gets none back returns false and is not re-sent.
+ *
+ * `echoes` are the parts the roster block could show, opened beside stored, read before it
+ * (GOO-1146, names/echo.ts): a description that copies an opened one is written as that part's
+ * stored description. One no stored description may stand for is written as nothing, and is not
+ * an unusable reply either: asked again, the model would copy it again.
  */
+/**
+ * What parts.description may take for the reply (GOO-1146): checked as the model wrote it, whole,
+ * since the parser's cut of a copied description matches no form the roster showed. A copy is
+ * written as its part's stored description, or as nothing; new prose is written as parsed.
+ */
+function writtenDescription(parsed: string, whole: string | undefined, echoes: readonly EchoSource[]): string | null {
+  const model = whole ?? parsed;
+  const written = writtenDescriptionFor("rederive_part_profile", model, echoes);
+  if (written === undefined) return null;
+  if (written !== model) return written;
+  return whole === undefined ? parsed : (writtenDescriptionFor("rederive_part_profile", parsed, echoes) ?? null);
+}
+
 export async function rederivePartProfile(
   part: RederivePart,
   roster: string | null,
   fence: WriteFenceContext,
   openerDeps: OpenerDeps = {},
+  echoes: readonly EchoSource[] = [],
 ): Promise<boolean> {
   const needs = rederiveNeeds(part);
   if (!needs.description && !needs.lists) return false;
@@ -211,10 +236,12 @@ export async function rederivePartProfile(
     json: true,
   });
   const profile = parseRederivedProfile(raw);
-  const description = needs.description ? profile.description : null;
+  const modelDescription = needs.description ? profile.description : null;
+  const description = modelDescription === null ? null : writtenDescription(modelDescription, profile.modelDescription, echoes);
+  const withheld = modelDescription !== null && description === null;
   const lists = needs.lists && (profile.triggers.length > 0 || profile.beliefs.length > 0);
   if (!profile.parsed) throw new PartRebuildUnusableError();
-  if (needs.description && description === null && !lists) throw new PartRebuildUnusableError();
+  if (needs.description && description === null && !lists && !withheld) throw new PartRebuildUnusableError();
   if (description === null && !lists) return false;
 
   let written = false;
@@ -248,6 +275,6 @@ export async function rederivePartProfile(
       }
     }
   });
-  if (needs.description && description === null) throw new PartRebuildUnusableError();
+  if (needs.description && description === null && !withheld) throw new PartRebuildUnusableError();
   return written;
 }

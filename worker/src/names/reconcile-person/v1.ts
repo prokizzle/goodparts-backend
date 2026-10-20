@@ -28,7 +28,14 @@ export interface ReconcileArgs {
   kindConfidence: number;
   relationshipConfidence: number;
   context: string | null;
+  /** The model's part names, as the sealed copy takes them. */
   triggeredParts: string[];
+  /**
+   * What the plaintext column may take of them (GOO-1146): each as plainName is to name, mapped
+   * to the part's stored name when it echoes an opened one, and left out when no stored name
+   * may stand for it.
+   */
+  plainTriggeredParts: string[];
 }
 
 export interface V1Result {
@@ -54,7 +61,7 @@ export async function reconcileV1(tx: Tx, a: ReconcileArgs): Promise<V1Result | 
     select * from public.reconcile_person(
       ${a.userId}, ${a.plainName}, ${a.kind}, ${a.relationship}, ${a.valence},
       ${a.kindConfidence}, ${a.relationshipConfidence},
-      ${a.entryId}, ${a.context}, ${a.triggeredParts}
+      ${a.entryId}, ${a.context}, ${a.plainTriggeredParts}
     )
   `;
   return Array.isArray(rows) ? rows[0] : undefined;

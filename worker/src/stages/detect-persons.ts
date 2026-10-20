@@ -183,7 +183,9 @@ export function parsePersonDetection(raw: string): { persons: DetectedPerson[] }
  *
  *  `sources` is the roster the model's name is checked against for an echo (GOO-1139): plainName
  *  is what a plaintext column may take for it. Null when the echoed row stores no name, so no
- *  plaintext may be written for the mention at all. */
+ *  plaintext may be written for the mention at all. The triggered parts name parts, from the
+ *  DETECTED PARTS list analyze opened, so `foreign` (the parts) is their roster and `sources`
+ *  theirs: plainTriggeredParts keeps what a plaintext column may take (GOO-1146). */
 export function reconcileArgs(
   userId: string,
   entryId: string,
@@ -206,6 +208,7 @@ export function reconcileArgs(
     relationshipConfidence: p.relationshipConfidence,
     context: p.context.length > 0 ? p.context : null,
     triggeredParts: p.triggeredParts,
+    plainTriggeredParts: p.triggeredParts.flatMap((part) => writtenNameFor("detect_persons", part, foreign, sources) ?? []),
   };
 }
 

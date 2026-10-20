@@ -11,6 +11,7 @@ import {
   isSuggestOnlySource,
   type KnownPart,
   type PartSuggestionDraft,
+  SUGGESTION_LIMITS,
   type StoredSuggestion,
   type SuggestionOutcome,
   type SuggestionRole,
@@ -21,9 +22,10 @@ import { rethrowIfFenced } from "./entry-alive-fence.ts";
 import { verifyAndRepair } from "../sealing/dual-verify.ts";
 import { loadNameKeys, type NameKeys, type NameKeysDeps } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
-import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
+import { type OpenerDeps, openerFor, SealingKeysUnavailableError } from "../sealing/opener.ts";
 import { unionCappedText } from "../names/union-capped.ts";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
+import { type EchoSource, loadPartEchoSources, writtenNameFor } from "../names/echo.ts";
 
 /**
  * suggest-parts (GOO-785, decision 020): the post-enrichment stage that turns a suggest-only
@@ -65,6 +67,8 @@ interface ImportBatch {
 interface Settlement {
   outcome: SuggestionOutcome;
   drafts: PartSuggestionDraft[];
+  /** The parts the prompt could show, opened beside stored, for the echo check (GOO-1146). */
+  promptParts?: readonly EchoSource[];
 }
 
 interface SuggestionRow {
@@ -157,24 +161,37 @@ async function loadParts(db: any, userId: string, limit: number, openerDeps: Ope
   return (await openRows(userId, rows, PART_NAMES, openerDeps)).rows;
 }
 
-/** Context only: a failure means asking without the names, never a failed stage. */
-async function loadPartNames(userId: string, openerDeps: OpenerDeps): Promise<string[]> {
+/**
+ * Context only: a failure means asking without the names, never a failed stage. The names are
+ * opened, so every part is first read opened beside its stored plaintext (echo.ts), before the
+ * names: a suggestion that echoes one is written as the part's stored name (GOO-1146). Should
+ * that read fail (keys unavailable included), the prompt goes without names, so it shows none.
+ */
+async function loadPartNames(
+  userId: string,
+  openerDeps: OpenerDeps,
+): Promise<{ names: string[]; echoes: readonly EchoSource[] }> {
   try {
-    return (await loadParts(sql, userId, PROMPT_PART_NAMES, openerDeps)).map((p) => p.name);
+    // Before and after the names' own read, so a name sealed anew between the reads is in the
+    // second: settlement may have only these to check against (currentPartEchoes).
+    const before = await loadPartEchoSources(sql, userId, openerDeps);
+    const names = (await loadParts(sql, userId, PROMPT_PART_NAMES, openerDeps)).map((p) => p.name);
+    return { names, echoes: [...before, ...(await loadPartEchoSources(sql, userId, openerDeps))] };
   } catch (e) {
     console.warn("suggest-parts: part names unavailable; asking without them", e);
-    return [];
+    return { names: [], echoes: [] };
   }
 }
 
 async function extract(ctx: StageContext, batch: ImportBatch, openerDeps: OpenerDeps): Promise<Settlement> {
   const text = ctx.cleanedTranscript ?? ctx.transcript;
+  const prompt = await loadPartNames(ctx.userId, openerDeps);
   let raw: string;
   try {
     raw = await chat({
       model: config.models.analyze,
       system: SUGGEST_PARTS_SYSTEM,
-      user: buildSuggestUser(text, await loadPartNames(ctx.userId, openerDeps)),
+      user: buildSuggestUser(text, prompt.names),
       temperature: 0.3,
       maxTokens: 2048,
       json: true,
@@ -203,7 +220,9 @@ async function extract(ctx: StageContext, batch: ImportBatch, openerDeps: Opener
     });
     return { outcome: "unparseable", drafts: [] };
   }
-  return parsed.kind === "empty" ? { outcome: "empty", drafts: [] } : { outcome: "suggested", drafts: parsed.drafts };
+  return parsed.kind === "empty"
+    ? { outcome: "empty", drafts: [] }
+    : { outcome: "suggested", drafts: parsed.drafts, promptParts: prompt.echoes };
 }
 
 function toStored(row: SuggestionRow): StoredSuggestion {
@@ -237,7 +256,7 @@ async function writeDraft(
   batch: ImportBatch,
   entryId: string,
   draft: PartSuggestionDraft,
-  parts: KnownPart[],
+  existingPartId: string | null,
   keys: NameKeys,
 ): Promise<void> {
   // By the run's blind index (part_suggestions_run_name_bidx_key) or, until step 15 drops it, the
@@ -261,7 +280,7 @@ async function writeDraft(
   if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft, keys);
   // Dismissed: the user said no to this name, and a later entry does not reopen it.
   if (row && row.status !== "open") return;
-  const merged = mergeDraft(row ? toStored(row) : null, draft, entryId, matchExistingPart(draft.canonicalName, parts));
+  const merged = mergeDraft(row ? toStored(row) : null, draft, entryId, existingPartId);
   if (row) {
     await tx`
       update public.part_suggestions
@@ -407,6 +426,45 @@ async function linkToConfirmed(
   `;
 }
 
+/**
+ * The name part_suggestions may take for a draft (GOO-1146), or null to skip it. Checked as the
+ * model wrote it, whole: the parser's 60-character cut of a copied opened name matches no form of
+ * it. An echo becomes the part's stored name, skipped when that is past the column's 60
+ * characters (the CHECK would roll back every suggestion of the entry, and a cut would be no
+ * part's name). New output is written as parsed.
+ */
+function writtenSuggestionName(draft: PartSuggestionDraft, echoes: readonly EchoSource[]): string | null {
+  const model = draft.modelName ?? draft.name;
+  const written = writtenNameFor("suggest_parts", model, echoes);
+  if (written === null) return null;
+  if (written !== model) return fitsSuggestionName(written);
+  if (draft.modelName === undefined) return draft.name;
+  // The cut itself may land on an opened name: checked too, and its stored name bounded the same.
+  const cut = writtenNameFor("suggest_parts", draft.name, echoes);
+  return cut === null || cut === draft.name ? cut : fitsSuggestionName(cut);
+}
+
+/** A stored name part_suggestions.name can hold (char_length, as its CHECK counts), else null. */
+function fitsSuggestionName(name: string): string | null {
+  return [...name].length <= SUGGESTION_LIMITS.maxNameChars ? name : null;
+}
+
+/**
+ * The owner's parts as they stand, for the echo check, or none when the keys fail for now. The
+ * prompt's own read (Settlement.promptParts) already holds every part the model could be shown,
+ * opened beside stored, so the check still covers what it saw. Throwing instead would lose the
+ * entry's suggestions for good: post-enrichment retires its message whatever the stage did.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: postgres.js' transaction has no exported type.
+async function currentPartEchoes(tx: any, owner: string, keys: NameKeys): Promise<EchoSource[]> {
+  try {
+    return await loadPartEchoSources(tx, owner, keys.openerDeps);
+  } catch (e) {
+    if (!(e instanceof SealingKeysUnavailableError)) throw e;
+    return [];
+  }
+}
+
 async function settle(
   ctx: StageContext,
   batch: ImportBatch,
@@ -459,8 +517,20 @@ async function settle(
           canonicalName: canonicalizeName(p.name),
           aliases: p.name_aliases ?? [],
         }));
+        // The parts as they stand, then what the prompt could show (GOO-1146): a name echoing an
+        // opened one is written as that part's stored name, and its canonical is the stored
+        // name's, so a later echo finds the same row. The part is matched over the opened name.
+        const echoes = [...(await currentPartEchoes(tx, owner, keys)), ...(settlement.promptParts ?? [])];
         for (const draft of settlement.drafts) {
-          await writeDraft(tx, owner, run.id, batch, ctx.entryId, draft, parts, keys);
+          const name = writtenSuggestionName(draft, echoes);
+          if (name === null) continue;
+          const canonicalName = canonicalizeName(name);
+          if (canonicalName === "") continue;
+          // Over the opened name the model gave, whole, first; then the stored one it maps to,
+          // which is what the match roster holds when its keys failed and it read the plaintext.
+          const modelCanonical = canonicalizeName(draft.modelName ?? draft.name);
+          const existingPartId = matchExistingPart(modelCanonical, parts) ?? matchExistingPart(canonicalName, parts);
+          await writeDraft(tx, owner, run.id, batch, ctx.entryId, { ...draft, name, canonicalName }, existingPartId, keys);
         }
       }
       await tx`

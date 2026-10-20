@@ -68,7 +68,7 @@ async function callSealed(tx: Tx, a: ReconcileArgs, d: PersonDecision, keys: Nam
       p_kind => ${a.kind}::public.mention_kind, p_relationship => ${a.relationship},
       p_valence => ${a.valence}::numeric, p_kind_confidence => ${a.kindConfidence}::numeric,
       p_relationship_confidence => ${a.relationshipConfidence}::numeric, p_context => ${a.context},
-      p_triggered_parts => ${a.triggeredParts}::text[],
+      p_triggered_parts => ${a.plainTriggeredParts}::text[],
       p_target_id => ${d.target?.id ?? null}::uuid, p_target_updated_at => ${d.target?.updatedAt ?? null}::text::timestamptz,
       p_hold_rel => ${d.holdRel}, p_guard_from_id => ${d.guardFrom?.id ?? null}::uuid,
       p_guard_from_updated_at => ${d.guardFrom?.updatedAt ?? null}::text::timestamptz,

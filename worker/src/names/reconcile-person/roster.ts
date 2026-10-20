@@ -43,8 +43,10 @@ const strings = (value: unknown): string[] =>
 
 async function opened(owner: string, rows: readonly PersonRow[], openerDeps: OpenerDeps): Promise<RosterPerson[]> {
   // Opened apart: `unopened` is about the names alone (GOO-1139). A relationship that does not
-  // open says nothing about what KNOWN SUBJECTS showed of a name that did.
-  const { rows: open, unopened } = await openRows(owner, rows, PERSON_NAMES, openerDeps);
+  // open says nothing about what KNOWN SUBJECTS showed of a name that did. The names open strictly,
+  // as every echo source does: a key that may come back throws rather than mark the row unopened
+  // and drop each new name (GOO-1146).
+  const { rows: open, unopened } = await openRows(owner, rows, PERSON_NAMES, { ...openerDeps, strictKeys: true });
   const { rows: relationships } = await openRows(owner, rows, PERSON_RELATIONSHIP, openerDeps);
   return open.map((r, i) => {
     const relationship = relationships[i]?.relationship;

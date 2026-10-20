@@ -1,6 +1,7 @@
 import { config } from "./config.ts";
 import { detectCrisisSignal } from "./crisisSignal.ts";
 import { handOffMessage, sql, userExists, type ResynthesisMessage } from "./db.ts";
+import { loadPartEchoSources } from "./names/echo.ts";
 import { llmContext } from "./observability.ts";
 import { openRows } from "./sealing/open-rows.ts";
 import type { OpenerDeps } from "./sealing/opener.ts";
@@ -248,10 +249,15 @@ export async function rebuildPartsAndPersons(
   m: ResynthesisMessage,
   failures: RebuildFailures = noFailures(),
 ): Promise<RebuildFailures> {
+  // Every part the roster could show, opened beside stored, for the description echo check
+  // (GOO-1146, names/echo.ts): read before and after the roster's own read, so a value sealed anew
+  // between them is in the second.
+  const before = await loadPartEchoSources(sql, ctx.userId);
   const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
+  const echoes = [...before, ...(await loadPartEchoSources(sql, ctx.userId))];
   await perItem("rederiving_parts", ctx.userId, m.partIds, failures.partIds,
     () => loadRederiveParts(ctx.userId, m.partIds),
-    (part) => rederivePartProfile(part, roster, ctx));
+    (part) => rederivePartProfile(part, roster, ctx, {}, echoes));
   await perItem("summarizing_parts", ctx.userId, m.partIds, failures.partIds,
     () => loadParts(ctx.userId, m.partIds),
     (part) => summarizeOnePart(part, roster, ctx, { requireSummary: true }));

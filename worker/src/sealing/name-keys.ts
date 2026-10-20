@@ -21,7 +21,11 @@ import { sharedKeyring } from "./shared-keyring.ts";
  *
  * Off (`version` null, nothing indexed or sealed) while sealing is off, or when the keys cannot
  * be had: the write then takes the plaintext path and the sealer seals the row later. A failure
- * is reported by its code only.
+ * is reported by its code only. Keys that could not be had are not quite off, though: their
+ * `openerDeps` rethrow the load's failure (GOO-1146). A plain read falls back to its plaintext as
+ * it would with sealing off; a strict one (names/echo.ts) retries a failure that may pass and
+ * fails closed on one that will not, instead of taking the plaintext for what a prompt opened
+ * through the shared keyring showed.
  *
  * `forOwner(owner)` is these keys for the same user, and off for another: a claim can move the
  * entry to another account while the stage runs, and nothing may be indexed or sealed under the
@@ -77,6 +81,21 @@ function off(userId: string): NameKeys {
   return keys;
 }
 
+/** Off, but a read under these keys rethrows `cause`, the load's own failure (GOO-1146). */
+function unavailable(userId: string, cause: unknown): NameKeys {
+  const keys: NameKeys = {
+    ...off(userId),
+    openerDeps: {
+      enabled: true,
+      keysFor: async () => {
+        throw cause;
+      },
+    },
+    forOwner: (owner) => (owner === userId ? keys : off(owner)),
+  };
+  return keys;
+}
+
 function on(userId: string, current: KeySet, all: ReadonlyMap<number, KeySet>): NameKeys {
   const ordered = [current, ...[...all.values()].filter((k) => k.version !== current.version)];
   const keys: NameKeys = {
@@ -126,7 +145,7 @@ export async function loadNameKeys(userId: string, deps: NameKeysDeps = {}): Pro
     return on(userId, current, all);
   } catch (err) {
     report(err);
-    return off(userId);
+    return unavailable(userId, err);
   }
 }
 

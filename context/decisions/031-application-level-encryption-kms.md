@@ -457,25 +457,68 @@ Rules every step-10 write follows:
   such a row (`unopened`, counted by the opener whether or not a plaintext fallback exists), and
   `storedEcho` then frees only text some stored value holds; any other name is `unverified` and
   written as nothing: the mention is skipped, the merge suggestion falls back, the rename is
-  dropped. An opener with sealing off opens nothing on purpose and marks nothing.
+  dropped. An opener with sealing off opens nothing on purpose and marks nothing. That holds for
+  a value that can never open (its key missing, shredded or not preloaded, or damaged bytes). A
+  key that could not be loaded for a reason that may pass (KMS or DynamoDB refused, a network
+  fault) throws instead: the echo loads open with `strictKeys`, the opener raises
+  `SealingKeysUnavailableError` (its code only), and `processEntry` hands the entry to a fresh
+  message under the generation its claim took, held back 30 s doubling to 300 s, failing it after
+  `KEY_RETRY_LIMIT` (6) hand-offs. `preflightEchoKeys` loads the versions the user's parts and
+  persons are sealed under before the first stage, so an outage costs no model call. A malformed
+  key record or an AWS 4xx other than throttling is permanent. Failing closed through an outage
+  dropped every new name for good. In a post-enrichment stage the throw is a stage failure: the proposal stages roll back and
+  rebuild from the whole roster on the next entry, and suggest-parts checks against its prompt
+  snapshot alone (GOO-1146 PR-A).
 - **The signal.** Each write site logs `name_echo_out_of_sync` with its site and the outcome
   (`mapped`, `withheld`, `unverified`), never a name, whenever the text written is not the
   model's. In sync it never fires, so any line in the evidence window is a desynced row or a
   missed key, not a silent skip.
 - **Keys off, check off.** When the name keys fail to load, the stage degrades to plaintext
   (`loadNameKeys` returns keys off) and the echo check sees opened = stored, while the prompt
-  roster was opened through the shared keyring. Harmless while every row is in sync; before
-  GOO-1121 a stage whose keys are off should not write a model name its prompt could have shown
-  opened.
+  roster was opened through the shared keyring. *Closed by GOO-1146 PR-A, below.*
 - **Left open (follow-ups).** Free text can still quote opened names:
   - the duplicate stages' `reason`;
-  - `entry_persons.triggered_parts`, which carries part names from the opened DETECTED PARTS list;
-  - `part_suggestions.name` in suggest-parts;
+  - `entry_persons.triggered_parts`, which carries part names from the opened DETECTED PARTS list
+    (*closed by GOO-1146 PR-A*);
+  - `part_suggestions.name` in suggest-parts (*closed by GOO-1146 PR-A*);
   - memory `active_parts`, `recurring_themes` and `trigger_patterns`;
-  - a part description echoed from the roster block;
+  - a part description echoed from the roster block (*closed by GOO-1146 PR-A*);
   - prose columns: transcripts, reflections, summaries, insights.
   None writes an opened value on today's rows; each needs the same check, or stored names in its
-  prompt, before GOO-1121.
+  prompt, before GOO-1121. GOO-1146 PR-B takes the rest: a tainted answer is written sealed-only.
+
+## Implementation notes (GOO-1146 PR-A) — 2026-10-19: the name channels left after GOO-1139
+
+- **Triggered parts.** `entry_persons.triggered_parts` names parts from the DETECTED PARTS list,
+  which analyze opened. Each entry goes through the echo check against the parts (the persons as
+  the foreign roster): `ReconcileArgs.plainTriggeredParts` is what `reconcile_person`'s and
+  `reconcile_person_sealed`'s plaintext `p_triggered_parts` take. An echo becomes the part's
+  stored name, and one no stored name may stand for is left out. The sealed copy keeps the
+  model's list, as the sealed name keeps the model's name.
+- **suggest-parts.** The prompt lists opened part names, so the stage first reads every part
+  opened beside stored (the prompt snapshot, kept across the model call) and then the names. A
+  suggestion that echoes one is written as the part's stored name, and its canonical is the
+  stored name's, so a later echo finds the same row. The match to an existing part runs over the
+  opened name, then the stored one. If the snapshot cannot be read, the prompt goes without names.
+  If the parts read under the lock fails for now, the check uses the snapshot alone, which holds
+  everything the prompt could show: post-enrichment never retries, so a throw would lose the
+  entry's suggestions.
+- **Part descriptions.** The CORRECTED PARTS block shows opened descriptions, and
+  `reconcile_part_v2` writes `coalesce(p_description, ...)` on an existing part too. The echo
+  sources now carry each part's description, opened apart from the names (so a description that
+  does not open leaves the names trusted). A model description that copies an opened one (case,
+  spacing and Unicode form aside; whole, or as the block's 400-character cut), and that no stored
+  description holds, is written as that part's stored description, or as none. A paraphrase is
+  prose and belongs to PR-B. The resynthesis rederive (rederive-part-profile) shows the same
+  block, so it reads the snapshot before the roster and checks its description the same way; a
+  withheld one writes nothing and is not an unusable reply, since asking again would copy it again.
+- **Keys that could not be had are not off.** `loadNameKeys` still returns keys that index and
+  seal nothing when the load fails, but their `openerDeps` rethrow the load's failure. A plain
+  read falls back to its plaintext as before. A strict read, the echo check's, retries a failure
+  that may pass and fails closed on one that will not. Sealing switched off is still plain off.
+  The person roster detect-persons decides with is an echo source too, so its names open strictly;
+  read plainly, keys that could not be had would mark every sealed person unopened and drop each
+  new name without a retry.
 
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 

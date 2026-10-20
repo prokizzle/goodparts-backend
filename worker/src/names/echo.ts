@@ -1,6 +1,7 @@
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { MAX_DESCRIPTION_CHARS } from "../stages/parts-roster.ts";
 
 /**
  * Model output that echoes an opened name (GOO-1139, decision 031). The stages show the model
@@ -46,6 +47,11 @@ export interface EchoSource {
   readonly storedAliases: readonly string[];
   /** The row held a sealed value that did not open, so what the model was shown is not known. */
   readonly unopened?: boolean;
+  /** A part's description, opened and stored (GOO-1146): the CORRECTED PARTS block shows it. */
+  readonly openedDescription?: string | null;
+  readonly storedDescription?: string | null;
+  /** As `unopened`, for the description alone, so it does not taint the names. */
+  readonly descriptionUnopened?: boolean;
 }
 
 export type EchoVerdict =
@@ -90,7 +96,9 @@ export type EchoSite =
   | "analyze"
   | "detect_persons"
   | "detect_duplicates"
-  | "detect_rename_candidates";
+  | "detect_rename_candidates"
+  | "suggest_parts"
+  | "rederive_part_profile";
 
 type EchoOutcome = "mapped" | "withheld" | "unverified";
 
@@ -126,6 +134,47 @@ export function writtenNameFor(
   if (written !== null) reportEcho(site, "mapped");
   else reportEcho(site, storedEcho(modelName, [...sources, ...foreign]).kind === "unverified" ? "unverified" : "withheld");
   return written;
+}
+
+/** Prose compared as a model copies it: case, spacing and Unicode form aside. */
+const prose = (value: string): string => value.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** A description as a prompt can show it: in full, and cut as the roster block cuts it. */
+function shownForms(value: string | null | undefined): string[] {
+  if (typeof value !== "string" || value.trim() === "") return [];
+  const cut = Array.from(value).slice(0, MAX_DESCRIPTION_CHARS).join("");
+  return [...new Set([prose(value), prose(cut)])];
+}
+
+/**
+ * storedEcho for a part description (GOO-1146). The CORRECTED PARTS block shows opened
+ * descriptions, and reconcile_part_v2 writes `coalesce(p_description, ...)` on an existing part as
+ * well as a new one, so a copied description would reach parts.description. A paraphrase is
+ * prose, not an echo (GOO-1146's prose channels); this catches the copy, whole or as the block
+ * cut it. `stored` names the description to write.
+ */
+export function storedDescriptionEcho(model: string, sources: readonly EchoSource[]): EchoVerdict {
+  const text = prose(model);
+  if (text === "") return FREE;
+  const holds = (value: string | null | undefined) => shownForms(value).includes(text);
+  if (sources.some((s) => holds(s.storedDescription))) return FREE;
+  const hit = sources.find((s) => holds(s.openedDescription));
+  if (hit === undefined) return sources.some((s) => s.descriptionUnopened === true) ? UNVERIFIED : FREE;
+  const stored = hit.storedDescription ?? "";
+  return stored.trim() === "" ? { kind: "withheld" } : { kind: "stored", name: stored };
+}
+
+/** The description a plaintext column may take: the model's, the part's stored one, or none. */
+export function writtenDescriptionFor(
+  site: EchoSite,
+  model: string | undefined,
+  sources: readonly EchoSource[],
+): string | undefined {
+  if (model === undefined) return undefined;
+  const verdict = storedDescriptionEcho(model, sources);
+  if (verdict.kind === "free") return model;
+  reportEcho(site, verdict.kind === "stored" ? "mapped" : verdict.kind);
+  return verdict.kind === "stored" ? verdict.name : undefined;
 }
 
 const strings = (value: unknown): string[] =>
@@ -165,16 +214,36 @@ async function echoSources(
   }));
 }
 
+const PART_DESCRIPTION = { description: { table: "parts", column: "description" } } as const;
+
+interface DescribedRow extends NamedRow {
+  description: string | null;
+  description_enc: Uint8Array | null;
+}
+
 /**
  * Every part of `owner`, opened beside its stored plaintext: any of them may be in a stage's
- * prompt (the parts roster block shows every corrected part, aliases included).
+ * prompt (the parts roster block shows every corrected part, aliases and description included).
+ * The description opens apart from the names, so one that does not open leaves them trusted.
  */
 // biome-ignore lint/suspicious/noExplicitAny: postgres.js' sql and transaction share no exported type.
 export async function loadPartEchoSources(db: any, owner: string, openerDeps: OpenerDeps = {}): Promise<EchoSource[]> {
-  const rows: NamedRow[] = await db`
-    select name, name_enc, name_aliases, name_aliases_enc from public.parts where user_id = ${owner}::uuid
+  const rows: DescribedRow[] = await db`
+    select name, name_enc, name_aliases, name_aliases_enc, description, description_enc
+      from public.parts where user_id = ${owner}::uuid
   `;
-  return echoSources(owner, rows, PART_NAMES, openerDeps);
+  const sources = await echoSources(owner, rows, PART_NAMES, openerDeps);
+  if (!Array.isArray(rows)) return sources;
+  const { rows: opened, unopened } = await openRows(owner, rows, PART_DESCRIPTION, { ...openerDeps, strictKeys: true });
+  return sources.map((s, i) => {
+    const description = opened[i]?.description;
+    return {
+      ...s,
+      openedDescription: typeof description === "string" ? description : null,
+      storedDescription: rows[i]?.description ?? null,
+      descriptionUnopened: unopened[i] === true,
+    };
+  });
 }
 
 /** Every person of `owner`, opened beside its stored plaintext. */

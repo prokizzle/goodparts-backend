@@ -50,6 +50,11 @@ export type SuggestionRole = DetectedPart["roleCategory"];
 /** One candidate part from one entry, after normalisation. */
 export interface PartSuggestionDraft {
   name: string;
+  /**
+   * The model's whole name, when `name` is its cut to maxNameChars: the echo check reads it, since
+   * a cut copy of an opened name matches no form of it (GOO-1146).
+   */
+  modelName?: string;
   canonicalName: string;
   roleCategory: SuggestionRole;
   description: string | null;

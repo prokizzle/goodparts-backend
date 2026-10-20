@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
-import { NAME_ECHO_OUT_OF_SYNC } from "../names/echo.ts";
+import { type EchoSource, NAME_ECHO_OUT_OF_SYNC } from "../names/echo.ts";
 import type { RosterPerson } from "../names/reconcile-person/decide.ts";
 import { loadNameKeys } from "../sealing/name-keys.ts";
 import { type DetectedPerson, upsertPersons } from "../stages/detect-persons.ts";
@@ -113,3 +113,44 @@ describe("upsertPersons' plaintext name (GOO-1139)", () => {
     expect(echoes()).toEqual([]);
   });
 });
+
+describe("upsertPersons' plaintext triggered parts (GOO-1146)", () => {
+  let warn: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => warn.mockRestore());
+
+  /** A part whose sealed name opens to a decoy its plaintext never held. */
+  const partDecoy: EchoSource = { openedName: "Juniper", openedAliases: [], storedName: "Bramble", storedAliases: [] };
+  const partUnopened: EchoSource = { ...partDecoy, openedName: "Bramble", unopened: true };
+  const triggered = (parts: string[]): DetectedPerson => ({ ...mention("Tobias"), triggeredParts: parts });
+  /** The text[] each call bound: v1's p_triggered_parts, or the sealed call's plaintext one. */
+  const lists = (calls: { values: unknown[] }[]) =>
+    calls.map((c) => c.values.find((v) => Array.isArray(v) && v.every((x) => typeof x === "string")));
+
+  for (const mode of ["shadow", "apply"] as const) {
+    it(`${mode}: an echo of a part's opened name is written as its stored name; new output stands`, async () => {
+      const { tx, calls } = txDouble();
+      await upsertPersons(tx, "u", "e", [triggered(["juniper", "Fenwick"])], [], keys, mode, [partDecoy]);
+      expect(lists(calls)).toEqual([["Bramble", "Fenwick"]]);
+      expect(JSON.stringify(calls)).not.toMatch(/juniper/i);
+    });
+
+    it(`${mode}: with a part that did not open, only what some stored value holds is written`, async () => {
+      const { tx, calls } = txDouble();
+      // Tobias is a stored person, so the mention itself stays free.
+      const tobias: RosterPerson = { ...decoy, id: "t", name: "Tobias", canonical: canonicalizeName("Tobias"), storedName: "Tobias" };
+      await upsertPersons(tx, "u", "e", [triggered(["Fenwick", "bramble"])], [tobias], keys, mode, [partUnopened]);
+      expect(lists(calls)).toEqual([["bramble"]]);
+    });
+  }
+
+  it("on rows in sync the list is written as the model gave it", async () => {
+    const inSync: EchoSource = { openedName: "Bramble", openedAliases: [], storedName: "Bramble", storedAliases: [] };
+    const { tx, calls } = txDouble();
+    await upsertPersons(tx, "u", "e", [triggered(["bramble", "Fenwick"])], [], keys, "shadow", [inSync]);
+    expect(lists(calls)).toEqual([["bramble", "Fenwick"]]);
+  });
+});
+

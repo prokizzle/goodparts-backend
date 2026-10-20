@@ -149,6 +149,38 @@ describeDb("opened values never reach a plaintext column: analyze", () => {
     ...(await sql<{ name: string }[]>`select name from public.entry_parts where user_id = ${fx.userId}`).map((r) => r.name),
   ];
 
+  it("writes a copied opened description as its part's stored text, and new prose as it is (GOO-1146)", async () => {
+    const guard = await insertPart("Plain Guard");
+    const critic = await insertPart("Plain Critic");
+    await sql`update public.parts set description = 'Keeps watch at night.' where id = ${guard}`;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnly("parts", "description", guard, `${DECOY} guard of the gate.`);
+    vi.mocked(chat).mockResolvedValue(
+      JSON.stringify({
+        title: "A Long Evening",
+        mood: { primary: "tense", score: 4 },
+        themes: ["work"],
+        summary: "You noticed a voice pushing you.",
+        parts: [
+          { name: "Plain Critic", roleCategory: "MANAGER", description: `${DECOY} GUARD of the gate.` },
+          { name: "Fresh Voice", roleCategory: "MANAGER", description: "Hums while it works." },
+        ],
+      }),
+    );
+
+    await analyzeStage.run(ctx());
+
+    const rows = await sql<{ id: string; name: string; description: string | null }[]>`
+      select id, name, description from public.parts where user_id = ${fx.userId} order by name
+    `;
+    expect(rows.map((r) => [r.name, r.description])).toEqual([
+      ["Fresh Voice", "Hums while it works."],
+      ["Plain Critic", "Keeps watch at night."],
+      ["Plain Guard", "Keeps watch at night."],
+    ]);
+    expect(rows.find((r) => r.name === "Plain Critic")?.id).toBe(critic);
+  });
+
   it("reconciles a no-label echo of an opened part name under the part's stored name (GOO-1139)", async () => {
     const editor = await insertPart("Plain Vigilant Editor");
     await sealUser(sql, keyring, fx.userId);
