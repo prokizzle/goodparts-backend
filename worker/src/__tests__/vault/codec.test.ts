@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
+import { AwsJsonError } from "../../crypto/aws-json.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sealText } from "../../crypto/field.ts";
-import { createSealedCodec, type FieldCodec, openRows, plaintextCodec, type RowShape } from "../../vault/codec.ts";
+import {
+  createSealedCodec,
+  exportCodecFor,
+  type FieldCodec,
+  openRows,
+  plaintextCodec,
+  type RowShape,
+} from "../../vault/codec.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
 import { FakeKeyStore, FakeKms, USER_A, USER_B } from "../crypto/fakes.ts";
 
@@ -208,3 +216,63 @@ describe("openRows", () => {
     await expect(openRows(failing, ENTRY_SHAPE, USER_A, [{ title: "t" }])).rejects.toBeInstanceOf(VaultHttpError);
   });
 });
+
+describe("exportCodecFor (GOO-1153)", () => {
+  it("is the plaintext codec while sealing is off, and builds no keyring", () => {
+    let built = 0;
+    expect(
+      exportCodecFor(false, () => {
+        built++;
+        return rig().keyring;
+      }),
+    ).toBe(plaintextCodec);
+    expect(built).toBe(0);
+  });
+
+  it("opens sealed values under the caller's key while sealing is on", async () => {
+    const { keyring } = rig();
+    const sealed = await sealFor(keyring, USER_A, "entries", "summary", SECRET_TEXT);
+    const codec = exportCodecFor(true, () => keyring);
+    await expect(
+      codec.openField({ table: "entries", column: "summary", userId: USER_A, plaintext: null, sealed }),
+    ).resolves.toBe(SECRET_TEXT);
+  });
+});
+
+describe("sealedCodec when the keys cannot be had (GOO-1153)", () => {
+  /** A key store whose reads fail with `err`, after the value was sealed. */
+  async function failingAfterSeal(err: Error) {
+    const kms = new FakeKms();
+    const store = new FakeKeyStore();
+    const sealer = new Keyring({ kms, store });
+    const sealed = await sealFor(sealer, USER_A, "entries", "summary", SECRET_TEXT);
+    const reader = new Keyring({
+      kms,
+      store: Object.assign(Object.create(store), {
+        get: async () => {
+          throw err;
+        },
+      }),
+    });
+    return { codec: createSealedCodec(reader), sealed };
+  }
+
+  it("answers 503 for a failure that may pass, so the caller retries rather than reads it as unreadable", async () => {
+    const { codec, sealed } = await failingAfterSeal(new AwsJsonError("dynamodb", "GetItem", 500, "InternalServerError"));
+    const err = await caught(codec.openField({ table: "entries", column: "summary", userId: USER_A, plaintext: null, sealed }));
+    expect([err.status, err.code]).toEqual([503, "upstream_unavailable"]);
+  });
+
+  it("is decrypt_failed for a refusal no retry mends", async () => {
+    const { codec, sealed } = await failingAfterSeal(new AwsJsonError("kms", "Decrypt", 400, "AccessDeniedException"));
+    const err = await caught(codec.openField({ table: "entries", column: "summary", userId: USER_A, plaintext: null, sealed }));
+    expect([err.status, err.code]).toEqual([500, "decrypt_failed"]);
+  });
+
+  it("is decrypt_failed for a header that is not a field's", async () => {
+    const { codec } = rig();
+    const err = await caught(codec.openField({ table: "entries", column: "summary", userId: USER_A, plaintext: null, sealed: "\\x09" }));
+    expect([err.status, err.code]).toEqual([500, "decrypt_failed"]);
+  });
+});
+

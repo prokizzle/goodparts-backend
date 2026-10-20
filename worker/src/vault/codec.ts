@@ -10,11 +10,12 @@
  *
  * Failures carry a code only: a value that will not open is 500 `decrypt_failed` (whatever the
  * reason: another user's ciphertext, the wrong column, tampering); a crypto-shredded user is
- * 410 `gone`.
+ * 410 `gone`; keys that cannot be had for now are 503 `upstream_unavailable`.
  */
-import { KeyShreddedError } from "../crypto/errors.ts";
+import { FieldOpenError, KeyShreddedError } from "../crypto/errors.ts";
 import { openText } from "../crypto/field.ts";
 import type { Keyring } from "../crypto/keyring.ts";
+import { isPermanentKeyFailure } from "../sealing/opener.ts";
 import { VaultHttpError } from "./errors.ts";
 
 export interface OpenFieldInput {
@@ -67,6 +68,12 @@ export function createSealedCodec(keyring: Keyring): FieldCodec {
         text = openText(keys, { table, column }, field);
       } catch (err) {
         if (err instanceof KeyShreddedError) throw new VaultHttpError(410, "gone");
+        // Keys that could not be had for now (KMS or DynamoDB throttled or down, a network fault):
+        // the value is not known to be unreadable, so the caller retries (GOO-1153). A bad header,
+        // a value that does not authenticate, or a refusal no retry mends is decrypt_failed.
+        if (!(err instanceof VaultHttpError || err instanceof FieldOpenError || isPermanentKeyFailure(err))) {
+          throw new VaultHttpError(503, "upstream_unavailable");
+        }
         throw decryptFailed();
       }
       if (encoding !== "json") return text;
@@ -77,6 +84,15 @@ export function createSealedCodec(keyring: Keyring): FieldCodec {
       }
     },
   };
+}
+
+/**
+ * The codec the export opens with (GOO-1153, export.ts): the sealed codec over the process's
+ * keyring while sealing is on, else the plaintext one. The vault's reads keep `plaintextCodec`
+ * until their select lists carry the `_enc` siblings (step 13).
+ */
+export function exportCodecFor(sealingEnabled: boolean, keyring: () => Keyring): FieldCodec {
+  return sealingEnabled ? createSealedCodec(keyring()) : plaintextCodec;
 }
 
 /** Which columns of a table (and of its embeds) are content. */

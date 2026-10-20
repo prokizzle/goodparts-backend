@@ -203,8 +203,8 @@ select is(
     where v = '42501 app_not_allowed'),
   '{}'::text[],
   'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 30,
-  'B covered all 30 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches)');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 31,
+  'B covered all 31 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches, GOO-1153 export_account_data_sealed)');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);
@@ -225,7 +225,8 @@ insert into goo856_destructive values
   ($$ select public.claim_anonymous_data('0a856000-0000-0000-0000-0000000000a2') $$),
   ($$ select public.create_merge_claim() $$),
   ($$ select public.delete_claimed_anonymous_accounts(array['0a856000-0000-0000-0000-0000000000a2']::uuid[]) $$),
-  ($$ select public.export_account_data() $$);
+  ($$ select public.export_account_data() $$),
+  ($$ select public.export_account_data_sealed() $$);
 grant select on goo856_destructive to authenticated;
 
 select is(
@@ -236,8 +237,8 @@ select is(
           not in ('42501 oauth_client_refused', '42501 export_refused_for_connector',
                   '42501 connector_revoke_refused_for_connector')),
   '{}'::text[],
-  'every destructive or account RPC refuses both connector tokens (17 overloads x 2 fixtures)');
-select is((select count(*)::int from goo856_destructive), 17, 'C covered all 17 not-connector overloads');
+  'every destructive or account RPC refuses both connector tokens (18 overloads x 2 fixtures)');
+select is((select count(*)::int from goo856_destructive), 18, 'C covered all 18 not-connector overloads');
 reset role;
 select is((select count(*)::int from auth.users where id = '0a856000-0000-0000-0000-0000000000a1'), 1,
   'the refused delete_account left the account in place');

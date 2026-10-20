@@ -19,6 +19,7 @@ interface RigOptions {
   auth?: AuthResult;
   answer?: (req: RecordedRequest) => FakeAnswer | Promise<FakeAnswer>;
   codec?: FieldCodec;
+  exportCodec?: FieldCodec;
   limiters?: ReturnType<typeof createVaultLimiters>;
 }
 
@@ -33,6 +34,7 @@ function rig(options: RigOptions = {}) {
     },
     postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fake.fetch }),
     codec: options.codec ?? plaintextCodec,
+    ...(options.exportCodec ? { exportCodec: options.exportCodec } : {}),
     limiters: options.limiters ?? createVaultLimiters(() => NOW_MS),
     now: () => NOW_MS,
     log: (event, fields) => logs.push({ event, ...fields }),
@@ -366,17 +368,62 @@ describe("GET /vault/v1/visits", () => {
 describe("POST /vault/v1/export", () => {
   const exportCall = { method: "POST", url: "/vault/v1/export" } as const;
 
-  it("calls export_account_data with the caller's JWT and expected uid, and returns the document", async () => {
+  it("calls export_account_data_sealed with the caller's JWT and expected uid, and returns the document", async () => {
     const doc = { format: "goodparts-account-export", format_version: 1, account: { id: USER_A }, entries: [] };
     const { call, requests } = rig({ answer: () => ({ status: 200, body: doc }) });
     const res = await call(exportCall);
     expect(res.status).toBe(200);
     expect(json(res)).toEqual(doc);
     const req = only(requests);
-    expect(req.url.pathname).toBe("/rest/v1/rpc/export_account_data");
+    expect(req.url.pathname).toBe("/rest/v1/rpc/export_account_data_sealed");
     expect(req.body).toBe("{}");
     expect(req.headers["x-goodparts-expected-uid"]).toBe(USER_A);
     expect(req.headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("opens each sealed value through the export codec and drops the siblings (GOO-1153)", async () => {
+    const doc = {
+      format: "goodparts-account-export",
+      entries: [{ id: ID, summary: null, summary_enc: "\\x01", title: "Plain title", key_version: 1 }],
+    };
+    const seen: unknown[] = [];
+    const exportCodec: FieldCodec = {
+      async openField(input) {
+        seen.push([input.table, input.column, input.userId, input.sealed]);
+        return input.column === "summary" ? "A sealed-only summary." : input.plaintext;
+      },
+    };
+    const { call } = rig({ answer: () => ({ status: 200, body: doc }), exportCodec });
+    const res = await call(exportCall);
+    expect(res.status).toBe(200);
+    expect(json(res)).toEqual({
+      format: "goodparts-account-export",
+      entries: [{ id: ID, summary: "A sealed-only summary.", title: "Plain title" }],
+    });
+    expect(seen).toContainEqual(["entries", "summary", USER_A, "\\x01"]);
+  });
+
+  it("names a value that did not open and has no plaintext, in `unreadable` (GOO-1153)", async () => {
+    const doc = { entries: [{ id: ID, summary: null, summary_enc: "\\x01", key_version: 1 }] };
+    const exportCodec: FieldCodec = {
+      async openField(input) {
+        if (input.sealed !== undefined) throw new VaultHttpError(500, "decrypt_failed");
+        return input.plaintext;
+      },
+    };
+    const { call } = rig({ answer: () => ({ status: 200, body: doc }), exportCodec });
+    const res = await call(exportCall);
+    expect(res.status).toBe(200);
+    expect(json(res)).toEqual({
+      entries: [{ id: ID, summary: null }],
+      unreadable: [{ section: "entries", id: ID, column: "summary", reason: "does_not_open" }],
+    });
+  });
+
+  it("answers 502 when the RPC returns something other than a document", async () => {
+    const { call } = rig({ answer: () => ({ status: 200, body: [] }) });
+    const res = await call(exportCall);
+    expect([res.status, json(res)]).toEqual([502, { error: "upstream_rejected" }]);
   });
 
   it("accepts an empty JSON object body", async () => {

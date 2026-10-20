@@ -9,7 +9,7 @@
  *   GET  /vault/v1/insights         active, newest first        ?limit&cursor
  *   GET  /vault/v1/prompts          open, by priority           ?limit&cursor
  *   GET  /vault/v1/visits           list_visits RPC             ?limit&part_id&kind
- *   POST /vault/v1/export           export_account_data RPC     body: {} or empty
+ *   POST /vault/v1/export           export_account_data_sealed  body: {} or empty (opened, export.ts)
  *   POST, the writes                see writes.ts               body: a JSON object
  *
  * Order per request: per-IP bucket, route match (an unknown path is the same bare 404 as any
@@ -32,6 +32,7 @@ import { bearerToken, type TokenVerifier } from "./auth.ts";
 import { type FieldCodec, openRows } from "./codec.ts";
 import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.ts";
 import { invalidRequest, VaultHttpError } from "./errors.ts";
+import { openExport } from "./export.ts";
 import { maxBodyBytesFor, parseLimit, type VaultLimiters, vaultPathname } from "./limits.ts";
 import type { VaultLog } from "./log.ts";
 import type { PostgrestClient } from "./postgrest.ts";
@@ -95,6 +96,11 @@ export interface VaultDeps {
   readonly verify: TokenVerifier;
   readonly postgrest: PostgrestClient;
   readonly codec: FieldCodec;
+  /**
+   * Opens the export's sealed values (GOO-1153, export.ts). The production vault passes a sealed
+   * codec here while sealing is on, before its reads switch over; defaults to `codec`.
+   */
+  readonly exportCodec?: FieldCodec;
   readonly limiters: VaultLimiters;
   readonly now: () => number;
   readonly log: VaultLog;
@@ -166,6 +172,7 @@ function checkParams(params: URLSearchParams, allowed: readonly string[]): void 
 
 export function createVaultHandler(deps: VaultDeps): VaultHandler {
   const { postgrest, codec } = deps;
+  const exportCodec = deps.exportCodec ?? codec;
   /** Admissions this handler issued, with their route and whether its bucket is spent. */
   const issued = new WeakMap<Admission, { readonly route: Route; routeBucketTaken: boolean }>();
   const writes = createWriteActions(postgrest, codec);
@@ -213,8 +220,14 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     return { items: await openRows(codec, VISIT_SHAPE, caller.sub, rows), next_cursor: null };
   };
 
-  const exportAccount: Action = async ({ caller }) =>
-    postgrest.rpc(caller.token, "export_account_data", {}, { [EXPECTED_CALLER_HEADER]: caller.sub });
+  // The document with its sealed siblings (export_account_data_sealed), each sealed value opened
+  // under the caller's key; a value that opens to nothing it can show is named (GOO-1153).
+  const exportAccount: Action = async ({ caller }) => {
+    const doc = await postgrest.rpc(caller.token, "export_account_data_sealed", {}, { [EXPECTED_CALLER_HEADER]: caller.sub });
+    if (typeof doc !== "object" || doc === null || Array.isArray(doc)) throw new VaultHttpError(502, "upstream_rejected");
+    const { document, unreadable } = await openExport(exportCodec, caller.sub, doc as Record<string, unknown>);
+    return unreadable.length === 0 ? document : { ...document, unreadable };
+  };
 
   const read = (action: Action, params: readonly string[] = []): Route => ({ params, action, body: "none" });
   const write = (action: WriteAction, bucket?: "import"): Route => ({

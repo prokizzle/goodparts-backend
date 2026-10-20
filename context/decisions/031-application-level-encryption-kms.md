@@ -520,6 +520,51 @@ Rules every step-10 write follows:
   read plainly, keys that could not be had would mark every sealed person unopened and drop each
   new name without a retry.
 
+## Implementation notes (GOO-1153) — 2026-10-20: the export opens sealed values
+
+- **Why now.** `export_account_data()` exports the plaintext columns and drops every `_enc`. That
+  is the whole account while every stored row opens to its plaintext. A value written sealed-only
+  (the vault's sealed writes, GOO-1121; a tainted model answer, GOO-1146 PR-B) would export as
+  null, and Art. 15 (strictest reading) asks for a complete copy. This lands first.
+- **The path: the vault opens the database's document.** `export_account_data_sealed()` is
+  `export_account_data()` with each sealed sibling and the row's `key_version` kept, in every
+  section and in `part_merge_history`'s snapshot rows. Embeddings, their hashes, the sealed
+  embedding, blind indexes and the device token are still dropped. Its body is the live
+  `export_account_data()` body with two changes, the name and the drop list, so the reads and the
+  refusals are the same. `POST /vault/v1/export` calls it with the caller's JWT and opens each
+  sealed text and json field under the caller's key (`vault/export.ts`), using `SEALED_TABLES` for
+  which columns are sealed; the snapshot is opened whole and then each row in it under its own
+  table. The siblings and `key_version` are removed, so the document has `export_account_data()`'s
+  shape. Chosen over the vault composing the export from its own queries: one list of sections,
+  in SQL, behind the export-coverage pgTAP.
+- **Keeping the two equal.** A migration that changes `export_account_data()` must change
+  `export_account_data_sealed()` the same way. `export_account_data_sealed_test.sql` holds them
+  equal (the sealed document with every `_enc` and `key_version` stripped is the plaintext one,
+  less the plaintext one's `unreadable` and `note`),
+  and `export-opens-sealed.integration.test.ts` holds the opened export equal to the plaintext one
+  on in-sync rows across every sealed table.
+- **A value that does not open.** It falls back to its plaintext, as every worker read does until
+  step 15. One with no plaintext either is never exported as an empty value: it is null and named
+  in a top-level `unreadable` list (`{section, id, column, reason: "does_not_open"}`, dotted into
+  the snapshot). Nick chose this over refusing the whole export (2026-10-20). So is a
+  sealed copy nothing could open (sealing off), and a snapshot whose plaintext is the SQL's `{}`
+  placeholder. A crypto-shredded account is 410 `gone`. Keys that cannot be had for now (KMS or
+  DynamoDB throttled or down, a network fault) are not "unreadable": the sealed codec answers 503
+  `upstream_unavailable` and the export fails at the first one, so the user retries and an outage
+  never stalls the export field by field.
+- **The codec.** The export opens with the sealed codec over the process keyring while sealing is
+  on (`exportCodecFor`); the vault's list and detail reads keep `plaintextCodec` until their select
+  lists carry the `_enc` siblings (step 13).
+- **Old bundles.** The app calls `export_account_data()` directly until GOO-1034 moves it to the
+  vault route. That export cannot open anything, so it names what it leaves out (Nick, 2026-10-20,
+  over refusing those accounts' exports or holding sealed-only writes until GOO-1034's OTA is
+  adopted): each sealed-only value, a row's or one inside a merge snapshot, is null and listed in
+  the same top-level `unreadable` list with reason `sealed_only`, and a `note` says the app must be
+  updated for the full copy. Neither key appears while the account has no sealed-only value. The
+  app writes the document to the file as it came and shows none of it, so this is no new app copy.
+- **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
+  `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
+
 ## Implementation notes (GOO-1032) — 2026-10-16: step 11, entry writes and import
 
 - **The vault validates, and the RPCs still write the plaintext.** Each write route runs, in

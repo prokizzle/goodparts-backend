@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-20 — The data export opens sealed values (GOO-1153)
+
+- Migration: `export_account_data_sealed()`, `export_account_data()` with each sealed sibling and
+  the row's `key_version` kept (embeddings, blind indexes and the device token still dropped). Its
+  body is the live `export_account_data()` body with a new name and drop list; pgTAP holds the two
+  equal. `authenticated` and `service_role` may execute it; the app RPC registries list it.
+- Vault: `POST /vault/v1/export` calls it and opens every sealed text and json field under the
+  caller's key (`vault/export.ts`, by `SEALED_TABLES`), the merge snapshot and the rows inside it
+  included, then drops the siblings, so the document keeps `export_account_data()`'s shape. A value
+  that does not open falls back to its plaintext; with none it exports as null and is named in
+  `unreadable` (reason `does_not_open`). Keys that cannot be had for now fail the export with 503 `upstream_unavailable`
+  (the sealed codec now tells them from a value that will not open). The export uses the sealed
+  codec while sealing is on (`exportCodecFor`); the reads are unchanged.
+- Tests: pgTAP `export_account_data_sealed_test.sql` (13), unit `vault/export.test.ts`, route and
+  codec cases, and `export-opens-sealed.integration.test.ts`: a sealed-only summary exports opened,
+  in-sync rows across every sealed table export exactly as `export_account_data()`, and an
+  unopenable value is named. Merge before the worker deploy: nothing calls the function until then.
+- Migration: `export_account_data()`, which old bundles call directly, names each sealed-only value
+  it cannot open in a top-level `unreadable` list (reason `sealed_only`, snapshot rows included)
+  with a `note` that the app must be updated for the full copy; neither key appears otherwise.
+  Both exports are `format_version` 2. pgTAP `export_account_data_sealed_only_test.sql` (12); the
+  equality test compares the plaintext export without those two keys. Decision 031 records Nick's
+  2026-10-20 choices in place of the OTA-adoption condition.
+
 ## 2026-10-19 — The name channels GOO-1139 left: triggered parts, suggestions, descriptions, keys off (GOO-1146 PR-A)
 
 - detect-persons: each triggered part goes through the echo check against the parts;

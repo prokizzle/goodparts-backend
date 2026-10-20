@@ -11,7 +11,9 @@
 import type http from "node:http";
 import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
 import { createTokenVerifier, jwksUrl } from "./auth.ts";
-import { plaintextCodec } from "./codec.ts";
+import { isSealingEnabled } from "../sealing/enabled.ts";
+import { sharedKeyring } from "../sealing/shared-keyring.ts";
+import { exportCodecFor, plaintextCodec } from "./codec.ts";
 import { isVaultEnabled, readVaultConfig, type VaultEnv } from "./config.ts";
 import {
   BodyBudget,
@@ -214,6 +216,8 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     }),
     codec: plaintextCodec,
+    // The export opens sealed values now (GOO-1153); the reads switch at step 13.
+    exportCodec: exportCodecFor(isSealingEnabled(), sharedKeyring),
     limiters,
     now,
     log,

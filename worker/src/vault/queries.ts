@@ -11,7 +11,7 @@
  * - insights: journalInsights.ts `INSIGHT_SELECT`, with its server-side expiry filter.
  * - prompts: journalPrompts.ts `loadPrompts` (open prompts only).
  * - visits: journalVisits.ts, through the `list_visits` RPC (part_visits has no table grant).
- * - export: accountExport.ts, through the `export_account_data` RPC.
+ * - export: accountExport.ts, through the `export_account_data_sealed` RPC, opened in export.ts.
  *
  * Each list orders on a unique key (an `id` tiebreak is added where the app had none) so
  * keyset paging is exact.

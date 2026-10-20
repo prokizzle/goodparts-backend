@@ -144,6 +144,7 @@ select set_eq(
     'delete_app_data(text)',
     'delete_claimed_anonymous_accounts(uuid[])',
     'export_account_data()',
+    'export_account_data_sealed()',
     'grant_consent(text,text,text,text,text,text,timestamp with time zone,timestamp with time zone)',
     'my_consents(uuid)',
     'my_rights_requests()',
@@ -241,11 +242,12 @@ select is(
   (select array_agg(p.proname::text order by p.proname)
      from pg_proc p
     where p.oid in ('public.delete_app_data(text)'::regprocedure, 'public.export_account_data()'::regprocedure,
+                    'public.export_account_data_sealed()'::regprocedure,
                     'public.revoke_connector_sharing(text)'::regprocedure)
       and p.prosrc ~ 'if \(auth\.jwt\(\) ->> ''client_id''\) is not null then\s+raise exception'
       and p.prosrc !~ 'private\.refuse_connector\('),
-  array['delete_app_data', 'export_account_data', 'revoke_connector_sharing'],
-  'delete_app_data, export_account_data and revoke_connector_sharing keep their own client_id refusals');
+  array['delete_app_data', 'export_account_data', 'export_account_data_sealed', 'revoke_connector_sharing'],
+  'delete_app_data, both exports and revoke_connector_sharing keep their own client_id refusals');
 
 -- 5. The helpers ---------------------------------------------------------------------------------
 select is(

@@ -141,7 +141,7 @@ select is(
 
 select is(
   (select doc->>'format' || ' v' || (doc->>'format_version') from _alice),
-  'goodparts-account-export v1', 'the export names its format and version');
+  'goodparts-account-export v2', 'the export names its format and version');
 
 select is(
   (select (doc->'account') - 'created_at' from _alice),

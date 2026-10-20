@@ -270,6 +270,9 @@ select set_eq(
        -- GOO-892: the account export. Reads by auth.uid() alone, asserts the expected caller and
        -- refuses a connector token; it writes nothing.
        ('export_account_data()',                             'authenticated'),
+       -- GOO-1153: the same export with each sealed sibling kept, for the vault to open under
+       -- the caller's key. Made from export_account_data()'s body: the same reads and refusals.
+       ('export_account_data_sealed()',                      'authenticated'),
        -- GOO-935: the liveness predicate the *_connector_session_live policies call. It answers
        -- only about the caller's own token (auth.jwt(), auth.uid()) and returns a boolean.
        ('connector_session_live()',                          'authenticated'),
