@@ -385,7 +385,7 @@ async function eraseArtifact(row: DeletionRegisterRow, deadline: number): Promis
     case "claim_rekey":
       if (!isSealingEnabled()) return "skipped";
       // The pass's deadline, so ten sweeps cannot hold the polling loop (GOO-1035 review).
-      return rekeyClaim(row.userId, keyErasure(), deadline);
+      return rekeyClaim({ sourceId: row.artifactRef, destinationId: row.userId }, keyErasure(), deadline);
     case "posthog_person_if_orphan": {
       if (!isPostHogErasureConfigured()) {
         warnUnconfiguredOnce("posthog_person_if_orphan");

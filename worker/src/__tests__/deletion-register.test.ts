@@ -1104,13 +1104,13 @@ describe("drainDeletionRegister — content keys (GOO-1035)", () => {
     expect(markDeletionErased).toHaveBeenCalledWith(41);
   });
 
-  it("rekeys a claim for its destination (user_id), not its source (the ref)", async () => {
+  it("rekeys a claim for its destination (user_id), rehashing from its source (the ref)", async () => {
     vi.mocked(isSealingEnabled).mockReturnValue(true);
     vi.mocked(readOutstandingDeletions).mockResolvedValue([
       row({ id: 42, userId: DESTINATION, artifactKind: "claim_rekey", artifactRef: SOURCE }),
     ]);
     await drainDeletionRegister();
-    expect(rekeyClaim).toHaveBeenCalledWith(DESTINATION, { live: true }, expect.any(Number));
+    expect(rekeyClaim).toHaveBeenCalledWith({ sourceId: SOURCE, destinationId: DESTINATION }, { live: true }, expect.any(Number));
     expect(markDeletionErased).toHaveBeenCalledWith(42);
   });
 

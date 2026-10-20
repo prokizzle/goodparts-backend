@@ -615,7 +615,13 @@ suggestion refill. Nick decided the plan on 2026-10-18 (GOO-1132):
 2. **PR2 (GOO-1123): the rekey recomputes the embedding hash.** `rekeyClaim` sets
    `embedding_1024_hash` on re-owned parts and persons to HMAC(destination `k_hash`, embed text),
    from both keyrings. The hash stays out of `seal_guard`'s arguments: rule C would raise on the
-   first seal of a row that already has one.
+   first seal of a row that already has one. Built (`sealing/claim-rehash.ts`): it runs on the
+   pass that finishes the rekey, while the `claim_rekey` row still holds the source's key. It
+   rewrites only a hash equal to HMAC(source `k_hash`, text) under one of the source's live
+   versions, and never creates a key for the source. It shares the drain pass's deadline, in
+   chunks under the sealer's timeouts; out of time, the rekey stays outstanding for the next pass.
+   A failed table logs `claim_rehash_failed`, and the rekey still completes, since a stale hash
+   only costs a re-embed.
 3. **Before step 15.** The seal guard keeps the source's sealed values on a re-own the claim
    marks, and the rekey opens them with the source's key. The worker then builds the part,
    person and refill maps from opened names, applies them through the PR1 functions, and reseals

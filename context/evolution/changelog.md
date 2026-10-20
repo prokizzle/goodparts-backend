@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-19 — The claim rekey moves embedding hashes to the claimer's key (GOO-1132 PR2, GOO-1123)
+
+- Worker: when a `claim_rekey` finishes, `rekeyClaim` rewrites each of the destination's parts and
+  persons whose `embedding_1024_hash` is HMAC(source k_hash, embed text), under any of the source's
+  live key versions, to HMAC(destination k_hash, text) (`sealing/claim-rehash.ts`). A claim's
+  re-owned rows kept the anonymous source's keyed hash, against decision 031's rule, and each cost
+  one re-embed on the claimer's next duplicate run. The destination's own hashes, legacy sha256
+  ones and hashes of since-edited text are left alone; the update matches the hash it read.
+- The source's keys come from `liveVersions` and `keysFor`, which never create a key for the
+  source. The rehash runs while the `claim_rekey` row still holds back the source's `content_key`
+  shred, so the source's key is there to check against. It shares the drain pass's deadline: rows
+  go in id-ordered chunks of 100, each read and each batched UPDATE in a short transaction under the
+  sealer's lock and statement timeouts, with no KMS call inside one. A rehash out of time leaves the
+  rekey `skipped`, uncharged and still holding the key, for the next pass. A table that fails logs
+  `claim_rehash_failed` with the table and a sanitized cause, and the rekey still completes, since a
+  stale hash only costs a re-embed.
+- `rekeyClaim` takes `{ sourceId, destinationId }`; the drain passes the row's ref as the source.
+  The hash stays out of `seal_guard`'s arguments: rule C would raise on the first seal of a row that
+  already holds one.
+
 ## 2026-10-18 — Model output that echoes an opened name is written as the stored name (GOO-1139)
 
 - `names/echo.ts`: a model name that canonically equals an opened part or person name or alias,
@@ -56,7 +76,6 @@
   proposals stay, and each run rebuilds them from the whole roster on the next entry.
   The person roster also opens `relationship` apart from the names, so a relationship that does
   not open no longer marks the row's names unopened.
-
 ## 2026-10-19 — The claim folds through an explicit map (GOO-1132, encryption 14b/17 PR1)
 
 - Migration `claim_folds_through_a_map`: the part fold, the person fold and the "adds to"

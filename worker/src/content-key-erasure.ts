@@ -1,6 +1,7 @@
 import { AwsJsonError } from "./crypto/aws-json.ts";
 import { type ClaimRekeyState, claimRekeyState, sql } from "./db.ts";
 import { isTransientConnectionError } from "./db-transient.ts";
+import { rehashClaimedEmbeddings } from "./sealing/claim-rehash.ts";
 import { SEAL_CHUNK_ROWS, sealUser, type UserSealResult } from "./sealing/sealer.ts";
 import { sharedKeyring } from "./sealing/shared-keyring.ts";
 import { isUuid } from "./util.ts";
@@ -48,6 +49,7 @@ export const CLAIM_REKEY_MAX_SWEEPS = 10;
 /** Logged when a content_key reaches the drain while a blocked claim_rekey holds it back. */
 export const CLAIM_REKEY_BLOCKED_CODE = "claim_rekey_blocked";
 
+
 export type KeyErasureOutcome = "erased" | "skipped";
 
 export interface KeyErasureDeps {
@@ -57,6 +59,18 @@ export interface KeyErasureDeps {
   readonly seal: (userId: string, deadline: number) => Promise<UserSealResult>;
   /** The claim_rekey owed for this source: none, open (being retried), or blocked (past the ceiling). */
   readonly claimRekey: (sourceId: string) => Promise<ClaimRekeyState>;
+  /**
+   * Rewrite the destination's embedding hashes keyed under the source's k_hash (claim-rehash.ts),
+   * stopping at `deadline`. True when it finished; false when time ran out first. A table that
+   * fails is logged and counted as finished there, never thrown: a stale hash only costs a re-embed.
+   */
+  readonly rehash: (sourceId: string, destinationId: string, deadline: number) => Promise<boolean>;
+}
+
+/** A claim_rekey row: ref = the claimed anonymous source, user_id = the destination. */
+export interface ClaimRekey {
+  readonly sourceId: string;
+  readonly destinationId: string;
 }
 
 /** A rekey sweep sealed nothing, and rows it never read may still be pending: charged and retried. */
@@ -141,7 +155,13 @@ function refusalCodes(result: UserSealResult): string {
 }
 
 /**
- * Reseal the rows a claim moved to `destinationId`, until none is pending.
+ * Reseal the rows a claim moved to `destinationId`, until none is pending, then move the claim's
+ * embedding hashes from the source's k_hash to the destination's (GOO-1123, folded into GOO-1132).
+ * The rehash runs on the pass that finishes the rekey, while the source's key still exists: this
+ * row holds back the source's content_key shred until it is erased. It shares the pass's deadline;
+ * one that runs out of time leaves the rekey 'skipped', uncharged, for the next pass. It is
+ * best-effort otherwise, as a stale hash only costs a re-embed, so a failed table never holds the
+ * rekey or the shred.
  *
  * `deadline` is the drain pass's (deletion-register.ts): a rekey may run ten sweeps, and the
  * drain shares the worker's polling loop with transcription and the entry pipeline. So it stops
@@ -149,11 +169,12 @@ function refusalCodes(result: UserSealResult): string {
  * 'skipped': nothing is charged and the row stays outstanding for the next pass.
  */
 export async function rekeyClaim(
-  destinationId: string,
+  { sourceId, destinationId }: ClaimRekey,
   deps: KeyErasureDeps,
   deadline: number = Number.POSITIVE_INFINITY,
 ): Promise<KeyErasureOutcome> {
   if (!isUuid(destinationId)) throw new Error("claim_rekey user is not a user id");
+  if (!isUuid(sourceId)) throw new Error("claim_rekey ref is not a user id");
   for (let sweep = 0; sweep < CLAIM_REKEY_MAX_SWEEPS; sweep++) {
     if (Date.now() >= deadline) return "skipped";
     const result = await deps.seal(destinationId, deadline);
@@ -161,14 +182,24 @@ export async function rekeyClaim(
     // time: try next pass.
     if (result.deleteBegun || result.busy || result.outOfTime) return "skipped";
     // sealUser reports no tables only when nothing was pending.
-    if (result.tables.length === 0) return "erased";
+    if (result.tables.length === 0) return rehashed(sourceId, destinationId, deps, deadline);
     if (progressed(result)) continue;
     if (!onlyRefusalsLeft(result)) throw new ClaimRekeyStalledError();
     // The sealer refuses what is left on every sweep; those rows keep their plaintext.
     console.warn("content-key-erasure: claim_rekey done, rows the sealer refuses stay pending", refusalCodes(result));
-    return "erased";
+    return rehashed(sourceId, destinationId, deps, deadline);
   }
   return "skipped";
+}
+
+async function rehashed(
+  sourceId: string,
+  destinationId: string,
+  deps: KeyErasureDeps,
+  deadline: number,
+): Promise<KeyErasureOutcome> {
+  if (Date.now() >= deadline) return "skipped";
+  return (await deps.rehash(sourceId, destinationId, deadline)) ? "erased" : "skipped";
 }
 
 /** The live dependencies: the shared keyring and the database, under the drain's attempts ceiling. */
@@ -177,5 +208,7 @@ export function liveKeyErasureDeps(maxAttempts: number): KeyErasureDeps {
     shred: (userId) => sharedKeyring().shred(userId),
     seal: (userId, deadline) => sealUser(sql, sharedKeyring(), userId, { deadline }),
     claimRekey: (sourceId) => claimRekeyState(sourceId, maxAttempts),
+    rehash: async (sourceId, destinationId, deadline) =>
+      (await rehashClaimedEmbeddings(sql, sourceId, destinationId, deadline)).complete,
   };
 }

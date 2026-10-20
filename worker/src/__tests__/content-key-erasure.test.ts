@@ -13,6 +13,7 @@ import { SEAL_CHUNK_ROWS, type UserSealResult } from "../sealing/sealer.ts";
 
 const SOURCE = "a1035000-0000-4000-8000-000000000003";
 const DESTINATION = "d1035000-0000-4000-8000-000000000002";
+const CLAIM = { sourceId: SOURCE, destinationId: DESTINATION };
 
 function sweep(overrides: Partial<UserSealResult> & { sealed?: number; failed?: string[] } = {}): UserSealResult {
   const { sealed = 0, failed = [], ...rest } = overrides;
@@ -31,11 +32,13 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
   shred: ReturnType<typeof vi.fn>;
   seal: ReturnType<typeof vi.fn>;
   claimRekey: ReturnType<typeof vi.fn>;
+  rehash: ReturnType<typeof vi.fn>;
 } {
   return {
     shred: vi.fn(async () => {}),
     seal: vi.fn(async () => sweep()),
     claimRekey: vi.fn(async () => "none"),
+    rehash: vi.fn(async () => true),
     ...overrides,
   } as never;
 }
@@ -80,7 +83,7 @@ describe("shredContentKey", () => {
 describe("rekeyClaim", () => {
   it("is done when the destination has nothing pending", async () => {
     const d = deps();
-    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(await rekeyClaim(CLAIM, d)).toBe("erased");
     expect(d.seal).toHaveBeenCalledTimes(1);
     expect(d.seal).toHaveBeenCalledWith(DESTINATION, Number.POSITIVE_INFINITY);
   });
@@ -92,13 +95,13 @@ describe("rekeyClaim", () => {
       .mockResolvedValueOnce(sweep({ sealed: 40 }))
       .mockResolvedValueOnce(sweep());
     const d = deps({ seal });
-    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(await rekeyClaim(CLAIM, d)).toBe("erased");
     expect(seal).toHaveBeenCalledTimes(3);
   });
 
   it("stops after its sweep budget while still making progress, and is retried next pass", async () => {
     const d = deps({ seal: vi.fn(async () => sweep({ sealed: 200 })) });
-    expect(await rekeyClaim(DESTINATION, d)).toBe("skipped");
+    expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
     expect(d.seal).toHaveBeenCalledTimes(CLAIM_REKEY_MAX_SWEEPS);
   });
 
@@ -107,7 +110,7 @@ describe("rekeyClaim", () => {
     ["the destination's own write held a lock", { busy: true }],
   ])("waits when %s", async (_label, result) => {
     const d = deps({ seal: vi.fn(async () => sweep(result)) });
-    expect(await rekeyClaim(DESTINATION, d)).toBe("skipped");
+    expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
   });
 
   it("completes, uncharged, when the only rows left are ones the sealer refuses on every sweep", async () => {
@@ -117,7 +120,7 @@ describe("rekeyClaim", () => {
       .mockResolvedValueOnce(sweep({ sealed: 12, failed: ["verify_failed"] }))
       .mockResolvedValueOnce(sweep({ failed: ["verify_failed"] }));
     const d = deps({ seal });
-    expect(await rekeyClaim(DESTINATION, d)).toBe("erased");
+    expect(await rekeyClaim(CLAIM, d)).toBe("erased");
     expect(seal).toHaveBeenCalledTimes(2);
     const logged = warn.mock.calls.map((c) => c.join(" ")).join("\n");
     expect(logged).toContain("verify_failed");
@@ -127,19 +130,19 @@ describe("rekeyClaim", () => {
   it("throws when a table's refusals fill a whole chunk, since rows behind them were never read", async () => {
     const failed = Array.from({ length: SEAL_CHUNK_ROWS }, () => "23514");
     const d = deps({ seal: vi.fn(async () => sweep({ failed })) });
-    await expect(rekeyClaim(DESTINATION, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
+    await expect(rekeyClaim(CLAIM, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
   });
 
   it("throws when a sweep reads nothing at all while rows stay pending", async () => {
     const d = deps({
       seal: vi.fn(async () => ({ ...sweep(), tables: [{ table: "entries", sealed: 0, raced: 0, failed: [] }] })),
     });
-    await expect(rekeyClaim(DESTINATION, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
+    await expect(rekeyClaim(CLAIM, d)).rejects.toBeInstanceOf(ClaimRekeyStalledError);
   });
 
   it("stops before a sweep once the pass deadline has passed, uncharged, leaving the rekey outstanding", async () => {
     const d = deps();
-    expect(await rekeyClaim(DESTINATION, d, Date.now() - 1)).toBe("skipped");
+    expect(await rekeyClaim(CLAIM, d, Date.now() - 1)).toBe("skipped");
     expect(d.seal).not.toHaveBeenCalled();
   });
 
@@ -150,14 +153,61 @@ describe("rekeyClaim", () => {
       .mockResolvedValueOnce({ ...sweep({ sealed: 25 }), outOfTime: true });
     const d = deps({ seal });
     const deadline = Date.now() + 60_000;
-    expect(await rekeyClaim(DESTINATION, d, deadline)).toBe("skipped");
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("skipped");
     expect(seal).toHaveBeenCalledTimes(2);
     expect(seal).toHaveBeenNthCalledWith(1, DESTINATION, deadline);
   });
 
+  // GOO-1123 (folded into GOO-1132): the re-owned rows' embedding_1024_hash is HMAC(source
+  // k_hash); the rekey rewrites it under the destination's key once the rows are sealed.
+  it("rehashes the claimed embeddings once the rekey is done, from the source to the destination", async () => {
+    const d = deps({ seal: vi.fn().mockResolvedValueOnce(sweep({ sealed: 30 })).mockResolvedValueOnce(sweep()) });
+    expect(await rekeyClaim(CLAIM, d)).toBe("erased");
+    expect(d.rehash).toHaveBeenCalledTimes(1);
+    expect(d.rehash).toHaveBeenCalledWith(SOURCE, DESTINATION, Number.POSITIVE_INFINITY);
+    expect(d.seal.mock.invocationCallOrder.at(-1)!).toBeLessThan(d.rehash.mock.invocationCallOrder[0]!);
+  });
+
+  it("rehashes when only refused rows are left, too", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = deps({ seal: vi.fn(async () => sweep({ failed: ["verify_failed"] })) });
+    expect(await rekeyClaim(CLAIM, d)).toBe("erased");
+    expect(d.rehash).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not rehash a rekey that is not done yet", async () => {
+    const d = deps({ seal: vi.fn(async () => sweep({ busy: true })) });
+    expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
+    expect(d.rehash).not.toHaveBeenCalled();
+  });
+
+  it("hands the pass's deadline to the rehash, and stays outstanding when it runs out of time", async () => {
+    const deadline = Date.now() + 60_000;
+    const d = deps({ rehash: vi.fn(async () => false) });
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("skipped");
+    expect(d.rehash).toHaveBeenCalledWith(SOURCE, DESTINATION, deadline);
+  });
+
+  it("does not start the rehash once the last sweep has used up the pass", async () => {
+    const deadline = Date.now() + 60_000;
+    const seal = vi.fn(async () => {
+      vi.spyOn(Date, "now").mockReturnValue(deadline);
+      return sweep();
+    });
+    const d = deps({ seal });
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("skipped");
+    expect(d.rehash).not.toHaveBeenCalled();
+  });
+
+  it("refuses a source that is not a user id", async () => {
+    const d = deps();
+    await expect(rekeyClaim({ sourceId: "nope", destinationId: DESTINATION }, d)).rejects.toThrow(/claim_rekey ref/);
+    expect(d.seal).not.toHaveBeenCalled();
+  });
+
   it("refuses a destination that is not a user id", async () => {
     const d = deps();
-    await expect(rekeyClaim("nope", d)).rejects.toThrow(/claim_rekey user/);
+    await expect(rekeyClaim({ sourceId: SOURCE, destinationId: "nope" }, d)).rejects.toThrow(/claim_rekey user/);
     expect(d.seal).not.toHaveBeenCalled();
   });
 
