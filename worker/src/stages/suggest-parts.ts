@@ -345,7 +345,8 @@ async function sealEntryPartName(
   keys: NameKeys,
 ): Promise<void> {
   if (linked.name_enc === null || keys.version === null) return;
-  const opener = await openerFor(owner, [linked.name_enc], keys.openerDeps);
+  // Resealing under another column is no prompt read: it never marks the taint scope (GOO-1146).
+  const opener = await openerFor(owner, [linked.name_enc], { ...keys.openerDeps, taints: false });
   const sealed = keys.sealText(ENTRY_PART_NAME_FIELD, opener.text(PART_NAME_FIELD, linked.name_enc, null));
   if (sealed === null) return;
   await tx`

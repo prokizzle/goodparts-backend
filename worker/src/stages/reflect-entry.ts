@@ -9,7 +9,9 @@ import { classifyDepth, depthReflectionInstruction, type DepthConsent, type Dept
 import type { ContentEpoch } from "./entry-alive-fence.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { letterReflectionInstruction, normalizeLetter, type Letter, type LetterRow } from "./letterMode.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { versionGuard, writeProseAnswer } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { UNDATED_ENTRY, writtenDate } from "./writtenDate.ts";
 
@@ -479,80 +481,99 @@ async function writeReflection(
   generation: number | null,
   epoch?: ContentEpoch,
 ): Promise<void> {
-  await writeUnderEntryOwner(entryId, guessedOwner, undefined, async (tx) => {
-    if (generation !== null) {
-      const newer = await tx`
-        select 1 from public.pipeline_jobs where entry_id = ${entryId} and attempt <> ${generation}::int
-      `;
-      if (newer.length > 0) return;
-    }
-    await tx`update public.entries set reflection = ${reflection} where id = ${entryId}`;
-  }, epoch);
+  const write = async (update: (tx: any) => Promise<unknown>): Promise<void> => {
+    await writeUnderEntryOwner(entryId, guessedOwner, undefined, async (tx) => {
+      if (generation !== null) {
+        const newer = await tx`
+          select 1 from public.pipeline_jobs where entry_id = ${entryId} and attempt <> ${generation}::int
+        `;
+        if (newer.length > 0) return;
+      }
+      await update(tx);
+    }, epoch);
+  };
+  const plain = () => write((tx) => tx`update public.entries set reflection = ${reflection} where id = ${entryId}`);
+  // A null clears both copies: a sealed-only reflection (GOO-1146) has a null plaintext already,
+  // so clearing the plaintext alone would change nothing and leave its sealed copy (rule A fires
+  // only on a change). The model's reflection is sealed-only when its prompt could have shown
+  // what the plaintext does not hold, under the keys of the owner it was planned for: a claim that
+  // re-owned the entry since matches nothing.
+  if (reflection === null) {
+    return write((tx) => tx`update public.entries set reflection = ${reflection}, reflection_enc = null where id = ${entryId}`);
+  }
+  await writeProseAnswer(guessedOwner, "reflect_entry", "entries", { reflection }, {
+    plain,
+    sealed: (set, version) =>
+      write((tx) => tx`update public.entries set ${tx(set)} where id = ${entryId} ${versionGuard(tx, guessedOwner, version)}`),
+  });
 }
 
 export const reflectEntryStage: Stage = {
   name: "reflecting",
-  async run(ctx) {
-    const text = ctx.cleanedTranscript ?? ctx.transcript;
-    const crisis = ctx.analysis?.crisisDetected === true ||
-      detectCrisisSignal([ctx.cleanedTranscript, ctx.transcript]).detected;
-    // A reanalysis can turn an entry into a crisis entry, so each "none" also clears any reflection
-    // an earlier run left.
-    const generation = ctx.deliveryGeneration ?? null;
-    if (crisis) return writeReflection(ctx.entryId, ctx.userId, null, generation);
-
-    // The owner NOW, not the run's snapshot: a claim can re-own the entry and its entry_parts after
-    // processPostEnrichment read it, and a load under the old owner finds nothing (Copilot on #626).
-    const entry = await loadEntry(ctx.entryId);
-    if (entry === null) return;
-    const { owner, writtenAt, parts: rows } = entry;
-    const verdict = classifyDepth({ text, parts: rows, crisisDetected: false });
-    const loaded = await loadLetter(ctx.entryId);
-    // Consent is per part: the verdict needs one granted part to go exile-forward, but each exile is
-    // shown only under its OWN grant, so a second, unconsented exile stays out (Copilot on #626).
-    const parts = reflectionParts(speakableParts(rows, loaded), verdict);
-    if (parts.length === 0) return writeReflection(ctx.entryId, owner, null, generation);
-
-    // EARLIER entries only, by written date: an entry enriched before this one can still be dated
-    // after it, and an imported page dates by its own occurred_at (Copilot on #626). An undated
-    // import has no "earlier", so it gets no echoes rather than every entry.
-    const echoes = ctx.embedding && writtenAt !== null
-      ? await retrieveSimilarEntries(owner, ctx.embedding, [ctx.entryId], ECHO_LIMIT, writtenAt)
-      : [];
-    const nameWithheld = loaded !== null && letterNameWithheld(loaded, verdict);
-    const raw = await chat({
-      model: config.models.analyze,
-      system: SYSTEM,
-      user: buildReflectUser({
-        text,
-        parts,
-        echoLines: echoes.map(echoLine).filter((line): line is string => line !== null),
-        verdict,
-        writtenOn: writtenDate(writtenAt),
-        letter: letterReflectionInstruction(loaded?.letter ?? null, { nameWithheld }),
-      }),
-      temperature: 0.5,
-      maxTokens: 1024,
-      json: true,
-    });
-    let reflection = parseReflection(raw);
-    // Only where the slip matters: an exile withheld for lack of ITS consent. One the user consented
-    // to, left out only by this entry's mode, is no consent risk (Sentry on #626). A false drop hides
-    // the card; a slip turns a feeling the user hasn't consented to explore into a part of them.
-    // An exiled addressee withheld for lack of its consent is the same risk, and a named part letter
-    // addressee is a part the model was told about, so it may be named beside "a part of you".
-    const exileWithheld = rows.some((row) => row.roleCategory === "EXILE" && row.consent !== "granted") ||
-      letterConsentRisk(loaded);
-    const listed = parts.map((p) => p.name);
-    if (loaded !== null && !nameWithheld && loaded.letter.name !== null && loaded.letter.kind !== "to_person") {
-      listed.push(loaded.letter.name);
-    }
-    if (reflection && exileWithheld && mentionsUnlistedPart(reflection, listed)) {
-      console.warn("reflect-entry: dropped a reflection that named an unlisted part", ctx.entryId);
-      reflection = null;
-    }
-    // GOO-1040: the reflection is written from earlier entries' summaries (the echoes), so it is
-    // fenced on the epoch the run read. Clearing one (the two calls above) reads nothing and is not.
-    await writeReflection(ctx.entryId, owner, reflection, generation, ctx.contentEpoch);
-  },
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runReflectEntry(ctx)),
 };
+
+async function runReflectEntry(ctx: StageContext): Promise<void> {
+  const text = ctx.cleanedTranscript ?? ctx.transcript;
+  const crisis = ctx.analysis?.crisisDetected === true ||
+    detectCrisisSignal([ctx.cleanedTranscript, ctx.transcript]).detected;
+  // A reanalysis can turn an entry into a crisis entry, so each "none" also clears any reflection
+  // an earlier run left.
+  const generation = ctx.deliveryGeneration ?? null;
+  if (crisis) return writeReflection(ctx.entryId, ctx.userId, null, generation);
+
+  // The owner NOW, not the run's snapshot: a claim can re-own the entry and its entry_parts after
+  // processPostEnrichment read it, and a load under the old owner finds nothing (Copilot on #626).
+  const entry = await loadEntry(ctx.entryId);
+  if (entry === null) return;
+  const { owner, writtenAt, parts: rows } = entry;
+  const verdict = classifyDepth({ text, parts: rows, crisisDetected: false });
+  const loaded = await loadLetter(ctx.entryId);
+  // Consent is per part: the verdict needs one granted part to go exile-forward, but each exile is
+  // shown only under its OWN grant, so a second, unconsented exile stays out (Copilot on #626).
+  const parts = reflectionParts(speakableParts(rows, loaded), verdict);
+  if (parts.length === 0) return writeReflection(ctx.entryId, owner, null, generation);
+
+  // EARLIER entries only, by written date: an entry enriched before this one can still be dated
+  // after it, and an imported page dates by its own occurred_at (Copilot on #626). An undated
+  // import has no "earlier", so it gets no echoes rather than every entry.
+  const echoes = ctx.embedding && writtenAt !== null
+    ? await retrieveSimilarEntries(owner, ctx.embedding, [ctx.entryId], ECHO_LIMIT, writtenAt)
+    : [];
+  const nameWithheld = loaded !== null && letterNameWithheld(loaded, verdict);
+  const raw = await chat({
+    model: config.models.analyze,
+    system: SYSTEM,
+    user: buildReflectUser({
+      text,
+      parts,
+      echoLines: echoes.map(echoLine).filter((line): line is string => line !== null),
+      verdict,
+      writtenOn: writtenDate(writtenAt),
+      letter: letterReflectionInstruction(loaded?.letter ?? null, { nameWithheld }),
+    }),
+    temperature: 0.5,
+    maxTokens: 1024,
+    json: true,
+  });
+  let reflection = parseReflection(raw);
+  // Only where the slip matters: an exile withheld for lack of ITS consent. One the user consented
+  // to, left out only by this entry's mode, is no consent risk (Sentry on #626). A false drop hides
+  // the card; a slip turns a feeling the user hasn't consented to explore into a part of them.
+  // An exiled addressee withheld for lack of its consent is the same risk, and a named part letter
+  // addressee is a part the model was told about, so it may be named beside "a part of you".
+  const exileWithheld = rows.some((row) => row.roleCategory === "EXILE" && row.consent !== "granted") ||
+    letterConsentRisk(loaded);
+  const listed = parts.map((p) => p.name);
+  if (loaded !== null && !nameWithheld && loaded.letter.name !== null && loaded.letter.kind !== "to_person") {
+    listed.push(loaded.letter.name);
+  }
+  if (reflection && exileWithheld && mentionsUnlistedPart(reflection, listed)) {
+    console.warn("reflect-entry: dropped a reflection that named an unlisted part", ctx.entryId);
+    reflection = null;
+  }
+  // GOO-1040: the reflection is written from earlier entries' summaries (the echoes), so it is
+  // fenced on the epoch the run read. Clearing one (the two calls above) reads nothing and is not.
+  await writeReflection(ctx.entryId, owner, reflection, generation, ctx.contentEpoch);
+}

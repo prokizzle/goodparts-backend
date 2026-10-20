@@ -6,7 +6,10 @@ import { sql } from "../db.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { stageWriteFence } from "./entry-alive-fence.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import type { NameKeys } from "../sealing/name-keys.ts";
+import { planProseWrite, sealedOnlyColumns } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 
 const VALID_TRAJECTORIES = new Set(["improving", "stable", "declining"]);
 
@@ -104,29 +107,42 @@ export async function loadMoodHistory(userId: string, openerDeps: OpenerDeps = {
 
 export const forecastStage: Stage = {
   name: "forecasting",
-  async run(ctx) {
-    const rows = await loadMoodHistory(ctx.userId);
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runForecast(ctx)),
+};
 
-    // Fewer than 5 enriched entries → not enough signal; skip the forecast.
-    if (rows.length < 5) return;
+async function runForecast(ctx: StageContext): Promise<void> {
+  const rows = await loadMoodHistory(ctx.userId);
 
-    const moodHistory = rows.map(moodHistoryLine);
+  // Fewer than 5 enriched entries → not enough signal; skip the forecast.
+  if (rows.length < 5) return;
 
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(FORECAST_SYSTEM, ctx.userId),
-      user: `MOOD HISTORY:\n${moodHistory.join("\n")}`,
-      temperature: 0.3,
-      maxTokens: 512,
-      json: true,
-    });
+  const moodHistory = rows.map(moodHistoryLine);
 
-    const forecast = parseForecast(raw);
+  const raw = await chat({
+    model: config.models.analyze,
+    system: await withPartsRoster(FORECAST_SYSTEM, ctx.userId),
+    user: `MOOD HISTORY:\n${moodHistory.join("\n")}`,
+    temperature: 0.3,
+    maxTokens: 512,
+    json: true,
+  });
 
-    // GOO-835: under the account lock, and only while the entry this run was started for still
-    // exists — a per-app delete during the model call keeps the account, so no FK stops it.
+  const forecast = parseForecast(raw);
+  // The model's forecast is sealed-only when its prompt could have shown what the plaintext does
+  // not hold (GOO-1146), and not written when those keys cannot be had.
+  const plan = await planProseWrite(ctx.userId, "forecast");
+  if (plan.mode === "withhold") return;
+
+  // GOO-835: under the account lock, and only while the entry this run was started for still
+  // exists — a per-app delete during the model call keeps the account, so no FK stops it.
+  try {
     await sql.begin(async (tx) => {
       if (!(await stageWriteFence(tx, ctx))) return;
+      if (plan.mode === "sealed") {
+        await writeSealedForecast(tx, ctx.userId, forecast, rows.length, plan.keys);
+        return;
+      }
       await tx`
         insert into public.forecasts
           (user_id, mood_trajectory, predicted_mood, risk_factors, protective_factors, confidence, based_on_entries, updated_at)
@@ -150,5 +166,53 @@ export const forecastStage: Stage = {
               updated_at         = now()
       `;
     });
-  },
-};
+  } finally {
+    if (plan.mode === "sealed") plan.release();
+  }
+}
+
+/**
+ * The forecast with its model fields sealed-only (GOO-1146): the plaintext null, each `_enc`
+ * sealed, under the row's own key version only (rule C). Confidence and the entry count are not
+ * sealed columns and are written as they are.
+ */
+async function writeSealedForecast(
+  tx: any,
+  owner: string,
+  forecast: ReturnType<typeof parseForecast>,
+  basedOn: number,
+  keys: NameKeys,
+): Promise<void> {
+  const set = sealedOnlyColumns(keys, "forecasts", {
+    mood_trajectory: forecast.moodTrajectory,
+    predicted_mood: forecast.predictedMood,
+    risk_factors: forecast.riskFactors,
+    protective_factors: forecast.protectiveFactors,
+  });
+  await tx`
+    insert into public.forecasts
+      (user_id, mood_trajectory, predicted_mood, risk_factors, protective_factors,
+       mood_trajectory_enc, predicted_mood_enc, risk_factors_enc, protective_factors_enc, key_version,
+       confidence, based_on_entries, updated_at)
+    values (
+      ${owner}, null, null, null, null,
+      ${set.mood_trajectory_enc as Buffer | null}::bytea, ${set.predicted_mood_enc as Buffer | null}::bytea,
+      ${set.risk_factors_enc as Buffer | null}::bytea, ${set.protective_factors_enc as Buffer | null}::bytea,
+      ${set.key_version as number}::int, ${forecast.confidence}, ${basedOn}, now()
+    )
+    on conflict (user_id) do update
+      set mood_trajectory        = null,
+          predicted_mood         = null,
+          risk_factors           = null,
+          protective_factors     = null,
+          mood_trajectory_enc    = excluded.mood_trajectory_enc,
+          predicted_mood_enc     = excluded.predicted_mood_enc,
+          risk_factors_enc       = excluded.risk_factors_enc,
+          protective_factors_enc = excluded.protective_factors_enc,
+          key_version            = coalesce(public.forecasts.key_version, excluded.key_version),
+          confidence             = excluded.confidence,
+          based_on_entries       = excluded.based_on_entries,
+          updated_at             = now()
+      where public.forecasts.key_version is null or public.forecasts.key_version = excluded.key_version
+  `;
+}

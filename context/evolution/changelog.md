@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-20 — Tainted model answers are written sealed-only (GOO-1146 PR-B2)
+
+- Worker: taint tracking (`sealing/taint.ts`): the opener marks the job's AsyncLocalStorage scope
+  when a sealed value opens to anything but its plaintext, or does not open; every job run and
+  prose stage is a scope. `writeProseAnswer` (`sealing/sealed-only.ts`) writes a tainted answer
+  sealed-only in one statement (plaintext null, `_enc` under the owner's key version), today's
+  plaintext otherwise, and nothing when the keys cannot be had.
+- Sites: cleanup, reflect-entry, summarize-parts, summarize-persons, map-relationships evidence,
+  forecast. A clear nulls both copies. rederive writes nothing while tainted (B2b).
+- Migration: `forecasts.risk_factors`/`protective_factors` nullable; `merge_persons` keeps a
+  sealed-only summary. pgTAP `sealed_only_prose_targets_test.sql` (9).
+- Tests: taint and sealed-only unit suites, the run-scope tests (pipeline, resynthesis), and
+  `tainted-answers-seal-only.integration.test.ts` (17) with decoys, numeric and list in-sync cases.
+
 ## 2026-10-20 — Sealed-only values survive the sealer and verify-and-repair (GOO-1146 PR-B1)
 
 - Worker: the sealer no longer erases a sealed-only column (plaintext null, `_enc` set) when

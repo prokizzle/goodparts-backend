@@ -71,7 +71,8 @@ export async function verifyAndRepair(
     const value = row[`${column}_enc`];
     return value instanceof Uint8Array ? value : null;
   };
-  const opener = await openerFor(owner, specs.map(({ column }) => sealedOf(column)), openerDeps);
+  // Comparing the copies is no prompt read: it never marks the taint scope (GOO-1146).
+  const opener = await openerFor(owner, specs.map(({ column }) => sealedOf(column)), { ...openerDeps, taints: false });
   // No await from here until every comparison is made (opener.ts).
   const mismatched = specs
     .filter(({ column, encoding }) => {

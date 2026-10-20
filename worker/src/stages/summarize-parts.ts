@@ -1,3 +1,5 @@
+import { ProseWriteWithheldError, versionGuard, writeProseAnswer } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 import { applyPartsRoster, loadPartsRoster, partsRosterBlock, withPartsRoster } from "./parts-roster.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
@@ -6,7 +8,7 @@ import { sql } from "../db.ts";
 import { isContentEpochMoved, startContentEpoch } from "./entry-alive-fence.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import { PartRebuildUnusableError } from "./rederive-part-profile.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 
@@ -168,9 +170,21 @@ export async function summarizeOnePart(
     return false;
   }
 
-  return writeFenced(fence, async (db) => {
-    await db`update public.parts set summary = ${summary}, updated_at = now() where id = ${part.id}`;
+  // Sealed-only when the prompt could have shown what the plaintext does not hold (GOO-1146).
+  const written = await writeProseAnswer(part.user_id, "summarize_parts", "parts", { summary }, {
+    plain: () =>
+      writeFenced(fence, async (db) => {
+        await db`update public.parts set summary = ${summary}, updated_at = now() where id = ${part.id}`;
+      }),
+    sealed: (set, version) =>
+      writeFenced(fence, async (db) => {
+        await db`update public.parts set ${db(set)}, updated_at = now()
+                  where id = ${part.id} ${versionGuard(db, part.user_id, version)}`;
+      }),
   });
+  // Withheld (tainted, keys unavailable): the resynthesis must re-send it, not count it as done.
+  if (written === undefined && requireSummary) throw new ProseWriteWithheldError("summarize_parts");
+  return written ?? false;
 }
 
 // A part is backfillable if it lacks a summary but has something to synthesize from. A quote
@@ -203,7 +217,12 @@ const BACKFILLABLE = sql`
  * summary. A stale row would pass the fence, since nothing moved after the epoch was read. A part
  * that no longer qualifies is skipped.
  */
-async function backfillOnePart(partId: string, userId: string, openerDeps: OpenerDeps): Promise<boolean> {
+function backfillOnePart(partId: string, userId: string, openerDeps: OpenerDeps): Promise<boolean> {
+  // A taint scope per part, so one account's reads never taint another's write (GOO-1146).
+  return withTaintScope(() => backfillOnePartInScope(partId, userId, openerDeps));
+}
+
+async function backfillOnePartInScope(partId: string, userId: string, openerDeps: OpenerDeps): Promise<boolean> {
   const contentEpoch = await startContentEpoch(sql, userId);
   const rows = await sql<SealedPartRow[]>`
     select p.id, p.user_id, p.name, p.name_enc, p.role_category, p.description, p.description_enc, p.frequency
@@ -270,20 +289,22 @@ export async function loadEntryParts(userId: string, entryId: string, openerDeps
 
 export const summarizePartsStage: Stage = {
   name: "summarizing_parts",
-  async run(ctx) {
-    // Parts surfaced in THIS entry, joined to the parts catalog row.
-    const parts = await loadEntryParts(ctx.userId, ctx.entryId);
-
-    // One read for the whole stage, from the ENTRY's owner rather than from a row reached
-    // through the join above (review catch on #482). Deriving the roster's tenant from
-    // joined data made a mismatched entry_parts.part_id enough to put one user's
-    // corrections into another user's prompt; the predicates above now make that row
-    // unreachable, and taking the user from ctx means the roster does not depend on them
-    // being right.
-    const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
-
-    for (const part of parts) {
-      await summarizeOnePart(part, roster, ctx);
-    }
-  },
+  run: (ctx) => withTaintScope(() => runSummarizeParts(ctx)),
 };
+
+async function runSummarizeParts(ctx: StageContext): Promise<void> {
+  // Parts surfaced in THIS entry, joined to the parts catalog row.
+  const parts = await loadEntryParts(ctx.userId, ctx.entryId);
+
+  // One read for the whole stage, from the ENTRY's owner rather than from a row reached
+  // through the join above (review catch on #482). Deriving the roster's tenant from
+  // joined data made a mismatched entry_parts.part_id enough to put one user's
+  // corrections into another user's prompt; the predicates above now make that row
+  // unreachable, and taking the user from ctx means the roster does not depend on them
+  // being right.
+  const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
+
+  for (const part of parts) {
+    await summarizeOnePart(part, roster, ctx);
+  }
+}

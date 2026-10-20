@@ -6,6 +6,8 @@ const h = vi.hoisted(() => ({
   steps: [] as string[],
   contexts: [] as unknown[],
   loads: [] as string[],
+  rosterTaints: false,
+  taintSeen: [] as boolean[],
 }));
 
 vi.mock("../db.ts", () => ({
@@ -32,6 +34,8 @@ vi.mock("../names/echo.ts", () => ({
 vi.mock("../stages/parts-roster.ts", () => ({
   loadPartsRoster: vi.fn(async () => {
     h.loads.push("roster");
+    // As the opener marks the run's scope when the roster opened a value its plaintext lacks.
+    if (h.rosterTaints) (await import("../sealing/taint.ts")).markTainted();
     return [];
   }),
   partsRosterBlock: vi.fn(() => null),
@@ -40,6 +44,7 @@ vi.mock("../stages/rederive-part-profile.ts", () => ({
   loadRederiveParts: vi.fn(async (_u: string, ids: string[]) => ids.map((id) => ({ id }))),
   rederivePartProfile: vi.fn(async (_p: unknown, _r: unknown, ctx: unknown) => {
     h.steps.push("rederive");
+    h.taintSeen.push((await import("../sealing/taint.ts")).isTainted());
     h.contexts.push(ctx);
     return true;
   }),
@@ -111,6 +116,8 @@ beforeEach(() => {
   h.steps = [];
   h.contexts = [];
   h.loads = [];
+  h.rosterTaints = false;
+  h.taintSeen = [];
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
@@ -118,6 +125,14 @@ describe("processResynthesis (GOO-1040)", () => {
   it("rebuilds descriptions, part and person summaries, the forecast and the memory, in that order", async () => {
     expect(await processResynthesis(message())).toBe("done");
     expect(h.steps).toEqual(["rederive", "part", "persons", "forecast", "memory"]);
+  });
+
+  it("is one taint scope: the shared roster taints the rebuild, and the next run starts clean (GOO-1146 B2)", async () => {
+    h.rosterTaints = true;
+    await processResynthesis(message());
+    h.rosterTaints = false;
+    await processResynthesis(message());
+    expect(h.taintSeen).toEqual([true, false]);
   });
 
   it("hands the rederive the parts the roster could show, read around the roster (GOO-1146)", async () => {

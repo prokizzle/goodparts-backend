@@ -7,7 +7,9 @@ import { captureError } from "../sentry.ts";
 import { stageFailureLevel, stageFailureTags } from "../stage-health.ts";
 import { canonicalize, mapWithConcurrency } from "../util.ts";
 import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { planProseWrite, sealedOnlyColumns, versionGuard } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
@@ -268,29 +270,32 @@ export const summarizePersonsStage: Stage = {
   // finally say what it is; person-summary LLM spend stops being attributed to
   // detection.
   name: "summarizing_persons",
-  async run(ctx) {
-    // Persons mentioned in THIS entry, joined to the persons catalog row.
-    const persons = await loadEntryPersons(ctx.userId, ctx.entryId);
-
-    // Bounded, not serial: the per-person summaries are independent (each reads its own
-    // mentions, writes its own persons row). 4 matches detect-duplicates'
-    // EMBED_CONCURRENCY — gentle on the provider, ~Nx faster on multi-person entries.
-    // summarizeOnePerson never rejects (see its doc comment) — mapWithConcurrency
-    // cannot cancel an in-flight worker, so a rejection here would let up to 3 others
-    // keep running past this await, unawaited.
-    // Loaded ONCE, and outside the per-person guard below (review catch on #482). The
-    // guard exists for transient per-person failures; a roster read is neither. Inside it,
-    // a database error would be logged and swallowed, and every remaining person would be
-    // summarized as though the user had never corrected anything — the exact silent
-    // reversion withPartsRoster's fail-closed contract exists to prevent. Out here the
-    // throw reaches processPostEnrichment's stage boundary, which is where "corrections
-    // unavailable" belongs. One read per stage rather than one per person is a side
-    // benefit, not the reason.
-    const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
-
-    await summarizePersons(persons, roster, ctx);
-  },
+  // Its own taint scope inside the run's (GOO-1146): every read below counts for the write.
+  run: (ctx) => withTaintScope(() => runSummarizePersons(ctx)),
 };
+
+async function runSummarizePersons(ctx: StageContext): Promise<void> {
+  // Persons mentioned in THIS entry, joined to the persons catalog row.
+  const persons = await loadEntryPersons(ctx.userId, ctx.entryId);
+
+  // Bounded, not serial: the per-person summaries are independent (each reads its own
+  // mentions, writes its own persons row). 4 matches detect-duplicates'
+  // EMBED_CONCURRENCY — gentle on the provider, ~Nx faster on multi-person entries.
+  // summarizeOnePerson never rejects (see its doc comment) — mapWithConcurrency
+  // cannot cancel an in-flight worker, so a rejection here would let up to 3 others
+  // keep running past this await, unawaited.
+  // Loaded ONCE, and outside the per-person guard below (review catch on #482). The
+  // guard exists for transient per-person failures; a roster read is neither. Inside it,
+  // a database error would be logged and swallowed, and every remaining person would be
+  // summarized as though the user had never corrected anything — the exact silent
+  // reversion withPartsRoster's fail-closed contract exists to prevent. Out here the
+  // throw reaches processPostEnrichment's stage boundary, which is where "corrections
+  // unavailable" belongs. One read per stage rather than one per person is a side
+  // benefit, not the reason.
+  const roster = partsRosterBlock(await loadPartsRoster(ctx.userId));
+
+  await summarizePersons(persons, roster, ctx);
+}
 
 /** Persons mentioned in this entry, joined to the persons catalog row, opened (GOO-1120). */
 export async function loadEntryPersons(userId: string, entryId: string, openerDeps: OpenerDeps = {}): Promise<PersonRow[]> {
@@ -333,13 +338,29 @@ export async function summarizePersons(
   const failed = persons.filter((_, i) => built[i] === PERSON_FAILED).map((p) => p.id);
   const summaries = built.filter((s): s is PersonSummary => s !== null && s !== PERSON_FAILED);
   if (summaries.length === 0) return failed;
-  await writeFenced(fence, async (db) => {
-    for (const { personId, summary } of summaries) {
-      await db`
-        update public.persons set summary = ${summary}, updated_at = now()
-        where id = ${personId}
-      `;
-    }
-  });
+  // Sealed-only when a prompt could have shown what the plaintext does not hold (GOO-1146): one
+  // plan for every summary, as their prompts share the roster.
+  const plan = await planProseWrite(fence.userId, "summarize_persons");
+  // Withheld (tainted, keys unavailable): under requireSummary the resynthesis re-sends them.
+  if (plan.mode === "withhold") return options.requireSummary ? [...failed, ...summaries.map((s) => s.personId)] : failed;
+  try {
+    await writeFenced(fence, async (db) => {
+      for (const { personId, summary } of summaries) {
+        if (plan.mode === "plain") {
+          await db`
+            update public.persons set summary = ${summary}, updated_at = now()
+            where id = ${personId}
+          `;
+        } else {
+          await db`
+            update public.persons set ${db(sealedOnlyColumns(plan.keys, "persons", { summary }))}, updated_at = now()
+            where id = ${personId} ${versionGuard(db, fence.userId, plan.keys.version as number)}
+          `;
+        }
+      }
+    });
+  } finally {
+    if (plan.mode === "sealed") plan.release();
+  }
   return failed;
 }

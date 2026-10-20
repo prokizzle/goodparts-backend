@@ -608,9 +608,12 @@ export async function recordTranscriptionSubmission(
   return rows.length > 0;
 }
 
-/** Partial update of an entry; always bumps updated_at via the table trigger. */
-export async function updateEntry(entryId: string, patch: Record<string, unknown>): Promise<void> {
-  await sql`update public.entries set ${sql(patch)} where id = ${entryId}`;
+/**
+ * Partial update of an entry; always bumps updated_at via the table trigger. `where` adds to the
+ * WHERE (a sealed-only write's versionGuard, GOO-1146).
+ */
+export async function updateEntry(entryId: string, patch: Record<string, unknown>, where?: unknown): Promise<void> {
+  await sql`update public.entries set ${sql(patch)} where id = ${entryId} ${(where ?? sql``) as ReturnType<typeof sql>}`;
 }
 
 /**
@@ -639,6 +642,7 @@ export async function updateEntryForGeneration(
   entryId: string,
   patch: Record<string, unknown>,
   attempt: number,
+  where?: unknown,
 ): Promise<boolean> {
   const rows = await sql`
     update public.entries e
@@ -663,6 +667,7 @@ export async function updateEntryForGeneration(
        -- into flight beside a failed job, where no sweep finds it and the app shows it as
        -- processing for ever. The entry's own status is part of that re-check.
        and e.status <> 'failed'
+       ${(where ?? sql``) as ReturnType<typeof sql>}
     returning e.id
   `;
   return rows.length > 0;
@@ -676,15 +681,22 @@ export async function updateEntryForGeneration(
  * only while the job still holds it, under exactly updateEntryForGeneration's guard.
  */
 export async function copyTranscriptToCleaned(entryId: string, attempt?: number): Promise<boolean> {
+  // A sealed-only transcript (GOO-1146) copies as a null, and over a sealed-only cleaned
+  // transcript a null changes nothing, so the seal guard would keep the stale sealed copy: it is
+  // cleared with it. A plaintext copy leaves it to the guard, as before.
   if (attempt === undefined) {
     const rows = await sql`
-      update public.entries set cleaned_transcript = transcript where id = ${entryId} returning id
+      update public.entries
+         set cleaned_transcript = transcript,
+             cleaned_transcript_enc = case when transcript is null then null else cleaned_transcript_enc end
+       where id = ${entryId} returning id
     `;
     return rows.length > 0;
   }
   const rows = await sql`
     update public.entries e
-       set cleaned_transcript = e.transcript
+       set cleaned_transcript = e.transcript,
+           cleaned_transcript_enc = case when e.transcript is null then null else e.cleaned_transcript_enc end
       from public.pipeline_jobs j
      where e.id = ${entryId}
        and j.entry_id = e.id

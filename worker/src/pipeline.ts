@@ -1,3 +1,4 @@
+import { withTaintScope } from "./sealing/taint.ts";
 import { ENTRY_STAGE_KEYS } from "./entry-stage-keys.ts";
 import { config } from "./config.ts";
 import {
@@ -707,13 +708,25 @@ async function runEntryStage(stage: Stage, ctx: StageContext): Promise<void> {
  * already-finished job is skipped. Failures are recorded on the entry + job and
  * are terminal (the caller retires the message).
  */
-export async function processEntry(
+export function processEntry(
   entryId: string,
   userId: string,
   stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
   keyRetries = 0,
+): Promise<ProcessResult> {
+  // One taint scope for the run (GOO-1146): the transcripts read below taint every stage after.
+  return withTaintScope(() => processEntryInScope(entryId, userId, stagesOverride, msgId, generation, keyRetries));
+}
+
+async function processEntryInScope(
+  entryId: string,
+  userId: string,
+  stagesOverride: Stage[] | undefined,
+  msgId: number | null,
+  generation: number | null,
+  keyRetries: number,
 ): Promise<ProcessResult> {
   // The owner is read BEFORE the claim, not after. claimJob increments attempt, so a stale
   // message that claims first bumps the generation out from under the destination's run --
@@ -1249,13 +1262,27 @@ async function requeueAfterEpochAbort(
  * non-fatal: a failure is logged but does not affect the entry's enriched state
  * (the user already has their analysis).
  */
-export async function processPostEnrichment(
+export function processPostEnrichment(
   entryId: string,
   userId: string,
   stagesOverride?: Stage[],
   msgId: number | null = null,
   generation: number | null = null,
   epochAborts = 0,
+): Promise<ProcessResult> {
+  // One taint scope for the run (GOO-1146), as processEntry.
+  return withTaintScope(() =>
+    processPostEnrichmentInScope(entryId, userId, stagesOverride, msgId, generation, epochAborts),
+  );
+}
+
+async function processPostEnrichmentInScope(
+  entryId: string,
+  userId: string,
+  stagesOverride: Stage[] | undefined,
+  msgId: number | null,
+  generation: number | null,
+  epochAborts: number,
 ): Promise<ProcessResult> {
   const entry = await getEntry(entryId);
   if (!entry) return { status: "skipped" };

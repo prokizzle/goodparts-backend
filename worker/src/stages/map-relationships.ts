@@ -8,7 +8,10 @@ import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { preloadedOpenerDeps } from "../sealing/preload.ts";
 import { loadPartCanonicals } from "./detect-duplicates.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import type { NameKeys } from "../sealing/name-keys.ts";
+import { planProseWrite, sealedOnlyColumns } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 
 const VALID_RELATIONSHIP_TYPES = new Set([
   "protective",
@@ -107,15 +110,21 @@ export function partIdsByCanonical(roster: readonly { id: string; canonical_name
   return ids;
 }
 
-/** Exported for the tests. `openerDeps` are keys loaded before the caller's lock (preload.ts). */
+/**
+ * Exported for the tests. `openerDeps` are keys loaded before the caller's lock (preload.ts).
+ * `sealed`, when the run is tainted (GOO-1146): the owner's keys, and each edge's evidence is
+ * written sealed-only, its plaintext null; an existing edge under another key version is left.
+ */
 export async function upsertRelationships(
   tx: any,
   userId: string,
   entryId: string,
   relationships: MappedRelationship[],
   openerDeps: OpenerDeps = {},
+  sealed?: NameKeys,
 ): Promise<void> {
   if (relationships.length === 0) return;
+  if (sealed !== undefined && (sealed.userId !== userId || sealed.version === null)) return;
   const partIds = partIdsByCanonical(await loadPartCanonicals(tx, userId, openerDeps));
   for (const rel of relationships) {
     const srcCanonical = canonicalizeName(rel.sourceName);
@@ -127,7 +136,9 @@ export async function upsertRelationships(
     const targetPartId = partIds.get(tgtCanonical) ?? null;
     if (!sourcePartId || !targetPartId) continue;
 
-    const rows = await tx<{ id: string }[]>`
+    const rows =
+      sealed === undefined
+        ? await tx<{ id: string }[]>`
       insert into public.part_relationships
         (user_id, source_part_id, target_part_id, type, strength, evidence)
       values
@@ -136,9 +147,14 @@ export async function upsertRelationships(
         set type       = excluded.type,
             strength   = excluded.strength,
             evidence   = excluded.evidence,
+            -- No evidence clears both copies: over a sealed-only one (GOO-1146) the plaintext stays
+            -- null, so the seal guard alone would keep the old sealed copy.
+            evidence_enc = case when excluded.evidence is null then null
+                                else public.part_relationships.evidence_enc end,
             updated_at = now()
       returning id
-    `;
+    `
+        : await upsertSealedEdge(tx, userId, sourcePartId, targetPartId, rel, sealed);
 
     const relationshipId = rows[0]?.id;
     if (!relationshipId) continue;
@@ -167,55 +183,101 @@ export async function upsertRelationships(
   }
 }
 
+/** One edge with its evidence sealed-only (GOO-1146), under the edge's own key version only. */
+async function upsertSealedEdge(
+  tx: any,
+  userId: string,
+  sourcePartId: string,
+  targetPartId: string,
+  rel: MappedRelationship,
+  keys: NameKeys,
+): Promise<{ id: string }[]> {
+  const set = sealedOnlyColumns(keys, "part_relationships", { evidence: rel.evidence ?? null });
+  return tx<{ id: string }[]>`
+    insert into public.part_relationships
+      (user_id, source_part_id, target_part_id, type, strength, evidence, evidence_enc, key_version)
+    values
+      (${userId}, ${sourcePartId}, ${targetPartId}, ${rel.type}, ${rel.strength}, null,
+       ${set.evidence_enc as Buffer | null}::bytea, ${set.key_version as number}::int)
+    on conflict (user_id, source_part_id, target_part_id) do update
+      set type         = excluded.type,
+          strength     = excluded.strength,
+          evidence     = null,
+          evidence_enc = excluded.evidence_enc,
+          key_version  = coalesce(public.part_relationships.key_version, ${set.key_version as number}::int),
+          updated_at   = now()
+      -- The keys' version, not excluded's: the seal guard (rule D) nulls the proposed row's
+      -- key_version when it carries no sealed value, as an edge with no evidence does.
+      where public.part_relationships.key_version is null
+         or public.part_relationships.key_version = ${set.key_version as number}::int
+    returning id
+  `;
+}
+
 export const mapRelationshipsStage: Stage = {
   name: "mapping",
-  async run(ctx) {
-    if (ctx.analysis?.crisisDetected) return;
-    const names = await candidatePartNames(ctx.userId, ctx.analysis?.parts);
-    if (names.length < 2) return; // nothing to relate
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runMapRelationships(ctx)),
+};
 
-    const user = `IFS parts the user has surfaced across their journaling: ${names.join(", ")}`;
+async function runMapRelationships(ctx: StageContext): Promise<void> {
+  if (ctx.analysis?.crisisDetected) return;
+  const names = await candidatePartNames(ctx.userId, ctx.analysis?.parts);
+  if (names.length < 2) return; // nothing to relate
 
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(MAPPING_SYSTEM_PROMPT, ctx.userId),
-      user,
-      temperature: 0.2,
-      maxTokens: 1024,
-      json: true,
-    });
+  const user = `IFS parts the user has surfaced across their journaling: ${names.join(", ")}`;
 
-    const { relationships } = parseRelationships(raw);
-    if (relationships.length === 0) return;
+  const raw = await chat({
+    model: config.models.analyze,
+    system: await withPartsRoster(MAPPING_SYSTEM_PROMPT, ctx.userId),
+    user,
+    temperature: 0.2,
+    maxTokens: 1024,
+    json: true,
+  });
 
-    // The crisis check at the top of this stage is NOT a fence for these writes: it read
-    // this run's own in-memory analysis, taken before the LLM call above, and a newer crisis
-    // generation can claim the job and clear the entry's parts while that call is in flight.
-    // The stale run would then pass the guard and upsert relationships for the very parts
-    // that run had just removed — a crisis entry showing a parts graph again, which is the
-    // same hole analyze.ts closed for `entry_parts` (GOO-659).
-    //
-    // Same mechanism, so the two stages cannot disagree: ONE account-locked transaction that
-    // re-asks the claim INSIDE the lock. A fence taken before the lock is only a fence until
-    // the lock blocks — this run can sit behind the crisis run's transaction for as long as
-    // it holds the account, and everything it learned beforehand is stale by the time it is
-    // let through.
-    //
-    // The owner comes from the entry row read INSIDE that transaction, not from
-    // `ctx.userId`. Under the stale uid the part lookups in `upsertRelationships` match
-    // nothing and every relationship is skipped, so the stage writes nothing at all and
-    // reports no error while doing it — see ./entry-owner-lock.ts.
-    //
-    // The part names are opened under the lock with keys loaded before it (GOO-1129), so no
-    // DynamoDB or KMS wait holds the account. They are this user's keys: under another owner
-    // the opener falls back to the plaintext (preload.ts).
+  const { relationships } = parseRelationships(raw);
+  if (relationships.length === 0) return;
+
+  // The crisis check at the top of this stage is NOT a fence for these writes: it read
+  // this run's own in-memory analysis, taken before the LLM call above, and a newer crisis
+  // generation can claim the job and clear the entry's parts while that call is in flight.
+  // The stale run would then pass the guard and upsert relationships for the very parts
+  // that run had just removed — a crisis entry showing a parts graph again, which is the
+  // same hole analyze.ts closed for `entry_parts` (GOO-659).
+  //
+  // Same mechanism, so the two stages cannot disagree: ONE account-locked transaction that
+  // re-asks the claim INSIDE the lock. A fence taken before the lock is only a fence until
+  // the lock blocks — this run can sit behind the crisis run's transaction for as long as
+  // it holds the account, and everything it learned beforehand is stale by the time it is
+  // let through.
+  //
+  // The owner comes from the entry row read INSIDE that transaction, not from
+  // `ctx.userId`. Under the stale uid the part lookups in `upsertRelationships` match
+  // nothing and every relationship is skipped, so the stage writes nothing at all and
+  // reports no error while doing it — see ./entry-owner-lock.ts.
+  //
+  // The part names are opened under the lock with keys loaded before it (GOO-1129), so no
+  // DynamoDB or KMS wait holds the account. They are this user's keys: under another owner
+  // the opener falls back to the plaintext (preload.ts).
+  //
+  // Evidence is the model's prose: sealed-only when the prompt could have shown what the
+  // plaintext does not hold (GOO-1146), and nothing is written when those keys cannot be had.
+  // A claim that moved the entry to another owner leaves the sealed keys off for it: no write.
+  const plan = await planProseWrite(ctx.userId, "map_relationships");
+  if (plan.mode === "withhold") return;
+  try {
     const partKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
     try {
       await writeUnderEntryOwner(ctx.entryId, ctx.userId, ctx.attempt, async (tx, owner) => {
-        await upsertRelationships(tx, owner, ctx.entryId, relationships, partKeys);
+        const sealed = plan.mode === "sealed" ? plan.keys.forOwner(owner) : undefined;
+        await upsertRelationships(tx, owner, ctx.entryId, relationships, partKeys, sealed);
       }, ctx.contentEpoch);
     } finally {
       partKeys.release();
     }
-  },
-};
+  } finally {
+    // Even when the preload fails before the lock: the plan's key copies are ours to zero.
+    if (plan.mode === "sealed") plan.release();
+  }
+}

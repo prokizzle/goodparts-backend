@@ -97,6 +97,12 @@ Adopt **Design A (server-side envelope with per-user DEKs)**, with these changes
 **Rotation:**
 - KMS rotates its backing key automatically.
 - A user's DEK is rotated only on suspected compromise: write version N+1, then a lazy `rekey_user` job re-encrypts old rows.
+- Rotation owes the sealer its older keys before the account lock (GOO-1146 B1). A row holding a
+  sealed-only value is resealed under its own key version, not the current one (rule C), and today
+  that version is always the current one `sealUser` loaded before the lock. Once a second version
+  exists, `sealUser` must preload every older version its pending sealed-only rows name, as
+  `preload.ts` does, and defer a row whose version was not preloaded, so no DynamoDB or KMS call
+  runs while it holds `lock_account_for_write`.
 
 **Crypto-shredding on deletion:**
 - Account deletion deletes the rows and writes a permanent tombstone over the DynamoDB key item: an `UpdateItem` that sets `status=deleted` and REMOVEs every wrapped-DEK attribute. The vault refuses to unwrap it. The item is never removed with `DeleteItem`, which `HostRole` is denied. That Deny is all IAM contributes: no IAM policy can stop a `PutItem` or `UpdateItem` from overwriting the tombstone, so the code keeps it permanent (see "DynamoDB key table" above).
@@ -565,6 +571,57 @@ Rules every step-10 write follows:
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1146 PR-B2) — 2026-10-20: tainted model answers written sealed-only
+
+- **Taint (`sealing/taint.ts`).** The opener is the one place every prompt read goes through, so
+  it marks the current AsyncLocalStorage scope whenever a sealed text or json value opens to
+  anything but its stored plaintext (compared by value; a numeric's digits equal the number the
+  opener parses), or does not open. Each job entry point (`processEntry`,
+  `processPostEnrichment`, `processResynthesis`, the summary backfill per part) and each prose
+  stage opens a scope; a mark reaches every enclosing scope, and a scope is tainted when it or one
+  around it is marked. So the transcripts `getEntry` opened, or the roster the resynthesis shares,
+  taint every stage after them, and a run's taint never reaches the next run. Coarser than the
+  prompt on purpose: any read in the scope counts. Sealing off marks nothing; keys that cannot be
+  had leave values unopened, which marks (fail closed). On in-sync rows nothing is marked:
+  `in-sync-run-untainted.integration.test.ts` runs a sealed account's entry and post-enrichment
+  through every stage and holds `markTainted` uncalled. A read that compares no plaintext, because
+  it reseals a value under another column or compares the two copies (suggest-parts'
+  `sealEntryPartName`, `verifyAndRepair`), opens with `taints: false`. analyze reopens a
+  reconciled part's name that way and marks by hand only when it differs from the stored name,
+  since later prompts see it (`p.name`).
+- **The write (`sealing/sealed-only.ts`).** `writeProseAnswer`: untainted, today's statement,
+  unchanged; tainted, one statement with the plaintext null, the `_enc` sealed under the owner's
+  current keys (a json column as its JSON text), `key_version` set, and a WHERE that matches only
+  the owner's row under no key version or that one (rule C; `versionGuard` takes the target's
+  alias where the statement joins `pipeline_jobs`); tainted but the keys cannot be had, nothing is
+  written (`tainted_withheld:<site>`, reported once). Never under `app.seal_only`. A summary
+  withheld under the resynthesis's `requireSummary` is a failure it re-sends
+  (`ProseWriteWithheldError`; persons by id), not a summary counted as done.
+- **Sites.** cleanup (`entries.cleaned_transcript`), reflect-entry (`entries.reflection`),
+  summarize-parts (`parts.summary`, the stage, resynthesis and backfill), summarize-persons
+  (`persons.summary`, one plan for the stage's summaries), map-relationships
+  (`part_relationships.evidence`; an existing edge under another key version is left), forecast
+  (its four model fields; confidence and the count stay plaintext).
+- **A clear writes both copies.** Over a sealed-only value the plaintext is already null, so a
+  plaintext clear changes nothing and rule A keeps the old sealed copy. reflect-entry's null (a
+  crisis rerun, nothing to say) and an edge with no evidence now null the `_enc` too.
+- **Migration.** `forecasts.risk_factors` and `protective_factors` drop NOT NULL. `merge_persons`
+  chooses the surviving summary from both copies and carries a sealed copy in the same statement.
+- **Withheld, not sealed (B2b).** rederive-part-profile writes nothing in a tainted run, and does
+  not count it as a failure: the taint stays, so a re-send would withhold again. A description
+  `delete_entry` cleared stays empty until an untainted resynthesis, or B2b.
+  `merge_parts`, `undo_merge`, `confirm_part_suggestion`, the claim fold and suggest-parts'
+  `unionLists` rebuild `parts.description`, `triggers` and `beliefs` from the plaintext, and rule A
+  would delete a sealed-only copy; B2b fixes them and drops NOT NULL on the lists.
+- **Gaps, each its own issue blocking GOO-1121 (Nick, 2026-10-20).** GOO-1156:
+  `propagate_person_rename` skips sealed-only text, so a sealed-only summary, description or
+  cleaned transcript keeps a renamed person's old name; the rename needs a worker pass over opened
+  values. GOO-1155: analyze (entry title, summary, themes, mood and part descriptions),
+  detect-persons (`entry_persons.context`, `persons.relationship`) and the prompt writers
+  (`prompts.text`, `payload`) also write model text from opened prompts, outside GOO-1146's list.
+  A sealed-only `persons.relationship` (GOO-1121's vault writes) meets the same `merge_persons`
+  rebuild the summary did.
+
 ## Implementation notes (GOO-1146 PR-B1) — 2026-10-20: sealed-only values survive
 
 PR-B writes a model answer sealed-only when its prompt showed any value the stored plaintext does
@@ -578,7 +635,10 @@ memory lists.
   value. `readPending` now reads which columns are sealed-only and the row's `key_version`;
   `sealRowValues` leaves those columns' `_enc` out of the write. Such a row is sealed under the key
   version that sealed it, not the current one: rule C refuses moving a row off a version while an
-  old value stays. Only version 1 exists today, so this loads no other key in practice.
+  old value stays. Only version 1 exists today, so this loads no other key in practice: the
+  version's keys are the ones `sealUser` loaded before the account lock. When rotation lands, it
+  must preload the older versions before the lock, as `preload.ts` does, and defer a row whose
+  version was not preloaded, rather than load keys under the lock.
 - **verifyAndRepair leaves a sealed-only copy.** A null plaintext is not a disagreement.
 - **A sealed-only description keeps its provenance.** `parts_track_description_provenance`
   counts the sealed copy as a description, keeps the stamp across a reseal under `app.seal_only`,

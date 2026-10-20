@@ -1,4 +1,5 @@
 import { withPartsRoster } from "./parts-roster.ts";
+import { markTainted } from "../sealing/taint.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -771,8 +772,12 @@ export async function upsertParts(
     // (GOO-1126). The keys are the preloaded ones, so this never calls out under the lock.
     const nameEnc = stored.name_enc ?? null;
     const descriptionEnc = stored.description_enc ?? null;
+    // The name is opened alone, to reseal it, so it marks the taint scope here by hand: only when
+    // the name later prompts see (p.name) is not the stored one, or does not open (GOO-1146).
     const opener = await openerFor(userId, [nameEnc, descriptionEnc], keys.openerDeps);
-    const openedName = nameEnc === null ? null : opener.text(PART_NAME_FIELD, nameEnc, null);
+    const nameOpener = await openerFor(userId, [nameEnc], { ...keys.openerDeps, taints: false });
+    const openedName = nameEnc === null ? null : nameOpener.text(PART_NAME_FIELD, nameEnc, null);
+    if (nameEnc !== null && openedName !== stored.name && keys.openerDeps.enabled !== false) markTainted();
     p.name = openedName ?? stored.name;
     p.roleCategory = stored.role_category;
     p.description = opener.text(PART_DESCRIPTION_FIELD, descriptionEnc, stored.description) ?? undefined;

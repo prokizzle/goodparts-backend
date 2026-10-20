@@ -5,7 +5,10 @@ import { LlmTruncationError } from "../llm/shared.ts";
 import { captureError } from "../sentry.ts";
 import { copyTranscriptToCleaned, updateEntry, updateEntryForGeneration } from "../db.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { sql } from "../db.ts";
+import { versionGuard, writeProseAnswer } from "../sealing/sealed-only.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 import { rethrowIfFenced } from "./entry-alive-fence.ts";
 
 export const SYSTEM = `You clean up raw voice-journal transcripts. Fix obvious speech-to-text
@@ -82,27 +85,37 @@ async function cleanTranscript(ctx: { entryId: string; userId: string; transcrip
 
 export const cleanupStage: Stage = {
   name: "cleaning",
-  async run(ctx) {
-    const cleaned = (await cleanTranscript(ctx)) ?? "";
-
-    ctx.cleanedTranscript = cleaned.length > 0 ? cleaned : ctx.transcript;
-    // Conditioned on the generation when this run has one. A superseded run committing
-    // its cleaned transcript after the replacement started leaves the entry's content
-    // decided by completion order, even though the status writes beside it are guarded
-    // (GOO-659). A false simply skips the write -- processEntry's next boundary check
-    // stops the run.
-    if (cleaned.length === 0) {
-      // Nothing usable from the model: the stored transcript, copied in SQL. ctx.transcript is
-      // the opened value, which never reaches a plaintext column (decision 031).
-      await copyTranscriptToCleaned(ctx.entryId, ctx.attempt);
-    } else if (ctx.attempt === undefined) {
-      await updateEntry(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript });
-    } else {
-      await updateEntryForGeneration(
-        ctx.entryId,
-        { cleaned_transcript: ctx.cleanedTranscript },
-        ctx.attempt,
-      );
-    }
-  },
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runCleanup(ctx)),
 };
+
+async function runCleanup(ctx: StageContext): Promise<void> {
+  const cleaned = (await cleanTranscript(ctx)) ?? "";
+
+  ctx.cleanedTranscript = cleaned.length > 0 ? cleaned : ctx.transcript;
+  // Conditioned on the generation when this run has one. A superseded run committing
+  // its cleaned transcript after the replacement started leaves the entry's content
+  // decided by completion order, even though the status writes beside it are guarded
+  // (GOO-659). A false simply skips the write -- processEntry's next boundary check
+  // stops the run.
+  if (cleaned.length === 0) {
+    // Nothing usable from the model: the stored transcript, copied in SQL. ctx.transcript is
+    // the opened value, which never reaches a plaintext column (decision 031).
+    await copyTranscriptToCleaned(ctx.entryId, ctx.attempt);
+  } else {
+    // The model's text: sealed-only when the prompt could have shown what the plaintext does
+    // not hold (GOO-1146), and not written when those keys cannot be had.
+    const attempt = ctx.attempt;
+    await writeProseAnswer(ctx.userId, "cleanup", "entries", { cleaned_transcript: ctx.cleanedTranscript }, {
+      plain: async () => {
+        if (attempt === undefined) await updateEntry(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript });
+        else await updateEntryForGeneration(ctx.entryId, { cleaned_transcript: ctx.cleanedTranscript }, attempt);
+      },
+      sealed: async (set, version) => {
+        if (attempt === undefined) await updateEntry(ctx.entryId, { ...set }, versionGuard(sql, ctx.userId, version));
+        // That statement joins pipeline_jobs, which has a user_id too: the guard names the entry.
+        else await updateEntryForGeneration(ctx.entryId, { ...set }, attempt, versionGuard(sql, ctx.userId, version, "e"));
+      },
+    });
+  }
+}

@@ -8,6 +8,7 @@ import { decodeHalfvec } from "../vector-search.ts";
 import { isSealingEnabled } from "./enabled.ts";
 import { failureCode } from "./failure-code.ts";
 import { sharedKeyring } from "./shared-keyring.ts";
+import { looselyEqual, markTainted } from "./taint.ts";
 
 /**
  * The worker's read side of sealing (decision 031 step 9, GOO-1030): one user's sealed values,
@@ -58,6 +59,12 @@ export interface OpenerDeps {
    * for this transaction) still falls back: no retry could open its values.
    */
   readonly strictKeys?: boolean;
+  /**
+   * False for a read that feeds no prompt and passes no plaintext to compare with: resealing an
+   * opened value under another column, comparing a sealed copy with its plaintext. Such a read
+   * never marks the taint scope (taint.ts, GOO-1146). Default true.
+   */
+  readonly taints?: boolean;
 }
 
 /** Raised inside the transaction for a key that was not loaded before it; the opener reports it once. */
@@ -151,7 +158,7 @@ function headerVersion(field: Uint8Array): number | null {
   }
 }
 
-function makeOpener(keys: ReadonlyMap<number, KeySet>, keyless = false): ContentOpener {
+function makeOpener(keys: ReadonlyMap<number, KeySet>, keyless = false, taintsReads = true): ContentOpener {
   let unreadable = 0;
   let unopened = 0;
 
@@ -168,21 +175,36 @@ function makeOpener(keys: ReadonlyMap<number, KeySet>, keyless = false): Content
     }
   }
 
-  /** The opened value, else the plaintext; `plain` is only evaluated when it is needed. */
-  function read<T>(sealed: Uint8Array | null, plain: () => T | null, opened: (field: Uint8Array) => T | null): T | null {
+  /**
+   * The opened value, else the plaintext; `plain` is only evaluated when it is needed. With
+   * `taints`, a value that opens to anything but its plaintext, or does not open, marks the
+   * current taint scope (taint.ts, GOO-1146): a prompt showing it shows what the plaintext lacks.
+   */
+  function read<T>(
+    sealed: Uint8Array | null,
+    plain: () => T | null,
+    opened: (field: Uint8Array) => T | null,
+    taints = false,
+  ): T | null {
     if (sealed === null) return plain();
     const value = opened(sealed);
-    if (value !== null) return value;
-    if (!keyless) unopened++;
+    if (value !== null) {
+      if (taints && taintsReads && !keyless && !looselyEqual(value, plain())) markTainted();
+      return value;
+    }
+    if (!keyless) {
+      unopened++;
+      if (taints && taintsReads) markTainted();
+    }
     const fallback = plain();
     if (fallback === null) unreadable++;
     return fallback;
   }
 
   return {
-    text: (ctx, sealed, plain) => read(sealed, () => plain, (f) => tryOpen(ctx, f, (k) => openText(k, ctx, f))),
+    text: (ctx, sealed, plain) => read(sealed, () => plain, (f) => tryOpen(ctx, f, (k) => openText(k, ctx, f)), true),
     json: <T>(ctx: FieldContext, sealed: Uint8Array | null, plain: T | null) =>
-      read<T>(sealed, () => plain, (f) => tryOpen(ctx, f, (k) => JSON.parse(openText(k, ctx, f)) as T)),
+      read<T>(sealed, () => plain, (f) => tryOpen(ctx, f, (k) => JSON.parse(openText(k, ctx, f)) as T), true),
     vector: (ctx, sealed, plainSend) =>
       read(sealed, () => (plainSend === null ? null : decodeHalfvec(plainSend)), (f) =>
         tryOpen(ctx, f, (k) => {
@@ -235,7 +257,7 @@ export async function openerFor(
       if (deps.strictKeys && !isPermanentKeyFailure(err)) throw new SealingKeysUnavailableError(failureCode(err));
     }
   }
-  return makeOpener(keys);
+  return makeOpener(keys, false, deps.taints ?? true);
 }
 
 /** For tests: forget what was reported. */

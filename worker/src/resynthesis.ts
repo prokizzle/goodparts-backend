@@ -1,3 +1,4 @@
+import { withTaintScope } from "./sealing/taint.ts";
 import { config } from "./config.ts";
 import { detectCrisisSignal } from "./crisisSignal.ts";
 import { handOffMessage, sql, userExists, type ResynthesisMessage } from "./db.ts";
@@ -436,7 +437,12 @@ async function holdForReinstatement(m: ResynthesisMessage): Promise<ResynthesisO
 }
 
 /** Process one resynthesis message. The caller retires it unless the answer says otherwise. */
-export async function processResynthesis(m: ResynthesisMessage): Promise<ResynthesisOutcome> {
+export function processResynthesis(m: ResynthesisMessage): Promise<ResynthesisOutcome> {
+  // One taint scope for the run (GOO-1146): the roster the rebuild shares taints every stage.
+  return withTaintScope(() => processResynthesisInScope(m));
+}
+
+async function processResynthesisInScope(m: ResynthesisMessage): Promise<ResynthesisOutcome> {
   if (!isUuid(m.userId)) return "malformed";
   const exists = await userExists(m.userId).then(
     (v) => v,

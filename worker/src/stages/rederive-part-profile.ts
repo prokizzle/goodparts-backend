@@ -9,6 +9,7 @@ import { writeFenced, type WriteFenceContext } from "./fenced-write.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { type EchoSource, writtenDescriptionFor } from "../names/echo.ts";
+import { withheldWhileTainted } from "../sealing/sealed-only.ts";
 
 /**
  * GOO-1040 (decision 032, design amendment 2): write again what delete_entry cleared on a part the
@@ -243,6 +244,12 @@ export async function rederivePartProfile(
   if (!profile.parsed) throw new PartRebuildUnusableError();
   if (needs.description && description === null && !lists && !withheld) throw new PartRebuildUnusableError();
   if (description === null && !lists) return false;
+  // A tainted prompt (GOO-1146): nothing is written. The description and lists cannot go
+  // sealed-only yet: merge_parts, undo_merge and confirm_part_suggestion rebuild them from the
+  // plaintext and would delete a sealed-only copy (GOO-1146 B2b). Not a failure to re-send: the
+  // taint stays until B2b, so a re-send would withhold again. A description delete_entry cleared
+  // stays empty until an untainted resynthesis, or B2b.
+  if (withheldWhileTainted("rederive_part_profile")) return false;
 
   let written = false;
   await writeFenced(fence, async (db) => {
