@@ -1,5 +1,7 @@
 import { sql } from "../db.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { planWithKeys, ProseWriteWithheldError, sealedOnlyColumns, versionGuard } from "../sealing/sealed-only.ts";
 import { preloadedOpenerDeps } from "../sealing/preload.ts";
 import { stageWriteFence, type ContentEpoch } from "./entry-alive-fence.ts";
 import { activeTitlesAfter, applyCarryForward, expireInsights, type InsightWrite } from "./insight-carry-forward.ts";
@@ -62,12 +64,14 @@ export async function writeInsightTransaction(
   stamp: SynthesisStamp | null,
   writes: ReadonlyArray<InsightWrite>,
   thresholds: GateThresholds,
-  write: (tx: Tx, keyInsights: string[]) => Promise<void>,
+  write: (tx: Tx, keyInsights: string[], sealed: NameKeys | null) => Promise<void>,
   openerDeps: OpenerDeps = {},
 ): Promise<void> {
   // GOO-1120: the active titles are sealed. Their keys load here, before the account and
-  // insights locks, so a cold DynamoDB/KMS fetch never holds them (sealing/preload.ts).
+  // insights locks, so a cold DynamoDB/KMS fetch never holds them (sealing/preload.ts). So do the
+  // keys a tainted run's sealed-only writes take (GOO-1146 B3).
   const titleKeys = await preloadedOpenerDeps(ctx.userId, ["insights"], openerDeps);
+  const proseKeys = await loadNameKeys(ctx.userId);
   try {
     await sql.begin(async (rawTx) => {
       const tx = rawTx as unknown as Tx;
@@ -92,19 +96,28 @@ export async function writeInsightTransaction(
         stamped ? stamp.readAt : null,
         titleKeys,
       );
+      // GOO-1146 B3: every prompt read is done, the titles just above included. When any showed what
+      // the plaintext does not hold, the memory, key_insights and the insights are written
+      // sealed-only; without keys, nothing is, and the run (its stamp too) rolls back to be redone.
+      const prose = planWithKeys(proseKeys, "synthesize_memory");
+      if (prose.mode === "withhold") throw new ProseWriteWithheldError("synthesize_memory");
+      const sealed = prose.mode === "sealed" ? prose.keys : null;
+      // Sealed-only, key_insights names the opened titles; in plaintext, the stored ones (GOO-1120).
+      const named = sealed === null ? survivors : survivors.map((s) => ({ ...s, storedTitle: s.title }));
       if (writes.length === 0) {
         const duplicate = duplicateTitleRows(survivors);
         // GOO-1120: duplicates are found on the opened titles, and named by the stored plaintext.
-        await write(tx, survivors.filter((s) => !duplicate.has(s.id)).map((s) => s.storedTitle));
+        await write(tx, named.filter((s) => !duplicate.has(s.id)).map((s) => s.storedTitle), sealed);
         await expireInsights(tx, ctx.userId, [...duplicate]);
         return;
       }
       const plan = matchCarryForward(survivors, writes, now);
-      await write(tx, activeTitlesAfter(plan, survivors, writes));
-      await applyCarryForward(tx, ctx.userId, plan, writes);
+      await write(tx, activeTitlesAfter(plan, named, writes), sealed);
+      await applyCarryForward(tx, ctx.userId, plan, writes, sealed);
     });
   } finally {
     titleKeys.release();
+    proseKeys.release();
   }
 }
 
@@ -154,8 +167,21 @@ export async function stampSynthesisRun(tx: Tx, userId: string, stamp: Synthesis
 /** A reply with nothing usable: key_insights follows the re-validated set and no reflection field
  *  changes. This is an update, never an upsert; any row a new user has comes from the cadence stamp
  *  (stampSynthesisRun, run earlier in the same transaction), not from here. */
-export async function updateKeyInsightsOnly(tx: Tx, userId: string, keyInsights: string[]): Promise<void> {
-  await tx`update public.memory set key_insights = ${keyInsights} where user_id = ${userId}`;
+export async function updateKeyInsightsOnly(
+  tx: Tx,
+  userId: string,
+  keyInsights: string[],
+  sealed: NameKeys | null = null,
+): Promise<void> {
+  if (sealed === null) {
+    await tx`update public.memory set key_insights = ${keyInsights} where user_id = ${userId}`;
+    return;
+  }
+  // GOO-1146 B3: sealed-only, under the row's key version (rule C).
+  await tx`
+    update public.memory set ${tx(sealedOnlyColumns(sealed, "memory", { key_insights: keyInsights }))}
+     where user_id = ${userId} ${versionGuard(tx, userId, sealed.version as number) as ReturnType<typeof sql>}
+  `;
 }
 
 /**
@@ -170,7 +196,9 @@ export async function upsertMemory(
   userId: string,
   memory: ParsedReply["memory"],
   keyInsights: string[],
+  sealed: NameKeys | null = null,
 ): Promise<void> {
+  if (sealed !== null) return upsertSealedMemory(tx, userId, memory, keyInsights, sealed);
   await tx`
     insert into public.memory
       (user_id, summary, key_insights, active_parts, recurring_themes, trigger_patterns, growth_areas, updated_at)
@@ -196,5 +224,32 @@ export async function upsertMemory(
           trigger_patterns = excluded.trigger_patterns,
           growth_areas     = excluded.growth_areas,
           updated_at       = now()
+  `;
+}
+
+/**
+ * The reflection write of a tainted run (GOO-1146 B3): the summary and the five lists sealed-only,
+ * their plaintext null, under the row's key version (rule C); a row under another is left. A
+ * reply with no summary keeps the stored one, both copies, as upsertMemory does. The row exists:
+ * stampSynthesisRun inserted it earlier in the same transaction when it did not.
+ */
+async function upsertSealedMemory(
+  tx: Tx,
+  userId: string,
+  memory: ParsedReply["memory"],
+  keyInsights: string[],
+  keys: NameKeys,
+): Promise<void> {
+  const lists = {
+    key_insights: keyInsights,
+    active_parts: memory.activeParts,
+    recurring_themes: memory.recurringThemes,
+    trigger_patterns: memory.triggerPatterns,
+    growth_areas: memory.growthAreas,
+  };
+  const set = sealedOnlyColumns(keys, "memory", memory.summary === "" ? lists : { ...lists, summary: memory.summary });
+  await tx`
+    update public.memory set ${tx(set)}, updated_at = now()
+     where user_id = ${userId} ${versionGuard(tx, userId, keys.version as number) as ReturnType<typeof sql>}
   `;
 }

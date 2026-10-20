@@ -10,7 +10,8 @@ import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { partEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
 import { embedHasherFor } from "../sealing/hook.ts";
-import { ANALYZE_USER_LABEL_SOURCE, type Stage } from "./types.ts";
+import { ANALYZE_USER_LABEL_SOURCE, type Stage, type StageContext } from "./types.ts";
+import { isTainted, withTaintScope } from "../sealing/taint.ts";
 import { mayBeMergeSuggested } from "./part-merge-eligibility.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 import type { FieldContext } from "../crypto/field.ts";
@@ -476,6 +477,9 @@ export async function replaceOpenPartDisambiguations(
   // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the
   // prompt snapshot, which still holds a part deleted while the model answered (echo.ts).
   const echoSources = [...(await loadPartEchoSources(tx, userId, openerDeps)), ...promptParts];
+  // The model's reason is withheld when its prompt could have shown what the plaintext does not
+  // hold (GOO-1146 B3, Nick 2026-10-20): the app falls back to the question text without it.
+  const withholdReason = isTainted();
   for (const c of confirmed) {
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" seem like the same part. Merge them?`;
@@ -483,7 +487,7 @@ export async function replaceOpenPartDisambiguations(
     const payload = JSON.stringify({
       ...(suggestedName === null ? {} : { suggestedName }),
       confidence: c.confidence,
-      reason: c.reason,
+      ...(withholdReason ? {} : { reason: c.reason }),
       entryId,
     });
     // A pair analyze already asked about (in either order) stays a single question.
@@ -670,51 +674,54 @@ export async function loadDupParts(userId: string, openerDeps: OpenerDeps = {}):
 
 export const detectDuplicatesStage: Stage = {
   name: "detecting_duplicates",
-  async run(ctx) {
-    // GOO-940: before any early return, so a run that confirms nothing still withdraws them.
-    await withdrawIneligibleOpenPrompts(sql, ctx.userId);
-    // The names the prompt can show, read before its reads (the pairs below, the roster block)
-    // and kept across the model call for the echo check (GOO-1139, echo.ts).
-    const promptParts = await loadPartEchoSources(sql, ctx.userId);
-    const parts = await loadDupParts(ctx.userId);
-    if (parts.length < 2) return;
-
-    const embeddings = await embedParts(parts, ctx.userId);
-    const settled = await loadSettledPairKeys(sql, ctx.userId, "part");
-    const candidates = selectCandidatePairs(parts, embeddings, PART_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
-    if (candidates.length === 0) return;
-
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(DUPLICATE_SYSTEM, ctx.userId),
-      user: buildDuplicateUser(candidates),
-      temperature: 0.1,
-      // Derived from the pair cap above, not a fixed number: the reply carries one
-      // object per pair, so the two must move together (GOO-351).
-      maxTokens: resultsListBudget(MAX_PAIRS_TO_ANALYZE),
-      json: true,
-    });
-
-    const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
-    // Don't wipe the open set on a failed/empty pass — only replace when we have
-    // fresh confirmations (matches suggest-prompts). Stale prompts whose parts
-    // were merged/deleted are filtered client-side by missing target.
-    if (confirmed.length === 0) return;
-
-    // Replace this stage's open slice atomically (disambiguate only; leave other
-    // prompt types and answered/dismissed history untouched).
-    // GOO-1120: the merge-name collision check opens every part's name (GOO-1129); the keys load
-    // before the fence's account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
-    // Whose prompt is whose reads prompts.source, which opens nothing (GOO-1031 PR2).
-    const promptKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
-    try {
-      await sql.begin(async (tx) => {
-        // GOO-835: the journal this run read may have been deleted during the model call.
-        if (!(await stageWriteFence(tx, ctx))) return;
-        await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys, promptParts);
-      });
-    } finally {
-      promptKeys.release();
-    }
-  },
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runDetectDuplicates(ctx)),
 };
+
+async function runDetectDuplicates(ctx: StageContext): Promise<void> {
+  // GOO-940: before any early return, so a run that confirms nothing still withdraws them.
+  await withdrawIneligibleOpenPrompts(sql, ctx.userId);
+  // The names the prompt can show, read before its reads (the pairs below, the roster block)
+  // and kept across the model call for the echo check (GOO-1139, echo.ts).
+  const promptParts = await loadPartEchoSources(sql, ctx.userId);
+  const parts = await loadDupParts(ctx.userId);
+  if (parts.length < 2) return;
+
+  const embeddings = await embedParts(parts, ctx.userId);
+  const settled = await loadSettledPairKeys(sql, ctx.userId, "part");
+  const candidates = selectCandidatePairs(parts, embeddings, PART_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
+  if (candidates.length === 0) return;
+
+  const raw = await chat({
+    model: config.models.analyze,
+    system: await withPartsRoster(DUPLICATE_SYSTEM, ctx.userId),
+    user: buildDuplicateUser(candidates),
+    temperature: 0.1,
+    // Derived from the pair cap above, not a fixed number: the reply carries one
+    // object per pair, so the two must move together (GOO-351).
+    maxTokens: resultsListBudget(MAX_PAIRS_TO_ANALYZE),
+    json: true,
+  });
+
+  const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
+  // Don't wipe the open set on a failed/empty pass — only replace when we have
+  // fresh confirmations (matches suggest-prompts). Stale prompts whose parts
+  // were merged/deleted are filtered client-side by missing target.
+  if (confirmed.length === 0) return;
+
+  // Replace this stage's open slice atomically (disambiguate only; leave other
+  // prompt types and answered/dismissed history untouched).
+  // GOO-1120: the merge-name collision check opens every part's name (GOO-1129); the keys load
+  // before the fence's account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
+  // Whose prompt is whose reads prompts.source, which opens nothing (GOO-1031 PR2).
+  const promptKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
+  try {
+    await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await stageWriteFence(tx, ctx))) return;
+      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys, promptParts);
+    });
+  } finally {
+    promptKeys.release();
+  }
+}

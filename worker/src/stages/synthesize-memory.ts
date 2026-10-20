@@ -7,7 +7,8 @@ import { sql } from "../db.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { loadPersonsRoster, personsRosterBlock } from "./persons-roster.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { withTaintScope } from "../sealing/taint.ts";
 import { retrieveSimilarEntries, type SimilarEntryRow } from "../retrieval.ts";
 import { classifyDepth, depthReflectionInstruction, type DepthGatePart } from "./depthGate.ts";
 import { CRISIS_REFLECTION_GUIDANCE, detectCrisisSignal } from "../crisisSignal.ts";
@@ -580,7 +581,10 @@ export async function loadActiveInsightTitles(db: typeof sql, userId: string, op
       from public.insights where user_id = ${userId} and (expires_at is null or expires_at > now())
      order by created_at desc, priority desc
   `;
-  return (await openRows(userId, rows, SEALED.insightTitle, openerDeps)).rows.map((r) => r.title);
+  // A title that did not open and has no plaintext (GOO-1146 B3) is no title to show the model.
+  return (await openRows(userId, rows, SEALED.insightTitle, openerDeps)).rows
+    .map((r) => r.title)
+    .filter((title): title is string => typeof title === "string");
 }
 
 /**
@@ -728,179 +732,182 @@ export class MemoryRebuildUnusableError extends Error {
 
 export const synthesizeMemoryStage: Stage = {
   name: "synthesizing",
-  async run(ctx) {
-    // GOO-1006: synthesis runs on a cadence, not on every upload. One stats read comes first, and
-    // a run that is not due returns here, before every other query and before the model call.
-    // Crisis entries need nothing from this stage: a crisis run's reply is discarded and nothing
-    // is written either way (below), and the safety behaviour lives in analyze and reflect-entry.
-    // Two workers can still both find a user due in the same moment; the per-user lock below
-    // serialises their writes, the stamp keeps the newer run's (synthesized_at, count) pair whole
-    // (stampSynthesisRun), and the cost is one extra model call.
-    const stats = await loadSynthesisStats(sql, ctx.userId);
-    const cadence = cadenceDecision(stats, new Date());
-    if (cadence.outcome !== "due") {
-      console.info(cadenceLogLine(cadence, stats, ctx.userId));
-      return;
-    }
-    const history: InsightHistory = { takeCount: stats.takeCount, firstDay: stats.firstDay, lastDay: stats.lastDay };
-
-    const stored = await loadStoredMemory(ctx.userId);
-    // GOO-1005: the model is told only the titles of insights still active, never ones expired.
-    const current = stored ? { ...stored, key_insights: await loadActiveInsightTitles(sql, ctx.userId) } : null;
-
-    const parts = await loadPromptParts(ctx.userId);
-
-    let entryParts: DepthGatePart[] = [];
-    try {
-      entryParts = await sql<DepthGatePart[]>`
-        select ep.role_category as "roleCategory", ep.stance, c.status as consent
-        from public.entry_parts ep
-        left join public.part_depth_consents c
-          on c.user_id = ep.user_id and c.part_id = ep.part_id
-        where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
-      `;
-    } catch (error) {
-      console.warn("depth consent unavailable; using self-led reflection", error);
-      entryParts = await sql<DepthGatePart[]>`
-        select role_category as "roleCategory", stance
-        from public.entry_parts
-        where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
-      `;
-    }
-    // The entry this run is for: see loadLatestEntry.
-    const latestRow = await loadLatestEntry(ctx.entryId, ctx.userId);
-    // A resynthesis rebuild (account-scoped, content_removed) that skips is not done: delete_entry
-    // left the memory blank and the run is its only rebuild. It throws instead, recording nothing,
-    // so the handler re-sends it and the next run picks another latest take (resynthesis.ts).
-    const rebuildOnly = ctx.accountScoped === true && cadence.reason === "content_removed";
-    if (latestRow?.deleting_at != null) throw new DeleteBegunError(ctx.userId, 0);
-    const entrySummary = ctx.analysis?.summary ?? latestRow?.summary ?? null;
-    const crisisDetected = detectCrisisSignal([
-      ctx.cleanedTranscript,
-      ctx.transcript,
-      entrySummary,
-    ]).detected;
-    // Nothing is written on crisis (below), so such a rebuild would retire with the memory blank.
-    // The handler passes over crisis takes for its latest; this is the case where none was left.
-    if (crisisDetected && rebuildOnly) throw new MemoryRebuildUnusableError();
-    const depthVerdict = classifyDepth({
-      text: ctx.cleanedTranscript ?? ctx.transcript,
-      parts: entryParts,
-      crisisDetected,
-    });
-
-    const thresholds = gateThresholds(history.takeCount);
-    const { pool } = INSIGHT_GATE;
-
-    const newest = await loadNewestTakes(ctx.userId, ctx.entryId);
-    const perDay = await loadPerDayTakes(ctx.userId, ctx.entryId);
-    const { recent } = shapeInsightPool(ctx.entryId, newest, perDay);
-
-    // Hybrid retrieval: older entries closest in meaning, for a pattern that last surfaced outside
-    // the sampled days. GOO-1005: only takes written at least similarMinAgeDays before this entry,
-    // and only within similarMaxDistance, so an echo is genuinely older and genuinely similar.
-    // Excludes the pool's ids so the model never sees the same summary twice and mistakes a
-    // duplicate for a repetition.
-    const latestWritten = latestRow?.written_at ? new Date(latestRow.written_at) : new Date();
-    const echoesBefore = new Date(latestWritten.getTime() - pool.similarMinAgeDays * 86_400_000);
-    const retrieved = ctx.embedding
-      ? await retrieveSimilarEntries(
-          ctx.userId,
-          ctx.embedding,
-          [ctx.entryId, ...recent.map((r) => r.id)],
-          echoRoom(recent.length),
-          echoesBefore,
-          { maxDistance: pool.similarMaxDistance, takesOnly: true, beforeInclusive: true },
-        )
-      : [];
-    const { echoes } = shapeInsightPool(ctx.entryId, newest, perDay, retrieved);
-
-    const latest = {
-      id: ctx.entryId,
-      summary: ctx.analysis?.summary ?? latestRow?.summary ?? null,
-      themes: ctx.analysis?.themes ?? latestRow?.themes ?? [],
-      created_at: latestRow?.written_at ?? null,
-    };
-    const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
-
-    // The prompt is fully built before the ran line: withPartsRoster fails closed, and a run that
-    // throws there must not log ran without ever calling the model.
-    const system = await withPartsRoster(SYSTEM, ctx.userId);
-    const user = buildPrompt(
-      current,
-      parts,
-      recent,
-      latest,
-      echoes,
-      await loadRosterSafe(ctx.userId),
-      depthReflectionInstruction(depthVerdict),
-      history,
-    );
-    // GOO-1006 review: the matching outcome=ran line, one per run that calls the model, with
-    // nothing that can throw between it and chat(). A run can write several public.llm_calls rows
-    // (retries, truncation bumps) or none, so match ran lines to distinct entry_id values there,
-    // not to raw row counts (see cadenceLogLine).
-    console.info(cadenceLogLine(cadence, stats, ctx.userId));
-    const raw = await chat({
-      model: config.models.synthesize,
-      system,
-      user,
-      temperature: 0.3,
-      maxTokens: 2500,
-      json: true,
-    });
-
-    const { memory, replyIndices, proposed } = parseMemoryReply(raw);
-    // Crisis entries must not rewrite the user's long-term reflection memory. The prompt
-    // still receives the safe mode so the model output remains safe if this path is traced.
-    // GOO-1006: the one run that reaches the model without bumping synthesized_at: "nothing is
-    // written on crisis" stays literal, and the next upload finds the account due as before.
-    if (crisisDetected) return;
-
-    // GOO-1005: only insights that pass the evidence gate are stored. Dates come from
-    // public.entries, never from the prompt or the model. Logged on every non-crisis run that
-    // reaches chat(), even when the reply proposed nothing or every proposal was malformed, so
-    // the rate is measurable. Cadence and eligibility skips return before chat(), with no gate line
-    // (their insight_cadence line says why).
-    const citedIds = [
-      ...new Set(memory.insights.flatMap((ins) => resolveSourceEntryIds(ins.sourceEntries, sourceEntries))),
-    ];
-    const citedDays = await loadCitedDays(sql, ctx.userId, citedIds);
-    const gate = gateInsights(memory.insights, sourceEntries, citedDays, thresholds, { indices: replyIndices, proposed });
-    console.info(gateLogLine(gate, history.takeCount, thresholds));
-    const kept = gate.kept;
-    // Nothing usable came back (malformed / empty LLM output): keep the prior memory and insights
-    // rather than overwriting them with blanks. The active set is still re-validated, in the same
-    // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
-    // GOO-1006: writeInsightTransaction records the cadence stamp after its lock, on both paths.
-    //
-    // GOO-1040: not on a content_removed run. delete_entry cleared the memory, so there is none to
-    // keep, and stamping synthesized_at past stale_since would end the rebuild with the memory
-    // blank until the ordinary cadence comes round. After a cancel_entry_delete the old text is
-    // still there and stays: the run is simply due again. The run records nothing and throws, so the
-    // resynthesis handler re-sends it, and any later run still finds the account due.
-    // A content_removed reply with no summary is unusable whatever insights it kept when the cleared
-    // memory has no text to fall back on: upsertMemory would keep it blank, and the stamp would end
-    // the rebuild. With text still stored (after a cancel), kept insights are written as usual.
-    const rebuilding = cadence.reason === "content_removed";
-    if (!memory.summary && (kept.length === 0 || (rebuilding && !current?.summary))) {
-      await writeInsightTransaction(ctx, rebuilding ? null : stats, [], thresholds, (tx, keyInsights) =>
-        updateKeyInsightsOnly(tx, ctx.userId, keyInsights),
-      );
-      if (rebuilding) throw new MemoryRebuildUnusableError();
-      return;
-    }
-
-    // GOO-1007: writeInsightTransaction carries the passing insights forward (refresh in place,
-    // insert, expire); this callback writes only the memory row. GOO-1010: each write's citations
-    // are resolved here, against its own verified evidence, so a refreshed row and an inserted one
-    // store the same tokenized prose.
-    const writes = kept.map((ins) => toInsightWrite(ins, sourceEntries, parts, citedDays));
-    await writeInsightTransaction(ctx, stats, writes, thresholds, (tx, keyInsights) =>
-      upsertMemory(tx, ctx.userId, memory, keyInsights),
-    );
-  },
+  // Its own taint scope inside the run's (GOO-1146 B3).
+  run: (ctx) => withTaintScope(() => runSynthesizeMemory(ctx)),
 };
+
+async function runSynthesizeMemory(ctx: StageContext): Promise<void> {
+  // GOO-1006: synthesis runs on a cadence, not on every upload. One stats read comes first, and
+  // a run that is not due returns here, before every other query and before the model call.
+  // Crisis entries need nothing from this stage: a crisis run's reply is discarded and nothing
+  // is written either way (below), and the safety behaviour lives in analyze and reflect-entry.
+  // Two workers can still both find a user due in the same moment; the per-user lock below
+  // serialises their writes, the stamp keeps the newer run's (synthesized_at, count) pair whole
+  // (stampSynthesisRun), and the cost is one extra model call.
+  const stats = await loadSynthesisStats(sql, ctx.userId);
+  const cadence = cadenceDecision(stats, new Date());
+  if (cadence.outcome !== "due") {
+    console.info(cadenceLogLine(cadence, stats, ctx.userId));
+    return;
+  }
+  const history: InsightHistory = { takeCount: stats.takeCount, firstDay: stats.firstDay, lastDay: stats.lastDay };
+
+  const stored = await loadStoredMemory(ctx.userId);
+  // GOO-1005: the model is told only the titles of insights still active, never ones expired.
+  const current = stored ? { ...stored, key_insights: await loadActiveInsightTitles(sql, ctx.userId) } : null;
+
+  const parts = await loadPromptParts(ctx.userId);
+
+  let entryParts: DepthGatePart[] = [];
+  try {
+    entryParts = await sql<DepthGatePart[]>`
+      select ep.role_category as "roleCategory", ep.stance, c.status as consent
+      from public.entry_parts ep
+      left join public.part_depth_consents c
+        on c.user_id = ep.user_id and c.part_id = ep.part_id
+      where ep.entry_id = ${ctx.entryId} and ep.user_id = ${ctx.userId}
+    `;
+  } catch (error) {
+    console.warn("depth consent unavailable; using self-led reflection", error);
+    entryParts = await sql<DepthGatePart[]>`
+      select role_category as "roleCategory", stance
+      from public.entry_parts
+      where entry_id = ${ctx.entryId} and user_id = ${ctx.userId}
+    `;
+  }
+  // The entry this run is for: see loadLatestEntry.
+  const latestRow = await loadLatestEntry(ctx.entryId, ctx.userId);
+  // A resynthesis rebuild (account-scoped, content_removed) that skips is not done: delete_entry
+  // left the memory blank and the run is its only rebuild. It throws instead, recording nothing,
+  // so the handler re-sends it and the next run picks another latest take (resynthesis.ts).
+  const rebuildOnly = ctx.accountScoped === true && cadence.reason === "content_removed";
+  if (latestRow?.deleting_at != null) throw new DeleteBegunError(ctx.userId, 0);
+  const entrySummary = ctx.analysis?.summary ?? latestRow?.summary ?? null;
+  const crisisDetected = detectCrisisSignal([
+    ctx.cleanedTranscript,
+    ctx.transcript,
+    entrySummary,
+  ]).detected;
+  // Nothing is written on crisis (below), so such a rebuild would retire with the memory blank.
+  // The handler passes over crisis takes for its latest; this is the case where none was left.
+  if (crisisDetected && rebuildOnly) throw new MemoryRebuildUnusableError();
+  const depthVerdict = classifyDepth({
+    text: ctx.cleanedTranscript ?? ctx.transcript,
+    parts: entryParts,
+    crisisDetected,
+  });
+
+  const thresholds = gateThresholds(history.takeCount);
+  const { pool } = INSIGHT_GATE;
+
+  const newest = await loadNewestTakes(ctx.userId, ctx.entryId);
+  const perDay = await loadPerDayTakes(ctx.userId, ctx.entryId);
+  const { recent } = shapeInsightPool(ctx.entryId, newest, perDay);
+
+  // Hybrid retrieval: older entries closest in meaning, for a pattern that last surfaced outside
+  // the sampled days. GOO-1005: only takes written at least similarMinAgeDays before this entry,
+  // and only within similarMaxDistance, so an echo is genuinely older and genuinely similar.
+  // Excludes the pool's ids so the model never sees the same summary twice and mistakes a
+  // duplicate for a repetition.
+  const latestWritten = latestRow?.written_at ? new Date(latestRow.written_at) : new Date();
+  const echoesBefore = new Date(latestWritten.getTime() - pool.similarMinAgeDays * 86_400_000);
+  const retrieved = ctx.embedding
+    ? await retrieveSimilarEntries(
+        ctx.userId,
+        ctx.embedding,
+        [ctx.entryId, ...recent.map((r) => r.id)],
+        echoRoom(recent.length),
+        echoesBefore,
+        { maxDistance: pool.similarMaxDistance, takesOnly: true, beforeInclusive: true },
+      )
+    : [];
+  const { echoes } = shapeInsightPool(ctx.entryId, newest, perDay, retrieved);
+
+  const latest = {
+    id: ctx.entryId,
+    summary: ctx.analysis?.summary ?? latestRow?.summary ?? null,
+    themes: ctx.analysis?.themes ?? latestRow?.themes ?? [],
+    created_at: latestRow?.written_at ?? null,
+  };
+  const sourceEntries = buildInsightSourceEntries(latest, recent, echoes);
+
+  // The prompt is fully built before the ran line: withPartsRoster fails closed, and a run that
+  // throws there must not log ran without ever calling the model.
+  const system = await withPartsRoster(SYSTEM, ctx.userId);
+  const user = buildPrompt(
+    current,
+    parts,
+    recent,
+    latest,
+    echoes,
+    await loadRosterSafe(ctx.userId),
+    depthReflectionInstruction(depthVerdict),
+    history,
+  );
+  // GOO-1006 review: the matching outcome=ran line, one per run that calls the model, with
+  // nothing that can throw between it and chat(). A run can write several public.llm_calls rows
+  // (retries, truncation bumps) or none, so match ran lines to distinct entry_id values there,
+  // not to raw row counts (see cadenceLogLine).
+  console.info(cadenceLogLine(cadence, stats, ctx.userId));
+  const raw = await chat({
+    model: config.models.synthesize,
+    system,
+    user,
+    temperature: 0.3,
+    maxTokens: 2500,
+    json: true,
+  });
+
+  const { memory, replyIndices, proposed } = parseMemoryReply(raw);
+  // Crisis entries must not rewrite the user's long-term reflection memory. The prompt
+  // still receives the safe mode so the model output remains safe if this path is traced.
+  // GOO-1006: the one run that reaches the model without bumping synthesized_at: "nothing is
+  // written on crisis" stays literal, and the next upload finds the account due as before.
+  if (crisisDetected) return;
+
+  // GOO-1005: only insights that pass the evidence gate are stored. Dates come from
+  // public.entries, never from the prompt or the model. Logged on every non-crisis run that
+  // reaches chat(), even when the reply proposed nothing or every proposal was malformed, so
+  // the rate is measurable. Cadence and eligibility skips return before chat(), with no gate line
+  // (their insight_cadence line says why).
+  const citedIds = [
+    ...new Set(memory.insights.flatMap((ins) => resolveSourceEntryIds(ins.sourceEntries, sourceEntries))),
+  ];
+  const citedDays = await loadCitedDays(sql, ctx.userId, citedIds);
+  const gate = gateInsights(memory.insights, sourceEntries, citedDays, thresholds, { indices: replyIndices, proposed });
+  console.info(gateLogLine(gate, history.takeCount, thresholds));
+  const kept = gate.kept;
+  // Nothing usable came back (malformed / empty LLM output): keep the prior memory and insights
+  // rather than overwriting them with blanks. The active set is still re-validated, in the same
+  // transaction every non-crisis reply writes in, and only memory.key_insights follows it.
+  // GOO-1006: writeInsightTransaction records the cadence stamp after its lock, on both paths.
+  //
+  // GOO-1040: not on a content_removed run. delete_entry cleared the memory, so there is none to
+  // keep, and stamping synthesized_at past stale_since would end the rebuild with the memory
+  // blank until the ordinary cadence comes round. After a cancel_entry_delete the old text is
+  // still there and stays: the run is simply due again. The run records nothing and throws, so the
+  // resynthesis handler re-sends it, and any later run still finds the account due.
+  // A content_removed reply with no summary is unusable whatever insights it kept when the cleared
+  // memory has no text to fall back on: upsertMemory would keep it blank, and the stamp would end
+  // the rebuild. With text still stored (after a cancel), kept insights are written as usual.
+  const rebuilding = cadence.reason === "content_removed";
+  if (!memory.summary && (kept.length === 0 || (rebuilding && !current?.summary))) {
+    await writeInsightTransaction(ctx, rebuilding ? null : stats, [], thresholds, (tx, keyInsights, sealed) =>
+      updateKeyInsightsOnly(tx, ctx.userId, keyInsights, sealed),
+    );
+    if (rebuilding) throw new MemoryRebuildUnusableError();
+    return;
+  }
+
+  // GOO-1007: writeInsightTransaction carries the passing insights forward (refresh in place,
+  // insert, expire); this callback writes only the memory row. GOO-1010: each write's citations
+  // are resolved here, against its own verified evidence, so a refreshed row and an inserted one
+  // store the same tokenized prose.
+  const writes = kept.map((ins) => toInsightWrite(ins, sourceEntries, parts, citedDays));
+  await writeInsightTransaction(ctx, stats, writes, thresholds, (tx, keyInsights, sealed) =>
+    upsertMemory(tx, ctx.userId, memory, keyInsights, sealed),
+  );
+}
 
 /**
  * A passing insight as stored: prose tokenized against the prompt numbering, style by type.

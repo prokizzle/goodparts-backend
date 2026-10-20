@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-21 — Prompt reasons withheld; memory and insights sealed-only (GOO-1146 PR-B3)
+
+- Worker: a tainted run writes the disambiguation prompts without `reason` and no rename prompt;
+  synthesize-memory writes a tainted memory, key_insights and insights sealed-only, deciding at
+  write time inside its transaction, and rolls back without keys; an insight title that cannot be
+  read is left out of the plan.
+- Migration: memory's lists and insights' title and body nullable; `insights_select_own` requires a
+  title and a body; `insights.ref_entry_ids`, matched by `scrub_entry_artifacts` and
+  `entry_delete_residue`; `expire_insights_naming` expires sealed-only insights. pgTAP
+  `sealed_only_memory_insights_test.sql` (12).
+- Tests: a taint scope holds through `sql.begin` under a saturated pool; decoy suites updated for
+  the tainted paths; withhold and unreadable-title cases.
+
 ## 2026-10-21 — A part's description and lists can be written sealed-only (GOO-1146 PR-B2b)
 
 - Migration: `parts.triggers`/`beliefs` nullable; `merge_parts`, `undo_merge` and

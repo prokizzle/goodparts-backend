@@ -571,6 +571,34 @@ Rules every step-10 write follows:
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1146 PR-B3) — 2026-10-21: prompt reasons, memory and insights
+
+- **Prompts (Nick, 2026-10-20, Q2 a).** A tainted run writes the part and person disambiguation
+  prompts without the model's `reason` (the app falls back to the question text; `suggestedName`,
+  `confidence` and `entryId` stay), and writes no rename prompt, whose suggested name is in its
+  text and without which the app shows no rename. The open ones stay.
+- **Memory and insights.** synthesize-memory reads the active insight titles inside its write
+  transaction (`revalidateActiveInsights`), so its sealing keys load before the locks and the plan is
+  taken at write time from the taint those reads left (`planWithKeys`). A tainted run writes the
+  memory's summary and five lists, key_insights (naming the opened titles), and each insight's
+  title, body and detail sealed-only. Without keys it throws `ProseWriteWithheldError`, rolling the
+  run back, its cadence stamp too, to be redone. A title that neither opens nor has a plaintext is
+  left out of the plan rather than crashing it.
+- **The app never sees a sealed-only insight (Nick, 2026-10-20, Q3 a).** It reads insights in
+  plaintext and crashes on a null body, so `insights_select_own` also requires a title and a body.
+  The ChatGPT connector reads as the user and is filtered too; the worker and both exports read past
+  RLS. **GOO-1034 prerequisite:** relax this before the vault reads insights with the caller's JWT,
+  or it hides exactly the rows the vault can open.
+- **Deletes and expiries reach a sealed-only insight.** `scrub_entry_artifacts` and
+  `entry_delete_residue` find an entry's insights by the `[entry:id]` tokens in a plaintext body. A
+  sealed-only insight records the entries its prose cites in `insights.ref_entry_ids` (ids, no
+  content), and both match it. `expire_insights_naming`, which a part's rename, merge or delete
+  calls, expires the user's sealed-only insights as well: their text is no plaintext to search.
+- **The cascade again.** Once an account's memory or an insight is sealed-only, every later
+  synthesis reads it and is tainted, so its new insights stay invisible in the app until GOO-1034.
+  The worker's insight cadence counts them as active, so its "no active insights" override does not
+  fire while the Insights tab is empty.
+
 ## Implementation notes (GOO-1146 PR-B2b) — 2026-10-21: a part's description and lists sealed-only
 
 - **rederive-part-profile writes sealed-only.** A tainted run writes the description and lists
@@ -602,9 +630,9 @@ Rules every step-10 write follows:
   reseals live rows, not snapshots. `undo_merge` re-inserting the absorbed part (as before B2b) or
   restoring the survivor's sealed-only description or list (B2b) then writes bytes only the source's
   key opens, which may be shredded by then. Nothing is sealed-only in production; the claim, the
-  merge, the rekey and the undo have to happen in that order. A follow-up: record the rows'
-  claim sources in the snapshot and list the restored rows on undo, or reseal snapshots in the
-  rekey.
+  merge, the rekey and the undo have to happen in that order. GOO-1132 owns the fix: record
+  the rows' claim sources in the snapshot and list the restored rows on undo, or reseal snapshots
+  in the rekey. It blocks GOO-1121.
 - **suggest-parts' `unionLists`.** A sealed-only list keeps its plaintext null and the union goes
   to its sealed copy; a list whose sealed copy does not open is left, never resealed as the draft
   alone.

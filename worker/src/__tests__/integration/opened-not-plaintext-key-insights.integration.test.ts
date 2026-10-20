@@ -9,7 +9,7 @@ vi.mock("../../sealing/shared-keyring.ts", () => ({
   resetSharedKeyringForTests: () => {},
 }));
 
-import { sealText } from "../../crypto/field.ts";
+import { openText, sealText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
 import { chat } from "../../llm.ts";
@@ -69,9 +69,16 @@ describeDb("opened values never reach a plaintext column: memory.key_insights", 
     });
   }
 
-  const keyInsights = async () =>
-    (await sql<{ key_insights: string[] }[]>`select key_insights from public.memory where user_id = ${fx.userId}`)[0]
-      ?.key_insights;
+  /**
+   * GOO-1146 B3: the decoy makes these runs tainted, so key_insights is written sealed-only: its
+   * plaintext null, and its sealed copy names the titles the run opened.
+   */
+  const sealedKeyInsights = async () => {
+    const [row] = await sql<{ key_insights: string[] | null; key_insights_enc: Uint8Array | null }[]>`
+      select key_insights, key_insights_enc from public.memory where user_id = ${fx.userId}`;
+    expect(row?.key_insights).toBeNull();
+    return JSON.parse(openText(await keyring.currentKeys(fx.userId), { table: "memory", column: "key_insights" }, row!.key_insights_enc!));
+  };
 
   const run = () =>
     synthesizeMemoryStage.run({ entryId: takes[0]!, userId: fx.userId, transcript: "a take", cleanedTranscript: null });
@@ -105,7 +112,7 @@ describeDb("opened values never reach a plaintext column: memory.key_insights", 
     await teardown(fx);
   });
 
-  it("a passing run names the new insight by the model's title and the kept one by its stored plaintext", async () => {
+  it("a tainted passing run names the new insight and the kept one in a sealed-only key_insights, its plaintext null", async () => {
     await seedDecoyedSurvivor();
     // Cites LATEST and the 1st, 3rd and 5th newest (takes 0, 1, 3, 5): no overlap with the survivor.
     vi.mocked(chat).mockResolvedValue(
@@ -119,20 +126,17 @@ describeDb("opened values never reach a plaintext column: memory.key_insights", 
 
     // The prompt read the opened title: the decoy was live for this run.
     expect(vi.mocked(chat).mock.calls[0]![0].user).toContain(DECOY);
-    const named = await keyInsights();
-    expect(named).toEqual(["Rest keeps returning", "Plain kept title"]);
-    expect(named!.join("\n")).not.toContain(DECOY);
+    // Nothing opened reaches the plaintext: the list is sealed-only, under the opened titles.
+    expect(await sealedKeyInsights()).toEqual(["Rest keeps returning", DECOY]);
   });
 
-  it("a run with nothing usable names the re-checked set by its stored plaintext titles", async () => {
+  it("a tainted run with nothing usable names the re-checked set in a sealed-only key_insights", async () => {
     await seedDecoyedSurvivor();
     vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [] }));
 
     await run();
 
-    const named = await keyInsights();
-    expect(named).toEqual(["Plain kept title"]);
-    expect(named!.join("\n")).not.toContain(DECOY);
+    expect(await sealedKeyInsights()).toEqual([DECOY]);
   });
 
   it("matching still reads the opened title: a passing insight titled like the sealed copy refreshes that row", async () => {
@@ -152,6 +156,24 @@ describeDb("opened values never reach a plaintext column: memory.key_insights", 
       select id from public.insights where user_id = ${fx.userId} and (expires_at is null or expires_at > now())
     `;
     expect(rows.map((r) => r.id)).toEqual([id]);
-    expect(await keyInsights()).toEqual([DECOY]);
+    expect(await sealedKeyInsights()).toEqual([DECOY]);
+  });
+
+  it("a survivor whose sealed-only title cannot be opened is left out of the plan, never crashing the run (GOO-1146 B3)", async () => {
+    await sql`insert into public.memory (user_id, summary, key_insights) values (${fx.userId}, 'plain reflection', array['stale name'])`;
+    const id = await seedInsight("Plain kept title", [takes[2]!, takes[4]!, takes[6]!]);
+    await sealUser(sql, keyring, fx.userId);
+    // Sealed-only, then read with sealing off: the title opens to nothing and has no plaintext.
+    const sealed = sealText(await keyring.currentKeys(fx.userId), { table: "insights", column: "title" }, DECOY);
+    await sql`update public.insights set title = null, title_enc = ${sealed} where id = ${id}`;
+    process.env.CONTENT_SEALING_ENABLED = "false";
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ summary: "", insights: [] }));
+
+    await expect(run()).resolves.toBeUndefined();
+
+    const [row] = await sql<{ expires_at: Date | null; title_enc: Uint8Array | null }[]>`
+      select expires_at, title_enc from public.insights where id = ${id}`;
+    expect(row?.expires_at).toBeNull();
+    expect(row?.title_enc).not.toBeNull();
   });
 });

@@ -80,7 +80,7 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     await teardown(fx);
   });
 
-  it("names the part in the rename question by its stored name", async () => {
+  it("writes no rename prompt when the prompt showed an opened name the plaintext lacks (GOO-1146 B3)", async () => {
     const [row] = await sql<{ id: string }[]>`
       insert into public.parts (user_id, name, canonical_name, role_category, frequency, description)
       values (${fx.userId}, 'Voice', public.canonicalize_part_name('Voice'), 'MANAGER', 1, 'keeps lists')
@@ -100,6 +100,28 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
 
     // The model read the opened name.
     expect(modelInput.join("\n")).toContain(OPENED);
+    // A tainted run: the suggested name is model output from that prompt, and the app shows no
+    // rename without it, so none is asked this run.
+    const prompts = await sql<{ text: string }[]>`
+      select text from public.prompts where user_id = ${fx.userId} and type = 'rename'
+    `;
+    expect(prompts).toHaveLength(0);
+  });
+
+  it("names the part in the rename question by its stored name when nothing read was tainted", async () => {
+    await sql`
+      insert into public.parts (user_id, name, canonical_name, role_category, frequency, description)
+      values (${fx.userId}, 'Voice', public.canonicalize_part_name('Voice'), 'MANAGER', 1, 'keeps lists')
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    vi.mocked(chat).mockImplementation(async () =>
+      JSON.stringify({
+        results: [{ index: 0, shouldRename: true, suggestedName: "The List Keeper", confidence: 0.9, reason: "keeps lists" }],
+      }),
+    );
+
+    await detectRenameCandidatesStage.run(ctx());
+
     const prompts = await sql<{ text: string; payload: string }[]>`
       select text, payload::text as payload from public.prompts where user_id = ${fx.userId} and type = 'rename'
     `;
@@ -107,8 +129,7 @@ describeDb("opened values never reach a plaintext column: detect-rename-candidat
     expect(prompts[0]?.text).toBe(
       'Your part "Voice" could use a clearer name. Does "The List Keeper" fit — or what would you call it?',
     );
-    expect(prompts[0]?.payload).not.toContain(OPENED);
-    expect(JSON.parse(prompts[0]?.payload ?? "{}").suggestedName).toBe("The List Keeper");
+    expect(JSON.parse(prompts[0]?.payload ?? "{}")).toMatchObject({ suggestedName: "The List Keeper", reason: "keeps lists" });
   });
 
   // GOO-1139: the roster block shows the model every part's opened aliases. Renaming onto one

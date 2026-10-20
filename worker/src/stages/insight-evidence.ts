@@ -127,6 +127,9 @@ export async function revalidateActiveInsights(
   const failing: string[] = [];
   // openRows keeps the read's order, so read[i] is the stored row active[i] was opened from.
   for (const [i, row] of active.entries()) {
+    // A title that did not open and has no plaintext (a sealed-only one with sealing off or its key
+    // unloadable; GOO-1146 B3) cannot be matched or named: it is left as it is, out of the plan.
+    if (typeof row.title !== "string") continue;
     const evidence = (row.entry_ids ?? []).filter((id) => days.has(id)).map((id) => ({ id, day: days.get(id)! }));
     if (!passesEvidenceGate(evidence, thresholds).ok) {
       failing.push(String(row.id));

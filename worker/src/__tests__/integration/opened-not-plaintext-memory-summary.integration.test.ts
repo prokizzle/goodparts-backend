@@ -9,7 +9,7 @@ vi.mock("../../sealing/shared-keyring.ts", () => ({
   resetSharedKeyringForTests: () => {},
 }));
 
-import { sealText } from "../../crypto/field.ts";
+import { openText, sealText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
 import { chat } from "../../llm.ts";
@@ -97,15 +97,45 @@ describeDb("opened values never reach a plaintext column: memory.summary", () =>
     expect(summary).not.toContain(DECOY);
   });
 
-  it("a reply with a summary writes the model's summary", async () => {
+  it("a reply with a summary writes the model's summary in plaintext when nothing read was tainted", async () => {
     await sql`insert into public.memory (user_id, summary) values (${fx.userId}, 'plain reflection')`;
     await sealUser(sql, keyring, fx.userId);
-    await sealOnlySummary(DECOY);
     vi.mocked(chat).mockResolvedValue(JSON.stringify({ ...JSON.parse(replyWithoutSummary), summary: "you rest a lot" }));
 
     await synthesizeMemoryStage.run({ entryId: takes[0]!, userId: fx.userId, transcript: "a take", cleanedTranscript: null });
 
     expect(await storedSummary()).toBe("you rest a lot");
+  });
+
+  it("a tainted run writes the memory and its insight sealed-only (GOO-1146 B3)", async () => {
+    await sql`insert into public.memory (user_id, summary) values (${fx.userId}, 'plain reflection')`;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnlySummary(DECOY);
+    const reply = JSON.parse(replyWithoutSummary);
+    reply.insights[0].body = "A synthetic body (entry 1).";
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ ...reply, summary: "you rest a lot" }));
+
+    await synthesizeMemoryStage.run({ entryId: takes[0]!, userId: fx.userId, transcript: "a take", cleanedTranscript: null });
+
+    const keys = await keyring.currentKeys(fx.userId);
+    const [memory] = await sql`
+      select summary, summary_enc, key_insights, key_insights_enc, recurring_themes, recurring_themes_enc, key_version
+        from public.memory where user_id = ${fx.userId}`;
+    expect([memory?.summary, memory?.key_insights, memory?.recurring_themes]).toEqual([null, null, null]);
+    expect(openText(keys, { table: "memory", column: "summary" }, memory?.summary_enc)).toBe("you rest a lot");
+    expect(JSON.parse(openText(keys, { table: "memory", column: "key_insights" }, memory?.key_insights_enc))).toEqual(["Rest keeps returning"]);
+    expect(memory?.recurring_themes_enc).not.toBeNull();
+    expect(memory?.key_version).toBe(1);
+    const [insight] = await sql`select title, body, title_enc, body_enc from public.insights where user_id = ${fx.userId}`;
+    expect([insight?.title, insight?.body]).toEqual([null, null]);
+    expect(openText(keys, { table: "insights", column: "title" }, insight?.title_enc)).toBe("Rest keeps returning");
+    const body = openText(keys, { table: "insights", column: "body" }, insight?.body_enc);
+    expect(body).toContain("A synthetic body");
+    // The entry its prose cites, as an id entry deletes match (the sealed body is no plaintext).
+    const cited = [...body.matchAll(/\[entry:([0-9a-f-]{36})\]/g)].map((m) => m[1]);
+    expect(cited).toHaveLength(1);
+    const [refs] = await sql<{ ref_entry_ids: string[] }[]>`select ref_entry_ids from public.insights where user_id = ${fx.userId}`;
+    expect(refs?.ref_entry_ids).toEqual(cited);
   });
 
   it("a user with no memory row gets '' when the reply has no summary, as before", async () => {
@@ -114,5 +144,24 @@ describeDb("opened values never reach a plaintext column: memory.summary", () =>
     await synthesizeMemoryStage.run({ entryId: takes[0]!, userId: fx.userId, transcript: "a take", cleanedTranscript: null });
 
     expect(await storedSummary()).toBe("");
+  });
+
+  it("a tainted run whose keys cannot be had writes nothing, its stamp rolled back to be redone (GOO-1146 B3)", async () => {
+    await sql`insert into public.memory (user_id, summary) values (${fx.userId}, 'plain reflection')`;
+    await sealUser(sql, keyring, fx.userId);
+    await sealOnlySummary(DECOY);
+    vi.mocked(chat).mockResolvedValue(JSON.stringify({ ...JSON.parse(replyWithoutSummary), summary: "you rest a lot" }));
+    vi.spyOn(keyring, "currentKeys").mockRejectedValue(new Error("kms down"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await synthesizeMemoryStage
+      .run({ entryId: takes[0]!, userId: fx.userId, transcript: "a take", cleanedTranscript: null })
+      .catch(() => {});
+
+    const [memory] = await sql`select summary, synthesized_at from public.memory where user_id = ${fx.userId}`;
+    expect(memory?.summary).toBe("plain reflection");
+    expect(memory?.synthesized_at).toBeNull();
+    expect(await sql`select 1 from public.insights where user_id = ${fx.userId}`).toHaveLength(0);
+    warn.mockRestore();
   });
 });

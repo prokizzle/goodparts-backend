@@ -115,6 +115,8 @@ describeDb("opened values never reach a plaintext column: detect-duplicates", ()
       expect.stringMatching(/^"Plain Planner( Voice)?" and "Plain Planner( Voice)?" seem like the same part\. Merge them\?$/),
     );
     expect(JSON.parse(prompt?.payload ?? "{}").suggestedName).toMatch(/^Plain Planner( Voice)?$/);
+    // A tainted run: the model's reason is withheld (GOO-1146 B3).
+    expect(JSON.parse(prompt?.payload ?? "{}")).not.toHaveProperty("reason");
   });
 
   // GOO-1139: the model is shown the opened names and may echo one back as its suggestion.

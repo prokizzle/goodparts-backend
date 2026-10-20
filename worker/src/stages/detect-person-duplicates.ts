@@ -19,7 +19,8 @@ import { clampConfidence, mapWithConcurrency, resultsListBudget } from "../util.
 import { personEmbedText, planEmbeddings, type EmbeddingCacheRow } from "../embedding-cache.ts";
 import { rewriteLegacyHashes } from "../sealing/embed-hasher.ts";
 import { embedHasherFor } from "../sealing/hook.ts";
-import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
+import { RELATIONSHIP_GUARD_SOURCE, type Stage, type StageContext } from "./types.ts";
+import { isTainted, withTaintScope } from "../sealing/taint.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
@@ -327,12 +328,15 @@ export async function replaceOpenPersonDisambiguations(
   const asked: PromptPair[] = prompts
     .filter((r) => isGuard(r) && r.targetId !== null && r.targetId2 !== null)
     .map((r) => ({ targetId: r.targetId as string, targetId2: r.targetId2 as string }));
+  // The model's reason is withheld when its prompt could have shown what the plaintext does not
+  // hold (GOO-1146 B3, Nick 2026-10-20): the app falls back to the question text without it.
+  const withholdReason = isTainted();
   for (const c of excludePairsAlreadyAsked(confirmed, asked)) {
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" might be the same person. Merge them?`;
     const payload = JSON.stringify({
       confidence: c.confidence,
-      reason: c.reason,
+      ...(withholdReason ? {} : { reason: c.reason }),
       entryId,
     });
     await tx`
@@ -442,42 +446,45 @@ export async function loadDupPeople(userId: string, openerDeps: OpenerDeps = {})
 
 export const detectPersonDuplicatesStage: Stage = {
   name: "detecting_person_duplicates",
-  async run(ctx) {
-    // GOO-938: before any early return, so a run that confirms nothing still cleans up.
-    await deleteOrphanGuardPrompts(sql, ctx.userId);
-
-    // People only (loadDupPeople).
-    const people = await loadDupPeople(ctx.userId);
-    if (people.length < 2) return;
-
-    const embeddings = await embedPeople(people, ctx.userId);
-    const settled = await loadSettledPairKeys(sql, ctx.userId, "person");
-    const candidates = selectCandidatePairs(people, embeddings, PERSON_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
-    if (candidates.length === 0) return;
-
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
-      user: buildDuplicateUser(candidates),
-      temperature: 0.1,
-      // Derived from the pair cap above, not a fixed number: the reply carries one
-      // object per pair, so the two must move together (GOO-351).
-      maxTokens: resultsListBudget(MAX_PAIRS_TO_ANALYZE),
-      json: true,
-    });
-
-    const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
-    if (confirmed.length === 0) return;
-
-    // Replace this stage's open slice atomically (replaceOpenPersonDisambiguations). It opens
-    // nothing (prompts.source, GOO-1031 PR2), so no keys are loaded for it.
-    await sql.begin(async (tx) => {
-      // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
-      // is either visible to the check or waits for this transaction.
-      await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await stageWriteFence(tx, ctx))) return;
-      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
-    });
-  },
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runDetectPersonDuplicates(ctx)),
 };
+
+async function runDetectPersonDuplicates(ctx: StageContext): Promise<void> {
+  // GOO-938: before any early return, so a run that confirms nothing still cleans up.
+  await deleteOrphanGuardPrompts(sql, ctx.userId);
+
+  // People only (loadDupPeople).
+  const people = await loadDupPeople(ctx.userId);
+  if (people.length < 2) return;
+
+  const embeddings = await embedPeople(people, ctx.userId);
+  const settled = await loadSettledPairKeys(sql, ctx.userId, "person");
+  const candidates = selectCandidatePairs(people, embeddings, PERSON_DUPLICATE_GATE, BLEND_WEIGHTS, settled);
+  if (candidates.length === 0) return;
+
+  const raw = await chat({
+    model: config.models.analyze,
+    system: await withPartsRoster(SYSTEM, ctx.userId),
+    user: buildDuplicateUser(candidates),
+    temperature: 0.1,
+    // Derived from the pair cap above, not a fixed number: the reply carries one
+    // object per pair, so the two must move together (GOO-351).
+    maxTokens: resultsListBudget(MAX_PAIRS_TO_ANALYZE),
+    json: true,
+  });
+
+  const confirmed = resolveConfirmed(parseDuplicateResults(raw), candidates);
+  if (confirmed.length === 0) return;
+
+  // Replace this stage's open slice atomically (replaceOpenPersonDisambiguations). It opens
+  // nothing (prompts.source, GOO-1031 PR2), so no keys are loaded for it.
+  await sql.begin(async (tx) => {
+    // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
+    // is either visible to the check or waits for this transaction.
+    await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
+    // GOO-835: the journal this run read may have been deleted during the model call.
+    if (!(await stageWriteFence(tx, ctx))) return;
+    await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
+  });
+}

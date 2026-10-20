@@ -48,6 +48,21 @@ function reportWithheld(site: string): void {
 }
 
 /**
+ * The plan for a write whose prompt reads run inside its own transaction (synthesize-memory reads
+ * the active insight titles under the insights lock): its keys load before the lock
+ * (loadNameKeys, the caller releases them), and the plan is taken at write time from the taint the
+ * transaction's reads left. Tainted without keys is a withhold.
+ */
+export function planWithKeys(keys: NameKeys, site: string): ProseWritePlan {
+  if (!isTainted()) return { mode: "plain" };
+  if (keys.version === null) {
+    reportWithheld(site);
+    return { mode: "withhold" };
+  }
+  return { mode: "sealed", keys, release: () => {} };
+}
+
+/**
  * For a site that cannot write sealed-only yet: whether to write nothing because the job is
  * tainted (reported once, as a withheld write). Its answer is then left for a later run.
  */

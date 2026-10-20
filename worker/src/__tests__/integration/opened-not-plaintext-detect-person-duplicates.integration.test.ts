@@ -113,5 +113,7 @@ describeDb("opened values never reach a plaintext column: detect-person-duplicat
       expect.stringMatching(/^"Plain Avery( Stone)?" and "Plain Avery( Stone)?" might be the same person\. Merge them\?$/),
     );
     expect(JSON.parse(prompt?.payload ?? "{}")).not.toHaveProperty("suggestedName");
+    // A tainted run: the model's reason is withheld (GOO-1146 B3).
+    expect(JSON.parse(prompt?.payload ?? "{}")).not.toHaveProperty("reason");
   });
 });

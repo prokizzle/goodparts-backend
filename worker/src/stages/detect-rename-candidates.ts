@@ -11,7 +11,8 @@ import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { type EchoSource, echoVerdict, loadPartEchoSources } from "../names/echo.ts";
 import { corpusEmbeddingText } from "../corpus-embeddings.ts";
 import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../archetype-match.ts";
-import type { Stage } from "./types.ts";
+import type { Stage, StageContext } from "./types.ts";
+import { isTainted, withTaintScope } from "../sealing/taint.ts";
 import { loadSettledRenameTargets } from "./settled-prompts.ts";
 
 // Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
@@ -300,76 +301,79 @@ export async function loadRecentQuotes(
 
 export const detectRenameCandidatesStage: Stage = {
   name: "detecting_rename_candidates",
-  async run(ctx) {
-    // The names the prompt can show, read before its reads (the candidates below, the roster
-    // block) and kept across the model call for the echo check (GOO-1139, echo.ts).
-    const promptParts = await loadPartEchoSources(sql, ctx.userId);
-    const parts = await loadRenameParts(ctx.userId);
-    if (parts.length === 0) return;
-
-    // A part whose rename suggestion the user already dismissed or answered is not sent (GOO-939).
-    const settled = await loadSettledRenameTargets(sql, ctx.userId);
-    const candidates = selectRenameCandidates(parts.filter((p) => !settled.has(p.id)));
-    if (candidates.length === 0) return;
-
-    const quotesByPart = groupQuotes(
-      await loadRecentQuotes(ctx.userId, candidates.map((p) => p.id)),
-      QUOTES_PER_PART,
-    );
-
-    // Ground each candidate in the shared archetype corpus, where one is close enough
-    // (GOO-363). Sequential rather than parallel: this runs on at most MAX_CANDIDATES
-    // parts in a post-enrichment stage nobody is waiting on, and a burst of embedding
-    // calls is the kind of thing that earns a 429 for the whole worker.
-    const archetypeByPart = new Map<string, ArchetypeMatch>();
-    for (const part of candidates) {
-      try {
-        const vector = await embed(corpusEmbeddingText(part.name, part.description));
-        const match = await nearestArchetype(vector);
-        if (match) archetypeByPart.set(part.id, match);
-      } catch (err) {
-        // GOO-1040: a begun delete aborts the stage; only a real failure degrades.
-        rethrowIfFenced(err);
-        // One part losing its grounding is not worth failing the stage: the prompt
-        // simply carries no resemblance for it, which is what shipped before this.
-        console.warn("archetype grounding failed for one part (non-fatal)", err);
-      }
-    }
-
-    const raw = await chat({
-      model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
-      user: buildRenameUser(candidates, quotesByPart, archetypeByPart),
-      temperature: 0.3,
-      // Derived from the candidate cap above, not a fixed number: the reply carries
-      // one object per candidate, so the two must move together (GOO-351).
-      maxTokens: resultsListBudget(MAX_CANDIDATES),
-      json: true,
-    });
-
-    // Build the collision set from ALL of the user's part canonicals, not just the
-    // LOAD_CAP-limited `parts` scan — otherwise a suggestion could collide with an
-    // older, low-frequency part beyond the cap and emit a rename that conflicts at
-    // apply time. Over the opened names, in memory (GOO-1129).
-    const existingCanonicals = new Set((await loadPartCanonicals(sql, ctx.userId)).map((r) => r.canonical_name));
-    // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the
-    // prompt snapshot, which still holds a part deleted while the model answered (echo.ts).
-    const echoSources = [...(await loadPartEchoSources(sql, ctx.userId)), ...promptParts];
-    const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals, echoSources);
-    // Don't wipe the open set on a failed/empty pass — only replace when we have
-    // fresh confirmations (matches suggest-prompts / detect-duplicates).
-    if (confirmed.length === 0) return;
-
-    // Replace this stage's open slice atomically (rename only; leave other prompt
-    // types + answered/dismissed history untouched). A stale prompt whose part was
-    // renamed/deleted is filtered client-side by its missing target.
-    await sql.begin(async (tx) => {
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await stageWriteFence(tx, ctx))) return;
-      await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId);
-    });
-  },
+  // Its own taint scope inside the run's (GOO-1146).
+  run: (ctx) => withTaintScope(() => runDetectRenameCandidates(ctx)),
 };
+
+async function runDetectRenameCandidates(ctx: StageContext): Promise<void> {
+  // The names the prompt can show, read before its reads (the candidates below, the roster
+  // block) and kept across the model call for the echo check (GOO-1139, echo.ts).
+  const promptParts = await loadPartEchoSources(sql, ctx.userId);
+  const parts = await loadRenameParts(ctx.userId);
+  if (parts.length === 0) return;
+
+  // A part whose rename suggestion the user already dismissed or answered is not sent (GOO-939).
+  const settled = await loadSettledRenameTargets(sql, ctx.userId);
+  const candidates = selectRenameCandidates(parts.filter((p) => !settled.has(p.id)));
+  if (candidates.length === 0) return;
+
+  const quotesByPart = groupQuotes(
+    await loadRecentQuotes(ctx.userId, candidates.map((p) => p.id)),
+    QUOTES_PER_PART,
+  );
+
+  // Ground each candidate in the shared archetype corpus, where one is close enough
+  // (GOO-363). Sequential rather than parallel: this runs on at most MAX_CANDIDATES
+  // parts in a post-enrichment stage nobody is waiting on, and a burst of embedding
+  // calls is the kind of thing that earns a 429 for the whole worker.
+  const archetypeByPart = new Map<string, ArchetypeMatch>();
+  for (const part of candidates) {
+    try {
+      const vector = await embed(corpusEmbeddingText(part.name, part.description));
+      const match = await nearestArchetype(vector);
+      if (match) archetypeByPart.set(part.id, match);
+    } catch (err) {
+      // GOO-1040: a begun delete aborts the stage; only a real failure degrades.
+      rethrowIfFenced(err);
+      // One part losing its grounding is not worth failing the stage: the prompt
+      // simply carries no resemblance for it, which is what shipped before this.
+      console.warn("archetype grounding failed for one part (non-fatal)", err);
+    }
+  }
+
+  const raw = await chat({
+    model: config.models.analyze,
+    system: await withPartsRoster(SYSTEM, ctx.userId),
+    user: buildRenameUser(candidates, quotesByPart, archetypeByPart),
+    temperature: 0.3,
+    // Derived from the candidate cap above, not a fixed number: the reply carries
+    // one object per candidate, so the two must move together (GOO-351).
+    maxTokens: resultsListBudget(MAX_CANDIDATES),
+    json: true,
+  });
+
+  // Build the collision set from ALL of the user's part canonicals, not just the
+  // LOAD_CAP-limited `parts` scan — otherwise a suggestion could collide with an
+  // older, low-frequency part beyond the cap and emit a rename that conflicts at
+  // apply time. Over the opened names, in memory (GOO-1129).
+  const existingCanonicals = new Set((await loadPartCanonicals(sql, ctx.userId)).map((r) => r.canonical_name));
+  // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the
+  // prompt snapshot, which still holds a part deleted while the model answered (echo.ts).
+  const echoSources = [...(await loadPartEchoSources(sql, ctx.userId)), ...promptParts];
+  const confirmed = resolveRenames(parseRenameResults(raw), candidates, existingCanonicals, echoSources);
+  // Don't wipe the open set on a failed/empty pass — only replace when we have
+  // fresh confirmations (matches suggest-prompts / detect-duplicates).
+  if (confirmed.length === 0) return;
+
+  // Replace this stage's open slice atomically (rename only; leave other prompt
+  // types + answered/dismissed history untouched). A stale prompt whose part was
+  // renamed/deleted is filtered client-side by its missing target.
+  await sql.begin(async (tx) => {
+    // GOO-835: the journal this run read may have been deleted during the model call.
+    if (!(await stageWriteFence(tx, ctx))) return;
+    await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId);
+  });
+}
 
 /** Replace this stage's open slice of rename prompts with fresh confirmations. */
 export async function replaceOpenRenamePrompts(
@@ -378,6 +382,10 @@ export async function replaceOpenRenamePrompts(
   confirmed: readonly ConfirmedRename[],
   entryId: string,
 ): Promise<void> {
+  // A rename's suggested name sits in its text and payload, and the app shows no rename without
+  // it: when the prompt could have shown what the plaintext does not hold, this run writes no
+  // rename prompts at all, and the open ones stay (GOO-1146 B3, Nick 2026-10-20).
+  if (isTainted()) return;
   await tx`delete from public.prompts where user_id = ${userId} and status = 'open' and type = 'rename'`;
   for (const c of confirmed) {
     // The part's STORED name: prompts.text is a plaintext column (GOO-1120). The suggestion is

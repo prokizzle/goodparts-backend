@@ -1,4 +1,6 @@
 import type { sql } from "../db.ts";
+import type { NameKeys } from "../sealing/name-keys.ts";
+import { sealedOnlyColumns } from "../sealing/sealed-only.ts";
 import type { CarryForwardPlan } from "./insight-gate.ts";
 
 type Db = typeof sql;
@@ -65,12 +67,13 @@ export async function applyCarryForward(
   userId: string,
   plan: CarryForwardPlan,
   writes: ReadonlyArray<InsightWrite>,
+  sealed: NameKeys | null = null,
 ): Promise<void> {
   for (const { activeId, passingIndex } of plan.update) {
-    await refreshInsight(db, userId, activeId, writes[passingIndex]!);
+    await refreshInsight(db, userId, activeId, writes[passingIndex]!, sealed);
   }
   for (const index of plan.insert) {
-    await insertInsight(db, userId, writes[index]!);
+    await insertInsight(db, userId, writes[index]!, sealed);
   }
   await expireInsights(db, userId, plan.expire.map((e) => e.id));
 }
@@ -88,17 +91,53 @@ export async function expireInsights(db: Db, userId: string, ids: ReadonlyArray<
   `;
 }
 
-async function refreshInsight(db: Db, userId: string, id: string, w: InsightWrite): Promise<void> {
-  const refreshed = await db<{ id: string }[]>`
+const ENTRY_TOKEN = /\[entry:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/gi;
+
+/**
+ * The entries an insight's prose cites, from its [entry:<id>] tokens (synthesize-memory's). Only a
+ * token that is a uuid counts: a malformed one the model wrote would fail the uuid[] cast and roll
+ * the whole synthesis back.
+ */
+export function citedEntryIds(w: Pick<InsightWrite, "body" | "detailBody">): string[] {
+  const ids = new Set<string>();
+  for (const text of [w.body, w.detailBody ?? ""]) {
+    for (const match of text.matchAll(ENTRY_TOKEN)) ids.add(match[1]!.toLowerCase());
+  }
+  return [...ids];
+}
+
+/**
+ * A tainted run's prose columns (GOO-1146 B3): title, body and detail sealed-only, and the entries
+ * the prose cites as ids, which entry deletes match in place of the body's tokens.
+ */
+function sealedProse(keys: NameKeys, w: InsightWrite): Record<string, unknown> {
+  return {
+    ...sealedOnlyColumns(keys, "insights", { title: w.title, body: w.body, detail_body: w.detailBody }),
+    ref_entry_ids: citedEntryIds(w),
+  };
+}
+
+async function refreshInsight(db: Db, userId: string, id: string, w: InsightWrite, sealed: NameKeys | null): Promise<void> {
+  const refreshed =
+    sealed === null
+      ? await db<{ id: string }[]>`
     update public.insights set type = ${w.type}, title = ${w.title}, body = ${w.body},
            detail_body = ${w.detailBody}, icon = ${w.icon}, accent_color = ${w.accent},
            priority = ${w.priority}, carried_forward_at = now()
      where id = ${id} and user_id = ${userId}
        and (expires_at is null or expires_at > now())
     returning id
+  `
+      : await db<{ id: string }[]>`
+    update public.insights set type = ${w.type}, ${db(sealedProse(sealed, w))}, icon = ${w.icon},
+           accent_color = ${w.accent}, priority = ${w.priority}, carried_forward_at = now()
+     where id = ${id} and user_id = ${userId}
+       and (expires_at is null or expires_at > now())
+       and (key_version is null or key_version = ${sealed.version as number}::int)
+    returning id
   `;
   if (refreshed.length === 0) {
-    await insertInsight(db, userId, w);
+    await insertInsight(db, userId, w, sealed);
     return;
   }
   await db`
@@ -115,8 +154,10 @@ async function refreshInsight(db: Db, userId: string, id: string, w: InsightWrit
   await insertParts(db, id, w.partIds);
 }
 
-async function insertInsight(db: Db, userId: string, w: InsightWrite): Promise<void> {
-  const [inserted] = await db<{ id: string }[]>`
+async function insertInsight(db: Db, userId: string, w: InsightWrite, sealed: NameKeys | null): Promise<void> {
+  const [inserted] =
+    sealed === null
+      ? await db<{ id: string }[]>`
     insert into public.insights
       (user_id, type, title, body, detail_body, icon, accent_color, priority, is_read, carried_forward_at)
     values (
@@ -124,7 +165,8 @@ async function insertInsight(db: Db, userId: string, w: InsightWrite): Promise<v
       ${w.icon}, ${w.accent}, ${w.priority}, false, now()
     )
     returning id
-  `;
+  `
+      : await insertSealedInsight(db, userId, w, sealed);
   if (!inserted) return;
   if (w.evidenceIds.length > 0) {
     await db`
@@ -134,6 +176,23 @@ async function insertInsight(db: Db, userId: string, w: InsightWrite): Promise<v
     `;
   }
   await insertParts(db, inserted.id, w.partIds);
+}
+
+/** The insert of a tainted run (GOO-1146 B3): title, body and detail sealed-only. */
+async function insertSealedInsight(db: Db, userId: string, w: InsightWrite, keys: NameKeys): Promise<{ id: string }[]> {
+  const p = sealedProse(keys, w);
+  return db<{ id: string }[]>`
+    insert into public.insights
+      (user_id, type, title, body, detail_body, title_enc, body_enc, detail_body_enc, key_version, ref_entry_ids,
+       icon, accent_color, priority, is_read, carried_forward_at)
+    values (
+      ${userId}, ${w.type}, null, null, null,
+      ${p.title_enc as Buffer}::bytea, ${p.body_enc as Buffer}::bytea, ${p.detail_body_enc as Buffer | null}::bytea,
+      ${p.key_version as number}::int, ${p.ref_entry_ids as string[]}::uuid[], ${w.icon}, ${w.accent}, ${w.priority},
+      false, now()
+    )
+    returning id
+  `;
 }
 
 async function insertParts(db: Db, insightId: string, partIds: string[]): Promise<void> {
