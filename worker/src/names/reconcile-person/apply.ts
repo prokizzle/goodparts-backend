@@ -2,7 +2,7 @@ import { failureCode } from "../../sealing/failure-code.ts";
 import type { NameKeys } from "../../sealing/name-keys.ts";
 import { decide, type PersonDecision, type RosterPerson, trimmedRelationship } from "./decide.ts";
 import { loadPersonRoster, loadPersonRow, withPersonRow } from "./roster.ts";
-import { logRetype, mentionOf, type ReconcileArgs, reconcileV1, type Tx } from "./v1.ts";
+import { logRetype, mentionOf, plainContext, type ReconcileArgs, reconcileV1, type Tx } from "./v1.ts";
 
 /**
  * Apply mode (PERSON_RECONCILE_MODE=apply, GOO-1031 PR2): decide()'s decision, made on the opened
@@ -67,7 +67,7 @@ async function callSealed(tx: Tx, a: ReconcileArgs, d: PersonDecision, keys: Nam
       p_user_id => ${a.userId}::uuid, p_entry_id => ${a.entryId}::uuid, p_name => ${a.plainName},
       p_kind => ${a.kind}::public.mention_kind, p_relationship => ${a.relationship},
       p_valence => ${a.valence}::numeric, p_kind_confidence => ${a.kindConfidence}::numeric,
-      p_relationship_confidence => ${a.relationshipConfidence}::numeric, p_context => ${a.context},
+      p_relationship_confidence => ${a.relationshipConfidence}::numeric, p_context => ${plainContext(a)},
       p_triggered_parts => ${a.plainTriggeredParts}::text[],
       p_target_id => ${d.target?.id ?? null}::uuid, p_target_updated_at => ${d.target?.updatedAt ?? null}::text::timestamptz,
       p_hold_rel => ${d.holdRel}, p_guard_from_id => ${d.guardFrom?.id ?? null}::uuid,
@@ -80,7 +80,7 @@ async function callSealed(tx: Tx, a: ReconcileArgs, d: PersonDecision, keys: Nam
       p_name_bidx => ${keys.bidx("persons.name", d.writtenName)}::bytea,
       p_relationship_enc => ${keys.sealText(PERSON_RELATIONSHIP, rel)}::bytea,
       p_entry_name_enc => ${keys.sealText(ENTRY_PERSON_NAME, d.writtenName)}::bytea,
-      p_context_enc => ${keys.sealText(ENTRY_PERSON_CONTEXT, a.context)}::bytea,
+      p_context_enc => ${a.contextSealedOnly?.enc ?? keys.sealText(ENTRY_PERSON_CONTEXT, a.context)}::bytea,
       p_triggered_parts_enc => ${keys.sealText(ENTRY_PERSON_TRIGGERED, pgJsonTextArray(a.triggeredParts))}::bytea
     )
   `;

@@ -571,6 +571,53 @@ Rules every step-10 write follows:
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1155) — 2026-10-20: the model outputs outside GOO-1146's list
+
+GOO-1146 PR-B2's mapping found three channels its list left out. Each now follows its rule: a
+tainted answer is written sealed-only, or withheld where a sealed-only value could not take part.
+Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
+
+- **analyze, the entry (A1).** The title, summary, themes and mood are one `writeProseAnswer`
+  (`analyze_entry`), planned after the model call, in the statement that wrote them before (the
+  generation-guarded one names the entry in its version guard). The mood score is a number on a
+  fixed scale and stays plaintext, as forecast's confidence does. `entries.themes` drops NOT NULL;
+  the app maps a null to no chips (since 2026-06-21), and the ChatGPT connector's entry schemas
+  take a null. A withheld write leaves the entry's parts to reconcile as before. So does a sealed
+  write that matches no row: the row is under another key version (rule C), a claimed row before
+  its rekey whose source was on another version, or any row after a rotation. That is withheld
+  and reported (`tainted_withheld:analyze_entry`), not read as a superseded run; the parts' write
+  re-asks the generation fence under the lock. To tell the two apart, a tainted or withheld run
+  first writes the fields that are no model text on their own, in plaintext and with no version
+  guard: the score, and a crisis entry's `CRISIS_SAFE_SUMMARY`, a fixed constant, with its
+  `summary_enc` cleared. A false there is a superseded run, which stops; only a sealed miss after it
+  is withheld. So a tainted crisis rerun always replaces the previous summary (plaintext or
+  sealed-only) with the safe one, keys or not, before it deletes the entry's parts.
+- **analyze, a part's description (B).** Planned per part, after the reconciled names before it
+  (whose reopen can mark the scope): tainted, the description goes to `reconcile_part_v2` as its
+  sealed copy alone, a null plaintext beside it, which the function writes sealed-only under the
+  row's key version or none (rule C) and never over a description the user set. A null with no
+  sealed copy still means "keep", so a sealed-only description survives a later run that says
+  nothing. B1's provenance trigger stamps it model-written, so `delete_entry` clears it. The part
+  write needs the owner's keys before the lock; without them the stage fails and is retried, so
+  there is no withheld branch. The mention's quote (`entry_parts.quote`) is model output from the
+  same prompt and goes the same way (goodparts-05 for Nick, 2026-10-20): every app bundle since at
+  least 2026-09-01 and the connector read a null quote as none.
+- **detect-persons (C1).** In a tainted run the relationship is withheld: it is filled only when
+  the person has none, and it decides retypes and merges on the plaintext, so a sealed-only one
+  could not take part. The person keeps none until an untainted run fills it. The mention's
+  context is written sealed-only through both reconcile RPCs: `reconcile_person_sealed` takes a
+  null context with its sealed copy, and `reconcile_person` gains a 12-argument overload with
+  `p_context_enc` and `p_key_version`. The 10-argument one stays for the worker deployed before
+  this change and is dropped after the deploy.
+- **suggest-prompts (D1).** `prompts.text` is read as a string by every app bundle since
+  2026-09-23 (`promptCardModel`, `promptNovelty`), so a null crashes it. A tainted run asks the
+  model nothing and writes nothing (`suggest_prompts`): the open set stands until an untainted run
+  replaces it, as a tainted run writes no rename prompt (GOO-1146). analyze's label-disambiguation
+  prompt carries stored names and a fixed reason, and B3 covers `payload.reason` elsewhere.
+- **Tests.** `model-outputs-seal-only.integration.test.ts`: per channel, an in-sync run writes
+  plaintext and a decoy-tainted run writes sealed-only or withholds; persons in both reconcile
+  modes. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted` stays green.
+
 ## Implementation notes (GOO-1146 PR-B3) — 2026-10-21: prompt reasons, memory and insights
 
 - **Prompts (Nick, 2026-10-20, Q2 a).** A tainted run writes the part and person disambiguation
@@ -694,8 +741,8 @@ Rules every step-10 write follows:
   values. GOO-1155: analyze (entry title, summary, themes, mood and part descriptions),
   detect-persons (`entry_persons.context`, `persons.relationship`) and the prompt writers
   (`prompts.text`, `payload`) also write model text from opened prompts, outside GOO-1146's list.
-  A sealed-only `persons.relationship` (GOO-1121's vault writes) meets the same `merge_persons`
-  rebuild the summary did.
+  *Closed by GOO-1155, above.* A sealed-only `persons.relationship` (GOO-1121's vault writes)
+  meets the same `merge_persons` rebuild the summary did.
 
 ## Implementation notes (GOO-1146 PR-B1) — 2026-10-20: sealed-only values survive
 

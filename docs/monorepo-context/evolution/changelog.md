@@ -1,12 +1,18 @@
 # Changelog
 
+## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
+
+- Backend: analyze, detect-persons and suggest-prompts write a tainted answer sealed-only, or
+  withhold it (relationship, the model's suggested questions); a migration lets entries.themes,
+  a part's description and quote, and a mention's context, be sealed-only. goodparts-web: the ChatGPT
+  connector's entry schemas take a null `themes`. No prod effect before GOO-1121.
+
 ## 2026-10-20 — A claim keeps the source's sealed values (GOO-1154)
 
 - Backend: seal_guard keeps the sealed values of the rows a claim moves, lists them, and the claim
   rekey reseals them under the claimer's key, sealed-only values included (backend changelog).
 - App: `src/data/account-deletion-scope.json` is regenerated from the backend manifest, which now
   assigns `private.claim_sealed_reowns.destination_id` to GoodParts. No other app change; OTA-safe.
-
 ## 2026-10-18 — Name-function grants and small defects from the GOO-1031 mapping (GOO-1134)
 
 - Backend: a grants-only migration revokes leftover default EXECUTE from the name helpers and

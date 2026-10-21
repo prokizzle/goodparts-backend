@@ -18,6 +18,7 @@ import { type PersonReconcileMode, personReconcileMode } from "../names/reconcil
 import { echoSourcesOf, loadPersonRoster } from "../names/reconcile-person/roster.ts";
 import { reconcileShadow } from "../names/reconcile-person/shadow.ts";
 import type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
+import { isTainted } from "../sealing/taint.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { type OpenerDeps, SealingKeysUnavailableError } from "../sealing/opener.ts";
@@ -212,6 +213,21 @@ export function reconcileArgs(
   };
 }
 
+const ENTRY_PERSON_CONTEXT = { table: "entry_persons", column: "context" } as const;
+
+/**
+ * A mention whose run's prompt could have shown what the plaintext does not hold (GOO-1155;
+ * Nick, 2026-10-20, C1). The relationship is withheld: it is filled only when the person has none,
+ * and it decides retypes and merges on the plaintext, so a sealed-only one could not take part.
+ * The context is written sealed-only, under the owner's keys loaded before the lock; with none,
+ * it is not written.
+ */
+export function taintedArgs(a: ReconcileArgs, keys: NameKeys): ReconcileArgs {
+  const enc = a.context === null ? null : keys.sealText(ENTRY_PERSON_CONTEXT, a.context);
+  if (enc === null || keys.version === null) return { ...a, relationship: null, context: null };
+  return { ...a, relationship: null, contextSealedOnly: { enc, keyVersion: keys.version } };
+}
+
 /**
  * The relationship confidence at which a subject sharing a part's name is kept (GOO-976).
  *
@@ -329,10 +345,11 @@ export async function upsertPersons(
     // The persons as they stand at this mention, then the prompt snapshot (echo.ts): a person the
     // model was shown and that is gone by now still explains its echo. The roster the decision
     // reads stays `current`.
-    const a = reconcileArgs(userId, entryId, p, [...echoSourcesOf(current), ...promptPersons], partEchoes);
+    const args = reconcileArgs(userId, entryId, p, [...echoSourcesOf(current), ...promptPersons], partEchoes);
     // No plaintext to write: an echo of a part's opened name, or of a row storing no name
     // (persons.name is not null, so that half guards the type).
-    if (a === null) continue;
+    if (args === null) continue;
+    const a = isTainted() ? taintedArgs(args, keys) : args;
     // Skip non-canonicalizable names (matches the Firestore backend); reconcile_person would no-op.
     if (!canonicalizeName(a.name)) continue;
     current =

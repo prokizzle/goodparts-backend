@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
+
+- Worker: analyze writes the entry's title, summary, themes and mood through `writeProseAnswer`
+  (`analyze_entry`); the mood score stays plaintext. A sealed write that finds the row under
+  another key version is withheld and reported, and the run still reconciles its parts. The score
+  and a crisis entry's fixed safe summary (its sealed copy cleared) are no model text and are always
+  written in plaintext, in their own generation-guarded write first when tainted, so a superseded
+  run stops and a crisis rerun never keeps its old summary. A part's description and the mention's quote
+  go to `reconcile_part_v2` as their sealed copies alone when the run is tainted. detect-persons withholds
+  the relationship and writes the mention's context sealed-only, in shadow (v1) and apply mode.
+  suggest-prompts asks the model nothing and writes nothing while tainted (`suggest_prompts`).
+  Nick's picks, 2026-10-20: A1, B, C1, D1.
+- Migration: `entries.themes` nullable; `reconcile_part_v2` writes a null description with a
+  sealed copy sealed-only (rule C, never over a user-set one, a null with no copy still keeps),
+  and a null quote with a sealed copy the same way;
+  `reconcile_person` gains a 12-argument overload with `p_context_enc`, `p_key_version` (the
+  10-argument one stays for the deployed worker and is dropped after the deploy);
+  `reconcile_person_sealed` takes a sealed-only context. pgTAP `model_outputs_sealed_only_test.sql`
+  (19).
+- Tests: `model-outputs-seal-only.integration.test.ts` (12): in sync, tainted and keys-down per
+  channel, persons in both reconcile modes.
+
 ## 2026-10-21 — Prompt reasons withheld; memory and insights sealed-only (GOO-1146 PR-B3)
 
 - Worker: a tainted run writes the disambiguation prompts without `reason` and no rename prompt;

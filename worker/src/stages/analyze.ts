@@ -1,5 +1,6 @@
 import { withPartsRoster } from "./parts-roster.ts";
-import { markTainted } from "../sealing/taint.ts";
+import { isTainted, markTainted } from "../sealing/taint.ts";
+import { versionGuard, withheldWhileTainted, writeProseAnswer } from "../sealing/sealed-only.ts";
 import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
@@ -666,6 +667,8 @@ type ReconciledPart = {
  * reconcile_part_v2 for one mention: the plaintext arguments are reconcile_part's, and the sealed
  * half (the name's blind index under every live version, and the name, description and quote
  * sealed under the current one) is null while `keys` is off, which makes it reconcile_part.
+ * `sealedOnly` sends the model's description and quote as their sealed copies alone, a null
+ * plaintext beside each: reconcile_part_v2 then writes them sealed-only (GOO-1155).
  */
 async function reconcilePart(
   tx: any,
@@ -674,6 +677,7 @@ async function reconcilePart(
   names: { name: string; written: string },
   p: DetectedPart,
   keys: NameKeys,
+  sealedOnly = false,
 ): Promise<ReconciledPart | undefined> {
   // Matching tries the opened name and the stored one; what a new row stores (plaintext, its
   // index and its sealed copy) is the stored name only, so the two shapes agree (GOO-1120).
@@ -685,7 +689,7 @@ async function reconcilePart(
   const rows = await tx<ReconciledPart[]>`
     select * from public.reconcile_part_v2(
       ${owner}::uuid, ${entryId}::uuid, ${written}, ${p.roleCategory}::public.role_category,
-      ${p.description ?? null}, ${p.sentiment ?? null}::numeric, ${p.quote ?? null}, ${p.stance},
+      ${sealedOnly ? null : (p.description ?? null)}, ${p.sentiment ?? null}::numeric, ${sealedOnly ? null : (p.quote ?? null)}, ${p.stance},
       ${keys.version}::int, ${keys.bidx("parts.name", written)}::bytea,
       array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
       ${keys.sealText(PART_NAME_FIELD, written)}::bytea,
@@ -763,8 +767,14 @@ export async function upsertParts(
 
     // The CORRECTED PARTS block shows opened descriptions, and reconcile_part_v2 writes this one
     // onto an existing part too: a copied one is written as its part's stored text (GOO-1146).
+    // The model's description and quote are sealed-only when the prompt could have shown what the
+    // plaintext does not hold (GOO-1155). Planned per part, so a reconciled name that marked the
+    // scope above taints the next part's too. The keys were had before the lock, or the stage
+    // failed there; keys that are off seal nothing, and reconcile_part_v2 then keeps the
+    // description as it stands and writes the mention with no quote.
     const description = writtenDescriptionFor("analyze", p.description, echoes.parts);
-    const stored = await reconcilePart(tx, userId, entryId, { name, written }, { ...p, description }, keys);
+    const sealedOnly = isTainted();
+    const stored = await reconcilePart(tx, userId, entryId, { name, written }, { ...p, description }, keys, sealedOnly);
     if (!stored) continue;
     if (stored.matched_by === "bidx") reportBidxOnlyMatch();
     // Later stages use the actual persisted identity/overrides, never the model's alias. A
@@ -907,21 +917,62 @@ export const analyzeStage: Stage = {
     // the replacement started leaves what the user reads decided by completion order, even
     // though the status writes beside it are guarded (GOO-659). A false skips the write;
     // processEntry's next boundary check stops the run.
-    const analysisPatch = {
+    //
+    // The prose is sealed-only when the prompt could have shown what the plaintext does not hold
+    // (GOO-1155, decision 031), and not written when those keys cannot be had. What is no model
+    // text is written in plaintext either way: the score, a number on a
+    // fixed scale (as forecast's confidence), and a crisis entry's CRISIS_SAFE_SUMMARY, a fixed
+    // constant. The safe summary must land even when the prose is withheld, or a crisis rerun
+    // would keep the previous run's ordinary summary beside the parts it deletes below; its
+    // `_enc` is cleared with it, so no stale sealed copy outlives it.
+    const plainFields = {
+      mood_score: analysis.mood.score,
+      ...(crisisDetected ? { summary: analysis.summary, summary_enc: null } : {}),
+    };
+    const analysisProse = {
       ...(analysis.title ? { title: analysis.title } : {}),
       mood_primary: analysis.mood.primary,
-      mood_score: analysis.mood.score,
       themes: analysis.themes,
-      summary: analysis.summary,
+      ...(crisisDetected ? {} : { summary: analysis.summary }),
     };
-    let analysisApplied = true;
-    if (ctx.attempt === undefined) {
-      await updateEntry(ctx.entryId, analysisPatch);
-    } else {
-      analysisApplied = await updateEntryForGeneration(ctx.entryId, analysisPatch, ctx.attempt);
-    }
+    // The plain write is today's statement; the sealed one adds the version guard to its WHERE.
+    const writeAnalysis = async (patch: Record<string, unknown>, version?: number): Promise<boolean> => {
+      if (ctx.attempt === undefined) {
+        if (version === undefined) await updateEntry(ctx.entryId, patch);
+        else await updateEntry(ctx.entryId, patch, versionGuard(sql, ctx.userId, version));
+        return true;
+      }
+      if (version === undefined) return updateEntryForGeneration(ctx.entryId, patch, ctx.attempt);
+      // That statement joins pipeline_jobs, which has a user_id too: the guard names the entry.
+      return updateEntryForGeneration(ctx.entryId, patch, ctx.attempt, versionGuard(sql, ctx.userId, version, "e"));
+    };
+    // In plaintext, the fields that are no model text go in today's statement with the prose.
+    // Otherwise they go first, on their own, with no version guard: a false there is the
+    // generation's own answer (superseded: stop), so a sealed write that misses after it found
+    // the row under another key version (rule C), a claimed row before its rekey or a row after a
+    // rotation. That miss is withheld and reported, and the parts below still go; their write
+    // re-asks the fence.
+    let fieldsWritten = false;
+    const writeFields = async (): Promise<boolean> => {
+      fieldsWritten = true;
+      return writeAnalysis(plainFields);
+    };
+    const analysisApplied = await writeProseAnswer<boolean | undefined>(ctx.userId, "analyze_entry", "entries", analysisProse, {
+      plain: () => writeAnalysis({ ...analysisProse, ...plainFields }),
+      sealed: async (set, version) => {
+        if (!(await writeFields())) return false;
+        if (await writeAnalysis(set, version)) return true;
+        withheldWhileTainted("analyze_entry");
+        return undefined;
+      },
+    });
+    // Withheld for want of keys: the fields that are no model text still land, and a false here
+    // is a superseded run too.
+    if (analysisApplied === undefined && !fieldsWritten && !(await writeFields())) return;
 
-    if (!analysisApplied) return;
+    // A false is a superseded run: stop. Withheld (undefined) wrote no prose, which leaves the
+    // generation's answer to its parts below unaffected.
+    if (analysisApplied === false) return;
 
     // The keys reconcile_part_v2's sealed half needs, loaded here, before the account lock, so
     // no key fetch waits while it is held (name-keys.ts). Only when parts will be written.

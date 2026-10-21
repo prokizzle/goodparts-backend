@@ -14,6 +14,7 @@ import {
 import { QUOTE_BACK_SOURCE, type Stage, type StageContext } from "./types.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { withheldWhileTainted } from "../sealing/sealed-only.ts";
 import {
   CATEGORY_GAP_PRIORITY,
   categoryGapIntent,
@@ -307,9 +308,16 @@ export const suggestPromptsStage = {
     // the enrich/gap_fill history that is the whole point of the list.
     const asked = await readAskedPrompts(ctx.userId, openerDeps);
 
-    const raw = parts.length === 0 && persons.length === 0 ? null : await chat({
+    const hasRecords = parts.length > 0 || persons.length > 0;
+    const system = hasRecords ? await withPartsRoster(SYSTEM, ctx.userId) : SYSTEM;
+    // The model's questions are prompts.text, which the app reads as a string on every bundle, so
+    // a tainted run cannot write them sealed-only: it asks nothing and writes none (GOO-1155;
+    // Nick, 2026-10-20, D1), as a tainted run writes no rename prompt (GOO-1146). Every read the
+    // prompt makes is above.
+    const withheld = hasRecords && withheldWhileTainted("suggest_prompts");
+    const raw = !hasRecords || withheld ? null : await chat({
       model: config.models.analyze,
-      system: await withPartsRoster(SYSTEM, ctx.userId),
+      system,
       user: buildSuggestUser(parts, persons, asked),
       temperature: 0.5,
       maxTokens: 800,
@@ -334,6 +342,10 @@ export const suggestPromptsStage = {
     // replace when we actually have new prompts to write. A targeted prompt counts:
     // if the LLM returned nothing but a gap exists, that prompt is still worth writing.
     if (resolved.length === 0 && !gapPrompt && !followUp) return;
+    // Nor while withheld. Writing the targeted prompts alone would replace the open set this stage
+    // owns with them, dropping the model's earlier questions; the set stands as it is until an
+    // untainted run replaces it.
+    if (withheld) return;
 
     // Replace the open soft-prompt set this stage owns (keep answered/dismissed
     // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a

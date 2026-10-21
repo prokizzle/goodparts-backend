@@ -36,7 +36,16 @@ export interface ReconcileArgs {
    * may stand for it.
    */
   plainTriggeredParts: string[];
+  /**
+   * The mention's context as its sealed copy alone (GOO-1155): the run's prompt could have shown
+   * what the plaintext does not hold, so the context column stays null and only this lands, under
+   * `keyVersion`. Both reconcile RPCs take it the same way.
+   */
+  contextSealedOnly?: { readonly enc: Uint8Array; readonly keyVersion: number };
 }
+
+/** The context the plaintext column takes: none when it is written sealed-only (GOO-1155). */
+export const plainContext = (a: ReconcileArgs): string | null => (a.contextSealedOnly === undefined ? a.context : null);
 
 export interface V1Result {
   person_id: string;
@@ -61,7 +70,8 @@ export async function reconcileV1(tx: Tx, a: ReconcileArgs): Promise<V1Result | 
     select * from public.reconcile_person(
       ${a.userId}, ${a.plainName}, ${a.kind}, ${a.relationship}, ${a.valence},
       ${a.kindConfidence}, ${a.relationshipConfidence},
-      ${a.entryId}, ${a.context}, ${a.plainTriggeredParts}
+      ${a.entryId}, ${plainContext(a)}, ${a.plainTriggeredParts},
+      ${a.contextSealedOnly?.enc ?? null}::bytea, ${a.contextSealedOnly?.keyVersion ?? null}::int
     )
   `;
   return Array.isArray(rows) ? rows[0] : undefined;
