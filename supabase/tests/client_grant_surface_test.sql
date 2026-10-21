@@ -309,6 +309,9 @@ select set_eq(
        ('dismiss_part_suggestion(uuid)',                     'authenticated'),
        ('dismiss_part_suggestion_run(uuid)',                 'authenticated'),
        ('rename_person(uuid,text)',                          'authenticated'),
+       -- GOO-1145: the sealed forms of the person name edits, for the vault's routes (PR4c).
+       ('rename_person_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,text[])', 'authenticated'),
+       ('merge_persons_sealed(uuid,uuid,text,integer,bytea,bytea[],bytea,bytea,text[],text)', 'authenticated'),
        ('resolve_prompt(uuid,text)',                         'authenticated'),
        ('seed_prompts(text,text)',                           'authenticated'),
        -- GOO-620 PR 3: the Day-Zero import, one per account. Granted only once the worker

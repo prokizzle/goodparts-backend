@@ -176,7 +176,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
 14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
-15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b), replacing them with a blind-index set comparison or a version or xmin precondition, so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the person merge's `p_survivor_name` and its `stale_name` check (PR4b), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
@@ -701,6 +701,45 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1145 PR4b) — 2026-10-21: the person name edits take sealed forms
+
+- **Two sealed forms, as in PR4a.** `rename_person_sealed` and `merge_persons_sealed` hold the
+  bodies; `rename_person` and `merge_persons` call them with no sealed form, with the same
+  signatures, grants and behaviour. They reuse PR4a's `private.sealed_form` and
+  `private.assert_key_version`, so the refusals are the same: `22023 sealed_form_incomplete` and
+  `40001 stale_key_version`. Both also send the plaintext alias list they sealed and refuse with
+  `40001 stale_aliases` unless it is the one written (`private.assert_same_aliases`, PR4a), until
+  step 15.
+- **The survivor's name must be the one sealed (review of #1136).** The vault seals the survivor's
+  name for the mentions a merge moves from a row it read before the RPC takes the account lock. A
+  rename in between that keeps the canonical name, and so the alias list (`Plain Juniper` to
+  `plain juniper`), passes the version and alias checks, and the merge would write the current
+  spelling to `entry_persons.name` beside ciphertext of the old one. `merge_persons_sealed` also
+  takes `p_survivor_name`, the plaintext the vault sealed, and refuses with `40001 stale_name`
+  unless it equals the survivor's name under the lock, byte for byte; the vault re-reads and
+  retries. Plaintext into SQL, like `p_name_aliases`, and it goes with it at step 15 (a
+  blind-index comparison cannot replace it: a case change keeps the index, so that step's
+  precondition has to be a row version or xmin). PR4a's `merge_parts_sealed` has the same gap
+  when the caller gives no merged name (`p_name` null, the survivor's name kept): a separate fix.
+- **What the vault sends.** A rename sends the new name sealed with its blind index, the alias list
+  the SQL computes (sealed, one index per alias), the new name's probes under every live version,
+  and the new name sealed under `entry_persons.name` for the person's mentions. A merge sends the
+  merged alias list sealed with its indexes, the survivor's name sealed under `entry_persons.name`
+  for the mentions it moves and, when the user typed a summary, that summary sealed. The survivor
+  keeps its name. Collision probes match within the person's kind, as the canonical check does.
+- **Mentions, in the same statement.** The AAD binds a value to its column, owner and version, not
+  its row, so one ciphertext serves every mention. The rename writes it before
+  `propagate_person_rename`, which then sets the same plaintext and changes nothing; a mention
+  under another version refuses the whole rename, as a merge refuses on a moved mention.
+- **The person event is GOO-1156's.** Both paths still run the SQL propagation and log the applied
+  person event GOO-1156 added (old name sealed when it was, else plaintext). The migration restates
+  that body whole and refuses to apply before GOO-1156's migration has.
+- **delete_person needs nothing.** Its blind-index fence (GOO-1031) already covers sealed persons.
+- **Left to the sealer.** A merge that takes the secondary's relationship, and the propagation's
+  rewrite of the person's summary, change plaintext the vault did not send; the seal guard drops
+  the stale copies and the sealer reseals them, as before: the relationship at once, through the
+  seal request after the write (GOO-1122), the summary at its next sweep.
+
 ## Implementation notes (GOO-1145 PR4a) — 2026-10-21: the part name edits take sealed forms
 
 - **Three sealed forms, under new names.** `rename_part_sealed`, `merge_parts_sealed` and

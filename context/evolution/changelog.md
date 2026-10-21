@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-21 — The person name edits take sealed forms (GOO-1145 PR4b)
+
+- Migration: `rename_person_sealed` and `merge_persons_sealed` store the vault's sealed name,
+  aliases, blind indexes, given summary and the mentions' name beside the plaintext SQL writes,
+  under the rows' key version, and match blind-index probes within the kind; the plaintext twins
+  call them with no sealed form, and refuse with `40001 stale_aliases` unless the alias list the
+  vault sealed is the one SQL wrote. The merge also takes the survivor's name the vault sealed for
+  the moved mentions and refuses with `40001 stale_name` unless it is the survivor's name under
+  the lock: a rename by case alone between the vault's read and the lock keeps the key version
+  and the aliases, and would otherwise leave the mentions' plaintext and ciphertext disagreeing
+  (review of #1136). Both set the seal guard's `app.sealed_write` mark around their alias write,
+  as PR4a's part edits do, and revoke `service_role`'s default EXECUTE. The rename keeps
+  GOO-1156's applied person event. pgTAP `sealed_person_name_edits_test.sql` (44); the grant
+  surface, app-guard coverage, RPC matrix and five body pins updated.
+
 ## 2026-10-21 — The part name edits take sealed forms (GOO-1145 PR4a)
 
 - Migration: `rename_part_sealed`, `merge_parts_sealed` and `confirm_part_suggestion_sealed`

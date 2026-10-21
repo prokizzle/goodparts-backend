@@ -192,9 +192,10 @@ select is(
 -- migration makes begin_entry_delete client-callable (decision 032, rollout). GOO-1050 adds the
 -- stamp-token overloads of begin_entry_delete, cancel_entry_delete and delete_entry. GOO-1052 adds
 -- entry_delete_latest_begins, the launch sweep's read. GOO-1041 adds delete_person. GOO-1145 adds the
--- sealed forms of the part name edits: rename_part_sealed, merge_parts_sealed, confirm_part_suggestion_sealed.
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 42,
-  'B covered all 42 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits)');
+-- sealed forms of the part name edits: rename_part_sealed, merge_parts_sealed, confirm_part_suggestion_sealed;
+-- PR4b those of the person name edits: rename_person_sealed, merge_persons_sealed.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 44,
+  'B covered all 44 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(

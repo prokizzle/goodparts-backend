@@ -356,10 +356,10 @@ create function pg_temp.lock_first(p_fn regprocedure) returns boolean language s
                  coalesce(nullif(strpos(d, 'delete from public.'), 0), 2147483647))
     from pg_get_functiondef(p_fn) d
 $$;
-select ok(pg_temp.lock_first('public.rename_person(uuid,text)'),
-  'finding 7: rename_person takes the account lock before any row lock');
-select ok(pg_temp.lock_first('public.merge_persons(uuid,uuid,text)'),
-  'finding 7: merge_persons takes the account lock before any row lock');
+select ok(pg_temp.lock_first('public.rename_person_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,text[])'),
+  'finding 7: rename_person (its one body, rename_person_sealed, GOO-1145) takes the account lock before any row lock');
+select ok(pg_temp.lock_first('public.merge_persons_sealed(uuid,uuid,text,integer,bytea,bytea[],bytea,bytea,text[],text)'),
+  'finding 7: merge_persons (its one body, merge_persons_sealed, GOO-1145) takes the account lock before any row lock');
 select ok(pg_temp.lock_first('public.delete_entry(uuid)') and pg_temp.lock_first('public.begin_entry_delete(uuid)')
           and pg_temp.lock_first('public.cancel_entry_delete(uuid)'),
   'finding 7: the entry-delete RPCs take the account lock before any row lock');

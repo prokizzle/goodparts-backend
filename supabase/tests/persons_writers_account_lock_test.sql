@@ -48,11 +48,12 @@ select is(
     where n.nspname in ('public', 'private')
       and p.proname not in ('propagate_person_rename', 'delete_app_data_goodparts')
       and p.prosrc ~ '(propagate_person_rename|delete_app_data_goodparts)\s*\('),
-  array['public.delete_app_data', 'public.rename_person'],
-  'propagate_person_rename and delete_app_data_goodparts are called from delete_app_data and rename_person only');
+  array['public.delete_app_data', 'public.rename_person_sealed'],
+  'propagate_person_rename and delete_app_data_goodparts are called from delete_app_data and rename_person_sealed only '
+  '(rename_person''s one body, GOO-1145)');
 select is(
   (select count(*)::int from pg_proc
-    where pronamespace = 'public'::regnamespace and proname in ('delete_app_data', 'rename_person')
+    where pronamespace = 'public'::regnamespace and proname in ('delete_app_data', 'rename_person_sealed')
       and position('lock_account_for_write' in prosrc) > 0
       and position('lock_account_for_write' in prosrc)
           < least(nullif(position('propagate_person_rename(' in prosrc), 0),

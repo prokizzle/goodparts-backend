@@ -783,8 +783,8 @@ select is((select count(*)::int from public.entries
   'no refused replay wrote an entry');
 select is((select count(*)::int from public.entry_deletions where user_id = '0a104000-0000-0000-0000-0000000000a1'), 6,
   'one tombstone per deleted entry');
-select ok(pg_get_functiondef('public.merge_persons(uuid,uuid,text)'::regprocedure) like '%lock_account_for_write%',
-  'merge_persons takes the account lock, so it serialises with delete_entry');
+select ok(pg_get_functiondef('public.merge_persons_sealed(uuid,uuid,text,integer,bytea,bytea[],bytea,bytea,text[],text)'::regprocedure) like '%lock_account_for_write%',
+  'merge_persons (its one body, merge_persons_sealed, GOO-1145) takes the account lock, so it serialises with delete_entry');
 
 -- 10 (live messages). purge_pgmq_for_entry walks pgmq.list_queues(): live and archived messages in
 -- a queue created after it, and nothing that names another entry.
@@ -848,10 +848,11 @@ select is((select string_agg(proname || ':' || n, ',' order by proname)
                     where n.nspname = 'public'
                       and p.proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry',
                                         'delete_app_data_goodparts', 'claim_anonymous_data',
-                                        'merge_persons', 'propagate_person_rename', 'rename_person',
+                                        'merge_persons', 'merge_persons_sealed', 'propagate_person_rename', 'rename_person',
+                                        'rename_person_sealed',
                                         'reinstate_account_processing', 'search_entries_1024')
                     group by p.proname) x),
-  'claim_anonymous_data:1,delete_app_data_goodparts:1,merge_persons:1,propagate_person_rename:1,reanalyze_entry:1,reinstate_account_processing:2,rename_person:1,search_entries_1024:1,submit_audio_entry:1,submit_entry:2',
+  'claim_anonymous_data:1,delete_app_data_goodparts:1,merge_persons:1,merge_persons_sealed:1,propagate_person_rename:1,reanalyze_entry:1,reinstate_account_processing:2,rename_person:1,rename_person_sealed:1,search_entries_1024:1,submit_audio_entry:1,submit_entry:2',
   'the functions GOO-1040 rewrites gained no overload (submit_entry keeps its 3-argument wrapper)');
 
 select * from finish();

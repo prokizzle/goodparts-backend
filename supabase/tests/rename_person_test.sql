@@ -82,12 +82,12 @@ select throws_ok(
 -- rename in a bounded loop when the collider vanishes mid-race so collision=true
 -- always carries a non-null id (except under relentless churn).
 select matches(
-  pg_get_functiondef('public.rename_person(uuid, text)'::regprocedure),
+  pg_get_functiondef('public.rename_person_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea, bytea[], bytea, text[])'::regprocedure),
   '(?i)exception\s+when\s+unique_violation',
   'rename_person catches unique_violation and converts it to a collision signal'
 );
 select matches(
-  pg_get_functiondef('public.rename_person(uuid, text)'::regprocedure),
+  pg_get_functiondef('public.rename_person_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea, bytea[], bytea, text[])'::regprocedure),
   '(?i)for\s+\w+\s+in\s+1\s*\.\.\s*\d+\s+loop',
   'rename_person retries the rename in a bounded loop on a vanished-collider race (GOO-304)'
 );
