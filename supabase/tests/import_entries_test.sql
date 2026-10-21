@@ -598,7 +598,8 @@ select throws_ok(
 create temporary table _import_src on commit drop as
 select regexp_replace(regexp_replace(p.prosrc, '/\*.*?\*/', '', 'g'), '--[^\n]*', '', 'g') as src
   from pg_proc p join pg_namespace n on n.oid = p.pronamespace
- where n.nspname = 'public' and p.proname = 'import_entries';
+ -- GOO-1121: import_entries' body is import_entries_sealed; the twin only delegates.
+ where n.nspname = 'public' and p.proname = 'import_entries_sealed';
 select ok(
   (select position('lock_account_for_write' in src) > 0
       and position('has_withdrawn_processing' in src) > position('lock_account_for_write' in src)

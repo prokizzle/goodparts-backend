@@ -98,6 +98,7 @@ select set_eq(
     'get_part_depth_consent(uuid)',
     'get_undoable_merge(uuid)',
     'import_entries(text,jsonb,text)',
+    'import_entries_sealed(text,jsonb,text,integer,bytea[],text[])',
     'list_visits(uuid,integer,text)',
     'merge_parts(uuid,uuid,text,text)',
     'merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)',

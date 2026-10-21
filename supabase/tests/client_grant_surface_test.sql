@@ -325,6 +325,8 @@ select set_eq(
        -- revision with the import lane was serving; an older worker runs an import through the
        -- whole take pipeline. An anonymous session imports as authenticated (017's main flow).
        ('import_entries(text,jsonb,text)',                   'authenticated'),
+       -- GOO-1121 11b-2: the sealed form of the import, for the vault's route (11b-4).
+       ('import_entries_sealed(text,jsonb,text,integer,bytea[],text[])', 'authenticated'),
        ('submit_audio_entry(text,numeric,uuid,text,uuid)',   'authenticated'),
        -- GOO-786: the letter doors. Each calls the admit above it unchanged, then stamps the
        -- addressee after validating it against the caller's own roster.

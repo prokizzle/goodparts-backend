@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21 — The import takes sealed forms (GOO-1121 11b-2)
+
+- Migration: `import_entries_sealed` stores the vault's sealed transcript for every imported entry
+  beside the plaintext SQL parses and writes, under the form's key version, and refuses with
+  `22023 sealed_transcript_mismatch` unless the plaintext list the vault sealed is what SQL parsed;
+  the plaintext twin calls it with no sealed form. pgTAP `sealed_import_entries_test.sql` (18); the
+  grant surface, app-guard coverage, RPC matrix and the two import body pins updated.
+
 ## 2026-10-21 — The entry submits take sealed forms (GOO-1121 11b-1)
 
 - Migration: `submit_entry_sealed`, `submit_letter_entry_sealed` and

@@ -179,7 +179,7 @@ select is(
     where pronamespace = 'public'::regnamespace
       -- GOO-1121: submit_entry's body is submit_entry_sealed; the twin only delegates.
       and proname in ('submit_entry_sealed', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
-                      'import_entries')
+                      'import_entries_sealed')
       and position('lock_account_for_write' in prosrc) > 0
       and position('has_withdrawn_processing' in prosrc)
           > position('lock_account_for_write' in prosrc)),
@@ -192,7 +192,7 @@ select is(
     where pronamespace = 'public'::regnamespace
       -- GOO-1121: submit_entry's body is submit_entry_sealed; the twin only delegates.
       and proname in ('submit_entry_sealed', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
-                      'import_entries')
+                      'import_entries_sealed')
       and prosrc like '%has_withdrawn_processing(v_uid, ''collection'')%'),
   5, 'all five admit RPCs gate on the collection scope by name');
 
