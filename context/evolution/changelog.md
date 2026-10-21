@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-20 — service_role loses EXECUTE on the name functions GOO-1134 left (GOO-1152)
+
+- Migration `name_function_service_role_grants` (grants only): revokes `service_role`'s default
+  EXECUTE on `undo_merge`, `rename_part`, `rename_person`, `reconcile_part`, `reconcile_part_v2`,
+  and every overload of `reconcile_person` and `reconcile_person_sealed`. Nothing uses it. The worker connects as `postgres`, which owns them
+  (production `pg_stat_activity`, 2026-10-20). The app calls the three client RPCs as
+  `authenticated`, which keeps its grant. `reconcile_part` v1 is reached only through
+  `confirm_part_suggestion`, a definer. The person reconcilers are called only by the worker. No
+  edge function, goodparts-web code or script calls any of them.
+- Tests: `name_function_grants_test.sql` pins the exact grants of all seven and `service_role`'s
+  refusal. `reconcile_part_v2_test.sql` and `reconcile_person_sealed_test.sql` no longer expect a
+  `service_role` grant.
+
 ## 2026-10-20 — The claim rekey reseals merge snapshots (GOO-1132)
 
 - Worker: `sealing/claim-snapshots.ts`. After the claimed rows are resealed, `rekeyClaim` reads the

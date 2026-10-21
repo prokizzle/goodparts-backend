@@ -57,9 +57,9 @@ select ok(
     'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea)', 'execute'),
   'no client role may call reconcile_part_v2');
 select ok(
-  has_function_privilege('service_role',
+  not has_function_privilege('service_role',
     'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea)', 'execute'),
-  'the worker (service_role) may call reconcile_part_v2');
+  'nor may service_role (GOO-1152): the worker connects as postgres, which owns it');
 
 -- ---- A new part ------------------------------------------------------------------------------
 

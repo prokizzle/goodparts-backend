@@ -11,7 +11,7 @@
 --   3. their definer callers still run for the account they act on, since a definer function
 --      executes as its owner and needs no grant from the caller's role.
 begin;
-select plan(9);
+select plan(13);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values ('0b113400-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000',
@@ -50,12 +50,21 @@ select set_eq(
                       'public.person_merge_relationship_aliases(text, text, text, text)'::regprocedure,
                       'public.merge_parts(uuid, uuid, text, text)'::regprocedure,
                       'public.merge_persons(uuid, uuid, text)'::regprocedure,
-                      'public.confirm_part_suggestion(uuid, text)'::regprocedure)
+                      'public.confirm_part_suggestion(uuid, text)'::regprocedure,
+                      -- GOO-1152: the five GOO-1134 left.
+                      'public.undo_merge(uuid)'::regprocedure,
+                      'public.rename_part(uuid, text)'::regprocedure,
+                      'public.rename_person(uuid, text)'::regprocedure,
+                      'public.reconcile_part(uuid, uuid, text, public.role_category, text, numeric, text, text)'::regprocedure,
+                      'public.reconcile_part_v2(uuid, uuid, text, public.role_category, text, numeric, text, text, integer, bytea, bytea[], bytea, bytea, bytea)'::regprocedure)
         and a.grantee <> p.proowner $$,
   $$ values ('merge_parts(uuid,uuid,text,text)',      'authenticated'),
             ('merge_persons(uuid,uuid,text)',         'authenticated'),
-            ('confirm_part_suggestion(uuid,text)',    'authenticated') $$,
-  'the name helpers grant EXECUTE to no role, and the three client RPCs to authenticated only');
+            ('confirm_part_suggestion(uuid,text)',    'authenticated'),
+            ('undo_merge(uuid)',                      'authenticated'),
+            ('rename_part(uuid,text)',                'authenticated'),
+            ('rename_person(uuid,text)',              'authenticated') $$,
+  'the name helpers and reconcile_part* grant EXECUTE to no role, and the six client RPCs to authenticated only');
 
 -- ---------------------------------------------------------------------------
 -- 2. The roles that lost the grant are refused.
@@ -68,6 +77,25 @@ select throws_ok($$ select public.relationship_class('friend') $$, '42501', null
 select throws_ok($$ select public.merge_parts('0b113400-0000-0000-0000-0000000000b1',
                                               '0b113400-0000-0000-0000-0000000000b2', null, null) $$,
   '42501', null, 'service_role cannot execute merge_parts');
+-- GOO-1152: nothing calls these with a service key (the worker connects as postgres, the app as
+-- authenticated, confirm_part_suggestion runs as its owner).
+select throws_ok($$ select public.undo_merge('0b113400-0000-0000-0000-0000000000d1') $$,
+  '42501', null, 'service_role cannot execute undo_merge');
+select throws_ok($$ select * from public.rename_part('0b113400-0000-0000-0000-0000000000b1', 'X') $$,
+  '42501', null, 'service_role cannot execute rename_part');
+select is_empty(
+  $$ select p.oid::regprocedure::text from pg_proc p
+      where p.proname in ('reconcile_person', 'reconcile_person_sealed')
+        and p.pronamespace = 'public'::regnamespace
+        and (has_function_privilege('service_role', p.oid, 'execute')
+             or has_function_privilege('authenticated', p.oid, 'execute')
+             or has_function_privilege('anon', p.oid, 'execute')) $$,
+  'no overload of reconcile_person or reconcile_person_sealed grants EXECUTE to service_role or a client role');
+select ok(
+  not has_function_privilege('service_role', 'public.rename_person(uuid, text)', 'execute')
+  and not has_function_privilege('service_role', 'public.reconcile_part(uuid, uuid, text, public.role_category, text, numeric, text, text)', 'execute')
+  and not has_function_privilege('service_role', 'public.reconcile_part_v2(uuid, uuid, text, public.role_category, text, numeric, text, text, integer, bytea, bytea[], bytea, bytea, bytea)', 'execute'),
+  'service_role holds EXECUTE on none of rename_person, reconcile_part and reconcile_part_v2');
 reset role;
 
 -- ---------------------------------------------------------------------------

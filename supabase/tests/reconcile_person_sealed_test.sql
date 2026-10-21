@@ -5,7 +5,8 @@
 -- Parity with reconcile_person is asserted by the two guard tests, which run every call through
 -- both functions and compare the account's rows (reconcile_person_relationship_guard_test.sql,
 -- reconcile_person_name_guard_test.sql). This file covers what only the sealed function does:
---   * grants and shape: service_role only, no plaintext OUT column;
+--   * grants and shape: no client role and not service_role (GOO-1152: the worker connects as
+--     postgres, the owner), no plaintext OUT column;
 --   * the sealed half, under the row's own key version only (a mismatch writes plaintext only);
 --   * stale rejections, each writing nothing: a moved updated_at (stale_cas), a decision the
 --     stored rows contradict (stale_probe), a unique key hit (stale_conflict);
@@ -96,11 +97,11 @@ select p.oid from pg_proc p where p.pronamespace = 'public'::regnamespace and p.
 -- ---- Grants and shape ------------------------------------------------------------------------
 
 select ok(
-  (select has_function_privilege('service_role', oid, 'execute')
+  (select not has_function_privilege('service_role', oid, 'execute')
           and not has_function_privilege('authenticated', oid, 'execute')
           and not has_function_privilege('anon', oid, 'execute')
           and not has_function_privilege('public', oid, 'execute') from fn),
-  'service_role may call reconcile_person_sealed; no client role may');
+  'no client role may call reconcile_person_sealed, nor service_role (GOO-1152)');
 select ok(
   (select p.prosecdef and p.proconfig is not null from pg_proc p join fn on fn.oid = p.oid),
   'it is SECURITY DEFINER with a pinned search_path');
@@ -298,13 +299,13 @@ select throws_ok(
 -- ---- reconcile_person is untouched -----------------------------------------------------------
 
 select ok(
-  has_function_privilege('service_role',
+  not has_function_privilege('service_role',
     'public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])', 'execute')
   and position('lock_account_for_write' in
     pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])'::regprocedure)) = 0
   and position('payload ->> ''source'' = c_guard_source' in
     pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])'::regprocedure)) > 0,
-  'reconcile_person keeps its signature, its grant and its payload dedupe: the deployed worker is unchanged');
+  'reconcile_person keeps its signature and its payload dedupe, and service_role no longer holds a grant (GOO-1152: the worker is postgres)');
 
 select * from finish();
 rollback;
