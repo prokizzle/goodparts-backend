@@ -6,9 +6,10 @@
  *   GET  /vault/v1/entries/:id      one entry, its parts and persons
  *   GET  /vault/v1/parts            by frequency                ?limit&cursor
  *   GET  /vault/v1/persons          by frequency                ?limit&cursor
- *   GET  /vault/v1/insights         active, newest first        ?limit&cursor
+ *   GET  /vault/v1/insights         vault_insights RPC          ?limit&cursor (reads.ts)
  *   GET  /vault/v1/prompts          open, by priority           ?limit&cursor
- *   GET  /vault/v1/visits           list_visits RPC             ?limit&part_id&kind
+ *   GET  /vault/v1/visits           vault_list_visits RPC       ?limit&part_id&kind (reads.ts)
+ *   GET, the rest of the reads      see reads.ts                detail, appearances, findings, letters, ...
  *   POST /vault/v1/export           export_account_data_sealed  body: {} or empty (opened, export.ts)
  *   POST, the writes                see writes.ts               body: a JSON object
  *   POST, the name edits            see name-edits.ts           body: a JSON object
@@ -41,15 +42,13 @@ import {
   ENTRIES_QUERY,
   ENTRY_SHAPE,
   entryDetailParams,
-  INSIGHTS_QUERY,
   type ListQuery,
   listParams,
   PARTS_QUERY,
   PERSONS_QUERY,
   PROMPTS_QUERY,
-  VISIT_KINDS,
-  VISIT_SHAPE,
 } from "./queries.ts";
+import { createReadActions, type ReadAction } from "./reads.ts";
 import { isJsonObject, type JsonObject, uuidOrInvalid } from "./write-bodies.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
 import { createNameEditActions } from "./name-edits.ts";
@@ -193,6 +192,7 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     log: deps.log,
     report: deps.report ?? (() => {}),
   });
+  const reads = createReadActions(postgrest, codec);
 
   function list<K extends CursorKind>(query: ListQuery<K>): Action {
     return async ({ caller, params, nowIso }) => {
@@ -220,23 +220,6 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     };
   }
 
-  const visits: Action = async ({ caller, params }) => {
-    const limit = parseLimit(singleParam(params, "limit"));
-    const partId = singleParam(params, "part_id");
-    if (partId !== null && !UUID.test(partId)) throw invalidRequest();
-    const kind = singleParam(params, "kind");
-    if (kind !== null && !(VISIT_KINDS as readonly string[]).includes(kind)) throw invalidRequest();
-    const rows = await postgrest.rpc(
-      caller.token,
-      "list_visits",
-      { p_part_id: partId?.toLowerCase() ?? null, p_limit: limit, p_kind: kind },
-      { [EXPECTED_CALLER_HEADER]: caller.sub },
-    );
-    if (!Array.isArray(rows)) throw new VaultHttpError(502, "upstream_rejected");
-    // list_visits has no cursor; one page of up to `limit` (the RPC itself caps at 200).
-    return { items: await openRows(codec, VISIT_SHAPE, caller.sub, rows), next_cursor: null };
-  };
-
   // The document with its sealed siblings (export_account_data_sealed), each sealed value opened
   // under the caller's key; a value that opens to nothing it can show is named (GOO-1153).
   const exportAccount: Action = async ({ caller }) => {
@@ -247,6 +230,11 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   };
 
   const read = (action: Action, params: readonly string[] = []): Route => ({ params, action, body: "none" });
+  /** A read from reads.ts, given the path id when its pattern has one. */
+  const readOf =
+    (action: ReadAction, id: (() => string) | null = null) =>
+    (ctx: Context) =>
+      action({ caller: ctx.caller, params: ctx.params, id: id === null ? null : id() });
   const write = (action: WriteAction, bucket?: "import"): Route => ({
     params: [],
     action: (ctx) => action({ ...ctx, id: null }),
@@ -259,9 +247,15 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     "/vault/v1/entries/audio": { POST: write(writes.submitAudio) },
     "/vault/v1/parts": { GET: read(list(PARTS_QUERY), ["limit", "cursor"]) },
     "/vault/v1/persons": { GET: read(list(PERSONS_QUERY), ["limit", "cursor"]) },
-    "/vault/v1/insights": { GET: read(list(INSIGHTS_QUERY), ["limit", "cursor"]) },
+    "/vault/v1/insights": { GET: read(readOf(reads.insights), ["limit", "cursor"]) },
     "/vault/v1/prompts": { GET: read(list(PROMPTS_QUERY), ["limit", "cursor"]) },
-    "/vault/v1/visits": { GET: read(visits, ["limit", "part_id", "kind"]), POST: write(writes.createVisit) },
+    "/vault/v1/visits": { GET: read(readOf(reads.visits), ["limit", "part_id", "kind"]), POST: write(writes.createVisit) },
+    // GOO-1034 PR1: the rest of the app's reads (reads.ts).
+    "/vault/v1/letters": { GET: read(readOf(reads.letters), ["limit", "part_id", "person_id"]) },
+    "/vault/v1/part-suggestions": { GET: read(readOf(reads.suggestions), ["run_id"]) },
+    "/vault/v1/part-suggestion-runs": { GET: read(readOf(reads.suggestionRuns), ["source_kind"]) },
+    "/vault/v1/system/edges": { GET: read(readOf(reads.systemEdges), ["part_id"]) },
+    "/vault/v1/entries/written": { GET: read(readOf(reads.entriesWrittenIn), ["limit", "from", "to"]) },
     "/vault/v1/imports": { POST: write(writes.importEntries, "import") },
     "/vault/v1/export": { POST: { params: [], action: exportAccount, body: "empty", bucket: "export" } },
   };
@@ -277,6 +271,15 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   /** Paths with a uuid in them; a non-uuid there is 400 once the caller is verified. */
   const idRoutes: ReadonlyArray<readonly [RegExp, (id: () => string) => Routes]> = [
     [/^\/vault\/v1\/entries\/([^/]+)$/, (id) => ({ GET: read((ctx) => entryDetail(id())(ctx)) })],
+    // GOO-1034 PR1: the rest of the app's reads (reads.ts).
+    [/^\/vault\/v1\/entries\/([^/]+)\/findings$/, (id) => ({ GET: read(readOf(reads.findings, id)) })],
+    [/^\/vault\/v1\/insights\/([^/]+)$/, (id) => ({ GET: read(readOf(reads.insight, id)) })],
+    [/^\/vault\/v1\/parts\/([^/]+)$/, (id) => ({ GET: read(readOf(reads.part, id)) })],
+    [/^\/vault\/v1\/parts\/([^/]+)\/appearances$/, (id) => ({ GET: read(readOf(reads.appearances, id), ["limit", "provenance"]) })],
+    [/^\/vault\/v1\/parts\/([^/]+)\/undoable-merge$/, (id) => ({ GET: read(readOf(reads.undoableMerge, id)) })],
+    [/^\/vault\/v1\/persons\/([^/]+)\/related-parts$/, (id) => ({ GET: read(readOf(reads.relatedParts, id), ["limit"]) })],
+    [/^\/vault\/v1\/persons\/([^/]+)$/, (id) => ({ GET: read(readOf(reads.person, id)) })],
+    [/^\/vault\/v1\/persons\/([^/]+)\/appearances$/, (id) => ({ GET: read(readOf(reads.personAppearances, id), ["limit"]) })],
     [
       /^\/vault\/v1\/prompts\/([^/]+)\/resolve$/,
       (id) => ({ POST: { ...write(writes.resolvePrompt), action: (ctx) => writes.resolvePrompt({ ...ctx, id: id() }) } }),

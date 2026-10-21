@@ -601,3 +601,11 @@ describe("releaseWhenSent", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the codec the reads open with (GOO-1034 PR1, step 13)", () => {
+  it("is the sealed codec over the process keyring while sealing is on, as the export's has been", () => {
+    const src = readFileSync(new URL("../../vault/http.ts", import.meta.url), "utf8");
+    expect(src).toMatch(/codec: exportCodecFor\(isSealingEnabled\(\), sharedKeyring\),/);
+    expect(src).not.toMatch(/codec: plaintextCodec/);
+  });
+});

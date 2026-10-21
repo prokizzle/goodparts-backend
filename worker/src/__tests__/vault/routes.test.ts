@@ -5,7 +5,7 @@ import { encodeCursor } from "../../vault/cursor.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
 import { createVaultLimiters, TokenBucketLimiter } from "../../vault/limits.ts";
 import { PostgrestClient } from "../../vault/postgrest.ts";
-import { ENTRIES_SELECT, INSIGHTS_SELECT, PARTS_SELECT, PERSONS_SELECT, PROMPTS_SELECT } from "../../vault/queries.ts";
+import { ENTRIES_SELECT, PARTS_SELECT, PERSONS_SELECT, PROMPTS_SELECT } from "../../vault/queries.ts";
 import { createVaultHandler, type VaultRequest, type VaultResponse } from "../../vault/routes.ts";
 import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SESSION_A, SUPABASE_URL, USER_A } from "./helpers.ts";
 
@@ -92,11 +92,13 @@ describe("GET /vault/v1/entries", () => {
     expect(req.headers.apikey).toBe(ANON_KEY);
   });
 
-  it("mirrors the app's feed select list (journalEntryFeed.ts ENTRIES_SELECT)", () => {
+  it("mirrors the app's feed select list (journalEntryFeed.ts ENTRIES_SELECT), with the sealed siblings (GOO-1034)", () => {
     expect(ENTRIES_SELECT).toBe(
-      "id,transcript,cleaned_transcript,status,analysis_error,title,mood_primary,themes,summary,reflection," +
-        "created_at,updated_at,occurred_at,source,subject_kind,subject_id,entry_parts(parts(role_category,name))," +
-        "letter_kind,letter_part_id,letter_person_id,letter_addressee_name",
+      "id,transcript,transcript_enc,cleaned_transcript,cleaned_transcript_enc,status,analysis_error,title,title_enc," +
+        "mood_primary,mood_primary_enc,themes,themes_enc,summary,summary_enc,reflection,reflection_enc,key_version," +
+        "created_at,updated_at,occurred_at,source,subject_kind,subject_id,client_submit_key,audio_object_key,deleting_at," +
+        "entry_parts(parts(role_category,name,name_enc,key_version))," +
+        "letter_kind,letter_part_id,letter_person_id,letter_addressee_name,letter_addressee_name_enc",
     );
   });
 
@@ -186,7 +188,6 @@ describe("no client-controlled select, filter or order on any list route", () =>
     ["entries", ["limit", "order", "select", "user_id"]],
     ["parts", ["limit", "order", "select", "user_id"]],
     ["persons", ["limit", "order", "select", "user_id"]],
-    ["insights", ["and", "limit", "order", "select", "user_id"]],
     ["prompts", ["limit", "order", "select", "status", "user_id"]],
   ])("/vault/v1/%s sends exactly its fixed PostgREST query keys", async (route, keys) => {
     const { call, requests } = rig();
@@ -205,6 +206,14 @@ describe("no client-controlled select, filter or order on any list route", () =>
     expect(req.url.search).toBe("");
     expect(Object.keys(JSON.parse(req.body as string)).sort()).toEqual(["p_kind", "p_limit", "p_part_id"]);
   });
+
+  it("/vault/v1/insights sends no query string and exactly its fixed RPC arguments", async () => {
+    const { call, requests } = rig();
+    expect((await call({ url: "/vault/v1/insights?limit=5" })).status).toBe(200);
+    const req = only(requests);
+    expect(req.url.search).toBe("");
+    expect(Object.keys(JSON.parse(req.body as string)).sort()).toEqual(["p_before_created_at", "p_before_id", "p_limit"]);
+  });
 });
 
 describe("GET /vault/v1/entries/:id", () => {
@@ -215,8 +224,8 @@ describe("GET /vault/v1/entries/:id", () => {
     expect(json(res)).toEqual({ entry: { id: ID, title: "t" } });
     const req = only(requests);
     expect(req.url.searchParams.get("select")).toBe(
-      `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,role_category,quote,sentiment),` +
-        "person_rows:entry_persons(person_id,name,context,persons(name))",
+      `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,name_enc,role_category,quote,quote_enc,sentiment,key_version),` +
+        "person_rows:entry_persons(person_id,name,name_enc,context,context_enc,key_version,persons(name,name_enc,key_version))",
     );
     expect(req.url.searchParams.get("id")).toBe(`eq.${ID}`);
     expect(req.url.searchParams.get("user_id")).toBe(`eq.${USER_A}`);
@@ -256,7 +265,10 @@ describe("library and insight lists", () => {
     });
     const body = json(await call({ url: "/vault/v1/parts?limit=1" }));
     const req = only(requests);
-    expect(PARTS_SELECT).toBe("id,name,canonical_name,role_category,description,summary,frequency,color,first_seen,last_seen");
+    expect(PARTS_SELECT).toBe(
+      "id,name,name_enc,canonical_name,role_category,description,description_enc,summary,summary_enc,key_version," +
+        "frequency,color,first_seen,last_seen",
+    );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PARTS_SELECT],
       ["user_id", `eq.${USER_A}`],
@@ -277,7 +289,8 @@ describe("library and insight lists", () => {
     await call({ url: "/vault/v1/persons" });
     const req = only(requests);
     expect(PERSONS_SELECT).toBe(
-      "id,name,canonical_name,relationship,kind,valence,frequency,summary,first_mentioned,last_mentioned",
+      "id,name,name_enc,canonical_name,relationship,relationship_enc,kind,valence,frequency,summary,summary_enc," +
+        "key_version,first_mentioned,last_mentioned",
     );
     expect(req.url.pathname).toBe("/rest/v1/persons");
     expect(req.url.searchParams.get("select")).toBe(PERSONS_SELECT);
@@ -285,21 +298,26 @@ describe("library and insight lists", () => {
     expect(req.url.searchParams.get("user_id")).toBe(`eq.${USER_A}`);
   });
 
-  it("GET /vault/v1/insights mirrors journalInsights.ts and filters expiry server-side", async () => {
-    const { call, requests } = rig();
-    await call({ url: `/vault/v1/insights?cursor=${encodeCursor("created", { c: TS, i: ID })}` });
+  it("GET /vault/v1/insights reads through vault_insights with limit + 1 and the cursor (GOO-1034 PR0)", async () => {
+    const { call, requests } = rig({
+      answer: () => ({ status: 200, body: [{ id: ID, created_at: TS, title: "a" }, { id: ID2, created_at: TS, title: "b" }] }),
+    });
+    const body = json(await call({ url: `/vault/v1/insights?limit=1&cursor=${encodeCursor("created", { c: TS, i: ID2 })}` }));
     const req = only(requests);
-    expect(INSIGHTS_SELECT).toBe(
-      "id,type,title,body,detail_body,icon,accent_color,priority,is_read,created_at,expires_at," +
-        "insight_entries(entries(id,title,summary,created_at)),insight_parts(parts(id,name,role_category))",
-    );
-    expect(req.url.pathname).toBe("/rest/v1/insights");
-    expect(req.url.searchParams.get("select")).toBe(INSIGHTS_SELECT);
-    expect(req.url.searchParams.get("order")).toBe("created_at.desc,id.desc");
-    expect(req.url.searchParams.get("and")).toBe(
-      `(or(expires_at.is.null,expires_at.gt."${NOW_ISO}"),` +
-        `or(created_at.lt."${TS}",and(created_at.eq."${TS}",id.lt.${ID})))`,
-    );
+    expect(req.method).toBe("POST");
+    expect(req.url.pathname).toBe("/rest/v1/rpc/vault_insights");
+    expect(req.url.search).toBe("");
+    expect(JSON.parse(req.body as string)).toEqual({ p_limit: 2, p_before_created_at: TS, p_before_id: ID2 });
+    expect(req.headers["x-goodparts-expected-uid"]).toBe(USER_A);
+    expect(body.items).toEqual([{ id: ID, created_at: TS, title: "a" }]);
+    expect(body.next_cursor).toBe(encodeCursor("created", { c: TS, i: ID }));
+  });
+
+  it("GET /vault/v1/insights without a cursor sends nulls, and null next_cursor on the last page", async () => {
+    const { call, requests } = rig({ answer: () => ({ status: 200, body: [{ id: ID, created_at: TS }] }) });
+    const body = json(await call({ url: "/vault/v1/insights" }));
+    expect(JSON.parse(only(requests).body as string)).toEqual({ p_limit: 51, p_before_created_at: null, p_before_id: null });
+    expect(body.next_cursor).toBeNull();
   });
 
   it("GET /vault/v1/prompts mirrors journalPrompts.ts: open only, by priority", async () => {
@@ -308,7 +326,9 @@ describe("library and insight lists", () => {
     });
     const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
     const req = only(requests);
-    expect(PROMPTS_SELECT).toBe("id,type,text,target_kind,target_id,target_id_2,payload,priority,created_at");
+    expect(PROMPTS_SELECT).toBe(
+      "id,type,text,text_enc,target_kind,target_id,target_id_2,payload,payload_enc,key_version,priority,created_at",
+    );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PROMPTS_SELECT],
       ["user_id", `eq.${USER_A}`],
@@ -336,13 +356,13 @@ describe("library and insight lists", () => {
 });
 
 describe("GET /vault/v1/visits", () => {
-  it("calls list_visits with the caller's JWT and validated arguments", async () => {
+  it("calls vault_list_visits with the caller's JWT and validated arguments (GOO-1034 PR0)", async () => {
     const { call, requests } = rig({ answer: () => ({ status: 200, body: [{ id: ID, note: "n" }] }) });
     const res = await call({ url: `/vault/v1/visits?part_id=${ID}&kind=part&limit=5` });
     expect(json(res)).toEqual({ items: [{ id: ID, note: "n" }], next_cursor: null });
     const req = only(requests);
     expect(req.method).toBe("POST");
-    expect(req.url.pathname).toBe("/rest/v1/rpc/list_visits");
+    expect(req.url.pathname).toBe("/rest/v1/rpc/vault_list_visits");
     expect(JSON.parse(req.body as string)).toEqual({ p_part_id: ID, p_limit: 5, p_kind: "part" });
     expect(req.headers["x-goodparts-expected-uid"]).toBe(USER_A);
   });
@@ -504,12 +524,12 @@ describe("authentication and limits", () => {
     expect((await call({ ip: "203.0.113.9" })).status).toBe(200);
   });
 
-  it("applies the per-sub bucket after auth: 30 burst", async () => {
+  it("applies the per-sub bucket after auth: 60 burst", async () => {
     const { call } = rig();
     const statuses: number[] = [];
-    for (let i = 0; i < 31; i++) statuses.push((await call({ ip: `192.0.2.${i}` })).status);
-    expect(statuses.slice(0, 30).every((s) => s === 200)).toBe(true);
-    expect(statuses[30]).toBe(429);
+    for (let i = 0; i < 61; i++) statuses.push((await call({ ip: `192.0.2.${i}` })).status);
+    expect(statuses.slice(0, 60).every((s) => s === 200)).toBe(true);
+    expect(statuses[60]).toBe(429);
   });
 });
 

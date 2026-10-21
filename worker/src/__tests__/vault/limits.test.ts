@@ -89,7 +89,9 @@ describe("TokenBucketLimiter", () => {
 
 describe("VAULT_LIMITS", () => {
   it("pins the constants the contract names", () => {
-    expect(VAULT_LIMITS.perSub).toEqual({ capacity: 30, refillPerMinute: 60 });
+    // GOO-1034 PR1: reviewed before the app's reads move to the vault (decision 031, step-13 notes).
+    expect(VAULT_LIMITS.perSub).toEqual({ capacity: 60, refillPerMinute: 120 });
+    expect(VAULT_LIMITS.perIp).toEqual({ capacity: 180, refillPerMinute: 360 });
     expect(VAULT_LIMITS.export).toEqual({ capacity: 2, refillPerHour: 2 });
     expect(VAULT_LIMITS.pageDefault).toBe(50);
     expect(VAULT_LIMITS.pageMax).toBe(100);
@@ -102,7 +104,7 @@ describe("VAULT_LIMITS", () => {
     const limiters = createVaultLimiters(c.now);
     for (let i = 0; i < 2; i++) expect(limiters.export.take("u").ok).toBe(true);
     expect(limiters.export.take("u").ok).toBe(false);
-    for (let i = 0; i < 30; i++) expect(limiters.perSub.take("u").ok).toBe(true);
+    for (let i = 0; i < 60; i++) expect(limiters.perSub.take("u").ok).toBe(true);
     expect(limiters.perSub.take("u").ok).toBe(false);
     expect(limiters.perIp.take("1.2.3.4").ok).toBe(true);
   });

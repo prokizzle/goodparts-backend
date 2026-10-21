@@ -13,7 +13,7 @@ import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
 import { createTokenVerifier, jwksUrl } from "./auth.ts";
 import { isSealingEnabled } from "../sealing/enabled.ts";
 import { sharedKeyring } from "../sealing/shared-keyring.ts";
-import { exportCodecFor, plaintextCodec } from "./codec.ts";
+import { exportCodecFor } from "./codec.ts";
 import { isVaultEnabled, readVaultConfig, type VaultEnv } from "./config.ts";
 import {
   BodyBudget,
@@ -222,9 +222,9 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
       anonKey: config.anonKey,
       ...(overrides.fetch ? { fetch: overrides.fetch } : {}),
     }),
-    codec: plaintextCodec,
-    // The export opens sealed values now (GOO-1153); the reads switch at step 13.
-    exportCodec: exportCodecFor(isSealingEnabled(), sharedKeyring),
+    // GOO-1034 PR1 (step 13): every read opens sealed values while sealing is on, as the export has
+    // since GOO-1153; the select lists carry the `_enc` siblings (queries.ts).
+    codec: exportCodecFor(isSealingEnabled(), sharedKeyring),
     limiters,
     now,
     log,

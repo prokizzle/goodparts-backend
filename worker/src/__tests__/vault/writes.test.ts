@@ -369,7 +369,7 @@ describe("POST /vault/v1/visits", () => {
       ip: "198.51.100.7",
     });
     expect(res.status).toBe(200);
-    expect(rpcName(onlyRpc(requests))).toBe("list_visits");
+    expect(rpcName(onlyRpc(requests))).toBe("vault_list_visits");
   });
 });
 

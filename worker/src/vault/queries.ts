@@ -19,26 +19,59 @@
 import type { RowShape } from "./codec.ts";
 import { type CursorKind, type CursorValues, isCursorTimestamp, isCursorUuid } from "./cursor.ts";
 
+// GOO-1034 PR1: every content column's `_enc` sibling and the row's key_version ride along, so the
+// sealed codec opens a sealed-only value; the codec drops them from what a route returns.
 export const ENTRIES_SELECT =
-  "id,transcript,cleaned_transcript,status,analysis_error,title,mood_primary,themes,summary,reflection," +
-  "created_at,updated_at,occurred_at,source,subject_kind,subject_id,entry_parts(parts(role_category,name))," +
-  "letter_kind,letter_part_id,letter_person_id,letter_addressee_name";
+  "id,transcript,transcript_enc,cleaned_transcript,cleaned_transcript_enc,status,analysis_error,title,title_enc," +
+  "mood_primary,mood_primary_enc,themes,themes_enc,summary,summary_enc,reflection,reflection_enc,key_version," +
+  "created_at,updated_at,occurred_at,source,subject_kind,subject_id,client_submit_key,audio_object_key,deleting_at," +
+  "entry_parts(parts(role_category,name,name_enc,key_version))," +
+  "letter_kind,letter_part_id,letter_person_id,letter_addressee_name,letter_addressee_name_enc";
 
 export const ENTRY_DETAIL_SELECT =
-  `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,role_category,quote,sentiment),` +
-  "person_rows:entry_persons(person_id,name,context,persons(name))";
+  `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,name_enc,role_category,quote,quote_enc,sentiment,key_version),` +
+  "person_rows:entry_persons(person_id,name,name_enc,context,context_enc,key_version,persons(name,name_enc,key_version))";
 
 export const PARTS_SELECT =
-  "id,name,canonical_name,role_category,description,summary,frequency,color,first_seen,last_seen";
+  "id,name,name_enc,canonical_name,role_category,description,description_enc,summary,summary_enc,key_version," +
+  "frequency,color,first_seen,last_seen";
 
 export const PERSONS_SELECT =
-  "id,name,canonical_name,relationship,kind,valence,frequency,summary,first_mentioned,last_mentioned";
+  "id,name,name_enc,canonical_name,relationship,relationship_enc,kind,valence,frequency,summary,summary_enc," +
+  "key_version,first_mentioned,last_mentioned";
 
-export const INSIGHTS_SELECT =
-  "id,type,title,body,detail_body,icon,accent_color,priority,is_read,created_at,expires_at," +
-  "insight_entries(entries(id,title,summary,created_at)),insight_parts(parts(id,name,role_category))";
+export const PROMPTS_SELECT =
+  "id,type,text,text_enc,target_kind,target_id,target_id_2,payload,payload_enc,key_version,priority,created_at";
 
-export const PROMPTS_SELECT = "id,type,text,target_kind,target_id,target_id_2,payload,priority,created_at";
+/** journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. */
+export const APPEARANCES_SELECT = "entry_id,quote,quote_enc,sentiment,stance,created_at,key_version,entries!inner(source,occurred_at)";
+export const APPEARANCE_SHAPE: RowShape = { table: "entry_parts", text: ["quote"] };
+
+/** journalLibrary.ts loadMentionAppearances: where a person was mentioned, newest first. */
+export const PERSON_APPEARANCES_SELECT = "entry_id,context,context_enc,key_version,created_at";
+export const PERSON_APPEARANCE_SHAPE: RowShape = { table: "entry_persons", text: ["context"] };
+
+/** journalLibrary.ts ENTRY_FINDINGS_SELECT: what one entry found, for the completion card. */
+export const FINDINGS_SELECT =
+  "id,created_at,occurred_at,source,reflection,reflection_enc,key_version,subject_kind,subject_id," +
+  "entry_parts(part_id,parts(name,name_enc,key_version,first_seen))," +
+  "entry_persons(person_id,persons(name,name_enc,key_version,first_mentioned))," +
+  "insight_entries(insights(id,expires_at))";
+
+/** journalLetters.ts LETTER_SELECT: the letters addressed to a part or a person. */
+export const LETTERS_SELECT =
+  "id,created_at,title,title_enc,key_version,letter_kind,letter_part_id,letter_person_id," +
+  "letter_addressee_name,letter_addressee_name_enc";
+export const LETTER_SHAPE: RowShape = { table: "entries", text: ["title", "letter_addressee_name"] };
+
+/** journalImports.ts: a run's suggestions, open and confirmed, by confidence. */
+export const SUGGESTIONS_SELECT =
+  "id,run_id,name,name_enc,role_category,description,description_enc,evidence,evidence_enc,key_version," +
+  "existing_part_id,status,confidence";
+export const SUGGESTION_SHAPE: RowShape = { table: "part_suggestions", text: ["name", "description"], json: ["evidence"] };
+
+/** journalImports.ts: the runs' state (a view, no content). */
+export const SUGGESTION_RUNS_SELECT = "run_id,state,entry_count,open_count,created_at,dismissed_at,source_kind";
 
 /** Content columns, for the codec. Names, quotes and every free-text field count. */
 const PART_NAME: RowShape = { table: "parts", text: ["name"] };
@@ -89,6 +122,22 @@ export const INSIGHT_SHAPE: RowShape = {
 export const PROMPT_SHAPE: RowShape = { table: "prompts", text: ["text"], json: ["payload"] };
 
 export const VISIT_SHAPE: RowShape = { table: "part_visits", text: ["label", "note"] };
+
+export const FINDINGS_SHAPE: RowShape = {
+  table: "entries",
+  text: ["reflection"],
+  embeds: {
+    entry_parts: { table: "entry_parts", embeds: { parts: PART_NAME } },
+    entry_persons: { table: "entry_persons", embeds: { persons: { table: "persons", text: ["name"] } } },
+  },
+};
+
+/** An endpoint of a system edge, as vault_system_edges attaches its sealed values (GOO-1034 PR0). */
+export const EDGE_ENDPOINT_SHAPE: RowShape = {
+  table: "parts",
+  text: ["name", "description", "summary"],
+  json: ["name_aliases", "beliefs", "triggers"],
+};
 
 /** A PostgREST logic-tree value, double-quoted. Only validated timestamps reach this. */
 function quoted(value: string): string {
@@ -160,16 +209,11 @@ export const PERSONS_QUERY: ListQuery<"frequency"> = {
   ...frequencyDesc,
 };
 
-export const INSIGHTS_QUERY: ListQuery<"created"> = {
-  table: "insights",
-  select: INSIGHTS_SELECT,
-  filters: [],
-  order: "created_at.desc,id.desc",
-  shape: INSIGHT_SHAPE,
-  // Expiry server-side, as the app does, so `limit` counts active rows.
-  trees: (nowIso) => [`or(expires_at.is.null,expires_at.gt.${quoted(nowIso)})`],
-  ...createdDesc,
-};
+/**
+ * The insights list reads through vault_insights (GOO-1034 PR0), which returns the caller's
+ * sealed-only insights too; the direct table hides them from old bundles. Same cursor as the feed.
+ */
+export const INSIGHTS_CURSOR = createdDesc;
 
 export const PROMPTS_QUERY: ListQuery<"prompt"> = {
   table: "prompts",

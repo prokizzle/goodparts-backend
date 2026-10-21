@@ -17,8 +17,13 @@
 import { invalidRequest } from "./errors.ts";
 
 export const VAULT_LIMITS = {
-  perIp: { capacity: 60, refillPerMinute: 120 },
-  perSub: { capacity: 30, refillPerMinute: 60 },
+  // GOO-1034 PR1: reviewed before the app's reads move here (decision 031, step-13 notes). A cold
+  // start fans out about eight reads and a screen change two to four, so a burst of 30 fit one
+  // start and a little browsing; 60 fits a start plus a few screens with pages, and two
+  // refills a second keeps up with any human pace. Per IP, a shared network carries several
+  // callers at once, so it holds three such bursts.
+  perIp: { capacity: 180, refillPerMinute: 360 },
+  perSub: { capacity: 60, refillPerMinute: 120 },
   export: { capacity: 2, refillPerHour: 2 },
   import: { capacity: 3, refillPerHour: 6 },
   maxTrackedKeys: 10_000,

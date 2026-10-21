@@ -638,6 +638,44 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1034 PR1) — 2026-10-21: the vault's reads open sealed values, and the rest of the app's reads
+
+- **Every read opens.** The vault's reads now take the same codec as the export: the sealed codec
+  over the process keyring while sealing is on, the plaintext one otherwise (`createVaultFromEnv`).
+  Every select list carries each content column's `_enc` sibling and the row's `key_version`, the
+  embedded parts' and persons' names included (queries.ts), and the codec drops them from what a
+  route returns, so the response shapes are unchanged. A sealed-only value comes through opened;
+  one that does not open is 500 `decrypt_failed`, never a null the app would show as empty.
+- **Two lists moved onto their RPCs.** `/insights` reads `vault_insights` with limit + 1 and the
+  same `(created_at, id)` cursor as the feed; `/visits` reads `vault_list_visits`. Both return the
+  sealed-only rows the direct reads withhold from old bundles.
+- **The rest of the app's reads (reads.ts).** `/parts/:id`, `/parts/:id/appearances`
+  (lived or imported, as journalLibrary.ts orders them), `/parts/:id/undoable-merge`,
+  `/entries/:id/findings`, `/letters` (by part or by person), `/part-suggestions` (a run's open
+  and confirmed, by confidence), `/part-suggestion-runs` (the view, no content), `/system/edges`
+  `/persons/:id/related-parts`, `/persons/:id`, `/persons/:id/appearances` and `/entries/written`
+  (the feed's written-in ranges), each a fixed select or RPC scoped to the caller, and
+  `/insights/:id`. The feed select also carries the non-content columns the app's entry mapper
+  reads (`client_submit_key`, `audio_object_key`, `deleting_at`). The system edges come back in the candidate shape the app's mapper already
+  reads: the vault opens each endpoint's sealed values into `source_description` and the rest and
+  drops the sealed fields, so systemEdgesMapper.ts runs its crisis check over text it could not see
+  before, unchanged. What stays direct: profiles, consents, rights, kill switches, security
+  notices, withdrawals, the import list (ids and statuses) and `insights.is_read`.
+- **The rate buckets, reviewed (Nick's rollout condition).** Counted from the app's data layer: a
+  cold start fans out about eight reads (feed, prompts, insights, parts, persons, kill switches and
+  the first entry's detail and findings), a screen change two to four, a page one. The old per-sub
+  bucket (30 burst, one a second) fit one start and a little browsing, and a fast browser paging
+  the library could meet a 429 within a minute; a 429 on the feed would be a new, user-visible
+  failure. Per sub is now 60 burst, two a second; per IP 180 burst, six a second, so a shared
+  network (an office, a family) holds three such callers at once. The export and import buckets
+  are unchanged. Still to watch for the day after the flip: p95 latency on `/entries` and
+  `/insights`, 429 counts by bucket, and `decrypt_failed`.
+- **Verified against the real RPCs.** `vault-reads.integration.test.ts` reads a sealed-only
+  insight, Visit, edge endpoint and merge snapshot through the RPCs and the sealed codec on the
+  local database. One fixture rule it taught: an insight with no cited entries is expired at
+  commit by `insights_expire_below_floor_at_commit`, so a fixture seeds its evidence in the same
+  transaction.
+
 ## Implementation notes (GOO-1034 PR0) — 2026-10-21: the reads the vault needs, and the rollout switches
 
 Plan approved by Nick, 2026-10-21 (recorded on GOO-1034): PR0 backend, PR1 worker routes, PR2 app

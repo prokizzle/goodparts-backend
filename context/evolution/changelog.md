@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-21 — The vault's reads open sealed values, and the rest of the app's reads (GOO-1034 PR1)
+
+- Worker: every vault read opens with the sealed codec while sealing is on, its select list carrying
+  the `_enc` siblings and `key_version`; `/insights` and `/visits` read their vault RPCs; new reads
+  for a part, its appearances and undoable merge, an entry's findings, letters, part suggestions and
+  runs, system edges (opened into the candidate shape) and a person's related parts (`vault/reads.ts`).
+  Per-sub bucket 60 burst and 120 a minute, per-IP 180 and 360, reviewed in decision 031. Unit tests
+  (`reads.test.ts`, the routes and limits pins) and `vault-reads.integration.test.ts` over the real
+  RPCs.
+
 ## 2026-10-21 — Dark vault routes for the name edits (GOO-1145 PR4c)
 
 - Worker: eight vault routes for rename, merge, undo, confirm and delete of parts and persons
