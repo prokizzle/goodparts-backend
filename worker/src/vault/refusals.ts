@@ -71,10 +71,15 @@ const REFUSAL_STATUS = {
   suggestion_not_found: 404,
   suggestion_not_open: 409,
   suggestion_evidence_missing: 404,
-  // A sealed edit's row moved on before the RPC's lock; the route retries, then goes plaintext.
+  // A sealed write's row moved on before the RPC's lock; the route retries, then goes plaintext.
   stale_key_version: 409,
   stale_aliases: 409,
   stale_name: 409,
+  stale_letter_addressee: 409,
+  // The vault built a form the SQL does not accept, or parsed content differently (GOO-1121):
+  // the route goes plaintext at once and reports it. A client never sees these.
+  sealed_form_incomplete: 422,
+  sealed_transcript_mismatch: 422,
   // Import (import_entries, parse_import_entry).
   import_refused_for_connector: 403,
   invalid_import_client_key: 422,

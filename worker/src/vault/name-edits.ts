@@ -23,10 +23,8 @@
  *
  * A sealed edit the RPC refuses as stale (40001 stale_key_version, stale_aliases or stale_name: a
  * write landed between the read and the RPC's account lock, or a collation edge in name-forms.ts) is read and
- * tried again once, then sent as plaintext through the RPC's plaintext twin, logged by code. So is
- * every edit while keys are off or cannot be had: the seal guard drops the stale sealed copies and
- * the sealer reseals them, as for an app call today. That fallback ends with the plaintext columns
- * at step 15.
+ * tried again once, then sent as plaintext through the RPC's plaintext twin; so is every edit while
+ * keys are off or cannot be had (sealed-call.ts has the rules and what is logged and reported).
  */
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import type { NameDomain, NameKeys, VersionKeys } from "../sealing/name-keys.ts";
@@ -43,13 +41,10 @@ import {
 } from "./name-forms.ts";
 import type { PostgrestClient } from "./postgrest.ts";
 import { refused } from "./refusals.ts";
+import { bytea, keysFor, sealedOrPlain as sealedCall } from "./sealed-call.ts";
 import { onlyKeys, optionalString, UUID, uuidOrInvalid } from "./write-bodies.ts";
 import type { WriteAction, WriteContext } from "./writes.ts";
 import { EXPECTED_CALLER_HEADER } from "./writes.ts";
-
-/** Sealed attempts before the plaintext twin: the first, and one after a fresh read. */
-export const SEALED_ATTEMPTS = 2;
-const STALE_CODES: ReadonlySet<string> = new Set(["stale_key_version", "stale_aliases", "stale_name"]);
 
 export interface NameEditActions {
   readonly renamePart: WriteAction;
@@ -68,7 +63,7 @@ export interface NameEditDeps {
   readonly opener: FieldCodec;
   readonly loadKeys: (userId: string) => Promise<NameKeys>;
   readonly log: VaultLog;
-  /** The fallback after the retry writes plaintext without its sealed copy: reported, by code alone. */
+  /** A plaintext fallback worth an alert (sealed-call.ts): reported by code only. */
   readonly report: VaultReport;
 }
 
@@ -84,11 +79,6 @@ interface PartRow {
 
 interface PersonRow extends PartRow {
   readonly relationship: string | null;
-}
-
-/** A bytea as PostgREST takes it in JSON. */
-function bytea(value: Buffer | null): string | null {
-  return value === null ? null : `\\x${value.toString("hex")}`;
 }
 
 /** The alias indexes the sealer would store: one per alias that canonicalizes, deduplicated. */
@@ -143,6 +133,9 @@ function secondaryId(body: WriteContext["body"]): string {
 
 export function createNameEditActions(deps: NameEditDeps): NameEditActions {
   const { postgrest, opener, loadKeys, log, report } = deps;
+  const sealedDeps = { loadKeys, log, report };
+  const sealedOrPlain = <T>(caller: Caller, sealed: (keys: NameKeys) => Promise<T | null>, plain: () => Promise<T>) =>
+    sealedCall(sealedDeps, "name_edit_plaintext_fallback", caller, sealed, plain);
 
   function rpc(caller: Caller, fn: string, args: Args): Promise<unknown> {
     return postgrest.rpc(caller.token, fn, args, { [EXPECTED_CALLER_HEADER]: caller.sub });
@@ -188,45 +181,6 @@ export function createNameEditActions(deps: NameEditDeps): NameEditActions {
     return out;
   }
 
-  /**
-   * The sealed call, read afresh and tried again once when the RPC finds it stale, else the plaintext
-   * twin. `sealed` answers null when it cannot seal (keys off or unloaded, the row not readable): the
-   * twin then gives the RPC's own answer, its not-found refusal included.
-   */
-  async function sealedOrPlain<T>(
-    caller: Caller,
-    sealed: (keys: NameKeys) => Promise<T | null>,
-    plain: () => Promise<T>,
-  ): Promise<T> {
-    const keys = await loadKeys(caller.sub);
-    try {
-      if (keys.version === null) return await plain();
-      let stale: string | null = null;
-      for (let attempt = 0; attempt < SEALED_ATTEMPTS; attempt += 1) {
-        try {
-          const result = await sealed(keys);
-          if (result === null) return await plain();
-          return result;
-        } catch (err) {
-          if (!(err instanceof VaultHttpError) || !STALE_CODES.has(err.code)) throw err;
-          stale = err.code;
-        }
-      }
-      // The first stale is an expected race; a second one gives up the sealed copy, which matters
-      // once step 15 has dropped the plaintext, so it is reported as well as logged.
-      log("name_edit_plaintext_fallback", { uid: caller.sub, code: stale ?? "stale" });
-      report(stale ?? "stale");
-      return await plain();
-    } finally {
-      keys.release();
-    }
-  }
-
-  /** The keys for a row's own version, else the current one; null when they are not loaded. */
-  function keysFor(keys: NameKeys, ...rowVersions: (number | null)[]): VersionKeys | null {
-    const version = rowVersions.find((v) => v !== null) ?? keys.version;
-    return version === null || version === undefined ? null : keys.at(version);
-  }
 
   const renamePart: WriteAction = async ({ caller, body, id }) => {
     onlyKeys(body, ["name"]);

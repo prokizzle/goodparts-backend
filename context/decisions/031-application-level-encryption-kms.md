@@ -772,6 +772,35 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1121 11b-4) — 2026-10-21: the vault's write routes send the sealed forms
+
+- **Five routes switch, one does not.** With the caller's keys, `/vault/v1/entries` (take and
+  letter), `/entries/audio` (letter only; a plain audio take has nothing to seal), `/visits`,
+  `/persons/:id/relationship` and `/imports` call the sealed forms 11b-1 to 11b-3 added, sending
+  the content sealed under the row's key version beside the plaintext SQL still writes.
+  `/prompts/:id/resolve` writes a status and stays as it is. Keys off, the twins are called as
+  before: the deployed routes change nothing until sealing is on.
+- **What each seals.** The trimmed transcript under `entries.transcript` (a failed take re-admitted
+  under that row's own version, read first; a new take under the current one); a letter's addressee
+  as `assertLetterAddressee` resolves it, opened from the roster (the roster select now reads
+  `name_enc` too) and resealed under `entries.letter_addressee_name`, with the plaintext echo the
+  RPC compares, and none on a replay the RPC returns before it looks; a Visit's trimmed label and
+  note, a copy exactly where the RPC stores a value; a relationship under the person's own version,
+  none on a clear; one sealed transcript per imported entry from the port's parse, with the parsed
+  list the RPC compares.
+- **One fallback rule, shared.** `vault/sealed-call.ts` now carries what name-edits.ts had: keys
+  load before the RPC's lock; a stale code (`stale_key_version`, `stale_aliases`,
+  `stale_letter_addressee`) is read again and tried once more, and a second one falls back to the
+  twin, logged and reported; a bug-signal code (`sealed_form_incomplete`,
+  `sealed_transcript_mismatch`) falls back at once, logged and reported; every other refusal is the
+  RPC's own answer. The report (`VaultReport`) is the code alone, to Sentry at warning level with
+  the code as its tag: no uid (the scrub policy treats it as sensitive, as the other sealed paths
+  do) and never content. The log line beside it keeps the uid, as every vault log line does.
+- **Verified against the real RPCs.** `vault-writes.integration.test.ts` runs the routes over the
+  shared PostgREST stand-in (`postgrest-standin.ts`): every write goes through sealed with no
+  fallback, the addressee and import echoes clear the RPCs' comparisons, a failed take keeps its
+  version, and the sealed values open to what SQL wrote.
+
 ## Implementation notes (GOO-1121 11b-3) — 2026-10-21: Visits and relationship edits take sealed forms
 
 - **Two sealed forms, under new names.** `create_visit_sealed` and

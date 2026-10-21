@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-21 — The vault's write routes send the sealed forms (GOO-1121 11b-4)
+
+- Worker: with the caller's keys, the entry, letter, audio-letter, Visit, relationship and import
+  routes call the sealed RPCs 11b-1 to 11b-3 added, sealing the content under the row's key version
+  beside the plaintext; keys off, the twins as before. One shared fallback rule
+  (`vault/sealed-call.ts`, moved out of name-edits.ts): retry once on a stale code, fall back at
+  once on a bug-signal code, report by code alone to Sentry. The roster lookup reads the sealed name
+  too. Unit tests (`writes-sealed.test.ts`) and an integration test over the real RPCs
+  (`vault-writes.integration.test.ts`, with the stand-in now shared).
+
 ## 2026-10-21 — Visits and relationship edits take sealed forms (GOO-1121 11b-3)
 
 - Migration: `create_visit_sealed` and `update_person_relationship_sealed` store the vault's sealed

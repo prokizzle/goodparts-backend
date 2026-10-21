@@ -12,6 +12,7 @@ import { PostgrestClient } from "../../vault/postgrest.ts";
 import type { WriteAction } from "../../vault/writes.ts";
 import { FIXED_DEK } from "../crypto/fakes.ts";
 import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
+import { postgrestOverSql } from "./postgrest-standin.ts";
 
 /**
  * The vault's name edits against the real RPCs (GOO-1145 PR4c). The routes compute the alias list
@@ -20,71 +21,6 @@ import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
  * open to what SQL wrote. PostgREST is stood in for by the SQL it would run: each call as the user,
  * its JSON arguments cast to the function's argument types. Synthetic names only.
  */
-
-const IDENT = /^[a-z_][a-z0-9_]*$/;
-
-/** A PostgREST stand-in: rpc and select as `authenticated` with the caller's claims. */
-function postgrestOverSql(userId: string): typeof fetch {
-  const asUser = async <T>(run: (tx: typeof sql) => Promise<T>): Promise<T> =>
-    (await sql.begin(async (tx) => {
-      await tx`select set_config('request.jwt.claims', ${JSON.stringify({ sub: userId, role: "authenticated" })}, true)`;
-      await tx`select set_config('role', 'authenticated', true)`;
-      return run(tx as unknown as typeof sql);
-    })) as T;
-
-  async function rpc(fn: string, args: Record<string, unknown>): Promise<unknown> {
-    // The IN arguments only: proargnames also lists a table function's OUT columns.
-    const [sig] = await sql<{ args: string }[]>`
-      select pg_get_function_identity_arguments(oid) as args from pg_proc
-       where proname = ${fn} and pronamespace = 'public'::regnamespace and pronargs = ${Object.keys(args).length}
-    `;
-    const types = (sig?.args ?? "").split(", ").map((part) => {
-      const space = part.indexOf(" ");
-      return { name: part.slice(0, space), type: part.slice(space + 1) };
-    });
-    const casts = types.map(({ name, type }) => {
-      if (!IDENT.test(name)) throw new Error("bad arg");
-      return type.endsWith("[]")
-        ? `${name} => (select array_agg(e) from jsonb_array_elements_text($1::jsonb -> '${name}') e)::${type}`
-        : `${name} => ($1::jsonb ->> '${name}')::${type}`;
-    });
-    const rows = await asUser((tx) =>
-      // As json, serialised once: a pre-encoded string would arrive double-encoded.
-      tx.unsafe(`select coalesce(jsonb_agg(to_jsonb(r)), '[]') as out from public.${fn}(${casts.join(", ")}) r`, [tx.json(args as Parameters<typeof tx.json>[0])]),
-    );
-    const out = (rows[0] as unknown as { out: unknown[] }).out;
-    // A scalar function gives one bare value (to_jsonb of a scalar); a table function gives its rows.
-    const first = out[0];
-    if (out.length === 1 && (first === null || typeof first !== "object")) return first;
-    return out;
-  }
-
-  async function select(table: string, params: URLSearchParams): Promise<unknown[]> {
-    const cols = (params.get("select") ?? "").split(",");
-    if (!IDENT.test(table) || !cols.every((c) => IDENT.test(c))) throw new Error("bad select");
-    const id = params.get("id") ?? "";
-    const ids = id.startsWith("in.(") ? id.slice(4, -1).split(",") : [id.replace(/^eq\./, "")];
-    const rows = await asUser((tx) =>
-      tx.unsafe(`select to_jsonb(t) as row from (select ${cols.join(",")} from public.${table} where id = any($1::uuid[])) t`, [
-        ids,
-      ]),
-    );
-    return rows.map((r) => (r as unknown as { row: unknown }).row);
-  }
-
-  return (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = new URL(String(input));
-    try {
-      const body = url.pathname.startsWith("/rest/v1/rpc/")
-        ? await rpc(url.pathname.slice("/rest/v1/rpc/".length), JSON.parse(String(init?.body)))
-        : await select(url.pathname.slice("/rest/v1/".length), url.searchParams);
-      return new Response(JSON.stringify(body ?? null), { status: 200 });
-    } catch (err) {
-      const e = err as { code?: string; message?: string };
-      return new Response(JSON.stringify({ code: e.code ?? "XX000", message: e.message ?? "error" }), { status: 400 });
-    }
-  }) as typeof fetch;
-}
 
 describeDb("the vault's name edits go through sealed against the real RPCs", () => {
   let fx: Fixture;

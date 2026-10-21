@@ -120,7 +120,8 @@ describe("POST /vault/v1/entries", () => {
     const select = requests[0] as RecordedRequest;
     expect(select.url.pathname).toBe("/rest/v1/parts");
     expect([...select.url.searchParams.entries()]).toEqual([
-      ["select", "name"],
+      // GOO-1121: the sealed name too, so a sealed-only roster name still resolves (opened, then resealed as the addressee).
+      ["select", "name,name_enc,key_version"],
       ["id", `eq.${PART}`],
       ["user_id", `eq.${USER_A}`],
       ["limit", "1"],
@@ -182,7 +183,7 @@ describe("POST /vault/v1/entries", () => {
     const probe = requests[0] as RecordedRequest;
     expect(probe.url.pathname).toBe("/rest/v1/entries");
     expect([...probe.url.searchParams.entries()]).toEqual([
-      ["select", "status,letter_kind"],
+      ["select", "status,letter_kind,key_version"],
       ["user_id", `eq.${USER_A}`],
       ["client_submit_key", "eq.k1"],
       ["limit", "1"],

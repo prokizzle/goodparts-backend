@@ -184,14 +184,10 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   const exportCodec = deps.exportCodec ?? codec;
   /** Admissions this handler issued, with their route and whether its bucket is spent. */
   const issued = new WeakMap<Admission, { readonly route: Route; routeBucketTaken: boolean }>();
-  const writes = createWriteActions(postgrest, codec);
-  const names = createNameEditActions({
-    postgrest,
-    opener: exportCodec,
-    loadKeys: deps.nameKeys ?? ((userId) => loadNameKeys(userId)),
-    log: deps.log,
-    report: deps.report ?? (() => {}),
-  });
+  const loadKeys = deps.nameKeys ?? ((userId: string) => loadNameKeys(userId));
+  const report = deps.report ?? (() => {});
+  const writes = createWriteActions({ postgrest, codec, opener: exportCodec, loadKeys, log: deps.log, report });
+  const names = createNameEditActions({ postgrest, opener: exportCodec, loadKeys, log: deps.log, report });
   const reads = createReadActions(postgrest, codec);
 
   function list<K extends CursorKind>(query: ListQuery<K>): Action {
