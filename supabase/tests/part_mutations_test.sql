@@ -70,8 +70,9 @@ select is((select name from public.parts where id = 'c0000000-0000-0000-0000-000
 -- Case-insensitive + whitespace-tolerant regex ((?i) + \s+) so keyword-casing or
 -- whitespace differences in pg_get_functiondef output across Postgres versions
 -- don't cause a false failure — the assertion is about the handler existing.
+-- GOO-1145: rename_part calls rename_part_sealed with no sealed form; the body is there.
 select matches(
-  pg_get_functiondef('public.rename_part(uuid, text)'::regprocedure),
+  pg_get_functiondef('public.rename_part_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea, bytea[], text[])'::regprocedure),
   '(?i)exception\s+when\s+unique_violation',
   'rename_part catches unique_violation and converts it to a collision signal (GOO-299)'
 );
@@ -81,7 +82,7 @@ select matches(
 -- id except under relentless churn. The race isn't serially reproducible; guard the
 -- retry loop structurally.
 select matches(
-  pg_get_functiondef('public.rename_part(uuid, text)'::regprocedure),
+  pg_get_functiondef('public.rename_part_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea, bytea[], text[])'::regprocedure),
   '(?i)for\s+\w+\s+in\s+1\s*\.\.\s*\d+\s+loop',
   'rename_part retries the rename in a bounded loop on a vanished-collider race (GOO-304)'
 );

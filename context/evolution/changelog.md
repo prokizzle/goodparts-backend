@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-21 — The part name edits take sealed forms (GOO-1145 PR4a)
+
+- Migration: `rename_part_sealed`, `merge_parts_sealed` and `confirm_part_suggestion_sealed`
+  store the vault's sealed name, aliases, blind indexes and description beside the plaintext SQL
+  writes, under the row's key version, and match blind-index probes in their collision and
+  lookup checks; the plaintext twins call them with no sealed form. A rename or merge refuses
+  with `40001 stale_aliases` unless the alias list the vault sealed is the one SQL wrote.
+  `undo_merge` restores the survivor's sealed name forms. pgTAP `sealed_part_name_edits_test.sql` (37); the grant surface,
+  app-guard coverage, RPC matrix, list-writer and rename pins updated.
+
 ## 2026-10-20 — service_role loses EXECUTE on the name functions GOO-1134 left (GOO-1152)
 
 - Migration `name_function_service_role_grants` (grants only): revokes `service_role`'s default

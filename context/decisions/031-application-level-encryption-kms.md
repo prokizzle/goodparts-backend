@@ -176,7 +176,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
 14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
-15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b), replacing them with a blind-index set comparison or a version or xmin precondition, so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
@@ -701,6 +701,59 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1145 PR4a) — 2026-10-21: the part name edits take sealed forms
+
+- **Three sealed forms, under new names.** `rename_part_sealed`, `merge_parts_sealed` and
+  `confirm_part_suggestion_sealed` hold the bodies. Their plaintext twins call them with no sealed
+  form and keep their signatures, grants and behaviour. PostgREST picks a function by its argument
+  names, so an overload with defaulted sealed arguments would make the app's two-argument call
+  ambiguous (PGRST203). The sealed forms take no defaults: the vault sends every argument.
+- **What the vault sends.** A key version and, under it: the new name sealed and its blind index;
+  the alias list the SQL computes, sealed, with one blind index per alias; the new name's probes
+  under every live version, for the collision check and the suggestion's part lookup. A merge also
+  sends the description the user typed, sealed, and the merged name sealed under
+  `entry_parts.name` for the mentions it moves. A confirm sends the suggestion's description
+  sealed. The vault mirrors the SQL's alias rule (drop what canonicalizes to the new name, dedupe by
+  canonical, sort); a mismatch is own-row mismatch, accepted until step 17.
+- **All or nothing, on the row's version.** A form missing a value it implies is
+  `22023 sealed_form_incomplete`; a sealed value with no key version is too. A form goes only
+  onto rows under its version or with none; otherwise `40001 stale_key_version`, and the vault
+  reloads keys and retries. `reconcile_part_v2` writes plaintext alone on a mismatch instead;
+  an edit refuses because after step 15 plaintext alone would lose the name.
+- **The sealed alias list must be the one written.** The vault computes the new alias list from a
+  row it read before the RPC took the account lock, so a write in between (the worker adding an
+  alias) would leave the sealed list without it, and SQL sorts in its own collation. A rename or
+  merge therefore also sends the plaintext list it sealed (`p_name_aliases`); the RPC compares it
+  as a multiset with the list it wrote and otherwise refuses with `40001 stale_aliases`, and the
+  vault re-reads and retries. That is plaintext entering SQL, acceptable only while SQL writes
+  plaintext aliases: step 15 removes it (plan item 15).
+- **confirm reaches the part through `reconcile_part_v2`.** With no sealed form it writes what
+  `reconcile_part` wrote. The evidence quotes stay the sealer's: they are entry-side content
+  (GOO-1121's side of the split), and a per-entry quote array is not worth a wider signature.
+- **undo_merge restores the survivor's sealed name forms** from the snapshot, under the survivor's
+  version, as B2b did for its description and lists. Before this, an undo dropped them and the
+  next sweep resealed. The claim-key gap in snapshots is GOO-1132's.
+- **The parts rename event is unchanged.** `record_part_renames` logs from the old row on every
+  rename, sealed or not, so the sealed path needs no event code. PR4b's person path reuses the
+  row shape GOO-1156's plaintext path logs (`old_name_enc`, `old_key_version`).
+- **Seal guard rule A, amended (review of #1135).** A merge or an undo can change an alias's
+  spelling under the same canonical blind index (`Basil` for `basil`): the RPC sends fresh
+  ciphertext and the same `alias_bidx`, and rule A read the unchanged index as a stale copy and
+  dropped it. A row trigger cannot tell "supplied the same index" from "did not touch it", so the
+  relaxation is gated on a mark, `app.sealed_write`, that only the sealed RPCs and `undo_merge`
+  set, transaction-locally, around one statement, after `private.sealed_form` has required the
+  complete form (every value and index, or none); a client reaching the tables through PostgREST
+  cannot set it. Under the mark, a link one of whose dependents the statement rewrote keeps the
+  rest. Without it nothing changes: a partial write still loses what it did not rewrite, and a
+  plaintext-only write loses every dependent. An anchored splice of the live body, so GOO-1154's
+  rule B stays as it is. Tested through the sealed merge (parts and persons), its undo, a
+  plaintext-only edit and a partial write without the mark; the merge case fails when the RPC
+  does not set the mark. Writers of `name_aliases_enc`/`alias_bidx` today: the sealed RPCs and
+  `undo_merge` (complete pairs), and the worker under `app.seal_only`, which rule S2 keeps from
+  changing plaintext.
+- **service_role.** The three sealed forms lose Supabase's default EXECUTE for `service_role`, as
+  GOO-1134 and GOO-1152 took it from their twins; `name_function_grants_test.sql` holds them to
+  authenticated only. Every later sealed definer (PR4b, 11b-1..3, GOO-1034 PR0) revokes it too.
 
 ## Implementation notes (GOO-1146 PR-B3) — 2026-10-21: prompt reasons, memory and insights
 

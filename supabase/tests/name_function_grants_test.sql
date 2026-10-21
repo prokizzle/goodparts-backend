@@ -56,15 +56,22 @@ select set_eq(
                       'public.rename_part(uuid, text)'::regprocedure,
                       'public.rename_person(uuid, text)'::regprocedure,
                       'public.reconcile_part(uuid, uuid, text, public.role_category, text, numeric, text, text)'::regprocedure,
-                      'public.reconcile_part_v2(uuid, uuid, text, public.role_category, text, numeric, text, text, integer, bytea, bytea[], bytea, bytea, bytea)'::regprocedure)
+                      'public.reconcile_part_v2(uuid, uuid, text, public.role_category, text, numeric, text, text, integer, bytea, bytea[], bytea, bytea, bytea)'::regprocedure,
+                      -- GOO-1145 PR4a: the sealed forms, authenticated only like their twins.
+                      'public.rename_part_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea, bytea[], text[])'::regprocedure,
+                      'public.merge_parts_sealed(uuid, uuid, text, text, integer, bytea, bytea, bytea[], bytea, bytea[], bytea, bytea, text[])'::regprocedure,
+                      'public.confirm_part_suggestion_sealed(uuid, text, integer, bytea, bytea, bytea[], bytea)'::regprocedure)
         and a.grantee <> p.proowner $$,
   $$ values ('merge_parts(uuid,uuid,text,text)',      'authenticated'),
             ('merge_persons(uuid,uuid,text)',         'authenticated'),
             ('confirm_part_suggestion(uuid,text)',    'authenticated'),
             ('undo_merge(uuid)',                      'authenticated'),
             ('rename_part(uuid,text)',                'authenticated'),
-            ('rename_person(uuid,text)',              'authenticated') $$,
-  'the name helpers and reconcile_part* grant EXECUTE to no role, and the six client RPCs to authenticated only');
+            ('rename_person(uuid,text)',              'authenticated'),
+            ('rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'authenticated'),
+            ('merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])', 'authenticated'),
+            ('confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'authenticated') $$,
+  'the name helpers and reconcile_part* grant EXECUTE to no role, and the client RPCs, sealed forms included, to authenticated only');
 
 -- ---------------------------------------------------------------------------
 -- 2. The roles that lost the grant are refused.

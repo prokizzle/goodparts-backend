@@ -300,6 +300,10 @@ select set_eq(
        -- GOO-706: p_kind (20260926000011) replaced the two-argument list_visits; no overload.
        ('list_visits(uuid,integer,text)',                         'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),
+       -- GOO-1145: the sealed forms of the part name edits, for the vault's routes (PR4c).
+       ('rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'authenticated'),
+       ('merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])', 'authenticated'),
+       ('confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'authenticated'),
        -- GOO-785: the only door from a part suggestion to a parts row, and the two ways to decline.
        ('confirm_part_suggestion(uuid,text)',                'authenticated'),
        ('dismiss_part_suggestion(uuid)',                     'authenticated'),

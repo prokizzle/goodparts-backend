@@ -380,7 +380,8 @@ select is((select string_agg(p.proname, ',' order by p.proname)
               and p.prosrc ~ 'update public\.parts'
               and p.prosrc ~* '(^|[^_a-z])(triggers|beliefs)\s*='),
   -- GOO-1132: the claim's part fold, which carries a folded part's lists, is claim_fold_parts.
-  'claim_fold_parts,confirm_part_suggestion,delete_entry,merge_parts,undo_merge',
+  -- GOO-1145: the sealed forms hold the merge and confirm bodies; their plaintext twins call them.
+  'claim_fold_parts,confirm_part_suggestion_sealed,delete_entry,merge_parts_sealed,undo_merge',
   'finding 4: the definers that write a part''s lists are the known set; a new one is reviewed here');
 
 select is((select count(*)::int from public.entry_deletions where user_id = '0a104100-0000-0000-0000-0000000000a1'), 3,
