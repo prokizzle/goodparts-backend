@@ -614,9 +614,26 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   model nothing and writes nothing (`suggest_prompts`): the open set stands until an untainted run
   replaces it, as a tainted run writes no rename prompt (GOO-1146). analyze's label-disambiguation
   prompt carries stored names and a fixed reason, and B3 covers `payload.reason` elsewhere.
+- **suggest-parts' drafts (B2b's last channel).** The prompt lists opened part names, so a tainted
+  run's description, lists and quote are model output that may carry them; the name already goes
+  through the echo check (PR-A), and the role and confidence are no text. An open suggestion takes
+  the entry into its evidence with no quote, and none of the draft's description or lists
+  (`suggest_parts`); what earlier entries wrote stays. Withheld rather than sealed-only:
+  `confirm_part_suggestion` copies the suggestion's description, lists and quotes into the part and
+  its `entry_parts` in SQL, which cannot carry a sealed copy into another column, and the app's card
+  reads the plaintext (it shows no description or quote for a null, and never reads the lists). An
+  entry naming a suggestion the user already confirmed is linked with its quote sealed-only
+  (`reconcile_part_v2`'s quote path, above), and the draft's lists join the part's sealed copies
+  alone: a list the draft adds an item to is written sealed-only, the union over the opened list,
+  under the part's key version or onto a part under none (rule C); a list it adds nothing to stays
+  as it was. Without keys, or on a part under another version, the lists are left
+  (`suggest_parts_lists`) and the quote is written in neither copy; post-enrichment never retries,
+  and nothing else of the entry depends on them.
 - **Tests.** `model-outputs-seal-only.integration.test.ts`: per channel, an in-sync run writes
   plaintext and a decoy-tainted run writes sealed-only or withholds; persons in both reconcile
-  modes. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted` stays green.
+  modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
+  sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
+  stays green.
 
 ## Implementation notes (GOO-1146 PR-B3) — 2026-10-21: prompt reasons, memory and insights
 
@@ -691,7 +708,7 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
 - **Left.** The claim's fold (`claim_fold_parts`) and its snapshot rewrite are GOO-1154's. suggest-
   parts' draft lists (model output from a prompt that showed opened names) still reach
   `parts.triggers`/`beliefs` and `part_suggestions` in plaintext through `unionLists` and the
-  suggestion row: one more channel for GOO-1155.
+  suggestion row: one more channel for GOO-1155. *Closed by GOO-1155, above.*
 
 ## Implementation notes (GOO-1146 PR-B2) — 2026-10-20: tainted model answers written sealed-only
 

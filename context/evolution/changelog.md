@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-20 — suggest-parts' drafts follow the taint rule (GOO-1155)
+
+- Worker: in a tainted run suggest-parts writes an open suggestion with no description, lists or
+  quote from the draft (`suggest_parts`), keeping its name, role, confidence and the entry in its
+  evidence; confirm copies those fields into the part in SQL, so a sealed copy could not follow.
+  An entry naming an already-confirmed suggestion is linked with its quote sealed-only, and the
+  draft's lists join the part's sealed copies alone; without keys they are left
+  (`suggest_parts_lists`). No migration: the quote uses `reconcile_part_v2`'s sealed-only quote from the entry below.
+- Tests: `suggest-parts-seal-only.integration.test.ts` (6).
+
 ## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
 
 - Worker: analyze writes the entry's title, summary, themes and mood through `writeProseAnswer`

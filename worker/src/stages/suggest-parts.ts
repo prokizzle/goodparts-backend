@@ -23,6 +23,8 @@ import { verifyAndRepair } from "../sealing/dual-verify.ts";
 import { loadNameKeys, type NameKeys, type NameKeysDeps } from "../sealing/name-keys.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { type OpenerDeps, openerFor, SealingKeysUnavailableError } from "../sealing/opener.ts";
+import { sealedOnlyColumns, versionGuard, withheldWhileTainted } from "../sealing/sealed-only.ts";
+import { isTainted } from "../sealing/taint.ts";
 import { unionCappedText } from "../names/union-capped.ts";
 import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { type EchoSource, loadPartEchoSources, writtenNameFor } from "../names/echo.ts";
@@ -231,6 +233,19 @@ async function extract(ctx: StageContext, batch: ImportBatch, openerDeps: Opener
     : { outcome: "suggested", drafts: parsed.drafts, promptParts: prompt.echoes };
 }
 
+/**
+ * A tainted draft with its prose left out (GOO-1155, decision 031): the description, the lists and
+ * the quote are model output from a prompt that showed opened part names. The name went through the
+ * echo check (GOO-1146); the role and confidence are no text. Withheld rather than sealed-only:
+ * confirm_part_suggestion copies the suggestion's description, lists and quotes into the part and
+ * its entry_parts in SQL, which cannot carry a sealed copy into another column (the AAD binds it),
+ * and the app's suggestion card reads the plaintext. The card shows a suggestion with no
+ * description or quote; it never reads the lists.
+ */
+function withoutProse(draft: PartSuggestionDraft): PartSuggestionDraft {
+  return { ...draft, description: null, triggers: [], beliefs: [], quote: null };
+}
+
 function toStored(row: SuggestionRow): StoredSuggestion {
   return {
     name: row.name,
@@ -286,7 +301,10 @@ async function writeDraft(
   if (row?.status === "confirmed") return linkToConfirmed(tx, owner, entryId, row, draft, keys);
   // Dismissed: the user said no to this name, and a later entry does not reopen it.
   if (row && row.status !== "open") return;
-  const merged = mergeDraft(row ? toStored(row) : null, draft, entryId, existingPartId);
+  // A tainted draft adds the entry to the evidence and nothing of its prose; what earlier entries
+  // wrote stays (GOO-1155).
+  const written = withheldWhileTainted("suggest_parts") ? withoutProse(draft) : draft;
+  const merged = mergeDraft(row ? toStored(row) : null, written, entryId, existingPartId);
   if (row) {
     await tx`
       update public.part_suggestions
@@ -313,7 +331,8 @@ async function writeDraft(
  * name for the plaintext canonical arm, and the opened name's blind index under every live key
  * version for the sealed one, so either finds this part. The sealed half is null while `keys` is
  * off, which makes it reconcile_part. Its current role, too: the user confirmed a part, not this
- * entry's reading of its role.
+ * entry's reading of its role. A tainted run's quote is written sealed-only (GOO-1155): its
+ * plaintext null, its sealed copy alone, and neither without keys.
  */
 async function reconcileConfirmed(
   tx: any,
@@ -322,13 +341,14 @@ async function reconcileConfirmed(
   part: ConfirmedPart,
   draft: PartSuggestionDraft,
   keys: NameKeys,
+  tainted: boolean,
 ): Promise<{ entry_part_id: string; name_enc: Uint8Array | null } | undefined> {
   // A bytea[] binds as hex text, as the sealer binds alias_bidx.
   const bidxs = keys.bidxs("parts.name", part.name).map((b) => b.toString("hex"));
   const rows = await tx`
     select entry_part_id, name_enc from public.reconcile_part_v2(
       ${owner}::uuid, ${entryId}::uuid, ${part.plain_name}, ${part.role_category}::public.role_category,
-      null, null, ${draft.quote}, null,
+      null, null, ${tainted ? null : draft.quote}, null,
       ${keys.version}::int, ${keys.bidx("parts.name", part.name)}::bytea,
       array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
       ${keys.sealText(PART_NAME_FIELD, part.name)}::bytea, null,
@@ -373,6 +393,9 @@ async function sealEntryPartName(
  * A sealed-only list (GOO-1146 B2b: plaintext null, sealed copy set) keeps its plaintext null; the
  * union goes to its sealed copy alone, and not at all off the part's key version. SQL's union over
  * the null would otherwise be the draft alone, and rule A would delete the sealed copy.
+ *
+ * In a tainted run the draft's lists are model output from a prompt that showed opened names, so
+ * they go to the sealed copies alone (unionListsSealedOnly, GOO-1155).
  */
 async function unionLists(
   tx: any,
@@ -381,6 +404,7 @@ async function unionLists(
   draft: PartSuggestionDraft,
   keys: NameKeys,
 ): Promise<void> {
+  if (isTainted()) return unionListsSealedOnly(tx, owner, part, draft, keys);
   const sealable = keys.version !== null && part.key_version === keys.version;
   const sealList = (field: typeof PART_TRIGGERS_FIELD | typeof PART_BELIEFS_FIELD, base: string[], add: string[]) =>
     sealable ? keys.sealText(field, JSON.stringify(unionCappedText(base, add, PART_LIST_CAP))) : null;
@@ -403,11 +427,45 @@ async function unionLists(
 }
 
 /**
+ * A tainted run's union (GOO-1155): each list the draft adds an item to is written sealed-only, its
+ * plaintext null and its sealed copy the union over the opened list, under the part's key version or
+ * onto a part under none (rule C), as the other prose sites write (sealing/sealed-only.ts). A list
+ * the draft adds nothing to is left as it is, in plaintext if it was. Without keys, or on a part
+ * under another version, nothing is written (`tainted_withheld:suggest_parts_lists`): the draft's
+ * lists are left, as a sealed-only list that did not open is.
+ */
+async function unionListsSealedOnly(
+  tx: any,
+  owner: string,
+  part: ConfirmedPart,
+  draft: PartSuggestionDraft,
+  keys: NameKeys,
+): Promise<void> {
+  const grown: Record<string, string[]> = {};
+  for (const column of ["triggers", "beliefs"] as const) {
+    const base = unionCappedText(part[column] ?? [], [], PART_LIST_CAP);
+    const union = unionCappedText(base, draft[column], PART_LIST_CAP);
+    if (union.length > base.length) grown[column] = union;
+  }
+  if (Object.keys(grown).length === 0) return;
+  const version = keys.version;
+  if (version === null || (part.key_version !== null && part.key_version !== version)) {
+    withheldWhileTainted("suggest_parts_lists");
+    return;
+  }
+  await tx`
+    update public.parts set ${tx(sealedOnlyColumns(keys, "parts", grown))}, updated_at = now()
+     where id = ${part.id} ${versionGuard(tx, owner, version)}
+  `;
+}
+
+/**
  * The user confirmed this name while the batch was still running, and a later entry names it
  * too. The user has already agreed to the part, so the entry is linked to it the way confirm
  * links its evidence: through reconcile_part_v2, so frequency, first_seen and last_seen take this
  * entry's date. Its lists join the part's and its quote joins the suggestion's evidence.
- * Nothing happens when the part has been deleted since, or when this entry is already linked.
+ * Nothing happens when the part has been deleted since, or when this entry is already linked. In a
+ * tainted run the quote and lists are sealed-only, and the evidence takes no quote (GOO-1155).
  */
 async function linkToConfirmed(
   tx: any,
@@ -439,10 +497,12 @@ async function linkToConfirmed(
     select 1 from public.entry_parts where entry_id = ${entryId} and part_id = ${part.id}
   `;
   if (linked.length > 0) return;
-  const reconciled = await reconcileConfirmed(tx, owner, entryId, part, draft, keys);
+  // After every read of the part: one that showed what its plaintext does not hold counts too.
+  const tainted = isTainted();
+  const reconciled = await reconcileConfirmed(tx, owner, entryId, part, draft, keys, tainted);
   if (reconciled) await sealEntryPartName(tx, owner, reconciled, keys);
   if (listsOpened) await unionLists(tx, owner, part, draft, keys);
-  const merged = mergeDraft(toStored(row), draft, entryId, row.existing_part_id);
+  const merged = mergeDraft(toStored(row), tainted ? withoutProse(draft) : draft, entryId, row.existing_part_id);
   await tx`
     update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb
      where id = ${row.id} and user_id = ${owner}
