@@ -84,6 +84,11 @@ const ADMIT_FUNCTIONS = [
   'submit_letter_entry',
   'submit_audio_letter_entry',
   'assert_letter_addressee',
+  // GOO-1121 11b-1: the sealed forms hold the bodies now; the plaintext twins above call them with
+  // no sealed form, so the raises the client acts on appear in these bodies.
+  'submit_entry_sealed',
+  'submit_letter_entry_sealed',
+  'submit_audio_letter_entry_sealed',
 ];
 
 /** Values `noEntryRowProof` may take; see the manifest's own `fields` block for what each means. */

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-21 — The entry submits take sealed forms (GOO-1121 11b-1)
+
+- Migration: `submit_entry_sealed`, `submit_letter_entry_sealed` and
+  `submit_audio_letter_entry_sealed` store the vault's sealed transcript and letter addressee beside
+  the plaintext SQL writes, under the take's key version, and refuse with `40001 stale_letter_addressee`
+  unless the addressee the vault sealed is the one SQL resolved; the plaintext twins call them with
+  no sealed form. pgTAP `sealed_entry_submits_test.sql` (40); the grant surface, app-guard coverage,
+  RPC matrix and the withdrawal-order pin updated.
+
 ## 2026-10-21 — The vault's reads open sealed values, and the rest of the app's reads (GOO-1034 PR1)
 
 - Worker: every vault read opens with the sealed codec while sealing is on, its select list carrying

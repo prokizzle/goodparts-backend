@@ -176,7 +176,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
 14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
-15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the merges' `p_survivor_name` and its `stale_name` check (PR4b, then the PR4a follow-up), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the merges' `p_survivor_name` and its `stale_name` check (PR4b, then the PR4a follow-up) and the sealed letters' `p_letter_addressee_name` echo and its `stale_letter_addressee` comparison (GOO-1121 11b-1), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
@@ -772,6 +772,32 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1121 11b-1) — 2026-10-21: the entry submits take sealed forms
+
+- **Three sealed forms, under new names.** `submit_entry_sealed`, `submit_letter_entry_sealed` and
+  `submit_audio_letter_entry_sealed` hold the bodies; the six-argument `submit_entry`,
+  `submit_letter_entry` and `submit_audio_letter_entry` call them with no sealed form and keep their
+  signatures, grants and behaviour (the three-argument `submit_entry` still calls the six-argument
+  one). `submit_audio_entry` needs no form: it writes a storage path, and the transcript comes from
+  the worker. PR4a's `sealed_form` and `assert_key_version` helpers carry the same refusals.
+- **What the vault sends.** The transcript sealed under `entries.transcript`, and for a letter the
+  addressee sealed under `entries.letter_addressee_name`: the vault opens the roster name (or takes
+  the typed one, trimmed as SQL trims it) and reseals it under that column, since the AAD binds a
+  value to its column. A new take goes under the form's key version; a failed take re-admitted keeps
+  its own, and any other version is `40001 stale_key_version`. A replay returns the stored entry
+  untouched, the sealed values with it unused.
+- **The addressee SQL resolves must be the one sealed.** `assert_letter_addressee` reads the roster
+  under the account lock, after the vault's read, so a letter also sends the addressee in plaintext
+  (`p_letter_addressee_name`) and `private.assert_sealed_addressee` refuses any difference with
+  `40001 stale_letter_addressee`; a self letter has no addressee, so a sealed one is
+  `22023 sealed_form_incomplete`. Same shape and same step-15 removal as PR4a's `p_name_aliases`
+  (plan item 15).
+- **The seal guard does the rest.** A re-admit writes the sealed transcript in the same statement
+  as the plaintext (rule A keeps it); with no form the stale copy drops, as before. An audio letter's
+  row has nothing sealed until the addressee, so it takes the form's version then.
+- **The routes switch in 11b-4.** GOO-1032's `/vault/v1/entries` and `/entries/audio` keep calling
+  the twins until the route PR sends the forms, with the plaintext path kept until step 15.
+
 ## Implementation notes (GOO-1145 PR4c) — 2026-10-21: the dark vault routes for the name edits
 
 - **Eight routes, dark.** `POST /vault/v1/parts/:id/{rename,merge,delete}`,

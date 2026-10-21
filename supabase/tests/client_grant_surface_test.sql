@@ -332,6 +332,10 @@ select set_eq(
        ('submit_entry(text,numeric,uuid,text,text,uuid)',    'authenticated'),
        ('submit_entry(text,numeric,uuid)',                   'authenticated'),
        ('submit_letter_entry(text,numeric,uuid,text,text,uuid,text,uuid,uuid,text)', 'authenticated'),
+       -- GOO-1121: the sealed forms of the entry submits, for the vault's routes (11b-4).
+       ('submit_entry_sealed(text,numeric,uuid,text,text,uuid,integer,bytea)', 'authenticated'),
+       ('submit_letter_entry_sealed(text,numeric,uuid,text,text,uuid,text,uuid,uuid,text,integer,bytea,bytea,text)', 'authenticated'),
+       ('submit_audio_letter_entry_sealed(text,numeric,uuid,text,uuid,text,uuid,uuid,text,integer,bytea,text)', 'authenticated'),
        ('undo_merge(uuid)',                                  'authenticated'),
        ('update_person_relationship(uuid,text)',             'authenticated')
   $$,

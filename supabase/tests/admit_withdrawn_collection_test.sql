@@ -177,7 +177,8 @@ set local role postgres;
 select is(
   (select count(*)::int from pg_proc
     where pronamespace = 'public'::regnamespace
-      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
+      -- GOO-1121: submit_entry's body is submit_entry_sealed; the twin only delegates.
+      and proname in ('submit_entry_sealed', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
                       'import_entries')
       and position('lock_account_for_write' in prosrc) > 0
       and position('has_withdrawn_processing' in prosrc)
@@ -189,7 +190,8 @@ select is(
 select is(
   (select count(*)::int from pg_proc
     where pronamespace = 'public'::regnamespace
-      and proname in ('submit_entry', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
+      -- GOO-1121: submit_entry's body is submit_entry_sealed; the twin only delegates.
+      and proname in ('submit_entry_sealed', 'submit_audio_entry', 'reanalyze_entry', 'seed_prompts',
                       'import_entries')
       and prosrc like '%has_withdrawn_processing(v_uid, ''collection'')%'),
   5, 'all five admit RPCs gate on the collection scope by name');
