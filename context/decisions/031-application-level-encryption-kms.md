@@ -1013,6 +1013,33 @@ memory lists.
 - **Registration never blocks a deletion.** As with the vendor trigger, a failure is a warning
   carrying the SQLSTATE and no uid.
 
+## Implementation notes (GOO-1132) — 2026-10-20: the claim rekey reseals merge snapshots
+
+A merge snapshot keeps the sealed bytes its rows held when it was taken, and `undo_merge`
+re-inserts them verbatim. Two snapshots can hold bytes only the claimed source's key opens: one the
+source took before its claim, and one the claimer took of claimed rows before the rekey resealed
+them. Undone after the source's key is shredded, either would restore values nobody can open. Found
+in the GOO-1146 B2b rebase (81); it blocks GOO-1121.
+
+- **The rekey reseals them** (`sealing/claim-snapshots.ts`), as a step of `rekeyClaim` after the
+  claimed rows are resealed and before the sealer sweeps. Only then does no live row hold the
+  source's bytes, so no later snapshot can capture them, and one pass over the destination's
+  `part_merge_history` suffices. `rekeyClaim` does not start it while claimed rows remain.
+- **What changes.** A nested row (the `primary` and `secondary` parts, each `entry_parts` and
+  `relationships` row) that holds any value opening under the source's key is resealed whole under
+  the destination's current key. Every nested sealed value is opened, under the source's key or the
+  destination's at its header's version, and sealed again. The blind indexes are recomputed from
+  the nested canonical name and aliases, and `key_version` is set. A nested row with nothing under
+  the source's key is left byte for byte. The write is a compare-and-set on `xmin` under the
+  destination's write lock and the delete gate. It changes the snapshot's plaintext, so rule A drops
+  `snapshot_enc` and the rekey's next sweep reseals it.
+- **Never dropped.** A nested value neither key opens is refused: the snapshot is not written, the
+  refusal is logged as `claim_snapshot_refused` with table and column only, and the rekey throws
+  `ClaimResealRefusedError`, so it is charged and the source's key is held.
+- **Left as before:** a nested `embedding_1024_hash` stays HMAC(source `k_hash`) and only costs a
+  re-embed after an undo (GOO-1123's reasoning). Still open in GOO-1132: the step-15 fold after
+  the rekey, and applying the source's pending `name_events` before the shred.
+
 ## Implementation notes (GOO-1154) — 2026-10-20: a claim keeps the source's sealed values
 
 A claim used to lose every sealed-only value (plaintext null, `_enc` set): rule B nulled the
@@ -1084,7 +1111,7 @@ effect of GOO-1146 PR-B. Nothing is sealed-only in production yet.
   plaintext columns without that key. GOO-1121 and GOO-1146 PR-B2/B3, the first sealed-only writers,
   must wait for the worker that ships with this.
 - **Still open (GOO-1132).** This does not cover parts and persons the claim folds into the
-  destination's rows (the step-15 worker fold), or the nested `*_enc` in a
+  destination's rows (the step-15 worker fold), or (*built since in the GOO-1132 snapshot note*) the nested `*_enc` in a
   `part_merge_history.snapshot`.
 
 ## Implementation notes (GOO-1158) — 2026-10-20: a claimed row reads under its source's key before the rekey

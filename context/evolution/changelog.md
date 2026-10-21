@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-20 — The claim rekey reseals merge snapshots (GOO-1132)
+
+- Worker: `sealing/claim-snapshots.ts`. After the claimed rows are resealed, `rekeyClaim` reads the
+  destination's `part_merge_history`. Each nested row (parts, entry_parts, relationships) with a
+  value under the claimed source's key is resealed whole under the destination's current key:
+  every nested value is opened (source key, or the destination's at its version) and sealed again,
+  blind indexes are recomputed, and `key_version` is set. The write is a compare-and-set on xmin
+  under the destination's lock. A value neither key opens is refused by table and column
+  (`claim_snapshot_refused`) and charges the rekey, holding the source's key. The decrypt allowlist
+  names the module, with a guard on its log arguments. Every claim source still outstanding for
+  the destination is tried, not only the one whose rekey runs (rows still listed, or a
+  `claim_rekey` not yet erased), so two claims pending at once cannot refuse each other's bytes
+  in a shared or mixed snapshot; a nested field that is neither absent nor a sealed value is
+  refused, never read as absent (review of #1133).
+- Migration `undo_merge_lists_restored_rows`: while a claim rekey is outstanding for the account,
+  `undo_merge` lists the rows it restores from the snapshot in `private.claim_sealed_reowns` under
+  each outstanding source, since they may hold sealed values under that key again; the rekey's
+  guard waits for them and its next pass reseals them. An anchored splice (review of #1133).
+- Tests: integration covers a snapshot the source took before the claim and one the claimer took
+  before the rekey; both reseal, and `undo_merge` restores rows the claimer's key opens. It also
+  covers an untouched destination-only snapshot, a tampered nested value, a second source's
+  snapshot and a mixed one resealed in the first source's pass, and an undo between the live
+  reseal and the snapshot pass. Unit tests cover the rekey's order (rows, then snapshots, then
+  sweeps), deferral and refusal, and the rebuild over several sources with a malformed field.
+  pgTAP `undo_merge_lists_restored_rows_test.sql` (5).
+
 ## 2026-10-20 — A claimed row reads under its source's key before the rekey (GOO-1158)
 
 - Worker: the opener tries each listed claim source's key after the user's own

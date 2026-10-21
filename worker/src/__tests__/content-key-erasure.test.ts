@@ -40,6 +40,7 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
   claimRekey: ReturnType<typeof vi.fn>;
   rehash: ReturnType<typeof vi.fn>;
   reseal: ReturnType<typeof vi.fn>;
+  snapshots: ReturnType<typeof vi.fn>;
 } {
   return {
     shred: vi.fn(async () => {}),
@@ -47,6 +48,7 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
     claimRekey: vi.fn(async () => "none"),
     rehash: vi.fn(async () => true),
     reseal: vi.fn(async () => resealed()),
+    snapshots: vi.fn(async () => resealed()),
     ...overrides,
   } as never;
 }
@@ -89,6 +91,35 @@ describe("shredContentKey", () => {
 });
 
 describe("rekeyClaim", () => {
+  it("reseals the claim's merge snapshots after its rows and before the sweeps, under the pass's deadline (GOO-1132)", async () => {
+    const order: string[] = [];
+    const step = <T,>(name: string, result: T) =>
+      vi.fn(async (): Promise<T> => {
+        order.push(name);
+        return result;
+      });
+    const d = deps({ reseal: step("reseal", resealed()), snapshots: step("snapshots", resealed({ resealed: 1 })), seal: step("seal", sweep()) });
+    const deadline = Date.now() + 60_000;
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("erased");
+    expect(d.snapshots).toHaveBeenCalledWith(SOURCE, DESTINATION, deadline);
+    expect(order).toEqual(["reseal", "snapshots", "seal"]);
+  });
+
+  it("does not read the snapshots while claimed rows are still unresealed: they could still be captured", async () => {
+    const d = deps({ reseal: vi.fn(async () => resealed({ complete: false })) });
+    expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
+    expect(d.snapshots).not.toHaveBeenCalled();
+  });
+
+  it("stays outstanding when the snapshots are not finished, and is charged when one does not open", async () => {
+    const unfinished = deps({ snapshots: vi.fn(async () => resealed({ busy: true, complete: false })) });
+    expect(await rekeyClaim(CLAIM, unfinished)).toBe("skipped");
+    expect(unfinished.seal).not.toHaveBeenCalled();
+    const refusing = deps({ snapshots: vi.fn(async () => resealed({ refused: [{ table: "parts", column: "name" }] })) });
+    await expect(rekeyClaim(CLAIM, refusing)).rejects.toThrow("parts.name");
+    expect(refusing.rehash).not.toHaveBeenCalled();
+  });
+
   it("reseals the rows the claim moved with sealed values first, under the pass's deadline (GOO-1154)", async () => {
     const order: string[] = [];
     const d = deps({

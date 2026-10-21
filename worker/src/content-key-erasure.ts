@@ -3,6 +3,7 @@ import { type ClaimRekeyState, claimRekeyState, sql } from "./db.ts";
 import { isTransientConnectionError } from "./db-transient.ts";
 import { rehashClaimedEmbeddings } from "./sealing/claim-rehash.ts";
 import { type ClaimResealResult, type ResealRefusal, resealClaimedRows } from "./sealing/claim-reseal.ts";
+import { type ClaimSnapshotResult, resealClaimedSnapshots } from "./sealing/claim-snapshots.ts";
 import { SEAL_CHUNK_ROWS, sealUser, type UserSealResult } from "./sealing/sealer.ts";
 import { sharedKeyring } from "./sealing/shared-keyring.ts";
 import { isUuid } from "./util.ts";
@@ -24,7 +25,8 @@ import { isUuid } from "./util.ts";
  * private.claim_sealed_reowns. The rekey reseals the listed rows first (claim-reseal.ts), opening a
  * sealed-only value (plaintext null) with the source's key, so that key is shredded only once the
  * rekey is done. A value that will not open charges the rekey and holds it, and with it the key,
- * until an operator decides: it is never dropped. Then it seals what else is pending. A rekey blocked past the attempts ceiling
+ * until an operator decides: it is never dropped. Then it reseals the destination's merge snapshots
+ * holding the source's bytes (claim-snapshots.ts, GOO-1132), and seals what else is pending. A rekey blocked past the attempts ceiling
  * still holds it until an operator either resets the claim_rekey's attempts (it is retried) or
  * confirms it and sets its erased_at. The work query (readOutstandingDeletions) leaves a held key
  * out of the batch, so held keys cannot starve newer rows; the blocked rekey is counted with the
@@ -72,6 +74,11 @@ export interface KeyErasureDeps {
    * claim-reseal.ts), stopping at `deadline`.
    */
   readonly reseal: (sourceId: string, destinationId: string, deadline: number) => Promise<ClaimResealResult>;
+  /**
+   * Reseal the destination's merge snapshots that hold bytes under the source's key (GOO-1132,
+   * claim-snapshots.ts), stopping at `deadline`. Run only once no claimed row is left unresealed.
+   */
+  readonly snapshots: (sourceId: string, destinationId: string, deadline: number) => Promise<ClaimSnapshotResult>;
 }
 
 /** A claim_rekey row: ref = the claimed anonymous source, user_id = the destination. */
@@ -198,6 +205,12 @@ export async function rekeyClaim(
   const resealed = await deps.reseal(sourceId, destinationId, deadline);
   if (resealed.refused.length > 0) throw new ClaimResealRefusedError(resealed.refused);
   if (!resealed.complete) return "skipped";
+  // GOO-1132: only now, with no live row left under the source's key, can no new snapshot capture
+  // its bytes; the snapshots taken before are resealed in one pass.
+  if (Date.now() >= deadline) return "skipped";
+  const snapshots = await deps.snapshots(sourceId, destinationId, deadline);
+  if (snapshots.refused.length > 0) throw new ClaimResealRefusedError(snapshots.refused);
+  if (!snapshots.complete) return "skipped";
   for (let sweep = 0; sweep < CLAIM_REKEY_MAX_SWEEPS; sweep++) {
     if (Date.now() >= deadline) return "skipped";
     const result = await deps.seal(destinationId, deadline);
@@ -234,5 +247,7 @@ export function liveKeyErasureDeps(maxAttempts: number): KeyErasureDeps {
     rehash: async (sourceId, destinationId, deadline) =>
       (await rehashClaimedEmbeddings(sql, sourceId, destinationId, deadline)).complete,
     reseal: (sourceId, destinationId, deadline) => resealClaimedRows(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
+    snapshots: (sourceId, destinationId, deadline) =>
+      resealClaimedSnapshots(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
   };
 }
