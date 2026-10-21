@@ -642,17 +642,28 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 
 The checklist lives in `backend/worker/aws/README.md`, "Switching the vault on". It gives the
 order, a rollback for each step, and what was read from production (metadata and names only).
-The decisions it leaves to Nick:
+Nick decided the open questions on 2026-10-21. The build followed:
 
-- **The publishable key.** Prod lacks `SUPABASE_ANON_KEY`. The recommendation is to put it in
-  `runtime.json` `environment` beside `VAULT_ENABLED`, because it is public.
-- **The smoke-test account.** It needs an `anonymous` or `oauth` session, so admin-minted
-  sessions cannot drive the vault.
-- **The decrypt-volume alarm.** The per-`sub` alarm listed above is still unbuilt. Turning the
-  vault on without it is an accepted risk, not a default.
+- **The publishable key.** It is never committed. While `VAULT_ENABLED` is `true`, `deploy.mjs`
+  adds the project's one `sb_publishable_` key to the `runtime.json` it sends the host. It reads
+  the key from `supabase projects api-keys`, taking only the entry of type `publishable`.
+  `validateRuntime` refuses the key in the committed file. The worker refuses an `sb_secret_` key
+  or a non-`anon` JWT as `SUPABASE_ANON_KEY`.
+- **The decrypt-volume alarm, built as a gate.** KMS volume cannot measure it, because one
+  cached DEK opens an account for ten minutes. So the vault's codec counts the sealed values it
+  opens per `sub`. Each minute the worker publishes the largest count to CloudWatch
+  (`GoodParts/Vault` `MaxDecryptsPerSub`), with no uid dimension. `DecryptVolumeAlarm` fires to
+  `SecurityAlerts` above 10,000 a minute. The largest account held about 1,700 sealed values;
+  the README has the reasoning. `deploy.mjs` refuses `VAULT_ENABLED` until the stack outputs the
+  alarm. It needs an administrator update: the alarm, the topic statement for CloudWatch, and
+  `cloudwatch:PutMetricData` on `GoodPartsWorkerRuntime`, scoped to that namespace.
+- **The smoke-test account.** It is a fresh anonymous account, signed up the way the app does it
+  and deleted through `delete_account` afterwards. It is never Nick's account and never the
+  GOO-1143 seed account.
+- **KMS rotation status.** Hermes checks it on card `t_7758dc91`.
 
-No new KMS key, key version or IAM is needed: the vault uses the sealing sweeps' keyring and
-`GoodPartsContentKey`. No DEK rotation runs during the rollout.
+No new KMS key or key version is needed: the vault uses the sealing sweeps' keyring and
+`GoodPartsContentKey`. The only new IAM is the metric publish above. No DEK rotation runs during the rollout.
 
 Order rule: switch both `kill_switches` keys off before the vault is turned off. A disabled
 vault answers a bare 404, and the app reads that as an error, not as an empty result.

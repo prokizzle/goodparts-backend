@@ -605,7 +605,8 @@ describe("releaseWhenSent", () => {
 describe("the codec the reads open with (GOO-1034 PR1, step 13)", () => {
   it("is the sealed codec over the process keyring while sealing is on, as the export's has been", () => {
     const src = readFileSync(new URL("../../vault/http.ts", import.meta.url), "utf8");
-    expect(src).toMatch(/codec: exportCodecFor\(isSealingEnabled\(\), sharedKeyring\),/);
+    // Counted for DecryptVolumeAlarm (GOO-1166): decrypt-volume.test.ts covers the wrapper.
+    expect(src).toMatch(/codec: countingCodec\(exportCodecFor\(isSealingEnabled\(\), sharedKeyring\), volume\),/);
     expect(src).not.toMatch(/codec: plaintextCodec/);
   });
 });

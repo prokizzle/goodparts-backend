@@ -1,7 +1,8 @@
 // Hosting safety contracts: one queue consumer, schema before code, reviewed infrastructure changes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { deploy, imageDigest, runtime, validateRuntime } from "./deploy.mjs";
+import { assertVaultAlarm, deploy, imageDigest, projectRef, publishableKey, releaseCommand, releaseRuntime, runtime,
+  validateRuntime } from "./deploy.mjs";
 import { adminOnlyChanges, assertPublicRoute, configure } from "./deploy-config.mjs";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -349,12 +350,40 @@ describe("content key infrastructure (decision 031, GOO-1024)", () => {
       expect(resource(id), id).toContain("Arn: !Ref SecurityAlerts");
     }
   });
+  it("alarms on the vault's per-sub decrypt volume through SecurityAlerts (GOO-1166)", () => {
+    const alarm = resource("DecryptVolumeAlarm");
+    for (const line of ["Type: AWS::CloudWatch::Alarm", "AlarmName: goodparts-vault-decrypt-volume", "Namespace: GoodParts/Vault",
+      "MetricName: MaxDecryptsPerSub", "Statistic: Maximum", "Period: 60", "EvaluationPeriods: 1",
+      "ComparisonOperator: GreaterThanThreshold", "TreatMissingData: notBreaching", "AlarmActions: [!Ref SecurityAlerts]"]) {
+      expect(alarm, line).toContain(`${line}\n`);
+    }
+    // One number in two places: the worker's log line and the alarm must agree.
+    const source = readFileSync(new URL("../src/vault/decrypt-volume.ts", import.meta.url), "utf8");
+    const perMinute = Number(source.match(/DECRYPT_VOLUME_ALARM_PER_MINUTE = ([\d_]+);/)[1].replaceAll("_", ""));
+    expect(alarm).toContain(`Threshold: ${perMinute}\n`);
+    const metrics = readFileSync(new URL("../src/vault/metrics.ts", import.meta.url), "utf8");
+    expect(metrics).toContain('VAULT_METRIC_NAMESPACE = "GoodParts/Vault"');
+    expect(metrics).toContain('MAX_DECRYPTS_PER_SUB_METRIC = "MaxDecryptsPerSub"');
+    // A CloudWatch alarm publishes as cloudwatch.amazonaws.com, which the topic must admit.
+    const topic = resource("SecurityAlertsPolicy");
+    expect(topic).toContain("Service: cloudwatch.amazonaws.com");
+    expect(topic.match(/aws:SourceAccount: !Ref AWS::AccountId/g)).toHaveLength(2);
+    expect(template).toMatch(/^ {2}DecryptVolumeAlarm:\n {4}Value: !Ref DecryptVolumeAlarm$/m);
+  });
+  it("lets the host role write vault metrics, in their namespace only", () => {
+    const publish = json("worker-runtime-policy.json").Statement.filter(s => [].concat(s.Action).includes("cloudwatch:PutMetricData"));
+    expect(publish).toEqual([{ Sid: "PublishVaultMetrics", Effect: "Allow", Action: "cloudwatch:PutMetricData", Resource: "*",
+      Condition: { StringEquals: { "cloudwatch:namespace": "GoodParts/Vault" } } }]);
+  });
   it("leaves every new resource to an administrator update", () => {
-    const ids = ["ContentKey", "ContentKeyAlias", "UserKeysTable", "SecurityAlerts", "SecurityAlertsPolicy", "ForeignKeyUseAlarm"];
+    const ids = ["ContentKey", "ContentKeyAlias", "UserKeysTable", "SecurityAlerts", "SecurityAlertsPolicy", "ForeignKeyUseAlarm",
+      "DecryptVolumeAlarm"];
     expect(adminOnlyChanges(ids.map(LogicalResourceId => ({ Action: "Add", LogicalResourceId }))))
       .toEqual(ids.map(id => `Add ${id}`));
     expect(adminOnlyChanges([{ Action: "Modify", LogicalResourceId: "ContentKey", Replacement: "False",
       Details: [{ Target: { Attribute: "Properties", Name: "KeyPolicy" } }] }])).toEqual(["update ContentKey.KeyPolicy"]);
+    expect(adminOnlyChanges([{ Action: "Modify", LogicalResourceId: "SecurityAlertsPolicy", Replacement: "False",
+      Details: [{ Target: { Attribute: "Properties", Name: "PolicyDocument" } }] }])).toEqual(["update SecurityAlertsPolicy.PolicyDocument"]);
   });
 });
 
@@ -369,7 +398,7 @@ describe("Caddy proxy digest", () => {
   it("pins the prepared proxy by digest and sends nothing when the digest is missing", async () => {
     const f = fixture();
     await deploy({ prepare: true, image }, f.deps);
-    expect(f.send).toHaveBeenCalledWith(f.deps.run, outputs, "prepare", image, `caddy@sha256:${proxyDigest}`);
+    expect(f.send).toHaveBeenCalledWith(f.deps.run, outputs, "prepare", image, `caddy@sha256:${proxyDigest}`, runtime);
     const m = fixture(false, inspectOutput([]));
     await expect(deploy({ prepare: true, image }, m.deps)).rejects.toThrow(/Caddy proxy digest/);
     expect(m.send).not.toHaveBeenCalled();
@@ -436,5 +465,87 @@ describe("runtime secrets and provider contract", () => {
     expect(runtime.environment.EMBEDDING_DIMENSIONS).toBe("1024");
     expect(runtime.environment.REVENUECAT_PROJECT_ID).toMatch(/^proj[0-9a-f]+$/);
     expect(Object.keys(runtime.environment).some(k => k.startsWith("AWS_ACCESS") || k === "AWS_SECRET_ACCESS_KEY")).toBe(false);
+  });
+});
+
+describe("vault release (GOO-1166)", () => {
+  const ref = "abcdefghijklmnopqrst";
+  const vaultOn = { ...runtime, environment: { ...runtime.environment, SUPABASE_URL: `https://${ref}.supabase.co`, VAULT_ENABLED: "true" } };
+  const PUBLISHABLE = "sb_publishable_synthetic0123456789";
+  const SECRET = "sb_secret_synthetic0123456789";
+  const LEGACY = "eyJsynthetic.eyJsynthetic.synthetic";
+  const keyList = (keys) => vi.fn((bin) => {
+    if (bin !== "supabase") throw new Error(`unexpected ${bin}`);
+    return JSON.stringify(keys);
+  });
+  const allKeys = [
+    { name: "anon", type: "legacy", api_key: LEGACY },
+    { name: "service_role", type: "legacy", api_key: LEGACY },
+    { name: "default", type: "publishable", api_key: PUBLISHABLE },
+    { name: "default", type: "secret", api_key: SECRET },
+  ];
+
+  it("leaves the vault off in the committed runtime, and keeps the key out of it", () => {
+    expect(runtime.environment.VAULT_ENABLED).toBeUndefined();
+    expect(runtime.environment.SUPABASE_ANON_KEY).toBeUndefined();
+    expect(runtime.secrets).not.toContain("SUPABASE_ANON_KEY");
+    expect(JSON.stringify(runtime)).not.toMatch(/sb_publishable_|sb_secret_/);
+  });
+  it("refuses a misspelt VAULT_ENABLED and a key committed to runtime.json", () => {
+    for (const value of ["TRUE", "1", "false", ""]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, VAULT_ENABLED: value } })).toThrow(/VAULT_ENABLED/);
+    }
+    expect(() => validateRuntime(vaultOn)).not.toThrow();
+    expect(() => validateRuntime({ ...vaultOn, environment: { ...vaultOn.environment, SUPABASE_ANON_KEY: PUBLISHABLE } })).toThrow(/out of runtime.json/);
+    expect(() => validateRuntime({ ...vaultOn, secrets: [...vaultOn.secrets, "SUPABASE_ANON_KEY"] })).toThrow(/out of runtime.json/);
+  });
+  it("sends runtime.json unchanged, and asks for no key, while the vault is off", () => {
+    const run = vi.fn();
+    expect(releaseRuntime(run, runtime)).toBe(runtime);
+    expect(run).not.toHaveBeenCalled();
+  });
+  it("adds only the publishable key from the project's list, never a secret or legacy one", () => {
+    const run = keyList(allKeys);
+    const config = releaseRuntime(run, vaultOn);
+    expect(run).toHaveBeenCalledWith("supabase", ["projects", "api-keys", "--project-ref", ref, "-o", "json"]);
+    expect(config.environment.SUPABASE_ANON_KEY).toBe(PUBLISHABLE);
+    expect(config.secrets).toEqual(vaultOn.secrets);
+    expect(vaultOn.environment.SUPABASE_ANON_KEY).toBeUndefined();
+    const sent = Buffer.from(releaseCommand("activate", image, domain, `caddy@sha256:${proxyDigest}`, config)
+      .match(/printf '%s' '([A-Za-z0-9+/=]+)' \| base64 -d > \/opt\/goodparts-worker\/runtime.json/)[1], "base64").toString("utf8");
+    expect(JSON.parse(sent).environment.SUPABASE_ANON_KEY).toBe(PUBLISHABLE);
+    expect(sent).not.toContain(SECRET);
+    expect(sent).not.toContain(LEGACY);
+  });
+  it("refuses none or several publishable keys, a mislabelled secret, and an unreadable list, echoing no key", () => {
+    const cases = [
+      allKeys.filter(k => k.type !== "publishable"),
+      [...allKeys, { name: "second", type: "publishable", api_key: "sb_publishable_another012345" }],
+      [{ name: "default", type: "publishable", api_key: SECRET }],
+    ];
+    for (const keys of cases) {
+      let message = "";
+      try { publishableKey(keyList(keys), vaultOn); } catch (error) { message = error.message; }
+      expect(message).toMatch(/Expected one publishable project key/);
+      expect(message).not.toMatch(/sb_|eyJ/);
+    }
+    const garbled = vi.fn(() => `not json ${SECRET}`);
+    expect(() => publishableKey(garbled, vaultOn)).toThrow("Could not list the project API keys");
+    let message = "";
+    try { publishableKey(garbled, vaultOn); } catch (error) { message = error.message; }
+    expect(message).not.toContain(SECRET);
+  });
+  it("reads the project ref only from a hosted project origin", () => {
+    expect(projectRef(vaultOn)).toBe(ref);
+    expect(projectRef(runtime)).toMatch(/^[a-z0-9]{20}$/);
+    for (const url of ["http://127.0.0.1:54321", `https://${ref}.supabase.co/rest`, "https://example.test"]) {
+      expect(() => projectRef({ environment: { SUPABASE_URL: url } })).toThrow(/hosted project origin/);
+    }
+  });
+  it("needs DecryptVolumeAlarm in the stack before the vault goes on", () => {
+    expect(() => assertVaultAlarm(runtime, outputs)).not.toThrow();
+    expect(() => assertVaultAlarm(vaultOn, outputs)).toThrow(/DecryptVolumeAlarm/);
+    expect(() => assertVaultAlarm(vaultOn, { ...outputs, DecryptVolumeAlarm: "something-else" })).toThrow(/DecryptVolumeAlarm/);
+    expect(() => assertVaultAlarm(vaultOn, { ...outputs, DecryptVolumeAlarm: "goodparts-vault-decrypt-volume" })).not.toThrow();
   });
 });

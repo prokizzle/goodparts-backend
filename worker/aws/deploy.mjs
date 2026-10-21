@@ -21,6 +21,13 @@ export function validateRuntime(config) {
   if (mode !== undefined && mode !== 'shadow' && mode !== 'apply') {
     throw new Error('PERSON_RECONCILE_MODE must be shadow or apply');
   }
+  // The worker mounts the vault only for exactly "true" (src/vault/config.ts): refuse a misspelt
+  // flip rather than release with the vault silently off (GOO-1166).
+  const vault = config.environment?.VAULT_ENABLED;
+  if (vault !== undefined && vault !== 'true') throw new Error('VAULT_ENABLED must be exactly true, or absent');
+  if ('SUPABASE_ANON_KEY' in (config.environment ?? {}) || config.secrets?.includes('SUPABASE_ANON_KEY')) {
+    throw new Error('SUPABASE_ANON_KEY is added at release from the project key list; keep it out of runtime.json');
+  }
 }
 validateRuntime(runtime);
 export function command(bin, args, options = {}) {
@@ -48,6 +55,51 @@ export function stackOutputs(run) {
   return outputs;
 }
 
+export function vaultEnabled(config) {
+  return config.environment?.VAULT_ENABLED === 'true';
+}
+/** The project ref in a hosted SUPABASE_URL (`https://<ref>.supabase.co`). */
+export function projectRef(config) {
+  const ref = /^https:\/\/([a-z0-9]{20})\.supabase\.co$/.exec(config.environment?.SUPABASE_URL ?? '')?.[1];
+  if (!ref) throw new Error('SUPABASE_URL must be a hosted project origin to release the vault');
+  return ref;
+}
+const PUBLISHABLE_KEY = /^sb_publishable_[A-Za-z0-9_-]{8,}$/;
+/**
+ * GOO-1166: the project's one publishable key, which the vault sends as PostgREST's `apikey`. It is
+ * public (the app ships one), but it is read at release rather than committed. The key list also
+ * holds the secret keys, so only an entry of type `publishable` with that prefix is ever taken,
+ * and nothing from the list is printed or put in an error. The worker refuses a secret key too.
+ */
+export function publishableKey(run, config) {
+  let keys;
+  try { keys = JSON.parse(run('supabase', ['projects', 'api-keys', '--project-ref', projectRef(config), '-o', 'json'])); }
+  catch (error) {
+    if (/hosted project origin/.test(error.message)) throw error;
+    throw new Error('Could not list the project API keys with the Supabase CLI; log in and retry');
+  }
+  const publishable = Array.isArray(keys)
+    ? keys.filter(k => k?.type === 'publishable' && typeof k.api_key === 'string' && PUBLISHABLE_KEY.test(k.api_key))
+    : [];
+  if (publishable.length !== 1) throw new Error(`Expected one publishable project key, found ${publishable.length}; refusing to release the vault`);
+  return publishable[0].api_key;
+}
+/** What the host is sent: runtime.json, plus the vault's publishable key while the vault is on. */
+export function releaseRuntime(run, config = runtime) {
+  validateRuntime(config);
+  if (!vaultEnabled(config)) return config;
+  return { ...config, environment: { ...config.environment, SUPABASE_ANON_KEY: publishableKey(run, config) } };
+}
+/**
+ * The vault goes on only behind its decrypt-volume alarm (GOO-1166): the stack must already carry
+ * DecryptVolumeAlarm, an administrator update (README "Switching the vault on").
+ */
+export function assertVaultAlarm(config, outputs) {
+  if (vaultEnabled(config) && !/^goodparts-vault-decrypt-volume$/.test(outputs.DecryptVolumeAlarm ?? '')) {
+    throw new Error('VAULT_ENABLED needs DecryptVolumeAlarm in the stack first; run the administrator update');
+  }
+}
+
 export function migrationGate(run) {
   // Keep the GOO-343/344 and wrong-linked-project incident gates, in this order.
   run('node', ['scripts/check-linked-project.mjs']);
@@ -72,15 +124,15 @@ export function buildImage(run, repository) {
   assertImage(image, repository);
   return image;
 }
-export function releaseCommand(mode, image, domain, proxyImage) {
+export function releaseCommand(mode, image, domain, proxyImage, config = runtime) {
   if (!['prepare', 'activate'].includes(mode)) throw new Error('Unknown release mode');
   assertImage(image, `${runtime.account}.dkr.ecr.${runtime.region}.amazonaws.com/goodparts-worker`);
   if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(domain) || !/^caddy@sha256:[a-f0-9]{64}$/.test(proxyImage)) {
     throw new Error('Invalid hostname or immutable proxy image');
   }
   const script = readFileSync(new URL('./host-release.sh', import.meta.url)).toString('base64');
-  const config = Buffer.from(JSON.stringify(runtime)).toString('base64');
-  return `set -eu\ninstall -d -m 700 /opt/goodparts-worker\nprintf '%s' '${script}' | base64 -d > /opt/goodparts-worker/release.sh\nprintf '%s' '${config}' | base64 -d > /opt/goodparts-worker/runtime.json\nbash /opt/goodparts-worker/release.sh ${mode} '${image}' '${domain}' '${proxyImage}'`;
+  const encoded = Buffer.from(JSON.stringify(config)).toString('base64');
+  return `set -eu\ninstall -d -m 700 /opt/goodparts-worker\nprintf '%s' '${script}' | base64 -d > /opt/goodparts-worker/release.sh\nprintf '%s' '${encoded}' | base64 -d > /opt/goodparts-worker/runtime.json\nbash /opt/goodparts-worker/release.sh ${mode} '${image}' '${domain}' '${proxyImage}'`;
 }
 // Buildx's default `imagetools inspect` summary names the index digest on its own `Digest:` line.
 export function imageDigest(inspectOutput) {
@@ -88,11 +140,11 @@ export function imageDigest(inspectOutput) {
   if (!digest) throw new Error('Could not resolve immutable Caddy proxy digest');
   return digest;
 }
-export async function sendRelease(run, outputs, mode, image, proxyImage, sleep = ms => new Promise(r => setTimeout(r, ms))) {
+export async function sendRelease(run, outputs, mode, image, proxyImage, config = runtime, sleep = ms => new Promise(r => setTimeout(r, ms))) {
   const dir = mkdtempSync(join(tmpdir(), 'goodparts-release-'));
   try {
     const path = join(dir, 'parameters.json');
-    writeFileSync(path, JSON.stringify({ commands: [releaseCommand(mode, image, outputs.WorkerDomain, proxyImage)], executionTimeout: ["600"] }), { mode: 0o600 });
+    writeFileSync(path, JSON.stringify({ commands: [releaseCommand(mode, image, outputs.WorkerDomain, proxyImage, config)], executionTimeout: ["600"] }), { mode: 0o600 });
     const response = aws(run, ['ssm', 'send-command', '--instance-ids', outputs.InstanceId,
       '--document-name', 'AWS-RunShellScript', '--parameters', `file://${path}`, '--timeout-seconds', '600']);
     const id = response.Command?.CommandId;
@@ -132,10 +184,14 @@ export async function deploy(options = {}, dependencies = {}) {
   if (options.dryRun) {
     console.log('Plan: verify AWS account and DNS; build/pull immutable ARM64 images; prepare HTTPS without starting a worker.');
     if (!options.prepare) console.log('Then: verify linked project; apply migrations; verify migrations; stop old AWS container; start replacement; check health.');
+    if (vaultEnabled(runtime)) console.log('Vault on: require DecryptVolumeAlarm in the stack; add the project publishable key to the host runtime.');
     return;
   }
   assertAccount(run);
   const outputs = stackOutputs(run);
+  // Both before anything is built or sent: a vault release without its alarm or key stops here.
+  assertVaultAlarm(runtime, outputs);
+  const config = releaseRuntime(run, runtime);
   const instances = aws(run, ['ec2', 'describe-instances', '--filters',
     'Name=tag:Name,Values=goodparts-worker', 'Name=instance-state-name,Values=running'])
     .Reservations?.flatMap(r => r.Instances ?? []).map(i => i.InstanceId);
@@ -150,13 +206,13 @@ export async function deploy(options = {}, dependencies = {}) {
   assertImage(image, outputs.RepositoryUri);
   const proxyDigest = imageDigest(run('docker', ['buildx', 'imagetools', 'inspect', runtime.proxyImage]));
   const proxyImage = `caddy@${proxyDigest}`;
-  await send(run, outputs, 'prepare', image, proxyImage);
+  await send(run, outputs, 'prepare', image, proxyImage, config);
   await health(outputs.WorkerDomain);
   if (!options.prepare) {
     // The Cloud Run worker and its webhook relay are deleted (GOO-947), so this host is the only
     // queue consumer; activation stops the old container before starting its replacement.
     migrationGate(run);
-    await send(run, outputs, 'activate', image, proxyImage);
+    await send(run, outputs, 'activate', image, proxyImage, config);
   }
   console.log(`Image: ${image}\nWebhook base: https://${outputs.WorkerDomain}`);
   return { image, outputs, proxyImage };

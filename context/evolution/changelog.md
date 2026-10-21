@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-21 — The vault's publishable key and decrypt-volume alarm, before it goes on (GOO-1166)
+
+- Worker: the vault's codec counts the sealed values it opens per `sub`
+  (`src/vault/decrypt-volume.ts`). Each minute the worker publishes the largest count and the
+  total to CloudWatch `GoodParts/Vault`, with no uid dimension (`src/vault/metrics.ts`, SigV4
+  query protocol). A `sub` that passes the threshold logs `vault: decrypt_volume_high {uid}`
+  once per window. `readVaultConfig` refuses a secret key as `SUPABASE_ANON_KEY`.
+- AWS: `DecryptVolumeAlarm` (`MaxDecryptsPerSub` > 10,000 a minute) goes to `SecurityAlerts`.
+  The topic admits `cloudwatch.amazonaws.com`, and `GoodPartsWorkerRuntime` gains
+  `cloudwatch:PutMetricData` on that namespace only. All three are an administrator update.
+- Deploy: with `VAULT_ENABLED` on, `deploy.mjs` refuses to release until the stack outputs
+  `DecryptVolumeAlarm`. It adds the project's one `sb_publishable_` key, read from the Supabase
+  CLI's key list, to the runtime it sends the host. `runtime.json` may not hold the key, and
+  `VAULT_ENABLED` must be exactly `true` or absent.
+- Rollout doc (README "Switching the vault on", decision 031): the alarm, the threshold and why,
+  the administrator update, and a metric check after release. The smoke test now uses a fresh
+  anonymous account, deleted afterwards.
+
 ## 2026-10-21 — The vault's findings route sees sealed-only insights (GOO-1165)
 
 - Migration: `vault_entry_insight_refs(p_entry_id)`, an owner-scoped SECURITY DEFINER read of the ids

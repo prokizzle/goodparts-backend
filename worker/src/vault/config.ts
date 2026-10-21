@@ -59,9 +59,37 @@ function projectOrigin(raw: string): string {
   return url.origin;
 }
 
+/** The role a legacy JWT key carries, or null for anything that is not one. */
+function jwtRole(key: string): string | null {
+  const payload = key.split(".")[1];
+  if (key.split(".").length !== 3 || !payload) return null;
+  try {
+    const role = (JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { role?: unknown }).role;
+    return typeof role === "string" ? role : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * GOO-1166: deploy.mjs puts this key into the host's runtime.json at release, choosing it from the
+ * project's key list beside the secret ones. A secret key here would bypass RLS on every vault
+ * call, so anything that is plainly one fails the boot instead: an `sb_secret_` key, or a legacy
+ * JWT whose role is not `anon`. The vault never reads the worker's own database credentials, so
+ * this is a check on the key's shape, not a comparison with them (hygiene.test.ts).
+ */
+function publicKey(env: VaultEnv): string {
+  const key = required(env, "SUPABASE_ANON_KEY");
+  const role = jwtRole(key);
+  if (key.startsWith("sb_secret_") || (role !== null && role !== "anon")) {
+    throw new VaultConfigError("SUPABASE_ANON_KEY must be the public key, not a secret one");
+  }
+  return key;
+}
+
 /** Validate the vault's environment, or throw a `VaultConfigError` that fails the boot. */
 export function readVaultConfig(env: VaultEnv): VaultConfig {
   const supabaseUrl = projectOrigin(required(env, "SUPABASE_URL"));
-  const anonKey = required(env, "SUPABASE_ANON_KEY");
+  const anonKey = publicKey(env);
   return { supabaseUrl, anonKey };
 }

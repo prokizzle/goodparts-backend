@@ -268,14 +268,26 @@ boot:
 |---|---|---|
 | `VAULT_ENABLED` | exactly `true`, or the vault stays off | absent |
 | `SUPABASE_URL` | a bare `https` origin, no path or query | in `runtime.json` `environment` |
-| `SUPABASE_ANON_KEY` | non-empty; sent only as PostgREST's `apikey` | absent: not in `environment`, not in SSM |
+| `SUPABASE_ANON_KEY` | the public key, never a secret one; sent only as PostgREST's `apikey` | added at release while `VAULT_ENABLED` is `true` (below); never in `runtime.json` or SSM |
 | `CONTENT_SEALING_ENABLED` | the vault opens and seals only while this is `true` | `true` in `environment` |
 
 There is no JWT secret: tokens are verified with ES256 against the project's JWKS
 (`${SUPABASE_URL}/auth/v1/.well-known/jwks.json`). The keyring is the process keyring the
 sealing sweeps already use. With `VAULT_ENABLED=true`, a missing or malformed value throws
 `VaultConfigError` at boot. The release's health check then fails and `host-release.sh` stops
-the new worker. The queue stops with it, so check the two lines before releasing.
+the new worker. The queue stops with it, so check the two lines before releasing. The worker also
+refuses an `sb_secret_` key and a legacy JWT whose role is not `anon` as `SUPABASE_ANON_KEY`.
+
+**Where `SUPABASE_ANON_KEY` comes from (Nick, 2026-10-21: the host runtime, not SSM).** It is
+never committed: `validateRuntime` refuses it in `runtime.json` `environment` or `secrets`. While
+`VAULT_ENABLED` is `true`, `deploy.mjs` lists the project's API keys with
+`supabase projects api-keys --project-ref <ref> -o json` (the ref comes from `SUPABASE_URL`). It
+takes the one entry of type `publishable` whose value starts `sb_publishable_`, and adds it to the
+`runtime.json` it sends the host. Anything else stops the release before an image is built:
+no such key, two of them, a list it cannot read, or a `SUPABASE_URL` that is not a hosted origin.
+Nothing from the list is printed. The key is public, as the app ships one, so the SSM command
+history may hold it; the list's secret keys never leave the deploying machine. The legacy `anon`
+JWT the app may still send maps to the same `anon` role, so PostgREST treats both alike.
 
 **How the host gets its environment.** `deploy.mjs` sends `host-release.sh` and `runtime.json`
 to the host through `AWS-RunShellScript`. On `activate`, the script passes every
@@ -306,10 +318,36 @@ cannot yet preload older versions (decision 031, "Rotation", GOO-1146 B1). KMS k
 and rotation status were not readable with the credentials used for this check. An
 administrator should confirm `aws kms get-key-rotation-status` before step 1.
 
-**Not built: the per-`sub` decrypt-volume alarm.** Decision 031 lists it, and this README defers
-it to the vault routes, but there is no metric or alarm yet. The vault logs only to stdout
-(`vault: <event> {uid, code}`), in the host's bounded Docker logs, and nothing reaches
-CloudWatch. Turning the vault on without the alarm is Nick's call.
+**The decrypt-volume alarm (decision 031's "vault decrypt volume per `sub`", GOO-1166).** Nick
+made it a gate: `deploy.mjs` refuses `VAULT_ENABLED=true` until the stack outputs
+`DecryptVolumeAlarm`. KMS call volume cannot show the signal: a cached DEK opens every value of an
+account for ten minutes on one `Decrypt`. So the vault counts the sealed values it opens per `sub`
+(`src/vault/decrypt-volume.ts`). Each minute it publishes the largest count, and the window's
+total, as `GoodParts/Vault` `MaxDecryptsPerSub` and `Decrypts`. Neither metric has a dimension,
+so no uid reaches CloudWatch. `DecryptVolumeAlarm` (`goodparts-vault-decrypt-volume`) fires to
+`SecurityAlerts` when `MaxDecryptsPerSub` passes 10,000 in a minute. The host line
+`vault: decrypt_volume_high {uid}` names the account; reading it takes an SSM session that Nick
+approves.
+
+Why 10,000. On 2026-10-21 the largest production account held about 1,700 sealed values in all:
+73 entries, 18 parts, 22 persons, 7 insights, and 240 appearances and mentions. These are
+aggregate row counts, no content. A cold start plus a full export by that account opens under
+3,500, so 10,000 lets the account grow about threefold. A token scripted at the per-`sub` rate
+limit (120 requests a minute) against the same account opens about 100,000, because its entry
+list alone is one page of about 900 values. A single export by a stolen token stays under the
+line: it looks the same as the owner's export, and the export bucket allows two an hour. Revisit
+the threshold when an account's export approaches 5,000 values, because a legitimate export would
+then page Nick. Missing data counts as not breaching, because the metric exists only while the
+vault is on. Step 1 checks that it arrives.
+
+The alarm needs three administrator changes, and the deployment role can make none of them:
+
+- `DecryptVolumeAlarm` itself.
+- A `SecurityAlertsPolicy` statement admitting `cloudwatch.amazonaws.com`. An alarm publishes as
+  CloudWatch, not EventBridge.
+- A new `GoodPartsWorkerRuntime` version from `worker-runtime-policy.json`, adding
+  `cloudwatch:PutMetricData` limited to the `GoodParts/Vault` namespace. Without it every publish
+  fails with 403 and logs `vault: decrypt_volume_publish_failed`, and the alarm never sees data.
 
 **0. Before anything.**
 
@@ -317,25 +355,42 @@ CloudWatch. Turning the vault on without the alarm is Nick's call.
 - The app side is ready. `EXPO_PUBLIC_VAULT_URL` is set in EAS `production` and `preview` (names
   checked 2026-10-21). The production OTA carrying #1146 (PR2, reads behind `vault_reads`) is
   published. `kill_switches` has `vault_reads` and `vault_writes` rows for `goodparts`, both off.
-- Choose where `SUPABASE_ANON_KEY` lives (Nick):
-  - **`runtime.json` `environment`, recommended.** It is the public publishable key. The app
-    already ships it as `EXPO_PUBLIC_SUPABASE_KEY`, and a flip is a release either way.
-  - **SSM `SecureString` plus a `secrets` entry.** An administrator puts the parameter first,
-    or the release aborts with `Missing or empty parameter`, which fails safe.
+- KMS rotation status is confirmed. Hermes holds this check on card `t_7758dc91`.
+- The administrator update for the alarm is applied. Use an administrator profile, not
+  `goodparts-worker-deploy`:
 
-  Use the same key the app sends, so PostgREST sees the same `apikey` from both.
+  ```bash
+  aws iam create-policy-version --set-as-default \
+    --policy-arn arn:aws:iam::063331380238:policy/GoodPartsWorkerRuntime \
+    --policy-document file://worker/aws/worker-runtime-policy.json
+  ./worker/deploy-config.sh --admin --dry-run   # expect: Add DecryptVolumeAlarm, Modify SecurityAlertsPolicy
+  ./worker/deploy-config.sh --admin
+  ```
+
+  IAM keeps five versions per policy, so delete the oldest non-default version first if five
+  exist. Then confirm the stack outputs `DecryptVolumeAlarm`, and that the `SecurityAlerts`
+  subscription is still confirmed.
+- `supabase projects api-keys --project-ref leedktubqleobkmejral -o json` works on the deploying
+  machine, so the CLI is logged in. Print only `jq 'map({name, type})'`, never the keys.
 
 **1. Config and redeploy.**
 
-1. Add `"VAULT_ENABLED": "true"` to `runtime.json` `environment`. Add `SUPABASE_ANON_KEY` as
-   chosen in step 0. Merge, then run `./worker/deploy.sh --dry-run` and `./worker/deploy.sh`.
+1. Add `"VAULT_ENABLED": "true"` to `runtime.json` `environment`, and nothing else: the key is
+   added at release. Merge, then run `./worker/deploy.sh --dry-run`. It should print the
+   `Vault on:` line. Then run `./worker/deploy.sh`. It stops before building if the stack lacks
+   `DecryptVolumeAlarm` or the key list does not give exactly one publishable key.
 2. Check the release:
    - `curl -fsS https://worker.goodparts.ai/health` answers 200.
    - `curl -s -o /dev/null -w '%{http_code}' https://worker.goodparts.ai/vault/v1/entries`
      answers **401** (`not_authenticated`), not 404.
    - Sentry shows no `VaultConfigError`.
+   - Within two minutes, `GoodParts/Vault` `MaxDecryptsPerSub` has datapoints, which read 0 while
+     idle. Check with `aws cloudwatch get-metric-statistics --namespace GoodParts/Vault
+     --metric-name MaxDecryptsPerSub --statistics Maximum --period 60` under an administrator
+     profile, over the last ten minutes. No datapoints means the publisher is failing, which is
+     usually the policy version. Take the vault off again before any switch moves.
 
-*Rollback.* Remove the line or lines, merge, and release again. `--image` with the previous
+*Rollback.* Remove the line, merge, and release again. `--image` with the previous
 digest is not enough on its own, because the host is still sent the current `runtime.json`.
 Nothing calls the routes while both switches are off, so turning the vault off here affects
 no user.
@@ -343,10 +398,18 @@ no user.
 **2. Smoke test as a test account.** The switches are per app, not per user. So this test calls
 the vault directly before any switch moves.
 
-- **The account.** The vault accepts a session only when every `amr` method is `anonymous` or
-  `oauth` (`src/vault/amr.ts`). A password, magic-link or admin-minted session gets 403
-  `auth_method_not_allowed`. Use a synthetic-data test account signed in the way the app signs
-  in. Which account to use, and whether to create one in production, is Nick's call.
+- **The account (Nick, 2026-10-21).** Use a fresh anonymous account made for this test, and
+  delete it afterwards. Never use Nick's own account or the GOO-1143 seed account. The vault
+  accepts a session only when every `amr` method is `anonymous` or `oauth`
+  (`src/vault/amr.ts`), so a password, magic-link or admin-minted session gets 403
+  `auth_method_not_allowed`. Create it the way the app does: `POST
+  https://leedktubqleobkmejral.supabase.co/auth/v1/signup` with the publishable key as `apikey`
+  and body `{}`. That returns an anonymous session. Keep its `access_token`, `refresh_token`
+  and `user.id` in a scratch file outside the repository, and never in a ticket.
+- **Content.** A fresh account holds nothing, and empty reads prove little. Before the reads,
+  write two or three entries through `POST /vault/v1/entries`, with synthetic text only. Then
+  wait for the pipeline to finish them, so that the account has sealed parts, persons and
+  findings. The write check below uses these entries.
 - **Each request.** Send `Authorization: Bearer <access token>`. The vault sets
   `x-goodparts-expected-uid` on its RPC calls itself, from the verified `sub`.
 - **Reads.** These must answer 200 with the account's content opened:
@@ -362,8 +425,15 @@ the vault directly before any switch moves.
   Sentry has no `vault_plaintext_fallback:<code>`.
 - **Host logs.** `vault: …` lines need an SSM session on the host, and Nick approves that read.
 
-*Rollback.* None needed: no switch has moved. Delete the test account's rows if wanted. A
-failing route is a forward fix, with the switches left off.
+- **Deleting the account.** Do this when the test ends, pass or fail. Call `POST
+  /rest/v1/rpc/delete_account` as the account, the way the app's `accountDeletion.ts` does: send
+  `apikey`, `Authorization: Bearer <access token>` and `x-goodparts-expected-uid: <user.id>`.
+  Refresh the token first if it has expired. Then confirm the `auth.users` row is gone, and that
+  the deletion register's `content_key` entry for the id has completed, which tombstones its
+  DEK. Delete the scratch file.
+
+*Rollback.* None needed: no switch has moved. A failing route is a forward fix, with the
+switches left off. Delete the test account either way.
 
 **3. `vault_reads` on.** Only after step 2 passes and GOO-1165's worker is live. Run as
 `postgres` (SQL editor or MCP `execute_sql`):

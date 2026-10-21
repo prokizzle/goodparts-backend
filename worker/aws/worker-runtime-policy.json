@@ -22,6 +22,17 @@
       "Effect": "Allow",
       "Action": "ssm:GetParametersByPath",
       "Resource": "arn:aws:ssm:us-east-1:063331380238:parameter/goodparts-worker/*"
+    },
+    {
+      "Sid": "PublishVaultMetrics",
+      "Effect": "Allow",
+      "Action": "cloudwatch:PutMetricData",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "cloudwatch:namespace": "GoodParts/Vault"
+        }
+      }
     }
   ]
 }

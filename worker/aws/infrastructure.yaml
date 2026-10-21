@@ -274,6 +274,16 @@ Resources:
             Condition:
               StringEquals:
                 aws:SourceAccount: !Ref AWS::AccountId
+          # DecryptVolumeAlarm is a CloudWatch alarm, not an EventBridge rule (GOO-1166).
+          - Sid: CloudWatchAlarmsPublish
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref SecurityAlerts
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
   # Decrypt is a read-only management event, so this rule needs the
   # ENABLED_WITH_ALL_CLOUDTRAIL_MANAGEMENT_EVENTS state; every rule needs a trail logging them.
   ForeignKeyUseAlarm:
@@ -363,6 +373,26 @@ Resources:
       Targets:
         - Id: SecurityAlerts
           Arn: !Ref SecurityAlerts
+  # Decision 031 "vault decrypt volume per sub" (GOO-1166). KMS volume cannot show it: a cached DEK
+  # opens every value for ten minutes on one Decrypt. So the worker counts sealed values the vault
+  # opens per sub, and each minute publishes only the largest count (src/vault/decrypt-volume.ts,
+  # no uid dimension). The threshold and its reasoning are DECRYPT_VOLUME_ALARM_PER_MINUTE's.
+  # Missing data is not breaching: the metric exists only while VAULT_ENABLED is true, and README
+  # step 1 checks it arrives. deploy.mjs refuses VAULT_ENABLED until this alarm exists.
+  DecryptVolumeAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: goodparts-vault-decrypt-volume
+      AlarmDescription: One account opened more sealed values through the vault in a minute than any human use does; the host log line vault decrypt_volume_high names the uid.
+      Namespace: GoodParts/Vault
+      MetricName: MaxDecryptsPerSub
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      Threshold: 10000
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref SecurityAlerts]
 Outputs:
   InstanceId:
     Value: !Ref Host
@@ -380,3 +410,5 @@ Outputs:
     Value: !Ref UserKeysTable
   SecurityAlertsTopic:
     Value: !Ref SecurityAlerts
+  DecryptVolumeAlarm:
+    Value: !Ref DecryptVolumeAlarm

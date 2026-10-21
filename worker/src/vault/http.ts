@@ -14,6 +14,7 @@ import { createTokenVerifier, jwksUrl } from "./auth.ts";
 import { isSealingEnabled } from "../sealing/enabled.ts";
 import { sharedKeyring } from "../sealing/shared-keyring.ts";
 import { exportCodecFor } from "./codec.ts";
+import { countingCodec, DecryptVolume, type PublishVolume, startDecryptVolumePublisher } from "./decrypt-volume.ts";
 import { isVaultEnabled, readVaultConfig, type VaultEnv } from "./config.ts";
 import {
   BodyBudget,
@@ -27,6 +28,7 @@ import {
 } from "./limits.ts";
 import { captureError } from "../sentry.ts";
 import { defaultVaultLog, type VaultLog, type VaultReport } from "./log.ts";
+import { createCloudWatchPublisher } from "./metrics.ts";
 import { PostgrestClient } from "./postgrest.ts";
 import { createVaultHandler, type VaultHead, type VaultResponse } from "./routes.ts";
 
@@ -41,6 +43,8 @@ export interface VaultOverrides {
   readonly report?: VaultReport;
   /** Each defaults to its VAULT_LIMITS value. */
   readonly bodyLimits?: Partial<BodyLimits>;
+  /** Where each minute's decrypt volume goes. Defaults to CloudWatch (metrics.ts). */
+  readonly publishVolume?: PublishVolume;
 }
 
 /** The address Caddy appended: the last X-Forwarded-For entry. Earlier ones are client-supplied. */
@@ -209,6 +213,10 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
 
   const limiters = createVaultLimiters(now);
   startLimiterSweep(limiters);
+  // GOO-1166: DecryptVolumeAlarm's signal. Started with the vault, so the metric exists exactly
+  // while the routes do.
+  const volume = new DecryptVolume({ log });
+  startDecryptVolumePublisher(volume, overrides.publishVolume ?? createCloudWatchPublisher(), log);
   const bodyLimits: BodyLimits = { ...VAULT_LIMITS, ...overrides.bodyLimits };
   const budget = new BodyBudget({
     totalBytes: bodyLimits.bodyBudgetBytes,
@@ -224,7 +232,7 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
     }),
     // GOO-1034 PR1 (step 13): every read opens sealed values while sealing is on, as the export has
     // since GOO-1153; the select lists carry the `_enc` siblings (queries.ts).
-    codec: exportCodecFor(isSealingEnabled(), sharedKeyring),
+    codec: countingCodec(exportCodecFor(isSealingEnabled(), sharedKeyring), volume),
     limiters,
     now,
     log,

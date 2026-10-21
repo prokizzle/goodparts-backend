@@ -54,4 +54,30 @@ describe("readVaultConfig", () => {
       expect(() => readVaultConfig({ ...BASE, SUPABASE_URL: url })).toThrow(VaultConfigError);
     }
   });
+
+  describe("refuses a secret key as SUPABASE_ANON_KEY (GOO-1166), without echoing it", () => {
+    const jwt = (role: string) =>
+      `${Buffer.from('{"alg":"HS256"}').toString("base64url")}.${Buffer.from(JSON.stringify({ role })).toString("base64url")}.c2ln`;
+
+    it.each([
+      ["an sb_secret_ key", "sb_secret_synthetic0123456789"],
+      ["a service-role JWT", jwt(["service", "role"].join("_"))],
+      ["a JWT with an unknown role", jwt("authenticated")],
+    ])("refuses %s", (_label, key) => {
+      let message = "";
+      try {
+        readVaultConfig({ ...BASE, SUPABASE_ANON_KEY: key });
+      } catch (err) {
+        expect(err).toBeInstanceOf(VaultConfigError);
+        message = (err as Error).message;
+      }
+      expect(message).toContain("SUPABASE_ANON_KEY");
+      expect(message).not.toContain(key);
+    });
+
+    it("accepts a publishable key and a legacy anon JWT", () => {
+      expect(readVaultConfig({ ...BASE, SUPABASE_ANON_KEY: "sb_publishable_synthetic0123" }).anonKey).toBe("sb_publishable_synthetic0123");
+      expect(readVaultConfig({ ...BASE, SUPABASE_ANON_KEY: jwt("anon") }).anonKey).toBe(jwt("anon"));
+    });
+  });
 });
