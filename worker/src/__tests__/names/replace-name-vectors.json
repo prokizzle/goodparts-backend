@@ -1,0 +1,495 @@
+{
+  "generatedBy": "public.replace_name_occurrences on the local stack (PostgreSQL 17.6, ICU en_US.UTF-8)",
+  "vectors": [
+    {
+      "label": "case: every spelling",
+      "hay": "Sara met SARA and sara's friend Sarah",
+      "old": "sara",
+      "neu": "Kim",
+      "expected": "Kim met Kim and Kim's friend Sarah"
+    },
+    {
+      "label": "whole words only",
+      "hay": "Sarah and Sara and Saran",
+      "old": "Sara",
+      "neu": "Kim",
+      "expected": "Sarah and Kim and Saran"
+    },
+    {
+      "label": "start of text and end",
+      "hay": "Sara",
+      "old": "sara",
+      "neu": "Kim",
+      "expected": "Kim"
+    },
+    {
+      "label": "apostrophe in the old name",
+      "hay": "O'Neil said O'NEIL twice; oneil no",
+      "old": "O'Neil",
+      "neu": "Kim",
+      "expected": "Kim said Kim twice; oneil no"
+    },
+    {
+      "label": "apostrophe possessive",
+      "hay": "Robin's plan and Robins",
+      "old": "Robin",
+      "neu": "Alex",
+      "expected": "Alex's plan and Robins"
+    },
+    {
+      "label": "regex metacharacters",
+      "hay": "a.b and axb and a.b.",
+      "old": "a.b",
+      "neu": "Q",
+      "expected": "Q and axb and Q."
+    },
+    {
+      "label": "parentheses and plus",
+      "hay": "Kim (K+) met Kim (K+)",
+      "old": "Kim (K+)",
+      "neu": "Kim",
+      "expected": "Kim met Kim"
+    },
+    {
+      "label": "dollar and backslash in the new name",
+      "hay": "Sam met Sam",
+      "old": "Sam",
+      "neu": "S\\1 $& $1",
+      "expected": "S\\1 $& $1 met S\\1 $& $1"
+    },
+    {
+      "label": "brackets and caret",
+      "hay": "[x]^y and [X]^Y",
+      "old": "[x]^y",
+      "neu": "z",
+      "expected": "z and z"
+    },
+    {
+      "label": "pipe and star",
+      "hay": "a|b* then A|B*",
+      "old": "a|b*",
+      "neu": "c",
+      "expected": "c then c"
+    },
+    {
+      "label": "question mark",
+      "hay": "who? Who? whom",
+      "old": "who?",
+      "neu": "W",
+      "expected": "W W whom"
+    },
+    {
+      "label": "leading punctuation: no start boundary",
+      "hay": "Mr. Kim and xMr. Kim",
+      "old": "Mr. Kim",
+      "neu": "Dr Kim",
+      "expected": "Dr Kim and xMr. Kim"
+    },
+    {
+      "label": "trailing punctuation: no end boundary",
+      "hay": "Kim. Kimx. Kim.",
+      "old": "Kim.",
+      "neu": "Ko.",
+      "expected": "Ko. Kimx. Ko."
+    },
+    {
+      "label": "underscore is a word character",
+      "hay": "a_kim kim_b kim",
+      "old": "kim",
+      "neu": "X",
+      "expected": "a_kim kim_b X"
+    },
+    {
+      "label": "digits are word characters",
+      "hay": "kim2 kim 2kim",
+      "old": "kim",
+      "neu": "X",
+      "expected": "kim2 X 2kim"
+    },
+    {
+      "label": "unicode letters are word characters",
+      "hay": "éKim Kimé Kim",
+      "old": "Kim",
+      "neu": "X",
+      "expected": "éKim Kimé X"
+    },
+    {
+      "label": "accented case",
+      "hay": "Ünal and ünal and UNAL",
+      "old": "ünal",
+      "neu": "X",
+      "expected": "X and X and UNAL"
+    },
+    {
+      "label": "sharp s does not match SS",
+      "hay": "Straße STRASSE strasse",
+      "old": "straße",
+      "neu": "X",
+      "expected": "X STRASSE strasse"
+    },
+    {
+      "label": "dotted capital I",
+      "hay": "İstanbul istanbul ISTANBUL",
+      "old": "istanbul",
+      "neu": "X",
+      "expected": "İstanbul X X"
+    },
+    {
+      "label": "dotless i",
+      "hay": "ıgor Igor igor",
+      "old": "igor",
+      "neu": "X",
+      "expected": "ıgor X X"
+    },
+    {
+      "label": "long s is not s",
+      "hay": "ſam Sam sam",
+      "old": "sam",
+      "neu": "X",
+      "expected": "ſam X X"
+    },
+    {
+      "label": "kelvin sign is not k",
+      "hay": "Kim Kim kim",
+      "old": "kim",
+      "neu": "X",
+      "expected": "Kim X X"
+    },
+    {
+      "label": "greek final sigma",
+      "hay": "ΣΟΦΙΑ σοφια σοφιας σοφιαΣ",
+      "old": "σοφια",
+      "neu": "X",
+      "expected": "X X σοφιας σοφιαΣ"
+    },
+    {
+      "label": "emoji in a name",
+      "hay": "Kim 🌱 met Kim 🌱",
+      "old": "Kim 🌱",
+      "neu": "Kim",
+      "expected": "Kim met Kim"
+    },
+    {
+      "label": "spaces-only old name is no rename",
+      "hay": "a b c",
+      "old": "   ",
+      "neu": "X",
+      "expected": "a b c"
+    },
+    {
+      "label": "empty old name",
+      "hay": "abc",
+      "old": "",
+      "neu": "X",
+      "expected": "abc"
+    },
+    {
+      "label": "tab is not trimmed",
+      "hay": "a\tb",
+      "old": "\t",
+      "neu": "X",
+      "expected": "aXb"
+    },
+    {
+      "label": "null haystack",
+      "hay": null,
+      "old": "Kim",
+      "neu": "Sam",
+      "expected": null
+    },
+    {
+      "label": "null old",
+      "hay": "Kim",
+      "old": null,
+      "neu": "Sam",
+      "expected": "Kim"
+    },
+    {
+      "label": "null new",
+      "hay": "Kim",
+      "old": "Kim",
+      "neu": null,
+      "expected": "Kim"
+    },
+    {
+      "label": "new equals old",
+      "hay": "Kim Kim",
+      "old": "Kim",
+      "neu": "Kim",
+      "expected": "Kim Kim"
+    },
+    {
+      "label": "overlapping occurrences",
+      "hay": "aaa aa",
+      "old": "aa",
+      "neu": "b",
+      "expected": "aaa b"
+    },
+    {
+      "label": "newlines",
+      "hay": "Kim\nkim\r\nKIM",
+      "old": "kim",
+      "neu": "Sam",
+      "expected": "Sam\nSam\r\nSam"
+    },
+    {
+      "label": "canonical input as a name: plain two words",
+      "hay": "before The Critic after THE CRITIC The Criticx",
+      "old": "The Critic",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed The Criticx"
+    },
+    {
+      "label": "canonical input as a name: already canonical",
+      "hay": "before inner_child after INNER_CHILD inner_childx",
+      "old": "inner_child",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed inner_childx"
+    },
+    {
+      "label": "canonical input as a name: role suffix",
+      "hay": "before Inner Child (EXILE) after INNER CHILD (EXILE) Inner Child (EXILE)x",
+      "old": "Inner Child (EXILE)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: role suffix lowercase",
+      "hay": "before inner child (exile) after INNER CHILD (EXILE) inner child (exile)x",
+      "old": "inner child (exile)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: role suffix mixed case",
+      "hay": "before Inner Child (Exile) after INNER CHILD (EXILE) Inner Child (Exile)x",
+      "old": "Inner Child (Exile)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: every role",
+      "hay": "before A (PROTECTOR) B (EXILE) C (FIREFIGHTER) D (MANAGER) E (SELF) F (UNKNOWN) after A (PROTECTOR) B (EXILE) C (FIREFIGHTER) D (MANAGER) E (SELF) F (UNKNOWN) A (PROTECTOR) B (EXILE) C (FIREFIGHTER) D (MANAGER) E (SELF) F (UNKNOWN)x",
+      "old": "A (PROTECTOR) B (EXILE) C (FIREFIGHTER) D (MANAGER) E (SELF) F (UNKNOWN)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: adjacent suffixes",
+      "hay": "before Name (EXILE)(MANAGER) after NAME (EXILE)(MANAGER) Name (EXILE)(MANAGER)x",
+      "old": "Name (EXILE)(MANAGER)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: suffix in the middle joins words",
+      "hay": "before a (self) b after A (SELF) B a (self) bx",
+      "old": "a (self) b",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed a (self) bx"
+    },
+    {
+      "label": "canonical input as a name: suffix without spaces",
+      "hay": "before A(PROTECTOR)B after A(PROTECTOR)B A(PROTECTOR)Bx",
+      "old": "A(PROTECTOR)B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A(PROTECTOR)Bx"
+    },
+    {
+      "label": "canonical input as a name: unknown role kept",
+      "hay": "before The Judge (CRITIC) after THE JUDGE (CRITIC) The Judge (CRITIC)x",
+      "old": "The Judge (CRITIC)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: only a suffix",
+      "hay": "before (SELF) after (SELF) (SELF)x",
+      "old": "(SELF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: surrounding spaces",
+      "hay": "before    The Worrier    after    THE WORRIER       The Worrier   x",
+      "old": "   The Worrier   ",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: punctuation runs",
+      "hay": "before The -- Worrier!! after THE -- WORRIER!! The -- Worrier!!x",
+      "old": "The -- Worrier!!",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: apostrophe",
+      "hay": "before Mom's Voice after MOM'S VOICE Mom's Voicex",
+      "old": "Mom's Voice",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Mom's Voicex"
+    },
+    {
+      "label": "canonical input as a name: digits",
+      "hay": "before Part 42 after PART 42 Part 42x",
+      "old": "Part 42",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Part 42x"
+    },
+    {
+      "label": "canonical input as a name: leading and trailing underscores",
+      "hay": "before ___ after ___ ___x",
+      "old": "___",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed ___x"
+    },
+    {
+      "label": "canonical input as a name: accented letters drop",
+      "hay": "before Zoë after ZOË Zoëx",
+      "old": "Zoë",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Zoëx"
+    },
+    {
+      "label": "canonical input as a name: all non-ascii",
+      "hay": "before ÀÉÎ after ÀÉÎ ÀÉÎx",
+      "old": "ÀÉÎ",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed ÀÉÎx"
+    },
+    {
+      "label": "canonical input as a name: capital I with dot",
+      "hay": "before İstanbul Part after İSTANBUL PART İstanbul Partx",
+      "old": "İstanbul Part",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed İstanbul Partx"
+    },
+    {
+      "label": "canonical input as a name: kelvin sign lowers to k",
+      "hay": "before Kate after KATE Katex",
+      "old": "Kate",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Katex"
+    },
+    {
+      "label": "canonical input as a name: long s is not S",
+      "hay": "before X (ſELF) after X (SELF) X (ſELF)x",
+      "old": "X (ſELF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: kelvin is not K in a role",
+      "hay": "before X (UNKNOWN) after X (UNKNOWN) X (UNKNOWN)x",
+      "old": "X (UNKNOWN)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: emoji",
+      "hay": "before Sad 😢 Part after SAD 😢 PART Sad 😢 Partx",
+      "old": "Sad 😢 Part",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Sad 😢 Partx"
+    },
+    {
+      "label": "canonical input as a name: cjk",
+      "hay": "before 内在 Part after 内在 PART 内在 Partx",
+      "old": "内在 Part",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed 内在 Partx"
+    },
+    {
+      "label": "canonical input as a name: nbsp around suffix",
+      "hay": "before A (EXILE) B after A (EXILE) B A (EXILE) Bx",
+      "old": "A (EXILE) B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A (EXILE) Bx"
+    },
+    {
+      "label": "canonical input as a name: NEL around suffix (pg \\s, not js \\s)",
+      "hay": "before A(SELF)B after A(SELF)B A(SELF)Bx",
+      "old": "A(SELF)B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A(SELF)Bx"
+    },
+    {
+      "label": "canonical input as a name: U+001C around suffix (pg \\s, not js \\s)",
+      "hay": "before A\u001c(SELF)\u001cB after A\u001c(SELF)\u001cB A\u001c(SELF)\u001cBx",
+      "old": "A\u001c(SELF)\u001cB",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A\u001c(SELF)\u001cBx"
+    },
+    {
+      "label": "canonical input as a name: U+001F around suffix",
+      "hay": "before A\u001f(SELF)\u001fB after A\u001f(SELF)\u001fB A\u001f(SELF)\u001fBx",
+      "old": "A\u001f(SELF)\u001fB",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A\u001f(SELF)\u001fBx"
+    },
+    {
+      "label": "canonical input as a name: BOM around suffix (js \\s, not pg \\s)",
+      "hay": "before A﻿(SELF)﻿B after A﻿(SELF)﻿B A﻿(SELF)﻿Bx",
+      "old": "A﻿(SELF)﻿B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A﻿(SELF)﻿Bx"
+    },
+    {
+      "label": "canonical input as a name: ideographic space around suffix",
+      "hay": "before A　(SELF)　B after A　(SELF)　B A　(SELF)　Bx",
+      "old": "A　(SELF)　B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A　(SELF)　Bx"
+    },
+    {
+      "label": "canonical input as a name: line separator around suffix",
+      "hay": "before A (SELF) B after A (SELF) B A (SELF) Bx",
+      "old": "A (SELF) B",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed A (SELF) Bx"
+    },
+    {
+      "label": "canonical input as a name: tab and newline",
+      "hay": "before \tThe\nCritic\r after \tTHE\nCRITIC\r \tThe\nCritic\rx",
+      "old": "\tThe\nCritic\r",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: nested suffix",
+      "hay": "before (SE(EXILE)LF) after (SE(EXILE)LF) (SE(EXILE)LF)x",
+      "old": "(SE(EXILE)LF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: nested 10 deep",
+      "hay": "before (SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF) after (SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF) (SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)x",
+      "old": "(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: nested 11 deep (pg stops after 10 passes)",
+      "hay": "before (SE(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)LF) after (SE(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)LF) (SE(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)LF)x",
+      "old": "(SE(SE(SE(SE(SE(SE(SE(SE(SE(SE(EXILE)LF)LF)LF)LF)LF)LF)LF)LF)LF)LF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: interleaved nesting",
+      "hay": "before (SE(SE(SE(SE(SE(EX(SELF)ILE)LF)LF)LF)LF)LF) after (SE(SE(SE(SE(SE(EX(SELF)ILE)LF)LF)LF)LF)LF) (SE(SE(SE(SE(SE(EX(SELF)ILE)LF)LF)LF)LF)LF)x",
+      "old": "(SE(SE(SE(SE(SE(EX(SELF)ILE)LF)LF)LF)LF)LF)",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Renamedx"
+    },
+    {
+      "label": "canonical input as a name: long name",
+      "hay": "before Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Long after VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY VERY LONG Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Longx",
+      "old": "Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Long",
+      "neu": "Renamed",
+      "expected": "before Renamed after Renamed Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Very Longx"
+    }
+  ]
+}

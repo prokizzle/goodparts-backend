@@ -387,6 +387,9 @@ Rules every step-10 write follows:
 - Part deletes, the persons and 'verify' events, the plaintext `old_name` arm and the drain's
   asynchronous branch (the TypeScript ports and the parity check) arrive with PR3. PR3 splits into
   a worker PR, deployed first, and then the switch migration.
+- *GOO-1156 (2026-10-20):* applied person rename events, with the plaintext `old_name` arm for a
+  name that was not sealed, are logged since then by `rename_person` (see that note). PR3 still
+  brings deletes, 'verify' and the asynchronous branch.
 
 **PR2, as built (2026-10-17).**
 - `decide()` (`worker/src/names/reconcile-person/decide.ts`) restates `reconcile_person`'s decision
@@ -415,12 +418,55 @@ Rules every step-10 write follows:
   and `loadDupPeople`. The guard keys moved from `util.canonicalize` to `canonicalizeName`, which
   changes behaviour only on the five divergent inputs `canonicalize.test.ts` lists.
 - The rename drain counts applied person events (`name_events_person_applied`) and reseals the
-  person as it does a part. Nothing logs a person event until PR3.
+  person as it does a part. Nothing logs a person event until PR3. *Since GOO-1156 (2026-10-20),
+  `rename_person` logs applied person rename events; see that note. PR3 and PR4b reuse the shape.*
 
 **Not step 10:**
 - The claim's folds cannot use per-user blind indexes (GOO-1132).
 - Uniqueness across key versions waits for `rekey_user` (GOO-1136).
 - Data map items 4.4 to 4.6 and 4.10 to 4.13 belong to steps 11 and 13.
+
+## Implementation notes (GOO-1156) — 2026-10-20: a person rename reaches sealed-only prose
+
+`propagate_person_rename` rewrites a renamed person's name through the prose that names them, in
+plaintext. A sealed-only value (plaintext null, `_enc` set: a tainted answer, GOO-1146 B2, or a
+vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old name. Nick
+(2026-10-20): its own issue, blocking GOO-1121.
+
+- **Applied person events, ahead of PR3.** `rename_person` logs a `name_events` row after its SQL
+  propagation: `person`, `rename`, `applied_sync`. The old name is the row's sealed copy when it had
+  one, otherwise its plaintext, never both. It sends `{user_id}` on `rename_propagation`. A rename
+  that changes nothing, or collides, logs nothing. These are the person events PR3 (GOO-1144) and
+  PR4b (GOO-1145) planned, in the same shape: PR3 adds the asynchronous branch
+  (`applied_sync = false`), and PR4b's sealed path logs the same row (Nick via the coordinator,
+  2026-10-20).
+- **The drain renames sealed-only prose** (`person-rename-sealed.ts`). Before deleting an applied
+  person event, it reads the sealed-only values in the propagation's scope: the person's summary;
+  the title, summary and cleaned transcript of the entries linked through `entry_persons`; the
+  summary and description of the parts linked through those entries. Each is opened, renamed by
+  `names/replace-name-occurrences.ts`, and resealed under the row's own key version. The writes are
+  seal-only and compare-and-set on `xmin`, one statement per row, in the transaction that deletes the
+  events under the account lock. `entry_persons.name` is set in plaintext by SQL, and `prompts.text`
+  is NOT NULL and never sealed-only (GOO-1155 withholds it), so neither is rewritten. A value SQL can
+  see is left to SQL, so nothing is renamed twice. The new name is the person's current one, so two
+  renames before a drain reach SQL's end state.
+- **The same rule, character for character.** The port of `replace_name_occurrences` is held to
+  Postgres by `replace-name-parity.integration.test.ts`: golden vectors covering case, Unicode,
+  regex metacharacters, apostrophes and every canonicalizer vector; a sweep of every code point for
+  `[[:alnum:]_]`; every case pairing `~*` makes; and random strings. Two Postgres details shape it.
+  First, case-insensitivity pairs a character only with its simple lower and upper case, not Unicode
+  case folding. Second, Postgres's ICU is Unicode 15.1 (local and production, checked 2026-10-20)
+  while Node's is 17.0, so code points Postgres does not yet assign are neither word characters nor
+  cased (`unassigned-in-postgres.ts`, regenerated when either side moves). The worker does not send
+  opened text through SQL.
+- **Failures.** Keys that cannot be had leave the events and the message for redelivery, so no
+  partial text is written. A raced row does the same. A value that does not open is reported as
+  `person_rename_sealed_refused` with table and column only, and left.
+- **A plaintext old name does not stay.** It lives only in `name_events`: deleted when applied,
+  removed by the account delete and the GoodParts data delete, excluded from the export. An applied
+  event older than a week is purged hourly (`purge_stale_name_events`). A claim within the seconds
+  between a rename and its drain cascades the source's event away, leaving that prose under the old
+  name.
 
 ## Implementation notes (GOO-1139) — 2026-10-18: model output that echoes an opened name
 

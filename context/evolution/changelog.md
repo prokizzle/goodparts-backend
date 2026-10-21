@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-20 — A person rename reaches sealed-only prose (GOO-1156)
+
+- Migration `person_rename_events`: `rename_person` logs an applied person rename event to
+  `private.name_events` (the old name sealed when it was, else plaintext) and sends `{user_id}` on
+  `rename_propagation`. `private.purge_stale_name_events()`, hourly (`purge-stale-name-events`),
+  deletes applied events older than a week. Anchored splices; the SQL propagation is unchanged.
+- Worker: before deleting an applied person event, the rename drain renames the sealed-only values
+  in `propagate_person_rename`'s scope (person summary; entry title, summary, cleaned transcript;
+  part summary, description). Each is opened, renamed and resealed under the row's key version,
+  seal-only, compare-and-set on xmin, in the transaction that deletes the events
+  (`person-rename-sealed.ts`). Keys unavailable or a raced row leave the message for redelivery; a
+  value that does not open is logged by table and column only. The decrypt allowlist names the
+  module. Events are replayed as SQL applied them: each renames its old name to the next event's
+  old name (the current name after the last), in order, and a value two renamed people share takes
+  every transition on one opened text and is sealed once; a planned event another drain applied
+  first (read before its commit, scope read after) rolls the rewrites back (review of #1129).
+- `names/replace-name-occurrences.ts` ports `public.replace_name_occurrences`: exact per-character
+  case classes, ICU word characters, and Postgres's Unicode 15.1 (`unassigned-in-postgres.ts`).
+- Tests: pgTAP `person_rename_events_test.sql` (14). Parity integration (vectors, a code point
+  sweep, case pairings, random strings). Integration `person-rename-sealed.integration.test.ts`:
+  sealed-only summary, cleaned transcript and description open under the new name. Unit tests
+  for the drain's ordering and redelivery. Coverage reasons and decision 031 updated.
+
 ## 2026-10-20 — suggest-parts' drafts follow the taint rule (GOO-1155)
 
 - Worker: in a tainted run suggest-parts writes an open suggestion with no description, lists or

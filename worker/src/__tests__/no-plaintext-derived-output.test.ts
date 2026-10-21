@@ -15,7 +15,10 @@ import { describe, expect, it } from "vitest";
  *   (prompts and ranking, as the plaintext columns were used before) and reports failures by
  *   error code only. The claim rekey's reseal, sealing/claim-reseal.ts (GOO-1154), opens a claimed
  *   sealed-only value under the source's key only to seal it again under the destination's, writes
- *   nothing but sealed values, and reports refusals by table and column only.
+ *   nothing but sealed values, and reports refusals by table and column only. The person-rename
+ *   rewrite, person-rename-sealed.ts (GOO-1156), opens a sealed-only value only to rename the
+ *   person in it and seal it again under the same key version, writes nothing but sealed values,
+ *   and reports refusals by table and column only.
  * - **The sealer core does not log.** sealer.ts and seal-values.ts handle plaintext bytes; they
  *   return counts and SQLSTATEs, and only hook.ts reports, by code.
  * - **Telemetry has no free text.** The `llm_calls` and `worker_job_runs` inserts write exactly
@@ -35,7 +38,7 @@ function sourceFiles(dir: string): string[] {
 const files = sourceFiles(SRC).map((path) => ({ rel: relative(SRC, path), text: readFileSync(path, "utf8") }));
 
 /** Modules allowed to import a decrypting function. */
-const DECRYPT_ALLOWLIST = ["crypto/index.ts", "vault/codec.ts", "sealing/opener.ts", "sealing/claim-reseal.ts"];
+const DECRYPT_ALLOWLIST = ["crypto/index.ts", "vault/codec.ts", "sealing/opener.ts", "sealing/claim-reseal.ts", "person-rename-sealed.ts"];
 
 /** `import { ..., open, ... } from ".../crypto/field.ts"` or the crypto index. */
 function importsDecrypt(text: string): boolean {
@@ -79,6 +82,13 @@ describe("no plaintext-derived output", () => {
     const calls = [...text.matchAll(/(?:console\.\w+|captureError)\(([\s\S]*?)\);/g)].map((m) => m[1] as string);
     expect(calls.length).toBeGreaterThan(0);
     for (const args of calls) expect(args).not.toMatch(/\b(?:plain|sealed|field|bytes|value|opened|row|rowId|pk)\b/);
+  });
+
+  it("the person-rename rewrite reports by table and column only, never a value it opened", () => {
+    const text = files.find((f) => f.rel === "person-rename-sealed.ts")?.text ?? "";
+    const calls = [...text.matchAll(/(?:console\.\w+|captureError)\(([\s\S]*?)\);/g)].map((m) => m[1] as string);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) expect(args).not.toMatch(/\b(?:plain|sealed|field|bytes|value|text|renamed|newName|olds|rowId|personId)\b/);
   });
 
   it("the sealer core neither logs nor reports", () => {

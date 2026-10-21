@@ -7,8 +7,11 @@ import type { RenamePropagationMessage } from "./db.ts";
 import { queueLength, timeJob } from "./job-telemetry.ts";
 import { withLeases } from "./lease-keeper.ts";
 import { recordPass } from "./loop-health.ts";
+import type { Keyring } from "./crypto/keyring.ts";
+import { planPersonRenames, readPersonRenameEvents, reportRefused, writePersonRenames } from "./person-rename-sealed.ts";
 import { failureCode } from "./sealing/failure-code.ts";
 import { type SealAfterWorkDeps, sealAfterWork } from "./sealing/hook.ts";
+import { sharedKeyring } from "./sealing/shared-keyring.ts";
 import { captureError } from "./sentry.ts";
 import { isUuid } from "./util.ts";
 
@@ -24,8 +27,10 @@ import { isUuid } from "./util.ts";
  *
  * Person events (PR2's person branch, GOO-1031 2/4) drain the same way: an applied event is applied
  * whichever row it names, and the seal after the message reseals persons rows as it does parts.
- * Nothing logs one yet (person renames are logged from PR3), so the drain only counts them,
- * `name_events_person_applied`, by number.
+ * rename_person logs one since GOO-1156 (…_person_rename_events.sql), after its SQL propagation
+ * renamed the plaintext prose. Before deleting it, the drain renames the sealed-only prose SQL
+ * could not open (person-rename-sealed.ts), in the same transaction, under the account lock. Applied
+ * person events are counted, `name_events_person_applied`, by number.
  *
  * Visits and relationships send here too (GOO-1122, 20261018000000_seal_requests_visits_relationships.sql):
  * a message with no events deletes nothing, and the seal after it seals the new Visit or relationship.
@@ -81,25 +86,59 @@ export interface RenameEventsApplied {
 }
 
 /**
+ * A rename rewrite raced: a write to its row, or another drain that applied a planned event first.
+ * Nothing is committed, and the message is redelivered.
+ */
+export class PersonRenameRacedError extends Error {
+  constructor() {
+    super("person rename: a sealed-only rewrite raced a write to its row or another drain");
+    this.name = "PersonRenameRacedError";
+  }
+}
+
+export interface ApplyRenameEventsDeps {
+  /** The keyring the sealed-only rewrite opens and seals with; the shared one by default. */
+  readonly keyring?: Keyring;
+}
+
+/**
  * Deletes the user's oldest applied events, at most `cap`, in id order, in one transaction that
- * holds lock_account_for_write, so it serializes against a claim re-owning them. Throws on a
- * database failure, with nothing changed.
+ * holds lock_account_for_write, so it serializes against a claim re-owning them. A person rename
+ * among them first has its sealed-only prose renamed (GOO-1156), in that transaction; one logged
+ * after the rewrite was planned is left for the next message. Throws on a database failure, on keys
+ * that cannot be had, or on a raced rewrite, with nothing changed.
  */
 export async function applyRenameEvents(
   userId: string,
   cap: number = RENAME_EVENTS_PER_MESSAGE,
+  deps: ApplyRenameEventsDeps = {},
 ): Promise<RenameEventsApplied> {
-  return await db.sql.begin(async (tx: Db) => {
+  // Read and keys outside the lock; nothing here writes.
+  const personEvents = await readPersonRenameEvents(db.sql, userId, cap);
+  const plan =
+    personEvents.length === 0
+      ? { rewrites: [], refused: [] }
+      : await planPersonRenames(db.sql, deps.keyring ?? sharedKeyring(), userId, personEvents);
+  const planned = personEvents.map((e) => e.id);
+  const applied = await db.sql.begin(async (tx: Db) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    const { raced } = await writePersonRenames(tx, userId, plan);
+    if (raced > 0) throw new PersonRenameRacedError();
     const deleted: { id: string; entity_kind: string }[] = await tx`
       delete from private.name_events e
        where e.user_id = ${userId}::uuid
          and e.id in (select n.id from private.name_events n
                        where n.user_id = ${userId}::uuid and applied_sync
+                         and (n.entity_kind <> 'person' or n.change <> 'rename' or n.id = any(${planned}::bigint[]))
                        order by n.id
                        limit ${cap})
       returning e.id, e.entity_kind
     `;
+    // Every planned event must have been there to delete. One gone means another drain of this
+    // user applied it between the read and the lock, and the scope was read after its commit: the
+    // rewrites above would rename the renamed text again. Throwing rolls them back.
+    const deletedIds = new Set(deleted.map((e) => e.id));
+    if (planned.some((id) => !deletedIds.has(id))) throw new PersonRenameRacedError();
     const left: { more: boolean; async_pending: boolean }[] = await tx`
       select exists (select 1 from private.name_events where user_id = ${userId}::uuid and applied_sync) as more,
              exists (select 1 from private.name_events where user_id = ${userId}::uuid and not applied_sync)
@@ -112,6 +151,8 @@ export async function applyRenameEvents(
       asyncPending: left[0]?.async_pending === true,
     };
   });
+  reportRefused(plan.refused);
+  return applied;
 }
 
 export interface RenamePropagationDeps {

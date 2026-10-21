@@ -12,6 +12,10 @@ const h = vi.hoisted(() => ({
   gate: vi.fn(),
   seal: vi.fn(),
   captureError: vi.fn(),
+  readPersonEvents: vi.fn(),
+  plan: vi.fn(),
+  write: vi.fn(),
+  reportRefused: vi.fn(),
   timed: [] as { queue: string; msgId: number; length: number | null }[],
 }));
 
@@ -24,6 +28,14 @@ vi.mock("../db.ts", () => ({
 vi.mock("../account-delete-gate.ts", () => ({ deferWhileDeleteBegun: h.gate }));
 vi.mock("../sealing/hook.ts", () => ({ sealAfterWork: h.seal }));
 vi.mock("../sentry.ts", () => ({ captureError: h.captureError }));
+// GOO-1156: the sealed-only rewrite, against the real database in person-rename-sealed.integration.test.ts.
+vi.mock("../person-rename-sealed.ts", () => ({
+  readPersonRenameEvents: h.readPersonEvents,
+  planPersonRenames: h.plan,
+  writePersonRenames: h.write,
+  reportRefused: h.reportRefused,
+}));
+vi.mock("../sealing/shared-keyring.ts", () => ({ sharedKeyring: () => ({}) }));
 vi.mock("../job-telemetry.ts", () => ({
   queueLength: vi.fn(async () => 3),
   timeJob: vi.fn(async (queue: string, lease: { msgId: number }, length: number | null, run: () => Promise<void>) => {
@@ -39,6 +51,7 @@ import {
   NAME_EVENT_BACKLOG_AFTER_SECONDS,
   NAME_EVENT_BACKLOG_REPORT_MS,
   NAME_EVENT_SWEEP_MS,
+  PersonRenameRacedError,
   RENAME_EVENTS_PER_MESSAGE,
   resetRenamePropagationForTests,
   sweepStrandedNameEvents,
@@ -88,6 +101,9 @@ beforeEach(() => {
   h.handOff.mockResolvedValue(true);
   h.gate.mockResolvedValue("proceed");
   h.seal.mockResolvedValue(undefined);
+  h.readPersonEvents.mockResolvedValue([]);
+  h.plan.mockResolvedValue({ rewrites: [], refused: [] });
+  h.write.mockResolvedValue({ written: 0, raced: 0 });
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -110,7 +126,9 @@ describe("drainRenamePropagation", () => {
     expect(statements[1]).toMatch(/delete from private\.name_events/);
     expect(statements[1]).toContain("applied_sync");
     expect(h.tx.mock.calls[0]?.slice(1)).toEqual([USER]);
-    expect(h.tx.mock.calls[1]?.slice(1)).toEqual([USER, USER, RENAME_EVENTS_PER_MESSAGE]);
+    expect(h.tx.mock.calls[1]?.slice(1)).toEqual([USER, USER, [], RENAME_EVENTS_PER_MESSAGE]);
+    // No person rename among them: nothing to plan.
+    expect(h.plan).not.toHaveBeenCalled();
     expect(h.retire).toHaveBeenCalledWith(QUEUE, 7);
     expect(h.handOff).not.toHaveBeenCalled();
     expect(h.seal).toHaveBeenCalledWith(USER, undefined);
@@ -131,6 +149,67 @@ describe("drainRenamePropagation", () => {
     expect(h.seal).toHaveBeenCalledWith(USER, undefined);
     const info = vi.mocked(console.info).mock.calls.map((c) => JSON.parse(String(c[0])));
     expect(info).toContainEqual(expect.objectContaining({ code: "name_events_person_applied", persons: 2 }));
+    expect(everythingLogged()).not.toContain(USER);
+  });
+
+  it("renames sealed-only prose for the person events it read, in the transaction, before the delete (GOO-1156)", async () => {
+    const events = [{ id: "41", personId: OTHER, oldName: null, oldNameEnc: null }];
+    const plan = { rewrites: [{ table: "persons" }], refused: [{ table: "parts", column: "description" }] };
+    h.read.mockResolvedValueOnce([message()]);
+    h.readPersonEvents.mockResolvedValueOnce(events);
+    h.plan.mockResolvedValueOnce(plan);
+    h.write.mockResolvedValueOnce({ written: 1, raced: 0 });
+    h.tx.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "41", entity_kind: "person" }]).mockResolvedValueOnce([{ more: false, async_pending: false }]);
+    await drainRenamePropagation();
+    expect(h.readPersonEvents).toHaveBeenCalledWith(expect.anything(), USER, RENAME_EVENTS_PER_MESSAGE);
+    expect(h.plan).toHaveBeenCalledWith(expect.anything(), expect.anything(), USER, events);
+    // Inside the transaction, after the lock and before the delete.
+    expect(h.write).toHaveBeenCalledWith(h.tx, USER, plan);
+    expect(h.write.mock.invocationCallOrder[0]).toBeGreaterThan(h.tx.mock.invocationCallOrder[0] ?? 0);
+    expect(h.write.mock.invocationCallOrder[0]).toBeLessThan(h.tx.mock.invocationCallOrder[1] ?? 0);
+    // Only the person events the plan covered are deleted: one logged since waits for the next message.
+    expect(h.tx.mock.calls[1]?.slice(1)).toEqual([USER, USER, ["41"], RENAME_EVENTS_PER_MESSAGE]);
+    expect(h.reportRefused).toHaveBeenCalledWith(plan.refused);
+    expect(h.retire).toHaveBeenCalledWith(QUEUE, 7);
+  });
+
+  it("rolls the rewrites back and leaves the message when a planned event was already deleted by another drain (GOO-1156)", async () => {
+    // Events read before another drain of this user committed; the scope read after it saw the
+    // renamed rows, so the rewrites would rename them twice. The delete finds no event 41.
+    h.read.mockResolvedValueOnce([message()]);
+    h.readPersonEvents.mockResolvedValueOnce([{ id: "41", personId: OTHER, oldName: null, oldNameEnc: null }]);
+    h.plan.mockResolvedValueOnce({ rewrites: [{ table: "persons" }], refused: [] });
+    h.write.mockResolvedValueOnce({ written: 1, raced: 0 });
+    h.tx.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "40", entity_kind: "part" }]);
+    let thrown: unknown;
+    h.begin.mockImplementationOnce(async (fn: (tx: unknown) => Promise<unknown>) => {
+      try {
+        return await fn(h.tx);
+      } catch (err) {
+        thrown = err;
+        throw err;
+      }
+    });
+    await drainRenamePropagation();
+    expect(thrown).toBeInstanceOf(PersonRenameRacedError);
+    expect(h.retire).not.toHaveBeenCalled();
+    expect(everythingLogged()).not.toContain(USER);
+  });
+
+  it("leaves the message for redelivery, deleting nothing, when a rewrite raced or the keys failed (GOO-1156)", async () => {
+    h.read.mockResolvedValueOnce([message()]);
+    h.readPersonEvents.mockResolvedValueOnce([{ id: "41", personId: OTHER, oldName: null, oldNameEnc: null }]);
+    h.write.mockResolvedValueOnce({ written: 0, raced: 1 });
+    h.tx.mockResolvedValueOnce([]);
+    await drainRenamePropagation();
+    expect(h.tx).toHaveBeenCalledTimes(1);
+    expect(h.retire).not.toHaveBeenCalled();
+
+    h.read.mockResolvedValueOnce([message({ msgId: 8 })]);
+    h.readPersonEvents.mockResolvedValueOnce([{ id: "42", personId: OTHER, oldName: null, oldNameEnc: null }]);
+    h.plan.mockRejectedValueOnce(Object.assign(new Error("kms down"), { name: "TimeoutError" }));
+    await drainRenamePropagation();
+    expect(h.retire).not.toHaveBeenCalled();
     expect(everythingLogged()).not.toContain(USER);
   });
 
