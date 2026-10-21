@@ -638,6 +638,35 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1034 PR2) — 2026-10-20: the app reads through the vault, behind `vault_reads`
+
+- **One door (`src/vault/vaultClient.ts`).** `vaultReadsOn()` is true only with both
+  `EXPO_PUBLIC_VAULT_URL` set (the EAS project env sets it for production and preview before this
+  merges; a build without one has no vault) and the `vault_reads` switch on. Each read module asks it
+  and, when on, calls the vault instead of PostgREST; off, nothing in the module changes. Every call
+  carries the session's own JWT and the expected-caller header, and a refusal is rethrown in the
+  shape the app's PostgREST handling reads (`<code> [code=<status>]`), so `isSessionMismatch` and the
+  refusal matchers hold. A 404 is the direct read's "nothing" (null, or an empty list).
+- **A missing switch row is off.** `KILL_SWITCH_KEYS` gains `vault_reads` and `vault_writes`;
+  `WHEN_ABSENT` replaces the old all-on default, so the three feature switches stay on when absent
+  and the two vault switches are off when absent, or when the server has no RPC, or before any read.
+  A stored copy from an older build has no vault keys and reads them as off.
+- **What moved.** The feed (`/entries`, the created cursor for paging back, `/entries/written`),
+  one entry, insights (the vault's RPC returns active rows; the mapper's `isInsightActive` filter
+  stays as a second guard), prompts, letters, Visits and self-finding practices (the RPC always
+  filters by kind, so there is no `unavailable` on this path), the system map's edges (opened
+  candidates, so the crisis check runs over text it could not see), the undoable merge, the
+  export (`POST /export`, so an export is complete for a sealed account), the import state's run
+  and suggestions, and the library: parts, persons, one part or person, an entry's parts and
+  people (off the vault's entry detail), findings, appearances by provenance, related parts.
+  The import's entries list stays direct (ids and statuses). Every list limit is clamped to the
+  vault's page (100); no screen asks for more today.
+- **Realtime stays a ping.** With the vault on, an entry-status notice refetches the row through
+  the vault instead of handing on the payload, whose plaintext columns are null for a sealed-only
+  value. Off, the payload is handed on synchronously, as before.
+- **Fingerprint.** `src/` only: no lockfile, `app.json`, `eas.json` or `package.json` change, so
+  this ships as an OTA. No new user-visible strings.
+
 ## Implementation notes (GOO-1034 PR1) — 2026-10-21: the vault's reads open sealed values, and the rest of the app's reads
 
 - **Every read opens.** The vault's reads now take the same codec as the export: the sealed codec
