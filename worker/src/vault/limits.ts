@@ -182,7 +182,8 @@ export class BodyBudget {
 }
 
 /** The paths that take a write body; every other path keeps the 16 KB read cap. */
-const WRITE_PATH = /^\/vault\/v1\/(entries(\/audio)?|visits|prompts\/[^/]+\/resolve|persons\/[^/]+\/relationship)$/;
+const WRITE_PATH =
+  /^\/vault\/v1\/(entries(\/audio)?|visits|prompts\/[^/]+\/resolve|persons\/[^/]+\/(relationship|rename|merge|delete)|parts\/[^/]+\/(rename|merge|delete)|part-merges\/[^/]+\/undo|part-suggestions\/[^/]+\/confirm)$/;
 
 /** The body cap for a request path (and query, which is ignored), read before anything else. */
 export function maxBodyBytesFor(url: string): number {

@@ -28,6 +28,9 @@ import { sharedKeyring } from "./shared-keyring.ts";
  * fails closed on one that will not, instead of taking the plaintext for what a prompt opened
  * through the shared keyring showed.
  *
+ * `at(version)` indexes and seals under one loaded version, for a write that must go under the row's
+ * own version (the vault's name edits, GOO-1145): null for a version not loaded, or while off.
+ *
  * `forOwner(owner)` is these keys for the same user, and off for another: a claim can move the
  * entry to another account while the stage runs, and nothing may be indexed or sealed under the
  * anonymous user's keys for the account that now owns the row.
@@ -47,6 +50,13 @@ export type NameDomain = "parts.name" | "persons.name";
 
 export type NameKeyring = Pick<Keyring, "currentKeys" | "liveVersions" | "keysFor">;
 
+/** Indexing and sealing under one key version. */
+export interface VersionKeys {
+  readonly version: number;
+  bidx(domain: NameDomain, name: string | null | undefined): Buffer | null;
+  sealText(ctx: FieldContext, value: string | null | undefined): Buffer | null;
+}
+
 export interface NameKeys {
   readonly userId: string;
   /** The version new values seal under, or null when off. */
@@ -55,6 +65,7 @@ export interface NameKeys {
   bidx(domain: NameDomain, name: string | null | undefined): Buffer | null;
   sealText(ctx: FieldContext, value: string | null | undefined): Buffer | null;
   readonly openerDeps: OpenerDeps;
+  at(version: number): VersionKeys | null;
   forOwner(owner: string): NameKeys;
   /** Zero the key copies. Idempotent. */
   release(): void;
@@ -84,6 +95,7 @@ function off(userId: string): NameKeys {
     bidx: () => null,
     sealText: () => null,
     openerDeps: { enabled: false },
+    at: () => null,
     forOwner: (owner) => (owner === userId ? keys : off(owner)),
     release: () => {},
   };
@@ -138,6 +150,15 @@ function on(
         if (source?.failure !== undefined) throw source.failure;
         throw new KeyNotPreloadedError();
       },
+    },
+    at: (version) => {
+      const keySet = all.get(version);
+      if (keySet === undefined || keySet.destroyed) return null;
+      return {
+        version,
+        bidx: (domain, name) => nameBlindIndex(keySet, domain, name),
+        sealText: (ctx, value) => (value === null || value === undefined ? null : sealText(keySet, ctx, value)),
+      };
     },
     forOwner: (owner) => (owner === userId ? keys : off(owner)),
     release: () => {

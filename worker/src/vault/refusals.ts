@@ -56,6 +56,25 @@ const REFUSAL_STATUS = {
   // Prompts and relationships.
   invalid_prompt_status: 422,
   person_not_found: 404,
+  // Name edits (GOO-1145 PR4c: rename, merge, undo, confirm, delete).
+  empty_part_name: 422,
+  invalid_part_name: 422,
+  empty_person_name: 422,
+  invalid_person_name: 422,
+  cannot_merge_self: 409,
+  cross_kind_merge: 409,
+  merged_name_collision: 409,
+  merge_not_found: 404,
+  primary_part_missing: 409,
+  undo_conflict: 409,
+  part_suggestion_refused_for_connector: 403,
+  suggestion_not_found: 404,
+  suggestion_not_open: 409,
+  suggestion_evidence_missing: 404,
+  // A sealed edit's row moved on before the RPC's lock; the route retries, then goes plaintext.
+  stale_key_version: 409,
+  stale_aliases: 409,
+  stale_name: 409,
   // Import (import_entries, parse_import_entry).
   import_refused_for_connector: 403,
   invalid_import_client_key: 422,

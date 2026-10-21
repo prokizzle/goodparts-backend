@@ -103,6 +103,8 @@ export class PostgrestClient {
     if (response.status === 400 && isDataException(parseOrNull(text))) throw new VaultHttpError(400, "invalid_request");
     if (response.status >= 500) throw new VaultHttpError(503, "upstream_unavailable");
     if (response.status < 200 || response.status >= 300) throw new VaultHttpError(502, "upstream_rejected");
+    // An RPC returning void answers 204 with no body (delete_part, delete_person).
+    if (response.status === 204 && text === "") return null;
     try {
       return JSON.parse(text) as unknown;
     } catch {

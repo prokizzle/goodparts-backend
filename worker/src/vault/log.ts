@@ -13,6 +13,14 @@ export interface VaultLogFields {
 
 export type VaultLog = (event: string, fields: VaultLogFields) => void;
 
+/**
+ * A fallback worth an alert, not only a log line (GOO-1121): a sealed write the vault gave up on
+ * and sent as plaintext. `code` is the refusal that caused it, and the only thing sent: no uid (the
+ * scrub policy treats it as sensitive, and the other sealed paths send none) and never content.
+ * The production reporter is Sentry (http.ts); tests capture it.
+ */
+export type VaultReport = (code: string) => void;
+
 export const defaultVaultLog: VaultLog = (event, fields) => {
   const picked: { uid?: string; code?: string } = {};
   if (typeof fields.uid === "string") picked.uid = fields.uid;

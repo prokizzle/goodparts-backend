@@ -3,7 +3,7 @@ import { nameBlindIndex } from "../../crypto/blind-index.ts";
 import { KeyNotFoundError } from "../../crypto/errors.ts";
 import { openText, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
-import { type NameKeyring, loadNameKeys } from "../../sealing/name-keys.ts";
+import { type NameKeyring, loadNameKeys, resetNameKeysReportsForTests } from "../../sealing/name-keys.ts";
 import { openerFor, resetOpenerReportsForTests, SealingKeysUnavailableError } from "../../sealing/opener.ts";
 import { FIXED_DEK, USER_A, USER_B } from "../crypto/fakes.ts";
 
@@ -111,6 +111,27 @@ describe("loadNameKeys", () => {
     expect(() => keys.sealText(NAME, "x")).toThrow();
     const opener = await openerFor(USER_A, [sealed], keys.openerDeps);
     expect(opener.text(NAME, sealed, "plaintext")).toBe("plaintext");
+  });
+
+  it("at(version) indexes and seals under any loaded version, for a row sealed under an older one (GOO-1145)", async () => {
+    const { ring } = keyring([v2, v1], v2);
+    const keys = await loadNameKeys(USER_A, { enabled: true, keyring: ring });
+    const older = keys.at(1);
+    expect(older?.version).toBe(1);
+    expect(older?.bidx("parts.name", "The Planner")).toEqual(nameBlindIndex(v1, "parts.name", "The Planner"));
+    const sealed = older?.sealText(NAME, "The Planner") as Buffer;
+    expect(openText(v1, NAME, sealed)).toBe("The Planner");
+    expect(older?.sealText(NAME, null)).toBeNull();
+    expect(keys.at(3)).toBeNull();
+    keys.release();
+    expect(keys.at(1)).toBeNull();
+  });
+
+  it("at(version) has nothing while off or unavailable", async () => {
+    expect((await loadNameKeys(USER_A, { enabled: false })).at(1)).toBeNull();
+    const failing = await loadNameKeys(USER_A, { enabled: true, keyring: keyring([], null).ring });
+    expect(failing.at(1)).toBeNull();
+    resetNameKeysReportsForTests();
   });
 
   it("forOwner keeps the keys for the same user, and turns them off for another", async () => {

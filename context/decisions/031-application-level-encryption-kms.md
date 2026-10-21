@@ -734,6 +734,38 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1145 PR4c) — 2026-10-21: the dark vault routes for the name edits
+
+- **Eight routes, dark.** `POST /vault/v1/parts/:id/{rename,merge,delete}`,
+  `/vault/v1/part-merges/:id/undo`, `/vault/v1/part-suggestions/:id/confirm` and
+  `/vault/v1/persons/:id/{rename,merge,delete}` (worker/src/vault/name-edits.ts). Behind
+  `VAULT_ENABLED` like every vault route, called by no client until GOO-1034's write PR. No app
+  changed.
+- **The vault seals what SQL will write.** The five routes that write a name load the caller's keys
+  (`loadNameKeys`, before the RPC's account lock), read the rows the edit touches through PostgREST
+  as the caller, run the RPC's plaintext checks with its codes, and compute the name and alias list
+  the SQL will store (name-forms.ts mirrors the SQL rules, with `Intl.Collator("en-US")` for the
+  database collation). They seal under the row's own key version (`NameKeys.at(version)`), index the
+  new name under every live version for the probes, and send the alias list in plaintext too for the
+  RPC's `stale_aliases` check. The mention name (`entry_parts.name`, `entry_persons.name`) is one
+  ciphertext for every mention, since the AAD binds a value to its column, owner and version, not
+  its row. A merge also sends the survivor's name as the vault read it, as `p_survivor_name`, for the
+  RPC's `stale_name` check (persons: PR4b, review of #1136; parts: #1137). A confirm seals the suggestion's name and
+  description after opening them (the sealed codec while sealing is on), so a sealed-only suggestion
+  confirms too.
+- **Stale: retry once, then plaintext.** A `40001 stale_key_version`, `stale_aliases` or `stale_name`
+  is read again and sent once more; a second refusal, or keys that are off or cannot be had, sends the edit
+  through the plaintext twin and logs `name_edit_plaintext_fallback` with the code only. The seal
+  guard then drops the stale sealed copies and the sealer reseals, as for an app call today. That
+  fallback ends with the plaintext columns at step 15, when the route refuses instead.
+- **undo_merge, delete_part and delete_person pass through.** They take nothing sealed from the
+  client. `delete_part` and `delete_person` return void, which PostgREST answers with 204 and no
+  body; the client now reads that as null.
+- **Verified against the real RPCs.** `vault-name-edits.integration.test.ts` runs the routes over a
+  PostgREST stand-in on the local database: every edit goes through sealed with no fallback, the
+  alias lists clear `stale_aliases` (shared-canonical spellings, an alias that canonicalizes to
+  nothing, relationship qualifiers), and the sealed values open to what SQL wrote.
+
 ## Implementation notes (GOO-1145 PR4b) — 2026-10-21: the person name edits take sealed forms
 
 - **Two sealed forms, as in PR4a.** `rename_person_sealed` and `merge_persons_sealed` hold the

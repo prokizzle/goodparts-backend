@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-21 — Dark vault routes for the name edits (GOO-1145 PR4c)
+
+- Worker: eight vault routes for rename, merge, undo, confirm and delete of parts and persons
+  (`vault/name-edits.ts`), dark behind `VAULT_ENABLED`. The five that write a name seal the name,
+  aliases, indexes, description or summary and the mentions' name under the row's own key version
+  (`NameKeys.at`) and send them to the sealed RPCs with the plaintext; a merge also sends the
+  survivor's name as read (`p_survivor_name`, the `stale_name` check of PR4b and #1137). A
+  stale refusal is retried once, then the plaintext twin is called and logged by code. `name-forms.ts` mirrors the SQL's
+  name and alias rules. The PostgREST client reads a 204 as null. Unit tests (name-forms,
+  name-edits, name-keys, the body caps) and an integration test over the real RPCs.
+
 ## 2026-10-21 — reconcile_person's 10-argument overload is dropped (GOO-1157)
 
 - Migration `drop_reconcile_person_10arg`: drops `public.reconcile_person(uuid, text, mention_kind,

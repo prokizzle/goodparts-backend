@@ -25,7 +25,8 @@ import {
   startLimiterSweep,
   VAULT_LIMITS,
 } from "./limits.ts";
-import { defaultVaultLog, type VaultLog } from "./log.ts";
+import { captureError } from "../sentry.ts";
+import { defaultVaultLog, type VaultLog, type VaultReport } from "./log.ts";
 import { PostgrestClient } from "./postgrest.ts";
 import { createVaultHandler, type VaultHead, type VaultResponse } from "./routes.ts";
 
@@ -37,6 +38,7 @@ export interface VaultOverrides {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly log?: VaultLog;
+  readonly report?: VaultReport;
   /** Each defaults to its VAULT_LIMITS value. */
   readonly bodyLimits?: Partial<BodyLimits>;
 }
@@ -192,6 +194,11 @@ export function vaultRoute(vault: VaultNodeHandler | null, url: string | undefin
   return vault && url?.startsWith("/vault/") ? vault : null;
 }
 
+/** A plaintext fallback, to Sentry: the code as the error and the tag, nothing else. */
+const defaultVaultReport: VaultReport = (code) => {
+  captureError(new Error(`vault_plaintext_fallback:${code}`), { vault_fallback: code }, "warning");
+};
+
 export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}): VaultNodeHandler | null {
   if (!isVaultEnabled(env)) return null;
   const config = readVaultConfig(env);
@@ -221,6 +228,7 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
     limiters,
     now,
     log,
+    report: overrides.report ?? defaultVaultReport,
   });
 
   return (req, res) => {

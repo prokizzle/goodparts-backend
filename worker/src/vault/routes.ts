@@ -11,6 +11,7 @@
  *   GET  /vault/v1/visits           list_visits RPC             ?limit&part_id&kind
  *   POST /vault/v1/export           export_account_data_sealed  body: {} or empty (opened, export.ts)
  *   POST, the writes                see writes.ts               body: a JSON object
+ *   POST, the name edits            see name-edits.ts           body: a JSON object
  *
  * Order per request: per-IP bucket, route match (an unknown path is the same bare 404 as any
  * unknown worker route), body checks, bearer verification, per-`sub` bucket (and the export or
@@ -34,7 +35,7 @@ import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.ts";
 import { invalidRequest, VaultHttpError } from "./errors.ts";
 import { openExport } from "./export.ts";
 import { maxBodyBytesFor, parseLimit, type VaultLimiters, vaultPathname } from "./limits.ts";
-import type { VaultLog } from "./log.ts";
+import type { VaultLog, VaultReport } from "./log.ts";
 import type { PostgrestClient } from "./postgrest.ts";
 import {
   ENTRIES_QUERY,
@@ -50,6 +51,8 @@ import {
   VISIT_SHAPE,
 } from "./queries.ts";
 import { isJsonObject, type JsonObject, uuidOrInvalid } from "./write-bodies.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { createNameEditActions } from "./name-edits.ts";
 import { createWriteActions, EXPECTED_CALLER_HEADER, type WriteAction } from "./writes.ts";
 
 export interface VaultRequest {
@@ -101,9 +104,16 @@ export interface VaultDeps {
    * codec here while sealing is on, before its reads switch over; defaults to `codec`.
    */
   readonly exportCodec?: FieldCodec;
+  /**
+   * The caller's name keys for the name edits (GOO-1145, name-edits.ts); off while sealing is off.
+   * Defaults to loadNameKeys. The edits open sealed-only values with `exportCodec`.
+   */
+  readonly nameKeys?: (userId: string) => Promise<NameKeys>;
   readonly limiters: VaultLimiters;
   readonly now: () => number;
   readonly log: VaultLog;
+  /** Reports a plaintext fallback to Sentry by code (name-edits.ts). Defaults to nothing. */
+  readonly report?: VaultReport;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -176,6 +186,13 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   /** Admissions this handler issued, with their route and whether its bucket is spent. */
   const issued = new WeakMap<Admission, { readonly route: Route; routeBucketTaken: boolean }>();
   const writes = createWriteActions(postgrest, codec);
+  const names = createNameEditActions({
+    postgrest,
+    opener: exportCodec,
+    loadKeys: deps.nameKeys ?? ((userId) => loadNameKeys(userId)),
+    log: deps.log,
+    report: deps.report ?? (() => {}),
+  });
 
   function list<K extends CursorKind>(query: ListQuery<K>): Action {
     return async ({ caller, params, nowIso }) => {
@@ -249,6 +266,14 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     "/vault/v1/export": { POST: { params: [], action: exportAccount, body: "empty", bucket: "export" } },
   };
 
+  /** A POST on a path with a uuid, the action given that id. */
+  function nameEditRoute(
+    pattern: RegExp,
+    action: WriteAction,
+  ): [readonly [RegExp, (id: () => string) => Routes]] {
+    return [[pattern, (id) => ({ POST: { ...write(action), action: (ctx) => action({ ...ctx, id: id() }) } })]];
+  }
+
   /** Paths with a uuid in them; a non-uuid there is 400 once the caller is verified. */
   const idRoutes: ReadonlyArray<readonly [RegExp, (id: () => string) => Routes]> = [
     [/^\/vault\/v1\/entries\/([^/]+)$/, (id) => ({ GET: read((ctx) => entryDetail(id())(ctx)) })],
@@ -256,6 +281,14 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
       /^\/vault\/v1\/prompts\/([^/]+)\/resolve$/,
       (id) => ({ POST: { ...write(writes.resolvePrompt), action: (ctx) => writes.resolvePrompt({ ...ctx, id: id() }) } }),
     ],
+    ...nameEditRoute(/^\/vault\/v1\/parts\/([^/]+)\/rename$/, names.renamePart),
+    ...nameEditRoute(/^\/vault\/v1\/parts\/([^/]+)\/merge$/, names.mergeParts),
+    ...nameEditRoute(/^\/vault\/v1\/parts\/([^/]+)\/delete$/, names.deletePart),
+    ...nameEditRoute(/^\/vault\/v1\/part-merges\/([^/]+)\/undo$/, names.undoMerge),
+    ...nameEditRoute(/^\/vault\/v1\/part-suggestions\/([^/]+)\/confirm$/, names.confirmPartSuggestion),
+    ...nameEditRoute(/^\/vault\/v1\/persons\/([^/]+)\/rename$/, names.renamePerson),
+    ...nameEditRoute(/^\/vault\/v1\/persons\/([^/]+)\/merge$/, names.mergePersons),
+    ...nameEditRoute(/^\/vault\/v1\/persons\/([^/]+)\/delete$/, names.deletePerson),
     [
       /^\/vault\/v1\/persons\/([^/]+)\/relationship$/,
       (id) => ({
