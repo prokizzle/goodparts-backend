@@ -12,8 +12,9 @@ import { newestCheckValues, newestFunctionBody, quoted, readMigrations } from '.
 const migrations = readMigrations(new URL('../supabase/migrations/', import.meta.url));
 
 function createVisitStances() {
-  const check = /p_stance\s+not\s+in\s*\(([^)]*)\)/i.exec(newestFunctionBody(migrations, 'create_visit'));
-  assert.ok(check, 'create_visit no longer checks p_stance against a list');
+  // GOO-1121 11b-3: create_visit's body is create_visit_sealed; the twin only delegates to it.
+  const check = /p_stance\s+not\s+in\s*\(([^)]*)\)/i.exec(newestFunctionBody(migrations, 'create_visit_sealed'));
+  assert.ok(check, 'create_visit_sealed no longer checks p_stance against a list');
   return quoted(check[1]);
 }
 

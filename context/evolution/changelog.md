@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21 — Visits and relationship edits take sealed forms (GOO-1121 11b-3)
+
+- Migration: `create_visit_sealed` and `update_person_relationship_sealed` store the vault's sealed
+  label, note and relationship beside the plaintext SQL writes, a copy exactly where a plaintext is
+  written, under the Visit's form version or the person's own; the plaintext twins call them with no
+  sealed form. pgTAP `sealed_visits_relationships_test.sql` (24); the grant surface, app-guard
+  coverage and RPC matrix updated.
+
 ## 2026-10-21 — The import takes sealed forms (GOO-1121 11b-2)
 
 - Migration: `import_entries_sealed` stores the vault's sealed transcript for every imported entry

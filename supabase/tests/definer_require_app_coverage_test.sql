@@ -89,6 +89,7 @@ select set_eq(
     'confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)',
     'consume_mcp_entry_read()',
     'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)',
+    'create_visit_sealed(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid,integer,bytea,bytea)',
     'delete_entry(uuid)',
     'delete_part(uuid)',
     'delete_person(uuid)',
@@ -134,6 +135,7 @@ select set_eq(
     'system_edges_for_part(uuid)',
     'undo_merge(uuid)',
     'update_person_relationship(uuid,text)',
+    'update_person_relationship_sealed(uuid,text,integer,bytea)',
     'verify_entry_deleted(uuid)'
   ],
   'GoodParts-only: the journal, parts, persons, merges, visits, prompts, suggestions, system edges, '

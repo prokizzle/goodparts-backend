@@ -772,6 +772,27 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   modes. `suggest-parts-seal-only.integration.test.ts`: the open and the confirmed suggestion, in
   sync, tainted and keys-down. pgTAP `model_outputs_sealed_only_test.sql`. `in-sync-run-untainted`
   stays green.
+## Implementation notes (GOO-1121 11b-3) — 2026-10-21: Visits and relationship edits take sealed forms
+
+- **Two sealed forms, under new names.** `create_visit_sealed` and
+  `update_person_relationship_sealed` hold the bodies; `create_visit` and
+  `update_person_relationship` call them with no sealed form and keep their signatures, grants and
+  behaviour.
+- **A sealed copy exactly where a plaintext is written.** The vault seals the trimmed label, note or
+  relationship; a copy for a value SQL trims to nothing, or a plaintext with no copy, is
+  `22023 sealed_form_incomplete`, checked after the plaintext checks so a refusal keeps its code. A
+  Visit is a new row and takes the form's key version, none when it has no text; a person keeps
+  their own version (`40001 stale_key_version` otherwise), and a clear sends no copy and drops the
+  stored one with the plaintext.
+- **The relationship edit reads before it writes.** The twin's single atomic UPDATE guarded against
+  a concurrent delete; since GOO-1140 both this RPC and `delete_person` take the account lock first,
+  so a `select ... for update` of the version is safe, and NOT FOUND still covers not-mine and
+  deleted alike.
+- **No plaintext echo here.** Neither value is resolved from another row, so nothing can move
+  between the vault's read and the lock; the only check is the form's shape.
+- **GOO-1122's seal requests stay.** On the plaintext path they still have the sealer seal the row
+  at once; on the sealed path the request finds nothing pending.
+
 ## Implementation notes (GOO-1121 11b-2) — 2026-10-21: the import takes sealed forms
 
 - **One sealed form, under a new name.** `import_entries_sealed` holds the body; `import_entries`

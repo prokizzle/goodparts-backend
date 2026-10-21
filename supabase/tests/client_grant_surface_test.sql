@@ -297,6 +297,9 @@ select set_eq(
        -- GOO-607: part_visits has no client table privileges; these are its only doors. The
        -- create is gated on collection withdrawal, the list is a read and stays open.
        ('create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)', 'authenticated'),
+       -- GOO-1121 11b-3: the sealed forms of the Visit and the relationship edit, for the vault's routes (11b-4).
+       ('create_visit_sealed(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid,integer,bytea,bytea)', 'authenticated'),
+       ('update_person_relationship_sealed(uuid,text,integer,bytea)', 'authenticated'),
        -- GOO-706: p_kind (20260926000011) replaced the two-argument list_visits; no overload.
        ('list_visits(uuid,integer,text)',                         'authenticated'),
        ('rename_part(uuid,text)',                            'authenticated'),
