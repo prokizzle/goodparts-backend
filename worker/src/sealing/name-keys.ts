@@ -2,9 +2,10 @@ import { nameBlindIndex } from "../crypto/blind-index.ts";
 import { type FieldContext, sealText } from "../crypto/field.ts";
 import type { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
+import { type ClaimSourcesReader, listedClaimSources } from "./claim-sources.ts";
 import { isSealingEnabled } from "./enabled.ts";
 import { failureCode } from "./failure-code.ts";
-import { KeyNotPreloadedError, type OpenerDeps } from "./opener.ts";
+import { isPermanentKeyFailure, KeyNotPreloadedError, type OpenerDeps } from "./opener.ts";
 import { sharedKeyring } from "./shared-keyring.ts";
 
 /**
@@ -34,6 +35,12 @@ import { sharedKeyring } from "./shared-keyring.ts";
  * The keys are the caller's own copies (KeySet.clone, as in preload.ts): the keyring's LRU zeroes
  * its sets on eviction, which another job's load can trigger while the stage waits on its lock.
  * `release()` zeroes the copies; call it in a `finally` around the locked work.
+ *
+ * `openerDeps` also serves copies of each listed claim source's live keys (GOO-1158): a claimed
+ * row read under the lock before its rekey holds values under its source's key (GOO-1154), and
+ * the opener tries those after the user's own. Never created (liveVersions and keysFor). A key
+ * of a source that cannot be had is left out, and a read asking for it gets the load's own
+ * failure, so a strict read tells one that may pass from one that is gone for good.
  */
 
 export type NameDomain = "parts.name" | "persons.name";
@@ -56,6 +63,8 @@ export interface NameKeys {
 export interface NameKeysDeps {
   readonly enabled?: boolean;
   readonly keyring?: NameKeyring;
+  /** How the claim sources are read; none when a keyring is injected and this is not. */
+  readonly readClaimSources?: ClaimSourcesReader;
 }
 
 const reported = new Set<string>();
@@ -96,7 +105,18 @@ function unavailable(userId: string, cause: unknown): NameKeys {
   return keys;
 }
 
-function on(userId: string, current: KeySet, all: ReadonlyMap<number, KeySet>): NameKeys {
+/** One claim source's key copies by version, and the first failure that may pass, if any. */
+interface SourceKeys {
+  readonly keys: ReadonlyMap<number, KeySet>;
+  readonly failure: unknown;
+}
+
+function on(
+  userId: string,
+  current: KeySet,
+  all: ReadonlyMap<number, KeySet>,
+  sources: ReadonlyMap<string, SourceKeys> = new Map(),
+): NameKeys {
   const ordered = [current, ...[...all.values()].filter((k) => k.version !== current.version)];
   const keys: NameKeys = {
     userId,
@@ -107,15 +127,22 @@ function on(userId: string, current: KeySet, all: ReadonlyMap<number, KeySet>): 
     sealText: (ctx, value) => (value === null || value === undefined ? null : sealText(current, ctx, value)),
     openerDeps: {
       enabled: true,
+      claimSources: [...sources.keys()],
       keysFor: async (id, version) => {
-        const keySet = id === userId ? all.get(version) : undefined;
-        if (keySet === undefined || keySet.destroyed) throw new KeyNotPreloadedError();
-        return keySet;
+        const source = id === userId ? undefined : sources.get(id);
+        const keySet = id === userId ? all.get(version) : source?.keys.get(version);
+        if (keySet !== undefined) {
+          if (keySet.destroyed) throw new KeyNotPreloadedError();
+          return keySet;
+        }
+        if (source?.failure !== undefined) throw source.failure;
+        throw new KeyNotPreloadedError();
       },
     },
     forOwner: (owner) => (owner === userId ? keys : off(owner)),
     release: () => {
       for (const keySet of all.values()) keySet.destroy();
+      for (const source of sources.values()) for (const keySet of source.keys.values()) keySet.destroy();
     },
   };
   return keys;
@@ -134,19 +161,54 @@ export async function loadNameKeys(userId: string, deps: NameKeysDeps = {}): Pro
   try {
     const current = await loadCopy(() => ring.currentKeys(userId));
     const all = new Map<number, KeySet>([[current.version, current]]);
+    let sources: ReadonlyMap<string, SourceKeys>;
     try {
       for (const version of await ring.liveVersions(userId)) {
         if (!all.has(version)) all.set(version, await loadCopy(() => ring.keysFor(userId, version)));
       }
+      sources = await loadSourceKeys(userId, ring, deps);
     } catch (err) {
       for (const keySet of all.values()) keySet.destroy();
       throw err;
     }
-    return on(userId, current, all);
+    return on(userId, current, all, sources);
   } catch (err) {
     report(err);
     return unavailable(userId, err);
   }
+}
+
+/**
+ * Copies of each listed claim source's live keys (GOO-1158). A version that fails leaves the
+ * others to load; the source's first failure that may pass (else its first) is kept for the reads
+ * that ask for a missing key. A failed read of the sources throws, like one of the user's own
+ * versions: the caller's reads then get that failure.
+ */
+async function loadSourceKeys(userId: string, ring: NameKeyring, deps: NameKeysDeps): Promise<ReadonlyMap<string, SourceKeys>> {
+  const read = deps.readClaimSources ?? (deps.keyring === undefined ? listedClaimSources : async () => []);
+  const sources = new Map<string, SourceKeys>();
+  for (const id of await read(userId)) {
+    const keys = new Map<number, KeySet>();
+    let failure: unknown;
+    const note = (err: unknown) => {
+      if (failure === undefined || (isPermanentKeyFailure(failure) && !isPermanentKeyFailure(err))) failure = err;
+    };
+    let versions: readonly number[] = [];
+    try {
+      versions = await ring.liveVersions(id);
+    } catch (err) {
+      note(err);
+    }
+    for (const version of versions) {
+      try {
+        keys.set(version, await loadCopy(() => ring.keysFor(id, version)));
+      } catch (err) {
+        note(err);
+      }
+    }
+    sources.set(id, { keys, failure });
+  }
+  return sources;
 }
 
 /** For tests: forget what was reported. */

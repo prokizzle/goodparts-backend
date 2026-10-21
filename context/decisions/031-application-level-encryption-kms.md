@@ -1087,6 +1087,42 @@ effect of GOO-1146 PR-B. Nothing is sealed-only in production yet.
   destination's rows (the step-15 worker fold), or the nested `*_enc` in a
   `part_merge_history.snapshot`.
 
+## Implementation notes (GOO-1158) — 2026-10-20: a claimed row reads under its source's key before the rekey
+
+Between a claim and its rekey, a row listed in `private.claim_sealed_reowns` holds sealed values
+under the anonymous source's key (GOO-1154), and the AAD binds the owner, so the claimer's keys
+never open them. Every read of such a row fell back to its plaintext and marked the run tainted
+(GOO-1146), so a run in that window wrote its answers sealed-only on data that was fully in sync.
+The window is one worker pass, or as long as a refused or blocked rekey lasts. Found reviewing
+GOO-1155 against GOO-1154; option (a), the coordinator's technical call on 2026-10-20.
+
+- **The opener tries the listed sources' keys** (`sealing/claim-sources.ts`, `opener.ts`): the
+  user's own key at the header's version first, then each listed source's at that version. The
+  AAD still binds owner, table, column and version, so a value opens only under the key that
+  sealed it for that column: another account's ciphertext, a listed source's included when it
+  was copied into the wrong column, never opens. `read()` is unchanged: a source-opened value
+  equal to its plaintext marks nothing, a divergent one marks, as for the user's own values.
+- **Where the sources come from.** `openerFor` reads them (`select distinct source_id ... where
+  destination_id = $1`, on `claim_sealed_reowns_destination_idx`) when it loads keys from the
+  keyring, the stage reads' path. Deps that serve preloaded keys carry them instead, so nothing
+  is queried under a lock: `preloadedOpenerDeps` copies the sources' keys at the probed versions,
+  and `loadNameKeys` copies each source's live versions, before the lock, and both destroy the
+  copies on `release()`. Keys come from `keysFor` and `liveVersions`, never `currentKeys`, so no
+  key is created for a source. A source without a key at a version (not found, shredded) is left
+  out, even under `strictKeys`: its values read as any unopenable value does, as before this
+  change. A source key, or the list read, that fails for a reason that may pass is strict like
+  the user's own (GOO-1139): `openerFor` throws `SealingKeysUnavailableError` under `strictKeys`,
+  and the preloaded deps keep each source's failure for the read that asks for its missing key, so
+  the echo check retries the entry rather than failing closed. One version's failure leaves a
+  source's other versions to load. The review of #1132 asked for both.
+- **Writes are unchanged.** A tainted answer still seals under the claimer's current key, and the
+  reseal's destination fallback opens it.
+- **Tests.** `opener-claim-sources.test.ts` (in sync, divergent, a stranger's value, no sources,
+  strict, a failed read, preload and name-keys copies, source keys that fail for now). `claimed-run-untainted.integration.test.ts`
+  claims an in-sync sealed account and runs an entry and its post-enrichment before the rekey:
+  nothing is marked and every answer is plaintext. On the previous opener the same run marked
+  155 times.
+
 ## Implementation notes (GOO-1132) — 2026-10-19: step 14b, the claim's folds without plaintext
 
 Per-user blind indexes cannot match one account's names against another's, so the claim's three

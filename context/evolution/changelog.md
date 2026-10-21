@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-20 — A claimed row reads under its source's key before the rekey (GOO-1158)
+
+- Worker: the opener tries each listed claim source's key after the user's own
+  (`sealing/claim-sources.ts`), so a claimed row read between the claim and its rekey opens and,
+  in sync, marks no taint; a divergent value still marks, and the AAD still refuses any other
+  owner's ciphertext. `preloadedOpenerDeps` and `loadNameKeys` copy the sources' keys before the
+  lock and destroy them on release; a version that fails leaves the others to load. A source key
+  (or the source list) that fails for a reason that may pass is strict like the user's own: a
+  `strictKeys` read throws `SealingKeysUnavailableError`, so the echo check retries instead of
+  failing closed; a key gone for good still falls back. No migration.
+- Tests: `opener-claim-sources.test.ts` (17), `claimed-run-untainted.integration.test.ts` (a full
+  run on a claimed account before its rekey marks nothing; 155 marks on the previous opener).
+
 ## 2026-10-20 — A claim carries the source's pending name_events (GOO-1132)
 
 - Migration `claim_carries_name_events`: `claim_anonymous_data` re-owns the source's

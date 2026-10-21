@@ -5,6 +5,7 @@ import { type FieldContext, openText, open as openField, readKeyVersion } from "
 import type { KeySet } from "../crypto/keyset.ts";
 import { captureError } from "../sentry.ts";
 import { decodeHalfvec } from "../vector-search.ts";
+import { type ClaimSourcesReader, listedClaimSources } from "./claim-sources.ts";
 import { isSealingEnabled } from "./enabled.ts";
 import { failureCode } from "./failure-code.ts";
 import { sharedKeyring } from "./shared-keyring.ts";
@@ -65,6 +66,16 @@ export interface OpenerDeps {
    * never marks the taint scope (taint.ts, GOO-1146). Default true.
    */
   readonly taints?: boolean;
+  /**
+   * The accounts a claim moved listed rows from into this user, not resealed yet (GOO-1158). Their
+   * keys are tried after the user's own, so a claimed row read before its rekey opens to its value
+   * (an in-sync one marks no taint). Deps that serve preloaded keys set it, so no read under a lock
+   * queries for it. Otherwise openerFor reads it itself (claim-sources.ts) when it loads keys from
+   * the keyring, and takes none when `keysFor` is injected.
+   */
+  readonly claimSources?: readonly string[];
+  /** For tests: how openerFor reads the claim sources when `claimSources` is not given. */
+  readonly readClaimSources?: ClaimSourcesReader;
 }
 
 /** Raised inside the transaction for a key that was not loaded before it; the opener reports it once. */
@@ -158,21 +169,36 @@ function headerVersion(field: Uint8Array): number | null {
   }
 }
 
-function makeOpener(keys: ReadonlyMap<number, KeySet>, keyless = false, taintsReads = true): ContentOpener {
+function makeOpener(
+  keys: ReadonlyMap<number, KeySet>,
+  keyless = false,
+  taintsReads = true,
+  sourceKeys: ReadonlyMap<number, readonly KeySet[]> = new Map(),
+): ContentOpener {
   let unreadable = 0;
   let unopened = 0;
 
-  /** The opened bytes decoded, or null when anything along the way fails. */
+  /**
+   * The opened bytes decoded, or null when anything along the way fails. The user's key at the
+   * header's version first, then each claim source's (GOO-1158): the AAD binds the owner, so a
+   * value opens only under the key that sealed it for that column, and a failure is reported only
+   * when none does.
+   */
   function tryOpen<T>(ctx: FieldContext, sealed: Uint8Array, decode: (keySet: KeySet) => T): T | null {
     const version = headerVersion(sealed);
-    const keySet = version === null ? undefined : keys.get(version);
-    if (keySet === undefined) return null;
-    try {
-      return decode(keySet);
-    } catch (err) {
-      report(`open failed on ${ctx.table}.${ctx.column}`, err);
-      return null;
+    if (version === null) return null;
+    const own = keys.get(version);
+    const candidates = [...(own === undefined ? [] : [own]), ...(sourceKeys.get(version) ?? [])];
+    let failure: unknown;
+    for (const keySet of candidates) {
+      try {
+        return decode(keySet);
+      } catch (err) {
+        failure ??= err;
+      }
     }
+    if (failure !== undefined) report(`open failed on ${ctx.table}.${ctx.column}`, failure);
+    return null;
   }
 
   /**
@@ -257,7 +283,40 @@ export async function openerFor(
       if (deps.strictKeys && !isPermanentKeyFailure(err)) throw new SealingKeysUnavailableError(failureCode(err));
     }
   }
-  return makeOpener(keys, false, deps.taints ?? true);
+  const sourceKeys = new Map<number, KeySet[]>();
+  if (versions.size > 0) {
+    for (const source of await claimSourcesFor(userId, deps)) {
+      for (const version of versions) {
+        // A source with no key at this version, or one shredded, is simply not tried: its values
+        // then read as any unopenable value does. A failure that may pass is strict like the
+        // user's own: a claimed name left unopened would fail the echo check closed (echo.ts).
+        try {
+          const keySet = await keysFor(source, version);
+          sourceKeys.set(version, [...(sourceKeys.get(version) ?? []), keySet]);
+        } catch (err) {
+          if (deps.strictKeys && !isPermanentKeyFailure(err)) throw new SealingKeysUnavailableError(failureCode(err));
+        }
+      }
+    }
+  }
+  return makeOpener(keys, false, deps.taints ?? true, sourceKeys);
+}
+
+/**
+ * The claim sources an opener for `userId` also tries (GOO-1158): the deps' own, else read when
+ * the keys come from the keyring, else none. A failed read is reported and reads as none, which
+ * leaves a claimed row unopenable, as before; under `strictKeys` it throws, as a key would.
+ */
+async function claimSourcesFor(userId: string, deps: OpenerDeps): Promise<readonly string[]> {
+  if (deps.claimSources !== undefined) return deps.claimSources;
+  if (deps.keysFor !== undefined && deps.readClaimSources === undefined) return [];
+  try {
+    return await (deps.readClaimSources ?? listedClaimSources)(userId);
+  } catch (err) {
+    report("claim sources unavailable", err);
+    if (deps.strictKeys) throw new SealingKeysUnavailableError(failureCode(err));
+    return [];
+  }
 }
 
 /** For tests: forget what was reported. */
