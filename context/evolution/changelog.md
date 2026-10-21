@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-21 — The plan for turning the vault on in production (GOO-1166)
+
+- Docs: `worker/aws/README.md` gains "Switching the vault on", a checklist with a rollback per
+  step. It covers each variable `readVaultConfig` needs, how the host gets its environment, and
+  which variables are missing today: `VAULT_ENABLED` and `SUPABASE_ANON_KEY`. It records that
+  the vault needs no new KMS key, key version or IAM. The order is config and release, a smoke
+  test as a test account, `vault_reads`, PR3, then `vault_writes`. Decision 031 records what is
+  left to Nick. No production change.
+
 ## 2026-10-21 — The vault's write routes send the sealed forms (GOO-1121 11b-4)
 
 - Worker: with the caller's keys, the entry, letter, audio-letter, Visit, relationship and import

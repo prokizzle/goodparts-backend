@@ -254,6 +254,170 @@ To switch back, set `shadow` and release again. Both modes write the same rows.
 but leaves the key and table in place, because both are retained. A key scheduled for deletion
 can be recovered with `cancel-key-deletion` during its 30-day window.
 
+### Switching the vault on (GOO-1166, decision 031 steps 7 and 13)
+
+The vault routes (`/vault/v1/*`) ship in every image since GOO-1034 PR1, but the worker mounts
+them only when `VAULT_ENABLED` is exactly `true` (`src/vault/config.ts`). Until then they answer
+the worker's bare 404. Each step below is a production change and needs Nick's approval. Do
+them in this order. Each step has its own rollback.
+
+**What the vault reads from its environment.** `createVaultFromEnv` (`src/vault/http.ts`) runs at
+boot:
+
+| Variable | Rule | Production today (read 2026-10-21) |
+|---|---|---|
+| `VAULT_ENABLED` | exactly `true`, or the vault stays off | absent |
+| `SUPABASE_URL` | a bare `https` origin, no path or query | in `runtime.json` `environment` |
+| `SUPABASE_ANON_KEY` | non-empty; sent only as PostgREST's `apikey` | absent: not in `environment`, not in SSM |
+| `CONTENT_SEALING_ENABLED` | the vault opens and seals only while this is `true` | `true` in `environment` |
+
+There is no JWT secret: tokens are verified with ES256 against the project's JWKS
+(`${SUPABASE_URL}/auth/v1/.well-known/jwks.json`). The keyring is the process keyring the
+sealing sweeps already use. With `VAULT_ENABLED=true`, a missing or malformed value throws
+`VaultConfigError` at boot. The release's health check then fails and `host-release.sh` stops
+the new worker. The queue stops with it, so check the two lines before releasing.
+
+**How the host gets its environment.** `deploy.mjs` sends `host-release.sh` and `runtime.json`
+to the host through `AWS-RunShellScript`. On `activate`, the script passes every
+`runtime.json` `environment` entry to the container as-is. It also fetches
+`/goodparts-worker/<NAME>` from SSM for every name in `secrets`. A missing or empty parameter
+aborts the release before the running worker is stopped. The stack (`infrastructure.yaml`) sets
+no container environment. Its parameters are only `VpcId`, `PublicSubnetId`, `WorkerDomain`
+and `AmiId`. The container's environment is fixed when it is created, so any change here is a
+code release.
+
+SSM holds 11 `SecureString` parameters under `/goodparts-worker/`. Their names match the 11 in
+`secrets` exactly, and none is vault-specific. This was read from `describe-parameters`
+metadata, never values. The deployment role cannot call `ssm:DescribeParameters`.
+
+**Keys and IAM: nothing new.** The vault opens and seals with the same KMS calls and DynamoDB
+items as the sealing sweeps. That means `kms:Decrypt` and `kms:GenerateDataKey` on
+`alias/goodparts-content`, with the `user-dek` encryption context, plus
+`GetItem`/`PutItem`/`UpdateItem` on `goodparts-user-keys`. `HostRole` already has
+`GoodPartsContentKey` attached, beside `GoodPartsWorkerRuntime`, `GoodPartsWorkerSsmCore` and
+`GoodPartsBedrockInvoke`. The table is `ACTIVE` with deletion protection, and it holds items
+because sealing is live. The vault runs in the same container on `Host`, so the key policy's
+`aws:Ec2InstanceSource*` and `aws:SourceIp` conditions hold, as long as no KMS VPC endpoint is
+added.
+
+Every user is on key version 1, the only version that exists. Each RPC asserts the row's
+version (`40001 stale_key_version`). Do not rotate a user's DEK during the rollout: the sealer
+cannot yet preload older versions (decision 031, "Rotation", GOO-1146 B1). KMS key metadata
+and rotation status were not readable with the credentials used for this check. An
+administrator should confirm `aws kms get-key-rotation-status` before step 1.
+
+**Not built: the per-`sub` decrypt-volume alarm.** Decision 031 lists it, and this README defers
+it to the vault routes, but there is no metric or alarm yet. The vault logs only to stdout
+(`vault: <event> {uid, code}`), in the host's bounded Docker logs, and nothing reaches
+CloudWatch. Turning the vault on without the alarm is Nick's call.
+
+**0. Before anything.**
+
+- GOO-1165 is merged and its worker is deployed. Its findings route returns sealed-only insights.
+- The app side is ready. `EXPO_PUBLIC_VAULT_URL` is set in EAS `production` and `preview` (names
+  checked 2026-10-21). The production OTA carrying #1146 (PR2, reads behind `vault_reads`) is
+  published. `kill_switches` has `vault_reads` and `vault_writes` rows for `goodparts`, both off.
+- Choose where `SUPABASE_ANON_KEY` lives (Nick):
+  - **`runtime.json` `environment`, recommended.** It is the public publishable key. The app
+    already ships it as `EXPO_PUBLIC_SUPABASE_KEY`, and a flip is a release either way.
+  - **SSM `SecureString` plus a `secrets` entry.** An administrator puts the parameter first,
+    or the release aborts with `Missing or empty parameter`, which fails safe.
+
+  Use the same key the app sends, so PostgREST sees the same `apikey` from both.
+
+**1. Config and redeploy.**
+
+1. Add `"VAULT_ENABLED": "true"` to `runtime.json` `environment`. Add `SUPABASE_ANON_KEY` as
+   chosen in step 0. Merge, then run `./worker/deploy.sh --dry-run` and `./worker/deploy.sh`.
+2. Check the release:
+   - `curl -fsS https://worker.goodparts.ai/health` answers 200.
+   - `curl -s -o /dev/null -w '%{http_code}' https://worker.goodparts.ai/vault/v1/entries`
+     answers **401** (`not_authenticated`), not 404.
+   - Sentry shows no `VaultConfigError`.
+
+*Rollback.* Remove the line or lines, merge, and release again. `--image` with the previous
+digest is not enough on its own, because the host is still sent the current `runtime.json`.
+Nothing calls the routes while both switches are off, so turning the vault off here affects
+no user.
+
+**2. Smoke test as a test account.** The switches are per app, not per user. So this test calls
+the vault directly before any switch moves.
+
+- **The account.** The vault accepts a session only when every `amr` method is `anonymous` or
+  `oauth` (`src/vault/amr.ts`). A password, magic-link or admin-minted session gets 403
+  `auth_method_not_allowed`. Use a synthetic-data test account signed in the way the app signs
+  in. Which account to use, and whether to create one in production, is Nick's call.
+- **Each request.** Send `Authorization: Bearer <access token>`. The vault sets
+  `x-goodparts-expected-uid` on its RPC calls itself, from the verified `sub`.
+- **Reads.** These must answer 200 with the account's content opened:
+  - `GET /vault/v1/entries`, `/parts`, `/persons`, `/insights`, `/prompts`, `/visits`,
+    `/letters`, `/system/edges` and `/entries/written`
+  - one `/entries/:id` and its `/findings`
+  - `POST /vault/v1/export`
+
+  A `500 decrypt_failed` means a sealed value would not open; stop there.
+- **Refusals.** No token and an expired token each answer 401.
+- **Writes.** Before step 5, also send one `POST /vault/v1/entries` as the test account, and one
+  Visit or letter. Then check the stored row has the sealed sibling and the plaintext. Also check
+  Sentry has no `vault_plaintext_fallback:<code>`.
+- **Host logs.** `vault: …` lines need an SSM session on the host, and Nick approves that read.
+
+*Rollback.* None needed: no switch has moved. Delete the test account's rows if wanted. A
+failing route is a forward fix, with the switches left off.
+
+**3. `vault_reads` on.** Only after step 2 passes and GOO-1165's worker is live. Run as
+`postgres` (SQL editor or MCP `execute_sql`):
+
+```sql
+update public.kill_switches set enabled = true, reason = 'GOO-1166: journal reads through the vault'
+  where app = 'goodparts' and key = 'vault_reads';
+```
+
+Bundles with PR2 move at their next launch or foreground. Older bundles ignore the key. Watch
+for a day, as decision 031 records:
+
+- p95 latency on `/entries` and `/insights`
+- 429s by bucket (`vault_busy` lines, `rate_limited`)
+- `decrypt_failed`
+- Sentry errors from the app's read paths
+
+*Rollback.* Run the same UPDATE with `enabled = false`. Devices return to PostgREST at their
+next foreground; no OTA is needed.
+
+**Never take the vault off (step 1's rollback) while either switch is on.** A disabled vault
+answers a bare 404, which the app reads as `vault_http_404`, not as "nothing". Every journal
+read would then fail until the device reads the switch again. Turn the switches off first, then
+release.
+
+**4. PR3: app writes behind `vault_writes`.** Commit `29cee02b8` (branch `app-vault-writes`)
+touches only `src/`, so it ships as an OTA. Merge it, then confirm the production update group's
+`gitCommitHash` with `eas update:list`. Merged is not shipped.
+
+*Rollback.* With the switch off, PR3 changes nothing. Revert it only if its off path misbehaves.
+
+**5. `vault_writes` on.** Only after `vault_reads` has run clean for a day and PR3's OTA is
+published:
+
+```sql
+update public.kill_switches set enabled = true, reason = 'GOO-1166: journal writes through the vault'
+  where app = 'goodparts' and key = 'vault_writes';
+```
+
+Watch three things:
+
+- Sentry `vault_plaintext_fallback:<code>`: a sealed write the vault gave up on and sent as
+  plaintext.
+- The stale codes (`stale_key_version`, `stale_aliases`, `stale_name`, `stale_letter_addressee`),
+  which are retried once.
+- Write 4xx/5xx rates.
+
+*Rollback.* Run the same UPDATE with `enabled = false`. Rows written through the vault carry
+plaintext beside the sealed value until step 15, so the PostgREST path still reads them.
+
+**Turning it all off.** Switch `vault_writes` off, then `vault_reads`, then remove
+`VAULT_ENABLED` and release.
+
+
 ## Prepare infrastructure and secrets
 
 Use Node 24.13+, AWS CLI, gcloud, Supabase CLI, and Docker with buildx. Routine updates run

@@ -638,6 +638,25 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1166) — 2026-10-21: the plan for turning the vault on in production
+
+The checklist lives in `backend/worker/aws/README.md`, "Switching the vault on". It gives the
+order, a rollback for each step, and what was read from production (metadata and names only).
+The decisions it leaves to Nick:
+
+- **The publishable key.** Prod lacks `SUPABASE_ANON_KEY`. The recommendation is to put it in
+  `runtime.json` `environment` beside `VAULT_ENABLED`, because it is public.
+- **The smoke-test account.** It needs an `anonymous` or `oauth` session, so admin-minted
+  sessions cannot drive the vault.
+- **The decrypt-volume alarm.** The per-`sub` alarm listed above is still unbuilt. Turning the
+  vault on without it is an accepted risk, not a default.
+
+No new KMS key, key version or IAM is needed: the vault uses the sealing sweeps' keyring and
+`GoodPartsContentKey`. No DEK rotation runs during the rollout.
+
+Order rule: switch both `kill_switches` keys off before the vault is turned off. A disabled
+vault answers a bare 404, and the app reads that as an error, not as an empty result.
+
 ## Implementation notes (GOO-1034 PR2) — 2026-10-20: the app reads through the vault, behind `vault_reads`
 
 - **One door (`src/vault/vaultClient.ts`).** `vaultReadsOn()` is true only with both
