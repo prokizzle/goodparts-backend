@@ -65,7 +65,7 @@ select ok(
 select is(
   (select person_id from public.reconcile_person(
      '11111111-1111-1111-1111-111111111111', 'Sara', 'person', null, null, 0.9, 0.9,
-     'e0000000-0000-0000-0000-000000000001', 'came up again', '{}')),
+     'e0000000-0000-0000-0000-000000000001', 'came up again', '{}', null, null)),
   'c0000000-0000-0000-0000-000000000001'::uuid,
   'a later entry using the OLD name resolves to the renamed mention'
 );
@@ -93,7 +93,7 @@ values ('c0000000-0000-0000-0000-000000000002', '11111111-1111-1111-1111-1111111
 select is(
   (select person_id from public.reconcile_person(
      '11111111-1111-1111-1111-111111111111', 'Sara', 'person', null, null, 0.9, 0.9,
-     'e0000000-0000-0000-0000-000000000001', 'a different Sara', '{}')),
+     'e0000000-0000-0000-0000-000000000001', 'a different Sara', '{}', null, null)),
   'c0000000-0000-0000-0000-000000000002'::uuid,
   'an exact canonical match wins over another row holding that spelling as an alias'
 );

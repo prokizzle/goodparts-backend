@@ -705,8 +705,10 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   could not take part. The person keeps none until an untainted run fills it. The mention's
   context is written sealed-only through both reconcile RPCs: `reconcile_person_sealed` takes a
   null context with its sealed copy, and `reconcile_person` gains a 12-argument overload with
-  `p_context_enc` and `p_key_version`. The 10-argument one stays for the worker deployed before
-  this change and is dropped after the deploy.
+  `p_context_enc` and `p_key_version`. The 10-argument one stayed for the worker deployed before
+  this change. GOO-1157 dropped it (migration `drop_reconcile_person_10arg`) once the worker
+  from main 9e519e969, whose `reconcileV1` passes 12 arguments, was live (2026-10-21 06:42Z); the
+  migration refuses to apply without the 12-argument overload. One body to patch from here on.
 - **suggest-prompts (D1).** `prompts.text` is read as a string by every app bundle since
   2026-09-23 (`promptCardModel`, `promptNovelty`), so a null crashes it. A tainted run asks the
   model nothing and writes nothing (`suggest_prompts`): the open set stands until an untainted run

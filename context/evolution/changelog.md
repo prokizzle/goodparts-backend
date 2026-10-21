@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21 — reconcile_person's 10-argument overload is dropped (GOO-1157)
+
+- Migration `drop_reconcile_person_10arg`: drops `public.reconcile_person(uuid, text, mention_kind,
+  text, numeric, numeric, numeric, uuid, text, text[])`, the form the worker deployed before
+  GOO-1155 called. The 12-argument overload stays, with no grant to any role (the worker calls it
+  as postgres, its owner); the migration refuses to apply without it. Gate: the worker from main
+  9e519e969 (`reconcileV1` passes 12 arguments) has been live since 2026-10-21 06:42Z, and no edge
+  function, script or SQL body calls the 10-argument form. pgTAP: `model_outputs_sealed_only_test.sql`
+  asserts the overload is gone (18); the signature pins in `reconcile_person_sealed_test.sql` and
+  `reconcile_person_effective_date_test.sql` move to the 12-argument form, and every test call
+  passes the two sealed-context arguments as null.
+
 ## 2026-10-21 — The reads the vault needs, and the rollout switches (GOO-1034 PR0)
 
 - Migration: `vault_insights`, `vault_insight`, `vault_system_edges`, `vault_undoable_merge`,

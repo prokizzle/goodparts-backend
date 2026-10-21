@@ -23,7 +23,7 @@ values ('e0000000-0000-0000-0000-000000000001', 'a1111111-1111-1111-1111-1111111
 select lives_ok(
   $$select * from public.reconcile_person(
       'a1111111-1111-1111-1111-111111111111', 'Cora', 'person', 'coworker',
-      0.5, 0.9, 0.9, 'e0000000-0000-0000-0000-000000000001', 'work chat', '{}')$$,
+      0.5, 0.9, 0.9, 'e0000000-0000-0000-0000-000000000001', 'work chat', '{}', null, null)$$,
   'detection creates the person');
 
 select is(
@@ -50,7 +50,7 @@ set local role postgres;
 select lives_ok(
   $$select * from public.reconcile_person(
       'a1111111-1111-1111-1111-111111111111', 'Cora', 'person', 'coworker',
-      0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-000000000001', 'work again', '{}')$$,
+      0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-000000000001', 'work again', '{}', null, null)$$,
   're-detection runs');
 
 select is(
@@ -77,7 +77,7 @@ set local role postgres;
 select lives_ok(
   $$select * from public.reconcile_person(
       'a1111111-1111-1111-1111-111111111111', 'Cora', 'person', 'coworker',
-      0.5, 0.9, 0.9, 'e0000000-0000-0000-0000-000000000001', 'work', '{}')$$,
+      0.5, 0.9, 0.9, 'e0000000-0000-0000-0000-000000000001', 'work', '{}', null, null)$$,
   'post-clear re-detection runs');
 
 select is(

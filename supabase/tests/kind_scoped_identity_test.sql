@@ -37,7 +37,7 @@ values ('a1111111-1111-1111-1111-111111111111', 'Sarah', 'sarah', 'pet', 5, '{Sa
 -- must still land them on the renamed pet.
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Sara', 'person', null, null,
-  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where canonical_name = 'sarah'),
   6, 'a bare mention of the old spelling still redirects to the renamed pet');
@@ -52,7 +52,7 @@ select is(
 -- the kind-scoped alias probe matches specialized kinds, not just 'person'.
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Sara', 'pet', null, null,
-  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where canonical_name = 'sarah'),
   7, 'a confident pet mention of the old spelling redirects to the renamed pet');
@@ -64,7 +64,7 @@ select is(
 -- ---- a renamed pet's alias — it is a new subject at its own canonical    ----
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Sara', 'person', 'coworker', null,
-  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select count(*)::int from public.persons where canonical_name = 'sara' and kind = 'person'),
   1, 'a confident person detection of the old spelling mints its own person row');
@@ -80,7 +80,7 @@ select is(
 -- the pet — exact-canonical-wins shadows the alias from here on.
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Sara', 'person', null, null,
-  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where canonical_name = 'sara' and kind = 'person'),
   2, 'after the mint, a bare mention of the old spelling lands on the minted person');
@@ -100,7 +100,7 @@ values
 
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Charlie', 'person', 'friend', null,
-  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where id = 'd0000000-0000-0000-0000-000000000003'),
   4, 'the confident person mention redirected through the renamed person''s alias');
@@ -117,7 +117,7 @@ values ('a1111111-1111-1111-1111-111111111111', 'Beatrice', 'beatrice', 'person'
 
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Bea', 'person', null, null,
-  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.9, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where canonical_name = 'beatrice'),
   3, 'a confident same-kind mention of the old spelling redirects as before');
@@ -135,7 +135,7 @@ values
 
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Billie', 'person', null, null,
-  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.3, 0, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select frequency from public.persons where canonical_name = 'willow' and kind = 'pet'),
   6, 'a bare mention of the pet''s old name lands on the pet whose alias fired');
@@ -151,7 +151,7 @@ values ('a1111111-1111-1111-1111-111111111111', 'Milo', 'milo', 'pet', 2, '{}');
 
 select * from public.reconcile_person(
   'a1111111-1111-1111-1111-111111111111', 'Milo', 'person', 'coworker', null,
-  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}');
+  0.9, 0.9, 'e0000000-0000-0000-0000-0000000000ee', null, '{}', null, null);
 select is(
   (select count(*)::int from public.persons where canonical_name = 'milo'),
   2, 'the old demotion input (confident kind AND confident relationship) now mints');

@@ -297,14 +297,15 @@ select throws_ok(
   '22023', null, 'a malformed decision (a derived name without a split) raises');
 
 -- ---- reconcile_person is untouched -----------------------------------------------------------
+-- The 12-argument overload (GOO-1155); the 10-argument one is gone (GOO-1157).
 
 select ok(
   not has_function_privilege('service_role',
-    'public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])', 'execute')
+    'public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[],bytea,integer)', 'execute')
   and position('lock_account_for_write' in
-    pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])'::regprocedure)) = 0
+    pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[],bytea,integer)'::regprocedure)) = 0
   and position('payload ->> ''source'' = c_guard_source' in
-    pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[])'::regprocedure)) > 0,
+    pg_get_functiondef('public.reconcile_person(uuid,text,public.mention_kind,text,numeric,numeric,numeric,uuid,text,text[],bytea,integer)'::regprocedure)) > 0,
   'reconcile_person keeps its signature and its payload dedupe, and service_role no longer holds a grant (GOO-1152: the worker is postgres)');
 
 select * from finish();

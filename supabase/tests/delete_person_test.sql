@@ -128,7 +128,7 @@ select ok(not has_table_privilege('authenticated', 'public.person_delete_fences'
 
 create function pg_temp.rec(p_name text, p_kind public.mention_kind, p_entry text) returns int language sql as $$
   select count(*)::int from public.reconcile_person('0a104110-0000-0000-0000-0000000000a1', p_name, p_kind,
-    null, null, 0.9, 0, p_entry::uuid, 'ctx', '{}')
+    null, null, 0.9, 0, p_entry::uuid, 'ctx', '{}', null, null)
 $$;
 select is(pg_temp.rec('Sam', 'person', '0a104110-0000-0000-0000-000000000e01'), 0,
   '6: the linked entry, re-analysed, does not create Sam again');

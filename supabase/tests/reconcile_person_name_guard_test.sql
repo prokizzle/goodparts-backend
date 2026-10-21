@@ -215,7 +215,7 @@ begin
   end;
   select * into v from public.reconcile_person(p_user_id, p_name, p_kind, p_relationship, p_valence,
                                                p_kind_confidence, p_relationship_confidence, p_entry_id,
-                                               p_context, p_triggered_parts);
+                                               p_context, p_triggered_parts, null, null);
   v_found := found;
   v_v1 := case when not v_found then 'none'
                else (select t.canonical_name || '/' || t.kind from public.persons t where t.id = v.person_id)

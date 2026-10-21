@@ -4,7 +4,7 @@
 --
 -- The sealed bytes are only shaped like a field (format 1, key version 1). Synthetic names only.
 begin;
-select plan(19);
+select plan(18);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values ('c1155c00-0000-0000-0000-0000000000ff', '00000000-0000-0000-0000-000000000000',
@@ -110,14 +110,10 @@ select ok(
      from public.entry_persons where entry_id = 'c1155c00-0000-0000-0000-0000000000e1' and name = 'Plain Ada'),
   'its plaintext only, sealed later by the sealer');
 
-select lives_ok(
-  $$ select from public.reconcile_person('c1155c00-0000-0000-0000-0000000000ff', 'Plain Lee', 'person', null, null,
-       0.9, 0.0, 'c1155c00-0000-0000-0000-0000000000e1', 'old worker context', '{}') $$,
-  'the 10-argument reconcile_person the deployed worker calls still works');
-select ok(
-  (select context = 'old worker context' from public.entry_persons
-    where entry_id = 'c1155c00-0000-0000-0000-0000000000e1' and name = 'Plain Lee'),
-  'and writes the context as before');
+-- GOO-1157: the 10-argument overload the earlier worker called is dropped; one body to patch.
+select hasnt_function('public', 'reconcile_person',
+  array['uuid', 'text', 'mention_kind', 'text', 'numeric', 'numeric', 'numeric', 'uuid', 'text', 'text[]'],
+  'the 10-argument reconcile_person is gone: the deployed worker passes 12 arguments (GOO-1157)');
 
 select ok(
   not has_function_privilege('authenticated',

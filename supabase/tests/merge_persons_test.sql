@@ -136,7 +136,7 @@ select is(
 select lives_ok(
   $$select * from public.reconcile_person(
       'a1111111-1111-1111-1111-111111111111', 'Cora', 'person', 'coworker',
-      0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-0000000000ee', 'work again', '{}')$$,
+      0.5, 0.9, 0.95, 'e0000000-0000-0000-0000-0000000000ee', 'work again', '{}', null, null)$$,
   'post-merge re-detection runs');
 
 select is(
