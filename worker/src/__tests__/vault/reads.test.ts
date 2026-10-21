@@ -112,24 +112,27 @@ describe("GET /vault/v1/parts/:id/appearances", () => {
 });
 
 describe("GET /vault/v1/entries/:id/findings", () => {
+  const row = {
+    id: ID,
+    reflection: null,
+    reflection_enc: "\\x01",
+    key_version: 1,
+    entry_parts: [{ part_id: ID2, parts: { name: null, name_enc: "\\x01", key_version: 1, first_seen: null } }],
+    entry_persons: [{ person_id: ID2, persons: { name: "Plain Dana", name_enc: null, key_version: null, first_mentioned: null } }],
+  };
+  const isRefs = (req: RecordedRequest) => req.url.pathname.endsWith("/rpc/vault_entry_insight_refs");
+
   it("reads the findings select and opens the reflection and the embedded names", async () => {
-    const row = {
-      id: ID,
-      reflection: null,
-      reflection_enc: "\\x01",
-      key_version: 1,
-      entry_parts: [{ part_id: ID2, parts: { name: null, name_enc: "\\x01", key_version: 1, first_seen: null } }],
-      entry_persons: [{ person_id: ID2, persons: { name: "Plain Dana", name_enc: null, key_version: null, first_mentioned: null } }],
-      insight_entries: [],
-    };
-    const { get, requests } = rig(() => ({ status: 200, body: [row] }), markingCodec);
+    const { get, requests } = rig((req) => ({ status: 200, body: isRefs(req) ? [] : [row] }), markingCodec);
     const res = await get(`/vault/v1/entries/${ID}/findings`);
-    expect(params(only(requests))).toEqual([
+    expect(requests).toHaveLength(2);
+    expect(params(requests[0] as RecordedRequest)).toEqual([
       ["select", FINDINGS_SELECT],
       ["id", `eq.${ID}`],
       ["user_id", `eq.${USER_A}`],
       ["limit", "1"],
     ]);
+    expect(FINDINGS_SELECT).not.toContain("insight_entries");
     expect(json(res)).toEqual({
       entry: {
         id: ID,
@@ -141,9 +144,32 @@ describe("GET /vault/v1/entries/:id/findings", () => {
     });
   });
 
-  it("answers 404 when the entry is not the caller's", async () => {
-    const { get } = rig();
+  it("attaches the insights vault_entry_insight_refs names, a sealed-only one included, in the embed's shape (GOO-1165)", async () => {
+    // The RPC answers ids and expiry past insights_select_own; the embed would have dropped the sealed-only row.
+    const refs = [
+      { id: ID2, expires_at: null },
+      { id: ID, expires_at: "2027-01-01T00:00:00+00:00" },
+    ];
+    const { get, requests } = rig((req) => ({ status: 200, body: isRefs(req) ? refs : [row] }));
+    const res = await get(`/vault/v1/entries/${ID}/findings`);
+    const rpcReq = requests.find(isRefs) as RecordedRequest;
+    expect(rpcArgs(rpcReq)).toEqual({ p_entry_id: ID });
+    expect(rpcReq.headers["x-goodparts-expected-uid"]).toBe(USER_A);
+    expect((json(res).entry as Record<string, unknown>).insight_entries).toEqual([
+      { insights: { id: ID2, expires_at: null } },
+      { insights: { id: ID, expires_at: "2027-01-01T00:00:00+00:00" } },
+    ]);
+  });
+
+  it("answers 502 when the references are not rows", async () => {
+    const { get } = rig((req) => ({ status: 200, body: isRefs(req) ? [{ expires_at: null }] : [row] }));
+    expect((await get(`/vault/v1/entries/${ID}/findings`)).status).toBe(502);
+  });
+
+  it("answers 404 when the entry is not the caller's, before any reference is read", async () => {
+    const { get, requests } = rig();
     expect((await get(`/vault/v1/entries/${ID}/findings`)).status).toBe(404);
+    expect(requests).toHaveLength(1);
   });
 });
 

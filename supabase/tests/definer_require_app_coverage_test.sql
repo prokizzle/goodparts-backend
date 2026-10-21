@@ -110,6 +110,7 @@ select set_eq(
     'related_parts_for_mention(uuid,integer)',
     'rename_part(uuid,text)',
     'rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])',
+    'vault_entry_insight_refs(uuid)',
     'vault_insight(uuid)',
     'vault_insights(integer,timestamp with time zone,uuid)',
     'vault_list_visits(uuid,integer,text)',

@@ -98,6 +98,41 @@ describeDb("the vault's RPC-backed reads open sealed-only rows", () => {
     expect(page.items[0]).not.toHaveProperty("target_sealed");
   });
 
+  it("an entry's sealed-only insight is in its findings' references, where the RLS embed hides it (GOO-1165)", async () => {
+    const entryId = randomUUID();
+    const plainId = randomUUID();
+    const sealedId = randomUUID();
+    await sql.begin(async (tx) => {
+      await tx`insert into public.entries (id, user_id, status, transcript) values (${entryId}, ${fx.userId}, 'enriched', 'a plain take')`;
+      await tx`insert into public.insights (id, user_id, type, title, body, priority, created_at)
+               values (${plainId}, ${fx.userId}, 'pattern', 'A plain insight', 'Its body.', 1, now() - interval '1 minute')`;
+      await tx`insert into public.insights (id, user_id, type, title, body, title_enc, body_enc, key_version, priority, created_at)
+               values (${sealedId}, ${fx.userId}, 'pattern', null, null, ${seal("insights", "title", "A sealed title")},
+                       ${seal("insights", "body", "A sealed body.")}, 1, 1, now())`;
+      // Three cited entries over two dates keep each above the floor (insights_expire_below_floor_at_commit).
+      for (const insight of [plainId, sealedId]) {
+        for (const day of ["2026-10-01", "2026-10-02", "2026-10-02"]) {
+          const cited = randomUUID();
+          await tx`insert into public.entries (id, user_id, status, transcript, occurred_at)
+                   values (${cited}, ${fx.userId}, 'enriched', 'a plain take', ${`${day}T10:00:00Z`}::timestamptz)`;
+          await tx`insert into public.insight_entries (insight_id, entry_id, user_id) values (${insight}, ${cited}, ${fx.userId})`;
+        }
+        await tx`insert into public.insight_entries (insight_id, entry_id, user_id) values (${insight}, ${entryId}, ${fx.userId})`;
+      }
+    });
+    const postgrest = new PostgrestClient({ supabaseUrl: "http://127.0.0.1", anonKey: "anon", fetch: postgrestOverSql(fx.userId) });
+    // The embed the route used to read: as the caller, insights_select_own hides the sealed-only row.
+    const visible = (await postgrest.select("t", "insights", [
+      ["select", "id"],
+      ["user_id", `eq.${fx.userId}`],
+    ])) as { id: string }[];
+    expect(visible.map((r) => r.id)).toEqual([plainId]);
+    // The route's read: both, with their expiry, oldest first.
+    const refs = (await postgrest.rpc("t", "vault_entry_insight_refs", { p_entry_id: entryId })) as { id: string; expires_at: unknown }[];
+    expect(refs.map((r) => r.id)).toEqual([plainId, sealedId]);
+    expect(refs.every((r) => r.expires_at === null)).toBe(true);
+  });
+
   it("the undoable merge's secondary name opens from the snapshot", async () => {
     const primary = randomUUID();
     const secondary = randomUUID();

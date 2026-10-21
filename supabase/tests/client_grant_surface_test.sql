@@ -314,6 +314,8 @@ select set_eq(
        ('vault_undoable_merge(uuid)',                        'authenticated'),
        ('vault_related_parts_for_mention(uuid,integer)',     'authenticated'),
        ('vault_list_visits(uuid,integer,text)',              'authenticated'),
+       -- GOO-1165: the findings route's insight references, sealed-only insights included.
+       ('vault_entry_insight_refs(uuid)',                    'authenticated'),
        -- GOO-785: the only door from a part suggestion to a parts row, and the two ways to decline.
        ('confirm_part_suggestion(uuid,text)',                'authenticated'),
        ('dismiss_part_suggestion(uuid)',                     'authenticated'),

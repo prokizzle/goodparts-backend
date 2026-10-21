@@ -234,7 +234,16 @@ export function createReadActions(postgrest: PostgrestClient, codec: FieldCodec)
       ["limit", "1"],
     ]);
     if (rows.length === 0) throw new VaultHttpError(404, "not_found");
-    return { entry: await openRows(codec, FINDINGS_SHAPE, caller.sub, rows[0]) };
+    // The insights citing the entry come from an owner-scoped definer read (GOO-1165): the
+    // insight_entries(insights(...)) embed hides a sealed-only insight behind insights_select_own.
+    // Attached in the embed's shape, so the app's entryFindingsMapper reads it as before.
+    const refs = arrayOr502(await rpc(caller, "vault_entry_insight_refs", { p_entry_id: id }));
+    const insight_entries = refs.map((ref) => {
+      if (!isObject(ref) || typeof ref.id !== "string") throw new VaultHttpError(502, "upstream_rejected");
+      return { insights: { id: ref.id, expires_at: ref.expires_at ?? null } };
+    });
+    const entry = (await openRows(codec, FINDINGS_SHAPE, caller.sub, rows[0])) as Record<string, unknown>;
+    return { entry: { ...entry, insight_entries } };
   };
 
   const letters: ReadAction = async ({ caller, params }) => {

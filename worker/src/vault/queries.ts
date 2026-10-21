@@ -51,12 +51,16 @@ export const APPEARANCE_SHAPE: RowShape = { table: "entry_parts", text: ["quote"
 export const PERSON_APPEARANCES_SELECT = "entry_id,context,context_enc,key_version,created_at";
 export const PERSON_APPEARANCE_SHAPE: RowShape = { table: "entry_persons", text: ["context"] };
 
-/** journalLibrary.ts ENTRY_FINDINGS_SELECT: what one entry found, for the completion card. */
+/**
+ * journalLibrary.ts ENTRY_FINDINGS_SELECT: what one entry found, for the completion card. Without
+ * its insight_entries(insights(id,expires_at)) embed: insights_select_own hides a sealed-only insight
+ * from the caller's JWT, so the route reads the references through vault_entry_insight_refs and
+ * attaches them in the embed's shape (GOO-1165).
+ */
 export const FINDINGS_SELECT =
   "id,created_at,occurred_at,source,reflection,reflection_enc,key_version,subject_kind,subject_id," +
   "entry_parts(part_id,parts(name,name_enc,key_version,first_seen))," +
-  "entry_persons(person_id,persons(name,name_enc,key_version,first_mentioned))," +
-  "insight_entries(insights(id,expires_at))";
+  "entry_persons(person_id,persons(name,name_enc,key_version,first_mentioned))";
 
 /** journalLetters.ts LETTER_SELECT: the letters addressed to a part or a person. */
 export const LETTERS_SELECT =

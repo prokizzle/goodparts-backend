@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21 — The vault's findings route sees sealed-only insights (GOO-1165)
+
+- Migration: `vault_entry_insight_refs(p_entry_id)`, an owner-scoped SECURITY DEFINER read of the ids
+  and expiry of the caller's insights citing one entry, sealed-only ones included; the
+  `insight_entries(insights(id,expires_at))` embed hid those behind `insights_select_own`
+  (20261018001100), so Home's completion card could miss an insight the vault-backed Insights tab
+  shows. App guard first, connector refused, granted to authenticated; the grant surface, app-guard
+  coverage and RPC matrix updated; pgTAP `vault_entry_insight_refs_test.sql` (11).
+- Worker: `GET /vault/v1/entries/:id/findings` drops the embed from its select and attaches the RPC's
+  rows in the embed's shape, so the app's `entryFindingsMapper` is unchanged. Unit tests and an
+  integration test with a sealed-only insight.
+
 ## 2026-10-21 — The plan for turning the vault on in production (GOO-1166)
 
 - Docs: `worker/aws/README.md` gains "Switching the vault on", a checklist with a rollback per

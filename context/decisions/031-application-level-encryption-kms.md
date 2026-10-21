@@ -747,7 +747,12 @@ hidden today is accepted.
   `label_enc` and `note_enc`; `part_visits` has no client SELECT grant, so `list_visits` was the only
   door and it returns plaintext alone). A client can call these too and get null plaintext beside
   the sealed values; no shipped bundle does.
-- **What needs no RPC.** Part suggestions, letters, appearances, findings and the merge snapshot
+  GOO-1165 added `vault_entry_insight_refs` (the ids and expiry of the insights citing one entry,
+  sealed-only ones included): the findings route's `insight_entries(insights(...))` embed went
+  through `insights_select_own`, which hides a sealed-only insight, so the route reads the
+  references through the RPC and attaches them in the embed's shape.
+- **What needs no RPC.** Part suggestions, letters, appearances, findings (the entry row and its
+  part and person embeds; the insight references are the exception above) and the merge snapshot
   table: their RLS already serves the caller's own rows with the sealed columns, so PR1 reads them
   through PostgREST and only adds the `_enc` siblings to the select lists.
 - **The switches.** `kill_switches` gains the keys `vault_reads` and `vault_writes`, seeded for
