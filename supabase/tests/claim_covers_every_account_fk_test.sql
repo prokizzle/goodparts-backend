@@ -77,7 +77,11 @@ insert into _handled values
    'update\s+private\.seed_prompt_requests\s+set\s+user_id\s*=\s*v_uid\M',
    'seed_prompts_sends_keys_test.sql',
    'one request per user, read by the seed_prompts message the claim re-sends: the source''s moves to a '
-   'destination that has none; when both asked, the destination''s is kept and the source''s deleted (GOO-1137)');
+   'destination that has none; when both asked, the destination''s is kept and the source''s deleted (GOO-1137)'),
+  ('private.name_events.user_id',
+   'update\s+private\.name_events\s+set\s+user_id\s*=\s*v_uid\M',
+   'claim_moves_name_events_test.sql',
+   'the source''s pending rename events move to the claimer with key_user_id left as the source''s, whose key sealed their old names; the claimer is sent a rename_propagation message, and the claim_rekey holds the source''s key until they are applied (GOO-1132)');
 
 create temporary table _excluded (col text primary key, reason text not null) on commit drop;
 insert into _excluded values
@@ -86,7 +90,6 @@ insert into _excluded values
   ('public.person_delete_fences.user_id', 'keys of names a deleted person answered to (GOO-1041), worker-read; keyed with the source''s uid, so they would not match under the destination''s; the source is deleted and they go with it; a claimed entry the deleted person was linked to is then unfenced under the destination, so re-analysing it may add them back (accepted edge, decision 032)'),
   ('public.resynthesis_owed.user_id', 'ids of rebuilds a collection withdrawal dropped (GOO-1048), worker-only; a claimed source is deleted and its row goes with it, so the destination rebuilds those parts only when a later entry names them'),
   ('private.claim_sealed_reowns.destination_id', 'names a claim DESTINATION (GOO-1154): the claim rekey''s list of rows a claim moved there with sealed values still under the source''s key; written by the claim itself, never carried further; its rows go with that account'),
-  ('private.name_events.user_id', 'the worker''s rename log (GOO-1031), ids and sealed old names; while every event is applied in the same statement (until the propagation switch) a claimed source''s events only await a reseal (and, for a person rename, the sealed-only prose rewrite, GOO-1156: a claim inside the seconds between a rename and its drain leaves that prose under the old name), so they cascade away with the source; the switch re-owns pre-claim events'),
   ('public.account_merge_claims.anon_user_id', 'ON DELETE SET NULL: the consumed row is the record that the claim ran (GOO-545)'),
   ('public.app_analytics_ids.user_id', 'a per-app PostHog id belongs to the account that used the app and is never moved: when a claimed or erased-on-behalf source is deleted, the vendor trigger keeps its ids against the destination in claimed_analytics_ids, before they cascade away (GOO-1017)'),
   ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, the account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867), and when a source that was itself a destination is claimed, the vendor trigger hands them on to the new destination first (GOO-881)'),

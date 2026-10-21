@@ -117,7 +117,7 @@ export async function applyRenameEvents(
   const personEvents = await readPersonRenameEvents(db.sql, userId, cap);
   const plan =
     personEvents.length === 0
-      ? { rewrites: [], refused: [] }
+      ? { rewrites: [], refused: [], read: [] }
       : await planPersonRenames(db.sql, deps.keyring ?? sharedKeyring(), userId, personEvents);
   const planned = personEvents.map((e) => e.id);
   const applied = await db.sql.begin(async (tx: Db) => {

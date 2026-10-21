@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-20 — A claim carries the source's pending name_events (GOO-1132)
+
+- Migration `claim_carries_name_events`: `claim_anonymous_data` re-owns the source's
+  `name_events` to the claimer (`key_user_id` stays the source's) and sends the claimer a
+  `rename_propagation` message. The `deletion_register` trigger keeps a `claim_rekey` outstanding
+  while any event is keyed to its source, so the source's key outlives them. The claim coverage
+  test lists `name_events.user_id` as handled. The person fold (`claim_fold_persons`, an anchored
+  splice) points a folded person's pending events at the claimer's namesake it folded into, so
+  their scope is the entries the fold moved (review of #1131).
+- Worker: the person rename drain opens an event's old name under its `key_user_id`'s key, and
+  defers (`PersonRenameDeferredError`, redelivered) while a row in its scope, a person's own row
+  included, is still listed for the claim reseal. The plan records the version of every row it
+  read, rewritten or not, and the write refuses (redelivered) if any moved since: a reseal that
+  lands between the read and the write would otherwise leave stale ciphertext refused and the
+  event deleted (review of #1131).
+- Tests: pgTAP `claim_moves_name_events_test.sql` (9) and
+  `claim_folded_person_keeps_rename_event_test.sql` (4); integration
+  `claim-name-events.integration.test.ts`: an anonymous rename pending at sign-in waits for the
+  reseal, then renames the claimed sealed-only summary under the claimer's key, with the old name
+  opened under the source's; a person row still listed defers the drain with its summary in
+  plaintext; a rename of a person the claim folds reaches the moved entries' prose. The
+  person-rename integration test pins that a scoped row moved under the plan writes nothing.
+
 ## 2026-10-20 — A person rename reaches sealed-only prose (GOO-1156)
 
 - Migration `person_rename_events`: `rename_person` logs an applied person rename event to

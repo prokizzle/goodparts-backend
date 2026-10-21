@@ -34,6 +34,18 @@ import { captureError } from "./sentry.ts";
  * partial text. A value that does not open is reported by table and column only, and left.
  */
 
+/**
+ * A sealed-only value in the rename's scope is in a row a claim moved and the claim rekey has not
+ * resealed yet (private.claim_sealed_reowns, GOO-1154): still under the source's key. The events
+ * stay and the message is redelivered; the rekey reseals the row first (GOO-1132).
+ */
+export class PersonRenameDeferredError extends Error {
+  constructor() {
+    super("person rename: a row in scope still awaits its claim reseal");
+    this.name = "PersonRenameDeferredError";
+  }
+}
+
 /** Logged once per table and column on a pass where a value did not open. */
 export const PERSON_RENAME_REFUSED_CODE = "person_rename_sealed_refused";
 
@@ -52,11 +64,15 @@ export const RENAME_SCOPE: Readonly<Record<ScopeTable, readonly string[]>> = {
 export interface PersonRenameEvent {
   readonly id: string;
   readonly personId: string;
+  /** Whose key sealed old_name_enc: the owner, or a claimed source (GOO-1132). */
+  readonly keyUserId: string;
   readonly oldName: string | null;
   readonly oldNameEnc: Uint8Array | null;
   /** The old name of the person's next rename event, which is this event's destination; null for the last. */
   readonly nextOldName: string | null;
   readonly nextOldNameEnc: Uint8Array | null;
+  /** Whose key sealed nextOldNameEnc; null for the last event. */
+  readonly nextKeyUserId: string | null;
 }
 
 /** One rename as SQL applied it: `from` to `to`, in event order. */
@@ -77,7 +93,36 @@ interface SealedOnlyValue {
 interface PersonScope {
   readonly name: string | null;
   readonly nameEnc: Uint8Array | null;
+  /** The person row's version as read: its sealed name is opened, so it counts as read too. */
+  readonly personXmin: string;
   readonly values: readonly SealedOnlyValue[];
+}
+
+/** A row the plan read, by version: the write refuses to go on if any has moved since. */
+export interface RowVersion {
+  readonly table: ScopeTable;
+  readonly rowId: string;
+  readonly xmin: string;
+}
+
+/**
+ * Every row the scopes read, once each: the sealed-only values' rows and each person's own row,
+ * whose sealed name is opened whether or not its summary is sealed-only. A row read more than
+ * once (a person's name, then its summary; an entry two people share) keeps the FIRST version
+ * seen: the reads are not one snapshot, so a later read may have seen a newer row, and the
+ * write's check against the first version then reports the move.
+ */
+export function rowVersionsOf(scopes: Iterable<readonly [string, PersonScope]>): RowVersion[] {
+  const read = new Map<string, RowVersion>();
+  const note = (row: RowVersion) => {
+    const key = `${row.table}:${row.rowId}`;
+    if (!read.has(key)) read.set(key, row);
+  };
+  for (const [personId, scope] of scopes) {
+    note({ table: "persons", rowId: personId, xmin: scope.personXmin });
+    for (const v of scope.values) note({ table: v.table, rowId: v.rowId, xmin: v.xmin });
+  }
+  return [...read.values()];
 }
 
 /** A rewritten value, ready to write: the row's version as read, and its new sealed copy. */
@@ -92,6 +137,12 @@ export interface SealedRewrite {
 export interface PersonRenamePlan {
   readonly rewrites: readonly SealedRewrite[];
   readonly refused: readonly { readonly table: string; readonly column: string }[];
+  /**
+   * Every row the plan read, rewritten or not, person rows included. A row that moved since
+   * (a claim reseal, say) may have been read as stale ciphertext that then did not open and was
+   * refused, so the write checks them all, not only the rewrites' compare-and-set.
+   */
+  readonly read: readonly RowVersion[];
 }
 
 /**
@@ -102,18 +153,20 @@ export async function readPersonRenameEvents(db: Db, userId: string, cap: number
   const rows: {
     id: string;
     entity_id: string;
+    key_user_id: string;
     old_name: string | null;
     old_name_enc: Uint8Array | null;
     next_old_name: string | null;
     next_old_name_enc: Uint8Array | null;
+    next_key_user_id: string | null;
   }[] = await db`
-    select e.id::text as id, e.entity_id::text as entity_id, e.old_name, e.old_name_enc,
-           next.old_name as next_old_name, next.old_name_enc as next_old_name_enc
+    select e.id::text as id, e.entity_id::text as entity_id, e.key_user_id::text as key_user_id, e.old_name, e.old_name_enc,
+           next.old_name as next_old_name, next.old_name_enc as next_old_name_enc, next.key_user_id::text as next_key_user_id
       from (select * from private.name_events n
              where n.user_id = ${userId}::uuid and n.applied_sync
              order by n.id limit ${cap}) e
       left join lateral (
-        select n.old_name, n.old_name_enc from private.name_events n
+        select n.old_name, n.old_name_enc, n.key_user_id from private.name_events n
          where n.user_id = e.user_id and n.entity_kind = 'person' and n.change = 'rename'
            and n.entity_id = e.entity_id and n.id > e.id
          order by n.id limit 1
@@ -124,10 +177,12 @@ export async function readPersonRenameEvents(db: Db, userId: string, cap: number
   return rows.map((r) => ({
     id: r.id,
     personId: r.entity_id,
+    keyUserId: r.key_user_id,
     oldName: r.old_name,
     oldNameEnc: r.old_name_enc,
     nextOldName: r.next_old_name,
     nextOldNameEnc: r.next_old_name_enc,
+    nextKeyUserId: r.next_key_user_id,
   }));
 }
 
@@ -159,7 +214,7 @@ async function sealedOnlyIn(db: Db, userId: string, table: ScopeTable, ids: read
 /** One person's current name and the sealed-only values in their rename's scope. Null when the person is gone. */
 async function readScope(db: Db, userId: string, personId: string): Promise<PersonScope | null> {
   const [person] = await db`
-    select name, name_enc from public.persons where id = ${personId}::uuid and user_id = ${userId}::uuid
+    select name, name_enc, xmin::text as xmin from public.persons where id = ${personId}::uuid and user_id = ${userId}::uuid
   `;
   if (!person) return null;
   const entries: { id: string }[] = await db`
@@ -179,7 +234,12 @@ async function readScope(db: Db, userId: string, personId: string): Promise<Pers
     ...(await sealedOnlyIn(db, userId, "entries", entryIds)),
     ...(await sealedOnlyIn(db, userId, "parts", parts.map((p) => p.id))),
   ];
-  return { name: person.name as string | null, nameEnc: (person.name_enc as Uint8Array | null) ?? null, values };
+  return {
+    name: person.name as string | null,
+    nameEnc: (person.name_enc as Uint8Array | null) ?? null,
+    personXmin: person.xmin as string,
+    values,
+  };
 }
 
 function versionOf(field: Uint8Array): number | null {
@@ -223,7 +283,7 @@ export async function planPersonRenames(
   userId: string,
   events: readonly PersonRenameEvent[],
 ): Promise<PersonRenamePlan> {
-  if (events.length === 0) return { rewrites: [], refused: [] };
+  if (events.length === 0) return { rewrites: [], refused: [], read: [] };
   const byPerson = new Map<string, PersonRenameEvent[]>();
   for (const e of events) byPerson.set(e.personId, [...(byPerson.get(e.personId) ?? []), e]);
   const scopes = new Map<string, PersonScope>();
@@ -231,41 +291,64 @@ export async function planPersonRenames(
     const scope = await readScope(db, userId, personId);
     if (scope !== null && scope.values.length > 0) scopes.set(personId, scope);
   }
-  if (scopes.size === 0) return { rewrites: [], refused: [] };
+  if (scopes.size === 0) return { rewrites: [], refused: [], read: [] };
+  const scoped = rowVersionsOf(scopes);
+  const [listed] = await db`
+    select exists (
+      select 1 from private.claim_sealed_reowns r
+        join unnest(${scoped.map((v) => v.table)}::text[], ${scoped.map((v) => v.rowId)}::uuid[]) as v(t, id)
+          on r.table_name = v.t and r.row_id = v.id) as listed
+  `;
+  if (listed?.listed === true) throw new PersonRenameDeferredError();
 
   const versions: number[] = [];
-  for (const [personId, scope] of scopes) {
+  for (const scope of scopes.values()) {
     for (const v of scope.values) {
       versions.push(v.keyVersion);
       const header = versionOf(v.sealed);
       if (header !== null) versions.push(header);
     }
     if (scope.nameEnc) versions.push(versionOf(scope.nameEnc) ?? 0);
+  }
+  // An event's old name is under its key_user_id's key: the owner's, or a claimed source's, which
+  // the claim_rekey keeps alive until the event is applied (GOO-1132). The next event's old name,
+  // this event's destination, is under that event's key user likewise.
+  const oldNameVersions = new Map<string, number[]>();
+  const noteVersion = (keyUser: string, enc: Uint8Array) =>
+    oldNameVersions.set(keyUser, [...(oldNameVersions.get(keyUser) ?? []), versionOf(enc) ?? 0]);
+  for (const personId of scopes.keys()) {
     for (const e of byPerson.get(personId) ?? []) {
-      if (e.oldNameEnc) versions.push(versionOf(e.oldNameEnc) ?? 0);
-      if (e.nextOldNameEnc) versions.push(versionOf(e.nextOldNameEnc) ?? 0);
+      if (e.oldNameEnc) noteVersion(e.keyUserId, e.oldNameEnc);
+      if (e.nextOldNameEnc && e.nextKeyUserId !== null) noteVersion(e.nextKeyUserId, e.nextOldNameEnc);
     }
   }
 
   const owned: KeySet[] = [];
   try {
-    const keys = await keysAt(keyring, userId, versions.filter((v) => v > 0), owned);
+    const ownVersions = [...versions, ...(oldNameVersions.get(userId) ?? [])].filter((v) => v > 0);
+    const keys = await keysAt(keyring, userId, ownVersions, owned);
+    const oldNameKeys = new Map<string, Map<number, KeySet>>([[userId, keys]]);
+    for (const [keyUser, list] of oldNameVersions) {
+      if (keyUser !== userId) oldNameKeys.set(keyUser, await keysAt(keyring, keyUser, list.filter((v) => v > 0), owned));
+    }
     // No await from here: the copies above are this pass's own, and every seal is synchronous.
     const refused = new Map<string, { table: string; column: string }>();
     const NAME = { table: "persons", column: "name" } as const;
-    const nameOf = (enc: Uint8Array | null, plain: string | null) => (enc ? openTextOrNull(keys, NAME, enc) : plain);
+    /** A name as its sealed copy under `keyUser`'s key, or its plaintext. */
+    const nameOf = (enc: Uint8Array | null, plain: string | null, keyUser: string) =>
+      enc ? openTextOrNull(oldNameKeys.get(keyUser) ?? new Map(), NAME, enc) : plain;
 
     // Each person's transitions, in event order: an event's destination is the next event's old
     // name, or the current name after the last. A person whose names do not open is refused whole.
     const transitionsOf = new Map<string, Transition[]>();
     for (const [personId, scope] of scopes) {
-      const current = nameOf(scope.nameEnc, scope.name);
+      const current = nameOf(scope.nameEnc, scope.name, userId);
       const steps: Transition[] = [];
       let complete = true;
       for (const e of byPerson.get(personId) ?? []) {
         const hasNext = e.nextOldNameEnc !== null || e.nextOldName !== null;
-        const from = nameOf(e.oldNameEnc, e.oldName);
-        const to = hasNext ? nameOf(e.nextOldNameEnc, e.nextOldName) : current;
+        const from = nameOf(e.oldNameEnc, e.oldName, e.keyUserId);
+        const to = hasNext ? nameOf(e.nextOldNameEnc, e.nextOldName, e.nextKeyUserId ?? userId) : current;
         if (from === null || to === null) {
           complete = false;
           break;
@@ -310,7 +393,7 @@ export async function planPersonRenames(
       }
       rewrites.push({ ...value, sealed: sealVerified(rowKeys, ctx, Buffer.from(renamed, "utf8")) });
     }
-    return { rewrites, refused: [...refused.values()] };
+    return { rewrites, refused: [...refused.values()], read: scoped };
   } finally {
     for (const copy of owned) copy.destroy();
   }
@@ -322,6 +405,12 @@ export async function planPersonRenames(
  * raced: a raced rewrite leaves the events for the next delivery.
  */
 export async function writePersonRenames(tx: Db, userId: string, plan: PersonRenamePlan): Promise<{ written: number; raced: number }> {
+  if (plan.read.length === 0) return { written: 0, raced: 0 };
+  // Any row the plan read that has moved since (a claim reseal, a merge) may have been read as
+  // ciphertext that no longer opens, and refused: nothing is written, and the plan is remade. Checked
+  // before the empty case: a plan whose every value was refused that way has nothing to rewrite.
+  const moved = await movedSince(tx, userId, plan.read);
+  if (moved > 0) return { written: 0, raced: moved };
   if (plan.rewrites.length === 0) return { written: 0, raced: 0 };
   await tx`select set_config('app.seal_only', 'on', true)`;
   await tx`select set_config('app.part_corrections', 'rpc', true)`;
@@ -346,6 +435,23 @@ export async function writePersonRenames(tx: Db, userId: string, plan: PersonRen
   await tx`select set_config('app.seal_only', '', true)`;
   await tx`select set_config('app.part_corrections', '', true)`;
   return { written, raced };
+}
+
+/** How many of `read` are no longer at the version the plan read, or are gone. */
+async function movedSince(tx: Db, userId: string, read: readonly RowVersion[]): Promise<number> {
+  let moved = 0;
+  for (const table of Object.keys(RENAME_SCOPE) as ScopeTable[]) {
+    const rows = read.filter((r) => r.table === table);
+    if (rows.length === 0) continue;
+    const [row] = await tx`
+      select count(*)::int as moved
+        from unnest(${rows.map((r) => r.rowId)}::uuid[], ${rows.map((r) => r.xmin)}::text[]) as v(id, xmin)
+        left join ${tx("public")}.${tx(table)} t on t.id = v.id and t.user_id = ${userId}::uuid
+       where t.id is null or t.xmin::text <> v.xmin
+    `;
+    moved += Number(row?.moved ?? 0);
+  }
+  return moved;
 }
 
 export function reportRefused(refused: PersonRenamePlan["refused"]): void {

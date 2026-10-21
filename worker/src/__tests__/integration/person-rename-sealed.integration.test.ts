@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, type MockInstance, vi } from "vitest
 import { openText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
-import { PERSON_RENAME_REFUSED_CODE } from "../../person-rename-sealed.ts";
+import { PERSON_RENAME_REFUSED_CODE, planPersonRenames, readPersonRenameEvents, writePersonRenames } from "../../person-rename-sealed.ts";
 import { applyRenameEvents } from "../../rename-propagation.ts";
 import { sealUser } from "../../sealing/sealer.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
@@ -167,6 +167,46 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
     expect((await opened("entries", "cleaned_transcript", entryId)).opened).toBe("I met Alex Example and Sam Sample today");
     expect((await opened("parts", "description", partId)).opened).toBe("shows up around Alex Example and Sam Sample");
     expect(await events()).toBe(0);
+  });
+
+  it("writes nothing when a scoped row changed under the plan, even one it would not have rewritten", async () => {
+    await setSealedOnly("parts", "description", partId, "no one is named here");
+    await rename("Robin Sample");
+    const events = await readPersonRenameEvents(sql, fx.userId, 10);
+    const plan = await planPersonRenames(sql, keyring, fx.userId, events);
+    expect(plan.rewrites.some((r) => r.table === "parts")).toBe(false);
+    // The part row moves on (a claim reseal, say) after the plan read it.
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set updated_at = now() where id = ${partId}`;
+    });
+
+    const result = await sql.begin((tx) => writePersonRenames(tx as unknown as typeof sql, fx.userId, plan));
+
+    expect(result).toEqual({ written: 0, raced: expect.any(Number) });
+    expect(result.raced).toBeGreaterThan(0);
+    expect((await opened("persons", "summary", personId)).opened).toBe("Robin Example called; robin example again");
+  });
+
+  it("refuses a plan with nothing to rewrite when a row it read moved, so the events are kept", async () => {
+    // Only the part holds sealed-only prose, and it names no one: the plan reads it, rewrites nothing.
+    await sql`update public.persons set summary = 'Robin Example called' where id = ${personId}`;
+    await sql`update public.entries set cleaned_transcript = 'I met Robin Example today' where id = ${entryId}`;
+    await setSealedOnly("parts", "description", partId, "no one is named here");
+    await rename("Robin Sample");
+    const events = await readPersonRenameEvents(sql, fx.userId, 10);
+    const plan = await planPersonRenames(sql, keyring, fx.userId, events);
+    expect(plan.rewrites).toEqual([]);
+    expect(plan.read.some((r) => r.table === "parts")).toBe(true);
+    await sql.begin(async (tx) => {
+      await tx`select set_config('app.part_corrections', 'rpc', true)`;
+      await tx`update public.parts set updated_at = now() where id = ${partId}`;
+    });
+
+    const result = await sql.begin((tx) => writePersonRenames(tx as unknown as typeof sql, fx.userId, plan));
+
+    expect(result.written).toBe(0);
+    expect(result.raced).toBeGreaterThan(0);
   });
 
   it("reports a value that does not open by table and column only, and goes on", async () => {

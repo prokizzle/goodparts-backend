@@ -426,6 +426,27 @@ Rules every step-10 write follows:
 - Uniqueness across key versions waits for `rekey_user` (GOO-1136).
 - Data map items 4.4 to 4.6 and 4.10 to 4.13 belong to steps 11 and 13.
 
+## Implementation notes (GOO-1132) — 2026-10-20: a claim carries the source's pending name_events
+
+`name_events` cascades with its user, and a claim deletes the anonymous source at its end, so the
+source's pending events went with it. A person rename's event (GOO-1156) is what the drain applies
+to the sealed-only prose SQL cannot open. Its old name is sealed under the source's key
+(`key_user_id`), which the source's content_key shred destroys.
+
+- **The claim carries them.** `claim_anonymous_data` re-owns the source's events: `user_id` becomes
+  the claimer, and `key_user_id` stays the source's. It sends the claimer a `rename_propagation`
+  message when it moved any.
+- **The source's key waits for them.** The `deletion_register` trigger that keeps a `claim_rekey`
+  outstanding while rows are listed (GOO-1154) also does so while any event is keyed to the source.
+- **The drain opens an old name under its event's key.** The `key_user_id`'s key (`keysFor`, never
+  creating one) opens it; the owner's keys open the prose. A person event whose scope holds a
+  sealed-only value in a row still listed for the claim reseal is deferred
+  (`PersonRenameDeferredError`): the message is redelivered and the events stay until the rekey has
+  moved those rows onto the claimer's key. The rekey does not wait on the events, so neither waits
+  for the other.
+- **Before this worker deploys,** the deployed drain deletes carried events as it deletes every
+  applied event, on the claimer's message, so no event is stranded and no rekey is held.
+
 ## Implementation notes (GOO-1156) — 2026-10-20: a person rename reaches sealed-only prose
 
 `propagate_person_rename` rewrites a renamed person's name through the prose that names them, in
