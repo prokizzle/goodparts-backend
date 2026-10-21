@@ -176,7 +176,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 12. **Edge functions take evidence in the request (S).** `recall-answer` stops reading at `evidence.ts:78,118,146`, and `suggest-part-names` stops reading at `handler.ts:477,485`. *Deps: none (can run in parallel).*
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
 14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
-15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the person merge's `p_survivor_name` and its `stale_name` check (PR4b), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the merges' `p_survivor_name` and its `stale_name` check (PR4b, then the PR4a follow-up), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
@@ -766,6 +766,18 @@ Nick chose each treatment on 2026-10-20 (A1, B, C1, D1).
   as a multiset with the list it wrote and otherwise refuses with `40001 stale_aliases`, and the
   vault re-reads and retries. That is plaintext entering SQL, acceptable only while SQL writes
   plaintext aliases: step 15 removes it (plan item 15).
+- **The survivor's name must be the one sealed (follow-up, the person merge's fix mirrored).**
+  When the caller gives no merged name, the merge keeps the survivor's, and the vault seals it
+  (for the part and the moved mentions) from a row it read before the RPC takes the account
+  lock. A rename in between that keeps the canonical name, and so the alias list (`Plain Juniper`
+  to `plain juniper`), passes the version and alias checks, and the merge would write the current
+  spelling beside ciphertext of the old one. `merge_parts_sealed` also takes `p_survivor_name`,
+  the survivor's name as the vault read it, and refuses with `40001 stale_name` unless it equals
+  the survivor's name under the lock, byte for byte; the vault re-reads and retries. With a merged
+  name given, the sealed forms are of that name and consistent either way; the check still runs.
+  The old signature is dropped (nothing calls it before PR4c; an overload would be PGRST203) and
+  the body restated whole. Plaintext into SQL, like `p_name_aliases`, and it goes with it at step
+  15, where a row version or xmin has to stand in: a case change keeps the blind index.
 - **confirm reaches the part through `reconcile_part_v2`.** With no sealed form it writes what
   `reconcile_part` wrote. The evidence quotes stay the sealer's: they are entry-side content
   (GOO-1121's side of the split), and a per-entry quote array is not worth a wider signature.

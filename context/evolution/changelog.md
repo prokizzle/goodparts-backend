@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21 — A sealed part merge refuses a survivor name the vault no longer sealed (GOO-1145 PR4a follow-up)
+
+- Migration `sealed_part_merge_stale_name`: `merge_parts_sealed` takes `p_survivor_name`, the
+  survivor's name as the vault read it, and refuses with `40001 stale_name` unless it is the
+  survivor's name under the account lock. A rename by case alone between the vault's read and the
+  lock keeps the key version and the alias list, so a merge that kept the survivor's name wrote
+  the current spelling to the part and its moved mentions beside ciphertext of the old one (the
+  person merge's hole, Copilot's review of #1136, fixed the same way in PR4b). Part of the sealed
+  form; the old signature is dropped (no caller before PR4c) and the body restated; `merge_parts`
+  passes null. pgTAP `sealed_part_name_edits_test.sql` (49); the grant surface, name-function
+  grants and app-guard coverage pins follow.
+
 ## 2026-10-21 — The person name edits take sealed forms (GOO-1145 PR4b)
 
 - Migration: `rename_person_sealed` and `merge_persons_sealed` store the vault's sealed name,
@@ -14,7 +26,6 @@
   as PR4a's part edits do, and revoke `service_role`'s default EXECUTE. The rename keeps
   GOO-1156's applied person event. pgTAP `sealed_person_name_edits_test.sql` (44); the grant
   surface, app-guard coverage, RPC matrix and five body pins updated.
-
 ## 2026-10-21 — The part name edits take sealed forms (GOO-1145 PR4a)
 
 - Migration: `rename_part_sealed`, `merge_parts_sealed` and `confirm_part_suggestion_sealed`

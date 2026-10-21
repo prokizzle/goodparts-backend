@@ -8,7 +8,7 @@
 -- The sealed bytes are only shaped like a field (format 1, a key version), and the blind indexes
 -- are 16 arbitrary bytes. Synthetic names only.
 begin;
-select plan(43);
+select plan(49);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values ('c1145a00-0000-0000-0000-0000000000ff', '00000000-0000-0000-0000-000000000000',
@@ -163,7 +163,8 @@ select is(
   public.merge_parts_sealed(pg_temp.pid('10'), pg_temp.pid('11'), 'Plain Aster Merged', 'Merged text.',
                             1, pg_temp.sealed(101), pg_temp.bidx(101), array[pg_temp.bidx(101)],
                             pg_temp.sealed(102), array[pg_temp.bidx(102), pg_temp.bidx(103)],
-                            pg_temp.sealed(104), pg_temp.sealed(105), array['Plain Basil', 'Plain Aster']),
+                            pg_temp.sealed(104), pg_temp.sealed(105), array['Plain Basil', 'Plain Aster'],
+                            'Plain Aster'),
   pg_temp.pid('10'),
   'a sealed merge applies');
 reset role;
@@ -211,7 +212,7 @@ select is(
   public.merge_parts_sealed(pg_temp.pid('20'), pg_temp.pid('21'), null, null,
                             1, pg_temp.sealed(301), pg_temp.bidx(301), array[pg_temp.bidx(301)],
                             pg_temp.sealed(304), array[pg_temp.bidx(303)],
-                            null, pg_temp.sealed(305), array['plain zinnia']),
+                            null, pg_temp.sealed(305), array['plain zinnia'], 'Plain Yarrow'),
   pg_temp.pid('20'),
   'a sealed merge that only respells an alias applies');
 reset role;
@@ -291,31 +292,37 @@ select pg_temp.as_user();
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('13'), null, null,
                                       1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(121)],
-                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}') $$,
+                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}', 'Plain Garlic') $$,
   '40001', 'stale_key_version',
   'a sealed merge with a part on another key version is refused');
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('01'), null, 'A given text.',
                                       1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(121)],
-                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}') $$,
+                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}', 'Plain Garlic') $$,
   '22023', 'sealed_form_incomplete',
   'a sealed merge that sets a description without its sealed copy is refused');
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('01'), null, null,
                                       1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(121)],
-                                      pg_temp.sealed(122), '{}', null, null, '{}') $$,
+                                      pg_temp.sealed(122), '{}', null, null, '{}', 'Plain Garlic') $$,
   '22023', 'sealed_form_incomplete',
   'a sealed merge without the moved mentions'' sealed name is refused');
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('01'), null, null,
                                       1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(121)],
-                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{Plain Nothing}') $$,
+                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}', null) $$,
+  '22023', 'sealed_form_incomplete',
+  'a sealed merge without the survivor name the vault read is refused');
+select throws_ok(
+  $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('01'), null, null,
+                                      1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(121)],
+                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{Plain Nothing}', 'Plain Garlic') $$,
   '40001', 'stale_aliases',
   'a merge whose sealed aliases are not the list written is refused, and rolled back');
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('12'), pg_temp.pid('01'), 'Plain Umber Two', null,
                                       1, pg_temp.sealed(121), pg_temp.bidx(121), array[pg_temp.bidx(41)],
-                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}') $$,
+                                      pg_temp.sealed(122), '{}', null, pg_temp.sealed(123), '{}', 'Plain Garlic') $$,
   'P0001', 'merged_name_collision',
   'a merged name another part holds by blind index is a collision');
 reset role;
@@ -328,10 +335,57 @@ select pg_temp.as_user();
 select throws_ok(
   $$ select public.merge_parts_sealed(pg_temp.pid('18'), pg_temp.pid('19'), null, null,
                                       1, pg_temp.sealed(181), pg_temp.bidx(181), array[pg_temp.bidx(181)],
-                                      pg_temp.sealed(182), '{}', null, pg_temp.sealed(183), '{}') $$,
+                                      pg_temp.sealed(182), '{}', null, pg_temp.sealed(183), '{}', 'Plain Ginger') $$,
   '40001', 'stale_key_version',
   'a sealed merge that would move a mention on another key version is refused');
 reset role;
+
+-- The survivor is renamed by case alone between the vault's read and the merge's lock (the person
+-- merge's hole, review of #1136): the key version and the alias list are unchanged, so only the
+-- survivor name the vault read tells the form is stale. With no merged name given, the merge would
+-- otherwise keep the current spelling on the part and its moved mentions beside ciphertext of
+-- the old one.
+select pg_temp.part('30', 'Plain Juniper');
+select pg_temp.seal_part('30', 501);
+select pg_temp.part('31', 'Plain Kale');
+insert into public.entry_parts (entry_id, part_id, user_id, name)
+values ('c1145a00-0000-0000-0000-000000000e02', pg_temp.pid('31'), 'c1145a00-0000-0000-0000-0000000000ff', 'Plain Kale');
+select pg_temp.as_user();
+-- The vault prepared the merge form from 'Plain Juniper'; then a sealed rename changed its case.
+select is(
+  (select r.collision from public.rename_part_sealed(pg_temp.pid('30'), 'plain juniper', 1, pg_temp.sealed(502),
+                                                     pg_temp.bidx(501), array[pg_temp.bidx(501)], pg_temp.sealed(503),
+                                                     '{}', '{}') r),
+  false,
+  'a sealed rename by case alone applies, under the same version and alias list');
+select throws_ok(
+  $$ select public.merge_parts_sealed(pg_temp.pid('30'), pg_temp.pid('31'), null, null,
+                                      1, pg_temp.sealed(501), pg_temp.bidx(501), array[pg_temp.bidx(501)],
+                                      pg_temp.sealed(505), array[pg_temp.bidx(506)], null, pg_temp.sealed(507),
+                                      array['Plain Kale'], 'Plain Juniper') $$,
+  '40001', 'stale_name',
+  'the stale merge form is refused: the survivor is no longer the name the vault sealed');
+reset role;
+select ok(
+  exists (select 1 from public.parts where id = pg_temp.pid('31'))
+  and (select part_id = pg_temp.pid('31') and name = 'Plain Kale' and name_enc is null
+         from public.entry_parts where entry_id = 'c1145a00-0000-0000-0000-000000000e02' and part_id = pg_temp.pid('31')),
+  'and the refused merge moved nothing');
+select pg_temp.as_user();
+select is(
+  public.merge_parts_sealed(pg_temp.pid('30'), pg_temp.pid('31'), null, null,
+                            1, pg_temp.sealed(502), pg_temp.bidx(501), array[pg_temp.bidx(501)],
+                            pg_temp.sealed(505), array[pg_temp.bidx(506)], null, pg_temp.sealed(508),
+                            array['Plain Kale'], 'plain juniper'),
+  pg_temp.pid('30'),
+  'the form prepared from the current spelling applies');
+reset role;
+select ok(
+  (select name = 'plain juniper' and name_enc = pg_temp.sealed(502) and name_aliases = array['Plain Kale']
+     from public.parts where id = pg_temp.pid('30'))
+  and (select part_id = pg_temp.pid('30') and name = 'plain juniper' and name_enc = pg_temp.sealed(508) and key_version = 1
+         from public.entry_parts where entry_id = 'c1145a00-0000-0000-0000-000000000e02' and name = 'plain juniper'),
+  'and the part and its moved mentions carry the ciphertext of the spelling they hold');
 
 -- ---- confirm_part_suggestion_sealed -----------------------------------------------------------
 insert into public.part_suggestion_runs (id, user_id, source_kind, entry_count, extractor_version)
@@ -394,7 +448,7 @@ select ok(
   has_function_privilege('authenticated',
     'public.rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'execute')
   and has_function_privilege('authenticated',
-    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])', 'execute')
+    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and has_function_privilege('authenticated',
     'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
   'the signed-in user can call the sealed forms');
@@ -402,7 +456,7 @@ select ok(
   not has_function_privilege('anon',
     'public.rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'execute')
   and not has_function_privilege('anon',
-    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])', 'execute')
+    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and not has_function_privilege('anon',
     'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
   'anon cannot');
@@ -410,7 +464,7 @@ select ok(
   not has_function_privilege('service_role',
     'public.rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'execute')
   and not has_function_privilege('service_role',
-    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])', 'execute')
+    'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and not has_function_privilege('service_role',
     'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
   'service_role cannot either: the default EXECUTE is revoked, as on the twins (GOO-1134, GOO-1152)');

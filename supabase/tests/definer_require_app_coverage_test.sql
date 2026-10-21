@@ -100,7 +100,7 @@ select set_eq(
     'import_entries(text,jsonb,text)',
     'list_visits(uuid,integer,text)',
     'merge_parts(uuid,uuid,text,text)',
-    'merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[])',
+    'merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)',
     'merge_persons(uuid,uuid,text)',
     'merge_persons_sealed(uuid,uuid,text,integer,bytea,bytea[],bytea,bytea,text[],text)',
     'reanalyze_entry(uuid)',
