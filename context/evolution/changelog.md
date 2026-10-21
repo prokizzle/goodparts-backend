@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-21 — The reads the vault needs, and the rollout switches (GOO-1034 PR0)
+
+- Migration: `vault_insights`, `vault_insight`, `vault_system_edges`, `vault_undoable_merge`,
+  `vault_related_parts_for_mention` and `vault_list_visits`, SECURITY DEFINER reads for the vault that include sealed-only
+  rows and the sealed siblings RLS and the direct RPCs withhold from old bundles, which stay as they
+  are; `private.system_relationship_candidates` takes `p_include_sealed_only`; `kill_switches`
+  gains `vault_reads` and `vault_writes`, seeded off. pgTAP `vault_read_rpcs_test.sql` (35); the
+  grant surface, app-guard coverage, RPC matrix and kill-switch seed pins updated.
+
 ## 2026-10-21 — A sealed part merge refuses a survivor name the vault no longer sealed (GOO-1145 PR4a follow-up)
 
 - Migration `sealed_part_merge_stale_name`: `merge_parts_sealed` takes `p_survivor_name`, the

@@ -638,6 +638,37 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1034 PR0) — 2026-10-21: the reads the vault needs, and the rollout switches
+
+Plan approved by Nick, 2026-10-21 (recorded on GOO-1034): PR0 backend, PR1 worker routes, PR2 app
+reads behind `vault_reads`, PR3 app writes behind `vault_writes`, PR4 the plaintext paths' removal
+with step 15. Host `worker.goodparts.ai/vault/v1` through `EXPO_PUBLIC_VAULT_URL`; the rate buckets
+are reviewed before the flip, then a day's watch; the step-15 gate is 95% of active installs on a
+vault-reading bundle for 14 days; a new bundle showing sealed-only insights and edges that are
+hidden today is accepted.
+
+- **Nothing is relaxed for old bundles.** `insights_select_own` (title and body required, B3) and
+  the system-edge filter (B2b) protect bundles that read the tables directly until step 15, and RLS
+  cannot tell the vault from a client holding the same JWT. So the vault gets its own read RPCs,
+  granted to authenticated and refusing a connector token: `vault_insights` and `vault_insight`
+  (the caller's insights, sealed-only ones included, with the sealed siblings and the cited entries
+  and parts embedded as the vault's select shapes them; the list keyset-paged on `(created_at, id)`
+  and active only), `vault_system_edges` (the candidates with sealed-only endpoints, by a new
+  `p_include_sealed_only` on `private.system_relationship_candidates`, each endpoint's sealed
+  values attached as `source_sealed` and `target_sealed`; PR1 ports the app's crisis check to run
+  over the opened values), `vault_undoable_merge` (the snapshot's secondary `name_enc`),
+  `vault_related_parts_for_mention` (each part's `name_enc`) and `vault_list_visits` (each Visit's
+  `label_enc` and `note_enc`; `part_visits` has no client SELECT grant, so `list_visits` was the only
+  door and it returns plaintext alone). A client can call these too and get null plaintext beside
+  the sealed values; no shipped bundle does.
+- **What needs no RPC.** Part suggestions, letters, appearances, findings and the merge snapshot
+  table: their RLS already serves the caller's own rows with the sealed columns, so PR1 reads them
+  through PostgREST and only adds the `_enc` siblings to the select lists.
+- **The switches.** `kill_switches` gains the keys `vault_reads` and `vault_writes`, seeded for
+  goodparts and off. On is the vault, off is today's PostgREST path, so a rollback is a switch, not
+  an OTA. The app's parser keeps only the keys it knows (`parseKillSwitchRows`), so old bundles
+  ignore them; a bundle that knows them must read a missing row as off.
+
 ## Implementation notes (GOO-1155) — 2026-10-20: the model outputs outside GOO-1146's list
 
 GOO-1146 PR-B2's mapping found three channels its list left out. Each now follows its rule: a

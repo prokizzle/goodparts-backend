@@ -304,6 +304,13 @@ select set_eq(
        ('rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'authenticated'),
        ('merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'authenticated'),
        ('confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'authenticated'),
+       -- GOO-1034 PR0: the reads the vault needs that RLS cannot serve; called by the vault's routes (PR1).
+       ('vault_insights(integer,timestamp with time zone,uuid)', 'authenticated'),
+       ('vault_insight(uuid)',                               'authenticated'),
+       ('vault_system_edges(uuid)',                          'authenticated'),
+       ('vault_undoable_merge(uuid)',                        'authenticated'),
+       ('vault_related_parts_for_mention(uuid,integer)',     'authenticated'),
+       ('vault_list_visits(uuid,integer,text)',              'authenticated'),
        -- GOO-785: the only door from a part suggestion to a parts row, and the two ways to decline.
        ('confirm_part_suggestion(uuid,text)',                'authenticated'),
        ('dismiss_part_suggestion(uuid)',                     'authenticated'),
