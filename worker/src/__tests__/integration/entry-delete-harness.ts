@@ -36,22 +36,22 @@ async function deleteRpcAs(
 }
 
 /**
- * begin_entry_delete as `uid`. PR 1 ships it with no client grant until PR 3 (decision 032,
- * rollout), so the grant is made and revoked inside this one transaction, as the pgTAP suites do:
- * nothing outside it ever sees the grant, and the stamp begin writes still commits.
+ * begin_entry_delete as `uid`, with `beforeCommit` run while the stamp's transaction is still open.
+ * The client grant shipped with PR 3 (20261009009000_entry_delete_begin_grant.sql), so the session
+ * calls it as the app does. Until then this granted and revoked around the call; on a database that
+ * carries the grant, that revoke took it away for good, and a pgTAP run on the same stack then
+ * failed its grant matrix and every begin.
  */
 async function beginAs(uid: string, entryId: string, beforeCommit?: () => Promise<void>): Promise<RpcAnswer> {
   const claims = JSON.stringify({ sub: uid, role: "authenticated", app: "goodparts" });
   const headers = JSON.stringify({ "x-goodparts-expected-uid": uid });
   const rows = (await sql.begin(async (tx) => {
-    await tx`grant execute on function public.begin_entry_delete(uuid) to authenticated`;
     await tx`select set_config('request.jwt.claims', ${claims}, true)`;
     await tx`select set_config('request.headers', ${headers}, true)`;
     await tx`set local role authenticated`;
     const answer = await tx`select public.begin_entry_delete(${entryId}::uuid) as a`;
     await beforeCommit?.();
     await tx`reset role`;
-    await tx`revoke execute on function public.begin_entry_delete(uuid) from authenticated`;
     return answer;
   })) as unknown as { a: RpcAnswer }[];
   return rows[0]!.a;
