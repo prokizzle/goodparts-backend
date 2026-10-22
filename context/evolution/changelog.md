@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-22 — The worker switches the vault on (GOO-1166)
+
+- `runtime.json` sets `VAULT_ENABLED` to `"true"`, the only change. On the next release `deploy.mjs`
+  adds the project's publishable key, and refuses unless the stack outputs `DecryptVolumeAlarm`.
+  `/vault/v1/*` answers after that release, and the decrypt-volume publisher starts with it.
+- The app still reads and writes nothing through the vault: the `vault_reads` and `vault_writes`
+  kill switches stay off until a separate decision. The smoke test uses a fresh anonymous
+  account, deleted afterwards.
+
 ## 2026-10-21 — The vault's publishable key and decrypt-volume alarm, before it goes on (GOO-1166)
 
 - Worker: the vault's codec counts the sealed values it opens per `sub`
