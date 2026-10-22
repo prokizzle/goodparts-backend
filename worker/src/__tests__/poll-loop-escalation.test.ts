@@ -75,6 +75,8 @@ vi.mock("../withdrawalGate.ts", () => ({
 vi.mock("../sentry.ts", () => ({ captureError: h.captureError }));
 // GOO-1048: the owed-resynthesis sweep runs every pass; it never throws and is not under test here.
 vi.mock("../resynthesisOwed.ts", () => ({ sweepOwedResynthesis: vi.fn(async () => 0) }));
+// GOO-1170: clock-paced and never throws, like the two sweeps around it; its own tests cover it.
+vi.mock("../dead-prefix-sweep.ts", () => ({ sweepDeadPrefixes: vi.fn(async () => 0) }));
 // GOO-1031: the rename_propagation drain and its sweep, likewise not under test here.
 vi.mock("../rename-propagation.ts", () => ({
   drainRenamePropagation: vi.fn(async () => 0),

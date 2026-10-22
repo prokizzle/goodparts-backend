@@ -38,6 +38,7 @@ export const GUARD_MIGRATION = guardFiles[0];
 /** Client-callable definer functions that need no app guard, and why. */
 export const EXEMPT = {
   connector_session_live: 'The GOO-935 liveness probe RLS calls for a connector token; it reads no data.',
+  app_session_live: 'The GOO-1170 session-liveness probe storage RLS calls for every app token; it reads no data and must not refuse other apps.',
   rls_auto_enable: "Supabase platform's event-trigger helper (check-grant-drift.mjs PLATFORM_ROWS).",
 };
 

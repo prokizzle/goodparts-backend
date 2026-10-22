@@ -11,6 +11,10 @@ values
    'authenticated', 'authenticated', 'sat126-pr2-listener@test.dev', now(), now()),
   ('5a126200-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'sat126-pr2-reviewer@test.dev', now(), now());
+-- GOO-1170: objects_session_live needs each token's session_id to be a live auth.sessions row.
+insert into auth.sessions (id, user_id, created_at, updated_at) values
+  ('5a126200-0000-0000-0000-0000000005a1', '5a126200-0000-0000-0000-0000000000a1', now(), now()),
+  ('5a126200-0000-0000-0000-0000000005b1', '5a126200-0000-0000-0000-0000000000b1', now(), now());
 insert into public.shanks_content_reviewers (user_id, note) values ('5a126200-0000-0000-0000-0000000000b1', 'synthetic reviewer');
 
 select ok(exists (select 1 from storage.buckets where id = 'shanks-content' and not public),
@@ -36,7 +40,7 @@ grant execute on function pg_temp.readable() to anon, authenticated;
 
 -- ---- A listener ----
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a126200-0000-0000-0000-0000000005a1","app":"shanks"}';
 select is(pg_temp.readable(), array['shanks/live-chunk.mp3', 'shanks/live-single.mp3'],
   'a listener reads the audio of published chunks and single-file meditations, not a draft''s or an orphan');
 select throws_ok($$ insert into storage.objects (bucket_id, name) values ('shanks-content', 'shanks/mine.mp3') $$,
@@ -53,12 +57,12 @@ select is((select count(*)::int from storage.objects where bucket_id = 'shanks-c
 set local role authenticated;
 
 -- ---- A reviewer ----
-set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000b1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000b1","role":"authenticated","session_id":"5a126200-0000-0000-0000-0000000005b1","app":"shanks"}';
 select is(pg_temp.readable(), array['shanks/draft-chunk.mp3', 'shanks/live-chunk.mp3', 'shanks/live-single.mp3'],
   'a reviewer also reads draft audio, still not an orphan');
 
 -- ---- A connector token ----
-set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000b1","role":"authenticated","client_id":"synthetic-connector"}';
+set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000b1","role":"authenticated","session_id":"5a126200-0000-0000-0000-0000000005b1","client_id":"synthetic-connector"}';
 select is(pg_temp.readable(), '{}'::text[], 'a connector token reads no Shanks audio, even a reviewer''s');
 reset role;
 
@@ -73,7 +77,7 @@ update public.shanks_chunks set status = 'draft' where id = 'shanks-pr2-live-c';
 update public.shanks_meditations set status = 'draft' where id = 'shanks-pr2-live';
 set constraints all immediate;
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a126200-0000-0000-0000-0000000005a1","app":"shanks"}';
 select is(pg_temp.readable(), array['shanks/live-single.mp3'], 'audio of unpublished content is no longer readable by a listener');
 reset role;
 

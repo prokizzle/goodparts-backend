@@ -360,13 +360,17 @@ values ('0a854000-0000-0000-0000-0000000001c1', 'dynamic', 'https://example.test
 insert into auth.sessions (id, user_id, created_at, updated_at, oauth_client_id)
 values ('0a854000-0000-0000-0000-0000000001e1', '0a854000-0000-0000-0000-0000000001aa', now(), now(),
         '0a854000-0000-0000-0000-0000000001c1');
+-- GOO-1170: the app session the claims below name, so objects_session_live passes the bucket reads.
+insert into auth.sessions (id, user_id, created_at, updated_at)
+values ('0a854000-0000-0000-0000-0000000001e2', '0a854000-0000-0000-0000-0000000001aa', now(), now());
 
 set local storage.allow_delete_query = 'true';
 
 -- as(app): become the fixture user with that app claim (null: no claim).
 create function pg_temp.claims(p_app text) returns text language sql as $$
   select jsonb_strip_nulls(jsonb_build_object(
-    'sub', '0a854000-0000-0000-0000-0000000001aa', 'role', 'authenticated', 'app', p_app))::text
+    'sub', '0a854000-0000-0000-0000-0000000001aa', 'role', 'authenticated', 'app', p_app,
+    'session_id', '0a854000-0000-0000-0000-0000000001e2'))::text
 $$;
 
 create function pg_temp.counts() returns text language sql as $$

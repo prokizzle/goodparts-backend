@@ -32,6 +32,7 @@ import {
   isTransientConnectionError,
   type FailureStreak,
 } from "./db-transient.ts";
+import { sweepDeadPrefixes } from "./dead-prefix-sweep.ts";
 import { drainDeletionRegister } from "./deletion-register.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { sendEntryPush } from "./push-sender.ts";
@@ -1193,6 +1194,9 @@ export async function runLoop(): Promise<void> {
       // GOO-1031: re-sends a message for name events left without one. Paced on a clock and never
       // throws, so it is not counted either.
       await sweepStrandedNameEvents();
+      // GOO-1170: removes entry audio under a uid that no longer exists and that no entry names, once
+      // quiet past the signed-upload window. Paced on a clock and never throws, so not counted.
+      await sweepDeadPrefixes();
       // The stranded-completion sweep (GOO-685) is likewise NOT counted into `processed`,
       // and for the first of drainDeletionRegister's two reasons: it paces itself on a
       // clock, so counting the entries it finished would suppress the idle sleep on the one

@@ -22,6 +22,12 @@ values
   ('11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'alice@test.dev', now(), now()),
   ('22222222-2222-2222-2222-222222222222', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'bob@test.dev', now(), now());
 
+-- GOO-1170: objects_session_live requires the token's session_id to be a live auth.sessions row,
+-- so each user has a session and each claim set below names it.
+insert into auth.sessions (id, user_id, created_at, updated_at) values
+  ('11111111-1111-1111-1111-11111111aaaa', '11111111-1111-1111-1111-111111111111', now(), now()),
+  ('22222222-2222-2222-2222-22222222bbbb', '22222222-2222-2222-2222-222222222222', now(), now());
+
 -- One pre-existing object per user, inserted as the unrestricted migration
 -- role (mirrors how the worker/service_role would already see rows regardless
 -- of RLS) so SELECT/DELETE policies can be exercised without depending on
@@ -39,7 +45,7 @@ set local storage.allow_delete_query = 'true';
 -- Become Alice
 -- ---------------------------------------------------------------------------
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+set local "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated","session_id":"11111111-1111-1111-1111-11111111aaaa"}';
 
 select lives_ok(
   $$ insert into storage.objects (bucket_id, name, owner) values ('entry-audio', '11111111-1111-1111-1111-111111111111/new.wav', auth.uid()) $$,
@@ -177,7 +183,7 @@ select is(
 -- Become Bob — symmetric cross-user isolation + proof bob's object survived
 -- alice's blocked delete attempt above.
 -- ---------------------------------------------------------------------------
-set local "request.jwt.claims" = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}';
+set local "request.jwt.claims" = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated","session_id":"22222222-2222-2222-2222-22222222bbbb"}';
 
 select is(
   (select count(*)::int from storage.objects where bucket_id = 'entry-audio'),

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-22 — A token outlives neither its sign-out nor its account delete in Storage (GOO-1170)
+
+- An access token stays valid until `exp`, and the entry-audio policies read only its claims, so after
+  delete_account (or a sign-out) it kept uploading to, reading, updating and deleting under its own
+  prefix for up to 3600 s. Measured on a local stack for a uid with no auth.users row. Migration:
+  `public.app_session_live()` (true only while auth.sessions holds the token's session_id for the
+  same uid, inside not_after; a missing or malformed session_id is false, every GoTrue user token
+  carries one) and a RESTRICTIVE `objects_session_live` on storage.objects for authenticated, on
+  every bucket. The connector's GOO-935 guard stays as it was; service_role bypasses RLS.
+- The worker's dead-object sweep (`dead-prefix-sweep.ts`, hourly on the poll loop): an entry-audio
+  object whose uid has no auth.users row, which no entries row names (`audio_object_key`,
+  `audio_path`), and which is older than the signed upload URL's 2 h plus an hour is erased through
+  the Storage API, at most 200 objects and 20 s per pass. Per object, not per prefix: a claimed
+  anonymous account's recordings stay under the deleted anonymous uid's prefix while a live entry
+  names them (20261011000000). It covers what RLS cannot: a signed upload URL minted before the
+  delete runs as Storage's superuser for 2 h. Logs carry codes and counts only. `DEAD_PREFIX_SWEEP_DRY_RUN=true` lists without erasing;
+  `scripts/dead-prefix-sweep.ts --dry-run` runs one pass from a shell. This also closes the late-retry
+  leak 20260724000008 accepted.
+- The first release runs the sweep as a dry run: `runtime.json` sets `DEAD_PREFIX_SWEEP_DRY_RUN` to `"true"`.
+  It lists and counts but erases nothing. Remove that line once a prod dry run has been reviewed.
+
 ## 2026-10-22 — The vault holds a write to the account it names (GOO-1168)
 
 - Every vault POST (the writes, the name edits, the export) whose `x-goodparts-expected-uid`

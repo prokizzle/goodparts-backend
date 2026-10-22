@@ -16,6 +16,8 @@
 -- Exempt, with reasons:
 --   connector_session_live()  the GOO-935 liveness probe RLS calls for a connector token. It
 --                             returns a boolean about the caller's own session and reads no data.
+--   app_session_live()        the GOO-1170 liveness probe objects_session_live calls for every
+--                             token. Same shape: a boolean about the caller's own session, no data.
 --   rls_auto_enable()         Supabase platform's event-trigger helper, in production only
 --                             (check-grant-drift.mjs PLATFORM_ROWS keeps its client EXECUTE). It
 --                             raises outside an event trigger, so a client call does nothing.
@@ -23,7 +25,7 @@ begin;
 select plan(24);
 
 create function pg_temp.goo856_exempt() returns text[] language sql immutable as $$
-  select array['connector_session_live', 'rls_auto_enable']
+  select array['connector_session_live', 'app_session_live', 'rls_auto_enable']
 $$;
 
 -- Every SECURITY DEFINER function in public a client role can execute, less the exempt ones.

@@ -276,6 +276,9 @@ select set_eq(
        -- GOO-935: the liveness predicate the *_connector_session_live policies call. It answers
        -- only about the caller's own token (auth.jwt(), auth.uid()) and returns a boolean.
        ('connector_session_live()',                          'authenticated'),
+       -- GOO-1170: the liveness predicate objects_session_live calls for every token. It answers
+       -- only about the caller's own token (auth.jwt(), auth.uid()) and returns a boolean.
+       ('app_session_live()',                                'authenticated'),
        -- GOO-913: the in-app security notice's two doors. Both take the account from auth.uid()
        -- and assert the expected caller; both tables and the operator RPCs stay closed.
        ('ack_security_notice(bigint)',                       'authenticated'),
@@ -587,6 +590,9 @@ select set_eq(
        -- SAT-126 PR 2: Shanks audio is readable where a catalog row the reader can read names it.
        ('objects', 'shanks-content: read catalog audio', 'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE'),
+       -- GOO-1170: a token whose auth.sessions row is gone (signed out, account deleted) is refused
+       -- on every bucket (storage_session_live_test.sql).
+       ('objects', 'objects_session_live',           'ALL',    'authenticated', 'RESTRICTIVE'),
        ('objects', 'objects_entry_audio_app_scope', 'ALL',    'authenticated', 'RESTRICTIVE'),
        -- GOO-1040 / GOO-629: a connector token cannot delete, move or overwrite entry audio.
        ('objects', 'objects_entry_audio_delete_no_connector', 'DELETE', 'authenticated', 'RESTRICTIVE'),

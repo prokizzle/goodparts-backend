@@ -36,7 +36,9 @@ create function pg_temp.goo937_targets() returns setof regprocedure language sql
      and p.prosecdef
      and (has_function_privilege('authenticated', p.oid, 'execute')
           or has_function_privilege('anon', p.oid, 'execute'))
-     and p.proname not in ('connector_session_live', 'rls_auto_enable')
+     -- app_session_live (GOO-1170) is the same kind of probe as connector_session_live: a boolean
+     -- about the caller's own session, read by RLS, no data. A dead connector token gets false.
+     and p.proname not in ('connector_session_live', 'app_session_live', 'rls_auto_enable')
      and not exists (select 1 from pg_depend d where d.objid = p.oid and d.deptype = 'e')
 $$;
 

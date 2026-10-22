@@ -1,12 +1,18 @@
 # Changelog
 
+## 2026-10-22 — A deleted account's token can no longer reach Storage (GOO-1170)
+
+- Backend: a RESTRICTIVE storage.objects policy requires the token's session to still exist
+  (`app_session_live`), so a token outlives neither its sign-out nor its account delete there. The
+  worker sweeps entry-audio objects whose uid is gone and which no entry names, once quiet past the
+  signed-upload window; a claimed account's recordings stay. Dry run first. The app is unchanged: every GoTrue user token already carries session_id.
+
 ## 2026-10-22 — The vault enforces the account pin on the server (GOO-1168)
 
 - Backend: every vault POST refuses with 409 `account_mismatch` when its `x-goodparts-expected-uid`
   header is not the token's account. A missing header is still allowed; it becomes required once
   the app OTA below is published. App: that 409 reads as `session_mismatch`, so callers handle it
   as they handle the phone's own pin. The worker ships by release, the app by OTA.
-
 ## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
 
 - Backend: analyze, detect-persons and suggest-prompts write a tainted answer sealed-only, or

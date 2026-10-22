@@ -138,6 +138,10 @@
 --
 -- ---------------------------------------------------------------------------
 -- ACCEPTED RISK: A LATE RETRY LEAKS THE RE-UPLOADED STORAGE OBJECT
+-- (CLOSED by GOO-1170: the worker's dead-prefix sweep, backend/worker/src/dead-prefix-sweep.ts,
+-- removes an entry-audio object under a uid with no auth.users row, named by no entries row, once it
+-- has been quiet past the signed-upload window. An object under a LIVE account, or one a live entry
+-- still names (a claimed anonymous take), is still reached only by that account's own purge.)
 -- ---------------------------------------------------------------------------
 -- If a retry lands after the worker already downloaded and deleted the object, the
 -- client re-uploads it, this RPC returns the existing entry id, and nothing ever deletes

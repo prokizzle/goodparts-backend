@@ -20,6 +20,10 @@ values
    'authenticated', 'authenticated', 'sat130-listener@test.dev', now(), now()),
   ('5a130000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'sat130-reviewer@test.dev', now(), now());
+-- GOO-1170: objects_session_live needs each token's session_id to be a live auth.sessions row.
+insert into auth.sessions (id, user_id, created_at, updated_at) values
+  ('5a130000-0000-0000-0000-0000000005a1', '5a130000-0000-0000-0000-0000000000a1', now(), now()),
+  ('5a130000-0000-0000-0000-0000000005b1', '5a130000-0000-0000-0000-0000000000b1', now(), now());
 insert into public.shanks_content_reviewers (user_id, note) values ('5a130000-0000-0000-0000-0000000000b1', 'synthetic reviewer');
 
 -- A published course of one session (talk, then meditation), and a draft course of one session.
@@ -97,7 +101,7 @@ select throws_ok($$ insert into public.shanks_course_sessions (id, course_id, or
 
 -- ---- Who reads what ----
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005a1","app":"shanks"}';
 select is((select array_agg(id order by id) from public.shanks_course_sessions), array['shanks-s130-live-s1'],
   'a listener reads the published session and not the draft');
 select is((select array_agg(id order by id) from public.shanks_talks), array['shanks-s130-talk-1'],
@@ -113,13 +117,13 @@ select throws_ok($$ delete from public.shanks_course_sessions $$, '42501', null,
 select throws_ok($$ insert into public.shanks_talks (id, title, audio_url) values ('shanks-s130-mine', 'Mine', 'storage://x') $$,
   '42501', null, 'nor write a talk');
 select throws_ok($$ update public.shanks_talks set title = 'Changed' $$, '42501', null, 'nor change one');
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","app":"becomingone"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005a1","app":"becomingone"}';
 select is((select count(*)::int from public.shanks_course_sessions) + (select count(*)::int from public.shanks_talks), 0,
   'another app reads no session and no talk, not even a published one (tenant scope)');
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"synthetic-connector"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005a1","client_id":"synthetic-connector"}';
 select is((select count(*)::int from public.shanks_course_sessions) + (select count(*)::int from public.shanks_talks), 0,
   'a connector token reads no session and no talk (GOO-834 refusal)');
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000b1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000b1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005b1","app":"shanks"}';
 select is((select count(*)::int from public.shanks_course_sessions where id like 'shanks-s130-%')
           + (select count(*)::int from public.shanks_talks where id like 'shanks-s130-%'), 4,
   'a reviewer reads the draft session and the draft talk too');
@@ -193,7 +197,7 @@ select lives_ok($$ update public.shanks_course_sessions set status = 'published'
   'a whole sessioned course published in one transaction, in any order, passes at commit');
 set constraints all deferred;
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005a1","app":"shanks"}';
 select is((select array_agg(id order by id) from public.shanks_meditations where id like 'shanks-s130-%'),
   array['shanks-s130-med-1', 'shanks-s130-med-2'],
   'with every talk published, a listener''s unfiltered read of the meditations still returns no talk');
@@ -245,7 +249,7 @@ create function pg_temp.readable(p_suffix text) returns text[] language sql as $
 $$;
 grant execute on function pg_temp.readable(text) to authenticated;
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"5a130000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"5a130000-0000-0000-0000-0000000005a1","app":"shanks"}';
 select is(pg_temp.readable('.png'), array['shanks/course.png', 'shanks/session-1.png', 'shanks/talk-1.png'],
   'a listener reads the cover of a published course, session and talk, not a draft session''s or an orphan');
 select is(pg_temp.readable('.mp3'), array['shanks/talk-1.mp3'],
