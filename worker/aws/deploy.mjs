@@ -8,6 +8,7 @@ import { lookup } from 'node:dns/promises';
 
 export const backendRoot = fileURLToPath(new URL('../../', import.meta.url));
 export const runtime = JSON.parse(readFileSync(new URL('./runtime.json', import.meta.url), 'utf8'));
+const committedRuntime = runtime;
 export function validateRuntime(config) {
   if (config.environment?.LLM_PROVIDER !== 'bedrock' || config.environment?.EMBEDDING_DIMENSIONS !== '1024') {
     throw new Error('AWS runtime must use the reviewed Bedrock route and 1024-wide embeddings');
@@ -168,6 +169,8 @@ export async function sendRelease(run, outputs, mode, image, proxyImage, config 
 }
 
 export async function deploy(options = {}, dependencies = {}) {
+  // The committed runtime.json unless a test passes its own (a vault-off fixture, GOO-1166).
+  const runtime = dependencies.runtime ?? committedRuntime;
   const run = dependencies.run ?? command;
   const send = dependencies.send ?? sendRelease;
   const dns = dependencies.dns ?? (domain => lookup(domain, { all: true }));

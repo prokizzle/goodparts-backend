@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22 — deploy.test.mjs gets a vault-off runtime fixture (GOO-1166)
+
+- #1154 committed `VAULT_ENABLED: "true"` in `runtime.json`, and nine release-mechanics tests read
+  the committed runtime, so they met the vault-on gates (`DecryptVolumeAlarm`, the key list) and
+  main's Worker check went red. They now run against a vault-off copy, passed to `deploy()` through
+  a new `runtime` dependency; production still releases the committed file.
+- The committed state stays pinned: one test expects `VAULT_ENABLED` `"true"` and no key in the
+  file, and one releases the committed runtime through `deploy()`, refused without the alarm and
+  sent with the publishable key added when the stack has it.
+
 ## 2026-10-22 — The worker switches the vault on (GOO-1166)
 
 - `runtime.json` sets `VAULT_ENABLED` to `"true"`, the only change. On the next release `deploy.mjs`

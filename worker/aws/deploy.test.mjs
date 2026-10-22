@@ -21,6 +21,11 @@ const inspectOutput = (lines = [`Digest:    sha256:${proxyDigest}`]) => [
   "  Platform:  linux/arm64",
 ].join("\n");
 const outputs = { InstanceId: "i-abc", RepositoryUri: repository, WorkerIp: "192.0.2.10", WorkerDomain: domain };
+// The committed runtime.json switches the vault on (GOO-1166). Tests about the release mechanics
+// use this vault-off copy, so they need no alarm output or key list; "vault release" below pins
+// the committed state itself.
+const { VAULT_ENABLED: _committedVault, ...vaultOffEnvironment } = runtime.environment;
+const vaultOff = { ...runtime, environment: vaultOffEnvironment };
 function fixture(migrationFailure = false, proxyInspect = inspectOutput()) {
   const events = [];
   const run = vi.fn((bin, args) => {
@@ -34,7 +39,7 @@ function fixture(migrationFailure = false, proxyInspect = inspectOutput()) {
     return "";
   });
   const send = vi.fn(async (_run, _outputs, mode) => { events.push(mode); });
-  const deps = { run, send, dns: async () => [{ address: outputs.WorkerIp }], health: async () => {} };
+  const deps = { run, send, dns: async () => [{ address: outputs.WorkerIp }], health: async () => {}, runtime: vaultOff };
   return { events, deps, send };
 }
 
@@ -398,7 +403,7 @@ describe("Caddy proxy digest", () => {
   it("pins the prepared proxy by digest and sends nothing when the digest is missing", async () => {
     const f = fixture();
     await deploy({ prepare: true, image }, f.deps);
-    expect(f.send).toHaveBeenCalledWith(f.deps.run, outputs, "prepare", image, `caddy@sha256:${proxyDigest}`, runtime);
+    expect(f.send).toHaveBeenCalledWith(f.deps.run, outputs, "prepare", image, `caddy@sha256:${proxyDigest}`, vaultOff);
     const m = fixture(false, inspectOutput([]));
     await expect(deploy({ prepare: true, image }, m.deps)).rejects.toThrow(/Caddy proxy digest/);
     expect(m.send).not.toHaveBeenCalled();
@@ -470,7 +475,7 @@ describe("runtime secrets and provider contract", () => {
 
 describe("vault release (GOO-1166)", () => {
   const ref = "abcdefghijklmnopqrst";
-  const vaultOn = { ...runtime, environment: { ...runtime.environment, SUPABASE_URL: `https://${ref}.supabase.co`, VAULT_ENABLED: "true" } };
+  const vaultOn = { ...vaultOff, environment: { ...vaultOff.environment, SUPABASE_URL: `https://${ref}.supabase.co`, VAULT_ENABLED: "true" } };
   const PUBLISHABLE = "sb_publishable_synthetic0123456789";
   const SECRET = "sb_secret_synthetic0123456789";
   const LEGACY = "eyJsynthetic.eyJsynthetic.synthetic";
@@ -485,8 +490,9 @@ describe("vault release (GOO-1166)", () => {
     { name: "default", type: "secret", api_key: SECRET },
   ];
 
-  it("leaves the vault off in the committed runtime, and keeps the key out of it", () => {
-    expect(runtime.environment.VAULT_ENABLED).toBeUndefined();
+  it("switches the vault on in the committed runtime, and keeps the key out of it", () => {
+    expect(runtime.environment.VAULT_ENABLED).toBe("true");
+    expect(vaultOff.environment.VAULT_ENABLED).toBeUndefined();
     expect(runtime.environment.SUPABASE_ANON_KEY).toBeUndefined();
     expect(runtime.secrets).not.toContain("SUPABASE_ANON_KEY");
     expect(JSON.stringify(runtime)).not.toMatch(/sb_publishable_|sb_secret_/);
@@ -501,7 +507,7 @@ describe("vault release (GOO-1166)", () => {
   });
   it("sends runtime.json unchanged, and asks for no key, while the vault is off", () => {
     const run = vi.fn();
-    expect(releaseRuntime(run, runtime)).toBe(runtime);
+    expect(releaseRuntime(run, vaultOff)).toBe(vaultOff);
     expect(run).not.toHaveBeenCalled();
   });
   it("adds only the publishable key from the project's list, never a secret or legacy one", () => {
@@ -543,9 +549,29 @@ describe("vault release (GOO-1166)", () => {
     }
   });
   it("needs DecryptVolumeAlarm in the stack before the vault goes on", () => {
-    expect(() => assertVaultAlarm(runtime, outputs)).not.toThrow();
+    expect(() => assertVaultAlarm(vaultOff, outputs)).not.toThrow();
+    expect(() => assertVaultAlarm(runtime, outputs)).toThrow(/DecryptVolumeAlarm/);
     expect(() => assertVaultAlarm(vaultOn, outputs)).toThrow(/DecryptVolumeAlarm/);
     expect(() => assertVaultAlarm(vaultOn, { ...outputs, DecryptVolumeAlarm: "something-else" })).toThrow(/DecryptVolumeAlarm/);
     expect(() => assertVaultAlarm(vaultOn, { ...outputs, DecryptVolumeAlarm: "goodparts-vault-decrypt-volume" })).not.toThrow();
+  });
+  it("releases the committed runtime with the alarm and the publishable key, and refuses it without the alarm", async () => {
+    const committed = fixture();
+    const { runtime: _off, ...deps } = committed.deps;
+    await expect(deploy({ prepare: true, image }, deps)).rejects.toThrow(/DecryptVolumeAlarm/);
+    expect(committed.send).not.toHaveBeenCalled();
+    const alarmed = { ...outputs, DecryptVolumeAlarm: "goodparts-vault-decrypt-volume" };
+    const base = deps.run.getMockImplementation();
+    const run = vi.fn((bin, args) => {
+      if (bin === "aws" && args[0] === "cloudformation") return JSON.stringify({ Stacks: [{ StackStatus: "CREATE_COMPLETE",
+        Outputs: Object.entries(alarmed).map(([OutputKey, OutputValue]) => ({ OutputKey, OutputValue })) }] });
+      if (bin === "supabase") return JSON.stringify(allKeys);
+      return base(bin, args);
+    });
+    await deploy({ prepare: true, image }, { ...deps, run });
+    const config = committed.send.mock.calls[0][5];
+    expect(config.environment.VAULT_ENABLED).toBe("true");
+    expect(config.environment.SUPABASE_ANON_KEY).toBe(PUBLISHABLE);
+    expect(runtime.environment.SUPABASE_ANON_KEY).toBeUndefined();
   });
 });
