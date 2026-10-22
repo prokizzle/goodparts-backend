@@ -10,6 +10,7 @@ import type { RefusalCode } from "./refusals.ts";
 export type VaultErrorCode =
   | "invalid_request"
   | "not_authenticated"
+  | "account_mismatch"
   | "auth_method_not_allowed"
   | "auth_unavailable"
   | "forbidden"

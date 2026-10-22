@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-22 — The vault enforces the account pin on the server (GOO-1168)
+
+- Backend: every vault POST refuses with 409 `account_mismatch` when its `x-goodparts-expected-uid`
+  header is not the token's account. A missing header is still allowed; it becomes required once
+  the app OTA below is published. App: that 409 reads as `session_mismatch`, so callers handle it
+  as they handle the phone's own pin. The worker ships by release, the app by OTA.
+
 ## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
 
 - Backend: analyze, detect-persons and suggest-prompts write a tainted answer sealed-only, or

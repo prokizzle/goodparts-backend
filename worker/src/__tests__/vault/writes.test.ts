@@ -12,7 +12,7 @@ import {
 import { PostgrestClient } from "../../vault/postgrest.ts";
 import { type Admission, createVaultHandler, type VaultRequest, type VaultResponse } from "../../vault/routes.ts";
 import { assertTranscript, assertVisitText, normalizeRelationship } from "../../vault/writes.ts";
-import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SESSION_A, SUPABASE_URL, USER_A } from "./helpers.ts";
+import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SESSION_A, SUPABASE_URL, USER_A, USER_B } from "./helpers.ts";
 
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln";
 const ID = "33333333-3333-4333-8333-333333333333";
@@ -650,6 +650,88 @@ describe("admit", () => {
     if (!admitted.ok) throw new Error("expected admission");
     expect((await handler(noToken, admitted.admission)).status).toBe(401);
     expect(verified).toEqual([TOKEN]);
+  });
+});
+
+describe("the account pin (GOO-1168)", () => {
+  const PIN = "x-goodparts-expected-uid";
+  const visit = { kind: "self_finding", prompt_id: "q1", started_at: "s", completed_at: "c", client_key: "k1" };
+
+  it("refuses a write whose expected uid is another account's with 409 account_mismatch, before any upstream call", async () => {
+    const { post, requests, logs } = rig();
+    const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT }, {
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: USER_B },
+    });
+    expect(res.status).toBe(409);
+    expect(json(res)).toEqual({ error: "account_mismatch" });
+    expect(requests).toEqual([]);
+    expect(logs).toContainEqual({ event: "vault_account_mismatch", uid: USER_A });
+  });
+
+  it.each([
+    ["an empty header", ""],
+    ["a header sent twice", [USER_A, USER_A]],
+    ["a value that is no uuid", "not-a-uuid"],
+  ])("refuses %s", async (_label, value) => {
+    const { post, requests } = rig();
+    const res = await post("/vault/v1/visits", visit, {
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: value },
+    });
+    expect(res.status).toBe(409);
+    expect(requests).toEqual([]);
+  });
+
+  it("lets through the caller's own uid, in any case and with stray whitespace, and a write without the header", async () => {
+    const { post } = rig();
+    const own = await post("/vault/v1/entries", { transcript: TRANSCRIPT }, {
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: ` ${USER_A.toUpperCase()} ` },
+    });
+    expect(own.status).toBe(200);
+    // Tolerated until the app OTA that sends it everywhere has shipped (changelog).
+    expect((await post("/vault/v1/entries", { transcript: TRANSCRIPT })).status).toBe(200);
+  });
+
+  it("pins the name edits and the export too: every POST", async () => {
+    const { post } = rig();
+    const headers = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: USER_B };
+    expect((await post(`/vault/v1/parts/${PART}/delete`, {}, { headers })).status).toBe(409);
+    expect((await post("/vault/v1/export", {}, { headers })).status).toBe(409);
+  });
+
+  it("leaves the reads alone: a GET is not a write", async () => {
+    const { handler } = rig();
+    const res = await handler({
+      method: "GET",
+      url: "/vault/v1/entries",
+      headers: { authorization: `Bearer ${TOKEN}`, [PIN]: USER_B },
+      body: "",
+      ip: "198.51.100.7",
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("refuses on the head in admit, spending no per-sub token, and again on the request an admission carries", async () => {
+    const limiters = createVaultLimiters(() => NOW_MS);
+    const handler = createVaultHandler({
+      verify: async () => ({ ok: true, user: { sub: USER_A, sessionId: SESSION_A } }),
+      postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fakeFetch(defaultAnswer).fetch }),
+      codec: plaintextCodec,
+      limiters: { ...limiters, perSub: new TokenBucketLimiter({ capacity: 1, refillPerHour: 1, maxKeys: 10, now: () => NOW_MS }) },
+      now: () => NOW_MS,
+      log: () => {},
+    });
+    const head = { method: "POST", url: "/vault/v1/entries", ip: "198.51.100.7" };
+    const refused = await handler.admit({ ...head, headers: { authorization: `Bearer ${TOKEN}`, [PIN]: USER_B } });
+    expect(refused.ok ? 0 : refused.response.status).toBe(409);
+    // The one per-sub token is still there.
+    const admitted = await handler.admit({ ...head, headers: { authorization: `Bearer ${TOKEN}` } });
+    if (!admitted.ok) throw new Error("expected admission");
+    const swapped = {
+      ...head,
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: USER_B },
+      body: JSON.stringify({ transcript: TRANSCRIPT }),
+    };
+    expect((await handler(swapped, admitted.admission)).status).toBe(409);
   });
 });
 

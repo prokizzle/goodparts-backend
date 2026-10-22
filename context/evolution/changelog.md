@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-22 — The vault holds a write to the account it names (GOO-1168)
+
+- Every vault POST (the writes, the name edits, the export) whose `x-goodparts-expected-uid`
+  header is not the verified token's `sub` is refused with 409 `account_mismatch`. The check runs
+  in `admit` on the head, before any per-`sub` bucket is spent or any body read, and again in the
+  handler on the full request. An empty, malformed or repeated header counts as a mismatch. The
+  refusal is logged as `vault_account_mismatch` with the caller's uid only.
+- This is the server half of the GOO-557 guard on the vault path. The RPCs check the same header,
+  but the vault sends them the verified `sub`, so before this a write queued under one account and
+  sent with another's session reached the RPC as the new account's.
+- A POST without the header is still let through, so nothing changes for a client that sends
+  none. Every app build that calls the vault (GOO-1034 PR2 on) already sends the header on every
+  call. Make it required (a missing header refused like a wrong one) once the GOO-1168 app OTA is
+  published, so that every build reads the 409 as `session_mismatch`.
+- GETs are not pinned: a read names no account of its own.
+
 ## 2026-10-22 — The vault answers a scope refusal 403 and a shredded account's write 410 (GOO-1169)
 
 - `postgrest.ts`: a PostgREST 401 is still `401 not_authenticated`, and so is a 403 whose RPC raised

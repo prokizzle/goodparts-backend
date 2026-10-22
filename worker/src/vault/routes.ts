@@ -15,8 +15,16 @@
  *   POST, the name edits            see name-edits.ts           body: a JSON object
  *
  * Order per request: per-IP bucket, route match (an unknown path is the same bare 404 as any
- * unknown worker route), body checks, bearer verification, per-`sub` bucket (and the export or
- * import bucket), parameter validation, then fixed PostgREST calls with the caller's own JWT.
+ * unknown worker route), body checks, bearer verification, the account pin on a POST, per-`sub`
+ * bucket (and the export or import bucket), parameter validation, then fixed PostgREST calls with
+ * the caller's own JWT.
+ *
+ * The account pin (GOO-1168): a POST that names its account in `x-goodparts-expected-uid` and
+ * whose token is another account's is refused with 409 `account_mismatch`, before any bucket is
+ * spent or any body read. It is the server's half of the GOO-557 guard: the RPCs check the same
+ * header, but the vault sends them the verified `sub`, never the client's header, so without this
+ * a write queued under one account and sent with another's session would pass. A POST without the
+ * header is let through until every app build that writes through the vault sends it.
  *
  * `admit` runs every step up to the body on the request line and headers alone: per-IP bucket,
  * route match, bearer verification and the per-`sub` bucket. http.ts calls it before reading any
@@ -342,6 +350,21 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     return { sub: result.user.sub, token };
   }
 
+  /**
+   * The account pin on a POST: the expected uid, when the client names one, must be the verified
+   * caller's. A header sent twice is refused too: neither copy can be trusted to be the one meant.
+   */
+  function checkAccountPin(head: VaultHead, caller: Caller): void {
+    if (head.method !== "POST") return;
+    const expected = head.headers[EXPECTED_CALLER_HEADER];
+    // Tolerated while app builds that predate GOO-1168 may still write through the vault.
+    if (expected === undefined) return;
+    if (typeof expected !== "string" || expected.trim().toLowerCase() !== caller.sub.toLowerCase()) {
+      deps.log("vault_account_mismatch", { uid: caller.sub });
+      throw new VaultHttpError(409, "account_mismatch");
+    }
+  }
+
   function limited(retryAfterSeconds: number): VaultHttpError & { retryAfter: number } {
     return Object.assign(new VaultHttpError(429, "rate_limited"), { retryAfter: retryAfterSeconds });
   }
@@ -385,6 +408,7 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     const matched = matchRequest(head, true);
     if ("response" in matched) return { ok: false, response: matched.response };
     const caller = await authenticate(head);
+    checkAccountPin(head, caller);
     spendPerSub(caller);
     const admission: Admission = { caller, method: head.method, url: head.url };
     issued.set(admission, { route: matched.route, routeBucketTaken: false });
@@ -405,6 +429,8 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     let caller: Caller;
     if (admitted) {
       caller = admitted.caller;
+      // Checked again on the full request: the admission is keyed by method and URL only.
+      checkAccountPin(req, caller);
       // Normally taken by http.ts already; taken here otherwise, never twice.
       const state = issued.get(admitted);
       if (state && !state.routeBucketTaken) {
@@ -413,6 +439,7 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
       }
     } else {
       caller = await authenticate(req);
+      checkAccountPin(req, caller);
       spendPerSub(caller);
       spendRouteBucket(caller, route);
     }
