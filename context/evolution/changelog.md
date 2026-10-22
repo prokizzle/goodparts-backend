@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-22 — The dead-prefix sweep erases (GOO-1170)
+
+- `runtime.json` no longer sets `DEAD_PREFIX_SWEEP_DRY_RUN`, so the hourly sweep erases what it selects.
+- The dry run ran from 06:07Z on image `c633cdde` with no errors. The entry-audio bucket held 0 objects,
+  so there were no candidates; the sweep logs a `dead_prefix_sweep` line only when a pass selects objects.
+- The selection rule is unchanged: no `auth.users` row for the prefix, no entry naming the object, older than 3 h.
+
 ## 2026-10-22 — A token outlives neither its sign-out nor its account delete in Storage (GOO-1170)
 
 - An access token stays valid until `exp`, and the entry-audio policies read only its claims, so after

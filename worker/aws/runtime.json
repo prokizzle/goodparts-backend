@@ -17,8 +17,7 @@
     "REVENUECAT_PROJECT_ID": "projbf601b57",
     "CONTENT_SEALING_ENABLED": "true",
     "PERSON_RECONCILE_MODE": "shadow",
-    "VAULT_ENABLED": "true",
-    "DEAD_PREFIX_SWEEP_DRY_RUN": "true"
+    "VAULT_ENABLED": "true"
   },
   "secrets": [
     "DATABASE_URL",
