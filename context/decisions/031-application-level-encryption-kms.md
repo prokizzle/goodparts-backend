@@ -638,6 +638,42 @@ vault write, GOO-1121) has no plaintext, so SQL skipped it and it kept the old n
 - **Format version 2.** Both exports are `format_version` 2: a version-2 document may carry
   `unreadable` (and, from `export_account_data()`, `note`). The app accepts any version from 1 up.
 
+## Implementation notes (GOO-1034 PR3) — 2026-10-21: the app writes through the vault, behind `vault_writes`
+
+- **The same door, a second switch.** `vaultWritesOn()` is the URL plus the `vault_writes` switch,
+  so reads and writes flip apart and a write rollback is a switch. Each write module asks it and,
+  when on, posts the RPC's arguments to the vault route in the route's body shape (the RPC's names
+  without `p_`), reading the answer as it read the RPC's; off, the RPC call is exactly as before.
+- **What moved.** `submitEntry` and `submitAudioEntry` (one route each, `/entries` and
+  `/entries/audio`; the vault picks the letter RPC by the letter fields, so the app's
+  missing-letter-RPC fallback is not on this path), `createVisit` (both kinds), `resolvePrompt`,
+  `confirmPartSuggestion`, `importJournalEntries` (`/imports`, the batch id back), and the edits:
+  `renamePart`, `renamePerson` (the collision row back), `mergeParts`, `mergePersons`, `undoMerge`,
+  `deletePart`, `deletePerson`, `updatePersonRelationship` (the opened person row back). The vault
+  sends each through its sealed RPC when the caller's keys are on, and through the plaintext twin
+  otherwise (GOO-1121, GOO-1145). What stays direct: the depth consent, the dismissals, the rights,
+  consent and account RPCs, the audio upload URL and the Storage upload itself.
+- **The account pin moves to the phone.** The vault forwards its caller's own uid to
+  `assert_expected_caller`, not the app's header, so the GOO-557 guard (a queued take drained after
+  an account switch) would pass through it. `vaultPost` takes the write's `expectedUid` and refuses
+  before the request when it is not the session whose token is sent, with the server's own message
+  and code (`session_mismatch`, 28000), so every caller's handling holds. The reads keep sending
+  the session uid. A header check in the vault itself (409 on a mismatch) would make the pin
+  server-side again; it is a worker change and is not part of this PR.
+- **Error shape.** A refusal comes back as `<code> [code=<status>]` with the vault's `detail` as
+  `details=…`, so the refusal readers (`withoutPostgrestDetail`, `visitServerCode`,
+  `importRefusal`'s `details=entry N`) read the vault's answers as they read PostgREST's. A vault
+  400 (`invalid_request`) or 429 matches no refusal and takes each caller's retry path; a 429 or
+  5xx reads as a network failure to the take queue, as PostgREST's 5xx does. The code is the
+  vault's HTTP status where PostgREST gives the SQLSTATE (`[code=403]` for `[code=42501]`), so the
+  one reader that compared the code, `shouldRecoverMergedSubject`, accepts both.
+- **Reads after a write.** The vault keeps no read cache, and its writes land in the same tables
+  through the same RPCs, so realtime notices and every refresh that follows a write on the direct
+  path follow it here too, and the vault-backed reads see the row at once.
+- **Fingerprint.** `src/` only, so an OTA; no new user-visible strings. The routes are live in the
+  worker since GOO-1166; the app's writes stay on PostgREST until this ships and `vault_writes` is
+  switched on, which is Nick's call.
+
 ## Implementation notes (GOO-1166) — 2026-10-21: the plan for turning the vault on in production
 
 The checklist lives in `backend/worker/aws/README.md`, "Switching the vault on". It gives the
