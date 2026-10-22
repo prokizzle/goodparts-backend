@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-22 — The vault answers a scope refusal 403 and a shredded account's write 410 (GOO-1169)
+
+- `postgrest.ts`: a PostgREST 401 is still `401 not_authenticated`, and so is a 403 whose RPC raised
+  `not_authenticated` (28000). Any other 403 (42501: `app_scope_required`, an RLS or grant refusal)
+  is now `403 forbidden`, so the app no longer reads a valid session refused a scope as signed out.
+  The GOO-1166 smoke test met this on `/system/edges` with an unbound session.
+- `sealed-call.ts`: a write whose keys failed with `KeyShreddedError` (a deleted account, or a
+  claimed source, whose token outlives it) is refused `410 gone` instead of going to the plaintext
+  twin. The FK on `auth.users` already blocked those writes; this closes the path for any future
+  table without one. `NameKeys.failure` exposes the load failure; the pipeline does not read it.
+- App readers, checked read-only: they match on the code, not the status. `forbidden` and `gone`
+  are unknown codes there, so a take fails as terminal (no retry) and its audio is kept, the
+  conservative branch in `audioCleanupPolicy.ts`.
+
 ## 2026-10-22 — deploy.test.mjs gets a vault-off runtime fixture (GOO-1166)
 
 - #1154 committed `VAULT_ENABLED: "true"` in `runtime.json`, and nine release-mechanics tests read

@@ -535,7 +535,8 @@ describe("refusals from the RPCs", () => {
       { error: "invalid_import_entry" },
     ],
     [{ status: 400, body: { code: "P0001", message: TRANSCRIPT } }, 502, { error: "upstream_rejected" }],
-    [{ status: 403, body: { code: "42501", message: "permission denied" } }, 401, { error: "not_authenticated" }],
+    [{ status: 403, body: { code: "42501", message: "permission denied" } }, 403, { error: "forbidden" }],
+    [{ status: 403, body: { code: "28000", message: "not_authenticated" } }, 401, { error: "not_authenticated" }],
     [{ status: 401, body: { code: "PGRST301", message: "JWT expired" } }, 401, { error: "not_authenticated" }],
   ] as const)("maps %j to %i", async (answer, status, body) => {
     const { post } = rig(() => answer);

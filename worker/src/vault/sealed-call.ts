@@ -18,8 +18,13 @@
  *   - anything else is the RPC's own answer and is passed on.
  * The fallback itself ends with the plaintext columns at step 15; the route then refuses.
  *
+ * Keys that failed because the account was crypto-shredded (deleted, or a claimed source) are
+ * refused with 410 `gone`, never sent as plaintext: the account's token may outlive the account by
+ * up to its expiry, and a plaintext write would put content back under an erased uid (GOO-1169).
+ *
  * Every report carries the code alone, never an id or content; the log line beside it has the uid.
  */
+import { KeyShreddedError } from "../crypto/errors.ts";
 import type { NameKeys, VersionKeys } from "../sealing/name-keys.ts";
 import { VaultHttpError } from "./errors.ts";
 import type { VaultLog, VaultReport } from "./log.ts";
@@ -65,6 +70,7 @@ export async function sealedOrPlain<T>(
 ): Promise<T> {
   const keys = await deps.loadKeys(caller.sub);
   try {
+    if (keys.failure instanceof KeyShreddedError) throw new VaultHttpError(410, "gone");
     if (keys.version === null) return await plain();
     let fallback: string | null = null;
     for (let attempt = 0; attempt < SEALED_ATTEMPTS && fallback === null; attempt += 1) {

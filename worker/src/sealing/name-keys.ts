@@ -67,6 +67,11 @@ export interface NameKeys {
   readonly openerDeps: OpenerDeps;
   at(version: number): VersionKeys | null;
   forOwner(owner: string): NameKeys;
+  /**
+   * Why the keys could not be loaded, when they could not; undefined when loaded or off. The vault
+   * reads it to refuse a shredded account's write (GOO-1169); the pipeline does not read it.
+   */
+  readonly failure?: unknown;
   /** Zero the key copies. Idempotent. */
   release(): void;
 }
@@ -106,6 +111,7 @@ function off(userId: string): NameKeys {
 function unavailable(userId: string, cause: unknown): NameKeys {
   const keys: NameKeys = {
     ...off(userId),
+    failure: cause,
     openerDeps: {
       enabled: true,
       keysFor: async () => {

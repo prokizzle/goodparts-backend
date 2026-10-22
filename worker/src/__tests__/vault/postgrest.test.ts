@@ -82,10 +82,32 @@ describe("PostgrestClient.rpc", () => {
 });
 
 describe("error mapping", () => {
-  it.each([401, 403])("maps PostgREST %i to 401 not_authenticated", async (status) => {
-    const { pg } = client(() => ({ status, body: { message: "JWT expired" } }));
+  it("maps PostgREST 401 (the token) to 401 not_authenticated", async () => {
+    const { pg } = client(() => ({ status: 401, body: { code: "PGRST303", message: "JWT expired" } }));
     const err = await caught(pg.select(TOKEN, "entries", []));
     expect([err.status, err.code]).toEqual([401, "not_authenticated"]);
+  });
+
+  it("keeps an RPC's own not_authenticated (28000, answered 403) as 401", async () => {
+    const { pg } = client(() => ({ status: 403, body: { code: "28000", message: "not_authenticated" } }));
+    const err = await caught(pg.rpc(TOKEN, "vault_system_edges", {}));
+    expect([err.status, err.code]).toEqual([401, "not_authenticated"]);
+  });
+
+  it.each(["app_scope_required", "vault_read_refused_for_connector", "permission denied for table entries"])(
+    "passes a 403 scope or row refusal (%s) through as 403 forbidden, never echoing it",
+    async (message) => {
+      const { pg } = client(() => ({ status: 403, body: { code: "42501", message } }));
+      const err = await caught(pg.rpc(TOKEN, "vault_system_edges", {}));
+      expect([err.status, err.code]).toEqual([403, "forbidden"]);
+      expect(err.message).toBe("forbidden");
+    },
+  );
+
+  it("maps a 403 with an unreadable body to 403 forbidden", async () => {
+    const { pg } = client(() => ({ status: 403 }));
+    const err = await caught(pg.select(TOKEN, "entries", []));
+    expect([err.status, err.code]).toEqual([403, "forbidden"]);
   });
 
   it.each([500, 502, 503, 504])("maps PostgREST %i to 503 upstream_unavailable", async (status) => {

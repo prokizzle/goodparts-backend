@@ -11,8 +11,11 @@
  *
  * Errors carry a code only, never the upstream body. A refusal an RPC raised with a code on
  * refusals.ts's list keeps that code (step 11: the app acts on `trial_exhausted` and the like);
- * the message is matched against the list, never copied. Otherwise PostgREST 401/403 -> 401
- * `not_authenticated`; 5xx, network failure or the 10 s timeout -> 503
+ * the message is matched against the list, never copied. Otherwise PostgREST 401 -> 401
+ * `not_authenticated` (the token: PGRST301/303), and so is a 403 whose RPC raised
+ * `not_authenticated` (28000); any other 403 -> 403 `forbidden`, a valid token refused a row or a
+ * scope (42501, e.g. `app_scope_required`), so the app never reads it as signed out (GOO-1169);
+ * 5xx, network failure or the 10 s timeout -> 503
  * `upstream_unavailable`; a 400 for a data exception (SQLSTATE class 22) -> 400
  * `invalid_request`; any other non-2xx or an unreadable body -> 502 `upstream_rejected`.
  */
@@ -97,7 +100,10 @@ export class PostgrestClient {
       const refusal = refusalFromUpstream(parseOrNull(text));
       if (refusal) throw refusal;
     }
-    if (response.status === 401 || response.status === 403) throw new VaultHttpError(401, "not_authenticated");
+    if (response.status === 401 || (response.status === 403 && raisedNotAuthenticated(parseOrNull(text)))) {
+      throw new VaultHttpError(401, "not_authenticated");
+    }
+    if (response.status === 403) throw new VaultHttpError(403, "forbidden");
     // A data exception (SQLSTATE class 22: a malformed timestamp, a NUL byte) is the request's
     // fault, not the server's.
     if (response.status === 400 && isDataException(parseOrNull(text))) throw new VaultHttpError(400, "invalid_request");
@@ -111,6 +117,11 @@ export class PostgrestClient {
       throw new VaultHttpError(502, "upstream_rejected");
     }
   }
+}
+
+/** An RPC's own `raise exception 'not_authenticated'`, which PostgREST answers 403 (SQLSTATE 28000). */
+function raisedNotAuthenticated(body: unknown): boolean {
+  return typeof body === "object" && body !== null && (body as { message?: unknown }).message === "not_authenticated";
 }
 
 function isDataException(body: unknown): boolean {

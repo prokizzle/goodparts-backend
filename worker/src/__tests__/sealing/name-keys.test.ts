@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nameBlindIndex } from "../../crypto/blind-index.ts";
-import { KeyNotFoundError } from "../../crypto/errors.ts";
+import { KeyNotFoundError, KeyShreddedError } from "../../crypto/errors.ts";
 import { openText, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { type NameKeyring, loadNameKeys, resetNameKeysReportsForTests } from "../../sealing/name-keys.ts";
@@ -131,6 +131,24 @@ describe("loadNameKeys", () => {
     expect((await loadNameKeys(USER_A, { enabled: false })).at(1)).toBeNull();
     const failing = await loadNameKeys(USER_A, { enabled: true, keyring: keyring([], null).ring });
     expect(failing.at(1)).toBeNull();
+    resetNameKeysReportsForTests();
+  });
+
+  it("exposes why the keys could not load, and nothing when they loaded or are off", async () => {
+    const shredded = new KeyShreddedError();
+    const ring: NameKeyring = {
+      ...keyring([]).ring,
+      currentKeys: async () => {
+        throw shredded;
+      },
+    };
+    const failing = await loadNameKeys(USER_A, { enabled: true, keyring: ring });
+    expect(failing.failure).toBe(shredded);
+    expect(failing.version).toBeNull();
+    const loaded = await loadNameKeys(USER_A, { enabled: true, keyring: keyring([v1]).ring });
+    expect(loaded.failure).toBeUndefined();
+    loaded.release();
+    expect((await loadNameKeys(USER_A, { enabled: false })).failure).toBeUndefined();
     resetNameKeysReportsForTests();
   });
 

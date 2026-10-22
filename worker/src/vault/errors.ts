@@ -12,6 +12,7 @@ export type VaultErrorCode =
   | "not_authenticated"
   | "auth_method_not_allowed"
   | "auth_unavailable"
+  | "forbidden"
   | "not_found"
   | "method_not_allowed"
   | "payload_too_large"
