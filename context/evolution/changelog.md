@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-23 — The collection-grant check exists, behind a switch seeded off (GOO-1020 A)
+
+- New migration `…_collection_grant_gate.sql` adds `private.has_live_collection_grant(uid, app)`.
+  It is true only for the account's own collection row for the app that is unrevoked, not carried
+  from a claimed anonymous account, not stamped by account deletion, and at a published, unretired
+  disclosure version. It is the reading goodparts-web makes for the connector (GOO-1021). No client
+  or service role may call it.
+- The `kill_switches` key check now admits `collection_grant_gate`, and GoodParts' row is seeded
+  with `enabled = false`. On will mean "enforce". It stays off until build 100 (retired consent
+  version 2026-10-01) is gone from devices. Never delete the row: `private.feature_enabled` reads
+  a missing row as on.
+- Inert on merge: nothing calls the helper yet. Part B adds the admit-path refusals and the
+  `collection_grant_missing` rejection code together, because migration hygiene fails a manifest
+  code that no admit RPC raises.
+- New pgTAP test `tests/collection_grant_gate_test.sql` covers every case. `tests/kill_switches_test.sql`
+  lists the new row. `docs/kill-switches.md` documents the switch.
+
 ## 2026-10-23 — The binary16 vector codec has its own module
 
 - `worker/src/halfvec.ts` now owns pgvector's binary16 conversion and `halfvec_send` encoding.

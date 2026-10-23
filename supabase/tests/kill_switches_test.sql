@@ -20,8 +20,10 @@ select set_eq(
   $$ select app || ':' || key || ':' || enabled from public.kill_switches $$,
   array['goodparts:paywall:true', 'goodparts:recording:true', 'goodparts:cloud_voice:true',
         -- GOO-1034: the vault rollout switches, off until the app PRs ship.
-        'goodparts:vault_reads:false', 'goodparts:vault_writes:false'],
-  'seeded: GoodParts paywall, recording and cloud_voice, all on; vault_reads and vault_writes, off');
+        'goodparts:vault_reads:false', 'goodparts:vault_writes:false',
+        -- GOO-1020: the collection-grant gate, off until build 100 is gone from devices.
+        'goodparts:collection_grant_gate:false'],
+  'seeded: GoodParts paywall, recording and cloud_voice, all on; vault_reads, vault_writes and collection_grant_gate, off');
 
 select is((select relrowsecurity from pg_class where oid = 'public.kill_switches'::regclass), true, 'RLS is on');
 
@@ -74,7 +76,8 @@ select throws_ok(
 
 select set_eq(
   $$ select key || ':' || enabled from public.current_kill_switches('goodparts') $$,
-  array['paywall:true', 'recording:true', 'cloud_voice:true', 'vault_reads:false', 'vault_writes:false'],
+  array['paywall:true', 'recording:true', 'cloud_voice:true', 'vault_reads:false', 'vault_writes:false',
+        'collection_grant_gate:false'],
   'current_kill_switches returns every GoodParts switch');
 select throws_ok(
   $$ select * from public.current_kill_switches('becomingone') $$,

@@ -28,6 +28,21 @@ Always set `reason`, so the next person knows why the switch is off.
 | `recording` | `update public.kill_switches set enabled = false, reason = '<why>' where app = 'goodparts' and key = 'recording';` | the same UPDATE with `enabled = true, reason = null` | The app refuses new record starts and shows a short message. Takes already recorded still upload and save, because the server is unchanged. Use it when a capture bug hits devices. Old bundles keep recording. |
 | `cloud_voice` | `update public.kill_switches set enabled = false, reason = '<why>' where app = 'goodparts' and key = 'cloud_voice';` | the same UPDATE with `enabled = true, reason = null` | No audio goes to AssemblyAI. The app keeps each take on the device and defers transcription, as it does offline. The `transcribe` edge function and the worker also refuse, so nothing is forwarded to AssemblyAI. That holds for old bundles too: their audio still reaches the edge function (or the long-take upload reaches storage, as usual), but is not sent on, and they show it as a transcription outage. Use it for a vendor incident. Takes transcribe after the switch is back on: the app picks them up on its next foreground, and the worker on redelivery. |
 
+## The collection-grant gate (GOO-1020)
+
+`collection_grant_gate` works the other way round from the three switches above: **on** turns
+enforcement on. When it is on, the admit paths refuse journal text from an account with no live
+collection grant of its own at the current disclosure version (`private.has_live_collection_grant`).
+
+- It is seeded off, and it stays off until GoodParts build 100 is gone from devices. That build can
+  only grant the retired version 2026-10-01, so with the gate on, every upload from it would be
+  refused.
+- Turn it on: `update public.kill_switches set enabled = true, reason = '<why>' where app = 'goodparts' and key = 'collection_grant_gate';`
+- Turn it off: the same UPDATE with `enabled = false`.
+- Never delete the row. `private.feature_enabled` reads a missing row as on, so deleting it would
+  turn enforcement on.
+- Until GOO-1020 part B ships, nothing reads it: flipping it changes nothing.
+
 ## Checking the state
 
 ```sql
