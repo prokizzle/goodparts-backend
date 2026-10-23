@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22 — The trial gate is never a surprise (GOO-1151)
+
+- App: after the fourth free entry, home says once that one free entry is left, and that what is
+  recorded stays readable. The fifth entry's completed page says once that it was the last free
+  entry, with a link to the upgrade screen as a trial-ending opening, so it carries the GOO-1150
+  reveal. Each line shows at most once per account; neither shows for a subscriber, with the
+  `paywall` switch off or with an unread trial count. Deleting the account removes the shown
+  flags. No notification or push. Strings approved by Nick, 2026-10-22.
+- Web: the subscription help article describes both lines.
+
 ## 2026-10-22 — The upgrade screen opens on the user's own map when the trial ends (GOO-1150)
 
 - App: a trial-ending opening of the upgrade screen (`trial_gate`: the record tap, a save refused
