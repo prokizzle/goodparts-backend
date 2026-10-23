@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-23 — Import, Visits and reanalysis check the collection grant when the gate is on (GOO-1020 C2)
+
+- New migration `…_collection_grant_gate_import_visit_reanalyze.sql` restates
+  `import_entries_sealed`, `create_visit_sealed` and `reanalyze_entry` from `pg_get_functiondef`
+  with C1's block added. When `collection_grant_gate` is on and `private.has_live_collection_grant`
+  is false, each refuses with `collection_grant_missing` (P0001). The first two check after
+  `account_claimed`. `reanalyze_entry` checks after the withdrawal check. An import is refused
+  whole.
+- New pgTAP test `tests/collection_grant_gate_import_visit_reanalyze_test.sql` covers each path
+  with the switch off, refusing without a grant and writing nothing, admitting with one, plus a
+  carried grant and ordering. Inert on merge: the switch is seeded off.
+
 ## 2026-10-23 — The take admits check the collection grant when the gate is on (GOO-1020 C1)
 
 - New migration `…_collection_grant_gate_submits.sql` restates `submit_entry_sealed` and
