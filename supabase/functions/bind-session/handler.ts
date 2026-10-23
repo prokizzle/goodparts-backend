@@ -46,8 +46,8 @@ const CORS = {
 };
 
 /**
- * Apps a caller may ask to bind: GoodParts, Shanks Awareness Training (GOO-1009) and BecomingOne
- * (BOI-24). Each asserts (anonymous callers only) and binds by token; which token proves which app
+ * Apps a caller may ask to bind: GoodParts, Shanks Awareness Training (GOO-1009), BecomingOne
+ * (BOI-24) and Simple Rituals (SIM-236). Each asserts (anonymous callers only) and binds by token; which token proves which app
  * is ./verify.ts's map, and the token's app must equal the app asked for (app_mismatch), so none
  * can bind another.
  */

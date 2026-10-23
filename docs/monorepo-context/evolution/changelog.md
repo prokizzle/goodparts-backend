@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-23 — Simple Rituals sessions bind to app=simplerituals (SIM-236)
+
+- bind-session accepts `app=simplerituals`: an asserted bind for an anonymous session, or a Simple
+  Rituals Apple id_token (aud `com.feelingmindful.simplerituals`). No Google client binds to it
+  (Apple-only, GOO-822). No migration; a new pgTAP file pins the database half.
+- The app binds its Supabase session after anonymous sign-in, after an Apple link and after an
+  account switch, then refreshes so the token carries the app claim. Release builds run on
+  Firebase and never reach it.
+- Production's Apple provider lists Simple Rituals' bundle id since 2026-10-23, and the auth drift
+  manifest expects it. The function still needs its manual deploy after merge.
+
 ## 2026-10-23 — The take admits can refuse journal text without a collection grant (GOO-1020 C1)
 
 - Backend: `submit_entry_sealed` and `submit_audio_entry` refuse with `collection_grant_missing`
@@ -54,6 +65,7 @@
   header is not the token's account. A missing header is still allowed; it becomes required once
   the app OTA below is published. App: that 409 reads as `session_mismatch`, so callers handle it
   as they handle the phone's own pin. The worker ships by release, the app by OTA.
+
 ## 2026-10-20 — Model outputs outside GOO-1146's list follow the taint rule (GOO-1155)
 
 - Backend: analyze, detect-persons and suggest-prompts write a tainted answer sealed-only, or
@@ -67,6 +79,7 @@
   rekey reseals them under the claimer's key, sealed-only values included (backend changelog).
 - App: `src/data/account-deletion-scope.json` is regenerated from the backend manifest, which now
   assigns `private.claim_sealed_reowns.destination_id` to GoodParts. No other app change; OTA-safe.
+
 ## 2026-10-18 — Name-function grants and small defects from the GOO-1031 mapping (GOO-1134)
 
 - Backend: a grants-only migration revokes leftover default EXECUTE from the name helpers and
@@ -85,6 +98,7 @@
   row is deleted in the retire transaction.
 - Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
   then deploy the worker, then PR2 switches seed_prompts to write the row.
+
 ## 2026-10-19 — Android pads a single-chunk meditation to its length (SAT-153)
 
 - BecomingOne and Shanks share `meditation-audio`. Its Android engine now adds trailing silence
@@ -167,6 +181,7 @@
   now refreshes the banner too.
 - Needs the migration, then a manual worker deploy. Until the worker is deployed, a published
   notice shows only in the app.
+
 ## 2026-10-17 — Account-deletion scope lists the worker's rename log (GOO-1031)
 
 - Cross-surface: `backend/supabase/manifests/account-deletion-scope.json` gains
@@ -204,12 +219,14 @@
   `feeling-mindful/feeling-mindful-backend`. Its `functions/src/index.ts` on `main` exports 24, so
   it was 23 others, as the SIM-212 trim commit (`830b28a9d`) already said.
 - Nothing deployed.
+
 ## 2026-10-16 — Worker Sentry 11.8.0 and its FSL licence exception (GOO-801)
 
 - Cross-surface: `backend/worker` moves to `@sentry/node` 11.8.0, with `queues: false` added to
   its data-collection baseline. `scripts/check-licenses.mjs` gains a reviewed exception for the
   `sentry` CLI (FSL-1.1-Apache-2.0), scoped to the worker lockfile. Details are in the backend
   changelog. Ship: a manual worker deploy; no app fingerprint changes.
+
 ## 2026-10-15 — Person merge prompts ask Same person / Different people (GOO-1063)
 
 - Cross-surface: the GoodParts app's person pairs ask "Same person" / "Different people", its Needs

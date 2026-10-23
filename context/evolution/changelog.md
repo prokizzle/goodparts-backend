@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-23 — Simple Rituals sessions bind to app=simplerituals (SIM-236)
+
+- bind-session now accepts `app=simplerituals` (ADR 022 D12): an asserted bind for an anonymous
+  session, or an Apple id_token whose aud is Simple Rituals' bundle id
+  `com.feelingmindful.simplerituals`. Simple Rituals is Apple-only for binding (GOO-822), so no
+  Google client maps to it: its iOS client `…i35bukia4je0e2ab6chsbki9lj99lool` stays refused
+  (`token_wrong_azp`), for every app. No app's token binds another app's session (`app_mismatch`).
+- No migration: the `session_apps` CHECK, `bind_session_app`'s argument check and the access-token
+  hook already list `simplerituals`, and GOO-854's app_scope policies already scope
+  `app_simplerituals.rituals`, `.completions` and `.profile` to it. New
+  `tests/session_apps_simplerituals_test.sql` (32 checks) pins that end to end, including RLS
+  under the hook's own claims.
+- Production's Apple provider lists `com.feelingmindful.simplerituals` since 2026-10-23 (Nick added
+  it in the Supabase dashboard), so GoTrue accepts a Simple Rituals Apple id_token; the auth drift manifest
+  and its test now expect it. The function is deployed by hand after merge.
+
 ## 2026-10-23 — Seeding prompts checks the collection grant when the gate is on (GOO-1020 C3)
 
 - New migration `…_collection_grant_gate_seed_prompts.sql` restates `seed_prompts` from
@@ -319,6 +335,7 @@
   as PR4a's part edits do, and revoke `service_role`'s default EXECUTE. The rename keeps
   GOO-1156's applied person event. pgTAP `sealed_person_name_edits_test.sql` (44); the grant
   surface, app-guard coverage, RPC matrix and five body pins updated.
+
 ## 2026-10-21 — The part name edits take sealed forms (GOO-1145 PR4a)
 
 - Migration: `rename_part_sealed`, `merge_parts_sealed` and `confirm_part_suggestion_sealed`
@@ -517,6 +534,7 @@
   sealer staying off a listed row, a tampered value, a shredded source key and a gone row. Unit
   tests cover `resealRow` and the rekey's ordering and refusal. Decision 031 records it.
 - Deploy: merge, then the worker. GOO-1121 and GOO-1146 PR-B2/B3 wait for that worker.
+
 ## 2026-10-20 — Tainted model answers are written sealed-only (GOO-1146 PR-B2)
 
 - Worker: taint tracking (`sealing/taint.ts`): the opener marks the job's AsyncLocalStorage scope
@@ -568,6 +586,7 @@
   Worker: `retireSeedRequest` keeps the request while another message for the user is queued
   (a claim can leave two; review, Sentry), with unit and integration tests. PR1's worker already
   reads both shapes, so the merge needs no deploy first; the deploy brings that retire rule.
+
 ## 2026-10-20 — The data export opens sealed values (GOO-1153)
 
 - Migration: `export_account_data_sealed()`, `export_account_data()` with each sealed sibling and
@@ -591,6 +610,7 @@
   Both exports are `format_version` 2. pgTAP `export_account_data_sealed_only_test.sql` (12); the
   equality test compares the plaintext export without those two keys. Decision 031 records Nick's
   2026-10-20 choices in place of the OTA-adoption condition.
+
 ## 2026-10-19 — The name channels GOO-1139 left: triggered parts, suggestions, descriptions, keys off (GOO-1146 PR-A)
 
 - detect-persons: each triggered part goes through the echo check against the parts;
@@ -639,6 +659,7 @@
 - `rekeyClaim` takes `{ sourceId, destinationId }`; the drain passes the row's ref as the source.
   The hash stays out of `seal_guard`'s arguments: rule C would raise on the first seal of a row that
   already holds one.
+
 ## 2026-10-18 — Model output that echoes an opened name is written as the stored name (GOO-1139)
 
 - `names/echo.ts`: a model name that canonically equals an opened part or person name or alias,
@@ -695,6 +716,7 @@
   proposals stay, and each run rebuilds them from the whole roster on the next entry.
   The person roster also opens `relationship` apart from the names, so a relationship that does
   not open no longer marks the row's names unopened.
+
 ## 2026-10-19 — The claim folds through an explicit map (GOO-1132, encryption 14b/17 PR1)
 
 - Migration `claim_folds_through_a_map`: the part fold, the person fold and the "adds to"
@@ -718,6 +740,7 @@
   sign-in. Two inventories now name the new writers: `delete_entry_review_test.sql` (the definers
   that write a part's lists) and `persons_writers_account_lock_test.sql` (a persons writer reached
   only from the claim, after it locks both accounts).
+
 ## 2026-10-18 — Onboarding hints become keys, not text (GOO-1137, PR1)
 
 - New `supabase/manifests/seed-prompt-hints.json`: the four archetype keys and four focus keys the
@@ -731,6 +754,7 @@
   message. A stale delivery whose message is already gone leaves the hints for the replacement.
 - Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
   then deploy the worker, then PR2 switches seed_prompts to write the row.
+
 ## 2026-10-18 — Visits and relationships are sealed after the write (GOO-1122, encryption 11c/17)
 
 - Migration `seal_requests_visits_relationships`: statement-level AFTER triggers on `part_visits`
@@ -743,6 +767,7 @@
   records the choice of trigger and queue.
 - Tests: `seal_requests_visits_relationships_test.sql` (pgTAP) and
   `seal-requests.integration.test.ts`: one drain leaves `label_enc` and `relationship_enc` sealed.
+
 ## 2026-10-18 — A claim keeps a merge snapshot's Visits (GOO-1135)
 
 - Migration `claim_keeps_merge_snapshot_keys`: `claim_anonymous_data` merges its rewritten
@@ -755,6 +780,7 @@
 - Test: `claim_keeps_merge_visits_test.sql` (pgTAP). Merge before sign-in, claim with the primary
   folding into the account's part, then undo: the recreated secondary gets its two Visits back, and
   the primary's own Visit stays on the survivor.
+
 ## 2026-10-18 — Name-function grants and small defects from the GOO-1031 mapping (GOO-1134)
 
 - Migration `name_function_grants`: `service_role` loses its default EXECUTE on the name helpers
@@ -789,6 +815,7 @@
   each with a start-up stall; whole writes still finish on EDGE and GPRS; an import trickle is cut
   at the grace while a write at the same rate completes. Decision 031 records the reasoning.
 - The vault is off in prod (`VAULT_ENABLED` unset); no migration, no client change.
+
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
 
 - Move the worker's content-key and sensitive-parameter policy to `sentry-scrub-policy.ts`,
@@ -932,6 +959,7 @@
 - Decision 031 records Nick's 2026-10-17 decisions (Q1–Q5) and the five-PR plan.
 - Deploy order: the migration is additive and safe under the deployed worker. Merge it, confirm it
   applied, then deploy the worker by hand.
+
 ## 2026-10-17 — An account's deletion residue leaves out the content-key kinds (GOO-1125)
 
 - `supabase/migrations/…_delete_account_residue_key_kinds.sql`: `delete_account_core` no longer
@@ -1064,6 +1092,7 @@
   - A transient failure of a key erasure no longer charges the row. That means AWS throttling, a 429 or 5xx, a call timeout, a dropped network call, or the database under load (`isTransientKeyError`).
   - Such a failure pauses both key kinds with the vendor backoff (30 s, doubling, capped at 15 min). It leaves them out of the work query until the pause ends, so a throttled KMS cannot spend a row's ten attempts in twenty seconds.
   - A rekey takes the drain pass's deadline. It stops before a sweep, and `sealUser` stops between committed chunks, once the deadline passes. It answers 'skipped', uncharged and still outstanding, so ten sweeps cannot hold the polling loop that transcription and the entry pipeline share.
+
 ## 2026-10-16 — Vault entry writes and import (GOO-1032, decision 031 step 11)
 
 - `worker/src/vault/writes.ts`: six write routes, off with the rest of the vault and wired to no
@@ -1115,6 +1144,7 @@
   PostgREST data exception (SQLSTATE 22xxx) is 400 `invalid_request`, not 502.
 - Known difference from the RPC alone: content checks run before state checks, so a request
   wrong on both counts gets the content code.
+
 ## 2026-10-16 — Separate pgmq payload mapping from database access
 
 - `worker/src/queue-messages.ts` owns normalization and mapping for pipeline, resynthesis, and
@@ -1122,6 +1152,7 @@
   re-exports the same message types. Parsed objects, legacy JSON strings, defaults, UUID filtering,
   generation handling, and retry counters are unchanged.
 - Added focused mapper tests with 100% statement, branch, function, and line coverage.
+
 ## 2026-10-16 — Worker Sentry 11.8.0 (GOO-801)
 
 - `worker/package.json`: `@sentry/node` is pinned at exactly `11.8.0`, the latest 11.x on
@@ -1150,6 +1181,7 @@
   escalations set explicit fingerprints, so grouping is unchanged.
 - Ship: a manual worker deploy (`deploy.sh`). No app fingerprint changes. After the deploy,
   confirm in Sentry that one worker error event carries no request body, cookies or user IP.
+
 ## 2026-10-16 — Deleted accounts' content keys are registered for shredding (GOO-1035, decision 031 step 14, migration)
 
 - `supabase/migrations/…_content_key_shred_registration.sql`: two new `deletion_register` and
@@ -1193,6 +1225,7 @@
   `withdrawalGate.ts`, resynthesis). These must move to the opener before the step 15 contract
   migration drops plaintext. The plaintext fallback here goes with it. Worker deploy is manual,
   after merge.
+
 ## 2026-10-16 — No client writes Shanks practice data to the server (SAT-138)
 
 - `supabase/migrations/…_shanks_practice_writes_revoked.sql`: authenticated (and anon) lose
@@ -1312,6 +1345,7 @@
 - pgTAP: new `shanks_course_sessions_test.sql` (66), including an unfiltered listener read of
   `shanks_meditations` that returns no talk; `shanks_private_audio_test.sql` expects the wider MIME
   list. Client reads of the new tables come in PR 2.
+
 ## 2026-10-13 — Deletion-scope test: on-device data in the withdrawal paragraph (SAT-129)
 
 - `scripts/account-deletion-scope.test.mjs` checks that /consumer-health-privacy does not claim a

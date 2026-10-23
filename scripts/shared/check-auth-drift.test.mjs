@@ -479,19 +479,23 @@ test('runDriftCheck prints each pending change with its issue and step', async (
   );
 });
 
-test('the committed Apple client_id entry lists Shanks\' and BecomingOne\'s bundle ids as applied in production (GOO-1009, BOI-24)', () => {
+test('the committed Apple client_id entry lists Shanks\', BecomingOne\'s and Simple Rituals\' bundle ids as applied in production (GOO-1009, BOI-24, SIM-236)', () => {
   // The owner appended com.feelingmindful.awareness (GOO-1009) and com.feelingmindful.becomingone
-  // (BOI-24) on 2026-10-08, so GoTrue accepts their Apple id_tokens and bind-session maps them to
-  // app=shanks and app=becomingone. No owner step is pending.
+  // (BOI-24) on 2026-10-08. Nick added com.feelingmindful.simplerituals (SIM-236) in the Supabase
+  // dashboard (Authentication > Providers > Apple) on 2026-10-23. So GoTrue accepts their Apple
+  // id_tokens and bind-session maps them to app=shanks, app=becomingone and app=simplerituals. No
+  // owner step is pending.
   const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
   const entry = committed.differences.find((e) => e.toml_key === 'auth.external.apple.client_id');
   assert.equal(
     entry.prod,
-    'com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness,com.feelingmindful.becomingone',
+    'com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness,com.feelingmindful.becomingone,com.feelingmindful.simplerituals',
   );
   assert.equal(entry.pending, undefined, 'the owner steps have landed');
-  assert.doesNotMatch(entry.prod, /simplerituals/, 'Simple Rituals is not listed yet');
   assert.match(entry.reason, /GOO-1009/);
   assert.match(entry.reason, /BOI-24/);
+  assert.match(entry.reason, /SIM-236/);
   assert.match(entry.reason, /2026-10-08/);
+  assert.match(entry.reason, /2026-10-23/);
+  assert.match(entry.reason, /SIM-236, added by Nick in the Supabase dashboard under Authentication > Providers > Apple/);
 });

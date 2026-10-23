@@ -84,8 +84,8 @@
       "toml_key": "auth.external.apple.client_id",
       "api_field": "external_apple_client_id",
       "local": "",
-      "prod": "com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness,com.feelingmindful.becomingone",
-      "reason": "Production lists GoodParts' two Apple client IDs (ADR 021 D14d) and, since 2026-10-08 (GOO-1009, applied by the owner via the Management API after Nick approved), Shanks Awareness Training's bundle id com.feelingmindful.awareness, so GoTrue accepts a Shanks Apple id_token and bind-session maps it to app=shanks. Since 2026-10-08 (BOI-24, applied by the owner via the Management API after Nick approved) it also lists BecomingOne's com.feelingmindful.becomingone, which bind-session maps to app=becomingone. Simple Rituals' ID is added when its stage lands. Client IDs are not secret. Local has none because Apple is disabled locally."
+      "prod": "com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness,com.feelingmindful.becomingone,com.feelingmindful.simplerituals",
+      "reason": "Production lists GoodParts' two Apple client IDs (ADR 021 D14d) and, since 2026-10-08 (GOO-1009, applied by the owner via the Management API after Nick approved), Shanks Awareness Training's bundle id com.feelingmindful.awareness, so GoTrue accepts a Shanks Apple id_token and bind-session maps it to app=shanks. Since 2026-10-08 (BOI-24, applied by the owner via the Management API after Nick approved) it also lists BecomingOne's com.feelingmindful.becomingone, which bind-session maps to app=becomingone. Since 2026-10-23 (SIM-236, added by Nick in the Supabase dashboard under Authentication > Providers > Apple) it also lists Simple Rituals' com.feelingmindful.simplerituals, which bind-session maps to app=simplerituals. Client IDs are not secret. Local has none because Apple is disabled locally."
     },
     {
       "toml_key": "auth.oauth_server.enabled",

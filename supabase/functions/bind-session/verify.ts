@@ -10,17 +10,19 @@
 // Which app a token proves:
 //   Apple   aud must be exactly one app's bundle id, which names the app: GoodParts
 //           (com.feelingmindful.goodparts), Shanks Awareness Training
-//           (com.feelingmindful.awareness, GOO-1009) or BecomingOne
-//           (com.feelingmindful.becomingone, BOI-24). The web Services ID (`.auth`) is refused: it
-//           is what a browser sign-in mints, not an app.
+//           (com.feelingmindful.awareness, GOO-1009), BecomingOne
+//           (com.feelingmindful.becomingone, BOI-24) or Simple Rituals
+//           (com.feelingmindful.simplerituals, SIM-236). The web Services ID (`.auth`) is refused:
+//           it is what a browser sign-in mints, not an app.
 //   Google  aud must be the shared web client id. GoodParts and BecomingOne both pass it as the
 //           server client id, so it is the aud on iOS and Android alike. The app is then read
 //           from the REQUIRED azp: GoodParts' iOS and two Android client ids, and BecomingOne's
 //           iOS client id. Any other azp, or none, is refused (ADR 022, D2). BecomingOne's
 //           google-services.json lists no Android client, so a BecomingOne Android token is
 //           refused until its client id is added here. Simple Rituals' iOS client shares the
-//           project but Simple Rituals does not bind here. Shanks has no Google client (no
-//           googleWebClientId, no GoogleService files), so no Google token is Shanks'.
+//           project, but Simple Rituals is Apple-only (GOO-822), so no Google token is Simple
+//           Rituals'. Shanks has no Google client (no googleWebClientId, no GoogleService files),
+//           so no Google token is Shanks'.
 //
 // Nonce (ADR 022, D3), by provider:
 //   Apple   no nonce claim: accepted (GoodParts sends none today). A claim present: the caller
@@ -32,14 +34,16 @@ export type Provider = 'apple' | 'google';
 export const PROVIDERS: readonly Provider[] = ['apple', 'google'];
 
 /** The apps this function can bind. */
-export type BoundApp = 'goodparts' | 'shanks' | 'becomingone';
-export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'shanks', 'becomingone'];
+export type BoundApp = 'goodparts' | 'shanks' | 'becomingone' | 'simplerituals';
+export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'shanks', 'becomingone', 'simplerituals'];
 
 export const APPLE_BUNDLE_ID = 'com.feelingmindful.goodparts';
 /** Shanks Awareness Training. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. */
 export const SHANKS_APPLE_BUNDLE_ID = 'com.feelingmindful.awareness';
 /** BecomingOne (BOI-24). Source: apps/becomingone/app.json ios.bundleIdentifier. */
 export const BECOMINGONE_APPLE_BUNDLE_ID = 'com.feelingmindful.becomingone';
+/** Simple Rituals (SIM-236). Source: apps/simplerituals/app.json ios.bundleIdentifier. */
+export const SIMPLERITUALS_APPLE_BUNDLE_ID = 'com.feelingmindful.simplerituals';
 export const APPLE_ISSUER = 'https://appleid.apple.com';
 export const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 
@@ -56,6 +60,7 @@ export const APPLE_AUD_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
   [APPLE_BUNDLE_ID]: 'goodparts',
   [SHANKS_APPLE_BUNDLE_ID]: 'shanks',
   [BECOMINGONE_APPLE_BUNDLE_ID]: 'becomingone',
+  [SIMPLERITUALS_APPLE_BUNDLE_ID]: 'simplerituals',
 };
 
 /**
