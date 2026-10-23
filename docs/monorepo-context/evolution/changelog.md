@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22 — The trial reveal's model, and the proof that a used-up trial still reads (GOO-1149)
+
+- App: `services/trialReveal.ts` is a pure model of what the trial-ending screens can say about the
+  user's own map: up to three part names (most recently seen first), the open question home shows,
+  a system hint and the trial moment (`one_left`, `exhausted`, `none`). Nothing renders it yet;
+  GOO-1150 and GOO-1151 do.
+- Backend: `trial_exhausted_reads_test.sql` pins that an account past the trial, with the paywall
+  switch on, still reads its entries, parts, insights and system edges, direct and through the
+  vault RPCs. It backs `STAYS_READABLE_AFTER_TRIAL`. Test only; no migration.
+
 ## 2026-10-22 — A deleted account's token can no longer reach Storage (GOO-1170)
 
 - Backend: a RESTRICTIVE storage.objects policy requires the token's session to still exist

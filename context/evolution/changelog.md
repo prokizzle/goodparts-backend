@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22 — A used-up trial still reads everything it recorded (GOO-1149)
+
+- New pgTAP test `tests/trial_exhausted_reads_test.sql`: an account that never subscribed, with
+  `trial_entries_used = 5` and the paywall switch on, has its sixth take refused with
+  `trial_exhausted`, and can still read its entries and their content, parts, insights (direct and
+  `vault_insights()`), `system_edges()`, `system_edges_for_part()` and `vault_system_edges()`.
+- It pins the app's "stays yours to read" line on the trial-gate screen (GOO-1150): a read path
+  that starts checking the subscription fails this test before the copy goes false. Test only; no
+  migration.
+
 ## 2026-10-22 — The vault refuses a write that names no account (GOO-1168 follow-up)
 
 - A vault POST without `x-goodparts-expected-uid` is now refused with 409 `account_mismatch`, like
