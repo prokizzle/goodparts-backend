@@ -44,6 +44,11 @@
   row is deleted in the retire transaction.
 - Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
   then deploy the worker, then PR2 switches seed_prompts to write the row.
+## 2026-10-19 — Android pads a single-chunk meditation to its length (SAT-153)
+
+- BecomingOne and Shanks share `meditation-audio`. Its Android engine now adds trailing silence
+  after a lone chunk, matching iOS. Native, so it ships with the next BecomingOne/Shanks store
+  build. Details are in the BecomingOne changelog.
 
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
 
