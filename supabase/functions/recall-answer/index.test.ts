@@ -39,6 +39,14 @@ import { createHandler, isUnexpectedCaller, type RecallDeps } from './handler.ts
 import { verifyInlineEvidence } from './evidence.ts';
 import { ALLOWED_APPS, APP_NOT_ALLOWED, appAllowed, appClaimFrom } from './app-scope.ts';
 import { RECALL_DAILY_CAP, releaseRecallQuota, utcDayKey } from './quota.ts';
+import {
+  COLLECTION_GATE_UNAVAILABLE,
+  COLLECTION_GRANT_MISSING,
+  type CollectionGateClient,
+  collectionGateRefusal,
+  collectionGateStatus,
+  PROCESSING_WITHDRAWN,
+} from './collection-gate.ts';
 
 // ---------------------------------------------------------------------------------------------
 // Fixtures
@@ -1575,5 +1583,104 @@ Deno.test('legacy: a failed begun-delete check is lookup_failed, and nothing is 
   const fail = (op: Op) => (op.table === 'entries' && op.columns === 'id' ? { message: 'boom' } : undefined);
   const { handler, bodies } = setup({ user: { fail } });
   assertEquals(await reply(await handler(post())), { status: 200, body: { reason: 'lookup_failed' } });
+  assertEquals(bodies.length, 0);
+});
+
+// ---------------------------------------------------------------------------------------------
+// The collection-grant gate (GOO-1020 D). collection-gate.ts is byte-identical in transcribe,
+// embed-query and suggest-part-names; this suite tests the module in full and holds the copies
+// together. Each function's own suite tests its wiring.
+
+/** A service client whose RPCs answer from the map; a missing name answers false. */
+function gateClient(answers: Record<string, { data: unknown; error: unknown } | 'throw'>) {
+  const calls: { fn: string; args: unknown }[] = [];
+  const client: CollectionGateClient = {
+    rpc: (fn, args) => {
+      calls.push({ fn, args });
+      const answer = answers[fn];
+      if (answer === 'throw') return Promise.reject(new Error('network'));
+      return Promise.resolve(answer ?? { data: false, error: null });
+    },
+  };
+  return { client, calls };
+}
+
+Deno.test('collection-gate.ts is byte-identical in all four GoodParts functions', async () => {
+  const read = (fn: string) => Deno.readTextFile(new URL(`../${fn}/collection-gate.ts`, import.meta.url));
+  const mine = await read('recall-answer');
+  for (const fn of ['transcribe', 'embed-query', 'suggest-part-names']) {
+    assertEquals(await read(fn), mine, `${fn}/collection-gate.ts has drifted from recall-answer's`);
+  }
+});
+
+Deno.test('collectionGateRefusal: open when not withdrawn and the grant is not refused', async () => {
+  const { client, calls } = gateClient({});
+  assertEquals(await collectionGateRefusal(client, UID, { checkWithdrawal: true }), null);
+  assertEquals(calls, [
+    { fn: 'has_withdrawn_processing', args: { p_uid: UID, p_scope: 'collection' } },
+    { fn: 'collection_grant_refused', args: { p_uid: UID } },
+  ]);
+});
+
+Deno.test('collectionGateRefusal: the grant refused is collection_grant_missing, 403', async () => {
+  const { client, calls } = gateClient({ collection_grant_refused: { data: true, error: null } });
+  const refusal = await collectionGateRefusal(client, UID, { checkWithdrawal: false });
+  assertEquals(refusal, COLLECTION_GRANT_MISSING);
+  assertEquals(collectionGateStatus(COLLECTION_GRANT_MISSING), 403);
+  // Without checkWithdrawal the withdrawal is not asked about.
+  assertEquals(calls.map((c) => c.fn), ['collection_grant_refused']);
+});
+
+Deno.test('collectionGateRefusal: a withdrawal outranks a missing grant, 403', async () => {
+  const { client } = gateClient({
+    has_withdrawn_processing: { data: true, error: null },
+    collection_grant_refused: { data: true, error: null },
+  });
+  assertEquals(await collectionGateRefusal(client, UID, { checkWithdrawal: true }), PROCESSING_WITHDRAWN);
+  assertEquals(collectionGateStatus(PROCESSING_WITHDRAWN), 403);
+});
+
+Deno.test('collectionGateRefusal: fails closed, 503, on an error, a throw or a non-boolean', async () => {
+  const cases: Record<string, { data: unknown; error: unknown } | 'throw'>[] = [
+    { collection_grant_refused: { data: null, error: { message: 'boom' } } },
+    { collection_grant_refused: 'throw' },
+    { collection_grant_refused: { data: 'true', error: null } },
+    { has_withdrawn_processing: { data: null, error: { message: 'boom' } } },
+    { has_withdrawn_processing: 'throw' },
+  ];
+  for (const answers of cases) {
+    const { client } = gateClient(answers);
+    assertEquals(
+      await collectionGateRefusal(client, UID, { checkWithdrawal: true }),
+      COLLECTION_GATE_UNAVAILABLE,
+      JSON.stringify(answers),
+    );
+  }
+  assertEquals(collectionGateStatus(COLLECTION_GATE_UNAVAILABLE), 503);
+});
+
+Deno.test('handler: the gate off (the RPC answers false) answers as before', async () => {
+  const { handler, admin } = setup();
+  assertEquals((await reply(await handler(post()))).status, 200);
+  assertEquals(admin.rpcs[1], { name: 'collection_grant_refused', args: { p_uid: UID } });
+});
+
+Deno.test('handler: the gate on without a grant refuses 403 collection_grant_missing before Bedrock or the quota', async () => {
+  const { handler, bodies, db } = setup({
+    admin: { rpc: (name) => ({ data: name === 'collection_grant_refused', error: null }) },
+  });
+  assertEquals(await reply(await handler(post())), { status: 403, body: { error: 'collection_grant_missing' } });
+  assertEquals(bodies.length, 0);
+  assertEquals(db.rate_limits.length, 0);
+});
+
+Deno.test('handler: a gate that cannot be read refuses 503 before Bedrock', async () => {
+  const { handler, bodies } = setup({
+    admin: {
+      rpc: (name) =>
+        name === 'collection_grant_refused' ? { data: null, error: { message: 'boom' } } : { data: false, error: null },
+    },
+  });
+  assertEquals(await reply(await handler(post())), { status: 503, body: { error: 'collection_gate_unavailable' } });
   assertEquals(bodies.length, 0);
 });

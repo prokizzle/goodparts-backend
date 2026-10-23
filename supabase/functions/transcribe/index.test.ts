@@ -1,4 +1,4 @@
-import { assertEquals } from 'jsr:@std/assert@1';
+import { assert, assertEquals } from 'jsr:@std/assert@1';
 import {
   ASSEMBLYAI_BASE,
   runProviderTranscription,
@@ -483,9 +483,10 @@ const EXPECTED_ENV: Record<string, string> = {
   SUPABASE_URL: 'https://project.supabase.co',
   SUPABASE_ANON_KEY: 'anon-key',
   ASSEMBLYAI_API_KEY: 'k',
+  SUPABASE_SERVICE_ROLE_KEY: 'service-key',
 };
 
-/** Set the three env vars the handler fails fast on, and restore whatever was there. */
+/** Set the four env vars the handler fails fast on, and restore whatever was there. */
 function withHandlerEnv(): () => void {
   const previous = new Map<string, string | undefined>();
   for (const [name, value] of Object.entries(EXPECTED_ENV)) {
@@ -507,8 +508,10 @@ function withHandlerEnv(): () => void {
 function stubAuthedFetch(
   uid: string,
   switches: { status: number; body: unknown } = { status: 200, body: [{ key: 'cloud_voice', enabled: true }] },
+  gate: { withdrawn?: { status: number; body: unknown }; refused?: { status: number; body: unknown } } = {},
 ) {
   const calls: StubbedCall[] = [];
+  const gateCalls: { fn: string; body: unknown; apikey: string | null }[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
@@ -527,6 +530,17 @@ function stubAuthedFetch(
         headers: { 'content-type': 'application/json' },
       });
     }
+    // GOO-1020: the gate's two RPCs, not withdrawn and not refused unless a test says otherwise.
+    for (const [fn, answer] of [['has_withdrawn_processing', gate.withdrawn], ['collection_grant_refused', gate.refused]] as const) {
+      if (url.startsWith(`${EXPECTED_ENV.SUPABASE_URL}/rest/v1/rpc/${fn}`)) {
+        gateCalls.push({ fn, body: JSON.parse(String(init?.body)), apikey: new Headers(init?.headers).get('apikey') });
+        const reply = answer ?? { status: 200, body: false };
+        return new Response(JSON.stringify(reply.body), {
+          status: reply.status,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+    }
     if (url.startsWith(`${EXPECTED_ENV.SUPABASE_URL}/rest/v1/rpc/current_kill_switches`)) {
       return new Response(JSON.stringify(switches.body), {
         status: switches.status,
@@ -543,7 +557,7 @@ function stubAuthedFetch(
     if (!(key in routes)) return new Response('{}', { status: 404 });
     return new Response(JSON.stringify(routes[key]), { status: 200 });
   }) as typeof fetch;
-  return { calls, restore: () => { globalThis.fetch = original; } };
+  return { calls, gateCalls, restore: () => { globalThis.fetch = original; } };
 }
 
 const providerCalls = (calls: StubbedCall[]) =>
@@ -865,6 +879,75 @@ Deno.test('an unreadable kill switch is the safety default: paused, no provider 
     assertEquals(providerCalls(calls), []);
   } finally {
     restore();
+    restoreEnv();
+  }
+});
+
+// ---------------------------------------------------------------------------------------------
+// The withdrawal and collection-grant gate (GOO-1020 D). recall-answer's suite tests
+// collection-gate.ts in full.
+
+type GateReply = { status: number; body: unknown };
+const CLOUD_VOICE_ON: GateReply = { status: 200, body: [{ key: 'cloud_voice', enabled: true }] };
+
+async function gatedTake(gate: { withdrawn?: GateReply; refused?: GateReply }) {
+  const restoreEnv = withHandlerEnv();
+  const stub = stubAuthedFetch('uid-A', CLOUD_VOICE_ON, gate);
+  try {
+    const res = await handler(postAudio({}));
+    return { status: res.status, error: (await res.json()).error, ...stub };
+  } finally {
+    stub.restore();
+    restoreEnv();
+  }
+}
+
+Deno.test('the gate open (not withdrawn, grant not refused) transcribes as before, asked with the service key', async () => {
+  const { status, gateCalls, calls } = await gatedTake({});
+  assertEquals(status, 200);
+  assertEquals(gateCalls, [
+    { fn: 'has_withdrawn_processing', body: { p_uid: 'uid-A', p_scope: 'collection' }, apikey: 'service-key' },
+    { fn: 'collection_grant_refused', body: { p_uid: 'uid-A' }, apikey: 'service-key' },
+  ]);
+  assert(providerCalls(calls).length > 0);
+});
+
+Deno.test('the gate on without a grant: 403 collection_grant_missing, and no audio reaches the provider', async () => {
+  const { status, error, calls } = await gatedTake({ refused: { status: 200, body: true } });
+  assertEquals(status, 403);
+  assertEquals(error, 'collection_grant_missing');
+  assertEquals(providerCalls(calls), []);
+});
+
+Deno.test('a withdrawn account: 403 processing_withdrawn, and no audio reaches the provider', async () => {
+  const { status, error, calls } = await gatedTake({ withdrawn: { status: 200, body: true } });
+  assertEquals(status, 403);
+  assertEquals(error, 'processing_withdrawn');
+  assertEquals(providerCalls(calls), []);
+});
+
+Deno.test('a gate that cannot be read: 503 collection_gate_unavailable, and no audio reaches the provider', async () => {
+  for (const gate of [{ refused: { status: 500, body: { message: 'boom' } } }, { withdrawn: { status: 200, body: null } }]) {
+    const { status, error, calls } = await gatedTake(gate);
+    assertEquals(status, 503, JSON.stringify(gate));
+    assertEquals(error, 'collection_gate_unavailable');
+    assertEquals(providerCalls(calls), []);
+  }
+});
+
+Deno.test('a deploy without the service key is server misconfigured before the caller is looked up', async () => {
+  const restoreEnv = withHandlerEnv();
+  const previous = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  Deno.env.delete('SUPABASE_SERVICE_ROLE_KEY');
+  const { calls, gateCalls, restore } = stubAuthedFetch('uid-A');
+  try {
+    const res = await handler(postAudio({}));
+    assertEquals(res.status, 500);
+    assertEquals((await res.json()).error, 'server misconfigured');
+    assertEquals(calls.length + gateCalls.length, 0);
+  } finally {
+    restore();
+    if (previous !== undefined) Deno.env.set('SUPABASE_SERVICE_ROLE_KEY', previous);
     restoreEnv();
   }
 });

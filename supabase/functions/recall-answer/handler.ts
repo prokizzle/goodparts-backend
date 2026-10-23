@@ -6,7 +6,8 @@
 // cited (the app's answer gate rejects any other); the server confirms each id is the caller's,
 // of the claimed kind, and allowed, then composes from those alone.
 //
-// In order: method and auth; the request check; withdrawal; evidence re-check; the daily quota;
+// In order: method and auth; the request check; withdrawal; the collection grant (GOO-1020);
+// evidence re-check; the daily quota;
 // compose; the answer check. A compose that answers nothing gives its quota slot back. Refusals are HTTP 200 `{reason}` so the app maps each to its own
 // outcome; transport faults are non-2xx and the app shows them as failed with a retry.
 //
@@ -17,8 +18,8 @@
 // the llm_calls record run the same way in both.
 //
 // Two clients, the same split as suggest-part-names. The USER client (anon key plus the caller's
-// JWT) makes every read of user data, so RLS scopes it. The SERVICE-ROLE client does exactly four
-// things: has_withdrawn_processing (revoked from authenticated), entry_imports.source_kind (no app
+// JWT) makes every read of user data, so RLS scopes it. The SERVICE-ROLE client does exactly five
+// things: has_withdrawn_processing and collection_grant_refused (both revoked from authenticated), entry_imports.source_kind (no app
 // grant; legacy body only), the rate_limits quota, and the fenced llm_calls record (record_edge_llm_call, GOO-974).
 //
 // Not gated behind Pro, matching suggest-part-names and embed-query. The crisis check is the
@@ -28,6 +29,7 @@
 // or the request body (app decision 029); index.test.ts holds this.
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
+import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
 import { checkComposedAnswer, type ParsedRecallBody, parseRecallBody, type RecallReplyReason } from './contract.ts';
 import {
   bedrockChatConfigFrom,
@@ -161,6 +163,14 @@ async function answer(
     return refuse('lookup_failed');
   }
   if (withdrawn) return refuse('withdrawn');
+  // GOO-1020: with the collection_grant_gate switch on, an account with no live collection grant of
+  // its own sends nothing to Bedrock. Outside the reply contract on purpose: the four GoodParts
+  // functions refuse it alike, 403 collection_grant_missing (503 when the gate cannot be read).
+  const gate = await collectionGateRefusal(admin, uid, { checkWithdrawal: false });
+  if (gate !== null) {
+    logRefusal(uid, gate);
+    return json({ error: gate }, collectionGateStatus(gate));
+  }
 
   const verified = await verify(user, admin, uid, body);
   if (!verified.ok) {

@@ -301,8 +301,16 @@ interface WithdrawalAnswer {
 }
 const NO_WITHDRAWAL: WithdrawalAnswer = { status: 200, body: [] };
 
-function stubRoutes(clock: { now: number }, withdrawals: WithdrawalAnswer = NO_WITHDRAWAL) {
+/** What collection_grant_refused answers: false (the gate is off or the grant is live), unless a test says otherwise. */
+const GRANT_OPEN: WithdrawalAnswer = { status: 200, body: false };
+
+function stubRoutes(
+  clock: { now: number },
+  withdrawals: WithdrawalAnswer = NO_WITHDRAWAL,
+  grant: WithdrawalAnswer = GRANT_OPEN,
+) {
   const rpcBodies: Record<string, unknown>[] = [];
+  const grantCalls: { body: unknown; apikey: string | null }[] = [];
   const withdrawalBodies: Record<string, unknown>[] = [];
   const titanCalls: string[] = [];
   const original = globalThis.fetch;
@@ -314,6 +322,10 @@ function stubRoutes(clock: { now: number }, withdrawals: WithdrawalAnswer = NO_W
       const body = input instanceof Request ? null : init?.body;
       withdrawalBodies.push(JSON.parse(String(body)));
       return Promise.resolve(new Response(JSON.stringify(withdrawals.body), { status: withdrawals.status }));
+    }
+    if (url.includes('/rest/v1/rpc/collection_grant_refused')) {
+      grantCalls.push({ body: JSON.parse(String(init?.body)), apikey: new Headers(init?.headers).get('apikey') });
+      return Promise.resolve(new Response(JSON.stringify(grant.body), { status: grant.status }));
     }
     if (url.includes('/rest/v1/rpc/record_edge_llm_call')) {
       rpcBodies.push(JSON.parse(String(init?.body)));
@@ -327,7 +339,7 @@ function stubRoutes(clock: { now: number }, withdrawals: WithdrawalAnswer = NO_W
     }
     return Promise.resolve(new Response('unexpected', { status: 599 }));
   }) as typeof fetch;
-  return { rpcBodies, withdrawalBodies, titanCalls, restore: () => { globalThis.fetch = original; } };
+  return { rpcBodies, withdrawalBodies, grantCalls, titanCalls, restore: () => { globalThis.fetch = original; } };
 }
 
 async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
@@ -527,4 +539,58 @@ Deno.test('a withdrawal check that cannot answer refuses with 503 before Titan',
     }
     assertEquals(titanCalls.length, 0, JSON.stringify(answer));
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// The collection-grant gate (GOO-1020 D). recall-answer's suite tests collection-gate.ts in full.
+
+async function gated(grant: WithdrawalAnswer, env: Record<string, string> = HANDLER_ENV) {
+  const clock = { now: REQUEST_START };
+  const routes = stubRoutes(clock, NO_WITHDRAWAL, grant);
+  let status = 0;
+  let body: unknown = null;
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => env[name], now: () => clock.now });
+      const res = await handler(search());
+      status = res.status;
+      body = await res.json();
+      await Promise.all(handed);
+    });
+  } finally {
+    routes.restore();
+  }
+  return { status, body, ...routes };
+}
+
+Deno.test('the gate off (collection_grant_refused answers false) embeds as before, asked with the service key', async () => {
+  const { status, grantCalls, titanCalls } = await gated(GRANT_OPEN);
+  assertEquals(status, 200);
+  assertEquals(grantCalls, [{ body: { p_uid: CALLER }, apikey: 'service-key' }]);
+  assertEquals(titanCalls.length, 1);
+});
+
+Deno.test('the gate on without a grant refuses 403 collection_grant_missing before Titan or a record', async () => {
+  const { status, body, titanCalls, rpcBodies } = await gated({ status: 200, body: true });
+  assertEquals(status, 403);
+  assertEquals(body, { error: 'collection_grant_missing' });
+  assertEquals(titanCalls.length, 0);
+  assertEquals(rpcBodies.length, 0);
+});
+
+Deno.test('a gate that cannot be read refuses 503 collection_gate_unavailable before Titan', async () => {
+  for (const grant of [{ status: 500, body: { message: 'boom' } }, { status: 200, body: null }]) {
+    const { status, body, titanCalls } = await gated(grant);
+    assertEquals(status, 503, JSON.stringify(grant));
+    assertEquals(body, { error: 'collection_gate_unavailable' });
+    assertEquals(titanCalls.length, 0);
+  }
+});
+
+Deno.test('a deploy without the service key is server_misconfigured before the caller is looked up', async () => {
+  const { SUPABASE_SERVICE_ROLE_KEY: _omitted, ...env } = HANDLER_ENV;
+  const { status, body, grantCalls, titanCalls } = await gated(GRANT_OPEN, env);
+  assertEquals(status, 500);
+  assertEquals(body, { error: 'server_misconfigured' });
+  assertEquals(grantCalls.length + titanCalls.length, 0);
 });

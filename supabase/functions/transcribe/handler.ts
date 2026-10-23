@@ -16,6 +16,7 @@
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
+import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
 
 export const ASSEMBLYAI_BASE = 'https://api.eu.assemblyai.com';
 
@@ -501,7 +502,9 @@ export const handler = async (req: Request): Promise<Response> => {
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
   const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY');
   const key = Deno.env.get('ASSEMBLYAI_API_KEY');
-  if (!supabaseUrl || !supabaseAnonKey || !key) return jsonError(500, 'server misconfigured');
+  // GOO-1020: the withdrawal and collection-grant gate asks with the service key.
+  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  if (!supabaseUrl || !supabaseAnonKey || !key || !serviceKey) return jsonError(500, 'server misconfigured');
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -529,6 +532,13 @@ export const handler = async (req: Request): Promise<Response> => {
     if (switches.error) console.warn(`transcribe: kill switch read failed: ${switches.error.code ?? 'unknown'}`);
     return jsonError(503, CLOUD_VOICE_PAUSED);
   }
+
+  // GOO-1020: an account that has withdrawn collection, or (with the collection_grant_gate switch
+  // on) holds no live collection grant of its own, sends no audio to AssemblyAI. The take stays on
+  // the device; a gate that cannot be read is 503, so the app holds and retries it.
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+  const gate = await collectionGateRefusal(admin, userData.user.id, { checkWithdrawal: true });
+  if (gate !== null) return jsonError(collectionGateStatus(gate), gate);
 
   // Streamed, not buffered — see byteCappedStream. The Content-Length pre-check above
   // stays as the cheap first line; the stream cap is the enforcement. The old

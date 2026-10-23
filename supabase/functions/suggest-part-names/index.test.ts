@@ -485,11 +485,19 @@ interface TableReply {
   body: unknown;
 }
 
+/** What the gate's two RPCs answer: not withdrawn and not refused, unless a test says otherwise. */
+interface GateReplies {
+  withdrawn?: TableReply;
+  refused?: TableReply;
+}
+
 function stubRoutes(
   clock: { now: number },
   tables: { parts?: TableReply; entryParts?: TableReply; entries?: TableReply } = {},
+  gate: GateReplies = {},
 ) {
   const rpcBodies: Record<string, unknown>[] = [];
+  const gateCalls: { fn: string; body: unknown; apikey: string | null }[] = [];
   const chatBodies: Record<string, unknown>[] = [];
   const urls: string[] = [];
   const original = globalThis.fetch;
@@ -498,11 +506,17 @@ function stubRoutes(
     urls.push(url);
     const reply = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
     if (url.endsWith('/auth/v1/user')) return reply({ id: CALLER, aud: 'authenticated' });
+    const canned = (t: TableReply) => Promise.resolve(new Response(JSON.stringify(t.body), { status: t.status }));
+    for (const [fn, answer] of [['has_withdrawn_processing', gate.withdrawn], ['collection_grant_refused', gate.refused]] as const) {
+      if (url.includes(`/rest/v1/rpc/${fn}`)) {
+        gateCalls.push({ fn, body: JSON.parse(String(init?.body)), apikey: new Headers(init?.headers).get('apikey') });
+        return answer ? canned(answer) : reply(false);
+      }
+    }
     if (url.includes('/rest/v1/rpc/record_edge_llm_call')) {
       rpcBodies.push(JSON.parse(String(init?.body)));
       return reply(true);
     }
-    const canned = (t: TableReply) => Promise.resolve(new Response(JSON.stringify(t.body), { status: t.status }));
     if (url.includes('/rest/v1/parts')) {
       if (tables.parts) return canned(tables.parts);
       return reply([{ name: 'Part', role_category: 'manager', description: 'Keeps the lists in order' }]);
@@ -526,7 +540,7 @@ function stubRoutes(
     }
     return Promise.resolve(new Response('unexpected', { status: 599 }));
   }) as typeof fetch;
-  return { rpcBodies, chatBodies, urls, restore: () => { globalThis.fetch = original; } };
+  return { rpcBodies, chatBodies, gateCalls, urls, restore: () => { globalThis.fetch = original; } };
 }
 
 async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
@@ -935,4 +949,69 @@ Deno.test('inline: the function logs nothing from the request', async () => {
   for (const line of lines) {
     assert(!line.includes('shelves') && !line.includes('Part'), line);
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// The withdrawal and collection-grant gate (GOO-1020 D). recall-answer's suite tests
+// collection-gate.ts in full.
+
+async function gated(gate: GateReplies, env: Record<string, string> = HANDLER_ENV) {
+  const clock = { now: REQUEST_START };
+  const routes = stubRoutes(clock, {}, gate);
+  let status = 0;
+  let body: unknown = null;
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => env[name], now: () => clock.now });
+      const res = await handler(post({ partId: 'p1' }, true));
+      status = res.status;
+      body = await res.json();
+      await Promise.all(handed);
+    });
+  } finally {
+    routes.restore();
+  }
+  return { status, body, ...routes };
+}
+
+Deno.test('the gate open (not withdrawn, grant not refused) suggests as before, asked with the service key', async () => {
+  const { status, gateCalls, chatBodies } = await gated({});
+  assertEquals(status, 200);
+  assertEquals(gateCalls, [
+    { fn: 'has_withdrawn_processing', body: { p_uid: CALLER, p_scope: 'collection' }, apikey: 'service-key' },
+    { fn: 'collection_grant_refused', body: { p_uid: CALLER }, apikey: 'service-key' },
+  ]);
+  assertEquals(chatBodies.length, 1);
+});
+
+Deno.test('the gate on without a grant refuses 403 collection_grant_missing before any read or model call', async () => {
+  const { status, body, chatBodies, urls } = await gated({ refused: { status: 200, body: true } });
+  assertEquals(status, 403);
+  assertEquals(body, { error: 'collection_grant_missing' });
+  assertEquals(chatBodies.length, 0);
+  assertEquals(urls.filter((u) => u.includes('/rest/v1/parts') || u.includes('/rest/v1/entry_parts')).length, 0);
+});
+
+Deno.test('a withdrawn account is refused 403 processing_withdrawn before any model call', async () => {
+  const { status, body, chatBodies } = await gated({ withdrawn: { status: 200, body: true } });
+  assertEquals(status, 403);
+  assertEquals(body, { error: 'processing_withdrawn' });
+  assertEquals(chatBodies.length, 0);
+});
+
+Deno.test('a gate that cannot be read refuses 503 collection_gate_unavailable before any model call', async () => {
+  for (const gate of [{ refused: { status: 500, body: { message: 'boom' } } }, { withdrawn: { status: 200, body: null } }]) {
+    const { status, body, chatBodies } = await gated(gate);
+    assertEquals(status, 503, JSON.stringify(gate));
+    assertEquals(body, { error: 'collection_gate_unavailable' });
+    assertEquals(chatBodies.length, 0);
+  }
+});
+
+Deno.test('a deploy without the service key is server_misconfigured before the caller is looked up', async () => {
+  const { SUPABASE_SERVICE_ROLE_KEY: _omitted, ...env } = HANDLER_ENV;
+  const { status, body, gateCalls, chatBodies } = await gated({}, env);
+  assertEquals(status, 500);
+  assertEquals(body, { error: 'server_misconfigured' });
+  assertEquals(gateCalls.length + chatBodies.length, 0);
 });

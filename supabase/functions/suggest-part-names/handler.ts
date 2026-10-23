@@ -24,6 +24,7 @@
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
+import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
 import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 const QUOTES_PER_PART = 5;
@@ -486,6 +487,8 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   // its one host — rather than surfacing it later as a generic suggest_failed.
   const supabaseUrl = deps.env('SUPABASE_URL');
   const supabaseAnonKey = deps.env('SUPABASE_ANON_KEY');
+  // GOO-1020: the withdrawal and collection-grant gate asks with the service key, so it is required.
+  const serviceKey = deps.env('SUPABASE_SERVICE_ROLE_KEY');
   let bedrock: BedrockChatConfig;
   try {
     bedrock = bedrockChatConfigFrom(deps.env);
@@ -493,7 +496,7 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
     // BedrockConfigError. Its message names the variable, never its value.
     return json({ error: 'server_misconfigured' }, 500);
   }
-  if (!supabaseUrl || !supabaseAnonKey) return json({ error: 'server_misconfigured' }, 500);
+  if (!supabaseUrl || !supabaseAnonKey || !serviceKey) return json({ error: 'server_misconfigured' }, 500);
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -507,6 +510,12 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   // GOO-856: a session bound to another app is refused before the part is read or the model is
   // called. The claim comes from the token getUser just accepted; see app-scope.ts.
   if (!appAllowed(authHeader)) return json({ error: APP_NOT_ALLOWED }, 403);
+  // GOO-1020 (Nick, 2026-10-08): this sends journal quotes to Bedrock, so an account that has
+  // withdrawn collection, or (with the collection_grant_gate switch on) holds no live collection
+  // grant of its own, is refused before the body is read or a part is looked up.
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+  const gate = await collectionGateRefusal(admin, userData.user.id, { checkWithdrawal: true });
+  if (gate !== null) return json({ error: gate }, collectionGateStatus(gate));
 
   let parsed: unknown;
   try {

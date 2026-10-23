@@ -41,7 +41,20 @@ collection grant of its own at the current disclosure version (`private.has_live
 - Turn it off: the same UPDATE with `enabled = false`.
 - Never delete the row. `private.feature_enabled` reads a missing row as on, so deleting it would
   turn enforcement on.
-- Until GOO-1020 part B ships, nothing reads it: flipping it changes nothing.
+- What reads it when it is on:
+  - The admit RPCs `submit_entry_sealed`, `submit_audio_entry`, `import_entries_sealed`,
+    `create_visit_sealed` and `reanalyze_entry` refuse with `collection_grant_missing` (P0001).
+  - The edge functions `transcribe`, `suggest-part-names`, `recall-answer` and `embed-query` answer
+    403 `collection_grant_missing`, through `public.collection_grant_refused`. Edge functions deploy
+    by hand, so they read it only once deployed.
+- **Deploy order:** deploy those four functions only after the migration that adds
+  `public.collection_grant_refused` (`…_collection_grant_refused_rpc.sql`) has applied in
+  production. Each function asks it on every request and fails closed. Without it, every
+  transcription, name suggestion, recall answer and query embedding answers 503
+  `collection_gate_unavailable`. Check before deploying (expect one row):
+  `select 1 from pg_proc where proname = 'collection_grant_refused' and pronamespace = 'public'::regnamespace;`
+- Turn it on only once the app waits for its grant before uploading (GOO-1020 part B) and
+  build 100 is gone. Before that, an app that has not yet sent its grant is refused.
 
 ## Checking the state
 

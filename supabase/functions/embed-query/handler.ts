@@ -7,6 +7,7 @@
 // Exact pin lives in ./deno.json so this function deploys independently of the others.
 import { createClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
+import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
 import { type BedrockEndpoint, bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
 
 export { BedrockConfigError, TransientError } from './bedrock.ts';
@@ -251,6 +252,8 @@ async function handle(
   const authHeader = req.headers.get('Authorization');
   const supabaseUrl = deps.env('SUPABASE_URL');
   const supabaseAnonKey = deps.env('SUPABASE_ANON_KEY');
+  // GOO-1020: the collection-grant gate asks with the service key, so it is required now.
+  const serviceKey = deps.env('SUPABASE_SERVICE_ROLE_KEY');
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
   // A missing BEDROCK_API_KEY or a BEDROCK_BASE_URL off its one host is a config error before
   // any request is built, so the key cannot be sent anywhere else.
@@ -260,7 +263,7 @@ async function handle(
   } catch {
     return json({ error: 'server_misconfigured' }, 500);
   }
-  if (!supabaseUrl || !supabaseAnonKey) return json({ error: 'server_misconfigured' }, 500);
+  if (!supabaseUrl || !supabaseAnonKey || !serviceKey) return json({ error: 'server_misconfigured' }, 500);
 
   const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     global: { headers: { Authorization: authHeader } },
@@ -278,6 +281,11 @@ async function handle(
   const withdrawn = await processingWithdrawn(supabase, data.user.id);
   if (withdrawn === null) return json({ error: 'withdrawal_check_unavailable' }, 503);
   if (withdrawn) return json({ error: 'processing_withdrawn' }, 403);
+  // GOO-1020: with the collection_grant_gate switch on, an account with no live collection grant of
+  // its own sends nothing to Titan. The withdrawal is checked above, in either scope.
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+  const gate = await collectionGateRefusal(admin, data.user.id, { checkWithdrawal: false });
+  if (gate !== null) return json({ error: gate }, collectionGateStatus(gate));
 
   let body: unknown;
   try {

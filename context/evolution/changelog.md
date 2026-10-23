@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-23 — The GoodParts edge functions check the collection grant (GOO-1020 D)
+
+- New migration `…_collection_grant_refused_rpc.sql` adds `public.collection_grant_refused(uid)`:
+  the gate switch is on and the account has no live own grant. It is SECURITY DEFINER and
+  service_role only, like `has_withdrawn_processing`. An invoker version would need USAGE on
+  schema `private` for service_role. It is GoodParts only, with no app argument, because
+  `feature_enabled` reads a missing switch row as on.
+- `transcribe`, `suggest-part-names`, `recall-answer` and `embed-query` each ask it, with the
+  service key, before sending anything to AssemblyAI or Bedrock. All four now require
+  `SUPABASE_SERVICE_ROLE_KEY`.
+  - Refusals: 403 `collection_grant_missing`. A failed lookup is 503
+    `collection_gate_unavailable` (fail closed).
+  - `transcribe` and `suggest-part-names` also refuse an account that has withdrawn collection
+    (403 `processing_withdrawn`), which neither checked before (Nick, 2026-10-08).
+  - The shared code is `collection-gate.ts`, four byte-identical copies. recall-answer's suite
+    tests it and fails on drift.
+- New pgTAP test `tests/collection_grant_refused_test.sql`. Deploy the four functions by hand,
+  and only after the migration has applied in production: they fail closed (503) without the
+  RPC. Canary first, then verify each deployed `deno.json` (`docs/kill-switches.md`).
+
 ## 2026-10-23 — Import, Visits and reanalysis check the collection grant when the gate is on (GOO-1020 C2)
 
 - New migration `…_collection_grant_gate_import_visit_reanalyze.sql` restates
