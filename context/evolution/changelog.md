@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-23 — Seeding prompts checks the collection grant when the gate is on (GOO-1020 C3)
+
+- New migration `…_collection_grant_gate_seed_prompts.sql` restates `seed_prompts` from
+  `pg_get_functiondef` with C1's block added after the withdrawal check and before any write.
+  When `collection_grant_gate` is on and the account has no live own grant, it refuses with
+  `collection_grant_missing` (P0001). The first part's name and the focus are text the person
+  wrote (Nick, 2026-10-23).
+- New pgTAP test `tests/collection_grant_gate_seed_prompts_test.sql` covers: switch off seeds;
+  refusing with no grant claims nothing; a carried grant is refused; an own grant seeds; a
+  withdrawal still answers first. Inert on merge: the switch is seeded off.
+
 ## 2026-10-23 — The GoodParts edge functions check the collection grant (GOO-1020 D)
 
 - New migration `…_collection_grant_refused_rpc.sql` adds `public.collection_grant_refused(uid)`:
