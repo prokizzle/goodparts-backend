@@ -46,6 +46,17 @@
       "noEntryRowProof": "none",
       "why": "A FAILED row for this audio_object_key was found and its status changed under the re-admit UPDATE, so a row certainly references the object."
     },
+    "collection_grant_missing": {
+      "sqlstate": "P0001",
+      "raisedIn": [
+        "submit_audio_entry",
+        "submit_entry_sealed"
+      ],
+      "provesNoEntryRow": false,
+      "recoverable": true,
+      "noEntryRowProof": "ordering",
+      "why": "The collection_grant_gate switch is on and the account holds no live collection grant of its own at the current disclosure (GOO-1020): none granted, revoked, a retired version, or only a grant carried from a claimed anonymous account. Refused after the account lock, the withdrawal check and account_claimed, and before any write. The ordering proof holds, this call created nothing, but provesNoEntryRow is FALSE for the reason processing_withdrawn gives: the gate fires before the audio_object_key lookup, and an earlier admit of this same object could have succeeded while the grant was live, so a row may already reference it. recoverable is true: granting collection again (the app's consent card) lets the kept take be sent."
+    },
     "daily_quota_exceeded": {
       "sqlstate": "P0001",
       "raisedIn": [

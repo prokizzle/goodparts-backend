@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-23 — The take admits can refuse journal text without a collection grant (GOO-1020 C1)
+
+- Backend: `submit_entry_sealed` and `submit_audio_entry` refuse with `collection_grant_missing`
+  (P0001) when the `collection_grant_gate` switch is on and the account holds no live collection
+  grant of its own at the current disclosure. Every take door uses one of the two: both
+  `submit_entry` overloads, `submit_letter_entry`, `submit_audio_entry` and
+  `submit_audio_letter_entry`. The switch is seeded off, so nothing changes on merge.
+- Contracts: `collection_grant_missing` joins the admission manifest as recoverable, with
+  provesNoEntryRow false, so the app never deletes a take's audio on it. The app's generated copy
+  follows. App handling of the code (wait for the grant, keep and resend the take) is a later part.
+
 ## 2026-10-22 — The trial gate is never a surprise (GOO-1151)
 
 - App: after the fourth free entry, home says once that one free entry is left, and that what is

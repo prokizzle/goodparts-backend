@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-23 — The take admits check the collection grant when the gate is on (GOO-1020 C1)
+
+- New migration `…_collection_grant_gate_submits.sql` restates `submit_entry_sealed` and
+  `submit_audio_entry` from `pg_get_functiondef` with one block added. When the switch is on and
+  `private.has_live_collection_grant` is false, the block refuses with `collection_grant_missing`.
+  It runs after the account lock, the withdrawal check and `account_claimed`, and before the
+  replay lookup and any write.
+- `manifests/admit-rejection-codes.json` adds the code with the same classification as
+  `processing_withdrawn`, for the same reason.
+- New pgTAP test `tests/collection_grant_gate_submits_test.sql` covers all five doors with the
+  switch off, refusing without a grant, admitting with one, plus carried grants, retired versions
+  and ordering. `import_entries_sealed`, `create_visit_sealed` and `reanalyze_entry` follow in C2.
+
 ## 2026-10-23 — The collection-grant check exists, behind a switch seeded off (GOO-1020 A)
 
 - New migration `…_collection_grant_gate.sql` adds `private.has_live_collection_grant(uid, app)`.
