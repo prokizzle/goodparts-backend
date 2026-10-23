@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-22 — The vault refuses a write that names no account (GOO-1168 follow-up)
+
+- A vault POST without `x-goodparts-expected-uid` is now refused with 409 `account_mismatch`, like
+  one that names another account. GETs stay unpinned.
+- Safe now: every app build that calls the vault has sent the header on every call since the vault
+  client landed (GOO-1034 PR2), and the GOO-1168 OTA that reads the 409 as `session_mismatch` is
+  published on both production runtimes (iOS `2f6132dfd40e`, Android `1be4164ec62f`). A client
+  that sends no header is no app build.
+- The vault tests send the header from every POST helper; `http.test.ts` takes it from the
+  bearer token's own `sub`.
+
 ## 2026-10-22 — The dead-prefix sweep erases (GOO-1170)
 
 - `runtime.json` no longer sets `DEAD_PREFIX_SWEEP_DRY_RUN`, so the hourly sweep erases what it selects.

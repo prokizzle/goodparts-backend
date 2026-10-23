@@ -43,7 +43,7 @@ function rig(options: RigOptions = {}) {
     handler({
       method: "GET",
       url: "/vault/v1/entries",
-      headers: { authorization: `Bearer ${TOKEN}` },
+      headers: { authorization: `Bearer ${TOKEN}`, "x-goodparts-expected-uid": USER_A },
       body: "",
       ip: "198.51.100.7",
       ...req,
@@ -448,7 +448,7 @@ describe("POST /vault/v1/export", () => {
 
   it("accepts an empty JSON object body", async () => {
     const { call } = rig({ answer: () => ({ status: 200, body: {} }) });
-    const res = await call({ ...exportCall, body: "{}", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" } });
+    const res = await call({ ...exportCall, body: "{}", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-goodparts-expected-uid": USER_A } });
     expect(res.status).toBe(200);
   });
 
@@ -460,7 +460,7 @@ describe("POST /vault/v1/export", () => {
     ["JSON without a content type", "", "{}"],
   ])("refuses %s with 400", async (_label, contentType, body) => {
     const { call, requests } = rig();
-    const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` };
+    const headers: Record<string, string> = { authorization: `Bearer ${TOKEN}`, "x-goodparts-expected-uid": USER_A };
     if (contentType) headers["content-type"] = contentType;
     expect((await call({ ...exportCall, body, headers })).status).toBe(400);
     expect(requests).toHaveLength(0);
@@ -469,7 +469,7 @@ describe("POST /vault/v1/export", () => {
   it("refuses a body over 16 KB with 413", async () => {
     const { call } = rig();
     const body = JSON.stringify({ pad: "x".repeat(17 * 1024) });
-    const res = await call({ ...exportCall, body, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" } });
+    const res = await call({ ...exportCall, body, headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-goodparts-expected-uid": USER_A } });
     expect(res.status).toBe(413);
   });
 

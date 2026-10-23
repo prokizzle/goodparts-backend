@@ -74,7 +74,7 @@ function rig({ keys = "on", answer }: RigOptions = {}) {
     handler({
       method: "POST",
       url,
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-goodparts-expected-uid": USER_A },
       body: JSON.stringify(body),
       ip: "198.51.100.7",
     });

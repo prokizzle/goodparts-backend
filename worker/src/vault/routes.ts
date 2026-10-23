@@ -24,7 +24,7 @@
  * spent or any body read. It is the server's half of the GOO-557 guard: the RPCs check the same
  * header, but the vault sends them the verified `sub`, never the client's header, so without this
  * a write queued under one account and sent with another's session would pass. A POST without the
- * header is let through until every app build that writes through the vault sends it.
+ * header is refused the same way: every app build that calls the vault sends it.
  *
  * `admit` runs every step up to the body on the request line and headers alone: per-IP bucket,
  * route match, bearer verification and the per-`sub` bucket. http.ts calls it before reading any
@@ -357,8 +357,6 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   function checkAccountPin(head: VaultHead, caller: Caller): void {
     if (head.method !== "POST") return;
     const expected = head.headers[EXPECTED_CALLER_HEADER];
-    // Tolerated while app builds that predate GOO-1168 may still write through the vault.
-    if (expected === undefined) return;
     if (typeof expected !== "string" || expected.trim().toLowerCase() !== caller.sub.toLowerCase()) {
       deps.log("vault_account_mismatch", { uid: caller.sub });
       throw new VaultHttpError(409, "account_mismatch");

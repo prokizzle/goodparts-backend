@@ -11,6 +11,7 @@ import {
   vaultRoute,
 } from "../../vault/http.ts";
 import { VaultConfigError } from "../../vault/config.ts";
+import { EXPECTED_CALLER_HEADER } from "../../vault/writes.ts";
 import type { BodyLimits } from "../../vault/limits.ts";
 import {
   ANON_KEY,
@@ -27,6 +28,17 @@ import {
   USER_A,
   USER_B,
 } from "./helpers.ts";
+
+/** The account pin the app sends with every vault call: the bearer token's own `sub` (GOO-1168). */
+function pinOf(authorization: string | undefined): Record<string, string> {
+  try {
+    const payload = (authorization ?? "").replace(/^Bearer /, "").split(".")[1] ?? "";
+    const { sub } = JSON.parse(Buffer.from(payload, "base64url").toString()) as { sub?: unknown };
+    return typeof sub === "string" ? { [EXPECTED_CALLER_HEADER]: sub } : {};
+  } catch {
+    return {};
+  }
+}
 
 const ENABLED = { VAULT_ENABLED: "true", SUPABASE_URL, SUPABASE_ANON_KEY: ANON_KEY };
 
@@ -160,7 +172,7 @@ describe("node adapter", () => {
     const token = await signEs256(keys, claims());
     const res = await fetch(`${base}/vault/v1/export`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...pinOf(`Bearer ${token}`) },
       body: JSON.stringify({ pad: "x".repeat(64 * 1024) }),
     });
     expect(res.status).toBe(413);
@@ -173,7 +185,7 @@ describe("node adapter", () => {
     const token = await signEs256(keys, claims());
     const res = await fetch(`${base}/vault/v1/entries`, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...pinOf(`Bearer ${token}`) },
       body: JSON.stringify({ transcript: "word ".repeat(10_000) }),
     });
     expect(res.status).toBe(200);
@@ -193,6 +205,7 @@ describe("node adapter", () => {
           "content-type": "application/json",
           "content-length": String(4_000_000),
           ...(authorization ? { authorization } : {}),
+          ...pinOf(authorization),
         },
       });
       req.on("response", (res) => {
@@ -220,7 +233,7 @@ describe("node adapter", () => {
   function openPartial(base: string, path: string, authorization: string, declared: number, sent: string) {
     const req = http.request(`${base}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json", "content-length": String(declared), authorization },
+      headers: { "content-type": "application/json", "content-length": String(declared), authorization, ...pinOf(authorization) },
     });
     const answer = new Promise<Answer>((resolve) => {
       req.on("response", (res) => {
@@ -259,7 +272,7 @@ describe("node adapter", () => {
   function post(base: string, path: string, authorization: string, body: string): Promise<Response> {
     return fetch(`${base}${path}`, {
       method: "POST",
-      headers: { authorization, "content-type": "application/json" },
+      headers: { authorization, "content-type": "application/json", ...pinOf(authorization) },
       body,
     });
   }
@@ -366,7 +379,7 @@ describe("node adapter", () => {
   function trickle(base: string, path: string, authorization: string, body: string, parts: number, everyMs: number) {
     const req = http.request(`${base}${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)), authorization },
+      headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)), authorization, ...pinOf(authorization) },
     });
     const answer = new Promise<Answer>((resolve) => {
       req.on("response", (res) => {
@@ -459,7 +472,7 @@ describe("node adapter", () => {
     const head = `{"transcript":"${"x".repeat(4_000)}`;
     const req = http.request(`${base}/vault/v1/entries`, {
       method: "POST",
-      headers: { "content-type": "application/json", "content-length": String(head.length + 1_000), authorization: auth },
+      headers: { "content-type": "application/json", "content-length": String(head.length + 1_000), authorization: auth, ...pinOf(auth) },
     });
     const answer = new Promise<Answer>((resolve) => {
       req.on("response", (res) => {

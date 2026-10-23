@@ -42,7 +42,7 @@ function rig(answer: Answer = defaultAnswer, codec: FieldCodec = plaintextCodec)
     handler({
       method: "POST",
       url,
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-goodparts-expected-uid": USER_A },
       body: typeof body === "string" ? body : JSON.stringify(body),
       ip: "198.51.100.7",
       ...req,
@@ -573,7 +573,7 @@ describe("admit", () => {
     });
     return { handler, verified };
   }
-  const head = { method: "POST", url: "/vault/v1/entries", headers: { authorization: `Bearer ${TOKEN}` }, ip: "198.51.100.7" };
+  const head = { method: "POST", url: "/vault/v1/entries", headers: { authorization: `Bearer ${TOKEN}`, "x-goodparts-expected-uid": USER_A }, ip: "198.51.100.7" };
   const body = JSON.stringify({ transcript: TRANSCRIPT });
   const withBody = { ...head, headers: { ...head.headers, "content-type": "application/json" }, body };
 
@@ -681,14 +681,23 @@ describe("the account pin (GOO-1168)", () => {
     expect(requests).toEqual([]);
   });
 
-  it("lets through the caller's own uid, in any case and with stray whitespace, and a write without the header", async () => {
+  it("lets through the caller's own uid, in any case and with stray whitespace", async () => {
     const { post } = rig();
     const own = await post("/vault/v1/entries", { transcript: TRANSCRIPT }, {
       headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", [PIN]: ` ${USER_A.toUpperCase()} ` },
     });
     expect(own.status).toBe(200);
-    // Tolerated until the app OTA that sends it everywhere has shipped (changelog).
-    expect((await post("/vault/v1/entries", { transcript: TRANSCRIPT })).status).toBe(200);
+  });
+
+  it("refuses a write without the header like a wrong one", async () => {
+    const { post, requests, logs } = rig();
+    const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT }, {
+      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+    });
+    expect(res.status).toBe(409);
+    expect(json(res)).toEqual({ error: "account_mismatch" });
+    expect(requests).toEqual([]);
+    expect(logs).toContainEqual({ event: "vault_account_mismatch", uid: USER_A });
   });
 
   it("pins the name edits and the export too: every POST", async () => {
@@ -724,7 +733,7 @@ describe("the account pin (GOO-1168)", () => {
     const refused = await handler.admit({ ...head, headers: { authorization: `Bearer ${TOKEN}`, [PIN]: USER_B } });
     expect(refused.ok ? 0 : refused.response.status).toBe(409);
     // The one per-sub token is still there.
-    const admitted = await handler.admit({ ...head, headers: { authorization: `Bearer ${TOKEN}` } });
+    const admitted = await handler.admit({ ...head, headers: { authorization: `Bearer ${TOKEN}`, [PIN]: USER_A } });
     if (!admitted.ok) throw new Error("expected admission");
     const swapped = {
       ...head,
