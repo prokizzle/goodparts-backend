@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { cosineDistance, decodeHalfvec, encodeHalfvec, halfRound, nearest } from "../vector-search.ts";
+import { decodeHalfvec, encodeHalfvec, halfRound } from "../halfvec.ts";
+import { cosineDistance, decodeHalfvec as decodeHalfvecFromSearch, nearest } from "../vector-search.ts";
 
 /**
  * In-memory vector search (decision 031 "Embeddings", GOO-1030). It replaces pgvector's `<=>`, so
@@ -8,6 +9,10 @@ import { cosineDistance, decodeHalfvec, encodeHalfvec, halfRound, nearest } from
  */
 
 describe("decodeHalfvec", () => {
+  it("keeps the codec available from the original vector-search module", () => {
+    expect(decodeHalfvecFromSearch).toBe(decodeHalfvec);
+  });
+
   it("reads pgvector's send format: dim u16, unused u16, then big-endian binary16", () => {
     // [1, -2, 0.5]: 0x3c00, 0xc000, 0x3800.
     const bytes = Uint8Array.from([0x00, 0x03, 0x00, 0x00, 0x3c, 0x00, 0xc0, 0x00, 0x38, 0x00]);

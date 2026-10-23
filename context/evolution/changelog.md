@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-23 — The binary16 vector codec has its own module
+
+- `worker/src/halfvec.ts` now owns pgvector's binary16 conversion and `halfvec_send` encoding.
+  `vector-search.ts` keeps cosine distance and ranking, and re-exports the codec functions so
+  existing imports keep working. The byte format, rounding, distances and ranking are unchanged.
+
 ## 2026-10-22 — A used-up trial still reads everything it recorded (GOO-1149)
 
 - New pgTAP test `tests/trial_exhausted_reads_test.sql`: an account that never subscribed, with
@@ -1084,6 +1090,7 @@
   `operator_delete_account`, `retention_sweep`, `in_app_rights_requests`), and the
   `rights_requests` trigger list includes the new trigger.
 - Applies on merge. Harmless before the worker change: no worker admits the new kinds yet.
+
 ## 2026-10-16 — Worker vector search runs in memory over opened values (GOO-1030, encryption 9a/17)
 
 - `worker/src/vector-search.ts`: brute-force cosine search in worker memory. It decodes pgvector's
