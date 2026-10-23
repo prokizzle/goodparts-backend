@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22 — The upgrade screen opens on the user's own map when the trial ends (GOO-1150)
+
+- App: a trial-ending opening of the upgrade screen (`trial_gate`: the record tap, a save refused
+  as over the trial, a letter) leads with up to three parts the user has seen, the open question
+  home shows when it is about a part (never one naming a person), and, while `STAYS_READABLE_AFTER_TRIAL` holds, that everything recorded stays
+  readable. Then today's offer, unchanged. Settings and the upgrade button keep today's screen.
+  The strings are in `components/paywall/trialRevealCopy.ts`. Strings approved by Nick, 2026-10-22.
+- Web: the subscription help article says what that screen now shows, without quoting the new
+  strings.
+
 ## 2026-10-22 — The trial reveal's model, and the proof that a used-up trial still reads (GOO-1149)
 
 - App: `services/trialReveal.ts` is a pure model of what the trial-ending screens can say about the
