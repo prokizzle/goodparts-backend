@@ -1,6 +1,8 @@
 import { sql } from "../db.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { isSealingEnabled } from "../sealing/enabled.ts";
 import { openRows } from "../sealing/open-rows.ts";
+import { SEALED_EMPTY_ARRAY_BYTES } from "../sealing/sealed-length.ts";
 
 /** GOO-454: the forward half of rename propagation. GOO-372 backfills the
  *  app's prose when a person is renamed; this module stops NEW entries from
@@ -34,11 +36,22 @@ export async function loadPersonsRoster(userId: string, openerDeps: OpenerDeps =
   // Aliased people only, BEFORE the cap — a user with many frequently
   // mentioned alias-less people must not push the renamed ones out of the
   // window (review catch on #138). The alias test and both caps read sealed
-  // content, so they run on the opened rows, in the query's order (GOO-1120).
+  // content, so they run on the opened rows, in the query's order (GOO-1120). The SQL
+  // keeps a superset by length alone (GOO-1130): aliases not sealed yet, or a sealed list of
+  // any length but a sealed `[]`'s (sealed-length.ts), so alias-less people are never read. A
+  // malformed shorter copy still reaches the opener and its plaintext fallback. A row with
+  // a field written sealed-only (plaintext null, sealed copy set) is read too: opening it is
+  // what taints the run (sealing/taint.ts). With sealing off the plaintext decides, and every
+  // row is read, as before.
+  const sealedDecides = openerDeps.enabled ?? isSealingEnabled();
   const sealed = await sql<RosterPerson[]>`
     select name, name_enc, name_aliases, name_aliases_enc
     from public.persons
     where user_id = ${userId}
+      and (${!sealedDecides}::boolean or name_aliases_enc is null or octet_length(name_aliases_enc) <> ${SEALED_EMPTY_ARRAY_BYTES}
+           -- Both NOT NULL today, so never true yet; here for the day a migration relaxes them.
+           or (name is null and name_enc is not null)
+           or (name_aliases is null and name_aliases_enc is not null))
     order by frequency desc nulls last, created_at asc
   `;
   const { rows } = await openRows(userId, sealed, ROSTER_TEXT, openerDeps);

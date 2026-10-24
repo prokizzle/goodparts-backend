@@ -1,5 +1,34 @@
 # Changelog
 
+## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
+
+- `loadPartsRoster` and `loadPersonsRoster` no longer read every row of the user. Their SQL keeps a
+  superset that reads no content: a `set_by = 'user'` flag (parts only), aliases not sealed yet,
+  a sealed alias list of any length but a sealed `[]`'s, or a field written sealed-only.
+- `<>`, not `>`: a malformed copy shorter than a sealed `[]` (31 or 32 bytes pass the CHECK) still
+  reaches the opener and its plaintext fallback.
+- A field written sealed-only (plaintext null, sealed copy set) keeps its row in the read, though it
+  is no correction (Nick, 2026-10-24, option B). That is the shape a production write leaves
+  divergent, and opening it is what taints the run: `sealing/taint.ts` counts every read, shown or
+  not, and stays as it is. Only `parts.description` can be sealed-only today. The name and alias
+  arms wait for a migration that drops their NOT NULL.
+- `tainted-answers-seal-only` seeds its map-relationships taint in that sealed-only shape. Its old
+  decoy kept the plaintext beside a different sealed copy, a shape no production write makes, and
+  only tainted because the old roster opened every row.
+- `sealing/sealed-length.ts`: `SEALED_EMPTY_ARRAY_BYTES`. AES-GCM keeps the plaintext's length,
+  so a sealed `[]` is the field overhead plus 2 bytes, and any non-empty list seals longer.
+- The alias test, both caps and the order still run on the opened rows, so the rosters are
+  unchanged. With sealing off the plaintext decides, so a flag lets every row through, as before.
+- One case reads differently: a sealed `[]` that does not open, beside a non-empty plaintext list.
+  The old read fell back to that plaintext; the new one skips the row. Aliases are never pruned,
+  so a sealed empty list beside a non-empty plaintext one needs a sealed-only write that cleared
+  them, which no write path makes.
+- Measured (integration test, 100 parts with 11 corrections, 30 people with 4 renamed, all
+  sealed and in sync; each part with a sealed-only description adds one row): parts 100 rows and 25,014 bytes per read down to 11 rows and 2,885 bytes; persons 30
+  rows and 2,618 bytes down to 4 rows and 452 bytes. withPartsRoster runs in about 12 stages per
+  entry, so about 1,200 part rows per entry become about 130.
+- Worker-only. No migration.
+
 ## 2026-10-24 — Person reconcile moves to apply (GOO-1143, encryption 10/17)
 
 - `runtime.json` sets `PERSON_RECONCILE_MODE` to `apply`: the worker's own decision, made on the

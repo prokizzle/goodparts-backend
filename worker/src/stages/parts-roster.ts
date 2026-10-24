@@ -1,6 +1,8 @@
 import { sql } from "../db.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { isSealingEnabled } from "../sealing/enabled.ts";
 import { openRows } from "../sealing/open-rows.ts";
+import { SEALED_EMPTY_ARRAY_BYTES } from "../sealing/sealed-length.ts";
 
 export interface RosterPart {
   name: string;
@@ -61,15 +63,31 @@ function leftChars(value: string, n: number): string {
  * on #482). The extra row is a marker, not content -- it is trimmed here.
  *
  * The alias test, the alias cap and the description cap run here, after opening, not in SQL:
- * they read sealed content (GOO-1120). So the query reads every one of the user's parts in the
- * same order, and the filter and the row cap apply to the opened rows, as the SQL did.
+ * they read sealed content (GOO-1120). The filter and the row cap apply to the opened rows, in
+ * the query's order, as the SQL did.
+ *
+ * The SQL keeps a superset that reads no content (GOO-1130): a user-owned field, a sealed alias
+ * list of any length but a sealed `[]`'s (sealed-length.ts), or aliases not sealed yet. A copy
+ * shorter than that is malformed: it still reaches the opener, which falls back to the plaintext.
+ * A row with any field written sealed-only (its plaintext null beside a sealed copy) is read too:
+ * that is the shape a production write leaves divergent, and opening it is what taints the run
+ * (sealing/taint.ts counts every read, shown or not). A part with no correction, a sealed empty
+ * list and both copies of every field, most of a roster, is never read or opened. With sealing
+ * off the plaintext decides, so the test is skipped and every row is read, as before.
  */
 export async function loadPartsRoster(userId: string, openerDeps: OpenerDeps = {}): Promise<PartsRoster> {
+  const sealedDecides = openerDeps.enabled ?? isSealingEnabled();
   const sealed = await sql<RosterPart[]>`
     select name, name_enc, name_aliases, name_aliases_enc,
            role_category, role_category_set_by,
            description, description_enc, description_set_by
     from public.parts where user_id = ${userId}
+      and (${!sealedDecides}::boolean or role_category_set_by = 'user' or description_set_by = 'user'
+           or name_aliases_enc is null or octet_length(name_aliases_enc) <> ${SEALED_EMPTY_ARRAY_BYTES}
+           or (description is null and description_enc is not null)
+           -- NOT NULL today, so never true yet; here for the day a migration relaxes them.
+           or (name is null and name_enc is not null)
+           or (name_aliases is null and name_aliases_enc is not null))
     order by (role_category_set_by = 'user' or description_set_by = 'user') desc, created_at, id
   `;
   const { rows: opened } = await openRows(userId, sealed, ROSTER_TEXT, openerDeps);

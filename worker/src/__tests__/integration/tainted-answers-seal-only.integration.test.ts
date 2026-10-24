@@ -60,6 +60,18 @@ describeDb("tainted model answers are written sealed-only (GOO-1146 B2)", () => 
     });
   }
 
+  /**
+   * Write one row's `column` the way a production sealed-only write leaves it (GOO-1146, GOO-1155):
+   * the plaintext null and the sealed copy set. `text` given back with `inSync` puts both copies
+   * back in agreement.
+   */
+  async function writeSealedOnly(table: SealedTableName, column: string, id: string, text: string, inSync = false): Promise<void> {
+    const sealed = sealText(await keyring.currentKeys(fx.userId), { table, column }, text);
+    // One statement setting both, as the sealed-only writes do; app.seal_only refuses a plaintext change.
+    await sql`update ${sql(`public.${table}`)} set ${sql(column)} = ${inSync ? text : null}, ${sql(`${column}_enc`)} = ${sealed}
+              where id = ${id} and user_id = ${fx.userId}`;
+  }
+
   async function opened(table: SealedTableName, column: string, value: Uint8Array | null): Promise<string | null> {
     return value === null ? null : openText(await keyring.currentKeys(fx.userId), { table, column }, value);
   }
@@ -232,7 +244,8 @@ describeDb("tainted model answers are written sealed-only (GOO-1146 B2)", () => 
   it("map-relationships writes the evidence sealed-only when a read showed a sealed copy the plaintext lacks", async () => {
     const { critic, entryId } = await seedPair();
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("parts", "description", critic, DECOY);
+    // The shape a production sealed-only write leaves (GOO-1130: the roster reads such a row).
+    await writeSealedOnly("parts", "description", critic, DECOY);
 
     await mapRelationshipsStage.run(mappingCtx(entryId));
 
@@ -253,7 +266,7 @@ describeDb("tainted model answers are written sealed-only (GOO-1146 B2)", () => 
     expect(await opened("part_relationships", "evidence", again?.evidence_enc ?? null)).toBe("seen again");
 
     // An untainted run with no evidence clears the sealed-only copy too, never leaving it stale.
-    await sealOnly("parts", "description", critic, "Keeps watch.");
+    await writeSealedOnly("parts", "description", critic, "Keeps watch.", true);
     reply = { relationships: [{ sourceName: "Plain Critic", targetName: "Plain Exile", type: "supportive", strength: 0.3 }] };
     await mapRelationshipsStage.run(mappingCtx(entryId));
     const [cleared] = await sql`select evidence, evidence_enc from public.part_relationships where user_id = ${fx.userId}`;
@@ -577,7 +590,7 @@ describeDb("tainted model answers are written sealed-only (GOO-1146 B2)", () => 
   it("map-relationships: a tainted rerun with no evidence updates a sealed edge and clears its evidence", async () => {
     const { critic, entryId } = await seedPair();
     await sealUser(sql, keyring, fx.userId);
-    await sealOnly("parts", "description", critic, DECOY);
+    await writeSealedOnly("parts", "description", critic, DECOY);
     await mapRelationshipsStage.run(mappingCtx(entryId));
     const [first] = await sql`select evidence_enc, key_version from public.part_relationships where user_id = ${fx.userId}`;
     expect(first?.evidence_enc).not.toBeNull();
