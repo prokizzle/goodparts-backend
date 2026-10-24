@@ -59,6 +59,9 @@ describeDb("deletion_register SQL helpers", () => {
     return rows[0]!.id;
   }
 
+  /** Older than anything another file leaves outstanding in the shared database. */
+  const LONG_AGO = "2000-01-01T00:00:00Z";
+
   beforeEach(async () => {
     fx = await seedUser();
   });
@@ -102,8 +105,10 @@ describeDb("deletion_register SQL helpers", () => {
   });
 
   it("excludes rows at the attempts ceiling and counts them instead", async () => {
-    await register("storage_object", `${fx.userId}/poisoned.wav`, { attempts: 10 });
-    await register("storage_object", `${fx.userId}/fresh.wav`, { attempts: 9 });
+    // Recorded long ago, so they lead the oldest-first batch whatever else the shared database
+    // holds: CI runs the suite twice on one stack, and the first pass leaves vendor residue behind.
+    await register("storage_object", `${fx.userId}/poisoned.wav`, { attempts: 10, recordedAt: LONG_AGO });
+    await register("storage_object", `${fx.userId}/fresh.wav`, { attempts: 9, recordedAt: LONG_AGO });
 
     const refs = (await readOutstandingDeletions(10, 10))
       .filter((r) => r.userId === fx.userId)
@@ -348,7 +353,8 @@ describeDb("deletion_register SQL helpers", () => {
   });
 
   it("records a failure as attempts + last_error, and never as an erasure", async () => {
-    const id = await register("storage_object", `${fx.userId}/stuck.wav`);
+    // Long ago, so it is inside the batch of 10 read below (see the ceiling test).
+    const id = await register("storage_object", `${fx.userId}/stuck.wav`, { recordedAt: LONG_AGO });
 
     await recordDeletionFailure(Number(id), "provider said no");
     await recordDeletionFailure(Number(id), "provider said no again");

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-24 — deletion-register integration tests survive leftover rows
+
+- Two tests in `deletion-register.integration.test.ts` read the 10 oldest outstanding rows and
+  expected their own row among them. CI's Worker Integration job runs the suite twice on one
+  stack, and the first pass leaves vendor-erasure rows from user teardowns. Once 10 of those sat
+  ahead, the tests failed (main went red at 3eac3b2da). Their rows are now recorded on
+  2000-01-01, as the claim-rekey ordering test already does, so they lead the batch. Test only.
+
 ## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
 
 - `loadPartsRoster` and `loadPersonsRoster` no longer read every row of the user. Their SQL keeps a
