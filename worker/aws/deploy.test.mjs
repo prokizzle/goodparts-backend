@@ -453,8 +453,8 @@ describe("runtime secrets and provider contract", () => {
     expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, LLM_PROVIDER: "other" } })).toThrow(/reviewed Bedrock/);
     expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, REVENUECAT_PROJECT_ID: "" } })).toThrow(/REVENUECAT_PROJECT_ID/);
   });
-  it("releases the person reconcile in shadow, and refuses a mode the worker would not read (GOO-1031 PR2)", () => {
-    expect(runtime.environment.PERSON_RECONCILE_MODE).toBe("shadow");
+  it("releases the person reconcile in apply, and refuses a mode the worker would not read (GOO-1031 PR2, GOO-1143)", () => {
+    expect(runtime.environment.PERSON_RECONCILE_MODE).toBe("apply");
     for (const mode of ["apply", "shadow"]) {
       expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, PERSON_RECONCILE_MODE: mode } })).not.toThrow();
     }

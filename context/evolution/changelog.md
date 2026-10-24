@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-24 — Person reconcile moves to apply (GOO-1143, encryption 10/17)
+
+- `runtime.json` sets `PERSON_RECONCILE_MODE` to `apply`: the worker's own decision, made on the
+  opened names, now writes each mention through `reconcile_person_sealed`, and v1
+  `reconcile_person` is the fallback after one stale retry.
+- Evidence (GOO-1143 comments): six drift reads from 2026-10-21 to 10-23, all zero
+  `person_reconcile_*` codes, over about 66 synthetic reconciles on two prod test accounts,
+  including the relationship guard, role-to-name, rename, delete and pet-versus-person cases.
+  Real prod volume in the window was near zero. Nick approved the flip after 2026-10-24 08:10Z.
+- Watch `person_reconcile_stale` and `person_reconcile_fallback` for 48 hours with the SSM read.
+  A steady fallback rate means switch back: set `shadow` and release again; both modes write the
+  same rows.
+
 ## 2026-10-23 — The vault passes on collection_grant_missing (GOO-1020)
 
 - `worker/src/vault/refusals.ts` lists `collection_grant_missing` at 409, beside

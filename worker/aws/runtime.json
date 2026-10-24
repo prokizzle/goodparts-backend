@@ -16,7 +16,7 @@
     "POSTHOG_API_HOST": "https://us.posthog.com",
     "REVENUECAT_PROJECT_ID": "projbf601b57",
     "CONTENT_SEALING_ENABLED": "true",
-    "PERSON_RECONCILE_MODE": "shadow",
+    "PERSON_RECONCILE_MODE": "apply",
     "VAULT_ENABLED": "true"
   },
   "secrets": [
