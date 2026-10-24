@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-23 — Auth drift manifest follows production: goodparts.ai and the live hook (goodparts-t54)
+
+- `supabase/manifests/auth-config-drift.json` catches up with four changes production made without
+  it, which had `backend-migration-drift.yml` red on every daily run since 2026-10-08. The two
+  `auth.hook.custom_access_token.*` entries are deleted: the GOO-855 hook was enabled in production
+  on 2026-10-08 00:29Z, so local and prod agree. `auth.site_url` is `https://goodparts.ai` and
+  `auth.additional_redirect_urls` is `https://goodparts.ai/auth/callback**` plus the Vercel
+  callback: goodparts-web has served goodparts.ai since #415/#417 (app.feelingmindful.com 404s),
+  and production's Auth URL configuration followed in the dashboard between the drift runs of
+  2026-10-11T18:36Z and 2026-10-12T21:58Z. No commit or bead records that owner step; the daily
+  runs do. `verified_at` moves to 2026-10-23 (run 39919633067's read-only GET).
+- `scripts/check-auth-drift.test.mjs`: the GOO-855 test now pins the hook as on locally with no
+  manifest entry, and a new test pins the two URL values. The fifth stale entry, Apple's
+  `client_id` with `com.feelingmindful.simpleritual`, is SIM-236's and is left alone here.
+
 ## 2026-10-23 — Simple Rituals sessions bind to app=simplerituals (SIM-236)
 
 - bind-session now accepts `app=simplerituals` (ADR 022 D12): an asserted bind for an anonymous

@@ -1,7 +1,7 @@
 {
   "$comment": "GOO-922. Every intentional difference between supabase/config.toml [auth] (the local stack) and production's Auth config (GET /v1/projects/{ref}/config/auth). scripts/check-auth-drift.mjs fails on a difference missing from this list and on an entry here that no longer matches. Values are in config.toml terms: inverted API booleans flipped back, comma lists as arrays, durations in seconds. 'secret/omitted' as a prod value matches any non-empty secret. Local values that blame to 0292418b are the `supabase init` template (checked against CLI 2.119.0), unchanged since the backend import. Prod values verified by a read-only GET on verified_at.",
   "project_ref": "leedktubqleobkmejral",
-  "verified_at": "2026-10-02",
+  "verified_at": "2026-10-23",
   "integration": {
     "$comment": "GET /v1/projects/{ref}/branches: production is the default branch and follows this git branch. The integration's deploy/config-sync settings are not exposed by the Management API (GOO-922).",
     "default_git_branch": "main"
@@ -11,18 +11,18 @@
       "toml_key": "auth.site_url",
       "api_field": "site_url",
       "local": "http://127.0.0.1:3000",
-      "prod": "https://app.feelingmindful.com",
-      "reason": "Local is the supabase init template value for a local stack. Production points at the deployed web app, as apps/goodparts-web/README.md (setup step 3) says to set the Site URL to the deployment origin."
+      "prod": "https://goodparts.ai",
+      "reason": "Local is the supabase init template value for a local stack. Production points at the deployed web app, as apps/goodparts-web/README.md (setup step 3) says to set the Site URL to the deployment origin. That origin is https://goodparts.ai: goodparts-web has served goodparts.ai since #415/#417 (2026-09-16), when app.feelingmindful.com was found to 404 (DEPLOYMENT_NOT_FOUND). Production's Site URL was moved to it in the dashboard between the daily drift runs of 2026-10-11T18:36Z and 2026-10-12T21:58Z, with the store launch (#999) and the web Subscription & billing page (GOO-1067); no commit or bead records that owner step (goodparts-t54)."
     },
     {
       "toml_key": "auth.additional_redirect_urls",
       "api_field": "uri_allow_list",
       "local": ["https://127.0.0.1:3000"],
       "prod": [
-        "https://app.feelingmindful.com/auth/callback",
+        "https://goodparts.ai/auth/callback**",
         "https://goodparts-web.vercel.app/auth/callback"
       ],
-      "reason": "Local is the supabase init template value. Production allows the web app's /auth/callback on its custom domain and its Vercel domain; goodparts-web redirects to `${location.origin}/auth/callback` (upgrade/page.tsx, oauth/consent/consent-form.tsx) and README step 3 says to add it."
+      "reason": "Local is the supabase init template value. Production allows the web app's /auth/callback on its custom domain and its Vercel domain; goodparts-web redirects to `${location.origin}/auth/callback` (upgrade/page.tsx, oauth/consent/consent-form.tsx) and README step 3 says to add it. The custom domain is goodparts.ai (see auth.site_url), with GoTrue's `**` glob so a callback carrying a query string or trailing path still matches; the Vercel entry is unchanged. Moved in the dashboard in the same window as auth.site_url (goodparts-t54)."
     },
     {
       "toml_key": "auth.enable_anonymous_sign_ins",
@@ -100,20 +100,6 @@
       "local": false,
       "prod": true,
       "reason": "ChatGPT registers its own callback through dynamic client registration (apps/goodparts-web/README.md setup step 4). Local is the supabase init template value."
-    },
-    {
-      "toml_key": "auth.hook.custom_access_token.enabled",
-      "api_field": "hook_custom_access_token_enabled",
-      "local": true,
-      "prod": false,
-      "reason": "GOO-855: the custom access token hook (private.custom_access_token_hook, migration 20261007000110) stamps each session's app as the `app` claim. Local runs it; production is enabled by hand only after the migration has applied and its read-only prechecks pass (GOO-855 owner steps). Delete this entry once production is enabled; until then the hook is off there by design. Prod read 2026-10-07 with `supabase config diff` (read-only): false."
-    },
-    {
-      "toml_key": "auth.hook.custom_access_token.uri",
-      "api_field": "hook_custom_access_token_uri",
-      "local": "pg-functions://postgres/private/custom_access_token_hook",
-      "prod": "",
-      "reason": "GOO-855: pairs with auth.hook.custom_access_token.enabled. Production sets exactly this uri when it enables the hook; delete this entry then. Prod read 2026-10-07 with `supabase config diff` (read-only): unset (null), which the check reads as \"\"."
     }
   ]
 }

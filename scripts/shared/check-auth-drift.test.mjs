@@ -369,25 +369,40 @@ test('the committed manifest agrees with the committed config.toml on every loca
   }
 });
 
-test('the custom access token hook is on locally and documented as off in production (GOO-855)', () => {
-  // The hook ships enabled in config.toml; production is enabled by hand after the migration's
-  // prechecks, and the two manifest entries are deleted then (the daily drift job flags them stale).
+test('the custom access token hook is on locally and no longer a documented difference (GOO-855)', () => {
+  // The hook ships enabled in config.toml. Production was enabled by hand on 2026-10-08 00:29Z after
+  // the migration's prechecks (GOO-855 owner steps), so the two manifest entries that documented
+  // "off in production" are gone (goodparts-t54): the daily drift job flagged them stale from
+  // 2026-10-08 until they were deleted. A difference reappearing here is a production rollback
+  // (apps/goodparts/docs/rollback-runbook.md, auth hook section), and the job reports it as
+  // undocumented drift.
   const local = localAuthValues(readFileSync(CONFIG_URL, 'utf8'));
   const uri = 'pg-functions://postgres/private/custom_access_token_hook';
   assert.equal(local.get('auth.hook.custom_access_token.enabled'), true);
   assert.equal(local.get('auth.hook.custom_access_token.uri'), uri);
   const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
-  const byKey = new Map(committed.differences.map((entry) => [entry.toml_key, entry]));
-  const enabled = byKey.get('auth.hook.custom_access_token.enabled');
-  const hookUri = byKey.get('auth.hook.custom_access_token.uri');
-  assert.equal(enabled?.api_field, 'hook_custom_access_token_enabled');
-  assert.equal(enabled?.prod, false);
-  assert.equal(hookUri?.api_field, 'hook_custom_access_token_uri');
-  assert.equal(hookUri?.local, uri);
-  for (const entry of [enabled, hookUri]) assert.match(entry.reason, /GOO-855/);
+  const hookEntries = committed.differences.filter((entry) => entry.toml_key.startsWith('auth.hook.custom_access_token.'));
+  assert.deepEqual(hookEntries, []);
   const prod = prodInTomlTerms({ hook_custom_access_token_enabled: true, hook_custom_access_token_uri: uri });
   assert.equal(prod.get('auth.hook.custom_access_token.enabled'), true);
   assert.equal(prod.get('auth.hook.custom_access_token.uri'), uri);
+  const hookOnly = new Map([...local].filter(([key]) => key.startsWith('auth.hook.custom_access_token.')));
+  assert.deepEqual(diffAuth({ local: hookOnly, prod, manifest: manifest() }).failures, []);
+});
+
+test('the committed manifest names the live web origin for the Site URL and its callback (goodparts-t54)', () => {
+  // Production moved to goodparts.ai in the dashboard between the daily drift runs of 2026-10-11 and
+  // 2026-10-12; the manifest follows what the read-only GET reports, glob suffix included.
+  const committed = JSON.parse(readFileSync(MANIFEST_URL, 'utf8'));
+  const byKey = new Map(committed.differences.map((entry) => [entry.toml_key, entry]));
+  assert.equal(byKey.get('auth.site_url')?.prod, 'https://goodparts.ai');
+  assert.deepEqual(byKey.get('auth.additional_redirect_urls')?.prod, [
+    'https://goodparts.ai/auth/callback**',
+    'https://goodparts-web.vercel.app/auth/callback',
+  ]);
+  for (const key of ['auth.site_url', 'auth.additional_redirect_urls']) {
+    assert.match(byKey.get(key).reason, /goodparts-t54/);
+  }
 });
 
 test('every active [auth] key in the committed config.toml is either compared or listed', () => {
