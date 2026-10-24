@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-23 — The vault passes on collection_grant_missing (GOO-1020)
+
+- `worker/src/vault/refusals.ts` lists `collection_grant_missing` at 409, beside
+  `processing_withdrawn`. The admit RPCs raise it while the `collection_grant_gate` switch is on
+  and the account holds no live collection grant of its own. Unlisted, the vault answered it as
+  `upstream_rejected` (502), so on the vault write path the app could not tell it apart from any
+  other upstream failure: its keep-and-retry handling and the fresh-grant ask (GOO-1020 B1, B2)
+  never ran. The app rethrows `{error: "collection_grant_missing"}` as
+  `collection_grant_missing [code=409]`, which B1's `asServerGrantRefusal` (#1181) matches.
+- Needs a worker deploy. While the GOO-1143 shadow runs, take the SSM drift read first: a release
+  deletes the only drift log.
+
 ## 2026-10-23 — Auth drift manifest follows production: goodparts.ai and the live hook (goodparts-t54)
 
 - `supabase/manifests/auth-config-drift.json` catches up with four changes production made without

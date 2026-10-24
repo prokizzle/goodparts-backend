@@ -31,6 +31,9 @@ const REFUSAL_STATUS = {
   trial_exhausted: 409,
   daily_quota_exceeded: 409,
   processing_withdrawn: 409,
+  // GOO-1020: the collection_grant_gate switch is on and the account holds no live grant of its own.
+  // The app keeps the take and retries, or asks for a fresh grant.
+  collection_grant_missing: 409,
   account_claimed: 403,
   session_mismatch: 409,
   entry_deleted: 409,

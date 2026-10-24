@@ -521,6 +521,7 @@ describe("POST /vault/v1/imports", () => {
 describe("refusals from the RPCs", () => {
   it.each([
     [{ status: 400, body: { code: "P0001", message: "trial_exhausted" } }, 409, { error: "trial_exhausted" }],
+    [{ status: 400, body: { code: "P0001", message: "collection_grant_missing" } }, 409, { error: "collection_grant_missing" }],
     [{ status: 400, body: { code: "22023", message: "subject_not_owned_no_entry" } }, 403, { error: "subject_not_owned_no_entry" }],
     [{ status: 403, body: { code: "42501", message: "letter_part_not_owned" } }, 403, { error: "letter_part_not_owned" }],
     [{ status: 500, body: { code: "40001", message: "entry_conflict_unresolved" } }, 409, { error: "entry_conflict_unresolved" }],
