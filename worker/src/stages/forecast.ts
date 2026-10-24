@@ -91,6 +91,10 @@ const MOOD_FIELDS = {
  * GOO-620: the mood history is the user's recent TAKES. An import's created_at is the day it was
  * admitted, so fifty imported entries would read as this week's mood (017:28-30). GOO-1120: each
  * content column with its sealed copy, opened.
+ *
+ * GOO-1131: mood_score comes back as a JSON number when opened and as postgres.js' numeric string
+ * from the plaintext ("7.0"), so both are normalized to a number: one entry renders the same
+ * whichever copy it was read from.
  */
 export async function loadMoodHistory(userId: string, openerDeps: OpenerDeps = {}): Promise<MoodHistoryRow[]> {
   const rows = await sql<(MoodHistoryRow & Record<`${keyof typeof MOOD_FIELDS}_enc`, Uint8Array | null>)[]>`
@@ -102,7 +106,15 @@ export async function loadMoodHistory(userId: string, openerDeps: OpenerDeps = {
     order by created_at desc
     limit 20
   `;
-  return (await openRows(userId, rows, MOOD_FIELDS, openerDeps)).rows;
+  const { rows: opened } = await openRows(userId, rows, MOOD_FIELDS, openerDeps);
+  return opened.map((r) => ({ ...r, mood_score: moodScoreOf(r.mood_score) }));
+}
+
+/** A stored score as a number, whether opened (a number) or plaintext (a numeric string). */
+export function moodScoreOf(value: unknown): number | null {
+  if (value == null) return null;
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : null;
 }
 
 export const forecastStage: Stage = {

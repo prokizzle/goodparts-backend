@@ -464,14 +464,13 @@ export async function replaceOpenPartDisambiguations(
   // user named themselves (source 'analyze_user_label', GOO-928) is not this stage's to replace:
   // analyze runs earlier in the same pipeline, so deleting it would undo "ask instead of merge".
   // Whose question it is reads prompts.source (GOO-1031 PR2): the payload is sealed (GOO-1120).
-  const open: { id: string; source: string | null }[] = await tx`
-    select id, source from public.prompts
+  // One statement, as before GOO-1120, so a prompt committed after a separate read could not
+  // survive it whatever lock the caller holds (GOO-1131).
+  await tx`
+    delete from public.prompts
     where user_id = ${userId} and status = 'open' and type = 'disambiguate' and target_kind = 'part'
+      and source is distinct from ${ANALYZE_USER_LABEL_SOURCE}
   `;
-  const stale = open.filter((r) => r.source !== ANALYZE_USER_LABEL_SOURCE).map((r) => r.id);
-  if (stale.length > 0) {
-    await tx`delete from public.prompts where id in ${tx(stale)} and user_id = ${userId} and status = 'open'`;
-  }
   // Every part, not the stage's top-60 load: a collision with an older part fails the merge too.
   const roster = await loadPartCanonicals(tx, userId, openerDeps);
   // Every part, aliases too: the roster block shows the model all of them (GOO-1139). Then the

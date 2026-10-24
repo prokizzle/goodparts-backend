@@ -181,17 +181,20 @@ describe("withdrawIneligibleOpenPrompts", () => {
 });
 
 describe("replaceOpenPartDisambiguations", () => {
-  it("deletes only the open prompts whose source is not analyze's, opening no payload", async () => {
-    const { db, rec } = fakeDb((q) =>
-      q.includes("select id, source from public.prompts")
-        ? [
-            { id: "mine", source: null },
-            { id: "analyze", source: ANALYZE_USER_LABEL_SOURCE },
-          ]
-        : [],
-    );
+  it("deletes the open prompts whose source is not analyze's in one statement, opening no payload", async () => {
+    const values: unknown[][] = [];
+    const { db: inner, rec } = fakeDb(() => []);
+    const db = (first: unknown, ...rest: unknown[]) => {
+      if (Array.isArray(first) && "raw" in (first as object)) values.push(rest);
+      return inner(first, ...rest);
+    };
     await replaceOpenPartDisambiguations(db, USER_A, [], "e1", withKeys);
-    expect(rec.deleted).toEqual([["mine"]]);
+    // GOO-1131: no read of the open set before the delete, so nothing can land in between.
+    expect(rec.queries[0]).toMatch(/^\s*delete from public\.prompts/);
+    expect(rec.queries[0]).toContain("target_kind = 'part'");
+    expect(rec.queries[0]).toContain("source is distinct from ?");
+    expect(values[0]).toContain(ANALYZE_USER_LABEL_SOURCE);
+    expect(rec.queries.some((q) => /select id, source from public\.prompts/.test(q))).toBe(false);
     expect(rec.queries.join(" ")).not.toContain("payload_enc");
   });
 });

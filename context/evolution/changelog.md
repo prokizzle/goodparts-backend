@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-24 — Opened reads match the SQL they replaced (GOO-1131, encryption)
+
+- forecast: `loadMoodHistory` normalizes `mood_score` to a number (`moodScoreOf`). An opened score
+  is a JSON number and a plaintext one is postgres.js' numeric string, so a stored `7.0` rendered
+  as `7.0/10` from the plaintext and `7/10` from the sealed copy. Both now give `7/10`.
+- reflect-entry: `rosterKey` lowers the whole string with `String#toLowerCase`, as the database's
+  `lower()` does on the ICU provider, final sigma included (prod checked: `lower('ΦΥΛΑΚΑΣ')` is
+  `φυλακας`). Lowering per code point would miss an exile's roster name on a typed final sigma,
+  and the exile's name would then escape `letterNameWithheld`.
+  - Accepted, unchanged: a tie at the same rank takes the first row returned. The old SQL had no
+    tiebreak either, and parts with the same rank are alike in what the depth gate reads:
+    whether the part is an exile, and whether its consent is granted.
+- detect-duplicates: `replaceOpenPartDisambiguations` deletes its open slice in one statement on
+  `prompts.source` again, not a read and then a delete by id. It already ran under the account
+  lock (`stageWriteFence`), and every writer of part disambiguation prompts takes that lock, so
+  this changes nothing today. It no longer depends on the caller holding the lock.
+- The suggest-prompts quote-back window is open for a decision (GOO-1131 item 3).
+
 ## 2026-10-24 — The claim's folds can run after the rekey, behind a switch (GOO-1132, encryption 14b/17)
 
 - Migration `claim_fold_after_rekey`, inert as merged: kill switch `goodparts/claim_fold_after_rekey`

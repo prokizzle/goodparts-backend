@@ -307,8 +307,14 @@ const LETTER_FIELDS = {
   roster_name: { table: "parts", column: "name" },
 } as const;
 
-/** `lower(btrim(name))`, the key a typed part name was matched on in SQL: btrim strips spaces only. */
-function rosterKey(name: string): string {
+/**
+ * `lower(btrim(name))`, the key a typed part name was matched on in SQL: btrim strips spaces only.
+ * The database is on the ICU provider (en-US), whose lower() is the full Unicode case mapping,
+ * final sigma included, as String#toLowerCase is (names/union-capped.ts; prod checked 2026-10-24:
+ * lower('ΦΥΛΑΚΑΣ') is 'φυλακας'). A key lowered per code point would miss an exile's roster name
+ * on a typed final sigma, and the exile's name would then escape letterNameWithheld (GOO-1131).
+ */
+export function rosterKey(name: string): string {
   return name.replace(/^ +| +$/g, "").toLowerCase();
 }
 
