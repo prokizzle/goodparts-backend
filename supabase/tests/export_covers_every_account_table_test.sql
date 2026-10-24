@@ -58,6 +58,7 @@ insert into _excluded values
   ('public.rc_webhook_events', 'raw RevenueCat webhook payloads; the subscription state they set is exported in profile'),
   ('public.rights_request_withdrawal_history', 'the operator''s restricted record of withdrawals (GOO-668 C2); the account''s own withdrawals are exported from processing_withdrawals'),
   ('private.claim_sealed_reowns', 'the claim rekey''s list (GOO-1154) of rows a claim moved with sealed values under the source''s key: table names and row ids, no content; the rows themselves are exported'),
+  ('private.claim_folds_pending', 'the claim''s list (GOO-1132) of the source''s part and person ids whose folds wait for the worker: ids only, no content; the parts and persons themselves are exported'),
   ('private.session_apps', 'which app each session belongs to and how that was proven (GOO-855): session bookkeeping for the access token''s app claim, gone with the session; nothing the account said or chose'),
   ('public.vendor_erasure_inbox', 'the deletion pipeline''s queue of vendor copies to erase; operational, written as an account is deleted'),
   ('public.person_delete_fences', 'digests of names a deleted person answered to (GOO-1041); operational (an in-flight fence lasts a day, a linked one as long as its entry), nothing readable the account said'),

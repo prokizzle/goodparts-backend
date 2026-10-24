@@ -141,7 +141,7 @@ select is(private.feature_enabled('goodparts', 'collection_grant_gate'), false,
   'feature_enabled reads the seeded switch as off: the gate is inert');
 select set_eq(
   $$ select key || ':' || enabled from public.kill_switches
-      where app = 'goodparts' and key <> 'collection_grant_gate' $$,
+      where app = 'goodparts' and key in ('paywall', 'recording', 'cloud_voice', 'vault_reads', 'vault_writes') $$,
   array['paywall:true', 'recording:true', 'cloud_voice:true', 'vault_reads:false', 'vault_writes:false'],
   'the earlier GoodParts switches keep their seeded values');
 

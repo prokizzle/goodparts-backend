@@ -574,6 +574,7 @@ insert into _not_signals values
   ('private.session_apps', 'written once per session by the bind (GOO-855); the session it binds is in auth.sessions, which is the signal'),
   ('private.name_events', 'written by a part or person rename (GOO-1031, GOO-1156) and deleted once the worker applies it, or purged after a week; the rename is on parts or persons, which is the signal'),
   ('private.claim_sealed_reowns', 'written by a claim (GOO-1154) and deleted once the claim rekey reseals the rows; the claim itself needs a live access token, whose refresh auth.sessions records'),
+  ('private.claim_folds_pending', 'written by a claim (GOO-1132) and deleted once the worker folds it after the rekey; the claim itself needs a live access token, whose refresh auth.sessions records'),
   ('private.seed_prompt_requests', 'written by seed_prompts at onboarding (GOO-1137) and deleted once the worker drains it, or by the hourly purge; the prompts it seeds are in public.prompts');
 
 create function pg_temp.account_fk_tables() returns setof text language sql stable as $$

@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-10-24 — The claim's folds can run after the rekey, behind a switch (GOO-1132, encryption 14b/17)
+
+- Migration `claim_fold_after_rekey`, inert as merged: kill switch `goodparts/claim_fold_after_rekey`
+  is seeded off, and a missing row reads as off. With it off the claim folds in SQL exactly as
+  before. **On only with step 15 (GOO-1036)**, in the rollout that drops
+  `parts_user_id_canonical_name_key` and `persons_user_id_canonical_name_kind_key`: with those keys
+  live, a claim that skips the fold fails on 23505 whenever both accounts share a part or a
+  same-kind person.
+- With it on, `claim_anonymous_data` records the source's part and person ids in
+  `private.claim_folds_pending` and re-owns without folding or refilling. It reads the switch once,
+  into a local, so a toggle committed mid-claim cannot split it across both paths. The worker (PR2) builds
+  the maps from opened names and calls `private.claim_fold_after_rekey`, which locks the
+  destination, checks the delete gate, the whole read set (every part, person and open
+  suggestion, by xmin: 40001 `claim_fold_stale` on any change, addition or removal) and the
+  provenance list (`claim_fold_map_invalid`), then applies `claim_fold_parts_sealed`, the existing
+  `claim_fold_persons` and `claim_refill_suggestions`, and deletes the pending row.
+- Provenance lives outside `private.claim_sealed_reowns`: that list holds only rows that already
+  had a sealed value (a part the sealer had not reached would never fold), and the reseal deletes
+  each listing as it writes. The worker folds before it reseals: folded sources are deleted rather
+  than resealed, and duplicates go as early as possible.
+- `claim_fold_parts_sealed` is the live `claim_fold_parts`, spliced: every row is the
+  destination's, the carry (aliases, description, triggers, beliefs) arrives from the worker sealed
+  under the target's key version with its plaintext (dual shape) and is checked complete
+  (22023 `sealed_form_incomplete`, 40001 `stale_key_version`). An edge whose ends fold onto one
+  part is deleted, whichever end was the source's. A collision keeps the oldest edge, the same
+  survivor the evidence and verdict triggers pick. Only snapshots naming a folded part are
+  rewritten: with the switch on, the claim itself moves every claimed snapshot's owner
+  (`private.claim_snapshot_reown`), so an undo works whether or not anything folds. The plaintext
+  `claim_fold_parts` is untouched.
+- A `claim_rekey` stays outstanding while its fold is pending, so the source's key outlives it.
+  `delete_app_data_goodparts` deletes the destination's pending rows; the claim, delete, export
+  and retention coverage suites and the deletion-scope manifest (and its generated app copy) list
+  the table. pgTAP `claim_fold_after_rekey_test.sql` (39) covers both switch states; it drops the
+  two unique keys inside its transaction to stand in for step 15. It also covers a claim with
+  nothing to fold then an undo, an edge to its own fold target, colliding edges with evidence,
+  and stale read sets.
+
 ## 2026-10-24 — deletion-register integration tests survive leftover rows
 
 - Two tests in `deletion-register.integration.test.ts` read the 10 oldest outstanding rows and
@@ -7,6 +44,35 @@
   stack, and the first pass leaves vendor-erasure rows from user teardowns. Once 10 of those sat
   ahead, the tests failed (main went red at 3eac3b2da). Their rows are now recorded on
   2000-01-01, as the claim-rekey ordering test already does, so they lead the batch. Test only.
+
+## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
+
+- `loadPartsRoster` and `loadPersonsRoster` no longer read every row of the user. Their SQL keeps a
+  superset that reads no content: a `set_by = 'user'` flag (parts only), aliases not sealed yet,
+  a sealed alias list of any length but a sealed `[]`'s, or a field written sealed-only.
+- `<>`, not `>`: a malformed copy shorter than a sealed `[]` (31 or 32 bytes pass the CHECK) still
+  reaches the opener and its plaintext fallback.
+- A field written sealed-only (plaintext null, sealed copy set) keeps its row in the read, though it
+  is no correction (Nick, 2026-10-24, option B). That is the shape a production write leaves
+  divergent, and opening it is what taints the run: `sealing/taint.ts` counts every read, shown or
+  not, and stays as it is. Only `parts.description` can be sealed-only today. The name and alias
+  arms wait for a migration that drops their NOT NULL.
+- `tainted-answers-seal-only` seeds its map-relationships taint in that sealed-only shape. Its old
+  decoy kept the plaintext beside a different sealed copy, a shape no production write makes, and
+  only tainted because the old roster opened every row.
+- `sealing/sealed-length.ts`: `SEALED_EMPTY_ARRAY_BYTES`. AES-GCM keeps the plaintext's length,
+  so a sealed `[]` is the field overhead plus 2 bytes, and any non-empty list seals longer.
+- The alias test, both caps and the order still run on the opened rows, so the rosters are
+  unchanged. With sealing off the plaintext decides, so a flag lets every row through, as before.
+- One case reads differently: a sealed `[]` that does not open, beside a non-empty plaintext list.
+  The old read fell back to that plaintext; the new one skips the row. Aliases are never pruned,
+  so a sealed empty list beside a non-empty plaintext one needs a sealed-only write that cleared
+  them, which no write path makes.
+- Measured (integration test, 100 parts with 11 corrections, 30 people with 4 renamed, all
+  sealed and in sync; each part with a sealed-only description adds one row): parts 100 rows and 25,014 bytes per read down to 11 rows and 2,885 bytes; persons 30
+  rows and 2,618 bytes down to 4 rows and 452 bytes. withPartsRoster runs in about 12 stages per
+  entry, so about 1,200 part rows per entry become about 130.
+- Worker-only. No migration.
 
 ## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
 

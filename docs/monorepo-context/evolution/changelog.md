@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-24 — The claim's folds can run after the rekey, behind a switch (GOO-1132)
+
+- Backend: migration `claim_fold_after_rekey` adds `private.claim_folds_pending` and the switch
+  `claim_fold_after_rekey`, seeded off until step 15 (backend changelog has the detail).
+- App: `src/data/account-deletion-scope.json` is regenerated from the backend manifest, which now
+  lists `private.claim_folds_pending.destination_id`. `src/` only: no fingerprint change.
+
 ## 2026-10-23 — Simple Rituals sessions bind to app=simplerituals (SIM-236)
 
 - bind-session accepts `app=simplerituals`: an asserted bind for an anonymous session, or a Simple

@@ -81,6 +81,7 @@ insert into _assigned values
   ('private.name_events.user_id', 'goodparts'),
   ('private.seed_prompt_requests.user_id', 'goodparts'),
   ('private.claim_sealed_reowns.destination_id', 'goodparts'),
+  ('private.claim_folds_pending.destination_id', 'goodparts'),
   -- Whose key sealed the old name: the same rows, deleted by user_id above.
   ('private.name_events.key_user_id', 'goodparts'),
   -- GOO-1041: name keys of deleted GoodParts people. Digests only, kept 30 days; a per-app delete

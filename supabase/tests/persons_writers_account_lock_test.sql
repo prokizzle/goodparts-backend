@@ -16,7 +16,7 @@
 -- A new writer that does not lock fails the first assertion; so does an exception that starts
 -- locking, so this list stays the true one.
 begin;
-select plan(7);
+select plan(8);
 
 create temp view writers as
 select n.nspname || '.' || p.proname as fn, p.prosrc,
@@ -66,8 +66,15 @@ select is(
      from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname in ('public', 'private')
       and p.prosrc ~ 'claim_fold_persons\s*\('),
-  array['public.claim_anonymous_data'],
-  'claim_fold_persons is called from claim_anonymous_data only');
+  -- GOO-1132: and from the worker's fold after the rekey, which locks the destination first.
+  array['private.claim_fold_after_rekey', 'public.claim_anonymous_data'],
+  'claim_fold_persons is called from claim_anonymous_data and the fold after the rekey only');
+select ok(
+  (select position('lock_account_for_write(p_dest)' in prosrc) > 0
+          and position('lock_account_for_write(p_dest)' in prosrc) < position('claim_fold_persons(' in prosrc)
+     from pg_proc
+    where oid = 'private.claim_fold_after_rekey(uuid, uuid, jsonb, jsonb, jsonb, jsonb, jsonb)'::regprocedure),
+  'and the fold after the rekey locks the destination before it folds persons');
 select ok(
   (select position('lock_account_for_write(v_anon)' in prosrc) > 0
           and position('lock_account_for_write(v_uid)' in prosrc) > 0

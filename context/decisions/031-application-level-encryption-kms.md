@@ -1588,6 +1588,13 @@ suggestion refill. Nick decided the plan on 2026-10-18 (GOO-1132):
    person and refill maps from opened names, applies them through the PR1 functions, and reseals
    the nested `*_enc` in `part_merge_history.snapshot` under the destination's key (owner
    decision Q4). The claim then stops calling the fold functions.
+   *Built in GOO-1132, 2026-10-24, behind kill switch `claim_fold_after_rekey` (seeded off; on only
+   with step 15, which must drop the two plaintext unique keys in the same rollout, or a claim of a
+   shared part fails with 23505). With it on, the claim lists the source's part and person ids in
+   `private.claim_folds_pending` and skips the folds; the worker folds first in the rekey (fold,
+   reseal rows, reseal snapshots) through `private.claim_fold_after_rekey`. Provenance is kept
+   apart from `claim_sealed_reowns`, which lists only already-sealed rows and loses each listing
+   on reseal.*
 
 **The apply functions take the map as data and check it.** Each entry must name a source row of
 the source account and a target row of the destination's. No source may fold twice, and no row

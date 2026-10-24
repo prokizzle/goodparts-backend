@@ -56,6 +56,21 @@ collection grant of its own at the current disclosure version (`private.has_live
 - Turn it on only once the app waits for its grant before uploading (GOO-1020 part B) and
   build 100 is gone. Before that, an app that has not yet sent its grant is refused.
 
+## The claim's fold after the rekey (GOO-1132)
+
+`claim_fold_after_rekey` decides who folds a claimed anonymous account's parts and persons into the
+claimer's. **Off** (the seed): `claim_anonymous_data` folds them in SQL on the plaintext names, as
+it always has. **On**: the claim re-owns them unfolded and lists them in
+`private.claim_folds_pending`, and the worker folds them after the claim rekey, from the opened names.
+
+- Turn it on only with step 15 (GOO-1036), in the rollout that drops
+  `parts_user_id_canonical_name_key` and `persons_user_id_canonical_name_kind_key`. While those keys
+  exist, every claim where both accounts have the same part, or the same person of the same kind,
+  fails with 23505.
+- Turn it on: `update public.kill_switches set enabled = true, reason = '<why>' where app = 'goodparts' and key = 'claim_fold_after_rekey';`
+- A missing row reads as off, unlike the other switches, because the SQL fold is the safe fallback.
+- Until the worker runs the fold, a part both accounts had shows twice (decision 031, accepted cost).
+
 ## Checking the state
 
 ```sql

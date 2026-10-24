@@ -6,6 +6,7 @@
       "key": "goodparts",
       "holds": ["entries", "parts", "the people you have mentioned", "insights"],
       "columns": [
+        "private.claim_folds_pending.destination_id",
         "private.claim_sealed_reowns.destination_id",
         "private.name_events.user_id",
         "private.seed_prompt_requests.user_id",
