@@ -223,6 +223,8 @@ select set_eq(
        -- GOO-1052: when each stamp was last begun, for the launch sweep's grace. Ids and times only.
        ('entry_delete_latest_begins()',                      'authenticated'),
        ('verify_entry_deleted(uuid)',                        'authenticated'),
+       -- GOO-596: an entry's provenance facts. Ids, booleans and times; GoodParts only.
+       ('entry_provenance(uuid)',                            'authenticated'),
        -- GOO-683. The account holder's own withdrawal controls. All three take the account
        -- from auth.uid(); the operator and drain siblings
        -- (operator_withdraw_account_processing, record_withdrawal_effective) and the shared

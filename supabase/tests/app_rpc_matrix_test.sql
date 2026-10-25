@@ -198,9 +198,9 @@ select is(
 -- vault_related_parts_for_mention, vault_list_visits. GOO-1121 11b-1 adds the sealed forms of the entry submits:
 -- submit_entry_sealed, submit_letter_entry_sealed, submit_audio_letter_entry_sealed; 11b-2 import_entries_sealed;
 -- 11b-3 create_visit_sealed and update_person_relationship_sealed. GOO-1165 adds vault_entry_insight_refs, the
--- findings route's insight references.
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 57,
-  'B covered all 57 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs)');
+-- findings route's insight references. GOO-596 adds entry_provenance, the entry's provenance read.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 58,
+  'B covered all 58 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(

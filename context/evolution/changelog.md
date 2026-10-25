@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-24 — The facts behind an entry's provenance line (GOO-596 PR1)
+
+- Migration `entry_provenance_facts`, additive:
+  - `entries.transcription_route` (`device_whisper` | `assemblyai_eu_direct` |
+    `assemblyai_eu_upload`, checked). A trigger sets the upload route when an entry is admitted
+    with an `audio_object_key`; the other two are the phone's report (PR2).
+  - `entries.audio_handed_off_at`, which the same trigger sets when the worker records the
+    hand-off. `entries.audio_deleted_at`, which the worker writes (PR3). A failed take that is
+    re-admitted (status leaves `failed` with a new upload key) has both cleared, so the failed
+    attempt's hand-off time never sits beside an in-flight take. A failed take a late webhook
+    recovers keeps them: same upload, no re-admit.
+  - `llm_calls.region`, backfilled `us-east-1` for `bedrock`. The Bedrock host, region and
+    in-region model ids have been constant since the route landed (85963d514, 2026-10-01).
+    Older providers' rows stay null: unknown. Re-run the backfill statement once after PR3
+    deploys, for rows written in between.
+- `public.entry_provenance(id)`: GoodParts only, no connector, own entries. It re-reads the
+  transcript (stored, sealed), the audio route and times, whether `entry-audio` holds an object
+  for the entry now (`storage.objects`), and the distinct analysis providers and regions. Ids,
+  booleans and times only, over PostgREST: no vault route, so the app is independent of the
+  vault's version. Anything else reads as not found, never as removed.
+  - A take admitted before `audio_object_key` existed has only `audio_path`; either key counts
+    as an upload and either is looked up.
+  - With neither key (a legacy upload the worker cleared at hand-off) there is nothing to look
+    up, so `in_bucket` is null: unknown, never "not in our store".
+- pgTAP `entry_provenance_test.sql` (23). The GoodParts RPC matrix (58), client grant surface
+  and require_app/refuse_connector coverage list the RPC.
+
 ## 2026-10-24 — The claim rekey folds from opened names (GOO-1132, encryption 14b/17)
 
 - `sealing/claim-fold.ts` runs first in `rekeyClaim`, before `claim-reseal` (fold, reseal rows,
