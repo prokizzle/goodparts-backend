@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-25 — GoodParts: "How this part has been" on part detail (GOO-603)
+
+- App: an earlier-and-lately stances card on part detail, built from the read and gated by
+  `PART_ARC_DENSITY` (app changelog has the detail). OTA.
+- goodparts-web: the parts help article describes it.
+
 ## 2026-10-25 — Entry deletes find prompts and suggestions by id (GOO-1036, before P4)
 
 - Backend: migration `entry_delete_link_columns` adds `prompts.source_entry_id` and
