@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-24 — Each entry says where it lives (GOO-596 PR4)
+
+- App: entry detail's **Where this entry lives** block, from `public.entry_provenance`, and the
+  drain's route report through `record_entry_audio_route` (GOO-596 PR1/PR2). OTA only.
+- goodparts-web: the transcription help article explains the block and quotes its copy.
+
 ## 2026-10-24 — The claim's folds can run after the rekey, behind a switch (GOO-1132)
 
 - Backend: migration `claim_fold_after_rekey` adds `private.claim_folds_pending` and the switch
