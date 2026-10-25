@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-25 — Entry deletes find prompts and suggestions by id (GOO-1036, before P4)
+
+- Backend: migration `entry_delete_link_columns` adds `prompts.source_entry_id` and
+  `part_suggestions.evidence_entry_ids`, filled by triggers and a backfill, and the entry deletes match
+  them. Names, prompt text and suggestion evidence may now be sealed-only, each held by a presence
+  CHECK (backend changelog has the detail).
+- Worker: the prompt and suggestion writers send the links themselves. Deploy after the migration.
+  No app change, and no fingerprint change.
+
 ## 2026-10-24 — Each entry says where it lives (GOO-596 PR4)
 
 - App: entry detail's **Where this entry lives** block, from `public.entry_provenance`, and the

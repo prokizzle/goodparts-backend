@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-25 — Entry deletes find prompts and suggestions by id; names may be sealed-only (GOO-1036, before P4)
+
+- Migration `entry_delete_link_columns`. It adds `prompts.source_entry_id` and
+  `part_suggestions.evidence_entry_ids`, ids only. Fill triggers derive them from the plaintext on
+  every write, and a backfill covers existing rows; a sealed-only writer (P4) must set them itself.
+  The fill triggers are SECURITY DEFINER: the worker writes as service_role, which has no USAGE on
+  schema private, where their helpers live. `scrub_entry_artifacts`
+  and `entry_delete_residue` match `link OR plaintext`. Until now they found an entry's prompts and
+  suggestions only through their payload and evidence JSON, which a sealed-only row does not have, so
+  a deleted entry's prompt or suggestion text would have outlived it (GOO-1040). A sealed-only
+  suggestion the entry fed is deleted whatever its status. Its evidence cannot be edited in SQL.
+  Nick chose this over a worker reseal (2026-10-25): the part stays, and the import screen's kept
+  count drops by the suggestion.
+- The plaintext columns a sealed-only row leaves null stop being NOT NULL: `parts`, `persons` and
+  `part_suggestions` name and canonical_name, `entry_parts` and `entry_persons` name, `prompts.text`, and
+  `part_suggestions.evidence`. Each is replaced by a CHECK that the value exists in some form. A sealed
+  name carries its blind index, so the name_bidx unique keys still dedupe. `part_merge_history.snapshot`
+  stays NOT NULL.
+- Worker: the prompt writers (suggest-prompts' quote_back, analyze, detect-rename-candidates,
+  detect-duplicates, detect-person-duplicates) send `source_entry_id`, and suggest-parts sends
+  `evidence_entry_ids`, beside the payload and evidence, ready for writes that have none.
+- Order: this migration, then the worker that writes the links, then P4's sealed-only writes. Those
+  wait for M1's adoption gate.
+
 ## 2026-10-24 — The worker records an entry's audio delete time and each model call's region (GOO-596 PR3)
 
 - `deleteAudio` now resolves whether Storage confirmed the object gone (still never throws).

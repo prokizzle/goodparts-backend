@@ -269,14 +269,15 @@ describe("writing suggestions", () => {
     expect(inserts.every((c) => c.text.startsWith("insert into public.part_suggestions"))).toBe(true);
     const [first, second] = inserts;
     // user_id, run_id, source_kind, name, canonical_name, role, description, triggers, beliefs,
-    // evidence, confidence, existing_part_id
+    // evidence, evidence_entry_ids, confidence, existing_part_id
     expect(first?.values).toEqual([
       "u-owner", RUN, "journal_export", "The Critic", "the_critic", "MANAGER", "keeps you working",
-      ["deadlines"], ["rest is lazy"], JSON.stringify([{ entry_id: "e-1", quote: "would not let me rest" }]), 0.8, null,
+      ["deadlines"], ["rest is lazy"], JSON.stringify([{ entry_id: "e-1", quote: "would not let me rest" }]), ["e-1"],
+      0.8, null,
     ]);
     // The Dreamer is an alias of the user's Planner: "adds to", not a new part.
     expect(second?.values[3]).toBe("The Dreamer");
-    expect(second?.values[11]).toBe("p-org");
+    expect(second?.values[12]).toBe("p-org");
     expect(ledger()[0]?.values).toEqual([RUN, "e-1", "u-owner", "suggested"]);
     // The parts the model saw and the parts matched against are both read under the owner.
     const partsRead = calls().filter((c) => c.text.includes("from public.parts where user_id"));
@@ -296,7 +297,7 @@ describe("writing suggestions", () => {
     expect(update?.values).toEqual([
       "MANAGER", "keeps you working", ["praise", "deadlines"], ["rest is lazy"],
       JSON.stringify([{ entry_id: "e-0", quote: "earlier" }, { entry_id: "e-1", quote: "would not let me rest" }]),
-      0.9, null, "s-1", "u-1",
+      ["e-0", "e-1"], 0.9, null, "s-1", "u-1",
     ]);
   });
 
@@ -344,7 +345,8 @@ describe("writing suggestions", () => {
     expect(update?.values[4]).toBe(
       JSON.stringify([{ entry_id: "e-0", quote: null }, { entry_id: "e-1", quote: "would not let me rest" }]),
     );
-    expect(update?.values[5]).toBe(0.8);
+    expect(update?.values[5]).toEqual(["e-0", "e-1"]);
+    expect(update?.values[6]).toBe(0.8);
   });
 
   it("a batch deleted under the lock (the import undone) takes no ledger row", async () => {
@@ -544,7 +546,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     expect(evidence?.text).toContain("set evidence =");
     expect(evidence?.values).toEqual([
       JSON.stringify([{ entry_id: "e-0", quote: "earlier" }, { entry_id: "e-1", quote: "would not let me rest" }]),
-      "s-1", "u-owner",
+      ["e-0", "e-1"], "s-1", "u-owner",
     ]);
     expect(outcomeOf(ledger()[0])).toBe("suggested");
   });

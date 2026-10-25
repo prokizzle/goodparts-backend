@@ -270,6 +270,15 @@ function evidenceJson(s: StoredSuggestion): string {
   return JSON.stringify(s.evidence.map((e) => ({ entry_id: e.entryId, quote: e.quote })));
 }
 
+/**
+ * The entries the evidence quotes: part_suggestions.evidence_entry_ids, the id link an entry delete
+ * finds the suggestion by once the evidence is sealed-only (GOO-1036). While the plaintext evidence
+ * exists the fill trigger derives the same list; written here for the writes that will have none.
+ */
+function evidenceEntryIds(s: StoredSuggestion): string[] {
+  return [...new Set(s.evidence.map((e) => e.entryId))].sort();
+}
+
 async function writeDraft(
   tx: any,
   owner: string,
@@ -310,8 +319,8 @@ async function writeDraft(
       update public.part_suggestions
          set role_category = ${merged.roleCategory}::public.role_category, description = ${merged.description},
              triggers = ${merged.triggers}::text[], beliefs = ${merged.beliefs}::text[],
-             evidence = ${evidenceJson(merged)}::text::jsonb, confidence = ${merged.confidence},
-             existing_part_id = ${merged.existingPartId}
+             evidence = ${evidenceJson(merged)}::text::jsonb, evidence_entry_ids = ${evidenceEntryIds(merged)}::uuid[],
+             confidence = ${merged.confidence}, existing_part_id = ${merged.existingPartId}
        where id = ${row.id} and user_id = ${owner}
     `;
     return;
@@ -319,10 +328,11 @@ async function writeDraft(
   await tx`
     insert into public.part_suggestions
       (user_id, run_id, source_kind, name, canonical_name, role_category, description, triggers, beliefs,
-       evidence, confidence, existing_part_id)
+       evidence, evidence_entry_ids, confidence, existing_part_id)
     values (${owner}, ${runId}, ${batch.sourceKind}, ${merged.name}, ${merged.canonicalName},
             ${merged.roleCategory}::public.role_category, ${merged.description}, ${merged.triggers}::text[],
-            ${merged.beliefs}::text[], ${evidenceJson(merged)}::text::jsonb, ${merged.confidence}, ${merged.existingPartId})
+            ${merged.beliefs}::text[], ${evidenceJson(merged)}::text::jsonb, ${evidenceEntryIds(merged)}::uuid[],
+            ${merged.confidence}, ${merged.existingPartId})
   `;
 }
 
@@ -504,7 +514,8 @@ async function linkToConfirmed(
   if (listsOpened) await unionLists(tx, owner, part, draft, keys);
   const merged = mergeDraft(toStored(row), tainted ? withoutProse(draft) : draft, entryId, row.existing_part_id);
   await tx`
-    update public.part_suggestions set evidence = ${evidenceJson(merged)}::text::jsonb
+    update public.part_suggestions
+       set evidence = ${evidenceJson(merged)}::text::jsonb, evidence_entry_ids = ${evidenceEntryIds(merged)}::uuid[]
      where id = ${row.id} and user_id = ${owner}
   `;
 }

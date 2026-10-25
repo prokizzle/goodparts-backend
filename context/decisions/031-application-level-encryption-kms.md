@@ -1622,3 +1622,22 @@ triggers read it.
   when PR3 adds queued events. The claim must then move the source's unapplied events to the
   destination, not delete them. Their `old_name_enc` stays sealed under the source's key, which
   the rekey keeps alive until it finishes, as (a) describes.
+
+## Implementation notes (GOO-1036, before P4) — 2026-10-25: an entry delete finds sealed-only rows by id
+
+- **The links.** The entry deletes found an entry's prompts and part suggestions only through
+  their plaintext JSON: `payload ->> 'source_entry_id'` or `'entryId'`, and the evidence
+  elements' `entry_id`. A sealed-only row has neither. `prompts.source_entry_id` and
+  `part_suggestions.evidence_entry_ids` (ids only) carry the link now. Triggers fill them from
+  the plaintext while it exists, the writers send them, and the deletes match `link OR
+  plaintext` until M3. Migration `entry_delete_link_columns`.
+- **A sealed-only suggestion fed by a deleted entry is deleted whole, confirmed ones included**
+  (Nick, 2026-10-25, over a worker job that would reseal its evidence without the entry). SQL
+  cannot remove one element from sealed evidence. The part the suggestion made stays. The import
+  screen's kept count drops by the suggestion. A suggestion with plaintext evidence keeps its other
+  evidence, as before, until M3 drops the plaintext.
+- **Sealed-only rows can exist.** The plaintext names, `prompts.text` and
+  `part_suggestions.evidence` are no longer NOT NULL. Each is held by a CHECK that the value
+  exists in some form. A sealed name must carry its blind index, so the `name_bidx` unique keys
+  still dedupe once `canonical_name` is null. `part_merge_history.snapshot` stays NOT NULL (the
+  (c) design). P4's sealed-only writes wait for M1's adoption gate.

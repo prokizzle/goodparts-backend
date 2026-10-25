@@ -491,8 +491,9 @@ export async function replaceOpenPartDisambiguations(
     });
     // A pair analyze already asked about (in either order) stays a single question.
     await tx`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority)
-      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4
+      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, source_entry_id)
+      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4,
+             nullif(${entryId ?? null}, '')::uuid
       where not exists (
         select 1 from public.prompts
         where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')

@@ -400,8 +400,8 @@ export async function replaceOpenRenamePrompts(
     // A part whose rename suggestion the user already dismissed or answered is not asked again
     // (GOO-939); the stage also drops it before the model call.
     await tx`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-      select ${userId}::uuid, 'rename', ${text}, 'part', ${c.part.id}::uuid, ${payload}::text::jsonb, 4
+      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source_entry_id)
+      select ${userId}::uuid, 'rename', ${text}, 'part', ${c.part.id}::uuid, ${payload}::text::jsonb, 4, nullif(${entryId ?? null}, '')::uuid
       where not exists (
         select 1 from public.prompts
         where user_id = ${userId}::uuid and type = 'rename' and target_kind = 'part'

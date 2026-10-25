@@ -364,7 +364,7 @@ export const suggestPromptsStage = {
       if (followUp) {
         // prompts.source is written here; payload.source stays until step 15 drops the payload.
         await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source)
+          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source, source_entry_id)
           values (
             ${ctx.userId}, 'reflect', 'What feels different about this now?',
             ${followUp.subject.kind === "part" ? "part" : "person"}, ${followUp.subject.id},
@@ -374,7 +374,7 @@ export const suggestPromptsStage = {
               quoted_snippet: followUp.quotedSnippet,
               source_entry_id: followUp.sourceEntryId,
             })}::text::jsonb,
-            4, ${QUOTE_BACK_SOURCE}
+            4, ${QUOTE_BACK_SOURCE}, nullif(${followUp.sourceEntryId ?? null}, '')::uuid
           )
         `;
       }

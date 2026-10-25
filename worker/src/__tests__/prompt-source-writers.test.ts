@@ -18,8 +18,11 @@ describe("prompt producers write prompts.source", () => {
     });
     await queueLabelDisambiguation(tx, "user", "entry", { id: "a", name: "The Planner" }, { id: "b", name: "The Lister" });
     const [insert] = calls;
-    expect(insert?.text).toMatch(/insert into public\.prompts \([^)]*\bsource\)/);
+    expect(insert?.text).toMatch(/insert into public\.prompts \([^)]*\bsource,\s*source_entry_id\)/);
     expect(insert?.values).toContain(ANALYZE_USER_LABEL_SOURCE);
+    // GOO-1036: the entry it was asked from, as the id link an entry delete finds it by.
+    const values = insert?.values ?? [];
+    expect(values[values.indexOf(ANALYZE_USER_LABEL_SOURCE) + 1]).toBe("entry");
     const payload = insert?.values.find((v) => typeof v === "string" && v.startsWith("{"));
     expect(JSON.parse(payload as string).source).toBe(ANALYZE_USER_LABEL_SOURCE);
   });
