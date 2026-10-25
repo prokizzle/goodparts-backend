@@ -44,7 +44,9 @@ describe("serving-provider attribution", () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     await chat({ model: BEDROCK_CHAT_MODEL, system: "s", user: "u" });
     expect(recordLlmCall).toHaveBeenCalledTimes(1);
-    const row = vi.mocked(recordLlmCall).mock.calls[0]![0] as { provider?: string };
+    const row = vi.mocked(recordLlmCall).mock.calls[0]![0] as { provider?: string; region?: string | null };
     expect(row.provider).toBe("bedrock");
+    // GOO-596: the region is the adapter's too, never the response body's.
+    expect(row.region).toBe("us-east-1");
   });
 });

@@ -226,7 +226,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
     // cost real tokens too, and skipping the llm_calls row for exactly the failure
     // modes we want to trend would hide them. Best-effort, fire-and-forget.
     void recordLlmCall(
-      buildLlmCallRow(recordedModel, Date.now() - startedAt, usage, provider, llmContext.getStore()),
+      buildLlmCallRow(recordedModel, Date.now() - startedAt, usage, provider, llmContext.getStore(), cfg.region),
     );
     reasoningCanary(opts, data);
     return {
@@ -302,7 +302,7 @@ export function createHttpLlmPort(cfg: AdapterConfig): LlmPort {
       inputTokens === undefined
         ? undefined
         : { prompt_tokens: inputTokens, total_tokens: inputTokens, ...(cost === null ? {} : { cost }) };
-    void recordLlmCall(buildLlmCallRow(model, latencyMs, usage, cfg.provider, llmContext.getStore()));
+    void recordLlmCall(buildLlmCallRow(model, latencyMs, usage, cfg.provider, llmContext.getStore(), cfg.region));
   }
 
   /** One embedding vector for `text`. */

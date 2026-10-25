@@ -34,9 +34,10 @@ describe("openAudioStream when unconfigured", () => {
 });
 
 describe("deleteAudio when unconfigured", () => {
-  it("resolves without throwing even though the client cannot be constructed (non-throwing contract)", async () => {
+  it("resolves false without throwing even though the client cannot be constructed (non-throwing contract)", async () => {
     const { deleteAudio } = await import("../storage.ts");
-    await expect(deleteAudio("u/1.wav")).resolves.toBeUndefined();
+    // False: nothing confirmed the object gone, so no delete time may be recorded (GOO-596).
+    await expect(deleteAudio("u/1.wav")).resolves.toBe(false);
   });
 
   it("reports the failure via console.error instead of swallowing it silently", async () => {

@@ -13,6 +13,7 @@ import {
   getEntryAudio,
   getJobStatus,
   recordTranscriptionSubmission,
+  recordAudioDeleted,
   retireHeldPostEnrichment,
   setJobStage,
   sql,
@@ -538,7 +539,8 @@ export async function processTranscription(
     console.warn("worker: take was re-admitted during upload, leaving the new one alone", entryId);
     return { status: "skipped" };
   }
-  await deleteAudio(info.audioPath); // residency ends here — AssemblyAI now holds it
+  // Residency ends here — AssemblyAI now holds it. Only a confirmed delete is timed (GOO-596).
+  if (await deleteAudio(info.audioPath)) await recordAudioDeleted(entryId, info.audioPath, transcriptId);
   return { status: "done" }; // "done" = submitted; the webhook completes it
 }
 

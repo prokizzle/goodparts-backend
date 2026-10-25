@@ -71,6 +71,8 @@ export interface AdapterConfig {
   embeddingModel(): string;
   /** The provider recorded in llm_calls.provider and named in errors and alerts ("bedrock"). */
   provider: string;
+  /** The provider region recorded in llm_calls.region (GOO-596). Absent: null, read as unknown. */
+  region?: string;
 
   // Everything below is optional: absent, the engine uses the OpenAI-compatible baseline
   // (bearer key, status-based classification, the OpenAI embeddings path). Bedrock sets all of them.

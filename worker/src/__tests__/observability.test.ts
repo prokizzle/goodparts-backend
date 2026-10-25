@@ -15,6 +15,7 @@ describe("buildLlmCallRow", () => {
       stage: "analyze",
       model: "deepseek/deepseek-v4-pro",
       provider: "DeepSeek",
+      region: null,
       entry_id: "e1",
       user_id: "u1",
       prompt_tokens: 100,
@@ -24,6 +25,12 @@ describe("buildLlmCallRow", () => {
       cost_usd: 0.0012,
       latency_ms: 1234,
     });
+  });
+
+  it("records the adapter's region, and null when it names none (GOO-596)", () => {
+    const ctx = { stage: "analyze", entryId: "e1", userId: "u1", origin: "entry_pipeline" };
+    expect(buildLlmCallRow("m", 1, undefined, "bedrock", ctx, "us-east-1").region).toBe("us-east-1");
+    expect(buildLlmCallRow("m", 1, undefined, "jev", ctx).region).toBeNull();
   });
 
   it("carries reasoning_tokens from completion_tokens_details (GOO-453)", () => {

@@ -172,12 +172,17 @@ export async function eraseStorageObject(path: string): Promise<void> {
  * transient-residency guarantee the whole feature rests on. Report it instead of
  * discarding it: Sentry (matching processEntry's captureError usage) plus a console
  * error so it's visible in Cloud Run logs even when Sentry is unconfigured.
+ *
+ * Resolves true only when the provider confirmed the object is gone (GOO-596: the entry's
+ * audio_deleted_at is written on that answer and no other).
  */
-export async function deleteAudio(path: string): Promise<void> {
+export async function deleteAudio(path: string): Promise<boolean> {
   try {
     await eraseStorageObject(path);
+    return true;
   } catch (err) {
     captureError(err, { flow: "deleteAudio", path });
     console.error("storage: deleteAudio failed — audio object may remain resident", path, err);
+    return false;
   }
 }

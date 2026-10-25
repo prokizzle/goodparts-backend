@@ -45,6 +45,8 @@ export interface LlmCallRow {
   stage: string;
   model: string;
   provider: string | null;
+  /** GOO-596: the provider region the call went to; null when the adapter names none (unknown). */
+  region: string | null;
   entry_id: string | null;
   user_id: string | null;
   prompt_tokens: number | null;
@@ -64,12 +66,14 @@ export function buildLlmCallRow(
   usage: LlmUsage | undefined,
   provider: string | undefined,
   ctx: LlmCallContext | undefined,
+  region?: string,
 ): LlmCallRow {
   return {
     origin: ctx?.origin ?? UNATTRIBUTED_ORIGIN,
     stage: ctx?.stage ?? "unknown",
     model,
     provider: provider ?? null,
+    region: region ?? null,
     entry_id: ctx?.entryId ?? null,
     user_id: ctx?.userId ?? null,
     prompt_tokens: usage?.prompt_tokens ?? null,
@@ -110,9 +114,9 @@ export async function recordLlmCall(row: LlmCallRow): Promise<void> {
 async function insertLlmCall(db: any, row: LlmCallRow): Promise<void> {
   await db`
     insert into public.llm_calls
-      (origin, stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
+      (origin, stage, model, provider, region, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, reasoning_tokens, cost_usd, latency_ms)
     values
-      (${row.origin}, ${row.stage}, ${row.model}, ${row.provider}, ${row.entry_id}, ${row.user_id},
+      (${row.origin}, ${row.stage}, ${row.model}, ${row.provider}, ${row.region}, ${row.entry_id}, ${row.user_id},
        ${row.prompt_tokens}, ${row.completion_tokens}, ${row.total_tokens}, ${row.reasoning_tokens}, ${row.cost_usd}, ${row.latency_ms})
   `;
 }

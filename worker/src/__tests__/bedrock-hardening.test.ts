@@ -161,6 +161,7 @@ describe("item 3: Titan embedding calls write llm_calls rows", () => {
       stage: "embedding",
       model: BEDROCK_EMBED_MODEL,
       provider: "bedrock",
+      region: "us-east-1",
       entry_id: "e1",
       user_id: "u1",
       prompt_tokens: 1234,

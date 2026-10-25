@@ -57,6 +57,7 @@ vi.mock("../db.ts", () => ({
   updateEntry: vi.fn(async () => {}),
   updateEntryForGeneration: vi.fn(async () => true),
   recordTranscriptionSubmission: vi.fn(async () => true),
+  recordAudioDeleted: vi.fn(async () => {}),
   failEntryAndJob: vi.fn(async () => true),
   userExists: vi.fn(async () => true),
   setJobStage: vi.fn(async () => {}),
@@ -76,7 +77,7 @@ vi.mock("../storage.ts", () => ({
     }),
     contentLength: 1,
   })),
-  deleteAudio: vi.fn(async () => {}),
+  deleteAudio: vi.fn(async () => true),
 }));
 vi.mock("../assemblyai.ts", () => ({ submitTranscription: vi.fn(async () => "t_1") }));
 vi.mock("../sentry.ts", () => ({
@@ -94,6 +95,7 @@ import {
   updateEntry,
   failEntryAndJob,
   recordTranscriptionSubmission,
+  recordAudioDeleted,
 } from "../db.ts";
 import { captureError } from "../sentry.ts";
 import { config } from "../config.ts";
@@ -116,6 +118,24 @@ describe("processTranscription", () => {
     expect(openAudioStream).toHaveBeenCalledWith("uid/j1.wav");
     expect(submitTranscription).toHaveBeenCalled();
     expect(deleteAudio).toHaveBeenCalledWith("uid/j1.wav");
+    expect(res.status).toBe("done");
+  });
+
+  it("times the delete once the provider confirmed it (GOO-596)", async () => {
+    await processTranscription("e1", OWNER);
+
+    expect(recordAudioDeleted).toHaveBeenCalledWith("e1", "uid/j1.wav", "t_1");
+    expect(vi.mocked(recordAudioDeleted).mock.invocationCallOrder[0]).toBeGreaterThan(
+      vi.mocked(deleteAudio).mock.invocationCallOrder[0],
+    );
+  });
+
+  it("leaves the delete time unknown when the delete was not confirmed", async () => {
+    vi.mocked(deleteAudio).mockResolvedValueOnce(false);
+
+    const res = await processTranscription("e1", OWNER);
+
+    expect(recordAudioDeleted).not.toHaveBeenCalled();
     expect(res.status).toBe("done");
   });
 
@@ -163,6 +183,7 @@ describe("processTranscription", () => {
     });
     vi.mocked(deleteAudio).mockImplementationOnce(async () => {
       calls.push("delete");
+      return true;
     });
 
     await processTranscription("e1", OWNER);

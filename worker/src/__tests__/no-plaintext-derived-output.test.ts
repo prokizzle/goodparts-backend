@@ -115,6 +115,7 @@ describe("no plaintext-derived output", () => {
           "stage",
           "model",
           "provider",
+          "region",
           "entry_id",
           "user_id",
           "prompt_tokens",

@@ -307,6 +307,7 @@ export function bedrockReasoningOptions(_allowReasoning: boolean | undefined): R
 export const bedrockAdapterConfig: AdapterConfig = {
   label: "Bedrock",
   provider: "bedrock",
+  region: BEDROCK_REGION,
   baseUrl: () => BEDROCK_OPENAI_BASE_URL,
   // Never read: signedHeaders replaces the bearer key. Non-empty so the engine's
   // unconfigured-key guard does not fire for an adapter that has no key by design.

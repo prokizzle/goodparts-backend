@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-24 — The worker records an entry's audio delete time and each model call's region (GOO-596 PR3)
+
+- `deleteAudio` now resolves whether Storage confirmed the object gone (still never throws).
+  On `true` only, the transcription hand-off calls `recordAudioDeleted`, which sets
+  `entries.audio_deleted_at`. It is guarded on the entry's `audio_object_key`, so a take
+  re-admitted at another path is never marked; on the provider transcript id this run recorded,
+  so a take re-admitted at the SAME key between the delete and the stamp is never marked either
+  (the re-admit clears that id); and on a null time, so a redelivery keeps the first. A failed or unconfirmed delete leaves the time null: unknown.
+- `AdapterConfig.region` (Bedrock: `BEDROCK_REGION`, `us-east-1`) is written to
+  `llm_calls.region` by `recordLlmCall`. An adapter that names no region writes null (Jev).
+- No vault change: the app records the phone's route itself with `record_entry_audio_route`
+  (PR2).
+- After this deploys, re-run PR1's backfill once for the Bedrock rows written in between:
+  `update public.llm_calls set region = 'us-east-1' where provider = 'bedrock' and region is null;`
+- Tests: unit tests for the confirmed and unconfirmed delete, the row's region, and the Bedrock
+  port's region. Integration test `entry-provenance-writes`.
+
 ## 2026-10-24 — The phone records how a take was transcribed (GOO-596 PR2)
 
 - `public.record_entry_audio_route(entry_id, route)`: GoodParts only, no connector, own entries,

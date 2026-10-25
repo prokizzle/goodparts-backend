@@ -609,6 +609,34 @@ export async function recordTranscriptionSubmission(
 }
 
 /**
+ * GOO-596: time the confirmed delete of an entry's uploaded audio, for its provenance line.
+ * Guarded on three things:
+ *   - the object key, so a take re-admitted at another path is never marked deleted;
+ *   - the provider transcript id this run recorded at hand-off. submit_audio_entry can re-admit
+ *     a failed take at the SAME key, and that re-admit nulls transcript_provider_id (a new run
+ *     then writes its own). So a re-admit that commits after this run's delete but before this
+ *     write leaves the replacement take unmarked, where the key alone would have matched it;
+ *   - a null time, so a redelivery keeps the first.
+ * Non-throwing: the take is already handed off and deleted, and a lost write leaves the time
+ * unknown, never wrong. A late webhook that completes the take first also clears the provider
+ * id, and leaves the time unknown the same way.
+ */
+export async function recordAudioDeleted(entryId: string, objectKey: string, transcriptId: string): Promise<void> {
+  try {
+    await sql`
+      update public.entries
+         set audio_deleted_at = now()
+       where id = ${entryId}
+         and audio_object_key = ${objectKey}
+         and transcript_provider_id = ${transcriptId}
+         and audio_deleted_at is null
+    `;
+  } catch (err) {
+    console.warn("worker: recording the audio delete time failed (non-fatal)", entryId, err);
+  }
+}
+
+/**
  * Partial update of an entry; always bumps updated_at via the table trigger. `where` adds to the
  * WHERE (a sealed-only write's versionGuard, GOO-1146).
  */
