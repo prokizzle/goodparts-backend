@@ -25,7 +25,7 @@
 --     refuses after its data is deleted;
 --   * delete_account keeps app in rights_request_withdrawal_history.
 begin;
-select plan(110);
+select plan(107);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -236,8 +236,10 @@ set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000001');
 select lives_ok($$ select public.reinstate_account_processing('collection', 'becomingone') $$,
   'reinstate_account_processing(scope, app) lifts one app');
-select lives_ok($$ insert into public.reflections (lesson_id, body) values ('l4', 'after reinstating') $$,
-  'BecomingOne writes again once its own withdrawal is lifted, while GoodParts stays withdrawn');
+-- No client writes BecomingOne tables since goodparts-eg0, so the lift is read from its own predicate.
+select ok(not public.processing_withdrawn_for_me('collection', 'becomingone')
+          and public.processing_withdrawn_for_me('collection', 'goodparts'),
+  'BecomingOne is no longer withdrawn once its own withdrawal is lifted, while GoodParts stays withdrawn');
 select throws_ok($$ select public.reinstate_account_processing('collection', 'nope') $$,
   '22023', 'unknown_withdrawal_app', 'reinstate refuses an unknown app');
 reset role;
@@ -620,9 +622,6 @@ insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seco
 values ('a8360000-0000-0000-0000-000000000011', 's11', 60, 's-836-11');
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000011');
-insert into public.reflections (lesson_id, body) values ('l11', 'before');
-insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
-values ('l11', 60, 'b-836-11');
 select isnt(public.withdraw_account_processing('collection', 'shanks'), null,
   'a Shanks-only collection withdrawal is recorded');
 select throws_ok(
@@ -638,19 +637,10 @@ select throws_ok(
 select throws_ok(
   $$ update public.shanks_meditation_sessions set duration_seconds = 90 where client_session_id = 's-836-11' $$,
   '42501', null, 'editing a Shanks session is refused');
-select lives_ok(
-  $$ insert into public.reflections (lesson_id, body) values ('l12', 'after') $$,
-  'a BecomingOne reflection is admitted: Shanks'' withdrawal is not BecomingOne''s');
-select lives_ok(
-  $$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
-     values ('l12', 60, 'b-836-12') $$,
-  'a BecomingOne session is admitted');
-select lives_ok(
-  $$ update public.reflections set body = 'edited' where lesson_id = 'l11' $$,
-  'editing a BecomingOne reflection is admitted');
-select lives_ok(
-  $$ update public.meditation_sessions set duration_seconds = 90 where client_session_id = 'b-836-11' $$,
-  'editing a BecomingOne session is admitted');
+-- No client writes BecomingOne tables either since goodparts-eg0, so BecomingOne's side is read
+-- from its own predicate, as Shanks' is in section 5.
+select ok(not public.processing_withdrawn_for_me('collection', 'becomingone'),
+  'Shanks'' withdrawal is not BecomingOne''s');
 select lives_ok($$ select public.submit_entry('a GoodParts take under a Shanks withdrawal') $$,
   'submit_entry admits a take while only Shanks is withdrawn');
 reset role;

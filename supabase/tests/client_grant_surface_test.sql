@@ -145,23 +145,11 @@ select set_eq(
        ('profiles', 'display_name',          'authenticated', 'UPDATE'),
        ('profiles', 'fcm_token',             'authenticated', 'UPDATE'),
        ('profiles', 'notifications_enabled', 'authenticated', 'UPDATE'),
-       ('profiles', 'time_zone',             'authenticated', 'UPDATE'),
-       -- BecomingOne per-user writes.
-       ('reflections', 'body',      'authenticated', 'INSERT'),
-       ('reflections', 'lesson_id', 'authenticated', 'INSERT'),
-       ('reflections', 'moods',     'authenticated', 'INSERT'),
-       ('reflections', 'body',      'authenticated', 'UPDATE'),
-       ('reflections', 'lesson_id', 'authenticated', 'UPDATE'),
-       ('reflections', 'moods',     'authenticated', 'UPDATE'),
-       ('meditation_sessions', 'client_session_id', 'authenticated', 'INSERT'),
-       ('meditation_sessions', 'completed',         'authenticated', 'INSERT'),
-       ('meditation_sessions', 'duration_seconds',  'authenticated', 'INSERT'),
-       ('meditation_sessions', 'lesson_id',         'authenticated', 'INSERT'),
-       ('meditation_sessions', 'completed',         'authenticated', 'UPDATE'),
-       ('meditation_sessions', 'duration_seconds',  'authenticated', 'UPDATE'),
-       ('meditation_sessions', 'lesson_id',         'authenticated', 'UPDATE')
-       -- Shanks holds none: since SAT-138 (…_shanks_practice_writes_revoked.sql) its practice data stays on the phone,
-       -- and no client inserts or updates shanks_reflections or shanks_meditation_sessions.
+       ('profiles', 'time_zone',             'authenticated', 'UPDATE')
+       -- BecomingOne and Shanks hold none. Their practice data stays on the phone: Shanks since SAT-138
+       -- (…_shanks_practice_writes_revoked.sql), BecomingOne since goodparts-eg0
+       -- (…_becomingone_practice_writes_revoked.sql). No client inserts or updates reflections,
+       -- meditation_sessions, shanks_reflections or shanks_meditation_sessions.
   $$,
   'the client roles hold exactly the column privileges the product needs, and no others'
 );

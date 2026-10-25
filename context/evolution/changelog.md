@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-25 — No client writes BecomingOne practice data to the server (goodparts-eg0)
+
+- Migration `becomingone_practice_writes_revoked`, the BecomingOne twin of SAT-138:
+  - `authenticated` loses INSERT and UPDATE on `public.reflections` and `public.meditation_sessions`,
+    column grants included. SELECT and DELETE stay for export, counts, "Delete my data", the claim
+    and retention.
+  - Both tables leave `supabase_realtime`. A Supabase-mode client's reflection `body` was being
+    published in plaintext (found by goodparts-i7d).
+  - The owner and withdrawn policies stay as a second lock.
+- Gate, checked 2026-10-25:
+  - The only TestFlight group is the internal "Me".
+  - Build 30, the Supabase-mode build from before BOI-42, was expired that day by the coordinator,
+    with Nick's approval.
+  - Build 31 is device-mode.
+  - Production holds no row in either table.
+- New pgTAP `becomingone_practice_writes_revoked_test.sql`. `client_grant_surface_test.sql` drops the
+  BecomingOne column write grants, and check-grant-drift reads it.
+- Five tests that wrote these tables as a client now seed rows as the server, or assert the
+  refusal: becomingone_rls, app_scope_policies, session_apps_becomingone, withdrawals_by_app and
+  connector_tokens_refused_on_meditation_tables. In withdrawals_by_app, the "BecomingOne is
+  admitted" controls now read `processing_withdrawn_for_me`, as the Shanks side already does.
+- Full pgTAP suite: 244 files, 5977 tests, PASS with CLI 2.113.0.
+
 ## 2026-10-25 — Entry deletes find prompts and suggestions by id; names may be sealed-only (GOO-1036, before P4)
 
 - Migration `entry_delete_link_columns`. It adds `prompts.source_entry_id` and

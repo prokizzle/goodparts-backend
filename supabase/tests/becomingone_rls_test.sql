@@ -1,5 +1,9 @@
--- BecomingOne RLS + column-lock + idempotency guarantees (pgTAP).
+-- BecomingOne RLS + column-lock guarantees (pgTAP).
 -- Run with: supabase test db
+--
+-- goodparts-eg0 (…_becomingone_practice_writes_revoked.sql): clients no longer write reflections or
+-- meditation_sessions, so every client write here is refused; the session row is seeded by the
+-- server. becomingone_practice_writes_revoked_test.sql holds the revoke itself.
 begin;
 select plan(14);
 
@@ -12,6 +16,8 @@ insert into public.meditations (id, title) values ('m1', 'Meditation One');
 insert into public.reflections (user_id, lesson_id, body) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 'alice reflection'),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'm1', 'bob reflection');
+insert into public.meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+values ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 600, 'cs-1');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
@@ -37,9 +43,10 @@ select throws_ok(
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
 
-select lives_ok(
+select throws_ok(
   $$ insert into public.reflections (lesson_id, body, moods) values ('m1', 'new', '{calm}') $$,
-  'alice can insert a reflection (user_id defaults to auth.uid())');
+  '42501', null,
+  'alice cannot insert a reflection: practice data stays on the phone (goodparts-eg0)');
 
 select throws_ok(
   $$ insert into public.reflections (lesson_id, body, created_at)
@@ -68,22 +75,24 @@ select throws_ok(
   '42501', null,
   'alice CANNOT override meditation session created_at on insert');
 
-select lives_ok(
+select throws_ok(
   $$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
-     values ('m1', 600, 'cs-1') on conflict (user_id, client_session_id) do nothing $$,
-  'first session insert succeeds');
+     values ('m1', 600, 'cs-2') $$,
+  '42501', null,
+  'alice cannot insert a session (goodparts-eg0)');
 select throws_ok(
   $$ update public.meditation_sessions set client_session_id = 'cs-renamed'
      where client_session_id = 'cs-1' $$,
   '42501', null,
   'alice CANNOT mutate client_session_id (idempotency key locked)');
-select lives_ok(
+select throws_ok(
   $$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('m1', 600, 'cs-1') on conflict (user_id, client_session_id) do nothing $$,
-  'duplicate finish-callback is a no-op (ON CONFLICT DO NOTHING)');
+  '42501', null,
+  'an old build''s idempotent finish-callback upsert is refused too');
 select is(
   (select count(*)::int from public.meditation_sessions where client_session_id = 'cs-1'),
-  1, 'minutes are not double-counted');
+  1, 'alice still reads the session the server holds for her');
 
 select * from finish();
 rollback;

@@ -186,6 +186,12 @@ insert into public.entries (user_id, transcript, status)
 values ('0b012400-0000-0000-0000-0000000000b1', 'a take', 'enriched');
 insert into public.shanks_reflections (user_id, lesson_id, body)
 values ('0b012400-0000-0000-0000-0000000000b1', 'boi24-lesson', 'synthetic');
+-- BecomingOne's own rows are seeded by the server: no client writes them since goodparts-eg0
+-- (…_becomingone_practice_writes_revoked.sql), so the stamp is held to its reads.
+insert into public.reflections (user_id, lesson_id, body)
+values ('0b012400-0000-0000-0000-0000000000b1', 'boi24-lesson', 'synthetic');
+insert into public.meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+values ('0b012400-0000-0000-0000-0000000000b1', 'boi24-lesson', 60, 'boi24-c1');
 
 -- The hook runs as supabase_auth_admin, never as authenticated: mint each token's claims first.
 select set_config('boi24.becomingone',
@@ -197,11 +203,11 @@ select set_config('boi24.shanks',
 
 set local role authenticated;
 select set_config('request.jwt.claims', current_setting('boi24.becomingone'), true);
-select lives_ok($$ insert into public.reflections (lesson_id, body) values ('boi24-lesson', 'synthetic') $$,
-                'becomingone writes its own reflection');
-select lives_ok($$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
-                   values ('boi24-lesson', 60, 'boi24-c1') $$,
-                'becomingone records its own meditation session');
+select throws_ok($$ insert into public.reflections (lesson_id, body) values ('boi24-lesson', 'synthetic') $$,
+                 '42501', null, 'becomingone writes no reflection: its practice data stays on the phone (goodparts-eg0)');
+select throws_ok($$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id)
+                    values ('boi24-lesson', 60, 'boi24-c3') $$,
+                 '42501', null, 'becomingone records no meditation session on the server either');
 select is((select count(*)::int from public.reflections) + (select count(*)::int from public.meditation_sessions),
           2, 'becomingone reads both back');
 select is((select count(*)::int from public.entries) + (select count(*)::int from public.shanks_reflections),

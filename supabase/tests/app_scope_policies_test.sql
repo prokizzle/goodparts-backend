@@ -388,8 +388,11 @@ set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.claims(null), true);
 select is(pg_temp.counts(), 'entries=1 profiles=1 reflections=1 shanks=1 rituals=1 audio=1',
           'no app claim: every owner table and the bucket are visible');
-select lives_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'n0') $$,
-                'no app claim: a BecomingOne write is allowed');
+-- No client writes BecomingOne practice data since goodparts-eg0 (…_becomingone_practice_writes_revoked),
+-- so a reflection insert is refused for every claim; the Simple Rituals write below still shows
+-- that no claim passes the app-scope policies.
+select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'n0') $$,
+                 '42501', null, 'no app claim: a BecomingOne write is refused (goodparts-eg0 revoke)');
 select lives_ok($$ insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id)
                    values ('goo854-n0', auth.uid(), 't', 'must', 'morning', 'l') $$,
                 'no app claim: a Simple Rituals write is allowed');
@@ -422,15 +425,15 @@ select lives_ok($$ insert into storage.objects (bucket_id, name, owner)
 -- ---- B3. becomingone -------------------------------------------------------------------------
 
 select set_config('request.jwt.claims', pg_temp.claims('becomingone'), true);
-select is((select count(*)::int from public.reflections), 2, 'becomingone sees its reflections');
+select is((select count(*)::int from public.reflections), 1, 'becomingone sees its reflection');
 select is((select count(*)::int from public.profiles), 1, 'becomingone sees the shared profile');
 select is((select count(*)::int from public.entries), 0, 'becomingone sees no GoodParts entries');
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 0,
           'becomingone sees no entry audio');
 select is((select count(*)::int from public.shanks_reflections), 0, 'becomingone sees no Shanks reflections');
 select is((select count(*)::int from app_simplerituals.rituals), 0, 'becomingone sees no rituals');
-select lives_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'bo') $$,
-                'becomingone can write its own reflection');
+select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'bo') $$,
+                 '42501', null, 'becomingone writes no reflection either: its practice data stays on the phone (goodparts-eg0)');
 select throws_ok($$ insert into storage.objects (bucket_id, name, owner)
                     values ('entry-audio', auth.uid()::text || '/bo.wav', auth.uid()) $$,
                  '42501', null, 'becomingone cannot upload entry audio');

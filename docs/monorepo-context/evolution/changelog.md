@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-25 — BecomingOne practice data stays off the server (goodparts-eg0)
+
+- Backend: the BecomingOne twin of SAT-138 revokes client INSERT and UPDATE on `reflections` and
+  `meditation_sessions` and drops both from `supabase_realtime` (backend changelog has the detail).
+- BecomingOne: `src/supabase/reflections.ts` notes that the Supabase practice path is unreachable and
+  now refused by the server. Comment only.
+
 ## 2026-10-25 — GoodParts: "How this part has been" on part detail (GOO-603)
 
 - App: an earlier-and-lately stances card on part detail, built from the read and gated by

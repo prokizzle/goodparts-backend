@@ -14,6 +14,8 @@
 --
 -- SAT-138: since …_shanks_practice_writes_revoked.sql no client holds INSERT or UPDATE on the two Shanks tables, so
 -- every write to them is refused with 42501 whatever the token; reads and deletes are unchanged.
+-- goodparts-eg0 does the same for BecomingOne's two tables (…_becomingone_practice_writes_revoked.sql),
+-- so their writes are refused the same way.
 begin;
 select plan(46);
 
@@ -56,8 +58,8 @@ select is((select count(*)::integer from public.reflections), 0,
   'connector token reads none of the user''s own reflections');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('m1', 'connector-reflections') $$, '42501', null,
   'connector token cannot insert into reflections');
-select is(public.goo834_rows_touched($$ update public.reflections set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a001' $$), 0,
-  'connector token updates none of the user''s own reflections');
+select throws_ok($$ update public.reflections set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a001' $$, '42501', null,
+  'connector token cannot update reflections (no client UPDATE since goodparts-eg0)');
 select is(public.goo834_rows_touched($$ delete from public.reflections where id = '0a834000-0000-0000-0000-00000000a001' $$), 0,
   'connector token deletes none of the user''s own reflections');
 
@@ -65,8 +67,8 @@ select is((select count(*)::integer from public.meditation_sessions), 0,
   'connector token reads none of the user''s own meditation_sessions');
 select throws_ok($$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-connector-meditation_sessions') $$, '42501', null,
   'connector token cannot insert into meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.meditation_sessions set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a002' $$), 0,
-  'connector token updates none of the user''s own meditation_sessions');
+select throws_ok($$ update public.meditation_sessions set lesson_id = 'm-connector' where id = '0a834000-0000-0000-0000-00000000a002' $$, '42501', null,
+  'connector token cannot update meditation_sessions (no client UPDATE since goodparts-eg0)');
 select is(public.goo834_rows_touched($$ delete from public.meditation_sessions where id = '0a834000-0000-0000-0000-00000000a002' $$), 0,
   'connector token deletes none of the user''s own meditation_sessions');
 
@@ -92,12 +94,12 @@ select is(public.goo834_rows_touched($$ delete from public.shanks_meditation_ses
 -- table's SELECT policies to them, and a SELECT-only restrictive policy would pass them too. These
 -- bare statements have neither: only the UPDATE and DELETE USING clauses can stop them. The
 -- unchanged-rows check after `reset role` is what tells whether they did.
-select lives_ok($$ update public.reflections set lesson_id = 'm-x' $$,
-  'bare update of reflections by the connector token runs');
+select throws_ok($$ update public.reflections set lesson_id = 'm-x' $$, '42501', null,
+  'bare update of reflections by the connector token is refused (goodparts-eg0)');
 select lives_ok($$ delete from public.reflections $$,
   'bare delete of reflections by the connector token runs');
-select lives_ok($$ update public.meditation_sessions set lesson_id = 'm-x' $$,
-  'bare update of meditation_sessions by the connector token runs');
+select throws_ok($$ update public.meditation_sessions set lesson_id = 'm-x' $$, '42501', null,
+  'bare update of meditation_sessions by the connector token is refused (goodparts-eg0)');
 select lives_ok($$ delete from public.meditation_sessions $$,
   'bare delete of meditation_sessions by the connector token runs');
 select throws_ok($$ update public.shanks_reflections set lesson_id = 'm-x' $$, '42501', null,
@@ -137,23 +139,23 @@ set local "request.jwt.claims" = '{"sub":"0a834000-0000-0000-0000-0000000000a1",
 
 select is((select count(*)::integer from public.reflections), 1,
   'app session reads its own reflections and not bob''s');
-select lives_ok($$ insert into public.reflections (lesson_id, body) values ('m1', 'session-reflections') $$,
-  'app session inserts into reflections');
-select is(public.goo834_rows_touched($$ update public.reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a001' $$), 1,
-  'app session updates its own reflections');
-select is(public.goo834_rows_touched($$ update public.reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b001' $$), 0,
-  'app session still cannot update bob''s reflections (owner policy)');
+select throws_ok($$ insert into public.reflections (lesson_id, body) values ('m1', 'session-reflections') $$, '42501', null,
+  'app session cannot insert into reflections: BecomingOne keeps practice data on the phone (goodparts-eg0)');
+select throws_ok($$ update public.reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a001' $$, '42501', null,
+  'app session cannot update its own reflections (goodparts-eg0)');
+select throws_ok($$ update public.reflections set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b001' $$, '42501', null,
+  'app session cannot update bob''s reflections either');
 select is(public.goo834_rows_touched($$ delete from public.reflections where id = '0a834000-0000-0000-0000-00000000a001' $$), 1,
   'app session deletes its own reflections');
 
 select is((select count(*)::integer from public.meditation_sessions), 1,
   'app session reads its own meditation_sessions and not bob''s');
-select lives_ok($$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-session-meditation_sessions') $$,
-  'app session inserts into meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a002' $$), 1,
-  'app session updates its own meditation_sessions');
-select is(public.goo834_rows_touched($$ update public.meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b002' $$), 0,
-  'app session still cannot update bob''s meditation_sessions (owner policy)');
+select throws_ok($$ insert into public.meditation_sessions (lesson_id, duration_seconds, client_session_id) values ('m1', 60, 'cs-session-meditation_sessions') $$, '42501', null,
+  'app session cannot insert into meditation_sessions: BecomingOne keeps practice data on the phone (goodparts-eg0)');
+select throws_ok($$ update public.meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000a002' $$, '42501', null,
+  'app session cannot update its own meditation_sessions (goodparts-eg0)');
+select throws_ok($$ update public.meditation_sessions set lesson_id = 'm-session' where id = '0a834000-0000-0000-0000-00000000b002' $$, '42501', null,
+  'app session cannot update bob''s meditation_sessions either');
 select is(public.goo834_rows_touched($$ delete from public.meditation_sessions where id = '0a834000-0000-0000-0000-00000000a002' $$), 1,
   'app session deletes its own meditation_sessions');
 
