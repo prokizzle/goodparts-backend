@@ -6,6 +6,7 @@ import { Keyring } from "../../crypto/keyring.ts";
 import { rekeyClaim } from "../../content-key-erasure.ts";
 import { sql } from "../../db.ts";
 import { rehashClaimedEmbeddings } from "../../sealing/claim-rehash.ts";
+import { foldClaim } from "../../sealing/claim-fold.ts";
 import { resealClaimedSnapshots } from "../../sealing/claim-snapshots.ts";
 import { CLAIM_RESEAL_OPENED_CODE, CLAIM_RESEAL_REFUSED_CODE, resealClaimedRows } from "../../sealing/claim-reseal.ts";
 import { sealUser } from "../../sealing/sealer.ts";
@@ -137,6 +138,7 @@ describeDb("claim rekey: sealed values follow the claim (GOO-1154)", () => {
         seal: (id, deadline) => sealUser(sql, keyring, id, { deadline }),
         reseal: (source, destination, deadline) => resealClaimedRows(sql, keyring, source, destination, { deadline }),
         snapshots: (source, destination, deadline) => resealClaimedSnapshots(sql, keyring, source, destination, { deadline }),
+        fold: (source, destination, deadline) => foldClaim(sql, keyring, source, destination, { deadline }),
         rehash: async (source, destination, deadline) =>
           (await rehashClaimedEmbeddings(sql, source, destination, deadline, keyringDeps)).complete,
       },

@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-24 — The claim rekey folds from opened names (GOO-1132, encryption 14b/17)
+
+- `sealing/claim-fold.ts` runs first in `rekeyClaim`, before `claim-reseal` (fold, reseal rows,
+  reseal snapshots). For a claim made with `claim_fold_after_rekey` on, it reads the
+  destination's parts, persons and open suggestions. It opens them through `openRows`, with the
+  claimed source's key as claim source and no taint, and builds the three maps in
+  `sealing/claim-fold-maps.ts`. Then it seals the part fold's carry under each target's key
+  version and applies everything in one `private.claim_fold_after_rekey` call.
+- The rules are today's, ported from the SQL builders: parts match on the canonical name or an
+  alias in either direction (canonical first, then the oldest target); persons on the canonical
+  name plus kind only; the refill on the parts as the folds leave them. The carry merges
+  aliases, description, triggers and beliefs the way `claim_fold_parts` does. A list that took
+  any sealed-only input stays sealed-only.
+- It tolerates the migration live with the switch off: a claim with no pending row is complete
+  at once, and so is a database without the table. The switch steers only new claims: a fold
+  already pending runs even after the switch goes off, so its source's key can still be shredded
+  (Nick, GOO-1132). A
+  value that neither key opens is refused (`claim_fold_refused`, by table), and the rekey is
+  charged. A lock held by the destination's own write, or a row changed since the read
+  (40001), skips the pass. The read set it sends is every part, person and open "new part"
+  suggestion of the destination's, by xmin, so a suggestion added or changed since the read is
+  stale too.
+- Review of #1196: the read tries every source with rows in the destination still under its own
+  key (this claim's, any other pending fold's, any listed for a reseal), so two pending claims
+  into one account no longer refuse each other. Keys load strictly: a failure that may pass is
+  `SealingKeysUnavailableError`, which `isTransientKeyError` reads as transient, so the drain pauses
+  the rekey without charging it; a value no key opens is still a refusal. The carries of each key
+  version are sealed as soon as its keys load, before the next version's load can evict them.
+- Integration `claim-fold.integration.test.ts` claims into an account with colliding parts (by
+  name and by alias) and persons (same kind folds, a pet moves), rekeys, then undoes a merge
+  made before sign-in. It drops the two plaintext unique keys for step 15 and restores them in
+  `afterAll` with `try`/`finally`.
+- Needs a worker deploy after the migration. Inert until step 15 turns the switch on. While the
+  GOO-1143 shadow runs, take the SSM drift read first.
+
 ## 2026-10-24 — Opened reads match the SQL they replaced (GOO-1131, encryption)
 
 - forecast: `loadMoodHistory` normalizes `mood_score` to a number (`moodScoreOf`). An opened score

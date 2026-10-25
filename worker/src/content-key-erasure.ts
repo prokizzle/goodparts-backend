@@ -1,6 +1,8 @@
 import { AwsJsonError } from "./crypto/aws-json.ts";
 import { type ClaimRekeyState, claimRekeyState, sql } from "./db.ts";
 import { isTransientConnectionError } from "./db-transient.ts";
+import { type ClaimFoldResult, foldClaim } from "./sealing/claim-fold.ts";
+import { SealingKeysUnavailableError } from "./sealing/opener.ts";
 import { rehashClaimedEmbeddings } from "./sealing/claim-rehash.ts";
 import { type ClaimResealResult, type ResealRefusal, resealClaimedRows } from "./sealing/claim-reseal.ts";
 import { type ClaimSnapshotResult, resealClaimedSnapshots } from "./sealing/claim-snapshots.ts";
@@ -79,6 +81,11 @@ export interface KeyErasureDeps {
    * claim-snapshots.ts), stopping at `deadline`. Run only once no claimed row is left unresealed.
    */
   readonly snapshots: (sourceId: string, destinationId: string, deadline: number) => Promise<ClaimSnapshotResult>;
+  /**
+   * Fold the claimed source's parts and persons into the destination's, when the claim left that to
+   * the worker (GOO-1132, claim-fold.ts). Runs first: a folded source is deleted, not resealed.
+   */
+  readonly fold: (sourceId: string, destinationId: string, deadline: number) => Promise<ClaimFoldResult>;
 }
 
 /** A claim_rekey row: ref = the claimed anonymous source, user_id = the destination. */
@@ -131,9 +138,12 @@ const TRANSIENT_DB_CODES = new Set(["55P03", "57014", "40001", "40P01", "53300"]
  * Whether a key erasure failed for a reason outside the row: AWS throttling, a 5xx or a call
  * timeout, a dropped network call, or the database under load. The drain answers these by pausing
  * the key kinds without charging the row (deletion-register.ts): a throttled KMS would otherwise
- * spend a row's ten attempts in twenty seconds and block it.
+ * spend a row's ten attempts in twenty seconds and block it. A strict opener's or the claim
+ * fold's key that could not load for such a reason arrives as SealingKeysUnavailableError
+ * (GOO-1132): never a refusal, which charges.
  */
 export function isTransientKeyError(err: unknown): boolean {
+  if (err instanceof SealingKeysUnavailableError) return true;
   if (err instanceof AwsJsonError) {
     return err.status >= 500 || err.status === 429 || (err.type !== null && TRANSIENT_AWS_TYPES.has(err.type));
   }
@@ -202,6 +212,12 @@ export async function rekeyClaim(
   if (!isUuid(destinationId)) throw new Error("claim_rekey user is not a user id");
   if (!isUuid(sourceId)) throw new Error("claim_rekey ref is not a user id");
   if (Date.now() >= deadline) return "skipped";
+  // GOO-1132: a claim made with claim_fold_after_rekey on folds here, from opened names, before
+  // anything is resealed. Nothing is pending for any other claim, and the step is complete at once.
+  const folded = await deps.fold(sourceId, destinationId, deadline);
+  if (folded.refused.length > 0) throw new ClaimResealRefusedError(folded.refused);
+  if (!folded.complete) return "skipped";
+  if (Date.now() >= deadline) return "skipped";
   const resealed = await deps.reseal(sourceId, destinationId, deadline);
   if (resealed.refused.length > 0) throw new ClaimResealRefusedError(resealed.refused);
   if (!resealed.complete) return "skipped";
@@ -249,5 +265,6 @@ export function liveKeyErasureDeps(maxAttempts: number): KeyErasureDeps {
     reseal: (sourceId, destinationId, deadline) => resealClaimedRows(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
     snapshots: (sourceId, destinationId, deadline) =>
       resealClaimedSnapshots(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
+    fold: (sourceId, destinationId, deadline) => foldClaim(sql, sharedKeyring(), sourceId, destinationId, { deadline }),
   };
 }

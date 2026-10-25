@@ -69,6 +69,8 @@ it always has. **On**: the claim re-owns them unfolded and lists them in
   fails with 23505.
 - Turn it on: `update public.kill_switches set enabled = true, reason = '<why>' where app = 'goodparts' and key = 'claim_fold_after_rekey';`
 - A missing row reads as off, unlike the other switches, because the SQL fold is the safe fallback.
+- Turning it off changes only what new claims do. Folds already in `private.claim_folds_pending`
+  still run in the worker, so each source's rekey can finish and its key be shredded (Nick, GOO-1132).
 - Until the worker runs the fold, a part both accounts had shows twice (decision 031, accepted cost).
 
 ## Checking the state

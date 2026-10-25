@@ -10,6 +10,8 @@ import {
   shredContentKey,
 } from "../content-key-erasure.ts";
 import { AwsJsonError } from "../crypto/aws-json.ts";
+import type { ClaimFoldResult } from "../sealing/claim-fold.ts";
+import { SealingKeysUnavailableError } from "../sealing/opener.ts";
 import type { ClaimResealResult } from "../sealing/claim-reseal.ts";
 import { SEAL_CHUNK_ROWS, type UserSealResult } from "../sealing/sealer.ts";
 
@@ -32,6 +34,10 @@ function resealed(overrides: Partial<ClaimResealResult> = {}): ClaimResealResult
   return { resealed: 0, raced: 0, gone: 0, refused: [], deleteBegun: false, busy: false, complete: true, ...overrides };
 }
 
+function folded(overrides: Partial<ClaimFoldResult> = {}): ClaimFoldResult {
+  return { complete: true, folded: { parts: 0, persons: 0, suggestions: 0 }, refused: [], deleteBegun: false, busy: false, ...overrides };
+}
+
 afterEach(() => vi.restoreAllMocks());
 
 function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
@@ -41,6 +47,7 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
   rehash: ReturnType<typeof vi.fn>;
   reseal: ReturnType<typeof vi.fn>;
   snapshots: ReturnType<typeof vi.fn>;
+  fold: ReturnType<typeof vi.fn>;
 } {
   return {
     shred: vi.fn(async () => {}),
@@ -49,6 +56,7 @@ function deps(overrides: Partial<KeyErasureDeps> = {}): KeyErasureDeps & {
     rehash: vi.fn(async () => true),
     reseal: vi.fn(async () => resealed()),
     snapshots: vi.fn(async () => resealed()),
+    fold: vi.fn(async () => folded()),
     ...overrides,
   } as never;
 }
@@ -105,6 +113,33 @@ describe("rekeyClaim", () => {
     expect(order).toEqual(["reseal", "snapshots", "seal"]);
   });
 
+  it("folds a claim the worker owes a fold before resealing anything, under the pass's deadline (GOO-1132)", async () => {
+    const order: string[] = [];
+    const step = <T,>(name: string, result: T) =>
+      vi.fn(async (): Promise<T> => {
+        order.push(name);
+        return result;
+      });
+    const d = deps({
+      fold: step("fold", folded({ folded: { parts: 1, persons: 1, suggestions: 0 } })),
+      reseal: step("reseal", resealed()),
+      snapshots: step("snapshots", resealed()),
+    });
+    const deadline = Date.now() + 60_000;
+    expect(await rekeyClaim(CLAIM, d, deadline)).toBe("erased");
+    expect(d.fold).toHaveBeenCalledWith(SOURCE, DESTINATION, deadline);
+    expect(order).toEqual(["fold", "reseal", "snapshots"]);
+  });
+
+  it("stays outstanding while the fold is unfinished, and is charged when its values do not open", async () => {
+    const waiting = deps({ fold: vi.fn(async () => folded({ complete: false, busy: true })) });
+    expect(await rekeyClaim(CLAIM, waiting)).toBe("skipped");
+    expect(waiting.reseal).not.toHaveBeenCalled();
+    const refusing = deps({ fold: vi.fn(async () => folded({ complete: false, refused: [{ table: "parts", column: "fold" }] })) });
+    await expect(rekeyClaim(CLAIM, refusing)).rejects.toThrow("parts.fold");
+    expect(refusing.reseal).not.toHaveBeenCalled();
+  });
+
   it("does not read the snapshots while claimed rows are still unresealed: they could still be captured", async () => {
     const d = deps({ reseal: vi.fn(async () => resealed({ complete: false })) });
     expect(await rekeyClaim(CLAIM, d)).toBe("skipped");
@@ -155,6 +190,8 @@ describe("rekeyClaim", () => {
     await expect(rekeyClaim(CLAIM, d)).rejects.toThrow("parts.description");
     expect(d.rehash).not.toHaveBeenCalled();
     expect(isTransientKeyError(new ClaimResealRefusedError([{ table: "parts", column: "description" }]))).toBe(false);
+    // A key that could not load for a reason that may pass pauses the rekey uncharged (GOO-1132).
+    expect(isTransientKeyError(new SealingKeysUnavailableError("ThrottlingException"))).toBe(true);
   });
 
   it("is done when the destination has nothing pending", async () => {
