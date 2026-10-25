@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-24 — The phone records how a take was transcribed (GOO-596 PR2)
+
+- `public.record_entry_audio_route(entry_id, route)`: GoodParts only, no connector, own entries,
+  under the account write lock. It accepts only `device_whisper` and `assemblyai_eu_direct`;
+  the upload route stays server-set, and an entry admitted against an upload is refused,
+  including a legacy upload that has only `audio_path` (the same evidence `entry_provenance` reads). It
+  writes only while `transcription_route` is null: the same value again returns `unchanged`, a
+  different one raises `audio_route_conflict`. An entry being deleted is left alone (`deleting`).
+- A separate write, not a submit argument: every text submit funnels into
+  `submit_entry_sealed`, so the admit path and the vault stay untouched. The app calls it right
+  after a submit returns the id. If that second write is lost, the route stays null, which the
+  provenance line reads as unknown.
+- `entry_provenance`'s audio object gains `spoken` (`audio_duration is not null`), so the app can
+  tell a spoken take with no route from a typed or imported entry.
+- pgTAP `record_entry_audio_route_test.sql` (17). The GoodParts RPC matrix (59), client grant
+  surface and require_app/refuse_connector coverage list the RPC.
+
 ## 2026-10-24 — The facts behind an entry's provenance line (GOO-596 PR1)
 
 - Migration `entry_provenance_facts`, additive:

@@ -225,6 +225,8 @@ select set_eq(
        ('verify_entry_deleted(uuid)',                        'authenticated'),
        -- GOO-596: an entry's provenance facts. Ids, booleans and times; GoodParts only.
        ('entry_provenance(uuid)',                            'authenticated'),
+       -- GOO-596: the phone's report of how a take was transcribed. Own entries, null route only.
+       ('record_entry_audio_route(uuid,text)',               'authenticated'),
        -- GOO-683. The account holder's own withdrawal controls. All three take the account
        -- from auth.uid(); the operator and drain siblings
        -- (operator_withdraw_account_processing, record_withdrawal_effective) and the shared
