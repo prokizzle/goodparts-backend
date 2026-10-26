@@ -8,6 +8,12 @@ import { queueLength, timeJob } from "./job-telemetry.ts";
 import { withLeases } from "./lease-keeper.ts";
 import { recordPass } from "./loop-health.ts";
 import type { Keyring } from "./crypto/keyring.ts";
+import {
+  type AsyncApplied,
+  applyAsyncNameEvents,
+  NAME_PROPAGATION_ASYNC_FAILED,
+  NAME_PROPAGATION_DRIFT,
+} from "./name-events-async.ts";
 import { planPersonRenames, readPersonRenameEvents, reportRefused, writePersonRenames } from "./person-rename-sealed.ts";
 import { failureCode } from "./sealing/failure-code.ts";
 import { type SealAfterWorkDeps, sealAfterWork } from "./sealing/hook.ts";
@@ -35,8 +41,12 @@ import { isUuid } from "./util.ts";
  * Visits and relationships send here too (GOO-1122, 20261018000000_seal_requests_visits_relationships.sql):
  * a message with no events deletes nothing, and the seal after it seals the new Visit or relationship.
  *
- * Events with `applied_sync = false` belong to PR3's worker. This drain never touches them, and
- * reports `name_events_async_unhandled` once per process if it sees any.
+ * Events with `applied_sync = false` are the propagation switch's (GOO-1144 PR3): SQL logged them and
+ * propagated nothing. Once the applied events of the message are gone, name-events-async.ts applies
+ * them, oldest first: it expires insights for a departed part name and renames a person's prose,
+ * as SQL did. Nothing logs one before the switch migration, so until then that branch is dark.
+ * Where it applies an event other than exactly it reports `name_propagation_drift` with a reason,
+ * and a failed pass `name_propagation_async_failed` with the failure's code, each once per process.
  *
  * Codes only, everywhere: no user id, event id or name is logged or reported.
  */
@@ -68,10 +78,11 @@ function report(code: string, tags: Record<string, string> = {}): void {
   ]);
 }
 
-function reportOnce(code: string): void {
-  if (reported.has(code)) return;
-  reported.add(code);
-  report(code);
+function reportOnce(code: string, tags: Record<string, string> = {}): void {
+  const key = [code, ...Object.values(tags)].join(":");
+  if (reported.has(key)) return;
+  reported.add(key);
+  report(code, tags);
 }
 
 export interface RenameEventsApplied {
@@ -81,7 +92,7 @@ export interface RenameEventsApplied {
   persons: number;
   /** Applied events still there past the cap. */
   more: boolean;
-  /** Events left for PR3's worker (applied_sync = false). */
+  /** Events SQL left to the worker (applied_sync = false). */
   asyncPending: boolean;
 }
 
@@ -113,8 +124,20 @@ export async function applyRenameEvents(
   cap: number = RENAME_EVENTS_PER_MESSAGE,
   deps: ApplyRenameEventsDeps = {},
 ): Promise<RenameEventsApplied> {
-  // Read and keys outside the lock; nothing here writes.
-  const personEvents = await readPersonRenameEvents(db.sql, userId, cap);
+  // Read and keys outside the lock; nothing here writes. The window is chosen once: the oldest
+  // `cap` applied events of any kind. The person renames planned are the ones inside it, and the
+  // delete below removes exactly it, so a capped backlog never plans an event it does not delete.
+  const window: { id: string; entity_kind: string; change: string }[] = await db.sql`
+    select id::text as id, entity_kind, change from private.name_events
+     where user_id = ${userId}::uuid and applied_sync
+     order by id limit ${cap}
+  `;
+  const windowIds = window.map((e) => e.id);
+  const personEvents = await readPersonRenameEvents(
+    db.sql,
+    userId,
+    window.filter((e) => e.entity_kind === "person" && e.change === "rename").map((e) => e.id),
+  );
   const plan =
     personEvents.length === 0
       ? { rewrites: [], refused: [], read: [] }
@@ -126,13 +149,8 @@ export async function applyRenameEvents(
     if (raced > 0) throw new PersonRenameRacedError();
     const deleted: { id: string; entity_kind: string }[] = await tx`
       delete from private.name_events e
-       where e.user_id = ${userId}::uuid
-         and e.id in (select n.id from private.name_events n
-                       where n.user_id = ${userId}::uuid and applied_sync
-                         and (n.entity_kind <> 'person' or n.change <> 'rename' or n.id = any(${planned}::bigint[]))
-                       order by n.id
-                       limit ${cap})
-      returning e.id, e.entity_kind
+       where e.user_id = ${userId}::uuid and e.applied_sync and e.id = any(${windowIds}::bigint[])
+      returning e.id::text as id, e.entity_kind
     `;
     // Every planned event must have been there to delete. One gone means another drain of this
     // user applied it between the read and the lock, and the scope was read after its commit: the
@@ -158,6 +176,8 @@ export async function applyRenameEvents(
 export interface RenamePropagationDeps {
   /** sealAfterWork's own deps; integration tests inject a keyring. */
   readonly seal?: SealAfterWorkDeps;
+  /** The keyring both branches open and seal with; the shared one by default. */
+  readonly keyring?: Keyring;
 }
 
 /**
@@ -172,7 +192,7 @@ export async function drainRenamePropagation(deps: RenamePropagationDeps = {}): 
   await withLeases(queue, leases, async () => {
     for (const m of messages) {
       recordPass();
-      await timeJob(queue, m, length, () => propagateOne(m));
+      await timeJob(queue, m, length, () => propagateOne(m, deps.keyring));
       // After the commit, so the row the rename left unsealed is sealed now. A malformed id is skipped.
       await sealAfterWork(m.userId, deps.seal);
     }
@@ -181,7 +201,7 @@ export async function drainRenamePropagation(deps: RenamePropagationDeps = {}): 
 }
 
 /** One message, start to retire. A `return` before the retire leaves it for redelivery. */
-async function propagateOne(m: RenamePropagationMessage): Promise<void> {
+async function propagateOne(m: RenamePropagationMessage, keyring?: Keyring): Promise<void> {
   const queue = config.queues.renamePropagation;
   if (!isUuid(m.userId)) {
     // Poison by construction: no account to lock. Retired, never redelivered.
@@ -202,7 +222,7 @@ async function propagateOne(m: RenamePropagationMessage): Promise<void> {
   }
   let applied: RenameEventsApplied;
   try {
-    applied = await applyRenameEvents(m.userId);
+    applied = await applyRenameEvents(m.userId, RENAME_EVENTS_PER_MESSAGE, keyring ? { keyring } : {});
   } catch (err) {
     // Left for redelivery at the visibility timeout; the read_ct ceiling above bounds it.
     console.warn(
@@ -210,7 +230,25 @@ async function propagateOne(m: RenamePropagationMessage): Promise<void> {
     );
     return;
   }
-  if (applied.asyncPending) reportOnce("name_events_async_unhandled");
+  let asyncMore = false;
+  // After every applied event of the user is gone: the asynchronous ones were logged after them.
+  if (applied.asyncPending && !applied.more) {
+    let done: AsyncApplied;
+    try {
+      done = await applyAsyncNameEvents(db.sql, m.userId, { keyring: keyring ?? sharedKeyring() });
+    } catch (err) {
+      reportOnce(NAME_PROPAGATION_ASYNC_FAILED, { reason: failureCode(err) });
+      return;
+    }
+    for (const reason of done.drift) reportOnce(NAME_PROPAGATION_DRIFT, { reason });
+    if (done.deferred > 0) {
+      // A person's name did not open: its events were kept and counted. The message stays for
+      // redelivery, so the next try comes after the queue's backoff, not at once.
+      reportOnce(NAME_PROPAGATION_ASYNC_FAILED, { reason: "NameEventNameUnopenableError" });
+      return;
+    }
+    asyncMore = done.more;
+  }
   if (applied.persons > 0) {
     console.info(
       JSON.stringify({
@@ -221,7 +259,7 @@ async function propagateOne(m: RenamePropagationMessage): Promise<void> {
       }),
     );
   }
-  if (applied.more) {
+  if (applied.more || asyncMore) {
     // More than one message's worth. RE-SENT rather than left: a fresh {user_id} at read_ct 0,
     // retiring this one in the same transaction (handOffMessage), so the rest drains on the next
     // pass instead of after a visibility timeout, and a long backlog never reaches the poison ceiling.
@@ -236,7 +274,8 @@ async function propagateOne(m: RenamePropagationMessage): Promise<void> {
 }
 
 /**
- * Re-sends one message for each user whose oldest applied event is older than
+ * Re-sends one message for each user whose oldest pending event (applied, or an unapplied rename or
+ * delete: 'verify' is no drain's) is older than
  * NAME_EVENT_RESEND_AFTER_SECONDS and who has no message queued (leased or delayed copies count),
  * oldest first, at most `limit`. A rename trigger's failed send, and a poison retire, end here.
  * Answers how many it sent.
@@ -251,7 +290,7 @@ export async function resendStrandedNameEvents(limit: number = NAME_EVENT_RESEND
     with stranded as (
       select e.user_id, min(e.id) as first_id
         from private.name_events e
-       where e.applied_sync and e.created_at < now() - make_interval(secs => ${NAME_EVENT_RESEND_AFTER_SECONDS})
+       where (e.applied_sync or e.change in ('rename', 'delete')) and e.created_at < now() - make_interval(secs => ${NAME_EVENT_RESEND_AFTER_SECONDS})
        group by e.user_id
     )
     select s.user_id
@@ -275,7 +314,7 @@ async function resendUnderAccountLock(userId: string): Promise<boolean> {
     const rows: { msg_id: number }[] = await tx`
       select pgmq.send(${config.queues.renamePropagation}, jsonb_build_object('user_id', ${userId}::uuid)) as msg_id
        where exists (select 1 from private.name_events e
-                      where e.user_id = ${userId}::uuid and e.applied_sync
+                      where e.user_id = ${userId}::uuid and (e.applied_sync or e.change in ('rename', 'delete'))
                         and e.created_at < now() - make_interval(secs => ${NAME_EVENT_RESEND_AFTER_SECONDS}))
          and not exists (select 1 from pgmq.q_rename_propagation q
                           where public.pgmq_payload(q.message)->>'user_id' = ${userId})
@@ -284,14 +323,14 @@ async function resendUnderAccountLock(userId: string): Promise<boolean> {
   });
 }
 
-/** The age of the oldest applied event, and how many are past the backlog bar. */
+/** The age of the oldest pending event, and how many are past the backlog bar. */
 async function nameEventBacklog(): Promise<{ oldestSeconds: number | null; stale: number }> {
   const rows: { oldest_seconds: number | string | null; stale: number | string }[] = await db.sql`
     select extract(epoch from now() - min(created_at))::float8 as oldest_seconds,
            count(*) filter (where created_at < now() - make_interval(secs => ${NAME_EVENT_BACKLOG_AFTER_SECONDS}))::int
              as stale
-      from private.name_events
-     where applied_sync
+      from private.name_events e
+     where (e.applied_sync or e.change in ('rename', 'delete'))
   `;
   const oldest = rows[0]?.oldest_seconds;
   return { oldestSeconds: oldest === null || oldest === undefined ? null : Number(oldest), stale: Number(rows[0]?.stale ?? 0) };
@@ -302,10 +341,10 @@ let lastBacklogReportAt = Number.NEGATIVE_INFINITY;
 
 /**
  * The poll loop's call: at most once a NAME_EVENT_SWEEP_MS, re-sends stranded users' messages and
- * reports `name_events_backlog` (code and count only) while the oldest applied event is older than
+ * reports `name_events_backlog` (code and count only) while the oldest pending event is older than
  * NAME_EVENT_BACKLOG_AFTER_SECONDS. Never throws. Both queries read a table the drain keeps near
- * empty. Only applied events count: PR1b leaves async ones alone, so they would re-send and alarm
- * forever (PR3 widens both).
+ * empty. Pending is applied, or an unapplied rename or delete (GOO-1144 PR3): a 'verify' event is no
+ * drain's, so it would re-send and alarm forever.
  */
 export async function sweepStrandedNameEvents(nowMs: number = Date.now()): Promise<number> {
   if (nowMs - lastSweepAt < NAME_EVENT_SWEEP_MS) return 0;

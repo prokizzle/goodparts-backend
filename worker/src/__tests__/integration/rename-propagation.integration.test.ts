@@ -15,7 +15,8 @@ import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
 /**
  * GOO-1031 (decision 031 step 10, PR1b): a part renamed with plain SQL logs an applied event and
  * sends {user_id} (20261017000100_name_events.sql); one drain deletes the event, retires the
- * message and reseals the renamed row, and leaves an applied_sync = false event to PR3.
+ * message and reseals the renamed row. An applied_sync = false event, which only the propagation
+ * switch logs, is applied after it (GOO-1144 PR3; name-events-async.integration.test.ts has that branch).
  */
 describeDb("rename_propagation drain (real database)", () => {
   let fx: Fixture;
@@ -110,7 +111,7 @@ describeDb("rename_propagation drain (real database)", () => {
     expect((await partName()).name_enc).toBeNull();
   });
 
-  it("leaves an applied_sync = false event untouched, and still deletes the applied one", async () => {
+  it("deletes the applied event, then applies the applied_sync = false one after it", async () => {
     await sql`
       insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, applied_sync)
       values (${fx.userId}, ${fx.userId}, 'part', ${partId}, 'rename', false)
@@ -118,17 +119,15 @@ describeDb("rename_propagation drain (real database)", () => {
     await rename("Synthetic Gardener");
     expect(await events()).toHaveLength(2);
 
-    await drainRenamePropagation({ seal: sealing() });
+    await drainRenamePropagation({ seal: sealing(), keyring });
 
-    const left = await events();
-    expect(left).toHaveLength(1);
-    expect(left[0]?.applied_sync).toBe(false);
+    expect(await events()).toEqual([]);
     expect(await queued()).toEqual([]);
   });
 
   // PR2's person branch: nothing logs a person event until PR3, so the event is written here as
   // PR3's trigger will write it, beside a person renamed with plain SQL (rule A drops its seal).
-  it("drains an applied person event and reseals the renamed person; leaves an async one to PR3", async () => {
+  it("drains an applied person event and reseals the renamed person, then the async one after it", async () => {
     const [person] = await sql<{ id: string }[]>`
       insert into public.persons (user_id, name, canonical_name, kind, frequency)
       values (${fx.userId}, 'Synthetic Ondine', 'synthetic_ondine', 'person', 1) returning id
@@ -142,11 +141,9 @@ describeDb("rename_propagation drain (real database)", () => {
     `;
     await sql`select pgmq.send('rename_propagation', jsonb_build_object('user_id', ${fx.userId}::uuid))`;
 
-    expect(await drainRenamePropagation({ seal: sealing() })).toBe(1);
+    expect(await drainRenamePropagation({ seal: sealing(), keyring })).toBe(1);
 
-    const left = await events();
-    expect(left).toHaveLength(1);
-    expect(left[0]?.applied_sync).toBe(false);
+    expect(await events()).toEqual([]);
     const [row] = await sql<{ name_enc: Uint8Array | null }[]>`select name_enc from public.persons where id = ${person!.id}`;
     const keys = await keyring.currentKeys(fx.userId);
     expect(openText(keys, { table: "persons", column: "name" }, row!.name_enc!)).toBe("Synthetic Marlow");

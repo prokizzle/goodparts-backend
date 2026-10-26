@@ -1,5 +1,77 @@
 # Changelog
 
+## 2026-10-24 — The rename drain can apply what SQL leaves to it (GOO-1144 PR3a, encryption 10/17)
+
+- Worker only, no migration. Until the propagation switch (PR3b, Nick decides its shape), every
+  name event stays `applied_sync` and SQL stays the authority, so the new branch is dark.
+- `name-events-async.ts`: the rename drain's asynchronous branch. After a user's applied events are
+  gone, it takes their oldest unapplied `rename` and `delete` events (at most 20 a message), opens
+  each old name under the event's `key_user_id` keys (never a new key), plans outside any lock, and
+  writes every plan in one transaction under `lock_account_for_write`, each a compare-and-set, then
+  deletes the events.
+  - Under the lock, before any write, nothing the plan read may have moved: every insight an exact
+    expiry scanned (matched or not) by row version, with no unexpired insight added since the scan,
+    and every plaintext row the person scopes read (null and unchanged values included, person rows
+    too) by row version. A move rolls the pass back and plans it again, at most 3 times
+    (`PLAN_ATTEMPTS`), each from a fresh read of the events (one another drain applied is not
+    planned again), so a synthesis or summarizePersons write after planning is renamed or expired,
+    never skipped with its event deleted. An exact scan that found no insight still counts as a
+    scan: an insight added before the lock stops it.
+  - A person rename is never deleted with its prose untouched because a name could not be read:
+    - a person row a claim moved and its rekey has not resealed yet (`claim_sealed_reowns`; its
+      name is still under the source's key) defers the pass with `PersonRenameDeferredError`, as
+      the applied branch does;
+    - a person whose name has a key that does not open it is set aside alone: its events stay and
+      each counts an attempt, the rest of the batch applies, and the drain leaves the message for
+      redelivery (`deferred`, reported as `NameEventNameUnopenableError`).
+    - `attempts` counts only those deliveries, per event. A shared cause (keys unavailable, a race,
+      a claim's pending reseal, a database error) sets `last_error_code` and counts against no
+      event, so it cannot spend a rename's budget. An unopenable name is applied as drift
+      (`unopenable_name`) only on its own `UNOPENABLE_NAME_ATTEMPTS`th (6th) delivery, so it never
+      stalls the queue for ever.
+  - Several people's renames compose in event order on one working value per cell, into one
+    compare-and-set per cell, as SQL's successive `propagate_person_rename` calls did. Two people
+    named in the same prose no longer plan two writes from one first value, the second of which
+    raced the first on every retry.
+  - A part description rewritten by a person rename keeps its provenance: the parts writes run under
+    `app.description_provenance = 'carry'`, as `propagate_person_rename`'s parts update does
+    (20261009001000), so `parts_track_description_provenance` does not re-stamp a legacy description
+    as model-written, and so deletable with an entry.
+  - `readPersonRenameEvents` reads the person renames among the event ids its caller passes. Each
+    drain chooses its window once (the applied drain: its oldest `cap` events of any kind; the
+    async branch: its batch), plans the renames inside it, and deletes exactly it. So a capped
+    backlog of mixed events drains one window at a time, never planning an event it does not
+    delete and stalling on `PersonRenameRacedError`.
+  - Part rename, delete or merge-away: the insights naming the departed name expire, by
+    `names/expire-insights-naming.ts`, the port of `expire_insights_naming` (GOO-1146 B3's
+    sealed-only rule kept exactly). Pages of 200, at most 2000 insights an expiry; past that, or
+    with an old name no key opens, the event expires coarsely.
+  - Person rename: the plaintext prose is renamed by `names/propagate-person-rename.ts`, the port of
+    `propagate_person_rename` (mentions set outright, the person's summary, prompts aimed at the
+    person and at the parts of the person's entries, the entries' title, summary and cleaned
+    transcript, those parts' summary and description), and the sealed-only prose by
+    person-rename-sealed.ts, as the applied branch already does.
+  - Person delete: nothing, as SQL does nothing. `verify` events are left and reported.
+  - Keys that cannot be had now set `last_error_code`, counting no attempt, and the message is
+    redelivered.
+- `NAME_EXPIRY_MODE` (`exact`, released; or `coarse`, every unexpired insight of the user) in
+  `aws/runtime.json`; `deploy.mjs` refuses any other value. It changes insight expiry only.
+- Drift codes, once per process and by code only: `name_propagation_drift` (reason `old_name`,
+  `insight_cap` or `verify`) and `name_propagation_async_failed` (the failure's code).
+  `name_events_async_unhandled` is gone. The stranded-event re-send and the backlog report count
+  unapplied renames and deletes too.
+- Parity, on the local stack (PostgreSQL 17, ICU en-US, as production):
+  - `expire-naming-vectors.json` (172, written by the database through
+    `generate-expire-naming-vectors.ts`) and `expire-naming-parity.integration.test.ts`, which also
+    compares `lower()` over every code point and 400 random cases. JavaScript's lowering matches
+    Postgres's everywhere except the 55 code points Postgres's Unicode 15.1 does not assign, which
+    `pgLower` leaves as they are (`unassigned-in-postgres.ts`); final sigma, dotted capital I,
+    sharp s and combining marks agree.
+  - `propagate-person-rename-parity.integration.test.ts`: two accounts with the same journal, one
+    renamed by SQL and one by the port, seven rename shapes, every value in reach and out of it.
+- `readPersonRenameEvents` takes an `applied` flag. The sealed-read guard lists the port's plaintext
+  reads as `dual`; the decryption allowlist names `name-events-async.ts`.
+
 ## 2026-10-24 — Merge snapshots get the nested sealed form, then lose their plaintext (GOO-1036 blocker c)
 
 - New admin route `POST /admin/backfill-merge-snapshots` (`sealing/merge-snapshot-backfill.ts`,
@@ -34,6 +106,28 @@
 - `claim-snapshots.ts` exports the nested-row helpers it already had, so both passes read a
   snapshot the same way. The decryption allowlist names the new module, with its reason.
 
+## 2026-10-24 — The vault reads the delete review's facts (GOO-1034 PR5a, encryption 13/17)
+
+- New read `GET /vault/v1/review-facts?part_ids=<csv>&person_ids=<csv>`, for the review after a
+  single-entry delete (GOO-1041). The app's `entryDeleteReviewReads.ts` read these columns
+  straight from PostgREST, the last app select of journal content outside the vault.
+  - It answers `{parts: [{id, name, has_description, description_set_by,
+    description_model_written_at}], persons: [{id, name, name_aliases, kind,
+    relationship_set_by}]}`.
+  - Names, the description and aliases go through the sealed codec, so sealed-only rows read
+    opened.
+  - The description is opened only to answer `has_description`; its text never leaves the vault.
+- Each list is up to 100 uuids (`VAULT_LIMITS.reviewIdsMax`), deduplicated and lowercased. Absent
+  or empty is none, and asks PostgREST nothing. Any member that is not a uuid, a list named twice,
+  or another parameter is 400.
+- Scoped like every vault read: the caller's own JWT and `user_id = sub`, so another account's id
+  is simply absent from the answer.
+- Link counts, relationship verdicts and suggestion links hold no content and stay the app's own
+  reads.
+- Comments and test names that pointed at app symbols GOO-1034 PR4 removed (`ENTRIES_SELECT`,
+  `writtenInFilter`) now say the worker holds the definition.
+- No migration. The app port follows once this deploys. Deploying waits for the GOO-1143 watch
+  and the SSM drift read first.
 ## 2026-10-24 — The vault reads the delete review's facts (GOO-1034 PR5a, encryption 13/17)
 
 - New read `GET /vault/v1/review-facts?part_ids=<csv>&person_ids=<csv>`, for the review after a

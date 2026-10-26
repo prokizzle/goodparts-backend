@@ -472,6 +472,15 @@ describe("runtime secrets and provider contract", () => {
       );
     }
   });
+  it("releases the name expiry exact, and refuses a mode the worker would not read (GOO-1144 PR3)", () => {
+    expect(runtime.environment.NAME_EXPIRY_MODE).toBe("exact");
+    for (const mode of ["exact", "coarse"]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, NAME_EXPIRY_MODE: mode } })).not.toThrow();
+    }
+    for (const mode of ["Coarse", "all", ""]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, NAME_EXPIRY_MODE: mode } })).toThrow(/NAME_EXPIRY_MODE/);
+    }
+  });
   it("preserves existing secret mounts, Bedrock-only routing, and vendor erasure configuration", () => {
     const old = readFileSync(new URL("../service.yaml", import.meta.url), "utf8");
     const names = [...old.matchAll(/secretKeyRef:\s*\n\s*name:\s*(\w+)/g)].map(m => m[1]);

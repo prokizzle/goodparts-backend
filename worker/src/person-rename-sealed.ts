@@ -146,10 +146,17 @@ export interface PersonRenamePlan {
 }
 
 /**
- * The user's applied person rename events among the first `cap` applied events, in id order, each
- * with the old name of the person's next rename event, whether or not that one is within the cap.
+ * The person rename events among `ids`, in id order, each with the old name of the person's next
+ * rename event, whether or not that one is among `ids`. The caller chooses the window once (the
+ * applied drain: its first `cap` events of any kind; the async branch: its batch) and passes the
+ * same ids here and to its delete, so what is planned and what is deleted can never differ.
  */
-export async function readPersonRenameEvents(db: Db, userId: string, cap: number): Promise<PersonRenameEvent[]> {
+export async function readPersonRenameEvents(
+  db: Db,
+  userId: string,
+  ids: readonly string[],
+): Promise<PersonRenameEvent[]> {
+  if (ids.length === 0) return [];
   const rows: {
     id: string;
     entity_id: string;
@@ -163,8 +170,8 @@ export async function readPersonRenameEvents(db: Db, userId: string, cap: number
     select e.id::text as id, e.entity_id::text as entity_id, e.key_user_id::text as key_user_id, e.old_name, e.old_name_enc,
            next.old_name as next_old_name, next.old_name_enc as next_old_name_enc, next.key_user_id::text as next_key_user_id
       from (select * from private.name_events n
-             where n.user_id = ${userId}::uuid and n.applied_sync
-             order by n.id limit ${cap}) e
+             where n.user_id = ${userId}::uuid and n.id = any(${ids}::bigint[])
+               and n.entity_kind = 'person' and n.change = 'rename') e
       left join lateral (
         select n.old_name, n.old_name_enc, n.key_user_id from private.name_events n
          where n.user_id = e.user_id and n.entity_kind = 'person' and n.change = 'rename'

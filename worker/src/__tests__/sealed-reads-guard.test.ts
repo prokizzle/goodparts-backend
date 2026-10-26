@@ -154,6 +154,17 @@ const ALLOWED: readonly (readonly [string, Reason])[] = [
   // step 15 drops the column, the plaintext canonical name (rows not sealed yet have no index).
   ["stages/suggest-parts.ts predicate canonical_name", "dual"],
   ["stages/suggest-parts.ts predicate canonical_name", "dual"],
+  // The asynchronous person rename's plaintext arm (GOO-1144 PR3) reads the plaintext prose that
+  // propagate_person_rename rewrote, to rewrite it the same way; person-rename-sealed.ts is its
+  // sealed arm. Both go when step 15 drops the plaintext columns.
+  ["names/propagate-person-rename.ts select name", "dual"],
+  ["names/propagate-person-rename.ts select summary", "dual"],
+  ["names/propagate-person-rename.ts select title", "dual"],
+  ["names/propagate-person-rename.ts select summary", "dual"],
+  ["names/propagate-person-rename.ts select cleaned_transcript", "dual"],
+  ["names/propagate-person-rename.ts select summary", "dual"],
+  ["names/propagate-person-rename.ts select description", "dual"],
+  ["names/propagate-person-rename.ts select text", "dual"],
 ];
 
 function key(file: string, f: Finding): string {

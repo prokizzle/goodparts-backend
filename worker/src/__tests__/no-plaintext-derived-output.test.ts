@@ -24,6 +24,9 @@ import { describe, expect, it } from "vitest";
  *   The person-rename rewrite, person-rename-sealed.ts (GOO-1156), opens a sealed-only value only
  *   to rename the person in it and seal it again under the same key version, writes nothing but
  *   sealed values, and reports refusals by table and column only.
+ *   The rename drain's asynchronous branch, name-events-async.ts (GOO-1144 PR3), opens an event's
+ *   old name only to match insights by it or rename prose by it, as SQL did with the plaintext name;
+ *   it writes expiry times and renamed prose to the rows the name was in, and reports by code only.
  * - **The sealer core does not log.** sealer.ts and seal-values.ts handle plaintext bytes; they
  *   return counts and SQLSTATEs, and only hook.ts reports, by code.
  * - **Telemetry has no free text.** The `llm_calls` and `worker_job_runs` inserts write exactly
@@ -51,6 +54,7 @@ const DECRYPT_ALLOWLIST = [
   "person-rename-sealed.ts",
   "sealing/claim-snapshots.ts",
   "sealing/merge-snapshot-backfill.ts",
+  "name-events-async.ts",
 ];
 
 /** `import { ..., open, ... } from ".../crypto/field.ts"` or the crypto index. */

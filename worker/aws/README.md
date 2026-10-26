@@ -250,6 +250,13 @@ To switch to `apply`, only after `person_reconcile_drift` has stayed quiet on th
 
 To switch back, set `shadow` and release again. Both modes write the same rows.
 
+**Name expiry mode (decision 031 step 10, GOO-1144 PR3).** `NAME_EXPIRY_MODE` in `environment`
+decides how the rename drain's asynchronous branch expires insights for a departed part name, once
+the propagation switch hands part events to it. `exact` (the release value) is the port of
+`expire_insights_naming`, held to Postgres by its parity test. `coarse` expires every unexpired
+insight of the user instead: the fallback if exact parity fails or its evidence gate slips. It never
+changes how prose is renamed. A change is a release; `deploy.mjs` refuses any value but `exact` or
+`coarse`.
 **Rollback.** Removing these resources from the template deletes the alias, topic and rules,
 but leaves the key and table in place, because both are retained. A key scheduled for deletion
 can be recovered with `cancel-key-deletion` during its 30-day window.
@@ -298,7 +305,7 @@ no container environment. Its parameters are only `VpcId`, `PublicSubnetId`, `Wo
 and `AmiId`. The container's environment is fixed when it is created, so any change here is a
 code release.
 
-SSM holds 11 `SecureString` parameters under `/goodparts-worker/`. Their names match the 11 in
+SSM holds 12 `SecureString` parameters under `/goodparts-worker/`. Their names match the 12 in
 `secrets` exactly, and none is vault-specific. This was read from `describe-parameters`
 metadata, never values. The deployment role cannot call `ssm:DescribeParameters`.
 

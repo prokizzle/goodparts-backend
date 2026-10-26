@@ -22,6 +22,12 @@ export function validateRuntime(config) {
   if (mode !== undefined && mode !== 'shadow' && mode !== 'apply') {
     throw new Error('PERSON_RECONCILE_MODE must be shadow or apply');
   }
+  // The same for the asynchronous drain's insight expiry: anything but exactly "coarse" reads as
+  // exact (src/names/expire-insights-naming.ts), so a misspelt fallback would release exact (GOO-1144).
+  const expiry = config.environment?.NAME_EXPIRY_MODE;
+  if (expiry !== undefined && expiry !== 'exact' && expiry !== 'coarse') {
+    throw new Error('NAME_EXPIRY_MODE must be exact or coarse');
+  }
   // The worker mounts the vault only for exactly "true" (src/vault/config.ts): refuse a misspelt
   // flip rather than release with the vault silently off (GOO-1166).
   // GOO-1036 (c): strip removes merge snapshots' plaintext for good, so a misspelt flag must not

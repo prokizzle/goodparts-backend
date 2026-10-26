@@ -97,6 +97,11 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
   };
   const events = async () =>
     (await sql<{ n: number }[]>`select count(*)::int as n from private.name_events where user_id = ${fx.userId}::uuid`)[0]!.n;
+  /** The user's event ids, oldest first: the window a caller would pass. */
+  const eventIds = async () =>
+    (await sql<{ id: string }[]>`select id::text as id from private.name_events where user_id = ${fx.userId}::uuid order by id`).map(
+      (r) => r.id,
+    );
 
   it("renames every sealed-only value in the propagation's scope, under the row's key version", async () => {
     await rename("Robin Sample");
@@ -137,6 +142,48 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
     expect((await opened("entries", "cleaned_transcript", entryId)).opened).toBe("I met Kim Lee today");
   });
 
+  it("reads only the person renames among the ids it is given", async () => {
+    await sql`
+      insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, old_name, applied_sync)
+      values (${fx.userId}, ${fx.userId}, 'part', gen_random_uuid(), 'rename', 'Synthetic Part', true)
+    `;
+    await rename("Kim");
+    await rename("Kim Lee");
+    const ids = await eventIds();
+
+    const read = await readPersonRenameEvents(sql, fx.userId, ids.slice(0, 2));
+
+    // The part event is skipped; the second rename is outside the ids, but still names the first's destination.
+    expect(read.map((e) => e.id)).toEqual([ids[1]]);
+    expect(read[0]!.personId).toBe(personId);
+    expect(await readPersonRenameEvents(sql, fx.userId, [])).toEqual([]);
+  });
+
+  it("drains a backlog of mixed events under a small cap, one window at a time, never racing itself", async () => {
+    // Two part events older than the rename fill the first window: the drain must delete exactly
+    // them, not plan the rename that sits outside the window (the race Sentry found on #1209).
+    for (let i = 0; i < 2; i++) {
+      await sql`
+        insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, old_name, applied_sync)
+        values (${fx.userId}, ${fx.userId}, 'part', gen_random_uuid(), 'rename', 'Synthetic Part', true)
+      `;
+    }
+    await rename("Kim");
+    await sql`
+      insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, old_name, applied_sync)
+      values (${fx.userId}, ${fx.userId}, 'part', gen_random_uuid(), 'rename', 'Synthetic Part', true)
+    `;
+    expect(await events()).toBe(4);
+
+    await applyRenameEvents(fx.userId, 2, { keyring });
+    expect(await events()).toBe(2);
+    expect((await opened("persons", "summary", personId)).opened).toBe("Robin Example called; robin example again");
+
+    await applyRenameEvents(fx.userId, 2, { keyring });
+    expect(await events()).toBe(0);
+    expect((await opened("persons", "summary", personId)).opened).toBe("Kim called; Kim again");
+  });
+
   it("keeps each event's own destination when a chain is split across capped drains", async () => {
     await rename("Kim");
     await rename("Kim Lee");
@@ -172,7 +219,7 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
   it("writes nothing when a scoped row changed under the plan, even one it would not have rewritten", async () => {
     await setSealedOnly("parts", "description", partId, "no one is named here");
     await rename("Robin Sample");
-    const events = await readPersonRenameEvents(sql, fx.userId, 10);
+    const events = await readPersonRenameEvents(sql, fx.userId, await eventIds());
     const plan = await planPersonRenames(sql, keyring, fx.userId, events);
     expect(plan.rewrites.some((r) => r.table === "parts")).toBe(false);
     // The part row moves on (a claim reseal, say) after the plan read it.
@@ -194,7 +241,7 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
     await sql`update public.entries set cleaned_transcript = 'I met Robin Example today' where id = ${entryId}`;
     await setSealedOnly("parts", "description", partId, "no one is named here");
     await rename("Robin Sample");
-    const events = await readPersonRenameEvents(sql, fx.userId, 10);
+    const events = await readPersonRenameEvents(sql, fx.userId, await eventIds());
     const plan = await planPersonRenames(sql, keyring, fx.userId, events);
     expect(plan.rewrites).toEqual([]);
     expect(plan.read.some((r) => r.table === "parts")).toBe(true);
