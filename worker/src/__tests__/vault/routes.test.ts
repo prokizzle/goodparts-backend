@@ -92,7 +92,7 @@ describe("GET /vault/v1/entries", () => {
     expect(req.headers.apikey).toBe(ANON_KEY);
   });
 
-  it("mirrors the app's feed select list (journalEntryFeed.ts ENTRIES_SELECT), with the sealed siblings (GOO-1034)", () => {
+  it("holds the feed's select list, with the sealed siblings: the only definition since GOO-1034 PR4 removed the app's", () => {
     expect(ENTRIES_SELECT).toBe(
       "id,transcript,transcript_enc,cleaned_transcript,cleaned_transcript_enc,status,analysis_error,title,title_enc," +
         "mood_primary,mood_primary_enc,themes,themes_enc,summary,summary_enc,reflection,reflection_enc,key_version," +

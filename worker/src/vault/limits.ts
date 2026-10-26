@@ -31,6 +31,8 @@ export const VAULT_LIMITS = {
   sweepIntervalMs: 60_000,
   pageDefault: 50,
   pageMax: 100,
+  /** Ids one review-facts read may name per list: a single entry's parts or its persons. */
+  reviewIdsMax: 100,
   maxBodyBytes: 16 * 1024,
   /** A write's body: a transcript, a letter or a visit note (step 11). */
   maxWriteBodyBytes: 256 * 1024,

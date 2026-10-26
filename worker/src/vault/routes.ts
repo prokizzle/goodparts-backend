@@ -260,6 +260,8 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
     "/vault/v1/part-suggestion-runs": { GET: read(readOf(reads.suggestionRuns), ["source_kind"]) },
     "/vault/v1/system/edges": { GET: read(readOf(reads.systemEdges), ["part_id"]) },
     "/vault/v1/entries/written": { GET: read(readOf(reads.entriesWrittenIn), ["limit", "from", "to"]) },
+    // GOO-1034 PR5a: the review after a single-entry delete (entryDeleteReviewReads.ts).
+    "/vault/v1/review-facts": { GET: read(readOf(reads.reviewFacts), ["part_ids", "person_ids"]) },
     "/vault/v1/imports": { POST: write(writes.importEntries, "import") },
     "/vault/v1/export": { POST: { params: [], action: exportAccount, body: "empty", bucket: "export" } },
   };

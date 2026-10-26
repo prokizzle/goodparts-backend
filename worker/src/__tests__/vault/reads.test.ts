@@ -11,6 +11,8 @@ import {
   PARTS_SELECT,
   PERSON_APPEARANCES_SELECT,
   PERSONS_SELECT,
+  REVIEW_PARTS_SELECT,
+  REVIEW_PERSONS_SELECT,
   SUGGESTION_RUNS_SELECT,
   SUGGESTIONS_SELECT,
 } from "../../vault/queries.ts";
@@ -332,6 +334,100 @@ describe("GET /vault/v1/insights/:id", () => {
   });
 });
 
+describe("GET /vault/v1/review-facts (GOO-1034 PR5a)", () => {
+  const P1 = ID;
+  const P2 = ID2;
+  const M1 = "55555555-5555-4555-8555-555555555555";
+  const answers: Answer = (req) => {
+    if (req.url.pathname === "/rest/v1/parts") {
+      return {
+        status: 200,
+        body: [
+          { id: P1, name: "Plain Rowan", description: "a synthetic description", description_set_by: "user", description_model_written_at: null },
+          { id: P2, name: "Plain Ash", description: "   ", description_set_by: null, description_model_written_at: "2026-10-01T00:00:00Z" },
+        ],
+      };
+    }
+    if (req.url.pathname === "/rest/v1/persons") {
+      return { status: 200, body: [{ id: M1, name: "Plain Kit", name_aliases: ["Kit"], kind: "person", relationship_set_by: "model" }] };
+    }
+    return undefined;
+  };
+
+  it("reads each list by id and sub, and answers whether a part has a description, never the text", async () => {
+    const { get, requests } = rig(answers);
+    const res = await get(`/vault/v1/review-facts?part_ids=${P1.toUpperCase()},${P2},${P1}&person_ids=${M1}`);
+    expect(res.status).toBe(200);
+    expect(json(res)).toEqual({
+      parts: [
+        { id: P1, name: "Plain Rowan", description_set_by: "user", description_model_written_at: null, has_description: true },
+        { id: P2, name: "Plain Ash", description_set_by: null, description_model_written_at: "2026-10-01T00:00:00Z", has_description: false },
+      ],
+      persons: [{ id: M1, name: "Plain Kit", name_aliases: ["Kit"], kind: "person", relationship_set_by: "model" }],
+    });
+    expect(res.body).not.toContain("synthetic description");
+    const byTable = new Map(requests.map((r) => [r.url.pathname, params(r)]));
+    expect(byTable.get("/rest/v1/parts")).toEqual([
+      ["select", REVIEW_PARTS_SELECT],
+      ["id", `in.(${P1},${P2})`],
+      ["user_id", `eq.${USER_A}`],
+      ["order", "id"],
+    ]);
+    expect(byTable.get("/rest/v1/persons")).toEqual([
+      ["select", REVIEW_PERSONS_SELECT],
+      ["id", `in.(${M1})`],
+      ["user_id", `eq.${USER_A}`],
+      ["order", "id"],
+    ]);
+  });
+
+  it("opens sealed-only names, descriptions and aliases, and drops the sealed fields", async () => {
+    const sealed = "\\x00";
+    const { get } = rig((req) => {
+      if (req.url.pathname === "/rest/v1/parts") {
+        return {
+          status: 200,
+          body: [{ id: P1, name: null, name_enc: sealed, description: null, description_enc: sealed, key_version: 1,
+            description_set_by: null, description_model_written_at: null }],
+        };
+      }
+      return { status: 200, body: [{ id: M1, name: null, name_enc: sealed, name_aliases: null, name_aliases_enc: sealed,
+        key_version: 1, kind: null, relationship_set_by: null }] };
+    }, markingCodec);
+    expect(json(await get(`/vault/v1/review-facts?part_ids=${P1}&person_ids=${M1}`))).toEqual({
+      parts: [{ id: P1, name: "opened:name", description_set_by: null, description_model_written_at: null, has_description: true }],
+      persons: [{ id: M1, name: "opened:name", name_aliases: "opened:name_aliases", kind: null, relationship_set_by: null }],
+    });
+  });
+
+  it("asks nothing for a list it was not given, and another account's ids are simply absent", async () => {
+    const { get, requests } = rig();
+    expect(json(await get("/vault/v1/review-facts"))).toEqual({ parts: [], persons: [] });
+    expect(json(await get("/vault/v1/review-facts?part_ids=&person_ids="))).toEqual({ parts: [], persons: [] });
+    expect(requests).toHaveLength(0);
+    // RLS and the sub filter answer an id that is not the caller's with no row.
+    expect(json(await get(`/vault/v1/review-facts?person_ids=${M1}`))).toEqual({ parts: [], persons: [] });
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/persons"]);
+  });
+
+  it.each([
+    ["a member that is not a uuid", `part_ids=${P1},not-a-uuid`],
+    ["an empty member", `part_ids=${P1},`],
+    ["a list named twice", `person_ids=${M1}&person_ids=${M1}`],
+    ["more ids than one review names", `part_ids=${Array.from({ length: 101 }, () => P1).join(",")}`],
+    ["a parameter the route does not take", `part_ids=${P1}&select=*`],
+  ])("%s is 400 and calls nothing", async (_label, query) => {
+    const { get, requests } = rig();
+    expect((await get(`/vault/v1/review-facts?${query}`)).status).toBe(400);
+    expect(requests).toHaveLength(0);
+  });
+
+  it("takes as many ids as one review may name", async () => {
+    const { get } = rig();
+    expect((await get(`/vault/v1/review-facts?part_ids=${Array.from({ length: 100 }, () => P1).join(",")}`)).status).toBe(200);
+  });
+});
+
 describe("the new reads take no client-controlled query", () => {
   it.each([
     `/vault/v1/letters?part_id=${ID}&select=*`,
@@ -382,7 +478,7 @@ describe("GET /vault/v1/entries/written", () => {
   const FROM = "2026-10-01T00:00:00.000Z";
   const TO = "2026-10-08T00:00:00.000Z";
 
-  it("mirrors journalEntryFeed.ts writtenInFilter: takes by created_at, imports by occurred_at, enriched only", async () => {
+  it("takes by created_at, imports by occurred_at, enriched only (the definition since GOO-1034 PR4 removed the app's)", async () => {
     const { get, requests } = rig();
     await get(`/vault/v1/entries/written?from=${FROM}&to=${TO}&limit=20`);
     expect(params(only(requests))).toEqual([

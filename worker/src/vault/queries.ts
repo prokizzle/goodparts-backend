@@ -5,8 +5,9 @@
  *
  * The select lists mirror what the app reads today, so step 13 can move each reader to the
  * vault without changing the row shapes it maps:
- * - entries: apps/goodparts/src/supabase/journalEntryFeed.ts `ENTRIES_SELECT`; the detail
- *   adds journalLibrary.ts `loadEntryParts` and `loadEntryPersons` as aliased embeds.
+ * - entries: the feed's select list is defined here (`ENTRIES_SELECT`), since GOO-1034 PR4
+ *   removed the app's own copy (journalEntryFeed.ts); the detail adds the entry's parts and
+ *   persons (journalLibrary.ts `loadEntryParts`, `loadEntryPersons`) as aliased embeds.
  * - parts, persons: journalLibrary.ts `PART_COLUMNS`, `PERSON_COLUMNS`.
  * - insights: journalInsights.ts `INSIGHT_SELECT`, with its server-side expiry filter.
  * - prompts: journalPrompts.ts `loadPrompts` (open prompts only).
@@ -73,6 +74,17 @@ export const SUGGESTIONS_SELECT =
   "id,run_id,name,name_enc,role_category,description,description_enc,evidence,evidence_enc,key_version," +
   "existing_part_id,status,confidence";
 export const SUGGESTION_SHAPE: RowShape = { table: "part_suggestions", text: ["name", "description"], json: ["evidence"] };
+
+/**
+ * The review after a single-entry delete (GOO-1041, GOO-1034 PR5a): the facts the app decides it
+ * from, for the candidates the delete named. The description is read only to answer whether there
+ * is one; its text never leaves the vault.
+ */
+export const REVIEW_PARTS_SELECT =
+  "id,name,name_enc,description,description_enc,key_version,description_set_by,description_model_written_at";
+export const REVIEW_PART_SHAPE: RowShape = { table: "parts", text: ["name", "description"] };
+export const REVIEW_PERSONS_SELECT = "id,name,name_enc,name_aliases,name_aliases_enc,key_version,kind,relationship_set_by";
+export const REVIEW_PERSON_SHAPE: RowShape = { table: "persons", text: ["name"], json: ["name_aliases"] };
 
 /** journalImports.ts: the runs' state (a view, no content). */
 export const SUGGESTION_RUNS_SELECT = "run_id,state,entry_count,open_count,created_at,dismissed_at,source_kind";

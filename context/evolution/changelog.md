@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-24 — The vault reads the delete review's facts (GOO-1034 PR5a, encryption 13/17)
+
+- New read `GET /vault/v1/review-facts?part_ids=<csv>&person_ids=<csv>`, for the review after a
+  single-entry delete (GOO-1041). The app's `entryDeleteReviewReads.ts` read these columns
+  straight from PostgREST, the last app select of journal content outside the vault.
+  - It answers `{parts: [{id, name, has_description, description_set_by,
+    description_model_written_at}], persons: [{id, name, name_aliases, kind,
+    relationship_set_by}]}`.
+  - Names, the description and aliases go through the sealed codec, so sealed-only rows read
+    opened.
+  - The description is opened only to answer `has_description`; its text never leaves the vault.
+- Each list is up to 100 uuids (`VAULT_LIMITS.reviewIdsMax`), deduplicated and lowercased. Absent
+  or empty is none, and asks PostgREST nothing. Any member that is not a uuid, a list named twice,
+  or another parameter is 400.
+- Scoped like every vault read: the caller's own JWT and `user_id = sub`, so another account's id
+  is simply absent from the answer.
+- Link counts, relationship verdicts and suggestion links hold no content and stay the app's own
+  reads.
+- Comments and test names that pointed at app symbols GOO-1034 PR4 removed (`ENTRIES_SELECT`,
+  `writtenInFilter`) now say the worker holds the definition.
+- No migration. The app port follows once this deploys. Deploying waits for the GOO-1143 watch
+  and the SSM drift read first.
+
 ## 2026-10-25 — The edge functions reach Bedrock through the worker; no key at the edge (goodparts-2td)
 
 - Worker: a new route, `POST /llm/v1/invoke/<modelId>` (`src/llm-proxy/`), behind

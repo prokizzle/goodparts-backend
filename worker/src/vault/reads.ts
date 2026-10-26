@@ -20,6 +20,7 @@
  *   GET /vault/v1/persons/:id                one person
  *   GET /vault/v1/persons/:id/appearances    entry_persons             ?limit
  *   GET /vault/v1/entries/written            entries written in a range ?from&to&limit
+ *   GET /vault/v1/review-facts               parts, persons by id      ?part_ids&person_ids (csv)
  *
  * vault_system_edges attaches each endpoint's sealed values; this opens them back into the
  * candidate's plaintext fields (source_description and the rest), so the app's mapper runs its
@@ -28,7 +29,7 @@
 import { type FieldCodec, openRows, type RowShape } from "./codec.ts";
 import { decodeCursor, encodeCursor } from "./cursor.ts";
 import { invalidRequest, VaultHttpError } from "./errors.ts";
-import { parseLimit } from "./limits.ts";
+import { parseLimit, VAULT_LIMITS } from "./limits.ts";
 import type { PostgrestClient } from "./postgrest.ts";
 import {
   APPEARANCE_SHAPE,
@@ -48,6 +49,10 @@ import {
   PERSON_APPEARANCES_SELECT,
   PERSON_SHAPE,
   PERSONS_SELECT,
+  REVIEW_PART_SHAPE,
+  REVIEW_PARTS_SELECT,
+  REVIEW_PERSON_SHAPE,
+  REVIEW_PERSONS_SELECT,
   SUGGESTION_RUNS_SELECT,
   SUGGESTION_SHAPE,
   SUGGESTIONS_SELECT,
@@ -82,6 +87,7 @@ export interface ReadActions {
   readonly person: ReadAction;
   readonly personAppearances: ReadAction;
   readonly entriesWrittenIn: ReadAction;
+  readonly reviewFacts: ReadAction;
 }
 
 export const PROVENANCES = ["lived", "imported"] as const;
@@ -108,6 +114,18 @@ function uuidParam(params: URLSearchParams, name: string): string | null {
   if (value === null) return null;
   if (!UUID.test(value)) throw invalidRequest();
   return value.toLowerCase();
+}
+
+/**
+ * A comma-separated list of uuids, deduplicated and lowercased; absent or empty is none. More
+ * than `VAULT_LIMITS.reviewIdsMax`, or any member that is not a uuid, is 400.
+ */
+function uuidListParam(params: URLSearchParams, name: string): string[] {
+  const value = singleParam(params, name);
+  if (value === null || value === "") return [];
+  const ids = value.split(",");
+  if (ids.length > VAULT_LIMITS.reviewIdsMax || !ids.every((id) => UUID.test(id))) throw invalidRequest();
+  return [...new Set(ids.map((id) => id.toLowerCase()))];
 }
 
 /** A full ISO 8601 instant with an offset, as the feed's written-in ranges carry them (journalEntryFeed.ts). */
@@ -339,7 +357,10 @@ export function createReadActions(postgrest: PostgrestClient, codec: FieldCodec)
     return { items: await openRows(codec, PERSON_APPEARANCE_SHAPE, caller.sub, rows), next_cursor: null };
   };
 
-  /** journalEntryFeed.ts writtenInFilter: takes by created_at and imports by occurred_at, in [from, to). */
+  /**
+   * Lived takes by created_at and imports by occurred_at, in [from, to). The definition lives here
+   * since GOO-1034 PR4 removed the app's own (journalEntryFeed.ts writtenInFilter).
+   */
   const entriesWrittenIn: ReadAction = async ({ caller, params }) => {
     const limit = parseLimit(singleParam(params, "limit"));
     const from = JSON.stringify(instantParam(params, "from"));
@@ -361,6 +382,38 @@ export function createReadActions(postgrest: PostgrestClient, codec: FieldCodec)
     return { items: await openRows(codec, PART_NAME_ROW, caller.sub, rows), next_cursor: null };
   };
 
+  /**
+   * The facts the review after a single-entry delete is decided from (entryDeleteReviewReads.ts,
+   * GOO-1041): each named part's name, whether it has a description and who set it, and each named
+   * person's name, aliases, kind and who set its relationship. Scoped to the caller, so another
+   * account's id is simply not in the answer. The description is opened only to say whether there
+   * is one, and never returned. Link counts, verdicts and suggestions hold no content and stay
+   * the app's own reads.
+   */
+  const reviewFacts: ReadAction = async ({ caller, params }) => {
+    const partIds = uuidListParam(params, "part_ids");
+    const personIds = uuidListParam(params, "person_ids");
+    const byIds = (select: string, ids: readonly string[]): Array<[string, string]> => [
+      ["select", select],
+      ["id", `in.(${ids.join(",")})`],
+      ["user_id", `eq.${caller.sub}`],
+      ["order", "id"],
+    ];
+    const [partRows, personRows] = await Promise.all([
+      partIds.length === 0 ? [] : postgrest.select(caller.token, "parts", byIds(REVIEW_PARTS_SELECT, partIds)),
+      personIds.length === 0 ? [] : postgrest.select(caller.token, "persons", byIds(REVIEW_PERSONS_SELECT, personIds)),
+    ]);
+    const parts = await openRows(codec, REVIEW_PART_SHAPE, caller.sub, partRows);
+    const persons = await openRows(codec, REVIEW_PERSON_SHAPE, caller.sub, personRows);
+    return {
+      parts: parts.map((row) => {
+        const { description, ...rest } = row as Record<string, unknown>;
+        return { ...rest, has_description: typeof description === "string" && description.trim() !== "" };
+      }),
+      persons,
+    };
+  };
+
   return {
     insights,
     insight,
@@ -377,5 +430,6 @@ export function createReadActions(postgrest: PostgrestClient, codec: FieldCodec)
     person,
     personAppearances,
     entriesWrittenIn,
+    reviewFacts,
   };
 }
