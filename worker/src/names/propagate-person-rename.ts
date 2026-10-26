@@ -1,4 +1,4 @@
-import { replaceNameOccurrences } from "./replace-name-occurrences.ts";
+import { renamePersonOccurrences } from "./replace-name-occurrences.ts";
 
 /**
  * `public.propagate_person_rename` in TypeScript, its plaintext half (GOO-1144 PR3). SQL runs it
@@ -49,6 +49,11 @@ export interface PlainScope {
   readonly mentions: readonly PlainValue[];
   /** The person row's `summary`, when the person is there. */
   readonly personSummary: PlainValue | null;
+  /**
+   * The summaries of persons the person's mentions moved to while the rename waited (a merge's
+   * survivor, which may carry this person's summary under the old name, #1213).
+   */
+  readonly keptSummaries?: readonly PlainValue[];
   /** Prompts aimed at the person, and at the parts linked to the person's entries, by row. */
   readonly prompts: readonly { readonly value: PlainValue; readonly atPerson: boolean; readonly atPart: boolean }[];
   /** The linked entries' title, summary and cleaned_transcript. */
@@ -79,6 +84,16 @@ export function transitionApplies(t: Transition): boolean {
 export interface PlainStep {
   readonly scope: PlainScope;
   readonly transition: Transition;
+  /**
+   * The person's names after this rename: later destinations, and the current name. Prose already
+   * reading one of them is kept (renamePersonOccurrences), however many renames are pending.
+   */
+  readonly later?: readonly string[];
+}
+
+/** For each transition, the person's names after it: the later destinations, then `current`. */
+export function laterNames(transitions: readonly Transition[], current: string | null = null): string[][] {
+  return transitions.map((_, i) => [...transitions.slice(i + 1).map((t) => t.to), ...(current === null ? [] : [current])]);
 }
 
 const cellKey = (v: PlainValue) => `${v.table}:${v.rowId}:${v.column}`;
@@ -106,12 +121,15 @@ export function composePlaintextPropagation(steps: readonly PlainStep[]): PlainR
     const c = cell(v);
     c.current = f(c.current);
   };
-  for (const { scope, transition: t } of steps) {
+  for (const { scope, transition: t, later = [] } of steps) {
     if (!transitionApplies(t)) continue;
-    const replace = (value: string | null) => replaceNameOccurrences(value, t.from, t.to);
+    // Not replace_name_occurrences itself: text already reading this or a later name of the person is
+    // kept, since the drain runs after other writers may have used it (renamePersonOccurrences).
+    const replace = (value: string | null) => renamePersonOccurrences(value, t.from, t.to, later);
     // Set outright: this rename's new name.
     for (const m of scope.mentions) rewrite(m, () => t.to);
     if (scope.personSummary) rewrite(scope.personSummary, replace);
+    for (const v of scope.keptSummaries ?? []) rewrite(v, replace);
     for (const v of scope.hasEntries ? scope.entryValues : []) rewrite(v, replace);
     for (const v of scope.hasEntries && scope.hasParts ? scope.partValues : []) rewrite(v, replace);
     for (const p of scope.prompts) {
@@ -131,8 +149,9 @@ export function composePlaintextPropagation(steps: readonly PlainStep[]): PlainR
  * The rewrites `transitions`, applied in order to one person's `scope`, make. Pure: the caller
  * reads the scope and writes the result. A value that ends where it began is not rewritten.
  */
-export function planPlaintextPropagation(scope: PlainScope, transitions: readonly Transition[]): PlainRewrite[] {
-  return composePlaintextPropagation(transitions.map((transition) => ({ scope, transition })));
+export function planPlaintextPropagation(scope: PlainScope, transitions: readonly Transition[], current: string | null = null): PlainRewrite[] {
+  const later = laterNames(transitions, current);
+  return composePlaintextPropagation(transitions.map((transition, i) => ({ scope, transition, later: later[i] })));
 }
 
 /**
@@ -161,8 +180,18 @@ const values = (table: PlainTable, columns: readonly string[], rows: readonly Re
 const versions = (table: PlainTable, rows: readonly Record<string, unknown>[]): PlainRowVersion[] =>
   rows.map((r) => ({ table, rowId: r.id as string, xmin: r.xmin as string }));
 
-/** Read the person's scope, as propagate_person_rename reaches it. */
-export async function readPlainScope(db: Db, userId: string, personId: string): Promise<PlainScope> {
+/**
+ * Read the person's scope, as propagate_person_rename reaches it. `keptEntryIds` are entries the
+ * person's mentions left after the rename (a delete, a merge), which SQL's synchronous rename had
+ * already renamed: they are in scope as linked entries are.
+ */
+export async function readPlainScope(
+  db: Db,
+  userId: string,
+  personId: string,
+  keptEntryIds: readonly string[] = [],
+  keptPersonIds: readonly string[] = [],
+): Promise<PlainScope> {
   const mentions: { id: string; xmin: string; name: string | null; entry_id: string | null }[] = await db`
     select id::text as id, xmin::text as xmin, name, entry_id::text as entry_id from public.entry_persons
      where person_id = ${personId}::uuid and user_id = ${userId}::uuid
@@ -170,7 +199,15 @@ export async function readPlainScope(db: Db, userId: string, personId: string): 
   const [person] = await db`
     select id::text as id, xmin::text as xmin, summary from public.persons where id = ${personId}::uuid and user_id = ${userId}::uuid
   `;
-  const entryIds = [...new Set(mentions.map((m) => m.entry_id).filter((id): id is string => id !== null))];
+  const entryIds = [...new Set([...mentions.map((m) => m.entry_id).filter((id): id is string => id !== null), ...keptEntryIds])];
+  const survivorIds = [...new Set(keptPersonIds)].filter((id) => id !== personId);
+  const survivors: Record<string, unknown>[] =
+    survivorIds.length === 0
+      ? []
+      : await db`
+          select id::text as id, xmin::text as xmin, summary from public.persons
+           where id = any(${survivorIds}::uuid[]) and user_id = ${userId}::uuid
+        `;
   const entries: Record<string, unknown>[] =
     entryIds.length === 0
       ? []
@@ -213,6 +250,7 @@ export async function readPlainScope(db: Db, userId: string, personId: string): 
       atPerson: p.at_person === true,
       atPart: p.at_part === true,
     })),
+    keptSummaries: values("persons", ["summary"], survivors),
     entryValues: values("entries", ["title", "summary", "cleaned_transcript"], entries),
     partValues: values("parts", ["summary", "description"], parts),
     hasEntries: entryIds.length > 0,
@@ -220,6 +258,7 @@ export async function readPlainScope(db: Db, userId: string, personId: string): 
     rows: [
       ...versions("entry_persons", mentions),
       ...(person ? versions("persons", [person]) : []),
+      ...versions("persons", survivors),
       ...versions("entries", entries),
       ...versions("parts", parts),
       ...versions("prompts", prompts),

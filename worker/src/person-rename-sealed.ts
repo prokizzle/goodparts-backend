@@ -2,7 +2,8 @@ import { FieldOpenError } from "./crypto/errors.ts";
 import { open, readKeyVersion, sealVerified } from "./crypto/field.ts";
 import type { Keyring } from "./crypto/keyring.ts";
 import type { KeySet } from "./crypto/keyset.ts";
-import { replaceNameOccurrences } from "./names/replace-name-occurrences.ts";
+import { laterNames } from "./names/propagate-person-rename.ts";
+import { renamePersonOccurrences } from "./names/replace-name-occurrences.ts";
 import { captureError } from "./sentry.ts";
 
 /**
@@ -73,12 +74,24 @@ export interface PersonRenameEvent {
   readonly nextOldNameEnc: Uint8Array | null;
   /** Whose key sealed nextOldNameEnc; null for the last event. */
   readonly nextKeyUserId: string | null;
+  /**
+   * This rename's destination as logged with it (20261026000100), under keyUserId's key like the old
+   * name; null for an event logged before that migration, whose destination is read as before.
+   */
+  readonly newName: string | null;
+  readonly newNameEnc: Uint8Array | null;
+  /** Entries whose mention of the person left it while the event waited: in its scope still. */
+  readonly scopeEntryIds: readonly string[];
+  /** Persons those mentions moved to (a merge's survivor): their summary is in its scope too. */
+  readonly scopePersonIds: readonly string[];
 }
 
 /** One rename as SQL applied it: `from` to `to`, in event order. */
 interface Transition {
   readonly from: string;
   readonly to: string;
+  /** The person's names after it (later destinations, the current name): prose reading one is kept. */
+  readonly later?: readonly string[];
 }
 
 interface SealedOnlyValue {
@@ -93,8 +106,11 @@ interface SealedOnlyValue {
 interface PersonScope {
   readonly name: string | null;
   readonly nameEnc: Uint8Array | null;
-  /** The person row's version as read: its sealed name is opened, so it counts as read too. */
-  readonly personXmin: string;
+  /**
+   * The person row's version as read: its sealed name is opened, so it counts as read too. Null when
+   * the person is gone (deleted or merged away after the rename) and only kept entries are in scope.
+   */
+  readonly personXmin: string | null;
   readonly values: readonly SealedOnlyValue[];
 }
 
@@ -119,7 +135,7 @@ export function rowVersionsOf(scopes: Iterable<readonly [string, PersonScope]>):
     if (!read.has(key)) read.set(key, row);
   };
   for (const [personId, scope] of scopes) {
-    note({ table: "persons", rowId: personId, xmin: scope.personXmin });
+    if (scope.personXmin !== null) note({ table: "persons", rowId: personId, xmin: scope.personXmin });
     for (const v of scope.values) note({ table: v.table, rowId: v.rowId, xmin: v.xmin });
   }
   return [...read.values()];
@@ -166,8 +182,14 @@ export async function readPersonRenameEvents(
     next_old_name: string | null;
     next_old_name_enc: Uint8Array | null;
     next_key_user_id: string | null;
+    new_name: string | null;
+    new_name_enc: Uint8Array | null;
+    scope_entry_ids: string[] | null;
+    scope_person_ids: string[] | null;
   }[] = await db`
     select e.id::text as id, e.entity_id::text as entity_id, e.key_user_id::text as key_user_id, e.old_name, e.old_name_enc,
+           e.new_name, e.new_name_enc, e.scope_entry_ids::text[] as scope_entry_ids,
+           e.scope_person_ids::text[] as scope_person_ids,
            next.old_name as next_old_name, next.old_name_enc as next_old_name_enc, next.key_user_id::text as next_key_user_id
       from (select * from private.name_events n
              where n.user_id = ${userId}::uuid and n.id = any(${ids}::bigint[])
@@ -190,6 +212,10 @@ export async function readPersonRenameEvents(
     nextOldName: r.next_old_name,
     nextOldNameEnc: r.next_old_name_enc,
     nextKeyUserId: r.next_key_user_id,
+    newName: r.new_name,
+    newNameEnc: r.new_name_enc,
+    scopeEntryIds: r.scope_entry_ids ?? [],
+    scopePersonIds: r.scope_person_ids ?? [],
   }));
 }
 
@@ -218,17 +244,27 @@ async function sealedOnlyIn(db: Db, userId: string, table: ScopeTable, ids: read
   );
 }
 
-/** One person's current name and the sealed-only values in their rename's scope. Null when the person is gone. */
-async function readScope(db: Db, userId: string, personId: string): Promise<PersonScope | null> {
+/**
+ * One person's current name and the sealed-only values in their rename's scope: the entries their
+ * mentions link, and `keptEntryIds`, the entries those mentions left after the rename (a delete or a
+ * merge). Null when the person is gone and nothing was kept.
+ */
+async function readScope(
+  db: Db,
+  userId: string,
+  personId: string,
+  keptEntryIds: readonly string[],
+  keptPersonIds: readonly string[],
+): Promise<PersonScope | null> {
   const [person] = await db`
     select name, name_enc, xmin::text as xmin from public.persons where id = ${personId}::uuid and user_id = ${userId}::uuid
   `;
-  if (!person) return null;
+  if (!person && keptEntryIds.length === 0 && keptPersonIds.length === 0) return null;
   const entries: { id: string }[] = await db`
     select distinct entry_id::text as id from public.entry_persons
      where person_id = ${personId}::uuid and user_id = ${userId}::uuid and entry_id is not null
   `;
-  const entryIds = entries.map((e) => e.id);
+  const entryIds = [...new Set([...entries.map((e) => e.id), ...keptEntryIds])];
   const parts: { id: string }[] =
     entryIds.length === 0
       ? []
@@ -237,14 +273,15 @@ async function readScope(db: Db, userId: string, personId: string): Promise<Pers
            where entry_id = any(${entryIds}::uuid[]) and user_id = ${userId}::uuid and part_id is not null
         `;
   const values = [
-    ...(await sealedOnlyIn(db, userId, "persons", [personId])),
+    // The person's own summary, and a merge survivor's, which may carry it (#1213).
+    ...(await sealedOnlyIn(db, userId, "persons", [...new Set([personId, ...keptPersonIds])])),
     ...(await sealedOnlyIn(db, userId, "entries", entryIds)),
     ...(await sealedOnlyIn(db, userId, "parts", parts.map((p) => p.id))),
   ];
   return {
-    name: person.name as string | null,
-    nameEnc: (person.name_enc as Uint8Array | null) ?? null,
-    personXmin: person.xmin as string,
+    name: person ? (person.name as string | null) : null,
+    nameEnc: person ? ((person.name_enc as Uint8Array | null) ?? null) : null,
+    personXmin: person ? (person.xmin as string) : null,
     values,
   };
 }
@@ -294,8 +331,14 @@ export async function planPersonRenames(
   const byPerson = new Map<string, PersonRenameEvent[]>();
   for (const e of events) byPerson.set(e.personId, [...(byPerson.get(e.personId) ?? []), e]);
   const scopes = new Map<string, PersonScope>();
-  for (const personId of byPerson.keys()) {
-    const scope = await readScope(db, userId, personId);
+  for (const [personId, list] of byPerson) {
+    const scope = await readScope(
+      db,
+      userId,
+      personId,
+      list.flatMap((e) => e.scopeEntryIds),
+      list.flatMap((e) => e.scopePersonIds),
+    );
     if (scope !== null && scope.values.length > 0) scopes.set(personId, scope);
   }
   if (scopes.size === 0) return { rewrites: [], refused: [], read: [] };
@@ -326,6 +369,7 @@ export async function planPersonRenames(
   for (const personId of scopes.keys()) {
     for (const e of byPerson.get(personId) ?? []) {
       if (e.oldNameEnc) noteVersion(e.keyUserId, e.oldNameEnc);
+      if (e.newNameEnc) noteVersion(e.keyUserId, e.newNameEnc);
       if (e.nextOldNameEnc && e.nextKeyUserId !== null) noteVersion(e.nextKeyUserId, e.nextOldNameEnc);
     }
   }
@@ -345,8 +389,9 @@ export async function planPersonRenames(
     const nameOf = (enc: Uint8Array | null, plain: string | null, keyUser: string) =>
       enc ? openTextOrNull(oldNameKeys.get(keyUser) ?? new Map(), NAME, enc) : plain;
 
-    // Each person's transitions, in event order: an event's destination is the next event's old
-    // name, or the current name after the last. A person whose names do not open is refused whole.
+    // Each person's transitions, in event order: an event's destination is its own logged new name,
+    // else (an event from before 20261026000100) the next event's old name, or the current name after
+    // the last. A person whose names do not open is refused whole.
     const transitionsOf = new Map<string, Transition[]>();
     for (const [personId, scope] of scopes) {
       const current = nameOf(scope.nameEnc, scope.name, userId);
@@ -355,14 +400,22 @@ export async function planPersonRenames(
       for (const e of byPerson.get(personId) ?? []) {
         const hasNext = e.nextOldNameEnc !== null || e.nextOldName !== null;
         const from = nameOf(e.oldNameEnc, e.oldName, e.keyUserId);
-        const to = hasNext ? nameOf(e.nextOldNameEnc, e.nextOldName, e.nextKeyUserId ?? userId) : current;
+        const own = e.newNameEnc !== null || e.newName !== null;
+        const to = own
+          ? nameOf(e.newNameEnc, e.newName, e.keyUserId)
+          : hasNext
+            ? nameOf(e.nextOldNameEnc, e.nextOldName, e.nextKeyUserId ?? userId)
+            : current;
         if (from === null || to === null) {
           complete = false;
           break;
         }
         steps.push({ from, to });
       }
-      if (complete) transitionsOf.set(personId, steps);
+      if (complete) {
+        const later = laterNames(steps, current);
+        transitionsOf.set(personId, steps.map((step, i) => ({ ...step, later: later[i] })));
+      }
       else refused.set("persons.name", NAME);
     }
 
@@ -391,7 +444,8 @@ export async function planPersonRenames(
         refused.set(`${value.table}.${value.column}`, ctx);
         continue;
       }
-      const renamed = steps.reduce<string>((acc, s) => replaceNameOccurrences(acc, s.from, s.to) ?? acc, text);
+      // Text already reading this or a later name is kept: this runs after other writers may have used it.
+      const renamed = steps.reduce<string>((acc, s) => renamePersonOccurrences(acc, s.from, s.to, s.later ?? []) ?? acc, text);
       if (renamed === text) continue;
       const rowKeys = keys.get(value.keyVersion);
       if (!rowKeys) {
@@ -442,6 +496,22 @@ export async function writePersonRenames(tx: Db, userId: string, plan: PersonRen
   await tx`select set_config('app.seal_only', '', true)`;
   await tx`select set_config('app.part_corrections', '', true)`;
   return { written, raced };
+}
+
+/**
+ * How many of the events `ids`, read at versions `xmins`, have changed or gone since. Read under the
+ * account lock. An event's scope grows while it waits (scope_entry_ids, when the person's mentions
+ * leave it), and a plan read before that growth would rename too little: the pass is planned again.
+ */
+export async function eventsMoved(tx: Db, userId: string, ids: readonly string[], xmins: readonly string[]): Promise<number> {
+  if (ids.length === 0) return 0;
+  const [row] = await tx`
+    select count(*)::int as moved
+      from unnest(${ids}::bigint[], ${xmins}::text[]) as v(id, xmin)
+      left join private.name_events n on n.id = v.id and n.user_id = ${userId}::uuid
+     where n.id is null or n.xmin::text <> v.xmin
+  `;
+  return Number(row?.moved ?? 0);
 }
 
 /** How many of `read` are no longer at the version the plan read, or are gone. */

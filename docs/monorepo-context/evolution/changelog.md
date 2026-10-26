@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-26 — Person renames survive a delete or merge before the drain; no double rename (GOO-1144 PR3b, #1212)
+
+- Backend: migration `person_rename_events_self_contained` logs each person rename's destination and
+  keeps the entries its mentions leave. The worker's drain applies it after the person is gone, and
+  leaves text that already reads the new name. Two Copilot P1s on #1212, both reproduced in
+  rename-drain-races.integration.test.ts (backend changelog has the detail). Deploy the migration
+  before the worker. No app change, and no fingerprint change.
+
 ## 2026-10-25 — The edge functions reach Bedrock through the worker (goodparts-2td)
 
 - Backend: a worker LLM proxy (`POST /llm/v1/invoke/<modelId>`) signs the three edge functions'

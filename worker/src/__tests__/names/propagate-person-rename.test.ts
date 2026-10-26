@@ -61,18 +61,36 @@ describe("planPlaintextPropagation", () => {
     expect(noParts).not.toContain("parts.description.t1=Plans for Marlow");
   });
 
-  it("rewrites a prompt aimed at the person and at a linked part twice, as SQL's two statements do", () => {
+  // SQL's two statements rewrite such a prompt twice ("Kai Ren Ren"); the drain keeps text already
+  // reading the new name, so the second pass leaves it (GOO-1144 PR3b).
+  it("passes a prompt aimed at the person and at a linked part twice, without renaming it twice", () => {
     const prompt = { value: v("prompts", "text", "q1", "Kai and Kai"), atPerson: true, atPart: true };
     const plan = planPlaintextPropagation(
       scope({ mentions: [], personSummary: null, entryValues: [], partValues: [], prompts: [prompt] }),
       [{ from: "Kai", to: "Kai Ren" }],
     );
-    expect(plan.map((r) => r.next)).toEqual(["Kai Ren Ren and Kai Ren Ren"]);
+    expect(plan.map((r) => r.next)).toEqual(["Kai Ren and Kai Ren"]);
   });
 
   it("leaves a part-aimed prompt alone when the person's entries link no part", () => {
     const prompt = { value: v("prompts", "text", "q1", "Ask Ondine"), atPerson: false, atPart: true };
     expect(planPlaintextPropagation(scope({ hasParts: false, prompts: [prompt] }), [{ from: "Ondine", to: "Marlow" }]).map((r) => r.rowId)).not.toContain("q1");
+  });
+});
+
+describe("planPlaintextPropagation, a chain over prose that already reads a later name (#1213)", () => {
+  it("keeps prose already reading the person's last name through every step of the chain", () => {
+    const s = scope({ mentions: [], personSummary: v("persons", "summary", "p1", "Synthetic Kim Lee called"), entryValues: [], partValues: [] });
+    const plan = planPlaintextPropagation(s, [
+      { from: "Synthetic Kim", to: "Synthetic Marlow" },
+      { from: "Synthetic Marlow", to: "Synthetic Kim Lee" },
+    ]);
+    expect(plan).toEqual([]);
+  });
+
+  it("and keeps the current name, beyond the batch's last destination", () => {
+    const s = scope({ mentions: [], personSummary: v("persons", "summary", "p1", "Synthetic Kim Lee called"), entryValues: [], partValues: [] });
+    expect(planPlaintextPropagation(s, [{ from: "Synthetic Kim", to: "Synthetic Marlow" }], "Synthetic Kim Lee")).toEqual([]);
   });
 });
 

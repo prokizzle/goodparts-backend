@@ -67,19 +67,16 @@ function charAt(text: string, i: number): string {
   return String.fromCodePoint(text.codePointAt(i)!);
 }
 
-/** `public.replace_name_occurrences(haystack, old, new)`: every whole-word, case-insensitive `old` becomes `new`. */
-export function replaceNameOccurrences(haystack: string | null, old: string | null, neu: string | null): string | null {
-  if (haystack === null || old === null || neu === null) return haystack;
-  // btrim with no characters argument strips spaces only.
-  if (old.replace(/^ +| +$/g, "") === "") return haystack;
-
-  const chars = [...old];
+/**
+ * The UTF-16 length of a whole-word, case-insensitive match of `name` at each index of `haystack`,
+ * or -1: replace_name_occurrences' match, with its word-boundary rule.
+ */
+function nameMatcher(haystack: string, name: string): (i: number) => number {
+  const chars = [...name];
   const classes = chars.map((ch) => new Set(caseVariants(ch)));
   const needStart = isWordChar(chars[0]!);
   const needEnd = isWordChar(chars[chars.length - 1]!);
-
-  /** The UTF-16 length of a match of `old` at `i`, or -1. */
-  const matchAt = (i: number): number => {
+  return (i: number): number => {
     let at = i;
     for (const allowed of classes) {
       const ch = charAt(haystack, at);
@@ -90,16 +87,76 @@ export function replaceNameOccurrences(haystack: string | null, old: string | nu
     if (needEnd && isWordChar(charAt(haystack, at))) return -1;
     return at - i;
   };
+}
+
+/** Whether btrim(name) is empty: btrim with no characters argument strips spaces only. */
+const blank = (name: string): boolean => name.replace(/^ +| +$/g, "") === "";
+
+/** `public.replace_name_occurrences(haystack, old, new)`: every whole-word, case-insensitive `old` becomes `new`. */
+export function replaceNameOccurrences(haystack: string | null, old: string | null, neu: string | null): string | null {
+  if (haystack === null || old === null || neu === null) return haystack;
+  if (blank(old)) return haystack;
+  const matchOld = nameMatcher(haystack, old);
 
   // Leftmost match, then on past it, as regexp_replace's 'g' does. `new` is inserted literally,
   // as the SQL makes it by doubling its backslashes.
   let out = "";
   let i = 0;
   while (i < haystack.length) {
-    const length = matchAt(i);
+    const length = matchOld(i);
     if (length > 0) {
       out += neu;
       i += length;
+      continue;
+    }
+    const ch = charAt(haystack, i);
+    out += ch;
+    i += ch.length;
+  }
+  return out;
+}
+
+/**
+ * A person rename's rule for the worker's drain (GOO-1144 PR3b): replaceNameOccurrences, except
+ * that text already reading one of the person's later names is copied as it is. SQL renamed the
+ * prose in the rename's own statement; the drain renames it later, after post-enrichment or
+ * resynthesis may have written a newer name, and an `old` inside that name ("Kim" in "Kim Lee")
+ * would be renamed again. The names kept are this rename's `new` and `later`: the person's names
+ * after it (its later pending renames' destinations, and the current name).
+ *
+ * At each index the longer match wins: a kept name over an old one it contains, and the old name
+ * over a kept name that is only its prefix ("Kim Lee" renamed to "Kim"). A kept name that is the
+ * old name again, in any case, is not kept: a case-only rename, or a rename back, is applied.
+ */
+export function renamePersonOccurrences(
+  haystack: string | null,
+  old: string | null,
+  neu: string | null,
+  later: readonly string[] = [],
+): string | null {
+  if (haystack === null || old === null || neu === null) return haystack;
+  if (blank(old)) return haystack;
+  /** Whether `name` reads as `old` itself, case aside. */
+  const sameAsOld = (name: string) => nameMatcher(name, old)(0) === name.length;
+  const kept = [neu, ...later].filter((name) => !blank(name) && !sameAsOld(name));
+  // A case-only rename with nothing else to keep: replace_name_occurrences' rule.
+  if (kept.length === 0) return replaceNameOccurrences(haystack, old, neu);
+  const matchOld = nameMatcher(haystack, old);
+  const keepers = kept.map((name) => nameMatcher(haystack, name));
+
+  let out = "";
+  let i = 0;
+  while (i < haystack.length) {
+    const length = matchOld(i);
+    const keep = Math.max(-1, ...keepers.map((match) => match(i)));
+    if (length > 0 && length > keep) {
+      out += neu;
+      i += length;
+      continue;
+    }
+    if (keep > 0) {
+      out += haystack.slice(i, i + keep);
+      i += keep;
       continue;
     }
     const ch = charAt(haystack, i);

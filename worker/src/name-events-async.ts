@@ -5,6 +5,7 @@ import type { KeySet } from "./crypto/keyset.ts";
 import { insightNamesDeparted, type NameExpiryMode, nameExpiryMode } from "./names/expire-insights-naming.ts";
 import {
   composePlaintextPropagation,
+  laterNames,
   type PlainRewrite,
   type PlainRowVersion,
   type PlainScope,
@@ -16,6 +17,7 @@ import {
   writePlaintextPropagation,
 } from "./names/propagate-person-rename.ts";
 import {
+  eventsMoved,
   PersonRenameDeferredError,
   type PersonRenamePlan,
   planPersonRenames,
@@ -87,9 +89,21 @@ interface AsyncEvent {
   readonly entityKind: "part" | "person";
   readonly entityId: string;
   readonly change: "rename" | "delete";
+  /** The event row's version as read: checked under the lock, since its scope can grow while it waits. */
+  readonly xmin: string;
   readonly keyUserId: string;
   readonly oldName: string | null;
   readonly oldNameEnc: Uint8Array | null;
+  /**
+   * A person rename's destination, as logged with it (20261026000100): the person's name right after
+   * the rename, sealed or plaintext like the old one. Null for an event logged before that migration.
+   */
+  readonly newName: string | null;
+  readonly newNameEnc: Uint8Array | null;
+  /** Entries whose mention of the person left it while the event waited: in its scope still. */
+  readonly scopeEntryIds: readonly string[];
+  /** Persons those mentions moved to (a merge's survivor): their summary is in its scope too. */
+  readonly scopePersonIds: readonly string[];
   /**
    * Deliveries in which this event's own person could not be planned because a name did not open
    * under its key (NameEventNameUnopenableError). A shared failure (keys unavailable, a race, a
@@ -146,12 +160,15 @@ export interface AsyncDeps {
   readonly mode?: NameExpiryMode;
   /** Tests only: runs after each plan, before its transaction, to write what a concurrent writer would. */
   readonly onPlanned?: (attempt: number) => Promise<void>;
+  /** Tests only: runs after each read of the events, before the plan reads anything else. */
+  readonly onEventsRead?: (attempt: number) => Promise<void>;
 }
 
 async function readAsyncEvents(db: Db, userId: string, cap: number): Promise<AsyncEvent[]> {
   const rows: Record<string, unknown>[] = await db`
-    select id::text as id, entity_kind, entity_id::text as entity_id, change, key_user_id::text as key_user_id,
-           old_name, old_name_enc, attempts
+    select id::text as id, xmin::text as xmin, entity_kind, entity_id::text as entity_id, change, key_user_id::text as key_user_id,
+           old_name, old_name_enc, new_name, new_name_enc, scope_entry_ids::text[] as scope_entry_ids,
+           scope_person_ids::text[] as scope_person_ids, attempts
       from private.name_events
      where user_id = ${userId}::uuid and not applied_sync and change in ('rename', 'delete')
      order by id limit ${cap}
@@ -161,9 +178,14 @@ async function readAsyncEvents(db: Db, userId: string, cap: number): Promise<Asy
     entityKind: r.entity_kind as "part" | "person",
     entityId: r.entity_id as string,
     change: r.change as "rename" | "delete",
+    xmin: r.xmin as string,
     keyUserId: r.key_user_id as string,
     oldName: (r.old_name as string | null) ?? null,
     oldNameEnc: (r.old_name_enc as Uint8Array | null) ?? null,
+    newName: (r.new_name as string | null) ?? null,
+    newNameEnc: (r.new_name_enc as Uint8Array | null) ?? null,
+    scopeEntryIds: (r.scope_entry_ids as string[] | null) ?? [],
+    scopePersonIds: (r.scope_person_ids as string[] | null) ?? [],
     attempts: Number(r.attempts ?? 0),
   }));
 }
@@ -283,16 +305,18 @@ interface Plan {
 const NO_SEALED: PersonRenamePlan = { rewrites: [], refused: [], read: [] };
 
 /**
- * The destination of each of a person's unapplied renames: the next rename's old name, or the
- * current name. The person row's version is returned too: its name is read here, and a rename
- * after this read moves it.
+ * The destination of each of a person's unapplied renames: the new name logged with it, else (an
+ * event from before 20261026000100) the next rename's old name, or the current name. With its own
+ * destination an event needs no person row, so one renamed and then deleted or merged away still
+ * applies. The person row's version is returned too: its name is read here, and a rename after
+ * this read moves it.
  */
 async function personTransitions(
   db: Db,
   keyring: Keyring,
   userId: string,
   events: readonly AsyncEvent[],
-): Promise<{ transitions: Transition[]; complete: boolean; personRow: PlainRowVersion | null }> {
+): Promise<{ transitions: Transition[]; complete: boolean; personRow: PlainRowVersion | null; current: string | null }> {
   const personId = events[0]!.entityId;
   const [person] = await db`
     select xmin::text as xmin, name, name_enc,
@@ -313,26 +337,40 @@ async function personTransitions(
        and entity_id = ${personId}::uuid and id > ${lastId}::bigint
      order by id limit 1
   `;
-  const opened: OpenedName[] = [];
-  for (const e of events) opened.push(await openName(keyring, "persons", e.keyUserId, e.oldName, e.oldNameEnc));
-  opened.push(
-    next
+  const hasOwn = (e: AsyncEvent) => e.newName !== null || e.newNameEnc !== null;
+  const froms: OpenedName[] = [];
+  for (const e of events) froms.push(await openName(keyring, "persons", e.keyUserId, e.oldName, e.oldNameEnc));
+  const last = events[events.length - 1]!;
+  // After the last event: its own destination, else the next rename's old name, else the current name.
+  const tail: OpenedName = hasOwn(last)
+    ? await openName(keyring, "persons", last.keyUserId, last.newName, last.newNameEnc)
+    : next
       ? await openName(keyring, "persons", next.key_user_id as string, next.old_name as string | null, next.old_name_enc as Uint8Array | null)
       : person
         ? await openName(keyring, "persons", userId, person.name as string | null, person.name_enc as Uint8Array | null)
-        : { kind: "gone" },
-  );
+        : { kind: "gone" };
+  const tos: OpenedName[] = [];
+  for (const [i, e] of events.entries()) {
+    if (i === events.length - 1) tos.push(tail);
+    else tos.push(hasOwn(e) ? await openName(keyring, "persons", e.keyUserId, e.newName, e.newNameEnc) : froms[i + 1]!);
+  }
+  const opened = [...froms, ...tos];
   // A name whose key exists but does not open it: kept for redelivery, not applied untouched, until
   // every event here has been tried UNOPENABLE_NAME_ATTEMPTS times (then planned as drift).
   if (opened.some((o) => o.kind === "unopenable") && events.some((e) => e.attempts + 1 < UNOPENABLE_NAME_ATTEMPTS)) {
     throw new NameEventNameUnopenableError();
   }
-  const stops = opened.map((o) => (o.kind === "name" ? o.value : null));
-  if (stops.some((n) => n === null)) return { transitions: [], complete: false, personRow };
+  const text = (o: OpenedName) => (o.kind === "name" ? o.value : null);
+  if (opened.some((o) => text(o) === null)) return { transitions: [], complete: false, personRow, current: null };
+  // The person's current name, which prose written while these events waited may already read.
+  const current = person
+    ? text(await openName(keyring, "persons", userId, person.name as string | null, person.name_enc as Uint8Array | null))
+    : null;
   return {
-    transitions: events.map((_, i) => ({ from: stops[i] as string, to: stops[i + 1] as string })),
+    transitions: events.map((_, i) => ({ from: text(froms[i]!) as string, to: text(tos[i]!) as string })),
     complete: true,
     personRow,
+    current,
   };
 }
 
@@ -391,7 +429,7 @@ async function plan(db: Db, deps: AsyncDeps, userId: string, events: readonly As
       for (const e of list) deferred.push(e.id);
       continue;
     }
-    const { transitions, complete, personRow } = planned;
+    const { transitions, complete, personRow, current } = planned;
     if (personRow) personRows.push(personRow);
     if (!complete) {
       // Renamed to or from a name no key will open (gone for good, or unopenable past
@@ -400,10 +438,18 @@ async function plan(db: Db, deps: AsyncDeps, userId: string, events: readonly As
       drift.add(list.some((e) => e.attempts + 1 >= UNOPENABLE_NAME_ATTEMPTS) ? "unopenable_name" : "old_name");
       continue;
     }
-    const scope = await readPlainScope(db, userId, personId);
+    // The person's live links, and the entries their mentions left while these events waited.
+    const scope = await readPlainScope(
+      db,
+      userId,
+      personId,
+      list.flatMap((e) => e.scopeEntryIds),
+      list.flatMap((e) => e.scopePersonIds),
+    );
     scopes.push(scope);
+    const later = laterNames(transitions, current);
     list.forEach((e, i) => {
-      steps.push({ eventId: BigInt(e.id), step: { scope, transition: transitions[i]! } });
+      steps.push({ eventId: BigInt(e.id), step: { scope, transition: transitions[i]!, later: later[i] } });
     });
     for (const e of list) sealedEvents.add(e.id);
   }
@@ -489,6 +535,7 @@ export async function applyAsyncNameEvents(
     // the first read's batch again would race on it every time.
     const events = await readAsyncEvents(db, userId, cap);
     if (events.length === 0) return { applied: 0, deferred: 0, more: false, drift: verifyDrift };
+    await deps.onEventsRead?.(attempt);
     try {
       return await planAndApply(db, deps, userId, events, verifyDrift, attempt);
     } catch (err) {
@@ -521,6 +568,9 @@ async function planAndApply(
   await deps.onPlanned?.(attempt);
   const result = await db.begin(async (tx: Db) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    // The events first: one whose scope grew after the plan read it (a person deleted or merged away
+    // between the reads, #1213) is planned again, as is one another drain already applied.
+    if ((await eventsMoved(tx, userId, events.map((e) => e.id), events.map((e) => e.xmin))) > 0) throw new NameEventsRacedError();
     // Before any write here: the sealed writes below move the versions of rows both halves read.
     if ((await plainRowsMoved(tx, userId, p.plainRead)) > 0) throw new NameEventsRacedError();
     if (await insightsMoved(tx, userId, p)) throw new NameEventsRacedError();

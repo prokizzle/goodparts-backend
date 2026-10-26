@@ -159,6 +159,8 @@ const ALLOWED: readonly (readonly [string, Reason])[] = [
   // sealed arm. Both go when step 15 drops the plaintext columns.
   ["names/propagate-person-rename.ts select name", "dual"],
   ["names/propagate-person-rename.ts select summary", "dual"],
+  // A merge survivor's summary, which may carry the renamed person's (#1213).
+  ["names/propagate-person-rename.ts select summary", "dual"],
   ["names/propagate-person-rename.ts select title", "dual"],
   ["names/propagate-person-rename.ts select summary", "dual"],
   ["names/propagate-person-rename.ts select cleaned_transcript", "dual"],

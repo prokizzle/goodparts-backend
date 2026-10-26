@@ -14,7 +14,7 @@ import {
   NAME_PROPAGATION_ASYNC_FAILED,
   NAME_PROPAGATION_DRIFT,
 } from "./name-events-async.ts";
-import { planPersonRenames, readPersonRenameEvents, reportRefused, writePersonRenames } from "./person-rename-sealed.ts";
+import { eventsMoved, planPersonRenames, readPersonRenameEvents, reportRefused, writePersonRenames } from "./person-rename-sealed.ts";
 import { failureCode } from "./sealing/failure-code.ts";
 import { type SealAfterWorkDeps, sealAfterWork } from "./sealing/hook.ts";
 import { sharedKeyring } from "./sealing/shared-keyring.ts";
@@ -127,8 +127,8 @@ export async function applyRenameEvents(
   // Read and keys outside the lock; nothing here writes. The window is chosen once: the oldest
   // `cap` applied events of any kind. The person renames planned are the ones inside it, and the
   // delete below removes exactly it, so a capped backlog never plans an event it does not delete.
-  const window: { id: string; entity_kind: string; change: string }[] = await db.sql`
-    select id::text as id, entity_kind, change from private.name_events
+  const window: { id: string; xmin: string; entity_kind: string; change: string }[] = await db.sql`
+    select id::text as id, xmin::text as xmin, entity_kind, change from private.name_events
      where user_id = ${userId}::uuid and applied_sync
      order by id limit ${cap}
   `;
@@ -145,6 +145,9 @@ export async function applyRenameEvents(
   const planned = personEvents.map((e) => e.id);
   const applied = await db.sql.begin(async (tx: Db) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
+    // A window event that changed since the read (its scope grew: the person was deleted or merged
+    // away between the reads, #1213) is planned again on redelivery.
+    if ((await eventsMoved(tx, userId, windowIds, window.map((e) => e.xmin))) > 0) throw new PersonRenameRacedError();
     const { raced } = await writePersonRenames(tx, userId, plan);
     if (raced > 0) throw new PersonRenameRacedError();
     const deleted: { id: string; entity_kind: string }[] = await tx`

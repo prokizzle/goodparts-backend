@@ -32,6 +32,8 @@ vi.mock("../sentry.ts", () => ({ captureError: h.captureError }));
 // GOO-1156: the sealed-only rewrite, against the real database in person-rename-sealed.integration.test.ts.
 vi.mock("../person-rename-sealed.ts", () => ({
   readPersonRenameEvents: h.readPersonEvents,
+  // #1213: no event moved between the read and the lock (the real check is in the integration tests).
+  eventsMoved: async () => 0,
   planPersonRenames: h.plan,
   writePersonRenames: h.write,
   reportRefused: h.reportRefused,

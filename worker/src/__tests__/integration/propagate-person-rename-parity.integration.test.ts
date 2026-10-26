@@ -154,7 +154,6 @@ describeDb("propagatePersonRename parity with public.propagate_person_rename", (
       { from: "Synthetic Marlow", to: "Synthetic Juno" },
     ]],
     ["a case-only rename", "synthetic ondine", [{ from: "synthetic ondine", to: "Synthetic Ondine" }]],
-    ["a new name that holds the old one", "Kai", [{ from: "Kai", to: "Kai Ren" }]],
     ["a no-op rename", "Synthetic Ondine", [{ from: "Synthetic Ondine", to: "Synthetic Ondine" }]],
     ["a spaces-only old name", "Synthetic Ondine", [{ from: "  ", to: "Synthetic Marlow" }]],
     ["Unicode names", "Ödön", [{ from: "Ödön", to: "Σίσυφος" }, { from: "Σίσυφος", to: "İnan" }]],
@@ -165,6 +164,17 @@ describeDb("propagatePersonRename parity with public.propagate_person_rename", (
     const last = transitions[transitions.length - 1]!;
     const applies = transitions.some((t) => t.from.trim() !== "" && t.from !== t.to);
     expect(sqlSide.mention).toBe(applies ? last.to : start);
+  });
+
+  // The one deliberate difference (GOO-1144 PR3b): SQL's two prompt statements rename a prompt aimed
+  // at the person and at a linked part twice, and a new name holding the old one doubles there
+  // ("Kai Ren Ren"). The drain keeps text already reading the new name, so it renames once.
+  it("renames as SQL does where a new name holds the old one, except SQL's doubled prompt", async () => {
+    const { sqlSide, tsSide } = await both("Kai", [{ from: "Kai", to: "Kai Ren" }]);
+    expect(sqlSide.prompts).toContain("Kai Ren Ren, Kai Ren Ren");
+    expect(tsSide.prompts).toContain("Kai Ren, Kai Ren");
+    expect(strip(tsSide)).toBe(strip(sqlSide).replaceAll("Kai Ren Ren", "Kai Ren"));
+    expect(sqlSide.mention).toBe("Kai Ren");
   });
 
   it("leaves a person with no entries with only their own values and prompts renamed", async () => {

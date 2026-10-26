@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-26 — A person rename applies after the person is deleted or merged away (GOO-1144 PR3b, #1212)
+
+- Copilot P1 on #1212, reproduced: renamed, then deleted or merged away before the drain ran, a
+  person's entries kept the old name. The drain read the rename's destination and scope from the live
+  person row and its mentions, which were gone; SQL had renamed in the rename's own statement.
+- Migration `person_rename_events_self_contained`: `private.name_events` gains `new_name`,
+  `new_name_enc` and `new_key_version`, filled from the renamed row when a person rename is logged
+  (sealed or plaintext, never both, like the old name), and `scope_entry_ids`, which keeps every entry
+  whose mention leaves the person while the event waits (delete_person, the merges, the claim fold,
+  and persons' ON DELETE SET NULL). Both triggers are SECURITY DEFINER; retry-safe.
+- Worker: both drain branches take an event's own destination (else, for an event logged before the
+  migration, the old rule) and read the scope as the person's live links plus `scope_entry_ids`. A
+  gone person's row is no longer counted as a moved read. Deploy the migration first: the worker reads
+  the new columns.
+- Review on #1213, each reproduced first: a name shortened to its own prefix ("Synthetic Kim Lee" to
+  "Synthetic Kim") was never renamed, so at each index the longer match now wins. A chain of pending
+  renames (Kim, Marlow, Kim Lee) renamed prose that already read the last name, so every later
+  destination and the current name are kept. An event whose scope grew between the drain's read and
+  its plan (a person deleted in between) was consumed with the old scope: both drain branches now
+  check each event's row version under the account lock and plan again. And a merge carrying the
+  renamed person's summary to a survivor with none left it unrenamed: `scope_person_ids` records the
+  person a mention moves to, and the drain renames that person's summary, plaintext or sealed-only.
+
+## 2026-10-26 — The person-rename drain leaves text that already reads the new name (GOO-1144 PR3b, #1212)
+
+- Copilot P1 on #1212, reproduced: the drain renames a person's prose after other writers may have
+  used the new name. Renaming "Synthetic Kim" to "Synthetic Kim Lee", then post-enrichment writing
+  "Synthetic Kim Lee called", ended as "Synthetic Kim Lee Lee called". Both drain branches (plaintext
+  and sealed-only) now use `renamePersonOccurrences`: at each index an occurrence of the new name is
+  kept as it is, and only otherwise is the old name replaced. A case-only rename keeps the plain rule.
+  `replaceNameOccurrences`, the port of `replace_name_occurrences`, is unchanged.
+- One deliberate difference from SQL, pinned in the parity test: a prompt aimed at the person and at
+  a linked part went through SQL's two statements and doubled ("Kai Ren Ren"); the drain renames it
+  once. Worker only, no migration.
+
 ## 2026-10-25 — SQL leaves name changes to the worker (GOO-1144 PR3b, encryption 10/17)
 
 - Migration `name_propagation_switch`, the propagation switch (Nick: option 2b). Merge only after
