@@ -23,6 +23,12 @@ const ALIASED_PARTS = [3, 17, 42, 58, 77, 96];
 const USER_DESCRIPTION_PARTS = [8, 51, 90];
 const USER_ROLE_PARTS = [25, 63];
 const ALIASED_PERSONS = [2, 11, 19, 27];
+/**
+ * Each case seeds 130 rows one insert at a time and seals the account; under a loaded full-suite
+ * run that has passed the 30 s default (the beforeEach hook timed out on main). These cases guard
+ * Nick's option B privacy rule (a sealed-only read taints), so they get room, never a skip.
+ */
+const HEAVY_TIMEOUT_MS = 120_000;
 
 describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
   let fx: Fixture;
@@ -81,18 +87,18 @@ describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
     fx = await seedUser();
     keyring = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
     await seed();
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   afterEach(async () => {
     await teardown(fx);
-  });
+  }, HEAVY_TIMEOUT_MS);
 
   const expectedParts = () => {
     const userOwned = [...USER_ROLE_PARTS, ...USER_DESCRIPTION_PARTS].sort((a, b) => a - b);
     return [...userOwned, ...ALIASED_PARTS].map((i) => `Part ${i}`);
   };
 
-  it("keeps the same parts roster, before sealing and after", async () => {
+  it("keeps the same parts roster, before sealing and after", { timeout: HEAVY_TIMEOUT_MS }, async () => {
     const before = await loadPartsRoster(fx.userId, withKeys());
     expect(before.parts.map((p) => p.name)).toEqual(expectedParts());
 
@@ -102,7 +108,7 @@ describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
     expect(await loadPartsRoster(fx.userId, { enabled: false })).toEqual(before);
   });
 
-  it("keeps the same persons roster, before sealing and after", async () => {
+  it("keeps the same persons roster, before sealing and after", { timeout: HEAVY_TIMEOUT_MS }, async () => {
     const before = await loadPersonsRoster(fx.userId, withKeys());
     expect(before.map((p) => p.name)).toEqual(ALIASED_PERSONS.map((i) => `Person ${i}`));
 
@@ -111,7 +117,7 @@ describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
     expect(await loadPersonsRoster(fx.userId, { enabled: false })).toEqual(before);
   });
 
-  it("reads only the corrections once the rows are sealed", async () => {
+  it("reads only the corrections once the rows are sealed", { timeout: HEAVY_TIMEOUT_MS }, async () => {
     await sealUser(sql, keyring, fx.userId);
     const parts = await readVolume("parts");
     const persons = await readVolume("persons");
@@ -138,7 +144,7 @@ describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
     });
   }
 
-  it("still reads a row whose sealed aliases are malformed and short, and falls back to the plaintext", async () => {
+  it("still reads a row whose sealed aliases are malformed and short, and falls back to the plaintext", { timeout: HEAVY_TIMEOUT_MS }, async () => {
     await sealUser(sql, keyring, fx.userId);
     const parts = await loadPartsRoster(fx.userId, withKeys());
     const persons = await loadPersonsRoster(fx.userId, withKeys());
@@ -165,7 +171,7 @@ describeDb("roster prefilter (GOO-1130): fewer rows read, same rosters", () => {
       return isTainted();
     });
 
-  it("opens a row with a field written sealed-only, though it is no correction, so the read still taints", async () => {
+  it("opens a row with a field written sealed-only, though it is no correction, so the read still taints", { timeout: HEAVY_TIMEOUT_MS }, async () => {
     await sealUser(sql, keyring, fx.userId);
     const parts = await loadPartsRoster(fx.userId, withKeys());
     const persons = await loadPersonsRoster(fx.userId, withKeys());

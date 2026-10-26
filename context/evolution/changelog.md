@@ -75,6 +75,13 @@
   rotation moot.
 - No migration. No app change.
 
+## 2026-10-25 — The roster-prefilter integration cases get room under load, never a skip
+
+- `roster-prefilter.integration.test.ts`: its `beforeEach` and `afterEach` hooks and all five cases
+  get an explicit 120 s timeout. Each case seeds 130 rows and seals the account, and on main the
+  hook passed the 30 s default under full-suite load. The sealed-only taint case guards Nick's option
+  B privacy rule, so it is never skipped (#1197 closed). About 2 s on an idle machine. Test-only.
+
 ## 2026-10-25 — No client writes BecomingOne practice data to the server (goodparts-eg0)
 
 - Migration `becomingone_practice_writes_revoked`, the BecomingOne twin of SAT-138:
