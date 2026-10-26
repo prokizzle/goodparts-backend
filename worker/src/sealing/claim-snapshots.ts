@@ -3,6 +3,7 @@ import { open, readKeyVersion } from "../crypto/field.ts";
 import type { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { captureError } from "../sentry.ts";
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { SEALED_TABLES, type SealedTableName } from "./columns.ts";
 import { ENC_SUFFIX, sealRowValues } from "./seal-values.ts";
 import { SEAL_LOCK_TIMEOUT, SEAL_STATEMENT_TIMEOUT, sqlState } from "./sealer.ts";
@@ -20,7 +21,8 @@ import { SEAL_LOCK_TIMEOUT, SEAL_STATEMENT_TIMEOUT, sqlState } from "./sealer.ts
  * snapshots. A nested row with a value that opens under the source's key is resealed whole under
  * the destination's current key: every nested sealed value is opened (the source's key, or the
  * destination's at its header's version) and sealed again, the blind indexes are recomputed from
- * the nested canonical name and aliases, and key_version is set. A nested row with nothing under the
+ * the nested canonical name and aliases (from the opened name and aliases for a row stripped of its
+ * plaintext, see indexInputs), and key_version is set. A nested row with nothing under the
  * source's key is left byte for byte. Once the claimed rows are resealed no live row holds the
  * source's bytes, so a snapshot taken from then on cannot capture them, and one pass suffices.
  *
@@ -39,7 +41,7 @@ export const CLAIM_SNAPSHOT_REFUSED_CODE = "claim_snapshot_refused";
 export const CLAIM_SNAPSHOT_CHUNK_ROWS = 25;
 
 /** Where each nested row of a snapshot comes from. `visits` holds ids only. */
-const NESTED: Readonly<Record<string, SealedTableName>> = {
+export const NESTED: Readonly<Record<string, SealedTableName>> = {
   primary: "parts",
   secondary: "parts",
   entry_parts: "entry_parts",
@@ -57,12 +59,12 @@ export interface ClaimSnapshotResult {
 
 // biome-ignore lint/suspicious/noExplicitAny: postgres.js' Sql and TransactionSql, as the sealer takes them.
 type Db = any;
-type Json = Record<string, unknown>;
+export type Json = Record<string, unknown>;
 
 /** A nested `*_enc` field: absent (missing or null), its bytes, or something that is neither. */
-type Field = { readonly kind: "absent" } | { readonly kind: "bytes"; readonly bytes: Buffer } | { readonly kind: "malformed" };
+export type Field = { readonly kind: "absent" } | { readonly kind: "bytes"; readonly bytes: Buffer } | { readonly kind: "malformed" };
 
-function fieldOf(value: unknown): Field {
+export function fieldOf(value: unknown): Field {
   if (value === undefined || value === null) return { kind: "absent" };
   if (typeof value !== "string" || !/^\\x(?:[0-9a-fA-F]{2})*$/.test(value)) return { kind: "malformed" };
   return { kind: "bytes", bytes: Buffer.from(value.slice(2), "hex") };
@@ -71,9 +73,9 @@ const hexOf = (value: unknown): Buffer | null => {
   const field = fieldOf(value);
   return field.kind === "bytes" ? field.bytes : null;
 };
-const toHex = (b: Buffer): string => `\\x${b.toString("hex")}`;
+export const toHex = (b: Buffer): string => `\\x${b.toString("hex")}`;
 
-function versionOf(field: Uint8Array): number | null {
+export function versionOf(field: Uint8Array): number | null {
   try {
     return readKeyVersion(field);
   } catch {
@@ -81,7 +83,7 @@ function versionOf(field: Uint8Array): number | null {
   }
 }
 
-interface NestedRow {
+export interface NestedRow {
   readonly key: string;
   readonly index: number | null;
   readonly table: SealedTableName;
@@ -89,7 +91,7 @@ interface NestedRow {
 }
 
 /** Every nested row object in a snapshot, with the table it is a row of. */
-function nestedRows(snapshot: Json): NestedRow[] {
+export function nestedRows(snapshot: Json): NestedRow[] {
   return Object.entries(NESTED).flatMap(([key, table]): NestedRow[] => {
     const value = snapshot[key];
     if (value && typeof value === "object" && !Array.isArray(value)) return [{ key, index: null, table, row: value as Json }];
@@ -101,7 +103,7 @@ function nestedRows(snapshot: Json): NestedRow[] {
 }
 
 /** The header versions of every nested sealed value. */
-function headerVersions(snapshot: Json): number[] {
+export function headerVersions(snapshot: Json): number[] {
   return nestedRows(snapshot).flatMap(({ table, row }) =>
     Object.keys(SEALED_TABLES[table].columns).flatMap((column) => {
       const field = hexOf(row[`${column}${ENC_SUFFIX}`]);
@@ -112,7 +114,7 @@ function headerVersions(snapshot: Json): number[] {
 }
 
 /** Each version as this pass's own copy, pushed to `owned`; null for a version the user has not. */
-async function keysAt(keyring: Keyring, userId: string, versions: Iterable<number>, owned: KeySet[]): Promise<Map<number, KeySet | null>> {
+export async function keysAt(keyring: Keyring, userId: string, versions: Iterable<number>, owned: KeySet[]): Promise<Map<number, KeySet | null>> {
   const keys = new Map<number, KeySet | null>();
   for (const version of new Set(versions)) {
     try {
@@ -127,7 +129,7 @@ async function keysAt(keyring: Keyring, userId: string, versions: Iterable<numbe
   return keys;
 }
 
-function tryOpen(keys: KeySet | null | undefined, ctx: { table: string; column: string }, field: Buffer): Buffer | null {
+export function tryOpen(keys: KeySet | null | undefined, ctx: { table: string; column: string }, field: Buffer): Buffer | null {
   if (!keys) return null;
   try {
     return open(keys, ctx, field);
@@ -184,12 +186,17 @@ export function resealSnapshot(
     }
     if (!fromSource && ![...refused.values()].some((r) => r.table === table)) continue;
     if (refused.size > 0) continue;
+    const inputs = indexInputs(row, bytes);
+    if (inputs === null) {
+      refused.set(`${table}.name_aliases`, { table, column: "name_aliases" });
+      continue;
+    }
     const values = sealRowValues(destination, spec, {
       pk: String(row.id ?? ""),
       xmin: "",
       bytes,
-      ...(spec.nameIndex ? { canonicalName: (row.canonical_name as string | null) ?? null } : {}),
-      ...(spec.nameIndex?.aliases ? { nameAliases: (row.name_aliases as string[] | null) ?? null } : {}),
+      ...(spec.nameIndex ? { canonicalName: inputs.canonicalName } : {}),
+      ...(spec.nameIndex?.aliases ? { nameAliases: inputs.nameAliases } : {}),
     });
     const resealed: Json = { ...row, key_version: values.keyVersion };
     for (const [column, sealed] of Object.entries(values.sealed)) resealed[column] = sealed === null ? null : toHex(sealed);
@@ -203,7 +210,38 @@ export function resealSnapshot(
   return { snapshot: next };
 }
 
-async function bounded<T>(db: Db, run: (tx: Db) => Promise<T>): Promise<T> {
+/**
+ * What a nested row's blind indexes are computed from. A row that still holds its plaintext gives
+ * its stored canonical_name and name_aliases, the key the unique constraints hold. A stripped row
+ * (merge-snapshot-backfill.ts `strip`) holds neither: its canonical name is canonicalizeName of the
+ * opened name, as every sealed-only writer computes it (nameBlindIndex), which strip verified it
+ * reproduces before removing the plaintext; its aliases are the opened name_aliases. Null when
+ * opened aliases are not a string array.
+ */
+function indexInputs(
+  row: Json,
+  bytes: Record<string, Uint8Array | null>,
+): { canonicalName: string | null; nameAliases: string[] | null } | null {
+  const canonicalName =
+    "canonical_name" in row
+      ? ((row.canonical_name as string | null) ?? null)
+      : bytes.name
+        ? canonicalizeName(Buffer.from(bytes.name).toString("utf8"))
+        : null;
+  if ("name_aliases" in row) return { canonicalName, nameAliases: (row.name_aliases as string[] | null) ?? null };
+  if (!bytes.name_aliases) return { canonicalName, nameAliases: null };
+  let aliases: unknown;
+  try {
+    aliases = JSON.parse(Buffer.from(bytes.name_aliases).toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (aliases === null) return { canonicalName, nameAliases: null };
+  if (!Array.isArray(aliases) || !aliases.every((a) => typeof a === "string")) return null;
+  return { canonicalName, nameAliases: aliases };
+}
+
+export async function bounded<T>(db: Db, run: (tx: Db) => Promise<T>): Promise<T> {
   return db.begin(async (tx: Db) => {
     await tx`select set_config('lock_timeout', ${SEAL_LOCK_TIMEOUT}, true)`;
     await tx`select set_config('statement_timeout', ${SEAL_STATEMENT_TIMEOUT}, true)`;

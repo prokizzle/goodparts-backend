@@ -24,6 +24,10 @@ export function validateRuntime(config) {
   }
   // The worker mounts the vault only for exactly "true" (src/vault/config.ts): refuse a misspelt
   // flip rather than release with the vault silently off (GOO-1166).
+  // GOO-1036 (c): strip removes merge snapshots' plaintext for good, so a misspelt flag must not
+  // release it on, or leave it silently off when it was meant on.
+  const strip = config.environment?.MERGE_SNAPSHOT_STRIP_ENABLED;
+  if (strip !== undefined && strip !== 'true') throw new Error('MERGE_SNAPSHOT_STRIP_ENABLED must be exactly true, or absent');
   const vault = config.environment?.VAULT_ENABLED;
   if (vault !== undefined && vault !== 'true') throw new Error('VAULT_ENABLED must be exactly true, or absent');
   // goodparts-2td: the LLM proxy mounts only for exactly "true", and reads SUPABASE_URL through the

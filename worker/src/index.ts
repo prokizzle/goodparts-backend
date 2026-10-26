@@ -19,7 +19,8 @@ import { createVaultFromEnv, vaultRoute } from "./vault/http.ts";
 import { createLlmProxyFromEnv, llmProxyRoute } from "./llm-proxy/http.ts";
 import { backfillEncryptResponse } from "./sealing/backfill-http.ts";
 import { failureCode } from "./sealing/failure-code.ts";
-import { backfillHttpDeps } from "./sealing/hook.ts";
+import { backfillHttpDeps, mergeSnapshotHttpDeps } from "./sealing/hook.ts";
+import { mergeSnapshotBackfillResponse } from "./sealing/merge-snapshot-http.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
@@ -564,6 +565,24 @@ export async function handleBackfillEncrypt(req: http.IncomingMessage, res: http
   }
 }
 
+// GOO-1036 blocker c: merge snapshots to the nested sealed form, a page of users per call. Same admin
+// secret as the backfills above. merge-snapshot-http.ts owns the body and the answer; the runbook
+// (backend/docs/merge-snapshot-backfill.md) owns when each mode runs. Failures by code only.
+export async function handleBackfillMergeSnapshots(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  res.on("error", () => {});
+  if (!authorizeWebhook(req.headers.authorization, config.adminSecret)) {
+    return safeRespond(res, 401);
+  }
+  try {
+    const body = await readBody(req);
+    const answer = await runAsJob("admin:backfill-merge-snapshots", () => mergeSnapshotBackfillResponse(body, mergeSnapshotHttpDeps()));
+    return safeRespond(res, answer.status, answer.body);
+  } catch (err) {
+    console.error(JSON.stringify({ severity: "ERROR", message: "backfill-merge-snapshots: failed", code: failureCode(err) }));
+    return safeRespond(res, 500);
+  }
+}
+
 // admin backfill. Skipped under Vitest — see shouldStartServer above for the
 // exact predicate and why it's fail-safe — so unit tests can import route
 // handlers from this module without binding a real port or kicking off the
@@ -605,6 +624,10 @@ if (shouldStartServer(process.env.VITEST)) {
     }
     if (req.method === "POST" && req.url === "/admin/backfill-encrypt") {
       handleBackfillEncrypt(req, res).catch(() => safeRespond(res, 500));
+      return;
+    }
+    if (req.method === "POST" && req.url === "/admin/backfill-merge-snapshots") {
+      handleBackfillMergeSnapshots(req, res).catch(() => safeRespond(res, 500));
       return;
     }
     // Reports the poll loop, not just the listener: 503 once no pass has completed within the

@@ -78,7 +78,7 @@ const KEY_FAILURES: readonly (abstract new (...args: never[]) => Error)[] = [
   UserKeyRecordError,
 ];
 
-function isKeyFailure(err: unknown): boolean {
+export function isKeyFailure(err: unknown): boolean {
   return KEY_FAILURES.some((type) => err instanceof type);
 }
 

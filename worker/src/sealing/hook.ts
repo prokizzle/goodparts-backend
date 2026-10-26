@@ -7,8 +7,10 @@ import { captureError } from "../sentry.ts";
 import { isUuid } from "../util.ts";
 import { backfillEncrypt } from "./backfill.ts";
 import type { BackfillHttpDeps } from "./backfill-http.ts";
+import { backfillMergeSnapshots, backfillUserSnapshots, mergeSnapshotCounts, pendingSnapshotUsers } from "./merge-snapshot-backfill.ts";
+import type { MergeSnapshotHttpDeps } from "./merge-snapshot-http.ts";
 import { pendingCounts, pendingUsers, sealUser, type UserSealResult } from "./sealer.ts";
-import { isSealingEnabled, type SealingEnv } from "./enabled.ts";
+import { isMergeSnapshotStripEnabled, isSealingEnabled, type SealingEnv } from "./enabled.ts";
 import { resetSharedKeyringForTests, sharedKeyring } from "./shared-keyring.ts";
 
 /**
@@ -107,6 +109,23 @@ export function backfillHttpDeps(env: SealingEnv = process.env): BackfillHttpDep
         seal: (userId) => sealUser(sql, sharedKeyring(), userId),
       }),
     counts: () => pendingCounts(sql),
+  };
+}
+
+/**
+ * The merge-snapshot backfill's dependencies against the live database and the shared keyring
+ * (GOO-1036 blocker c). Its admin route answers a dry run whatever `enabled` says.
+ */
+export function mergeSnapshotHttpDeps(env: SealingEnv = process.env): MergeSnapshotHttpDeps {
+  return {
+    enabled: isSealingEnabled(env),
+    stripEnabled: isMergeSnapshotStripEnabled(env),
+    run: (options) =>
+      backfillMergeSnapshots(options, {
+        pendingUsers: (mode, after, limit) => pendingSnapshotUsers(sql, mode, after, limit),
+        run: (userId, mode) => backfillUserSnapshots(sql, sharedKeyring(), userId, mode),
+      }),
+    counts: () => mergeSnapshotCounts(sql),
   };
 }
 

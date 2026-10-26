@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-10-24 — Merge snapshots get the nested sealed form, then lose their plaintext (GOO-1036 blocker c)
+
+- New admin route `POST /admin/backfill-merge-snapshots` (`sealing/merge-snapshot-backfill.ts`,
+  `merge-snapshot-http.ts`), behind `ADMIN_SECRET`, with a dry run that counts only. Runbook:
+  `backend/docs/merge-snapshot-backfill.md`. No migration.
+- `seal`: every nested row of a `part_merge_history.snapshot` (the two parts, `entry_parts`,
+  `relationships`) that holds plaintext with no sealed copy is resealed whole under the user's
+  current key, as a merge writes it today: each `_enc`, `name_bidx`, `alias_bidx`, `key_version`.
+  The plaintext stays, so today's `undo_merge` restores exactly what it did, with the sealed forms
+  beside it. Safe now.
+- `strip`: removes the plaintext content keys (each sealed column's twin, and `canonical_name` on
+  parts) once every sealed copy opens to that plaintext. It is refused (409 `strip_disabled`)
+  unless the worker runs with `MERGE_SNAPSHOT_STRIP_ENABLED=true`, which `deploy.mjs` accepts only
+  as exactly `true` or absent. It waits for M2b's `undo_merge`: today an undo of a stripped
+  snapshot fails with 23514 `parts_name_present`, because seal-guard rule A nulls the survivor's
+  unchanged `name_bidx` when `canonical_name` goes null. The runbook names what M2b must change.
+  A part whose `canonical_name` is not `canonicalizeName(name)` is refused (`canonical_mismatch`).
+- Review of #1210:
+  - writes apply each nested row's change with jsonb operators under a row lock at the read xmin,
+    never the whole document, so untouched values keep their exact jsonb (`-0.50` stays `-0.50`);
+  - a json value sealed in another encoding is compared as jsonb, so it is not stuck as `not_sealed`;
+  - the claim rekey of a stripped snapshot derives `name_bidx` and `alias_bidx` from the opened name
+    (`canonicalizeName`, as sealed-only writers do) and the opened aliases, instead of nulling them.
+- The plaintext's bytes are rendered by Postgres from the snapshot's jsonb, as the sealer reads a
+  live column, and every value is round-trip checked. Where `snapshot_enc` is set, its nested
+  content must equal the snapshot's (`snapshot_enc_mismatch` otherwise). Compare-and-set on `xmin`
+  under the account lock and the delete gate. A user with a claim rekey outstanding is skipped.
+  snapshot_enc is never written: rule A nulls it on a rewrite and the sealer reseals it.
+- The runbook holds the count M3 waits for: no nested row with a plaintext content key.
+- Prod on 2026-10-24 (counts only): 14 rows, 1 user, all with `snapshot_enc`; 2 already nested on
+  both parts, 12 old-shape (12 with old-shape `entry_parts`, 11 with old-shape `relationships`).
+- `claim-snapshots.ts` exports the nested-row helpers it already had, so both passes read a
+  snapshot the same way. The decryption allowlist names the new module, with its reason.
+
 ## 2026-10-24 — The vault reads the delete review's facts (GOO-1034 PR5a, encryption 13/17)
 
 - New read `GET /vault/v1/review-facts?part_ids=<csv>&person_ids=<csv>`, for the review after a

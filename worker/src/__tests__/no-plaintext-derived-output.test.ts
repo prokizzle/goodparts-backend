@@ -17,6 +17,10 @@ import { describe, expect, it } from "vitest";
  *   sealed-only value under the source's key only to seal it again under the destination's, writes
  *   nothing but sealed values, and reports refusals by table and column only. Its merge snapshot
  *   pass, sealing/claim-snapshots.ts (GOO-1132), does the same for the rows nested in a snapshot.
+ *   The merge-snapshot backfill, sealing/merge-snapshot-backfill.ts (GOO-1036), opens a nested
+ *   sealed value or snapshot_enc only to seal it again under the user's current key or to check it
+ *   against the snapshot's plaintext, writes nothing but the snapshot's sealed form, and reports
+ *   counts and codes only.
  *   The person-rename rewrite, person-rename-sealed.ts (GOO-1156), opens a sealed-only value only
  *   to rename the person in it and seal it again under the same key version, writes nothing but
  *   sealed values, and reports refusals by table and column only.
@@ -39,7 +43,15 @@ function sourceFiles(dir: string): string[] {
 const files = sourceFiles(SRC).map((path) => ({ rel: relative(SRC, path), text: readFileSync(path, "utf8") }));
 
 /** Modules allowed to import a decrypting function. */
-const DECRYPT_ALLOWLIST = ["crypto/index.ts", "vault/codec.ts", "sealing/opener.ts", "sealing/claim-reseal.ts", "person-rename-sealed.ts", "sealing/claim-snapshots.ts"];
+const DECRYPT_ALLOWLIST = [
+  "crypto/index.ts",
+  "vault/codec.ts",
+  "sealing/opener.ts",
+  "sealing/claim-reseal.ts",
+  "person-rename-sealed.ts",
+  "sealing/claim-snapshots.ts",
+  "sealing/merge-snapshot-backfill.ts",
+];
 
 /** `import { ..., open, ... } from ".../crypto/field.ts"` or the crypto index. */
 function importsDecrypt(text: string): boolean {

@@ -463,6 +463,15 @@ describe("runtime secrets and provider contract", () => {
       expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, PERSON_RECONCILE_MODE: mode } })).toThrow(/PERSON_RECONCILE_MODE/);
     }
   });
+  it("releases merge-snapshot strip off, and refuses a strip flag the worker would not read (GOO-1036)", () => {
+    expect(runtime.environment.MERGE_SNAPSHOT_STRIP_ENABLED).toBeUndefined();
+    expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, MERGE_SNAPSHOT_STRIP_ENABLED: "true" } })).not.toThrow();
+    for (const value of ["True", "1", "yes", ""]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, MERGE_SNAPSHOT_STRIP_ENABLED: value } })).toThrow(
+        /MERGE_SNAPSHOT_STRIP_ENABLED/,
+      );
+    }
+  });
   it("preserves existing secret mounts, Bedrock-only routing, and vendor erasure configuration", () => {
     const old = readFileSync(new URL("../service.yaml", import.meta.url), "utf8");
     const names = [...old.matchAll(/secretKeyRef:\s*\n\s*name:\s*(\w+)/g)].map(m => m[1]);

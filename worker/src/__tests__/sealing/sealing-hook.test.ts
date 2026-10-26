@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AwsJsonError } from "../../crypto/aws-json.ts";
-import { failureCode, isSealingEnabled, resetSealingForTests, sealAfterWork } from "../../sealing/hook.ts";
+import { failureCode, isSealingEnabled, mergeSnapshotHttpDeps, resetSealingForTests, sealAfterWork } from "../../sealing/hook.ts";
+import { isMergeSnapshotStripEnabled } from "../../sealing/enabled.ts";
 import type { UserSealResult } from "../../sealing/sealer.ts";
 
 vi.mock("../../sentry.ts", () => ({ captureError: vi.fn() }));
@@ -26,6 +27,17 @@ describe("isSealingEnabled", () => {
     expect(isSealingEnabled({ CONTENT_SEALING_ENABLED: "1" })).toBe(false);
     expect(isSealingEnabled({ CONTENT_SEALING_ENABLED: "TRUE" })).toBe(false);
     expect(isSealingEnabled({ CONTENT_SEALING_ENABLED: "true" })).toBe(true);
+  });
+});
+
+describe("isMergeSnapshotStripEnabled (GOO-1036)", () => {
+  it("is on only for exactly 'true', absent is off, and the merge-snapshot route reads it", () => {
+    expect(isMergeSnapshotStripEnabled({})).toBe(false);
+    expect(isMergeSnapshotStripEnabled({ MERGE_SNAPSHOT_STRIP_ENABLED: "1" })).toBe(false);
+    expect(isMergeSnapshotStripEnabled({ MERGE_SNAPSHOT_STRIP_ENABLED: "TRUE" })).toBe(false);
+    expect(isMergeSnapshotStripEnabled({ MERGE_SNAPSHOT_STRIP_ENABLED: "true" })).toBe(true);
+    expect(mergeSnapshotHttpDeps({ CONTENT_SEALING_ENABLED: "true" }).stripEnabled).toBe(false);
+    expect(mergeSnapshotHttpDeps({ MERGE_SNAPSHOT_STRIP_ENABLED: "true" }).stripEnabled).toBe(true);
   });
 });
 
