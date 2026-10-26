@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-26 — The rename drain follows merge chains and keeps names logged beyond its cap (goodparts-52i)
+
+- Copilot on #1213 after 3b313c11a, both reproduced first in rename-drain-chains.integration.test.ts,
+  plaintext and sealed-only. (1) A renamed person merged into B, then B into C, before the drain: the
+  summary reached C still under the old name, because the event followed only B. Migration
+  `rename_scope_through_merge_chains` redefines `entry_persons_keep_rename_scope`: a mention moved
+  from a person a waiting rename follows adds the person it moved to, the person only, never its
+  entries. (2) A drain capped below the person's pending renames kept only the destinations in its
+  batch and the current name: Kim, Marlow, Kim Lee, Dana over prose reading "Kim Lee called", one event
+  a pass, ended as "Dana Lee called", and a deleted person kept nothing. Both branches now also keep
+  the destinations logged after the batch (`laterLoggedDestinations`), read for protection only.
+
 ## 2026-10-26 — A person rename applies after the person is deleted or merged away (GOO-1144 PR3b, #1212)
 
 - Copilot P1 on #1212, reproduced: renamed, then deleted or merged away before the drain ran, a

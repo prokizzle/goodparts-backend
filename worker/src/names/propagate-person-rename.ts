@@ -91,9 +91,14 @@ export interface PlainStep {
   readonly later?: readonly string[];
 }
 
-/** For each transition, the person's names after it: the later destinations, then `current`. */
-export function laterNames(transitions: readonly Transition[], current: string | null = null): string[][] {
-  return transitions.map((_, i) => [...transitions.slice(i + 1).map((t) => t.to), ...(current === null ? [] : [current])]);
+/**
+ * For each transition, the person's names after it: the later destinations, then `tail`: the
+ * destinations logged after these transitions (renames beyond the batch cap, goodparts-52i) and
+ * the current name. A null in `tail` is a name that did not open, or no person.
+ */
+export function laterNames(transitions: readonly Transition[], tail: string | null | readonly (string | null)[] = null): string[][] {
+  const rest = (Array.isArray(tail) ? tail : [tail]).filter((name): name is string => name !== null);
+  return transitions.map((_, i) => [...transitions.slice(i + 1).map((t) => t.to), ...rest]);
 }
 
 const cellKey = (v: PlainValue) => `${v.table}:${v.rowId}:${v.column}`;

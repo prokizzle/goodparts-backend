@@ -18,6 +18,7 @@ import {
 } from "./names/propagate-person-rename.ts";
 import {
   eventsMoved,
+  laterLoggedDestinations,
   PersonRenameDeferredError,
   type PersonRenamePlan,
   planPersonRenames,
@@ -316,7 +317,7 @@ async function personTransitions(
   keyring: Keyring,
   userId: string,
   events: readonly AsyncEvent[],
-): Promise<{ transitions: Transition[]; complete: boolean; personRow: PlainRowVersion | null; current: string | null }> {
+): Promise<{ transitions: Transition[]; complete: boolean; personRow: PlainRowVersion | null; current: (string | null)[] }> {
   const personId = events[0]!.entityId;
   const [person] = await db`
     select xmin::text as xmin, name, name_enc,
@@ -361,11 +362,17 @@ async function personTransitions(
     throw new NameEventNameUnopenableError();
   }
   const text = (o: OpenedName) => (o.kind === "name" ? o.value : null);
-  if (opened.some((o) => text(o) === null)) return { transitions: [], complete: false, personRow, current: null };
-  // The person's current name, which prose written while these events waited may already read.
-  const current = person
-    ? text(await openName(keyring, "persons", userId, person.name as string | null, person.name_enc as Uint8Array | null))
-    : null;
+  if (opened.some((o) => text(o) === null)) return { transitions: [], complete: false, personRow, current: [] };
+  // The names prose written while these events waited may already read: the destinations logged
+  // after them (renames a capped drain has not reached, goodparts-52i), then the current name.
+  const logged: (string | null)[] = [];
+  for (const d of await laterLoggedDestinations(db, userId, personId, lastId)) {
+    logged.push(text(await openName(keyring, "persons", d.keyUserId, d.newName, d.newNameEnc)));
+  }
+  const current = [
+    ...logged,
+    person ? text(await openName(keyring, "persons", userId, person.name as string | null, person.name_enc as Uint8Array | null)) : null,
+  ];
   return {
     transitions: events.map((_, i) => ({ from: text(froms[i]!) as string, to: text(tos[i]!) as string })),
     complete: true,

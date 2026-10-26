@@ -366,6 +366,14 @@ export async function planPersonRenames(
   const oldNameVersions = new Map<string, number[]>();
   const noteVersion = (keyUser: string, enc: Uint8Array) =>
     oldNameVersions.set(keyUser, [...(oldNameVersions.get(keyUser) ?? []), versionOf(enc) ?? 0]);
+  // Each person's destinations logged beyond these events: kept in prose, never applied here.
+  const loggedLater = new Map<string, LoggedDestination[]>();
+  for (const personId of scopes.keys()) {
+    const list = byPerson.get(personId) ?? [];
+    const later = await laterLoggedDestinations(db, userId, personId, list[list.length - 1]!.id);
+    loggedLater.set(personId, later);
+    for (const d of later) if (d.newNameEnc) noteVersion(d.keyUserId, d.newNameEnc);
+  }
   for (const personId of scopes.keys()) {
     for (const e of byPerson.get(personId) ?? []) {
       if (e.oldNameEnc) noteVersion(e.keyUserId, e.oldNameEnc);
@@ -413,7 +421,8 @@ export async function planPersonRenames(
         steps.push({ from, to });
       }
       if (complete) {
-        const later = laterNames(steps, current);
+        const logged = (loggedLater.get(personId) ?? []).map((d) => nameOf(d.newNameEnc, d.newName, d.keyUserId));
+        const later = laterNames(steps, [...logged, current]);
         transitionsOf.set(personId, steps.map((step, i) => ({ ...step, later: later[i] })));
       }
       else refused.set("persons.name", NAME);
@@ -512,6 +521,29 @@ export async function eventsMoved(tx: Db, userId: string, ids: readonly string[]
      where n.id is null or n.xmin::text <> v.xmin
   `;
   return Number(row?.moved ?? 0);
+}
+
+/** A destination logged with a person rename: under keyUserId's key when sealed. */
+export interface LoggedDestination {
+  readonly newName: string | null;
+  readonly newNameEnc: Uint8Array | null;
+  readonly keyUserId: string;
+}
+
+/**
+ * The destinations logged with the person's renames after `afterId`, in id order: renames a capped
+ * drain has not reached yet (goodparts-52i). Read for protection only: prose that already reads one
+ * of them is kept; those events are neither applied nor deleted here.
+ */
+export async function laterLoggedDestinations(db: Db, userId: string, personId: string, afterId: string): Promise<LoggedDestination[]> {
+  const rows: { new_name: string | null; new_name_enc: Uint8Array | null; key_user_id: string }[] = await db`
+    select new_name, new_name_enc, key_user_id::text as key_user_id from private.name_events
+     where user_id = ${userId}::uuid and entity_kind = 'person' and change = 'rename'
+       and entity_id = ${personId}::uuid and id > ${afterId}::bigint
+       and (new_name is not null or new_name_enc is not null)
+     order by id
+  `;
+  return rows.map((r) => ({ newName: r.new_name, newNameEnc: r.new_name_enc, keyUserId: r.key_user_id }));
 }
 
 /** How many of `read` are no longer at the version the plan read, or are gone. */

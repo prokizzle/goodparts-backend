@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-26 — Rename drain: merge chains and capped replays (goodparts-52i)
+
+- Backend: migration `rename_scope_through_merge_chains` lets a waiting person rename follow its
+  summary through a chain of merges. The worker's drain keeps prose that already reads a name logged
+  beyond its batch. Two Copilot P2s on #1213 (backend changelog has the detail). The migration and the
+  worker deploy in either order: the worker reads only columns #1213 added. No app change, and no fingerprint change.
+
 ## 2026-10-26 — Person renames survive a delete or merge before the drain; no double rename (GOO-1144 PR3b, #1212)
 
 - Backend: migration `person_rename_events_self_contained` logs each person rename's destination and
