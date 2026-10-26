@@ -56,8 +56,9 @@ export function clientIp(req: http.IncomingMessage): string {
   return req.socket?.remoteAddress ?? "unknown";
 }
 
-class BodyTooLarge extends Error {}
-class BodyTimedOut extends Error {}
+/** Exported for the LLM proxy's adapter (goodparts-2td), which reads its bodies the same way. */
+export class BodyTooLarge extends Error {}
+export class BodyTimedOut extends Error {}
 
 /**
  * The bytes a request's body can occupy, to reserve before reading it: its Content-Length,
@@ -73,7 +74,7 @@ export function declaredBodyBytes(headers: http.IncomingHttpHeaders, cap: number
   return declared > cap ? null : declared;
 }
 
-interface ReadTimeouts {
+export interface ReadTimeouts {
   /** No byte for this long: abandoned. */
   readonly idleMs: number;
   /** Ms after the first byte by which a body with this many bytes so far must send more. */
@@ -85,7 +86,7 @@ interface ReadTimeouts {
  * average rate since the first byte falls below the floor; stop reading (not destroy) beyond the
  * cap so a 413 can still go out.
  */
-function readCappedBody(req: http.IncomingMessage, maxBytes: number, timeouts: ReadTimeouts): Promise<string> {
+export function readCappedBody(req: http.IncomingMessage, maxBytes: number, timeouts: ReadTimeouts): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let size = 0;

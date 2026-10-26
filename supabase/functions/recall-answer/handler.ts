@@ -94,17 +94,17 @@ interface Config {
 }
 
 /**
- * Null when anything is missing or the Bedrock base URL is off its one host (GOO-873), so a
+ * Null when anything is missing or WORKER_LLM_URL is off the one proxy (goodparts-2td), so a
  * misconfigured deploy answers server_misconfigured before the caller is looked up, and long
- * before any model request could carry the key.
+ * before any model request could carry the caller's token.
  */
-function configFrom(env: RecallDeps['env']): Config | null {
+function configFrom(env: RecallDeps['env'], authHeader: string): Config | null {
   const url = env('SUPABASE_URL');
   const anonKey = env('SUPABASE_ANON_KEY');
   const serviceKey = env('SUPABASE_SERVICE_ROLE_KEY');
   if (!url || !anonKey || !serviceKey) return null;
   try {
-    return { url, anonKey, serviceKey, chat: bedrockChatConfigFrom(env) };
+    return { url, anonKey, serviceKey, chat: bedrockChatConfigFrom(env, authHeader) };
   } catch {
     // BedrockConfigError. Its message names the variable, never its value.
     return null;
@@ -223,7 +223,7 @@ export function createHandler(deps: RecallDeps): (req: Request) => Promise<Respo
     const authHeader = req.headers.get('Authorization');
     if (!authHeader) return json({ error: 'not_authenticated' }, 401);
 
-    const cfg = configFrom(deps.env);
+    const cfg = configFrom(deps.env, authHeader);
     if (cfg === null) return json({ error: 'server_misconfigured' }, 500);
 
     const user = deps.userClient(cfg.url, cfg.anonKey, authHeader);

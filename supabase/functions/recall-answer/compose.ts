@@ -12,7 +12,14 @@
 //
 // Nothing here logs the question, a record or the model's output (app decision 029).
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
+import {
+  BedrockConfigError,
+  bedrockEndpointFrom,
+  bedrockFailure,
+  invokeUrl,
+  proxyAuthHeaders,
+  TransientError,
+} from './bedrock.ts';
 import type { RecallRecord } from './evidence.ts';
 
 export { BedrockConfigError, TransientError } from './bedrock.ts';
@@ -31,9 +38,12 @@ const BACKOFF_MS = 500;
 export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';
 
 export interface BedrockChatConfig {
-  apiKey: string;
-  /** The canonical Bedrock origin, already through assertBedrockBaseUrl. */
+  /** The caller's own `Authorization` header, forwarded to the worker's LLM proxy. */
+  authorization: string;
+  /** The proxy URL, already through assertWorkerLlmUrl. */
   baseUrl: string;
+  /** LLM_PROXY_EDGE_SECRET, which signs each call for the proxy (bedrock.ts). */
+  edgeSecret: string;
   model: string;
 }
 
@@ -84,9 +94,15 @@ export function buildRecallUserMessage(question: string, records: readonly Recal
   return `QUESTION (data):\n${JSON.stringify(question)}\n\nRECORDS (data):\n${JSON.stringify(records)}`;
 }
 
-/** Bedrock config from env. Throws BedrockConfigError on a missing key or an off-host base URL. */
-export function bedrockChatConfigFrom(env: (name: string) => string | undefined): BedrockChatConfig {
-  return { ...bedrockEndpointFrom(env), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
+/**
+ * Bedrock config from env and the caller's header. Throws BedrockConfigError on no token or a
+ * WORKER_LLM_URL off the one proxy. A model the proxy does not allow is refused there (404).
+ */
+export function bedrockChatConfigFrom(
+  env: (name: string) => string | undefined,
+  authorization: string | null,
+): BedrockChatConfig {
+  return { ...bedrockEndpointFrom(env, authorization), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
 }
 
 interface ChatResponse {
@@ -162,24 +178,29 @@ async function postCompletion(
   deps: ComposeDeps,
   remaining: number,
 ): Promise<{ res: Response; data: ChatResponse | null; failure: Error | null }> {
+  const body = JSON.stringify({
+    model: cfg.model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    temperature: 0.2,
+    max_tokens: maxTokens,
+    // No response_format and no reasoning field: the system prompt asks for JSON, and V3.2
+    // does not reason unless asked on Bedrock (GOO-873).
+  });
+  // Signed for exactly this body, after the handler's quota and gates passed (bedrock.ts).
+  // Outside the try: a token that cannot be signed for is a BedrockConfigError, never a
+  // transient failure to retry.
+  const auth = await proxyAuthHeaders(cfg, cfg.model, body);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), remaining);
   try {
-    const res = await deps.fetch(`${cfg.baseUrl}/openai/v1/chat/completions`, {
+    const res = await deps.fetch(invokeUrl(cfg, cfg.model), {
       method: 'POST',
-      headers: { Authorization: `Bearer ${cfg.apiKey}`, 'Content-Type': 'application/json' },
+      headers: { ...auth, 'Content-Type': 'application/json' },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: cfg.model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        temperature: 0.2,
-        max_tokens: maxTokens,
-        // No response_format and no reasoning field: the system prompt asks for JSON, and V3.2
-        // does not reason unless asked on Bedrock (GOO-873).
-      }),
+      body,
     });
     // The error body is read under the same abort, so a stalled error cannot outlive the deadline.
     if (!res.ok) return { res, data: null, failure: await bedrockFailure(res) };
@@ -205,7 +226,9 @@ async function chatCompletion(
   let reply: { res: Response; data: ChatResponse | null; failure: Error | null };
   try {
     reply = await postCompletion(cfg, system, user, maxTokens, deps, remaining);
-  } catch {
+  } catch (err) {
+    // A token that cannot be signed for (bedrock.ts) is configuration: never retried.
+    if (err instanceof BedrockConfigError) throw err;
     // Network, TLS, or the deadline's abort: transient either way.
     throw new TransientError('Bedrock request failed');
   }

@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-25 — The edge functions reach Bedrock through the worker (goodparts-2td)
+
+- Backend: a worker LLM proxy (`POST /llm/v1/invoke/<modelId>`) signs the three edge functions'
+  Bedrock calls with the instance role, and the edges forward the caller's own token to it, so no
+  Bedrock key is held in Supabase once the cutover in `backend/docs/step16-bedrock-proxy.md` runs.
+  The backend changelog has the detail.
+- `.github/workflows/backend-scripts.yml`: its filters add `backend/worker/src/llm-proxy/**`,
+  which `provider-disclosure.test.mjs` now reads.
+- No app change, no migration.
+
 ## 2026-10-25 — BecomingOne practice data stays off the server (goodparts-eg0)
 
 - Backend: the BecomingOne twin of SAT-138 revokes client INSERT and UPDATE on `reflections` and

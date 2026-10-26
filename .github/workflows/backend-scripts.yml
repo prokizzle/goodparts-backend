@@ -92,6 +92,8 @@ on:
       # adapter file (gateway.ts, openrouter.ts) exists beside them (GOO-864, GOO-887), so the
       # whole directory is an input.
       - "backend/worker/src/llm/**"
+      # provider-disclosure.test also reads the LLM proxy's handler (goodparts-2td).
+      - "backend/worker/src/llm-proxy/**"
       - "backend/worker/service.yaml"
       # Provider and erasure disclosure contracts read the AWS runtime and its preflight.
       - "backend/worker/aws/**"
@@ -172,6 +174,8 @@ on:
       # adapter file (gateway.ts, openrouter.ts) exists beside them (GOO-864, GOO-887), so the
       # whole directory is an input.
       - "backend/worker/src/llm/**"
+      # provider-disclosure.test also reads the LLM proxy's handler (goodparts-2td).
+      - "backend/worker/src/llm-proxy/**"
       - "backend/worker/service.yaml"
       # Provider and erasure disclosure contracts read the AWS runtime and its preflight.
       - "backend/worker/aws/**"

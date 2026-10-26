@@ -4,7 +4,7 @@
 //
 // The handler takes its env, both Supabase clients, fetch and the clock as dependencies, so these
 // run it end to end against an in-memory table store and a scripted Bedrock: no network, no env.
-import { assert, assertEquals } from 'jsr:@std/assert@1';
+import { assert, assertEquals, assertRejects } from 'jsr:@std/assert@1';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import contract from './recall-contract.json' with { type: 'json' };
 import {
@@ -25,11 +25,11 @@ import {
   RECALL_REPLY_REASONS,
 } from './contract.ts';
 import {
-  assertBedrockBaseUrl,
-  BEDROCK_DEFAULT_BASE_URL,
+  assertWorkerLlmUrl,
   BedrockConfigError,
   bedrockEndpointFrom,
   bedrockErrorType,
+  WORKER_LLM_URL,
   bedrockFailure,
   isTransientBedrockFailure,
   TransientError,
@@ -72,6 +72,9 @@ const NOW = Date.UTC(2026, 8, 30, 12, 0, 0);
 const TODAY = utcDayKey(NOW);
 
 /** An unsigned JWT with these claims. getUser is faked, so only the payload matters. */
+/** The edges' shared key in these tests: synthetic, 64 characters. */
+const EDGE_SECRET = 'e'.repeat(64);
+
 function jwtWith(claims: Record<string, unknown>): string {
   const segment = (value: unknown) =>
     btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(value))))
@@ -84,8 +87,8 @@ const JWT = jwtWith({ sub: UID, role: 'authenticated' });
 const ENV: Record<string, string> = {
   SUPABASE_URL: 'https://db.test',
   SUPABASE_ANON_KEY: 'anon',
+  LLM_PROXY_EDGE_SECRET: EDGE_SECRET,
   SUPABASE_SERVICE_ROLE_KEY: 'service',
-  BEDROCK_API_KEY: 'bedrock-key',
 };
 
 type Row = Record<string, unknown>;
@@ -437,61 +440,68 @@ Deno.test('the prompt treats the question and records as data, and the records g
 // ---------------------------------------------------------------------------------------------
 // Bedrock (GOO-873). bedrock.ts is byte-identical in suggest-part-names and embed-query.
 
-Deno.test('the Bedrock base URL accepts only https on the us-east-1 runtime host', () => {
-  for (const ok of [BEDROCK_DEFAULT_BASE_URL, `${BEDROCK_DEFAULT_BASE_URL}/`, `${BEDROCK_DEFAULT_BASE_URL}:443`]) {
-    assertEquals(assertBedrockBaseUrl(ok), BEDROCK_DEFAULT_BASE_URL, ok);
+Deno.test('the proxy URL accepts only https on the worker host at /llm/v1 (goodparts-2td)', () => {
+  for (const ok of [WORKER_LLM_URL, `${WORKER_LLM_URL}/`, 'https://worker.goodparts.ai:443/llm/v1']) {
+    assertEquals(assertWorkerLlmUrl(ok), WORKER_LLM_URL, ok);
   }
   for (const bad of [
-    'http://bedrock-runtime.us-east-1.amazonaws.com',
-    'https://bedrock-runtime.us-west-2.amazonaws.com',
-    'https://bedrock-runtime.us-east-1.amazonaws.com.evil.test',
-    'https://evil.test/bedrock-runtime.us-east-1.amazonaws.com',
-    'https://bedrock-runtime.us-east-1.amazonaws.com.',
-    'https://user:pass@bedrock-runtime.us-east-1.amazonaws.com',
-    'https://user@bedrock-runtime.us-east-1.amazonaws.com',
-    'https://bedrock-runtime.us-east-1.amazonaws.com:8443',
-    'https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1',
-    'https://bedrock-runtime.us-east-1.amazonaws.com/?x=1',
-    'https://bedrock-runtime.us-east-1.amazonaws.com/?',
-    'https://bedrock-runtime.us-east-1.amazonaws.com/#frag',
-    'https://ai-gateway.vercel.sh/v1',
-    'bedrock-runtime.us-east-1.amazonaws.com',
+    'http://worker.goodparts.ai/llm/v1',
+    'https://worker.goodparts.ai.evil.test/llm/v1',
+    'https://evil.test/worker.goodparts.ai/llm/v1',
+    'https://worker.goodparts.ai./llm/v1',
+    'https://user:pass@worker.goodparts.ai/llm/v1',
+    'https://user@worker.goodparts.ai/llm/v1',
+    'https://worker.goodparts.ai:8443/llm/v1',
+    'https://worker.goodparts.ai/llm/v2',
+    'https://worker.goodparts.ai/vault/v1',
+    'https://worker.goodparts.ai/llm/v1?x=1',
+    'https://worker.goodparts.ai/llm/v1?',
+    'https://worker.goodparts.ai/llm/v1#frag',
+    'https://bedrock-runtime.us-east-1.amazonaws.com',
+    'worker.goodparts.ai/llm/v1',
     '',
   ]) {
     let thrown: unknown;
     try {
-      assertBedrockBaseUrl(bad);
+      assertWorkerLlmUrl(bad);
     } catch (err) {
       thrown = err;
     }
     assert(thrown instanceof BedrockConfigError, `accepted ${bad}`);
-    // The raw value is never echoed: it could carry a credential.
+    // The raw value is never echoed.
     if (bad) assert(!(thrown as Error).message.includes(bad), bad);
   }
 });
 
-Deno.test('bedrockEndpointFrom needs the key and fails closed on the base URL', () => {
+Deno.test('bedrockEndpointFrom needs the caller token and fails closed on the proxy URL', () => {
   const env = (vars: Record<string, string>) => (name: string) => vars[name];
-  assertEquals(bedrockEndpointFrom(env({ BEDROCK_API_KEY: 'k' })), { apiKey: 'k', baseUrl: BEDROCK_DEFAULT_BASE_URL });
-  const cases: Record<string, string>[] = [
-    {},
-    { BEDROCK_API_KEY: '' },
-    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://gw.test' },
+  assertEquals(bedrockEndpointFrom(env({ LLM_PROXY_EDGE_SECRET: EDGE_SECRET }), 'Bearer t'), {
+    authorization: 'Bearer t',
+    baseUrl: WORKER_LLM_URL,
+    edgeSecret: EDGE_SECRET,
+  });
+  const cases: [Record<string, string>, string | null][] = [
+    [{}, null],
+    [{}, ''],
+    [{}, 'Bearer '],
+    [{ WORKER_LLM_URL: 'https://gw.test', LLM_PROXY_EDGE_SECRET: EDGE_SECRET }, 'Bearer t'],
+    // No edge key: no request is built at all, as without the old Bedrock key (review of #1207).
+    [{}, 'Bearer t'],
   ];
-  for (const vars of cases) {
+  for (const [vars, token] of cases) {
     let thrown: unknown;
     try {
-      bedrockEndpointFrom(env(vars));
+      bedrockEndpointFrom(env(vars), token);
     } catch (err) {
       thrown = err;
     }
-    assert(thrown instanceof BedrockConfigError, JSON.stringify(vars));
+    assert(thrown instanceof BedrockConfigError, JSON.stringify([vars, token]));
   }
 });
 
 Deno.test('bedrockChatConfigFrom defaults to DeepSeek V3.2 and lets BEDROCK_CHAT_MODEL override', () => {
-  assertEquals(bedrockChatConfigFrom((name) => ENV[name]).model, 'deepseek.v3.2');
-  assertEquals(bedrockChatConfigFrom((name) => ({ ...ENV, BEDROCK_CHAT_MODEL: 'x.y' })[name]).model, 'x.y');
+  assertEquals(bedrockChatConfigFrom((name) => ENV[name], 'Bearer t').model, 'deepseek.v3.2');
+  assertEquals(bedrockChatConfigFrom((name) => ({ ...ENV, BEDROCK_CHAT_MODEL: 'x.y' })[name], 'Bearer t').model, 'x.y');
 });
 
 Deno.test('bedrockErrorType reads the header, __type and the OpenAI-compatible error shape', () => {
@@ -563,7 +573,7 @@ Deno.test('handler requires an Authorization header', async () => {
 });
 
 Deno.test('handler fails fast on missing env', async () => {
-  for (const missing of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY', 'BEDROCK_API_KEY']) {
+  for (const missing of ['SUPABASE_URL', 'SUPABASE_ANON_KEY', 'SUPABASE_SERVICE_ROLE_KEY']) {
     const env = { ...ENV };
     delete env[missing];
     const { handler } = setup({ env });
@@ -744,7 +754,7 @@ Deno.test('handler answers from verified evidence, reading user data through the
   // The service role reads provenance only, scoped to the uid.
   const imports = admin.ops.find((op) => op.table === 'entry_imports')!;
   assert(imports.filters.some(([o, c, v]) => o === 'eq' && c === 'user_id' && v === UID));
-  assertEquals(urls, ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions']);
+  assertEquals(urls, ['https://worker.goodparts.ai/llm/v1/invoke/deepseek.v3.2']);
   assertEquals(sentRecords(bodies[0]).map((r) => r.id), [E1, E2, P1]);
 });
 
@@ -1011,11 +1021,12 @@ Deno.test('a failed release is logged by code and the refusal still goes out', a
 // ---------------------------------------------------------------------------------------------
 // Compose
 
-Deno.test('the Bedrock request is the agreed shape: OpenAI-compatible path, bearer key, plain body', async () => {
+Deno.test('the Bedrock request is the agreed shape: the proxy route, the caller token, plain body', async () => {
   const { handler, bodies, urls, headers } = setup();
   await handler(post());
-  assertEquals(urls, ['https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/chat/completions']);
-  assertEquals(headers[0].get('Authorization'), 'Bearer bedrock-key');
+  assertEquals(urls, ['https://worker.goodparts.ai/llm/v1/invoke/deepseek.v3.2']);
+  // The caller's own token, as it came: the function holds no Bedrock key (goodparts-2td).
+  assertEquals(headers[0].get('Authorization'), `Bearer ${JWT}`);
   assertEquals(Object.keys(bodies[0]).sort(), ['max_tokens', 'messages', 'model', 'temperature']);
   assertEquals(bodies[0].model, 'deepseek.v3.2');
   assertEquals(bodies[0].max_tokens, 400);
@@ -1029,9 +1040,9 @@ Deno.test('BEDROCK_CHAT_MODEL overrides the model', async () => {
   assertEquals(bodies[0].model, 'deepseek.other');
 });
 
-Deno.test('an off-host BEDROCK_BASE_URL is server_misconfigured before any request', async () => {
-  for (const base of ['https://bedrock-runtime.us-east-1.amazonaws.com.evil.test', 'http://bedrock-runtime.us-east-1.amazonaws.com']) {
-    const { handler, bodies, user } = setup({ env: { ...ENV, BEDROCK_BASE_URL: base } });
+Deno.test('an off-proxy WORKER_LLM_URL is server_misconfigured before any request', async () => {
+  for (const base of ['https://worker.goodparts.ai.evil.test/llm/v1', 'https://bedrock-runtime.us-east-1.amazonaws.com']) {
+    const { handler, bodies, user } = setup({ env: { ...ENV, WORKER_LLM_URL: base } });
     assertEquals(await reply(await handler(post())), { status: 500, body: { error: 'server_misconfigured' } });
     assertEquals(bodies.length, 0);
     assertEquals(user.ops.length, 0);
@@ -1240,10 +1251,29 @@ Deno.test('the llm_calls record is handed to EdgeRuntime.waitUntil and the answe
   assertEquals(handed.length, 1);
 });
 
+Deno.test('a token that cannot be signed for is a config error, not a transient failure to retry (review of #1207)', async () => {
+  let calls = 0;
+  const fetchStub = (() => {
+    calls++;
+    return Promise.resolve(new Response('{}'));
+  }) as typeof fetch;
+  await assertRejects(
+    () =>
+      composeRecallAnswer(bedrockChatConfigFrom((name) => ENV[name], 'Bearer opaque'), QUESTION, [], UID, {
+        fetch: fetchStub,
+        now: () => NOW,
+        sleep: () => Promise.resolve(),
+        record: () => Promise.resolve(),
+      }, NOW + 22_000),
+    BedrockConfigError,
+  );
+  assertEquals(calls, 0);
+});
+
 Deno.test('a recorder that throws never changes the composed answer', async () => {
   const raw = JSON.stringify({ text: ANSWER, citeIds: [E1] });
   const fetchStub = (() => Promise.resolve(new Response(JSON.stringify(completion(raw))))) as typeof fetch;
-  const out = await composeRecallAnswer(bedrockChatConfigFrom((name) => ENV[name]), QUESTION, [], UID, {
+  const out = await composeRecallAnswer(bedrockChatConfigFrom((name) => ENV[name], `Bearer ${JWT}`), QUESTION, [], UID, {
     fetch: fetchStub,
     now: () => NOW,
     sleep: () => Promise.resolve(),

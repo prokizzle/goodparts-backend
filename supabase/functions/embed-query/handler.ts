@@ -8,7 +8,14 @@
 import { createClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
-import { type BedrockEndpoint, bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
+import {
+  type BedrockEndpoint,
+  bedrockEndpointFrom,
+  bedrockFailure,
+  invokeUrl,
+  proxyAuthHeaders,
+  TransientError,
+} from './bedrock.ts';
 
 export { BedrockConfigError, TransientError } from './bedrock.ts';
 
@@ -74,18 +81,23 @@ function inputTokens(payload: unknown): number | null {
   return typeof count === 'number' && Number.isInteger(count) && count >= 0 ? count : null;
 }
 
-/** The InvokeModel request for one query: URL and init, bearer auth, the fixed model and width. */
-export function titanEmbedRequest(endpoint: BedrockEndpoint, query: string): [string, RequestInit] {
+/**
+ * The InvokeModel request for one query, through the worker's LLM proxy: URL and init, the
+ * caller's own token and this function's signature over the exact body (bedrock.ts), the fixed
+ * model and width. Built only after the gates above it in the handler have passed.
+ */
+export async function titanEmbedRequest(endpoint: BedrockEndpoint, query: string): Promise<[string, RequestInit]> {
+  const body = JSON.stringify({ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true });
   return [
-    `${endpoint.baseUrl}/model/${BEDROCK_EMBED_MODEL}/invoke`,
+    invokeUrl(endpoint, BEDROCK_EMBED_MODEL),
     {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${endpoint.apiKey}`,
+        ...(await proxyAuthHeaders(endpoint, BEDROCK_EMBED_MODEL, body)),
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
-      body: JSON.stringify({ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true }),
+      body,
     },
   ];
 }
@@ -255,11 +267,11 @@ async function handle(
   // GOO-1020: the collection-grant gate asks with the service key, so it is required now.
   const serviceKey = deps.env('SUPABASE_SERVICE_ROLE_KEY');
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
-  // A missing BEDROCK_API_KEY or a BEDROCK_BASE_URL off its one host is a config error before
-  // any request is built, so the key cannot be sent anywhere else.
+  // A WORKER_LLM_URL off the one proxy is a config error before any request is built, so the
+  // caller's token cannot be sent anywhere else (goodparts-2td).
   let endpoint: BedrockEndpoint;
   try {
-    endpoint = bedrockEndpointFrom(deps.env);
+    endpoint = bedrockEndpointFrom(deps.env, authHeader);
   } catch {
     return json({ error: 'server_misconfigured' }, 500);
   }
@@ -302,7 +314,7 @@ async function handle(
       const startedAt = Date.now();
       let res: Response;
       try {
-        res = await fetch(...titanEmbedRequest(endpoint, query));
+        res = await fetch(...(await titanEmbedRequest(endpoint, query)));
       } catch {
         // Network / DNS / TLS — transient, so retryTransient backs off rather than
         // failing the user's search on a single blip (GOO-425).

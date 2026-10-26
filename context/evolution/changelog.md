@@ -1,5 +1,57 @@
 # Changelog
 
+## 2026-10-25 — The edge functions reach Bedrock through the worker; no key at the edge (goodparts-2td)
+
+- Worker: a new route, `POST /llm/v1/invoke/<modelId>` (`src/llm-proxy/`), behind
+  `LLM_PROXY_ENABLED` (exactly `"true"`, set in `aws/runtime.json`).
+  - It verifies the caller's Supabase JWT as the vault does: ES256 and the amr allowlist.
+  - It requires the edge's own authorization (review of #1207): `x-goodparts-edge-auth`, an
+    HMAC-SHA256 under `LLM_PROXY_EDGE_SECRET` over the caller's `sub`, the model, the exact body
+    and an expiry at most 60 s ahead, compared in constant time. A GoodParts session alone no
+    longer reaches Bedrock, so nothing goes around the edges' collection and withdrawal gates,
+    recall's daily quota or their `llm_calls` rows. Chosen over re-implementing those gates in
+    the worker, which would drift from the edges' own (`src/llm-proxy/edge-auth.ts`).
+  - It refuses another app's token and the ChatGPT connector's (`client_id`). That also shuts
+    connector search out of `embed-query`, deliberately: the connector is shelved and hard-refused
+    by the P3 guard; reviving it needs a narrowly authorized embed path.
+  - A transport bucket keyed on the connecting address, sized for all the edges' traffic
+    together (every call comes from Supabase's egress, so it is shared), and a per-account bucket
+    on the verified `sub`. It allows exactly the edges' two models: Titan Text Embeddings V2 and
+    DeepSeek V3.2.
+  - Bodies are reserved against the vault's `BodyBudget` (8 MB in all, 1 MB per account) before
+    a byte is read, read with the vault's idle, rate and total deadlines (`readCappedBody`, now
+    exported), and released on every exit once the response has left.
+  - A caller that goes away (recall's 22 s deadline) aborts the Bedrock call with it.
+  - It rebuilds the body from the fields the edges send, clamps `max_tokens` to 2000, and pins
+    Titan at 1024 dimensions, normalised.
+  - It signs with the instance role, and returns Bedrock's status, body and error type
+    verbatim, so each edge keeps its own retry and failure handling.
+  - No `llm_calls` row is written here; the edges still record theirs. Exactly one log line per
+    request, on every exit including the early refusals: route, model, status, duration and a
+    code. Never content.
+  - `aws/deploy.mjs` refuses a misspelt flag, the proxy without the vault, and the proxy without
+    `LLM_PROXY_EDGE_SECRET` in `secrets` (or with it in `environment`). The worker refuses to boot
+    without it. The SSM parameter `/goodparts-worker/LLM_PROXY_EDGE_SECRET` must exist before the
+    next worker release after this merges, or the release stops at its secrets check.
+- Edge functions (`embed-query`, `suggest-part-names`, `recall-answer`): `bedrock.ts` (still
+  byte-identical) no longer reads `BEDROCK_API_KEY` or `BEDROCK_BASE_URL`.
+  - It forwards the caller's own `Authorization` header to `WORKER_LLM_URL`, pinned exactly to
+    `https://worker.goodparts.ai/llm/v1`, and fails closed on anything else.
+  - `proxyAuthHeaders` signs each call after the function's gates have passed, over exactly the
+    body it sends. Without `LLM_PROXY_EDGE_SECRET` (32+ characters) the function fails closed, as
+    it did without the Bedrock key. A token that cannot be signed for is a config error, never
+    retried as transient.
+  - Request bodies, retries, deadlines, quotas, gates and `record_edge_llm_call` are unchanged.
+- `gateway-privacy-contract.test.ts` holds the new shape. The edge copies name only the proxy,
+  and the proxy allows exactly the edges' models. A new "LLM proxy" block holds the signing
+  host, the rebuilt body, and the absence of rows and content logs.
+- Runbook: `backend/docs/step16-bedrock-proxy.md`, covering cutover (a)–(g) with the edge key
+  provisioned first (a2), the synthetic checks (signed with the edge key), the latency budget,
+  the edge key's sensitivity, provisioning and rotation, and rollback. Deploy order: worker, then the edges one at a time (canary:
+  embed-query), then deleting the Supabase secret with Nick's approval. That makes the GOO-1141
+  rotation moot.
+- No migration. No app change.
+
 ## 2026-10-25 — No client writes BecomingOne practice data to the server (goodparts-eg0)
 
 - Migration `becomingone_practice_writes_revoked`, the BecomingOne twin of SAT-138:

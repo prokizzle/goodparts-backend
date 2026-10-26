@@ -181,12 +181,15 @@ asserting what it claims to):
   the server unless `VITEST` is exactly `"true"`, because staying down silently is the
   outage.
 - `supabase/functions/suggest-part-names/handler.ts` — returns `server_misconfigured`
-  (500) when `SUPABASE_URL`, `SUPABASE_ANON_KEY`, or `BEDROCK_API_KEY` is missing, or when
-  `BEDROCK_BASE_URL` is set to anything but exactly
-  `https://bedrock-runtime.us-east-1.amazonaws.com`, before doing any work. Its
-  `bedrock.ts` (byte-identical in `recall-answer` and `embed-query`, GOO-873) throws
-  `BedrockConfigError` naming the variable, never its value, so the key is never sent to
-  another host.
+  (500) when `SUPABASE_URL` or `SUPABASE_ANON_KEY` is missing, or when `WORKER_LLM_URL` is
+  set to anything but exactly `https://worker.goodparts.ai/llm/v1`, before doing any work.
+  Its `bedrock.ts` (byte-identical in `recall-answer` and `embed-query`) throws
+  `BedrockConfigError` naming the variable, never its value, so the caller's token is never
+  sent anywhere but the worker's LLM proxy. Since goodparts-2td no edge function holds a
+  Bedrock key: the proxy signs with the worker's instance role.
+- `worker/src/llm-proxy/http.ts` — the proxy mounts only for `LLM_PROXY_ENABLED` exactly
+  `"true"`; `aws/deploy.mjs` refuses any other value, and the proxy without the vault (it
+  reads `SUPABASE_URL` through the vault's config reader).
 - `worker/vitest.config.ts` — supplies the required vars for unit tests and pins the
   Supabase credentials empty on purpose.
 

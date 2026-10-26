@@ -24,7 +24,8 @@ const outputs = { InstanceId: "i-abc", RepositoryUri: repository, WorkerIp: "192
 // The committed runtime.json switches the vault on (GOO-1166). Tests about the release mechanics
 // use this vault-off copy, so they need no alarm output or key list; "vault release" below pins
 // the committed state itself.
-const { VAULT_ENABLED: _committedVault, ...vaultOffEnvironment } = runtime.environment;
+// The LLM proxy needs the vault (goodparts-2td), so the vault-off copy drops it too.
+const { VAULT_ENABLED: _committedVault, LLM_PROXY_ENABLED: _committedProxy, ...vaultOffEnvironment } = runtime.environment;
 const vaultOff = { ...runtime, environment: vaultOffEnvironment };
 function fixture(migrationFailure = false, proxyInspect = inspectOutput()) {
   const events = [];
@@ -465,7 +466,8 @@ describe("runtime secrets and provider contract", () => {
   it("preserves existing secret mounts, Bedrock-only routing, and vendor erasure configuration", () => {
     const old = readFileSync(new URL("../service.yaml", import.meta.url), "utf8");
     const names = [...old.matchAll(/secretKeyRef:\s*\n\s*name:\s*(\w+)/g)].map(m => m[1]);
-    expect([...runtime.secrets].sort()).toEqual(names.sort());
+    // LLM_PROXY_EDGE_SECRET postdates Cloud Run (goodparts-2td): every other mount is kept as it was.
+    expect([...runtime.secrets].filter((name) => name !== "LLM_PROXY_EDGE_SECRET").sort()).toEqual(names.sort());
     expect(runtime.environment.LLM_PROVIDER).toBe("bedrock");
     expect(runtime.environment.EMBEDDING_DIMENSIONS).toBe("1024");
     expect(runtime.environment.REVENUECAT_PROJECT_ID).toMatch(/^proj[0-9a-f]+$/);
@@ -497,6 +499,30 @@ describe("vault release (GOO-1166)", () => {
     expect(runtime.secrets).not.toContain("SUPABASE_ANON_KEY");
     expect(JSON.stringify(runtime)).not.toMatch(/sb_publishable_|sb_secret_/);
   });
+  it("refuses a misspelt LLM_PROXY_ENABLED, and the proxy without the vault (goodparts-2td)", () => {
+    expect(runtime.environment.LLM_PROXY_ENABLED).toBe("true");
+    for (const value of ["TRUE", "1", "yes", ""]) {
+      expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, LLM_PROXY_ENABLED: value } })).toThrow(
+        /LLM_PROXY_ENABLED/,
+      );
+    }
+    const { VAULT_ENABLED: _vault, ...noVault } = runtime.environment;
+    expect(() => validateRuntime({ ...runtime, environment: noVault })).toThrow(/needs VAULT_ENABLED/);
+    const { LLM_PROXY_ENABLED: _proxy, ...noProxy } = runtime.environment;
+    expect(() => validateRuntime({ ...runtime, environment: noProxy })).not.toThrow();
+  });
+
+  it("mounts the edges' signing key whenever the proxy is on, and only as a secret (review of #1207)", () => {
+    expect(runtime.secrets).toContain("LLM_PROXY_EDGE_SECRET");
+    const withoutKey = runtime.secrets.filter((name) => name !== "LLM_PROXY_EDGE_SECRET");
+    expect(() => validateRuntime({ ...runtime, secrets: withoutKey })).toThrow(/needs LLM_PROXY_EDGE_SECRET/);
+    const { LLM_PROXY_ENABLED: _proxy, ...noProxy } = runtime.environment;
+    expect(() => validateRuntime({ ...runtime, environment: noProxy, secrets: withoutKey })).not.toThrow();
+    expect(() =>
+      validateRuntime({ ...runtime, environment: { ...runtime.environment, LLM_PROXY_EDGE_SECRET: "x" } }),
+    ).toThrow(/never in environment/);
+  });
+
   it("refuses a misspelt VAULT_ENABLED and a key committed to runtime.json", () => {
     for (const value of ["TRUE", "1", "false", ""]) {
       expect(() => validateRuntime({ ...runtime, environment: { ...runtime.environment, VAULT_ENABLED: value } })).toThrow(/VAULT_ENABLED/);

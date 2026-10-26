@@ -26,6 +26,19 @@ export function validateRuntime(config) {
   // flip rather than release with the vault silently off (GOO-1166).
   const vault = config.environment?.VAULT_ENABLED;
   if (vault !== undefined && vault !== 'true') throw new Error('VAULT_ENABLED must be exactly true, or absent');
+  // goodparts-2td: the LLM proxy mounts only for exactly "true", and reads SUPABASE_URL through the
+  // vault's config reader, which needs the anon key release adds only while the vault is on.
+  const llmProxy = config.environment?.LLM_PROXY_ENABLED;
+  if (llmProxy !== undefined && llmProxy !== 'true') throw new Error('LLM_PROXY_ENABLED must be exactly true, or absent');
+  if (llmProxy === 'true' && vault !== 'true') throw new Error('LLM_PROXY_ENABLED needs VAULT_ENABLED');
+  // The proxy refuses to boot without the edges' signing key (llm-proxy/edge-auth.ts), so a
+  // release that turns it on without mounting the key would fail at start. Refuse it here.
+  if (llmProxy === 'true' && !config.secrets?.includes('LLM_PROXY_EDGE_SECRET')) {
+    throw new Error('LLM_PROXY_ENABLED needs LLM_PROXY_EDGE_SECRET in secrets');
+  }
+  if ('LLM_PROXY_EDGE_SECRET' in (config.environment ?? {})) {
+    throw new Error('LLM_PROXY_EDGE_SECRET is a secret; list it in secrets, never in environment');
+  }
   if ('SUPABASE_ANON_KEY' in (config.environment ?? {}) || config.secrets?.includes('SUPABASE_ANON_KEY')) {
     throw new Error('SUPABASE_ANON_KEY is added at release from the project key list; keep it out of runtime.json');
   }

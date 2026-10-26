@@ -17,15 +17,15 @@
 //
 // Auth: the caller's JWT is forwarded to a per-request Supabase client, so every
 // legacy read is RLS-scoped to the caller — a user can only get suggestions for their own
-// part. The Bedrock API key (BEDROCK_API_KEY) lives only in this edge function's
-// env (never the DB or the client), and ./bedrock.ts only ever sends it to Bedrock's
-// us-east-1 runtime host (GOO-873).
+// part. No Bedrock key is held here (goodparts-2td): the model call goes to the worker's
+// LLM proxy with that same JWT, and the worker signs it for Bedrock's us-east-1 runtime
+// host with its instance role. ./bedrock.ts only ever sends the token to the proxy.
 // Exact pin lives in ./deno.json so this function deploys independently of the others
 // (a floating `@2` range could pull a new minor between deploys).
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { APP_NOT_ALLOWED, appAllowed } from './app-scope.ts';
 import { collectionGateRefusal, collectionGateStatus } from './collection-gate.ts';
-import { bedrockEndpointFrom, bedrockFailure, TransientError } from './bedrock.ts';
+import { bedrockEndpointFrom, bedrockFailure, invokeUrl, proxyAuthHeaders, TransientError } from './bedrock.ts';
 
 const QUOTES_PER_PART = 5;
 const DEFAULT_LIMIT = 3;
@@ -328,18 +328,25 @@ export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';
  * index.test.ts).
  */
 export interface BedrockChatConfig {
-  apiKey: string;
-  /** The canonical Bedrock origin, already through assertBedrockBaseUrl. */
+  /** The caller's own `Authorization` header, forwarded to the worker's LLM proxy. */
+  authorization: string;
+  /** The proxy URL, already through assertWorkerLlmUrl. */
   baseUrl: string;
+  /** LLM_PROXY_EDGE_SECRET, which signs each call for the proxy (bedrock.ts). */
+  edgeSecret: string;
   model: string;
 }
 
 /**
- * Resolve the Bedrock config from an env reader. Throws BedrockConfigError on a missing
- * key or a BEDROCK_BASE_URL off the one allowed host, before any request is built.
+ * Resolve the Bedrock config from an env reader and the caller's header. Throws
+ * BedrockConfigError on no token or a WORKER_LLM_URL off the one proxy, before any request is
+ * built. A BEDROCK_CHAT_MODEL the proxy does not allow is refused there, as 404 unknown_model.
  */
-export function bedrockChatConfigFrom(env: (name: string) => string | undefined): BedrockChatConfig {
-  return { ...bedrockEndpointFrom(env), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
+export function bedrockChatConfigFrom(
+  env: (name: string) => string | undefined,
+  authorization: string | null,
+): BedrockChatConfig {
+  return { ...bedrockEndpointFrom(env, authorization), model: env('BEDROCK_CHAT_MODEL') ?? BEDROCK_CHAT_MODEL };
 }
 
 /** One chat/completions call. Does not interpret truncation — the caller decides. */
@@ -352,29 +359,33 @@ async function chatCompletion(
   requestStartedAt: number,
   record: LlmCallRecorder,
 ): Promise<{ text: string; finishReason: string | undefined }> {
-  const { apiKey, baseUrl, model } = cfg;
+  const { model } = cfg;
+  const body = JSON.stringify({
+    model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+    temperature: 0.4,
+    max_tokens: maxTokens,
+    // No response_format: the system prompt asks for JSON; parseSuggestions handles
+    // the body.
+    //
+    // No reasoning field (GOO-873). DeepSeek V3.2 does not reason unless asked on
+    // Bedrock, which is what the gateway's `effort: 'none'` was fighting for: a
+    // reasoning model burned this 500-token cap thinking and truncated the JSON
+    // (GOO-421 / GOO-425). The truncation retry below still covers a long answer.
+  });
+  // Signed for exactly this body, after the handler's gates passed (bedrock.ts). Outside the
+  // try: a token that cannot be signed for is a BedrockConfigError, never a transient failure.
+  const auth = await proxyAuthHeaders(cfg, model, body);
   const startedAt = Date.now();
   let res: Response;
   try {
-    res = await fetch(`${baseUrl}/openai/v1/chat/completions`, {
+    res = await fetch(invokeUrl(cfg, model), {
       method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user },
-        ],
-        temperature: 0.4,
-        max_tokens: maxTokens,
-        // No response_format: the system prompt asks for JSON; parseSuggestions handles
-        // the body.
-        //
-        // No reasoning field (GOO-873). DeepSeek V3.2 does not reason unless asked on
-        // Bedrock, which is what the gateway's `effort: 'none'` was fighting for: a
-        // reasoning model burned this 500-token cap thinking and truncated the JSON
-        // (GOO-421 / GOO-425). The truncation retry below still covers a long answer.
-      }),
+      headers: { ...auth, 'Content-Type': 'application/json' },
+      body,
     });
   } catch {
     // Network / DNS / TLS failure — transient, so surface a 503 (retryable), not 500.
@@ -483,15 +494,15 @@ async function handle(req: Request, deps: SuggestDeps, record: LlmCallRecorder):
   if (!authHeader) return json({ error: 'not_authenticated' }, 401);
 
   // Fail fast on a misconfigured deploy — missing Supabase creds (empty-string
-  // client that fails obscurely), a missing Bedrock key, or a BEDROCK_BASE_URL off
-  // its one host — rather than surfacing it later as a generic suggest_failed.
+  // client that fails obscurely), or a WORKER_LLM_URL off the one proxy — rather than
+  // surfacing it later as a generic suggest_failed.
   const supabaseUrl = deps.env('SUPABASE_URL');
   const supabaseAnonKey = deps.env('SUPABASE_ANON_KEY');
   // GOO-1020: the withdrawal and collection-grant gate asks with the service key, so it is required.
   const serviceKey = deps.env('SUPABASE_SERVICE_ROLE_KEY');
   let bedrock: BedrockChatConfig;
   try {
-    bedrock = bedrockChatConfigFrom(deps.env);
+    bedrock = bedrockChatConfigFrom(deps.env, authHeader);
   } catch {
     // BedrockConfigError. Its message names the variable, never its value.
     return json({ error: 'server_misconfigured' }, 500);

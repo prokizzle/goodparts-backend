@@ -1,10 +1,13 @@
-import { assert, assertEquals, assertThrows } from 'jsr:@std/assert@1';
+import { assert, assertEquals, assertRejects, assertThrows } from 'jsr:@std/assert@1';
 import {
-  assertBedrockBaseUrl,
-  BEDROCK_DEFAULT_BASE_URL,
+  assertWorkerLlmUrl,
   BedrockConfigError,
   bedrockEndpointFrom,
   bedrockFailure,
+  EDGE_AUTH_HEADER,
+  EDGE_AUTH_TTL_SECONDS,
+  proxyAuthHeaders,
+  WORKER_LLM_URL,
 } from './bedrock.ts';
 import {
   BEDROCK_EMBED_MODEL,
@@ -33,33 +36,67 @@ Deno.test('the embedding model and width are pinned constants', () => {
   assertEquals(EMBED_DIMENSIONS, 1024);
 });
 
-Deno.test('the Titan request is the agreed shape: invoke path, bearer key, 1024 normalized', () => {
-  const [url, init] = titanEmbedRequest({ apiKey: 'bedrock-key', baseUrl: BEDROCK_DEFAULT_BASE_URL }, 'a phrase');
-  assertEquals(url, 'https://bedrock-runtime.us-east-1.amazonaws.com/model/amazon.titan-embed-text-v2:0/invoke');
+/** The edges' shared key in these tests: synthetic, 64 characters. */
+const EDGE_SECRET = 'e'.repeat(64);
+
+function hexOf(bytes: ArrayBuffer): string {
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** The signature the worker expects (llm-proxy/edge-auth.ts), recomputed independently. */
+async function expectedSignature(sub: string, model: string, body: string, expiry: number): Promise<string> {
+  const enc = new TextEncoder();
+  const digest = hexOf(await crypto.subtle.digest('SHA-256', enc.encode(body)));
+  const key = await crypto.subtle.importKey('raw', enc.encode(EDGE_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hexOf(await crypto.subtle.sign('HMAC', key, enc.encode(`v1.${sub}.${model}.${digest}.${expiry}`)));
+}
+
+Deno.test('the Titan request is the agreed shape: the proxy route, the caller token, 1024 normalized', async () => {
+  const authorization = `Bearer ${jwtWith({ sub: CALLER })}`;
+  const [url, init] = await titanEmbedRequest({ authorization, baseUrl: WORKER_LLM_URL, edgeSecret: EDGE_SECRET }, 'a phrase');
+  assertEquals(url, 'https://worker.goodparts.ai/llm/v1/invoke/amazon.titan-embed-text-v2%3A0');
   assertEquals(init.method, 'POST');
-  assertEquals(new Headers(init.headers).get('Authorization'), 'Bearer bedrock-key');
+  assertEquals(new Headers(init.headers).get('Authorization'), authorization);
   assertEquals(new Headers(init.headers).get('Content-Type'), 'application/json');
   assertEquals(JSON.parse(String(init.body)), { inputText: 'a phrase', dimensions: 1024, normalize: true });
 });
 
-Deno.test('bedrockEndpointFrom needs the key and fails closed on the base URL', () => {
-  const envOf = (vars: Record<string, string>) => (name: string) => vars[name];
-  assertEquals(bedrockEndpointFrom(envOf({ BEDROCK_API_KEY: 'k' })), { apiKey: 'k', baseUrl: BEDROCK_DEFAULT_BASE_URL });
-  assertEquals(
-    bedrockEndpointFrom(envOf({ BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: `${BEDROCK_DEFAULT_BASE_URL}/` })).baseUrl,
-    BEDROCK_DEFAULT_BASE_URL,
+Deno.test('the edge signs the exact body for this caller and model, as the worker verifies it (review of #1207)', async () => {
+  const authorization = `Bearer ${jwtWith({ sub: CALLER })}`;
+  const endpoint = { authorization, baseUrl: WORKER_LLM_URL, edgeSecret: EDGE_SECRET };
+  const nowMs = 1_800_000_000_000;
+  const body = '{"inputText":"a phrase"}';
+  const headers = await proxyAuthHeaders(endpoint, BEDROCK_EMBED_MODEL, body, nowMs);
+  const expiry = nowMs / 1000 + EDGE_AUTH_TTL_SECONDS;
+  assertEquals(headers.Authorization, authorization);
+  assertEquals(headers[EDGE_AUTH_HEADER], `v1.${expiry}.${await expectedSignature(CALLER, BEDROCK_EMBED_MODEL, body, expiry)}`);
+  // A token that names no subject cannot be signed for: refused before any request.
+  await assertRejects(
+    () => proxyAuthHeaders({ ...endpoint, authorization: 'Bearer opaque' }, BEDROCK_EMBED_MODEL, body),
+    BedrockConfigError,
   );
-  const cases: Record<string, string>[] = [
-    {},
-    { BEDROCK_API_KEY: '' },
-    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://ai-gateway.vercel.sh/v1' },
-    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.us-east-1.amazonaws.com.evil.test' },
-    { BEDROCK_API_KEY: 'k', BEDROCK_BASE_URL: 'https://bedrock-runtime.us-east-2.amazonaws.com' },
-  ];
-  for (const vars of cases) {
-    assertThrows(() => bedrockEndpointFrom(envOf(vars)), BedrockConfigError, undefined, JSON.stringify(vars));
+});
+
+Deno.test('bedrockEndpointFrom needs the caller token and the edge key, and fails closed on the proxy URL', () => {
+  const envOf = (vars: Record<string, string>) => (name: string) => ({ LLM_PROXY_EDGE_SECRET: EDGE_SECRET, ...vars })[name];
+  assertEquals(bedrockEndpointFrom(envOf({}), 'Bearer t'), { authorization: 'Bearer t', baseUrl: WORKER_LLM_URL, edgeSecret: EDGE_SECRET });
+  assertEquals(bedrockEndpointFrom(envOf({ WORKER_LLM_URL: `${WORKER_LLM_URL}/` }), 'Bearer t').baseUrl, WORKER_LLM_URL);
+  for (const token of [null, '', 'Basic abc', 'Bearer ']) {
+    assertThrows(() => bedrockEndpointFrom(envOf({}), token), BedrockConfigError, undefined, String(token));
   }
-  assertThrows(() => assertBedrockBaseUrl('https://x@bedrock-runtime.us-east-1.amazonaws.com'), BedrockConfigError);
+  // No edge key, or a short one: no request is built at all, as without the old Bedrock key.
+  for (const secret of ['', 'short']) {
+    assertThrows(() => bedrockEndpointFrom(envOf({ LLM_PROXY_EDGE_SECRET: secret }), 'Bearer t'), BedrockConfigError);
+  }
+  for (const url of [
+    'https://bedrock-runtime.us-east-1.amazonaws.com',
+    'https://worker.goodparts.ai.evil.test/llm/v1',
+    'http://worker.goodparts.ai/llm/v1',
+    'https://worker.goodparts.ai/vault/v1',
+  ]) {
+    assertThrows(() => bedrockEndpointFrom(envOf({ WORKER_LLM_URL: url }), 'Bearer t'), BedrockConfigError, undefined, url);
+  }
+  assertThrows(() => assertWorkerLlmUrl('https://x@worker.goodparts.ai/llm/v1'), BedrockConfigError);
 });
 
 Deno.test('titanEmbedding accepts exactly 1024 finite numbers and throws otherwise', () => {
@@ -290,8 +327,8 @@ const REQUEST_START = Date.UTC(2026, 9, 7, 12);
 const HANDLER_ENV: Record<string, string> = {
   SUPABASE_URL: 'http://db.test',
   SUPABASE_ANON_KEY: 'anon-key',
+  LLM_PROXY_EDGE_SECRET: EDGE_SECRET,
   SUPABASE_SERVICE_ROLE_KEY: 'service-key',
-  BEDROCK_API_KEY: 'bedrock-key',
 };
 
 /** What active_processing_withdrawals answers: no active episode, unless a test says otherwise. */
@@ -313,6 +350,7 @@ function stubRoutes(
   const grantCalls: { body: unknown; apikey: string | null }[] = [];
   const withdrawalBodies: Record<string, unknown>[] = [];
   const titanCalls: string[] = [];
+  const titanAuth: (string | null)[] = [];
   const original = globalThis.fetch;
   globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
     const url = input instanceof Request ? input.url : String(input);
@@ -331,15 +369,16 @@ function stubRoutes(
       rpcBodies.push(JSON.parse(String(init?.body)));
       return reply(true);
     }
-    if (url.includes('/model/')) {
+    if (url.startsWith(`${WORKER_LLM_URL}/invoke/`)) {
       titanCalls.push(url);
+      titanAuth.push(new Headers(init?.headers).get('Authorization'));
       // The model call takes a while, so a record stamped with the clock now would be later.
       clock.now += 5_000;
       return reply({ embedding: Array(EMBED_DIMENSIONS).fill(0.01), inputTextTokenCount: 7 });
     }
     return Promise.resolve(new Response('unexpected', { status: 599 }));
   }) as typeof fetch;
-  return { rpcBodies, withdrawalBodies, grantCalls, titanCalls, restore: () => { globalThis.fetch = original; } };
+  return { rpcBodies, withdrawalBodies, grantCalls, titanCalls, titanAuth, restore: () => { globalThis.fetch = original; } };
 }
 
 async function withWaitUntil(fn: (handed: Promise<unknown>[]) => Promise<void>): Promise<void> {
@@ -493,6 +532,23 @@ Deno.test('an account with no active withdrawal is asked about by its own id and
   }
   assertEquals(withdrawalBodies, [{ p_expected_uid: CALLER, p_app: 'goodparts' }]);
   assertEquals(titanCalls.length, 1);
+});
+
+Deno.test('the model call goes to the worker proxy with the caller\'s own token, and no key (goodparts-2td)', async () => {
+  const clock = { now: REQUEST_START };
+  const { titanCalls, titanAuth, restore } = stubRoutes(clock);
+  const request = search();
+  try {
+    await withWaitUntil(async (handed) => {
+      const handler = createHandler({ env: (name) => HANDLER_ENV[name], now: () => clock.now });
+      assertEquals((await handler(request)).status, 200);
+      await Promise.all(handed);
+    });
+  } finally {
+    restore();
+  }
+  assertEquals(titanCalls, ['https://worker.goodparts.ai/llm/v1/invoke/amazon.titan-embed-text-v2%3A0']);
+  assertEquals(titanAuth, [request.headers.get('Authorization')]);
 });
 
 Deno.test('an active withdrawal in either scope is refused with 403 before Titan or a record', async () => {

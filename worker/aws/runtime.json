@@ -17,7 +17,8 @@
     "REVENUECAT_PROJECT_ID": "projbf601b57",
     "CONTENT_SEALING_ENABLED": "true",
     "PERSON_RECONCILE_MODE": "apply",
-    "VAULT_ENABLED": "true"
+    "VAULT_ENABLED": "true",
+    "LLM_PROXY_ENABLED": "true"
   },
   "secrets": [
     "DATABASE_URL",
@@ -30,6 +31,7 @@
     "APNS_KEY_ID",
     "APNS_TEAM_ID",
     "POSTHOG_PERSONAL_API_KEY",
-    "REVENUECAT_V2_SECRET_API_KEY"
+    "REVENUECAT_V2_SECRET_API_KEY",
+    "LLM_PROXY_EDGE_SECRET"
   ]
 }

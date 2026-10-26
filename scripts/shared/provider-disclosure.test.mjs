@@ -31,6 +31,9 @@ const BEDROCK_EDGE_FUNCTIONS = [
   new URL('../supabase/functions/recall-answer/compose.ts', import.meta.url),
 ];
 const BEDROCK_HOST = 'bedrock-runtime.us-east-1.amazonaws.com';
+/** Since goodparts-2td the edges hand their model calls to the worker's LLM proxy, our own host. */
+const WORKER_LLM_HOST = 'worker.goodparts.ai';
+const LLM_PROXY = new URL('../worker/src/llm-proxy/handler.ts', import.meta.url);
 const PRIVACY_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/privacy/page.tsx', import.meta.url);
 
 const INVENTORY = new URL('../../apps/goodparts-web/src/lib/subprocessors.json', import.meta.url);
@@ -46,29 +49,40 @@ test('the worker has no gateway adapter, so no gateway provider allowlist exists
   }
 });
 
-test('the edge functions reach Bedrock in us-east-1 and nothing else', () => {
-  // GOO-873. Each function's bedrock.ts is its only route: one host, asserted before any
-  // request is built, and no gateway allowlist left behind to disagree with the inventory.
+test('the edge functions reach Bedrock in us-east-1, through the worker, and nothing else', () => {
+  // GOO-873, goodparts-2td. Each function's bedrock.ts is its only route: the worker's LLM proxy,
+  // our own host, asserted before any request is built. The proxy sends on to Bedrock in
+  // us-east-1 alone (below), so the recipient the inventory names is unchanged.
   for (const fn of BEDROCK_EDGE_FUNCTIONS) {
     const source = read(fn);
     assert.doesNotMatch(source, /\bonly:\s*\[/, `${fn.pathname} still inlines a gateway allowlist`);
     assert.doesNotMatch(source, /ai-gateway\.vercel\.sh|AI_GATEWAY_/, `${fn.pathname} still reaches the gateway`);
     assert.match(source, /from '\.\/bedrock\.ts'/, `${fn.pathname} does not route through its bedrock.ts`);
     const bedrock = read(new URL('./bedrock.ts', fn));
-    assert.ok(bedrock.includes(`export const BEDROCK_HOST = '${BEDROCK_HOST}';`), `${fn.pathname}: bedrock.ts host`);
-    assert.match(bedrock, /url\.hostname === BEDROCK_HOST/, `${fn.pathname}: bedrock.ts no longer pins the host`);
-    // Every URL literal in the function and its bedrock.ts is the Bedrock host. The one other
+    assert.ok(bedrock.includes(`export const WORKER_LLM_HOST = '${WORKER_LLM_HOST}';`), `${fn.pathname}: bedrock.ts host`);
+    assert.match(bedrock, /url\.hostname === WORKER_LLM_HOST/, `${fn.pathname}: bedrock.ts no longer pins the host`);
+    // Every URL literal in the function and its bedrock.ts is the worker. The one other
     // host is the x-amzn-errortype example in a comment, matched exactly so a lookalike
     // (internal.amazon.com.evil.test) is still a new recipient.
     for (const text of [source, bedrock]) {
       for (const [url] of text.matchAll(/https?:\/\/[\w.-]+/g)) {
         assert.ok(
-          url === `https://${BEDROCK_HOST}` || url === 'http://internal.amazon.com',
+          url === `https://${WORKER_LLM_HOST}` || url === 'http://internal.amazon.com',
           `${fn.pathname} names ${url}; a new recipient needs a disclosure review`,
         );
       }
     }
   }
+});
+
+test('the worker\'s LLM proxy sends the edges\' calls to Bedrock in us-east-1 and nowhere else', () => {
+  // goodparts-2td. The proxy builds every upstream URL from the worker's Bedrock adapter, whose
+  // signing refuses any other host, and names no URL of its own.
+  const proxy = read(LLM_PROXY);
+  assert.match(proxy, /import \{ BEDROCK_OPENAI_BASE_URL, BEDROCK_ORIGIN \} from "\.\.\/llm\/bedrock\.ts";/);
+  assert.equal([...proxy.matchAll(/https?:\/\/[\w.-]+/g)].length, 0, 'the proxy names a URL of its own');
+  const adapter = read(new URL('../worker/src/llm/bedrock.ts', import.meta.url));
+  assert.ok(adapter.includes(`export const BEDROCK_HOST = "${BEDROCK_HOST}";`));
 });
 
 test('the published inventory names Amazon Bedrock for what the edge functions send it', () => {

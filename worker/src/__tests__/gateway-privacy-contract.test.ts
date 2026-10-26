@@ -1,3 +1,4 @@
+import { EDGE_AUTH_HEADER, EDGE_AUTH_MAX_AGE_SECONDS, EDGE_SECRET_MIN_LENGTH } from "../llm-proxy/edge-auth.ts";
 import { describe, expect, it } from "vitest";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -95,9 +96,18 @@ const BEDROCK_EDGE_SITES: Record<string, "chat" | "embed"> = {
   "supabase/functions/embed-query/handler.ts": "embed",
 };
 
+/**
+ * The worker's LLM proxy (goodparts-2td): the edge sites' Bedrock calls arrive here and leave
+ * signed with the instance role. It records no llm_calls row and retries nothing, by design: the
+ * edge site behind each request does both, and its body is rebuilt from the edge's own fields.
+ * Named here and held by the "LLM proxy" block below, not by the call-site invariants.
+ */
+const LLM_PROXY_SITE = "worker/src/llm-proxy/handler.ts";
+
 const callSites = ROOTS.flatMap(sourceFiles)
   .map((path) => ({ path, source: readFileSync(path, "utf8") }))
   .filter(({ path }) => !(path.slice(REPO.length + 1) in BEDROCK_EDGE_SITES))
+  .filter(({ path }) => path.slice(REPO.length + 1) !== LLM_PROXY_SITE)
   .filter(({ source }) => LLM_CALL.test(source))
   .map(({ path, source }) => ({
     relative: path.slice(REPO.length + 1),
@@ -362,7 +372,6 @@ describe("Vercel AI Gateway retired (GOO-887)", () => {
 const WORKER_BEDROCK = "worker/src/llm/bedrock.ts";
 
 describe("Bedrock edge contract", () => {
-  const BEDROCK_HOST = "bedrock-runtime.us-east-1.amazonaws.com";
   const read = (relative: string) => readFileSync(join(REPO, relative), "utf8");
   const bedrockCopy = (site: string) => join(dirname(site), "bedrock.ts");
   const sites = Object.entries(BEDROCK_EDGE_SITES);
@@ -412,37 +421,52 @@ describe("Bedrock edge contract", () => {
       if (!relative.startsWith("supabase/functions/")) continue;
       if (relative in BEDROCK_EDGE_SITES) continue;
       expect(source, `${relative} calls Bedrock but is not a named site`).not.toMatch(
-        /\/openai\/v1\/chat\/completions|\/model\/[^'"`]*\/invoke|bedrockEndpointFrom\(/,
+        /\/openai\/v1\/chat\/completions|\/model\/[^'"`]*\/invoke|bedrockEndpointFrom\(|invokeUrl\(/,
       );
     }
   });
 
-  it("bedrock.ts sends the key to one host and fails closed on anything else", () => {
+  it("bedrock.ts sends the caller's token to the worker proxy only, and fails closed on anything else", () => {
+    // goodparts-2td: no Bedrock key is held at the edge. The token is the caller's own Supabase
+    // JWT, verified again by the proxy; the URL is pinned exactly, as the Bedrock host was.
     const source = read(bedrockCopy(sites[0]![0]));
-    expect(source).toContain(`export const BEDROCK_HOST = '${BEDROCK_HOST}';`);
-    expect(source).toMatch(/export const BEDROCK_DEFAULT_BASE_URL = `https:\/\/\$\{BEDROCK_HOST\}`;/);
-    const assertion = source.slice(source.indexOf("export function assertBedrockBaseUrl"));
+    expect(source).toContain("export const WORKER_LLM_HOST = 'worker.goodparts.ai';");
+    expect(source).toMatch(/export const WORKER_LLM_URL = `https:\/\/\$\{WORKER_LLM_HOST\}\/llm\/v1`;/);
+    const assertion = source.slice(source.indexOf("export function assertWorkerLlmUrl"));
     for (const clause of [
       /new URL\(raw\)/,
       /url\.protocol === 'https:'/,
-      /url\.hostname === BEDROCK_HOST/,
+      /url\.hostname === WORKER_LLM_HOST/,
       /url\.username === ''/,
       /url\.password === ''/,
       /url\.port === ''/,
       /url\.search === ''/,
       /url\.hash === ''/,
-      /url\.pathname === '' \|\| url\.pathname === '\/'/,
+      /url\.pathname === '\/llm\/v1' \|\| url\.pathname === '\/llm\/v1\/'/,
       /throw new BedrockConfigError/,
-      // Requests are built from the canonical origin, never the raw env string.
-      /return BEDROCK_DEFAULT_BASE_URL;/,
+      // Requests are built from the canonical URL, never the raw env string.
+      /return WORKER_LLM_URL;/,
     ]) {
-      expect(assertion, `assertBedrockBaseUrl lost ${clause}`).toMatch(clause);
+      expect(assertion, `assertWorkerLlmUrl lost ${clause}`).toMatch(clause);
     }
-    expect(source).toMatch(/env\('BEDROCK_API_KEY'\)/);
-    expect(source).toMatch(/if \(!apiKey\) throw new BedrockConfigError/);
-    expect(source).toMatch(
-      /baseUrl: assertBedrockBaseUrl\(env\('BEDROCK_BASE_URL'\) \?\? BEDROCK_DEFAULT_BASE_URL\)/,
-    );
+    expect(source).toMatch(/baseUrl: assertWorkerLlmUrl\(env\('WORKER_LLM_URL'\) \?\? WORKER_LLM_URL\)/);
+    expect(source).toMatch(/if \(!authorization \|\| !\/\^Bearer/);
+    expect(source).toMatch(/return `\$\{endpoint\.baseUrl\}\/invoke\/\$\{encodeURIComponent\(model\)\}`;/);
+    // No Bedrock key, no Bedrock host: both live in the worker now.
+    expect(source).not.toMatch(/BEDROCK_API_KEY|BEDROCK_BASE_URL|amazonaws\.com/);
+    // The edge's own authorization (review of #1207): the worker's header, message and key rules.
+    expect(source).toContain(`export const EDGE_AUTH_HEADER = '${EDGE_AUTH_HEADER}';`);
+    expect(source).toMatch(/env\('LLM_PROXY_EDGE_SECRET'\)/);
+    expect(source).toContain(`const EDGE_SECRET_MIN_LENGTH = ${EDGE_SECRET_MIN_LENGTH};`);
+    expect(source).toContain("{ name: 'HMAC', hash: 'SHA-256' }");
+    expect(source).toContain("crypto.subtle.digest('SHA-256', encoder.encode(body))");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the edge's own source text, matched literally
+    expect(source).toContain("encoder.encode(`v1.${sub}.${model}.${digest}.${expiry}`)");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the edge's own source text, matched literally
+    expect(source).toContain("[EDGE_AUTH_HEADER]: `v1.${expiry}.${signature}`");
+    const ttl = Number(/export const EDGE_AUTH_TTL_SECONDS = (\d+);/.exec(source)?.[1]);
+    expect(ttl).toBeGreaterThan(0);
+    expect(ttl).toBeLessThan(EDGE_AUTH_MAX_AGE_SECONDS);
     for (const type of [
       "ThrottlingException",
       "ServiceUnavailableException",
@@ -494,15 +518,18 @@ describe("Bedrock edge contract", () => {
     "%s posts the agreed chat body to the OpenAI-compatible path, and handles truncation",
     (site) => {
       const source = read(site);
-      expect(source).toMatch(/\$\{(cfg\.)?baseUrl\}\/openai\/v1\/chat\/completions/);
-      expect(source).toMatch(/Authorization: `Bearer \$\{(cfg\.)?apiKey\}`/);
+      expect(source).toMatch(/invokeUrl\(cfg, (cfg\.)?model\)/);
+      // The caller's token and this edge's signature over exactly the body sent (review of #1207).
+      expect(source).toMatch(/const auth = await proxyAuthHeaders\(cfg, (cfg\.)?model, body\);/);
+      expect(source).toMatch(/headers: \{ \.\.\.auth, 'Content-Type': 'application\/json' \},/);
+      expect(source).not.toMatch(/Authorization: (cfg\.)?authorization,/);
       expect(source).toContain("export const BEDROCK_CHAT_MODEL = 'deepseek.v3.2';");
       expect(source).toMatch(/env\('BEDROCK_CHAT_MODEL'\) \?\? BEDROCK_CHAT_MODEL/);
       expect(source).toMatch(INVARIANTS.truncation.pattern);
 
-      const body = bodyAfter(source, "/openai/v1/chat/completions");
+      const body = bodyAfter(source, "const body = JSON.stringify(");
       expect(body, `${site}: no request body found`).toBeDefined();
-      const keys = [...body!.matchAll(/^\s{8,10}(\w+)[:,]/gm)].map((m) => m[1]);
+      const keys = [...body!.matchAll(/^\s{4}(\w+)[:,]/gm)].map((m) => m[1]);
       expect(keys, `${site}: the chat body carries more than the agreed fields`).toEqual([
         "model",
         "messages",
@@ -521,10 +548,12 @@ describe("Bedrock edge contract", () => {
     expect(source).toContain("export const EMBED_DIMENSIONS = 1024;");
     // Constants, not settings: nothing in the file reads a model or width from env.
     expect(source).not.toMatch(/env(\.get)?\(\s*['"`](MODEL_|BEDROCK_EMBED|EMBED_)/);
-    expect(source).toMatch(/\$\{endpoint\.baseUrl\}\/model\/\$\{BEDROCK_EMBED_MODEL\}\/invoke/);
-    expect(source).toMatch(/Authorization: `Bearer \$\{endpoint\.apiKey\}`/);
+    expect(source).toMatch(/invokeUrl\(endpoint, BEDROCK_EMBED_MODEL\)/);
+    // The caller's token and this edge's signature over exactly the body sent (review of #1207).
+    expect(source).toMatch(/\.\.\.\(await proxyAuthHeaders\(endpoint, BEDROCK_EMBED_MODEL, body\)\),/);
+    expect(source).not.toMatch(/Authorization: endpoint\.authorization,/);
     expect(source).toMatch(/value\.length === EMBED_DIMENSIONS && value\.every\(Number\.isFinite\)/);
-    const body = bodyAfter(source, "/invoke");
+    const body = bodyAfter(source, "const body = JSON.stringify(");
     expect(body).toBe("{ inputText: query, dimensions: EMBED_DIMENSIONS, normalize: true }");
   });
 });
@@ -553,12 +582,20 @@ describe("Worker Bedrock adapter matches the edge", () => {
     return [...m![1]!.matchAll(/'([^']+)'/g)].map((x) => x[1]!).sort();
   }
 
-  it("every edge bedrock.ts names the worker's host", async () => {
+  it("every edge bedrock.ts names the worker's proxy, and the worker signs for the one Bedrock host", async () => {
     const { BEDROCK_HOST } = await import("../llm/bedrock.ts");
     expect(BEDROCK_HOST).toBe("bedrock-runtime.us-east-1.amazonaws.com");
     for (const copy of edgeCopies) {
-      expect(edgeConst(read(copy), "BEDROCK_HOST"), copy).toBe(BEDROCK_HOST);
+      expect(edgeConst(read(copy), "WORKER_LLM_HOST"), copy).toBe("worker.goodparts.ai");
     }
+  });
+
+  it("the proxy allows exactly the edge sites' models", async () => {
+    const { PROXY_MODELS } = await import("../llm-proxy/limits.ts");
+    const models = new Set<string>();
+    for (const site of chatSites) models.add(edgeConst(read(site), "BEDROCK_CHAT_MODEL")!);
+    for (const site of embedSites) models.add(edgeConst(read(site), "BEDROCK_EMBED_MODEL")!);
+    expect(Object.keys(PROXY_MODELS).sort()).toEqual([...models].sort());
   });
 
   it("every edge chat site uses the worker's BEDROCK_CHAT_MODEL", async () => {
@@ -604,5 +641,36 @@ describe("Worker Bedrock adapter matches the edge", () => {
     const creds = read("worker/src/llm/aws-credentials.ts");
     expect(creds).toMatch(/return env\.NODE_ENV === "production" \? instanceRoleSource\(\) : localSource\(env\);/);
     expect(creds).not.toMatch(/AssumeRoleWithWebIdentity|metadata\.google\.internal/);
+  });
+});
+
+/**
+ * The LLM proxy (goodparts-2td). It is the edge sites' only way to Bedrock now, so the property
+ * that held at the edge has to hold here: one host, signed with the instance role, a body rebuilt
+ * from the fields the edges send, and nothing of the content in a log or a row.
+ */
+describe("LLM proxy", () => {
+  const read = (relative: string) => readFileSync(join(REPO, relative), "utf8");
+  const handler = read(LLM_PROXY_SITE);
+  const http = read("worker/src/llm-proxy/http.ts");
+  /** Code only: the module comments name the key the proxy replaces. */
+  const code = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+
+  it("signs only through bedrockSignedHeaders, which refuses any host but Bedrock's", () => {
+    expect(http).toMatch(/bedrockSignedHeaders\(\{ url: req\.url, body: req\.body \}\)/);
+    expect(handler).toMatch(/`\$\{BEDROCK_ORIGIN\}\/model\/\$\{encodeURIComponent\(modelId\)\}\/invoke`/);
+    expect(handler).toMatch(/`\$\{BEDROCK_OPENAI_BASE_URL\}\/chat\/completions`/);
+    expect(code(handler) + code(http)).not.toMatch(/BEDROCK_API_KEY|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY/);
+  });
+
+  it("rebuilds the chat body from the agreed fields only", () => {
+    expect(handler).toContain('const CHAT_FIELDS = new Set(["model", "messages", "temperature", "max_tokens"]);');
+    expect(handler).toContain('const EMBED_FIELDS = new Set(["inputText", "dimensions", "normalize"]);');
+  });
+
+  it("writes no llm_calls row and logs no content", () => {
+    expect(code(handler) + code(http)).not.toMatch(INVARIANTS.telemetry.pattern);
+    expect(code(handler)).not.toMatch(/console\./);
+    expect(http).toMatch(/console\.log\(JSON\.stringify\(\{ severity: [^}]+, message: "llm proxy call", \.\.\.fields \}\)\)/);
   });
 });
