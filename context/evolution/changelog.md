@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-10-25 — SQL leaves name changes to the worker (GOO-1144 PR3b, encryption 10/17)
+
+- Migration `name_propagation_switch`, the propagation switch (Nick: option 2b). Merge only after
+  the PR3a worker is deployed.
+  - Part renames (`record_part_renames`) log `applied_sync = false`. The old name goes in sealed
+    when it was sealed, else in plaintext (`old_name`), never both.
+  - Part deletes are logged: the new statement trigger `parts_record_name_events_del` logs a
+    `delete` event per part (delete_part, a merge's secondary, the claim fold, the entry-delete
+    cleanup). An account delete logs nothing: its user is gone.
+  - `parts_expire_insights_on_rename` and `parts_expire_insights_on_delete` are dropped.
+  - `rename_person_sealed` (and so `rename_person`) logs its event unapplied and no longer calls
+    `propagate_person_rename`. It is an anchored splice of the live body.
+  - `delete_app_data_goodparts` purges the message its own parts delete sends, without counting it
+    in the receipt.
+  - Kept defined: `expire_insights_naming`, `expire_insights_for_departed_part_name` and
+    `propagate_person_rename`, for the parity tests and the rollback. `purge_stale_name_events`
+    already never deletes an unapplied event; a test now holds that.
+- Decision 031 records Nick's amendment to PR3's gate (2026-10-25): CI parity, then the switch,
+  then a post-flip watch on `name_propagation_drift` and `name_propagation_async_failed`.
+- pgTAP: new `name_propagation_switch_test.sql` (16). Seven suites now assert the switched
+  behaviour, and play the worker's step with the SQL function it is held to where their setup
+  needs it: expire_stale_insights, name_events, person_rename_events,
+  persons_writers_account_lock, rename_person_propagates, sealed_person_name_edits, delete_entry.
+- Worker integration: `before-the-switch.ts` plays a pre-switch rename for the suites that hold the
+  applied branch (rename-propagation, person-rename-sealed, claim-name-events). The
+  insight-revalidation lock test now expires through the drain.
+- Rollback is a forward-fix, in the migration header: recreate the two triggers, restore the
+  `propagate_person_rename` call, log `applied_sync = true`. Apply or delete the unapplied events
+  first.
+
 ## 2026-10-24 — The rename drain can apply what SQL leaves to it (GOO-1144 PR3a, encryption 10/17)
 
 - Worker only, no migration. Until the propagation switch (PR3b, Nick decides its shape), every

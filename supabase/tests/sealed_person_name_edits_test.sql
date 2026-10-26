@@ -95,8 +95,8 @@ select ok(
 select is(
   (select row(old_name, old_name_enc, old_key_version, applied_sync)::text
      from private.name_events where entity_kind = 'person' and entity_id = pg_temp.pid('01')),
-  row('Plain Ansel', null::bytea, null::int, true)::text,
-  'the rename logs the applied person event, with the old plaintext name when there was no sealed one');
+  row('Plain Ansel', null::bytea, null::int, false)::text,
+  'the rename logs the person event for the worker, with the old plaintext name when there was no sealed one');
 
 select pg_temp.as_user();
 select public.rename_person_sealed(pg_temp.pid('02'), 'Plain Brisk Two', 1, pg_temp.sealed(23), pg_temp.bidx(23),

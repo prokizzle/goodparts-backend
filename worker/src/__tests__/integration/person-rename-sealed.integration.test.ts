@@ -6,11 +6,13 @@ import { PERSON_RENAME_REFUSED_CODE, planPersonRenames, readPersonRenameEvents, 
 import { applyRenameEvents } from "../../rename-propagation.ts";
 import { sealUser } from "../../sealing/sealer.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
+import { renamePersonBeforeTheSwitch } from "./before-the-switch.ts";
 import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
 
 /**
  * GOO-1156 against the real schema, guard and triggers: a person rename reaches sealed-only prose.
- * rename_person rewrites plaintext prose in SQL and logs an applied person event; the rename drain
+ * Before the switch (GOO-1144 PR3b), rename_person rewrote plaintext prose in SQL and logged an
+ * applied person event, which before-the-switch.ts plays here; the rename drain
  * opens each sealed-only value in propagate_person_rename's scope, renames it by the same rule and
  * reseals it under the row's key version. Synthetic names only.
  */
@@ -73,7 +75,8 @@ describeDb("person rename: sealed-only prose follows the rename", () => {
     const claims = JSON.stringify({ sub: fx.userId, role: "authenticated" });
     await sql.begin(async (tx) => {
       await tx`select set_config('request.jwt.claims', ${claims}, true)`;
-      await tx`select * from public.rename_person(${id}::uuid, ${to})`;
+      // As logged before the switch: this suite holds the applied branch (GOO-1144 PR3b).
+      await renamePersonBeforeTheSwitch(tx, id, to);
     });
   }
   const rename = (to: string) => renameOf(personId, to);

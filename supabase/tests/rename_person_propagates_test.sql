@@ -5,7 +5,7 @@
 -- importantly — which two must NOT, because rewriting either re-opens a different bug.
 
 begin;
-select plan(23);
+select plan(24);
 
 -- ---------------------------------------------------------------------------
 -- Seed as the privileged migration role
@@ -94,6 +94,19 @@ select is(
 );
 
 set local role postgres;
+
+-- GOO-1144 PR3b: rename_person no longer propagates. It logs an unapplied event, and the worker
+-- renames the prose with propagate-person-rename.ts, held to propagate_person_rename by the
+-- parity test. So the worker's step is played here by the SQL function it is held to.
+select is(
+  (select count(*)::int from private.name_events
+    where entity_kind = 'person' and entity_id = 'c0000000-0000-0000-0000-000000000001'
+      and change = 'rename' and not applied_sync and old_name = 'Kora'),
+  1,
+  'the rename leaves the prose to the worker: one unapplied event with the old name'
+);
+select public.propagate_person_rename(
+  '11111111-1111-1111-1111-111111111111', 'c0000000-0000-0000-0000-000000000001', 'Kora', 'Cora');
 
 -- ---------------------------------------------------------------------------
 -- Follows the rename

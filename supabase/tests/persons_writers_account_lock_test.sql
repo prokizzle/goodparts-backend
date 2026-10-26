@@ -48,17 +48,17 @@ select is(
     where n.nspname in ('public', 'private')
       and p.proname not in ('propagate_person_rename', 'delete_app_data_goodparts')
       and p.prosrc ~ '(propagate_person_rename|delete_app_data_goodparts)\s*\('),
-  array['public.delete_app_data', 'public.rename_person_sealed'],
-  'propagate_person_rename and delete_app_data_goodparts are called from delete_app_data and rename_person_sealed only '
-  '(rename_person''s one body, GOO-1145)');
+  array['public.delete_app_data'],
+  'propagate_person_rename and delete_app_data_goodparts are called from delete_app_data only: rename_person_sealed '
+  'leaves the prose to the worker since GOO-1144 PR3b');
 select is(
   (select count(*)::int from pg_proc
-    where pronamespace = 'public'::regnamespace and proname in ('delete_app_data', 'rename_person_sealed')
+    where pronamespace = 'public'::regnamespace and proname = 'delete_app_data'
       and position('lock_account_for_write' in prosrc) > 0
       and position('lock_account_for_write' in prosrc)
           < least(nullif(position('propagate_person_rename(' in prosrc), 0),
                   nullif(position('delete_app_data_goodparts(' in prosrc), 0))),
-  2, 'and both of those take the account lock before calling them');
+  1, 'and it takes the account lock before calling them');
 
 -- The claim's person fold: called from claim_anonymous_data alone, after it locks both accounts.
 select is(

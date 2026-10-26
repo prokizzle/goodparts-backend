@@ -8,6 +8,7 @@ import { applyRenameEvents } from "../../rename-propagation.ts";
 import { resealClaimedRows } from "../../sealing/claim-reseal.ts";
 import { sealUser } from "../../sealing/sealer.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
+import { renamePersonBeforeTheSwitch } from "./before-the-switch.ts";
 import { deleteUser, describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
 
 /**
@@ -89,7 +90,7 @@ describeDb("claim: a pending person rename follows the claim (GOO-1132)", () => 
     // The summary back in plaintext: the person row holds no sealed-only prose, only its sealed name.
     await sql`update public.persons set summary = 'Robin Example called twice' where id = ${personId}`;
     const entryId = await sealedEntry();
-    await as(anon.userId, (tx) => tx`select * from public.rename_person(${personId}::uuid, 'Robin Sample')`);
+    await as(anon.userId, (tx) => renamePersonBeforeTheSwitch(tx, personId, 'Robin Sample'));
     await claim();
 
     // A deadline-limited reseal finished the linked prose but not the person row: put the row back
@@ -114,7 +115,7 @@ describeDb("claim: a pending person rename follows the claim (GOO-1132)", () => 
       values (${dest.userId}, 'Robin Sample', 'robin_sample', 'person') returning id
     `;
     const entryId = await sealedEntry();
-    await as(anon.userId, (tx) => tx`select * from public.rename_person(${personId}::uuid, 'Robin Sample')`);
+    await as(anon.userId, (tx) => renamePersonBeforeTheSwitch(tx, personId, 'Robin Sample'));
     await claim();
 
     const [event] = await sql<{ entity_id: string }[]>`
@@ -131,7 +132,7 @@ describeDb("claim: a pending person rename follows the claim (GOO-1132)", () => 
   });
 
   it("renames the claimed sealed-only prose once the reseal moved it, with the old name under the source's key", async () => {
-    await as(anon.userId, (tx) => tx`select * from public.rename_person(${personId}::uuid, 'Robin Sample')`);
+    await as(anon.userId, (tx) => renamePersonBeforeTheSwitch(tx, personId, 'Robin Sample'));
     const token = randomUUID();
     await sql`insert into public.account_merge_claims (token, anon_user_id) values (${token}, ${anon.userId})`;
     await as(dest.userId, (tx) => tx`select public.claim_anonymous_data(${token}::uuid)`);

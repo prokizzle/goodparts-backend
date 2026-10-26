@@ -1,7 +1,12 @@
 -- GOO-306 — renaming or merging a part away expires insights that still mention
 -- its name, case-insensitively, scoped to the owner (pgTAP).
+--
+-- GOO-1144 PR3b: SQL no longer expires them in the statement. The rename and the merge log an
+-- unapplied event with the departed name, and the worker expires them with
+-- expire-insights-naming.ts, held to public.expire_insights_naming by the parity test. So this
+-- pins both halves: the events SQL leaves, and the function the worker is held to.
 begin;
-select plan(5);
+select plan(9);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at)
 values
@@ -39,6 +44,31 @@ set local "request.jwt.claims" = '{"sub":"a1111111-1111-1111-1111-111111111111",
 -- Rename the part away.
 select public.rename_part('c0000000-0000-0000-0000-000000000001', 'The Guardian');
 
+-- Merge "Inner Voice" (c...002) into the survivor c...001, so c...002 is the part
+-- deleted: its departing name is logged as a delete.
+select public.merge_parts(
+  'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002', null, null);
+
+set local role postgres;
+
+select is((select expires_at from public.insights where id = 'd0000000-0000-0000-0000-00000000000a'),
+          null, 'SQL no longer expires an insight in the rename itself');
+select is((select count(*)::int from private.name_events
+            where entity_id = 'c0000000-0000-0000-0000-000000000001' and change = 'rename'
+              and not applied_sync and old_name = 'The Critic' and old_name_enc is null),
+          1, 'the rename leaves one unapplied event with the departed plaintext name');
+select is((select count(*)::int from private.name_events
+            where entity_id = 'c0000000-0000-0000-0000-000000000002' and change = 'delete'
+              and not applied_sync and old_name = 'Inner Voice'),
+          1, 'the merged-away part leaves one unapplied delete event with its name');
+select is((select count(*)::int from pgmq.q_rename_propagation
+            where public.pgmq_payload(message) ->> 'user_id' = 'a1111111-1111-1111-1111-111111111111') >= 2,
+          true, 'each logging statement tells the drain which user has events');
+
+-- The worker's step, played by the function it is held to.
+select public.expire_insights_naming('a1111111-1111-1111-1111-111111111111', 'The Critic');
+select public.expire_insights_naming('a1111111-1111-1111-1111-111111111111', 'Inner Voice');
+
 select is((select expires_at is not null and expires_at <= now()
              from public.insights where id = 'd0000000-0000-0000-0000-00000000000a'),
           true, 'an insight mentioning the renamed part is expired');
@@ -47,20 +77,9 @@ select is((select expires_at from public.insights where id = 'd0000000-0000-0000
 select is((select expires_at is not null and expires_at <= now()
              from public.insights where id = 'd0000000-0000-0000-0000-00000000000c'),
           true, 'the match is case-insensitive');
-
--- Merge "Inner Voice" (c...002) into the survivor c...001, so c...002 is the part
--- deleted — its departing name fires the delete trigger.
-select public.merge_parts(
-  'c0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000002', null, null);
-
 select is((select expires_at is not null and expires_at <= now()
              from public.insights where id = 'd0000000-0000-0000-0000-00000000000d'),
           true, 'an insight mentioning a merged-away part is expired');
-
--- Isolation: Bob's insight is untouched by Alice's rename. Read it AS Bob — under
--- Alice's JWT, RLS would hide Bob's row and the scalar subquery would be NULL
--- regardless, making the check pass vacuously.
-set local "request.jwt.claims" = '{"sub":"b2222222-2222-2222-2222-222222222222","role":"authenticated"}';
 select is((select expires_at from public.insights where id = 'e0000000-0000-0000-0000-00000000000e'),
           null, 'another user''s insight is not expired');
 

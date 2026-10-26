@@ -1,8 +1,11 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
+import { applyAsyncNameEvents } from "../../name-events-async.ts";
 import { gateThresholds } from "../../stages/insight-gate.ts";
 import { entryStillOwned } from "../../stages/entry-alive-fence.ts";
 import { revalidateActiveInsights } from "../../stages/insight-evidence.ts";
+import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
 
 /**
@@ -132,8 +135,13 @@ describeDb("insight keep-on-fail revalidation", () => {
     expect((renameError as { code?: string } | null)?.code).toBe("55P03");
     expect(await expiresAt(passing)).toBeNull();
 
-    // Once the write has committed, the rename goes through and expires the insight naming the part.
+    // Once the write has committed, the rename goes through. Since GOO-1144 PR3b it expires nothing
+    // itself: it logs the departed name, and the drain expires the insight naming it, under the
+    // same account lock.
     await renameAsOwner();
+    expect(await expiresAt(passing)).toBeNull();
+    const keyring = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
+    await applyAsyncNameEvents(sql, owner.userId, { keyring, mode: "exact" });
     expect(await expiresAt(passing)).not.toBeNull();
   });
 });

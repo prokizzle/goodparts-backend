@@ -10,6 +10,7 @@ import {
 } from "../../rename-propagation.ts";
 import { sealUser } from "../../sealing/sealer.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
+import { renamePartBeforeTheSwitch } from "./before-the-switch.ts";
 import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
 
 /**
@@ -45,8 +46,9 @@ describeDb("rename_propagation drain (real database)", () => {
     return row!;
   }
 
+  /** A part rename as logged before the switch: this suite holds the applied branch (GOO-1144 PR3b). */
   async function rename(name: string): Promise<void> {
-    await sql`update public.parts set name = ${name} where id = ${partId}`;
+    await renamePartBeforeTheSwitch(sql, partId, name);
   }
 
   beforeEach(async () => {

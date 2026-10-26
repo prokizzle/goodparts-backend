@@ -353,6 +353,14 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 - **Authority moves to TypeScript on evidence.** The apply flip and PR3 (asynchronous propagation)
   each need green parity harnesses plus 7 days in production with zero unexplained drift codes,
   with synthetic mentions and renames seeded on a test account because volume is low.
+  - **Amended for PR3 (Nick, 2026-10-25).** Production is a solo beta with no real cohort, so a
+    7-day shadow before the switch would prove nothing the CI parity does not. PR3's gate is
+    therefore: green CI parity first (GOO-1144 PR3a: expire-naming-vectors and
+    expire-naming-parity, propagate-person-rename-parity, name-events-async), then the switch
+    (PR3b), then a post-flip watch on the drift codes `name_propagation_drift` and
+    `name_propagation_async_failed`. Merge order: the PR3a worker is deployed first, then the
+    PR3b migration. A watch that finds unexplained drift is answered by the forward-fix in PR3b's
+    header, which restores the SQL calls. The apply flip's gate is unchanged.
 - **Merge snapshots after step 15** hold ids, non-content fields and the nested per-column `*_enc`
   values, each sealed under its own `table.column` AAD for the same user. Undo re-inserts them
   verbatim and SQL needs no keys. This amends "snapshot sealed whole" above; `snapshot_enc`
@@ -366,7 +374,8 @@ specification and `031-data-map.md` §7 maps it. Owner decisions of 2026-10-08, 
 1. PR1a: `reconcile_part_v2` and the `part_suggestions (run_id, name_bidx)` index.
 2. PR1b: the `name_events` log and the `rename_propagation` drain.
 3. PR2: persons, in shadow.
-4. PR3: the propagation switch, after the evidence gate.
+4. PR3: the propagation switch, after the evidence gate (as amended above: PR3a worker, then PR3b
+   migration, then the post-flip watch).
 5. PR4: the sealed name-edit RPCs and dark vault routes, before step 13's write PR.
 
 Rules every step-10 write follows:

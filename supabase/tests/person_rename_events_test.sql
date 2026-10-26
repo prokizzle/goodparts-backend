@@ -50,13 +50,13 @@ reset role;
 
 select is(
   (select summary from public.persons where id = 'c1156000-0000-0000-0000-000000000c01'),
-  'Robin Sample called twice', 'the SQL propagation still rewrites plaintext prose in the same call');
+  'Robin Example called twice', 'SQL no longer rewrites the prose in the call: the worker does (GOO-1144 PR3b)');
 select set_eq(
   $$ select entity_kind || ' ' || entity_id || ' ' || change || ' ' || applied_sync || ' ' || key_user_id
        from pg_temp.events() $$,
-  $$ values ('person c1156000-0000-0000-0000-000000000c01 rename true c1156000-0000-0000-0000-0000000000a1'),
-            ('person c1156000-0000-0000-0000-000000000c02 rename true c1156000-0000-0000-0000-0000000000a1') $$,
-  'each real rename logs one applied person event; a same-spelling rename and a collision log none');
+  $$ values ('person c1156000-0000-0000-0000-000000000c01 rename false c1156000-0000-0000-0000-0000000000a1'),
+            ('person c1156000-0000-0000-0000-000000000c02 rename false c1156000-0000-0000-0000-0000000000a1') $$,
+  'each real rename logs one unapplied person event; a same-spelling rename and a collision log none');
 select ok(
   (select old_name = 'Robin Example' and old_name_enc is null and old_key_version is null
      from pg_temp.events() where entity_id = 'c1156000-0000-0000-0000-000000000c01'),
@@ -73,7 +73,9 @@ select ok(
   'and the message carries the user id only');
 
 -- The purge -------------------------------------------------------------------------------------------
-update private.name_events set created_at = now() - interval '8 days'
+-- An applied event past a week (as one logged before the switch, or a stuck one), a fresh unapplied
+-- one (c02), and an unapplied one past a week (c03): only the first may go.
+update private.name_events set created_at = now() - interval '8 days', applied_sync = true
  where entity_id = 'c1156000-0000-0000-0000-000000000c01';
 insert into private.name_events (user_id, key_user_id, entity_kind, entity_id, change, old_name, applied_sync, created_at)
 values ('c1156000-0000-0000-0000-0000000000a1', 'c1156000-0000-0000-0000-0000000000a1', 'person',
@@ -81,7 +83,7 @@ values ('c1156000-0000-0000-0000-0000000000a1', 'c1156000-0000-0000-0000-0000000
 select private.purge_stale_name_events();
 select set_eq(
   $$ select entity_id::text || ' ' || applied_sync from pg_temp.events() $$,
-  $$ values ('c1156000-0000-0000-0000-000000000c02 true'), ('c1156000-0000-0000-0000-000000000c03 false') $$,
+  $$ values ('c1156000-0000-0000-0000-000000000c02 false'), ('c1156000-0000-0000-0000-000000000c03 false') $$,
   'the purge removes an applied event past a week, and leaves a fresh one and one the worker has not applied');
 select ok(
   not has_function_privilege('authenticated', 'private.purge_stale_name_events(interval)', 'execute')

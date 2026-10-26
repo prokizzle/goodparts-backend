@@ -54,8 +54,8 @@ select results_eq(
   $$ select key_user_id, entity_kind, entity_id, change, old_name, old_name_enc, old_key_version, applied_sync
        from private.name_events where user_id = 'c1031b00-0000-0000-0000-0000000000a1' $$,
   $$ values ('c1031b00-0000-0000-0000-0000000000a1'::uuid, 'part'::text, 'c1031b00-0000-0000-0000-0000000000c1'::uuid,
-             'rename'::text, null::text, pg_temp.blob(1, 'a1'), 1, true) $$,
-  'it carries the old sealed name verbatim, no plaintext, and is applied in the same statement');
+             'rename'::text, null::text, pg_temp.blob(1, 'a1'), 1, false) $$,
+  'it carries the old sealed name verbatim, no plaintext, and is left to the worker (GOO-1144 PR3b)');
 select is(pg_temp.messages(), 1::bigint, 'and sends one message');
 select is(
   (select message from pgmq.q_rename_propagation),

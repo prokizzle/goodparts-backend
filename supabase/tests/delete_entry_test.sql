@@ -822,6 +822,9 @@ values ('0a104000-0000-0000-0000-0000000000e2', '0a104000-0000-0000-0000-0000000
 set local role authenticated;
 select public.rename_person('0a104000-0000-0000-0000-0000000000a9', 'Robin');
 reset role;
+-- GOO-1144 PR3b: the worker renames the prose from the rename's event, held to this function.
+select public.propagate_person_rename('0a104000-0000-0000-0000-0000000000a1',
+  '0a104000-0000-0000-0000-0000000000a9', 'Sam', 'Robin');
 select is((select description from public.parts where id = '0a104000-0000-0000-0000-0000000000a5'),
   'Robin keeps the planner busy', 'setup: the rename rewrote the Planner''s description');
 select ok((select description_model_written_at is null from public.parts where id = '0a104000-0000-0000-0000-0000000000a5'),
