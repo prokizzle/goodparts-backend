@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-28 — Realtime sends no sealed plaintext under M1's grants, proven (goodparts-i7d)
+
+- New pgTAP `tests/realtime_sealed_columns_test.sql`. It feeds `realtime.apply_rls` a synthetic
+  wal2json UPDATE for one entry and one prompt, with the subscriptions the app opens. With the whole
+  table granted, the plaintext arrives, so the check is not vacuous. Under simulated M1 grants
+  (sealed plaintext revoked from `authenticated`, every other column granted, nothing for `anon`),
+  the notice still arrives with `id`, and with no sealed column. Another user's subscription gets
+  nothing.
+- Why grants and not the publication. `realtime.list_changes` gives wal2json only the table names
+  of `supabase_realtime`, so a publication column list changes nothing on the websocket. `prompts`
+  is `REPLICA IDENTITY FULL` and would refuse one anyway. `apply_rls` keeps a column only when the
+  subscriber's role has SELECT on it. So GOO-1036 M1's column revoke is also the Realtime fix.
+- Until M1, every UPDATE still sends the row's plaintext to the owner's own device. Dual-write is
+  on. RLS keeps it from other users.
+- The worker's `realtime-sealed-columns-pin.test.ts` holds the test's sealed list to
+  `SEALED_TABLES.entries` and `.prompts`. `backend-worker.yml` now runs on changes to that pgTAP
+  file. No migration; nothing changes in prod.
+
 ## 2026-10-26 — The rename drain follows merge chains and keeps names logged beyond its cap (goodparts-52i)
 
 - Copilot on #1213 after 3b313c11a, both reproduced first in rename-drain-chains.integration.test.ts,

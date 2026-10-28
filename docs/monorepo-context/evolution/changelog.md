@@ -8,6 +8,13 @@
   (@pkgjs/parseargs, GOO-466). A test runs the guard over the GoodParts, BecomingOne and Shanks
   lockfiles. The notices themselves are unchanged, so no fingerprint moves.
 
+## 2026-10-28 — Realtime sealed-columns proof (goodparts-i7d)
+
+- Backend: a pgTAP proof that Realtime delivers no sealed plaintext column once M1 revokes them,
+  and a worker test that pins its list to `SEALED_TABLES` (backend changelog has the detail).
+- `.github/workflows/backend-worker.yml`: `backend/supabase/tests/realtime_sealed_columns_test.sql`
+  is added to both path filters and to the detect step, because the worker test reads it.
+
 ## 2026-10-26 — Rename drain: merge chains and capped replays (goodparts-52i)
 
 - Backend: migration `rename_scope_through_merge_chains` lets a waiting person rename follow its

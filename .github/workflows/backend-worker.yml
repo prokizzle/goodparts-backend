@@ -43,6 +43,7 @@ on:
       - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
       # sealing-columns.test.ts holds the sealer to the seal guard arguments (GOO-1027).
       - "backend/supabase/migrations/20261008000700_encryption_expand.sql"
+      - "backend/supabase/tests/realtime_sealed_columns_test.sql"
       - ".github/workflows/backend-worker.yml"
   push:
     branches:
@@ -64,6 +65,7 @@ on:
       - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
       # sealing-columns.test.ts holds the sealer to the seal guard arguments (GOO-1027).
       - "backend/supabase/migrations/20261008000700_encryption_expand.sql"
+      - "backend/supabase/tests/realtime_sealed_columns_test.sql"
       - ".github/workflows/backend-worker.yml"
 
 concurrency:
@@ -99,7 +101,7 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub(Policy)?\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|backend/supabase/migrations/20261008000700_encryption_expand\.sql$|\.github/workflows/backend-worker\.yml$)'
+          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub(Policy)?\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|backend/supabase/migrations/20261008000700_encryption_expand\.sql$|backend/supabase/tests/realtime_sealed_columns_test\.sql$|\.github/workflows/backend-worker\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
