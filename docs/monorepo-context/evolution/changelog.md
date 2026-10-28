@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-28 — Mobile notices fail on an optional-only lock entry (goodparts-2g9)
+
+- `scripts/mobile-notices.mjs` throws, naming the package, when a shipped lock entry is
+  `optional` without `dev` and without os/cpu, and notBundled does not list it. The EAS builder
+  skips those installs, so the notices hash and the runtime version came out different there
+  (@pkgjs/parseargs, GOO-466). A test runs the guard over the GoodParts, BecomingOne and Shanks
+  lockfiles. The notices themselves are unchanged, so no fingerprint moves.
+
 ## 2026-10-26 — Rename drain: merge chains and capped replays (goodparts-52i)
 
 - Backend: migration `rename_scope_through_merge_chains` lets a waiting person rename follow its
