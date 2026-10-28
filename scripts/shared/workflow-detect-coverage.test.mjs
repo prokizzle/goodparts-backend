@@ -90,6 +90,7 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/package-lock.json', readBy: 'dependency-bump check' },
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/.npmrc', readBy: 'npm ci' },
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/scripts/check-dependency-bump.mjs', readBy: 'dependency-bump check' },
+  { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/scripts/check-dependency-bump.test.mjs', readBy: 'Test the dependency gate (goodparts-8yb)' },
   { workflow: 'ci.yml', job: 'deps', file: 'package.json', readBy: 'npm ci resolves upward' },
   { workflow: 'ci.yml', job: 'deps', file: '.github/workflows/ci.yml', readBy: 'the job itself' },
   { workflow: 'goodparts-web.yml', file: 'backend/worker/src/push.ts', readBy: 'help-articles.test.ts (GOO-576)' },

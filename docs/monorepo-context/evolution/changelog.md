@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-28 — The dependency gate judges an SDK upgrade against the new SDK (goodparts-8yb)
+
+- `apps/goodparts/scripts/check-dependency-bump.mjs` compared every PR against the base tree's
+  `bundledNativeModules.json`. An SDK upgrade therefore failed on every package it moved: #1230
+  (SDK 57 → 58) had 39 such failures, and the required `deps` check could never pass it.
+- When the `expo` range in package.json changes major, the gate now reads the new SDK's pins
+  from `npm pack expo@<head version>`, without installing the head tree. It also owns every
+  pin: a package left at the old SDK's version fails rather than passing as inherited drift.
+- Within one major, nothing changes. The OTA-severance banner prints as before. No bypass was
+  added.
+- The gate is now importable, with `check-dependency-bump.test.mjs` (15 tests). The `deps` job
+  runs those tests after its base install. The test file is a detect input, pinned in
+  `workflow-detect-coverage.test.mjs`.
+
 ## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
 
 - Backend: one additive migration adds `private.legacy_identities`, the record of the Firebase
