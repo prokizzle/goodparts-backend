@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-28 — Vault comments describe the app on the vault (goodparts-602)
+
+- Comments only, no behaviour change. Four worker comments still described the app before
+  GOO-1034 moved its journal reads and edits to the vault: the `vault/queries.ts` header (named
+  app selects that no longer exist), `vault/config.ts` ("keeps the vault off until the app
+  moves"), `vault/name-edits.ts` ("called by no client") and `vault/limits.ts` (future tense).
+- `seed_prompts` checked against the vault path, verdict on the bead: the app calls the RPC
+  directly with hint keys only, the worker writes the prompts as every prompt writer does
+  (plaintext, then `sealAfterWork`), and the vault's `/prompts` list reads them like any other
+  prompt. No bug.
+
 ## 2026-10-28 — The relationship-parity samples are seeded (goodparts-gke)
 
 - The full pairwise cross product (179 × 179 labels, 32,041 cells) was run once against Postgres:

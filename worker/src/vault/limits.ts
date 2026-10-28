@@ -17,7 +17,7 @@
 import { invalidRequest } from "./errors.ts";
 
 export const VAULT_LIMITS = {
-  // GOO-1034 PR1: reviewed before the app's reads move here (decision 031, step-13 notes). A cold
+  // GOO-1034 PR1: reviewed before the app's reads moved here (decision 031, step-13 notes). A cold
   // start fans out about eight reads and a screen change two to four, so a burst of 30 fit one
   // start and a little browsing; 60 fits a start plus a few screens with pages, and two
   // refills a second keeps up with any human pace. Per IP, a shared network carries several

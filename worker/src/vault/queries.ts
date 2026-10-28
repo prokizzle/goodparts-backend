@@ -3,13 +3,12 @@
  * is a constant here. From the request only these reach PostgREST: the verified `sub`, a
  * validated uuid, `limit` (1..100) and a decoded, validated cursor.
  *
- * The select lists mirror what the app reads today, so step 13 can move each reader to the
- * vault without changing the row shapes it maps:
- * - entries: the feed's select list is defined here (`ENTRIES_SELECT`), since GOO-1034 PR4
- *   removed the app's own copy (journalEntryFeed.ts); the detail adds the entry's parts and
- *   persons (journalLibrary.ts `loadEntryParts`, `loadEntryPersons`) as aliased embeds.
- * - parts, persons: journalLibrary.ts `PART_COLUMNS`, `PERSON_COLUMNS`.
- * - insights: journalInsights.ts `INSIGHT_SELECT`, with its server-side expiry filter.
+ * Since GOO-1034 PR4 these lists are the app's only read path for journal content: the app
+ * selects nothing itself and maps the row shapes defined here.
+ * - entries: `ENTRIES_SELECT`, mapped by journalEntryFeed.ts; the detail adds the entry's parts and
+ *   persons as aliased embeds (journalLibrary.ts `loadEntryParts`, `loadEntryPersons`).
+ * - parts, persons: mapped by journalLibrary.ts.
+ * - insights: mapped by journalInsights.ts, with the server-side expiry filter.
  * - prompts: journalPrompts.ts `loadPrompts` (open prompts only).
  * - visits: journalVisits.ts, through the `list_visits` RPC (part_visits has no table grant).
  * - export: accountExport.ts, through the `export_account_data_sealed` RPC, opened in export.ts.

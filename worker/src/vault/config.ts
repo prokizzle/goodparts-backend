@@ -1,6 +1,7 @@
 /**
  * Vault configuration (decision 031, step 7), read only when `VAULT_ENABLED` is exactly
- * "true". Off by default: production keeps the vault off until the app moves to it (step 13).
+ * "true". Off by default, so a worker started without it serves no vault route; production sets
+ * it, because since GOO-1034 (step 13) the app reads and edits its journal only through the vault.
  *
  * Errors name the variable, never its value: a misconfigured secret must not reach a log.
  *

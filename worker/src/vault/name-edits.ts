@@ -1,7 +1,7 @@
 /**
- * The vault's name-edit routes (GOO-1145 PR4c, decision 031 step 10). Dark: registered behind
- * VAULT_ENABLED like every vault route, and called by no client until the app moves to the vault
- * (GOO-1034).
+ * The vault's name-edit routes (GOO-1145 PR4c, decision 031 step 10). Registered behind
+ * VAULT_ENABLED like every vault route; since GOO-1034 the app makes every name edit through them
+ * (journalEdits.ts, partSuggestions.ts).
  *
  *   POST /vault/v1/parts/:id/rename              rename_part_sealed              {name}
  *   POST /vault/v1/parts/:id/merge               merge_parts_sealed              {secondary_id, name?, description?}
