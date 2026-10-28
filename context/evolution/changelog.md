@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
+
+- `supabase/migrations/…_simplerituals_legacy_identities.sql` (additive):
+  - `private.legacy_identities(firebase_uid primary key, user_id, app, claimed_at,
+    source_provider)`: the Firebase uid a Simple Rituals account was claimed from (ADR 021 D12).
+    The first claim of a uid wins. `app` is `simplerituals` only; `source_provider` is `anonymous`
+    or `apple`.
+  - RLS on with no policies. anon and authenticated hold no privilege. service_role may select and
+    insert, for claim-legacy-firebase (SIM-231); it has no USAGE on `private`, so SIM-231 chooses
+    its path.
+  - Nick's decisions (2026-10-24): the row cascades with the account; `claim_anonymous_data`
+    re-owns it (an anchored splice); `delete_app_data('simplerituals')` deletes it and counts it as
+    `rows.legacy_identities`; `export_account_data`'s Simple Rituals section carries it as
+    `legacy_identities`, `firebase_uid` included.
+  - `delete_app_data_simplerituals` and `export_account_data_simplerituals` are restated from
+    their live bodies (checked against production) with the table added. ACLs restated.
+- The schema capture and owner RLS were GOO-848's (20261007000020). A read-only drift check on
+  2026-10-24 found production equal to the migrations, 0 rows, and the schema not exposed through
+  PostgREST (PGRST106).
+- pgTAP:
+  - new `simplerituals_legacy_identities_test.sql`: access, vocabulary, first claim wins, claim
+    re-own, per-app delete, export, cascade;
+  - new `simplerituals_isolation_test.sql`: under a Simple Rituals session one account reads,
+    inserts, updates and deletes none of another's rows, and deleting an account cascades its
+    rows away and no one else's;
+  - the claim, delete and export coverage lists name the table. `delete_app_data_covers_*` gains
+    `_foreign_account_ids`: `firebase_uid` matches its user-key name pattern but is a Firebase id,
+    so it is listed with its reason, and a new check holds that such a row is deleted through
+    another assigned column;
+  - `retention_sweep_test` lists it as not a signal of use; `session_apps_backfill_test` exempts
+    it from the app-column probe (it is written only under a session already bound to
+    simplerituals);
+  - the `delete_app_data` and export shape tests expect the new key.
+- `manifests/account-deletion-scope.json` lists `private.legacy_identities.user_id` under Simple
+  Rituals; the GoodParts copy is regenerated (column list only, no copy change).
+- SIM-248's decisions are on the bead, for Stage 2.
+
 ## 2026-10-28 — Vault comments describe the app on the vault (goodparts-602)
 
 - Comments only, no behaviour change. Four worker comments still described the app before

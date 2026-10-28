@@ -68,7 +68,8 @@
       "columns": [
         "app_simplerituals.completions.user_id",
         "app_simplerituals.profile.user_id",
-        "app_simplerituals.rituals.user_id"
+        "app_simplerituals.rituals.user_id",
+        "private.legacy_identities.user_id"
       ]
     }
   ],

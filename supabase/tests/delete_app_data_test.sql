@@ -288,7 +288,7 @@ alter schema app_simplerituals rename to app_simplerituals_hidden;
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a8350000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 select is(public.delete_app_data('simplerituals'),
-  '{"app": "simplerituals", "rows": {"completions": 0, "rituals": 0, "profile": 0}, "residue": 0}'::jsonb,
+  '{"app": "simplerituals", "rows": {"completions": 0, "rituals": 0, "profile": 0, "legacy_identities": 0}, "residue": 0}'::jsonb,
   'Simple Rituals: with no app_simplerituals schema there is nothing to delete');
 reset role;
 alter schema app_simplerituals_hidden rename to app_simplerituals;
@@ -306,7 +306,7 @@ insert into app_simplerituals.profile (user_id) values
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a8350000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 select is(public.delete_app_data('simplerituals'),
-  '{"app": "simplerituals", "rows": {"completions": 2, "rituals": 1, "profile": 1}, "residue": 0}'::jsonb,
+  '{"app": "simplerituals", "rows": {"completions": 2, "rituals": 1, "profile": 1, "legacy_identities": 0}, "residue": 0}'::jsonb,
   'Simple Rituals: the caller''s rituals, completions and profile are deleted and counted');
 reset role;
 select is(

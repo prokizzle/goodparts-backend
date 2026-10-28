@@ -259,7 +259,7 @@ set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a8920000-0000-0000-0000-0000000000ff","role":"authenticated"}';
 select is(
   public.export_account_data() -> 'simplerituals',
-  '{"rituals": [], "completions": [], "profile": null}'::jsonb,
+  '{"rituals": [], "completions": [], "profile": null, "legacy_identities": []}'::jsonb,
   'with no app_simplerituals schema the Simple Rituals section is empty');
 reset role;
 alter schema app_simplerituals_hidden rename to app_simplerituals;

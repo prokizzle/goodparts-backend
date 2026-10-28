@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
+
+- Backend: one additive migration adds `private.legacy_identities`, the record of the Firebase
+  account a Simple Rituals account was claimed from. The claim, the per-app delete and the export
+  cover it. backend/context/evolution/changelog.md has the detail.
+- GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
+  adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
+
 ## 2026-10-28 — Mobile notices fail on an optional-only lock entry (goodparts-2g9)
 
 - `scripts/mobile-notices.mjs` throws, naming the package, when a shipped lock entry is

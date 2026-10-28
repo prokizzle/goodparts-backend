@@ -52,7 +52,9 @@ insert into _moved values
   ('public.persons.user_id'), ('public.pipeline_jobs.user_id'), ('public.prompts.user_id'),
   ('public.push_tokens.user_id'), ('public.rc_webhook_events.user_id'),
   ('public.reflections.user_id'), ('public.shanks_meditation_sessions.user_id'),
-  ('public.shanks_reflections.user_id');
+  ('public.shanks_reflections.user_id'),
+  -- SIM-230: a Simple Rituals account's legacy Firebase identity follows the account.
+  ('private.legacy_identities.user_id');
 
 create temporary table _handled (
   col text primary key, carry text not null, tested_in text not null, reason text not null

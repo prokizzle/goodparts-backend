@@ -27,7 +27,7 @@
 -- Like GOO-827's guard, the delete check is TEXTUAL: a statement in a branch that never runs
 -- would still pass. delete_app_data_test.sql covers the behaviour.
 begin;
-select plan(10);
+select plan(11);
 
 create temporary table _assigned (col text primary key, app text not null) on commit drop;
 insert into _assigned values
@@ -57,6 +57,7 @@ insert into _assigned values
   ('app_simplerituals.completions.user_id', 'simplerituals'),
   ('app_simplerituals.profile.user_id', 'simplerituals'),
   ('app_simplerituals.rituals.user_id', 'simplerituals'),
+  ('private.legacy_identities.user_id', 'simplerituals'),  -- SIM-230
   -- The account: rows every app shares
   ('public.app_analytics_ids.user_id', 'account'),
   ('public.claimed_analytics_ids.destination_user_id', 'account'),
@@ -98,6 +99,13 @@ insert into _assigned values
   -- Retained even by delete_account
   ('public.account_merge_claims.anon_user_id', 'retained');
 
+-- Columns the name pattern below matches that hold another system's account id, not a Supabase
+-- one: no p_uid can delete by them. Each one's row must be assigned through another column of
+-- its table, which is what deletes it.
+create temporary table _foreign_account_ids (col text primary key, reason text not null) on commit drop;
+insert into _foreign_account_ids values
+  ('private.legacy_identities.firebase_uid', 'a Firebase Auth uid (SIM-230, ADR 021 D12); the row is deleted by its user_id, assigned to simplerituals');
+
 -- Every FK column to auth.users outside the auth schema, plus every table column named like a user
 -- key outside the platform's schemas, as schema.table.column. Views are not tables and hold no rows.
 create function pg_temp.per_user_columns() returns setof text language sql stable as $$
@@ -129,6 +137,7 @@ $$;
 create function pg_temp.unassigned_columns() returns setof text language sql stable as $$
   select t from pg_temp.per_user_columns() t
   except select col from _assigned
+  except select col from _foreign_account_ids
 $$;
 
 create function pg_temp.strip_sql_comments(src text) returns text language sql immutable as $$
@@ -167,6 +176,15 @@ $$;
 select is_empty(
   $$ select * from pg_temp.unassigned_columns() $$,
   'every per-user column is assigned to an app, to the account, or retained');
+
+select is_empty(
+  $$ select f.col from _foreign_account_ids f
+      where f.col not in (select * from pg_temp.per_user_columns())
+         or not exists (select 1 from _assigned a
+                         where split_part(a.col, '.', 1) = split_part(f.col, '.', 1)
+                           and split_part(a.col, '.', 2) = split_part(f.col, '.', 2)
+                           and a.app not in ('account', 'retained')) $$,
+  'each foreign account id is a per-user-looking column whose row an app''s delete covers through another column');
 
 select is_empty(
   $$ select col from _assigned except all select * from pg_temp.per_user_columns() $$,

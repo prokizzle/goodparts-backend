@@ -35,7 +35,9 @@ insert into _exported values
   ('public.reflections'), ('public.rights_requests'), ('public.security_notice_acks'),
   ('public.shanks_meditation_sessions'), ('public.shanks_reflections'),
   ('app_simplerituals.completions'), ('app_simplerituals.profile'), ('app_simplerituals.rituals'),
-  ('private.seed_prompt_requests');
+  ('private.seed_prompt_requests'),
+  -- SIM-230: in the Simple Rituals section, read by export_account_data_simplerituals.
+  ('private.legacy_identities');
 
 create temporary table _excluded (tbl text primary key, reason text not null) on commit drop;
 insert into _excluded values
