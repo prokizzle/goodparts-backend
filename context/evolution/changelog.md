@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-28 — The relationship-parity samples are seeded (goodparts-gke)
+
+- The full pairwise cross product (179 × 179 labels, 32,041 cells) was run once against Postgres:
+  every cell agrees with the vectors, and 40,000 random labels found no port mismatch. So the one
+  failure was not a wrong cell. The likeliest cause is the 30 s timeout: the sample takes about
+  10 s at load 7, and the machine ran near load 21 during a full worker run.
+- Both random tests use a seeded PRNG. A failure prints `RELATIONSHIP_PARITY_SEED=<seed>`, which
+  replays it, and the pairwise test lists each disagreeing pair's index and labels instead of two
+  1500-character strings. The three heavy tests get a 120 s timeout. Test-only; no runtime change.
+
 ## 2026-10-28 — Realtime sends no sealed plaintext under M1's grants, proven (goodparts-i7d)
 
 - New pgTAP `tests/realtime_sealed_columns_test.sql`. It feeds `realtime.apply_rls` a synthetic
