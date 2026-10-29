@@ -177,6 +177,24 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 13. **App moves to `vaultClient`, reads then writes (L, 2 PRs, OTA).** `journalEntryFeed`, `journalLibrary`, `journalInsights`, `journalPrompts`, `journalLetters`, visits and export. `journalRealtime.ts:29` becomes ping plus refetch. *Deps: 7, 11, 12.*
 14. **Deletion and claim key handling (S).** DynamoDB tombstone (`UpdateItem`, never `DeleteItem`) and denylist; `claim_rekey` before `claim_anonymous_data`. *Deps: 6.*
 15. **Contract migration (M).** Drop the plaintext columns and `search_entries*`, revoke grants, `pg_stat_statements_reset`, add the MCP guard test. It also removes the sealed name edits' plaintext `p_name_aliases` argument and its `stale_aliases` comparison (GOO-1145 PR4a/4b) and the merges' `p_survivor_name` and its `stale_name` check (PR4b, then the PR4a follow-up) and the sealed letters' `p_letter_addressee_name` echo and its `stale_letter_addressee` comparison (GOO-1121 11b-1) and the sealed import's `p_transcripts` list and its `sealed_transcript_mismatch` comparison (11b-2), replacing them with a blind-index set comparison or a version or xmin precondition (the survivor check needs the latter: a case change keeps the index), so no plaintext channel into SQL is left. Lands only after OTA adoption is verified. *Deps: 10, 13, 14.*
+
+    *Amendment 2026-10-25 (Nick, solo beta):* the adoption gate is shortened. Production has no
+    real cohort: its accounts are Nick's own. So it no longer waits for 95% of active installs on a
+    vault-reading bundle for 14 days. Instead:
+    1. Once GoodParts 1.0.4 (the store build that embeds the vault-only bundle, GOO-1034 PR4) is
+       out, confirm each of Nick's devices runs it.
+    2. Then wait 48 hours with zero calls to the plaintext RPCs and zero plaintext table reads in
+       the `pg_stat_statements` diff against the recorded baseline.
+    After that, M1's revokes may start. M1's other checks are unchanged.
+
+    *Refined 2026-10-28 (Nick, with the GOO-1036 M1 plan):* M1's revokes wait until BOTH of
+    these hold:
+    1. At least 48 hours have passed since 1.0.4 went live on both stores, meaning released to
+       the App Store and to Play production. This replaces "running on each of Nick's devices".
+    2. The legacy plaintext reads in the `pg_stat_statements` diff have stopped growing.
+    Neither condition shortens the other: reads that stop early do not cut the 48 hours, and
+    48 hours do not excuse reads that are still growing. Takes recorded on builds older than
+    1.0.4 that have not uploaded by the flip are accepted as lost.
 16. **Remove `BEDROCK_API_KEY` from Supabase and write the compliance record (S).** The compliance checklist, the age-out date, the residual-exposure list and the KMS/DynamoDB entry in `rollback-runbook.md`. *Deps: 12, 15.*
 17. **Device-key request signing (M, store build).** P-256 key in SecureStore, public key pinned in DynamoDB on first use, device add gated by an existing device or Apple/Google re-auth, vault enforcement. *Deps: 13; open question 1.*
 
@@ -786,7 +804,7 @@ Plan approved by Nick, 2026-10-21 (recorded on GOO-1034): PR0 backend, PR1 worke
 reads behind `vault_reads`, PR3 app writes behind `vault_writes`, PR4 the plaintext paths' removal
 with step 15. Host `worker.goodparts.ai/vault/v1` through `EXPO_PUBLIC_VAULT_URL`; the rate buckets
 are reviewed before the flip, then a day's watch; the step-15 gate is 95% of active installs on a
-vault-reading bundle for 14 days; a new bundle showing sealed-only insights and edges that are
+vault-reading bundle for 14 days (shortened 2026-10-25 for the solo beta: see step 15); a new bundle showing sealed-only insights and edges that are
 hidden today is accepted.
 
 - **Nothing is relaxed for old bundles.** `insights_select_own` (title and body required, B3) and

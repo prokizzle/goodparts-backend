@@ -18,6 +18,17 @@
 - Tests: `part_month_push_test.sql` (26); the definer, grant and app-matrix guards list the RPC;
   `delete_entry_review_test.sql` excludes the new timestamp from the merge snapshot's text keys;
   the provider disclosure check pins the new copy and data.
+## 2026-10-25 — Step 15's adoption gate, shortened for the solo beta (decision 031)
+
+- Decision 031, step 15: Nick amended the adoption gate. Production's accounts are his own, so the
+  gate is no longer 95% of active installs on a vault-reading bundle for 14 days. It is now:
+  GoodParts 1.0.4 out and running on each of his devices, then 48 hours with zero plaintext RPC
+  calls and table reads in the `pg_stat_statements` diff. M1's revokes may start after that; its
+  other checks are unchanged. Docs only.
+- Refined 2026-10-28 with the M1 plan: M1 waits for BOTH conditions. (1) At least 48 hours have
+  passed since 1.0.4 went live on both stores (App Store and Play production). (2) The legacy
+  plaintext reads in the `pg_stat_statements` diff have stopped growing. Neither condition cuts
+  the other short. Takes from pre-1.0.4 builds still unsent at the flip are accepted as lost.
 
 ## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
 

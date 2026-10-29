@@ -97,6 +97,14 @@
 - Worker: the prompt and suggestion writers send the links themselves. Deploy after the migration.
   No app change, and no fingerprint change.
 
+## 2026-10-24 — The ChatGPT connector stays off while it reads plaintext (GOO-1036 P3)
+
+- goodparts-web: `CONNECTOR_READS_PLAINTEXT` holds the connector off under every environment, and
+  `connector-plaintext-guard.test.ts` scans its sources for plaintext reads against the worker's
+  sealing map. Three readers are listed today; step 15 must empty the list. See the web changelog.
+- `goodparts-web.yml` now filters on `backend/worker/src/sealing/columns.ts`, which that test reads,
+  and `backend/scripts/workflow-detect-coverage.test.mjs` pins it.
+
 ## 2026-10-24 — Each entry says where it lives (GOO-596 PR4)
 
 - App: entry detail's **Where this entry lives** block, from `public.entry_provenance`, and the
