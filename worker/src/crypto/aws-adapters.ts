@@ -136,5 +136,47 @@ export function createDynamoKeyStore(call: AwsJsonCall, table: string = USER_KEY
         ExpressionAttributeValues: { ":deleted": { S: "deleted" }, ":zero": { N: "0" } },
       });
     },
+    async addVersion(userId, fromVersion, toVersion, wrappedDek) {
+      return conditional(() =>
+        call("dynamodb", "UpdateItem", {
+          TableName: table,
+          Key: key(userId),
+          UpdateExpression: "SET current_version = :to, wrapped_deks.#to = :wrap",
+          // Never on a tombstone (ports.ts), and only from the version the caller read.
+          ConditionExpression: "#status = :active AND current_version = :from AND attribute_not_exists(wrapped_deks.#to)",
+          ExpressionAttributeNames: { "#status": "status", "#to": String(toVersion) },
+          ExpressionAttributeValues: {
+            ":active": { S: "active" },
+            ":from": { N: String(fromVersion) },
+            ":to": { N: String(toVersion) },
+            ":wrap": { B: Buffer.from(wrappedDek).toString("base64") },
+          },
+        }),
+      );
+    },
+    async removeVersion(userId, version) {
+      return conditional(() =>
+        call("dynamodb", "UpdateItem", {
+          TableName: table,
+          Key: key(userId),
+          UpdateExpression: "REMOVE wrapped_deks.#v",
+          // Never on a tombstone, and never the version new values seal under.
+          ConditionExpression: "#status = :active AND current_version > :v",
+          ExpressionAttributeNames: { "#status": "status", "#v": String(version) },
+          ExpressionAttributeValues: { ":active": { S: "active" }, ":v": { N: String(version) } },
+        }),
+      );
+    },
   };
+}
+
+/** True when the conditional write ran, false when its condition failed; anything else throws. */
+async function conditional(write: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await write();
+    return true;
+  } catch (err) {
+    if (err instanceof AwsJsonError && err.type === "ConditionalCheckFailedException") return false;
+    throw err;
+  }
 }

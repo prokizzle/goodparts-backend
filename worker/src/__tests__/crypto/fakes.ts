@@ -93,6 +93,36 @@ export class FakeKeyStore implements UserKeyStore {
     this.records.set(userId, { userId, status: "deleted", currentVersion: 0, wrappedDeks: new Map() });
   }
 
+  addVersionCalls = 0;
+
+  /** The same condition as the DynamoDB adapter: active, on `fromVersion`, no wrap for `toVersion`. */
+  async addVersion(userId: string, fromVersion: number, toVersion: number, wrappedDek: Uint8Array): Promise<boolean> {
+    this.addVersionCalls++;
+    const record = this.records.get(userId);
+    if (!record || record.status !== "active" || record.currentVersion !== fromVersion || record.wrappedDeks.has(toVersion)) {
+      return false;
+    }
+    this.records.set(userId, {
+      ...record,
+      currentVersion: toVersion,
+      wrappedDeks: new Map([...record.wrappedDeks, [toVersion, wrappedDek]]),
+    });
+    return true;
+  }
+
+  removeVersionCalls = 0;
+
+  /** The same condition as the DynamoDB adapter: active, and `version` older than the current one. */
+  async removeVersion(userId: string, version: number): Promise<boolean> {
+    this.removeVersionCalls++;
+    const record = this.records.get(userId);
+    if (!record || record.status !== "active" || record.currentVersion <= version) return false;
+    const wrappedDeks = new Map(record.wrappedDeks);
+    wrappedDeks.delete(version);
+    this.records.set(userId, { ...record, wrappedDeks });
+    return true;
+  }
+
   put(record: UserKeyRecord): void {
     this.records.set(record.userId, record);
   }

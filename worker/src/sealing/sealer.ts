@@ -1,3 +1,4 @@
+import { KeyNotFoundError } from "../crypto/errors.ts";
 import type { Keyring } from "../crypto/keyring.ts";
 import type { KeySet } from "../crypto/keyset.ts";
 import { SEALED_TABLE_NAMES, SEALED_TABLES, type SealedTable } from "./columns.ts";
@@ -50,6 +51,12 @@ export const SEAL_CHUNK_ROWS = 25;
 /** How long a chunk waits for the account lock before giving way to the user's own write. */
 export const SEAL_LOCK_TIMEOUT = "2s";
 export const SEAL_STATEMENT_TIMEOUT = "5s";
+/**
+ * A row's failure code when it holds a sealed-only value under an older key version whose keys
+ * were not loaded before the account lock (GOO-1146 B1, GOO-1136). It stays pending: a later sweep
+ * preloads that version, or the user rekey moves the row.
+ */
+export const SEAL_KEY_NOT_PRELOADED = "key_not_preloaded";
 
 export interface TableSealResult {
   readonly table: string;
@@ -163,40 +170,35 @@ interface ChunkResult extends TableSealResult {
   readonly read: number;
 }
 
-async function sealChunk(db: Db, keyring: Keyring, spec: SealedTable, userId: string): Promise<ChunkResult> {
+async function sealChunk(
+  db: Db,
+  keyring: Keyring,
+  spec: SealedTable,
+  userId: string,
+  preloaded: ReadonlyMap<number, KeySet>,
+): Promise<ChunkResult> {
   const pending = await readPending(db, spec, userId, SEAL_CHUNK_ROWS);
   if (pending.length === 0) return { table: spec.table, sealed: 0, raced: 0, failed: [], read: 0 };
 
   // Keys after the read, and every seal before the next await: the keyring may zero a KeySet
   // once control leaves this tick. sealUser fetched the current ones before taking the lock, so
   // that is a cache hit and makes no network call under the lock. A row holding a sealed-only
-  // value under an older version is sealed under that version, from a copy taken first (no key
-  // version but the first exists today, so this loads nothing in practice).
-  const older = new Map<number, KeySet>();
-  let attempts: ReturnType<typeof sealPendingRows>;
-  try {
-    for (const row of pending) {
-      const version = row.keyVersion ?? null;
-      if ((row.sealedOnly?.length ?? 0) === 0 || version === null || older.has(version)) continue;
-      older.set(version, (await keyring.keysFor(userId, version)).clone());
-    }
-    const keys = await keyring.currentKeys(userId);
-    older.get(keys.version)?.destroy();
-    older.delete(keys.version);
-    attempts = sealPendingRows(
-      (row) => ((row.sealedOnly?.length ?? 0) > 0 && row.keyVersion != null ? older.get(row.keyVersion) : undefined) ?? keys,
-      spec,
-      pending,
-    );
-  } finally {
-    for (const copy of older.values()) copy.destroy();
-  }
+  // value under an older version is sealed under that version (rule C), with the copy sealUser
+  // preloaded before the lock; one whose version it did not preload is deferred, never loaded here.
+  const keys = await keyring.currentKeys(userId);
+  const olderFor = (row: PlainRow): KeySet | null | undefined => {
+    if ((row.sealedOnly?.length ?? 0) === 0 || row.keyVersion == null || row.keyVersion === keys.version) return undefined;
+    return preloaded.get(row.keyVersion) ?? null;
+  };
+  const deferred = pending.filter((row) => olderFor(row) === null);
+  const ready = pending.filter((row) => olderFor(row) !== null);
+  const attempts = sealPendingRows((row) => olderFor(row) ?? keys, spec, ready);
 
   if (spec.correctionsBypass) await db`select set_config('app.part_corrections', 'rpc', true)`;
 
   let sealed = 0;
   let raced = 0;
-  const failed: string[] = [];
+  const failed: string[] = deferred.map(() => SEAL_KEY_NOT_PRELOADED);
   for (const attempt of attempts) {
     if ("failure" in attempt) {
       failed.push(attempt.failure);
@@ -312,7 +314,13 @@ type ChunkOutcome = ChunkResult | "delete_begun" | "busy";
  * RPCs wait at most 8s for this lock (authenticated's statement_timeout and authenticator's
  * lock_timeout); a chunk holds it for one read and SEAL_CHUNK_ROWS short UPDATEs.
  */
-async function lockedChunk(sql: Db, keyring: Keyring, spec: SealedTable, userId: string): Promise<ChunkOutcome> {
+async function lockedChunk(
+  sql: Db,
+  keyring: Keyring,
+  spec: SealedTable,
+  userId: string,
+  preloaded: ReadonlyMap<number, KeySet>,
+): Promise<ChunkOutcome> {
   try {
     return await sql.begin(async (tx: Db) => {
       await tx`select set_config('lock_timeout', ${SEAL_LOCK_TIMEOUT}, true)`;
@@ -326,7 +334,7 @@ async function lockedChunk(sql: Db, keyring: Keyring, spec: SealedTable, userId:
       // The seal guard then refuses any change to a column that is not sealed and keeps updated_at
       // (…_seal_only_writes.sql): sealing is not an edit. Transaction-local, like the bypass.
       await tx`select set_config('app.seal_only', 'on', true)`;
-      return sealChunk(tx, keyring, spec, userId);
+      return sealChunk(tx, keyring, spec, userId, preloaded);
     });
   } catch (err) {
     // The user's own write holds the lock: let it finish; the next sweep picks this up.
@@ -357,8 +365,58 @@ export async function sealUser(
   const now = options.now ?? Date.now;
   const { deleteBegun, pending } = await precheck(sql, userId);
   if (deleteBegun || !pending) return { userId, deleteBegun, busy: false, tables: [] };
-  await keyring.currentKeys(userId);
+  const current = (await keyring.currentKeys(userId)).version;
+  const preloaded = await preloadOlderVersions(sql, keyring, userId, current);
+  try {
+    return await sealTables(sql, keyring, userId, preloaded, deadline, now);
+  } finally {
+    for (const copy of preloaded.values()) copy.destroy();
+  }
+}
 
+/**
+ * The older key versions this user's pending sealed-only rows name, loaded before the account lock
+ * as this sweep's own copies (GOO-1146 B1: rotation owes the sealer its older keys). A version the
+ * key table no longer holds is left out, and its rows are deferred. Any other failure throws, as a
+ * failure to load the current keys does.
+ */
+async function preloadOlderVersions(sql: Db, keyring: Keyring, userId: string, current: number): Promise<Map<number, KeySet>> {
+  const perTable = SEALED_TABLE_NAMES.map((name) => {
+    const spec = SEALED_TABLES[name];
+    const sealedOnly = Object.keys(spec.columns).map(
+      (column) => sql`(${sql(column)} is null and ${sql(`${column}${ENC_SUFFIX}`)} is not null)`,
+    );
+    return sql`select key_version from ${sql("public")}.${sql(spec.table)}
+                where user_id = ${userId}::uuid and key_version is not null and key_version <> ${current}
+                  and ${pendingPredicate(sql, spec)} and (${join(sql, sealedOnly, "or")})`;
+  });
+  const rows: { key_version: number }[] = await sql`
+    select distinct key_version from (${perTable.reduce((acc, q) => sql`${acc} union ${q}`)}) older
+  `;
+  const preloaded = new Map<number, KeySet>();
+  try {
+    for (const { key_version: version } of rows) {
+      try {
+        preloaded.set(Number(version), (await keyring.keysFor(userId, Number(version))).clone());
+      } catch (err) {
+        if (!(err instanceof KeyNotFoundError)) throw err;
+      }
+    }
+  } catch (err) {
+    for (const copy of preloaded.values()) copy.destroy();
+    throw err;
+  }
+  return preloaded;
+}
+
+async function sealTables(
+  sql: Db,
+  keyring: Keyring,
+  userId: string,
+  preloaded: ReadonlyMap<number, KeySet>,
+  deadline: number,
+  now: () => number,
+): Promise<UserSealResult> {
   const tables: TableSealResult[] = [];
   for (const name of SEALED_TABLE_NAMES) {
     const spec = SEALED_TABLES[name];
@@ -371,7 +429,7 @@ export async function sealUser(
         tables.push({ table: spec.table, sealed, raced, failed });
         return { userId, deleteBegun: false, busy: false, outOfTime: true, tables };
       }
-      const outcome = await lockedChunk(sql, keyring, spec, userId);
+      const outcome = await lockedChunk(sql, keyring, spec, userId, preloaded);
       if (outcome === "delete_begun" || outcome === "busy") {
         tables.push({ table: spec.table, sealed, raced, failed });
         return { userId, deleteBegun: outcome === "delete_begun", busy: outcome === "busy", tables };

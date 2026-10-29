@@ -27,6 +27,9 @@ import { describe, expect, it } from "vitest";
  *   The rename drain's asynchronous branch, name-events-async.ts (GOO-1144 PR3), opens an event's
  *   old name only to match insights by it or rename prose by it, as SQL did with the plaintext name;
  *   it writes expiry times and renamed prose to the rows the name was in, and reports by code only.
+ *   The user rekey's reseal, sealing/user-rekey-rows.ts (GOO-1136), opens a value under an older
+ *   key version of the same user only to seal it again under the current one, writes nothing but
+ *   sealed values, and reports refusals and duplicates by table and column only.
  * - **The sealer core does not log.** sealer.ts and seal-values.ts handle plaintext bytes; they
  *   return counts and SQLSTATEs, and only hook.ts reports, by code.
  * - **Telemetry has no free text.** The `llm_calls` and `worker_job_runs` inserts write exactly
@@ -55,6 +58,7 @@ const DECRYPT_ALLOWLIST = [
   "sealing/claim-snapshots.ts",
   "sealing/merge-snapshot-backfill.ts",
   "name-events-async.ts",
+  "sealing/user-rekey-rows.ts",
 ];
 
 /** `import { ..., open, ... } from ".../crypto/field.ts"` or the crypto index. */
@@ -99,6 +103,13 @@ describe("no plaintext-derived output", () => {
     const calls = [...text.matchAll(/(?:console\.\w+|captureError)\(([\s\S]*?)\);/g)].map((m) => m[1] as string);
     expect(calls.length).toBeGreaterThan(0);
     for (const args of calls) expect(args).not.toMatch(/\b(?:plain|sealed|field|bytes|value|opened|row|rowId|pk)\b/);
+  });
+
+  it("the user rekey reports by table and column only, never a value it opened", () => {
+    const text = files.find((f) => f.rel === "sealing/user-rekey-rows.ts")?.text ?? "";
+    const calls = [...text.matchAll(/(?:console\.\w+|captureError)\(([\s\S]*?)\);/g)].map((m) => m[1] as string);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const args of calls) expect(args).not.toMatch(/\b(?:plain|sealed|field|bytes|value|opened|row|rowId|pk|name|enc)\b/);
   });
 
   it("the person-rename rewrite reports by table and column only, never a value it opened", () => {

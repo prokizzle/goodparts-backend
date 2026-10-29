@@ -1,4 +1,4 @@
-import { KeyNotFoundError, KeyShreddedError, KeysForgottenError } from "./errors.ts";
+import { KeyNotFoundError, KeyRotationConflictError, KeyShreddedError, KeysForgottenError } from "./errors.ts";
 import { readKeyVersion } from "./field.ts";
 import { KeySet } from "./keyset.ts";
 import { LruCache } from "./lru-cache.ts";
@@ -140,6 +140,71 @@ export class Keyring {
       if (this.#isCurrent(ticket)) this.#liveVersions.set(userId, versions);
       return [...versions];
     });
+  }
+
+  /**
+   * Rotate one user's DEK (GOO-1136, decision 031 "Rotation"): wrap a fresh DEK as `fromVersion`
+   * + 1 and make it current, only if the record is still active and on `fromVersion`. Resolves the
+   * new version. A retry after the write landed (the record already on `fromVersion` + 1) resolves
+   * it without a second write, so a caller that failed after this call can run it again. Anything
+   * else throws `KeyRotationConflictError`; a tombstone throws `KeyShreddedError`. Never creates a
+   * user's first key.
+   */
+  async rotate(userId: string, fromVersion: number): Promise<number> {
+    assertUserId(userId);
+    assertKeyVersion(fromVersion);
+    const toVersion = fromVersion + 1;
+    assertKeyVersion(toVersion);
+    const before = await this.#activeRecord(userId);
+    if (before.currentVersion === toVersion) return toVersion;
+    if (before.currentVersion !== fromVersion) throw new KeyRotationConflictError();
+    const { plaintext, wrapped } = await this.#kms.generateDataKey(dekEncryptionContext(userId));
+    // As on create: every caller unwraps the stored blob, never this plaintext.
+    plaintext.fill(0);
+    const written = await this.#store.addVersion(userId, fromVersion, toVersion, wrapped);
+    this.refresh(userId);
+    if (written) return toVersion;
+    const after = await this.#activeRecord(userId);
+    if (after.currentVersion === toVersion && after.wrappedDeks.has(toVersion)) return toVersion;
+    throw new KeyRotationConflictError();
+  }
+
+  /**
+   * Remove one old version's wrap (GOO-1136). The caller has proven nothing is sealed under it.
+   * Its cached keys are zeroed here; other processes keep theirs until the cache lifetime ends,
+   * which is why the rekey waits that long after the rotation before it retires.
+   */
+  async retire(userId: string, version: number): Promise<void> {
+    assertUserId(userId);
+    assertKeyVersion(version);
+    const removed = await this.#store.removeVersion(userId, version);
+    this.#keys.delete(cacheKey(userId, version));
+    this.refresh(userId);
+    if (!removed) {
+      // A tombstone, or the version is the current one: the store refused, nothing changed.
+      await this.#activeRecord(userId);
+      throw new KeyRotationConflictError();
+    }
+  }
+
+  /**
+   * Drop the cached current and live versions of one user, and nothing else: no key is zeroed and
+   * no load in flight is rejected. The next `currentKeys` or `liveVersions` reads the store again,
+   * which is how a rekey sees a rotation another process wrote.
+   */
+  refresh(userId: string): void {
+    this.#currentVersion.delete(userId);
+    this.#liveVersions.delete(userId);
+  }
+
+  async #activeRecord(userId: string): Promise<UserKeyRecord> {
+    const record = await this.#store.get(userId);
+    if (record === null) throw new KeyNotFoundError(null);
+    if (record.status === "deleted") {
+      this.forget(userId);
+      throw new KeyShreddedError();
+    }
+    return record;
   }
 
   /** Keys for the version a sealed field's header names. */

@@ -1,3 +1,4 @@
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { FieldOpenError, FieldSealVerifyError, KeyNotFoundError, KeyShreddedError } from "../crypto/errors.ts";
 import { open, readKeyVersion } from "../crypto/field.ts";
 import type { Keyring } from "../crypto/keyring.ts";
@@ -33,7 +34,8 @@ import {
  *   AAD binds owner, table, column and version, so a value opens under the destination's key only
  *   if that key sealed it for that column. How many opened under which key is logged per table
  *   and column as CLAIM_RESEAL_OPENED_CODE, counts only;
- * - blind indexes are recomputed from the stored canonical name and aliases.
+ * - blind indexes are recomputed from the stored canonical name and aliases, or, for a sealed-only
+ *   name, from the opened name and aliases (`indexInputs`).
  *
  * A row whose sealed-only value does not open (tampered, or the source's key gone) is refused: it is
  * not written and stays listed, and the refusal is reported by table and column only, never an id
@@ -249,12 +251,51 @@ export function resealRow(
     opened.push({ column, by: got.by });
   }
   if (refused.length > 0) return { refused };
+  const inputs = indexInputs(spec, row, bytes, new Set(opened.map((o) => o.column)));
+  if (inputs === null) return { refused: ["name_aliases"] };
   try {
-    return { values: sealRowValues(destination, spec, { ...row, bytes }), opened };
+    return { values: sealRowValues(destination, spec, { ...row, bytes, ...inputs }), opened };
   } catch (err) {
     if (err instanceof FieldSealVerifyError) return { refused: ["verify_failed"] };
     throw err;
   }
+}
+
+/**
+ * What a resealed row's blind indexes are computed from. A row with its plaintext gives the stored
+ * canonical_name and name_aliases. A sealed-only name holds neither (Copilot on #1248): without them
+ * name_bidx would be null and the write would fail `<table>_name_present`. Its canonical name is
+ * canonicalizeName of the opened name, as every sealed-only writer computes it, and its aliases the
+ * opened name_aliases, as claim-snapshots.ts `indexInputs` does for a stripped nested row. Null when
+ * opened aliases are not a string array.
+ */
+function indexInputs(
+  spec: SealedTable,
+  row: PlainRow,
+  bytes: Readonly<Record<string, Uint8Array | null>>,
+  opened: ReadonlySet<string>,
+): Pick<PlainRow, "canonicalName" | "nameAliases"> | null {
+  if (!spec.nameIndex) return {};
+  const name = bytes.name ?? null;
+  const canonicalName =
+    (row.canonicalName ?? null) === null && opened.has("name") && name !== null
+      ? canonicalizeName(Buffer.from(name).toString("utf8"))
+      : (row.canonicalName ?? null);
+  if (!spec.nameIndex.aliases) return { canonicalName };
+  const stored = row.nameAliases ?? null;
+  const sealedAliases = bytes.name_aliases ?? null;
+  if (stored !== null || !opened.has("name_aliases") || sealedAliases === null) {
+    return { canonicalName, nameAliases: stored };
+  }
+  let aliases: unknown;
+  try {
+    aliases = JSON.parse(Buffer.from(sealedAliases).toString("utf8"));
+  } catch {
+    return null;
+  }
+  if (aliases === null) return { canonicalName, nameAliases: null };
+  if (!Array.isArray(aliases) || !aliases.every((a) => typeof a === "string")) return null;
+  return { canonicalName, nameAliases: aliases };
 }
 
 /** One statement or a few, in a short transaction under the sealer's timeouts. */

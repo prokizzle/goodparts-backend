@@ -16,6 +16,7 @@ export {
   type FieldOpenReason,
   FieldSealVerifyError,
   KeyNotFoundError,
+  KeyRotationConflictError,
   KeySetDestroyedError,
   KeyShreddedError,
   KeysForgottenError,

@@ -54,6 +54,16 @@ vi.mock("../content-key-erasure.ts", async (importOriginal) => {
   };
 });
 
+// The user rekey is exercised in user-rekey.test.ts and its integration test; here only its routing.
+vi.mock("../user-rekey.ts", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../user-rekey.ts")>();
+  return {
+    parseUserRekey: real.parseUserRekey,
+    liveUserRekeyDeps: vi.fn(() => ({ userLive: true })),
+    rekeyUser: vi.fn(async () => "erased"),
+  };
+});
+
 import {
   DELETION_DRAIN_BATCH,
   DELETION_MAX_ATTEMPTS,
@@ -67,6 +77,7 @@ import {
 import { erasePostHogPerson, isPostHogErasureConfigured } from "../posthog-erasure.ts";
 import { KEY_ARTIFACT_KINDS, rekeyClaim, shredContentKey } from "../content-key-erasure.ts";
 import { isSealingEnabled } from "../sealing/enabled.ts";
+import { rekeyUser } from "../user-rekey.ts";
 import { AwsJsonError } from "../crypto/aws-json.ts";
 import { erasePostHogPersonIfOrphan } from "../posthog-orphan-erasure.ts";
 import { eraseRevenueCatSubscriber, isRevenueCatErasureConfigured } from "../revenuecat-erasure.ts";
@@ -1112,6 +1123,27 @@ describe("drainDeletionRegister — content keys (GOO-1035)", () => {
     await drainDeletionRegister();
     expect(rekeyClaim).toHaveBeenCalledWith({ sourceId: SOURCE, destinationId: DESTINATION }, { live: true }, expect.any(Number));
     expect(markDeletionErased).toHaveBeenCalledWith(42);
+  });
+
+  it("rekeys a rotated user off the version its ref names (GOO-1136)", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 47, userId: DESTINATION, artifactKind: "user_rekey", artifactRef: `${DESTINATION}:1` }),
+    ]);
+    await drainDeletionRegister();
+    expect(rekeyUser).toHaveBeenCalledWith({ userId: DESTINATION, fromVersion: 1 }, { userLive: true }, expect.any(Number));
+    expect(markDeletionErased).toHaveBeenCalledWith(47);
+  });
+
+  it("charges a user_rekey whose ref names another user, and rekeys nothing", async () => {
+    vi.mocked(isSealingEnabled).mockReturnValue(true);
+    vi.mocked(readOutstandingDeletions).mockResolvedValue([
+      row({ id: 50, userId: DESTINATION, artifactKind: "user_rekey", artifactRef: `${SOURCE}:1` }),
+    ]);
+    await drainDeletionRegister();
+    expect(rekeyUser).not.toHaveBeenCalled();
+    expect(markDeletionErased).not.toHaveBeenCalled();
+    expect(recordDeletionFailure).toHaveBeenCalledWith(50, expect.any(String));
   });
 
   it("leaves a deferred shred outstanding and uncharged", async () => {

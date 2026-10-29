@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-10-29 — The worker rotates a user's key and rekeys them (GOO-1136 PR2, encryption)
+
+- `scripts/rotate-user-key.ts --user <id> --from <n> --confirm` (operator, worker host only, no npm
+  script) writes version n+1 into the user's DynamoDB key item (`Keyring.rotate`, conditional on
+  an active record still on n), then `record_key_rotation`, which registers a `user_rekey`.
+  Running it again with the same `--from` is safe.
+- The deletion drain runs `user_rekey` (a new key kind, under the sealing gate and the key
+  backoff). Every pass, it reseals each row still under an older version whole under the current
+  one, sealed-only values included, and pending events' names: the old name and a person
+  rename's destination (`new_name_enc`). Once 15 minutes have passed since the rotation (the
+  keyring cache lifetime plus margin), it also reseals merge snapshots
+  and embedding hashes, then retires the old version: `record_key_retired` first, then the wrap
+  leaves DynamoDB.
+- A name that collides across versions is refused (`user_rekey_duplicate`, table only), and the
+  rekey is charged. A value that does not open under its own version is refused too
+  (`user_rekey_refused`). Neither is possible today; both block the retirement for an operator.
+- The sealer preloads older key versions before the account lock and defers a row whose version
+  it cannot load (`key_not_preloaded`) instead of calling KMS under the lock.
+- `resealSnapshotsWith` is the claim snapshot pass's loop, now shared with the user rekey. The
+  claim's behaviour is unchanged.
+- Safe to deploy before PR3. Nothing rotates until an operator runs the script.
+
 ## 2026-10-29 — A rotated user's live key versions, recorded (GOO-1136 PR1, encryption)
 
 - `private.user_key_state` holds, for each user ever rotated, the version new values seal under

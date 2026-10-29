@@ -46,7 +46,9 @@ import { isUuid } from "./util.ts";
  * time this worker holds the AWS rights to act. Errors name no user and no value.
  */
 
-export const KEY_ARTIFACT_KINDS = ["claim_rekey", "content_key"] as const;
+// user_rekey (GOO-1136) is user-rekey.ts's: a rotated user's reseal and old-wrap retirement. It
+// shares the kinds' AWS gate and backoff, and holds no shred (see there).
+export const KEY_ARTIFACT_KINDS = ["claim_rekey", "content_key", "user_rekey"] as const;
 export type KeyArtifactKind = (typeof KEY_ARTIFACT_KINDS)[number];
 
 /** Sweeps of `sealUser` one claim_rekey row may run per drain pass (each seals up to 200 rows a table). */

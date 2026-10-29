@@ -1655,6 +1655,8 @@ export interface OutstandingDeletionOptions {
  * For the same reason a content_key is left out while any claim_rekey for its user is unerased
  * (GOO-1035): the drain would only skip it, uncharged, so it would never age out of the head of
  * the batch. A blocked rekey is still counted there, and holds its key until an operator clears it.
+ * A user_rekey is left out the same way while its user is either end of a claim not yet rekeyed
+ * (GOO-1136): it could only skip (user-rekey.ts), so it would hold the head of the batch too.
  */
 export async function readOutstandingDeletions(
   limit: number,
@@ -1679,6 +1681,18 @@ export async function readOutstandingDeletions(
               where rekey.artifact_kind = 'claim_rekey'
                 and rekey.artifact_ref = deletion_register.artifact_ref
                 and rekey.erased_at is null))
+       and not (artifact_kind = 'user_rekey' and (
+             exists (select 1 from public.deletion_register rekey
+                      where rekey.artifact_kind = 'claim_rekey' and rekey.erased_at is null
+                        and (rekey.artifact_ref = deletion_register.user_id::text
+                             or rekey.user_id = deletion_register.user_id))
+             or exists (select 1 from public.vendor_erasure_inbox inbox
+                         where inbox.artifact_kind = 'claim_rekey'
+                           and (inbox.artifact_ref = deletion_register.user_id::text
+                                or inbox.user_id = deletion_register.user_id))
+             or exists (select 1 from private.claim_sealed_reowns claimed
+                         where claimed.source_id = deletion_register.user_id
+                            or claimed.destination_id = deletion_register.user_id)))
      order by recorded_at
      limit ${limit}
   `;
@@ -1759,6 +1773,59 @@ export async function claimRekeyState(sourceId: string, maxAttempts: number): Pr
        and erased_at is null
   `;
   return rows[0]?.state ?? "none";
+}
+
+/**
+ * GOO-1136: record that `userId`'s key item now seals under `toVersion` (= `fromVersion` + 1), and
+ * register the user_rekey it owes. Idempotent; the key table must already hold the new version.
+ */
+export async function recordKeyRotation(userId: string, fromVersion: number, toVersion: number): Promise<void> {
+  await sql`select public.record_key_rotation(${userId}::uuid, ${fromVersion}::int, ${toVersion}::int)`;
+}
+
+/**
+ * GOO-1136: drop `version` from the user's live versions before its wrap is removed
+ * (user-rekey.ts `RetireOutcome`). One transaction under the user's account lock, which a claim
+ * also takes on its source (claim_anonymous_data), so no claim can commit between the checks and
+ * the retirement:
+ *
+ * - 'gone' when the user has no key state: the account was deleted, and record_key_retired would
+ *   answer success with nothing to retire.
+ * - 'claimed' while the user is the source of a claim not yet rekeyed: its re-owned rows carry the
+ *   destination's user_id, so record_key_retired cannot see them, yet they are still under this
+ *   user's versions (Copilot on #1248). Registered (inbox or register) or still listed.
+ * - 'in_use' when the database still finds a row or a pending name event under the version
+ *   (key_version_in_use): a write landed under it since the sweep, so the next pass reseals it.
+ */
+export async function recordKeyRetired(userId: string, version: number): Promise<"retired" | "in_use" | "claimed" | "gone"> {
+  try {
+    return await sql.begin(async (tx) => {
+      await tx`select public.lock_account_for_write(${userId}::uuid)`;
+      const [state] = await tx<{ has_state: boolean; claimed: boolean }[]>`
+        select exists (select 1 from private.user_key_state where user_id = ${userId}::uuid) as has_state,
+               exists (select 1 from public.vendor_erasure_inbox
+                        where artifact_kind = 'claim_rekey' and artifact_ref = ${userId})
+            or exists (select 1 from public.deletion_register
+                        where artifact_kind = 'claim_rekey' and artifact_ref = ${userId} and erased_at is null)
+            or exists (select 1 from private.claim_sealed_reowns where source_id = ${userId}::uuid) as claimed
+      `;
+      if (state?.claimed === true) return "claimed" as const;
+      if (state?.has_state !== true) return "gone" as const;
+      await tx`select public.record_key_retired(${userId}::uuid, ${version}::int)`;
+      return "retired" as const;
+    });
+  } catch (err) {
+    if ((err as { message?: unknown } | null)?.message === "key_version_in_use") return "in_use";
+    throw err;
+  }
+}
+
+/** GOO-1136: when the user was last rotated, or null when they never were (or the account is gone). */
+export async function keyRotatedAt(userId: string): Promise<Date | null> {
+  const rows = await sql<{ rotated_at: Date }[]>`
+    select rotated_at from private.user_key_state where user_id = ${userId}::uuid
+  `;
+  return rows[0]?.rotated_at ?? null;
 }
 
 /** Record an UNCONFIRMED erasure attempt: bump attempts, keep the provider's message, and

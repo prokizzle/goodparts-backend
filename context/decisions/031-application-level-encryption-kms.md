@@ -1660,7 +1660,9 @@ Nick approved the plan on 2026-10-24 (relayed by the GOO cycle coordinator):
   (compare-and-set on `xmin`, as `claim-reseal.ts`), reseals the nested values and recomputes the
   embedding hash as the claim rekey does, then retires: `record_key_retired` first, which
   refuses while anything names the version, then the DynamoDB wrap. Not before the keyring's
-  cache lifetime has passed since the rotation. An open rekey holds the account's shred.
+  cache lifetime has passed since the rotation. *Built in PR2:* it holds no shred, unlike
+  `claim_rekey`: deleting the account deletes its rows in the same transaction, so nothing can
+  need the old key afterwards, and a user_rekey that finds the key shredded settles as erased.
 - **Duplicates across versions.** Impossible before step 15, because the plaintext unique indexes
   on `canonical_name` still hold. A collision is refused (`user_rekey_duplicate`, table only), and
   the rekey is charged and blocked for an operator. After step 15 it folds through GOO-1132's
@@ -1670,6 +1672,13 @@ Nick approved the plan on 2026-10-24 (relayed by the GOO cycle coordinator):
   `p_name_bidxs` (PR4).
 - **Order.** PR1 `user_key_state` (this note), PR2 the worker, PR3 the checks. PR4 waits for
   GOO-1036 and PR5 (the fold) for GOO-1132's.
+- **As built (PR2, the worker).** `Keyring.rotate` and `Keyring.retire` write the key table
+  conditionally (active, on the version read; never the current version), and `Keyring.refresh`
+  drops only the cached version numbers, so a rekey sees a rotation another process wrote. The
+  operator runs `backend/worker/scripts/rotate-user-key.ts` on the worker host (HostRole). The
+  reseals live in `sealing/user-rekey-rows.ts`, and the order in `user-rekey.ts`. The sealer now
+  preloads every older version its pending sealed-only rows name before the account lock, and
+  defers a row whose version it could not load (`key_not_preloaded`), closing GOO-1146 B1's note.
 
 ## Implementation notes (GOO-1036, before P4) — 2026-10-25: an entry delete finds sealed-only rows by id
 

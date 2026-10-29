@@ -90,4 +90,16 @@ export interface UserKeyStore {
    * tombstone), so one can never be created later.
    */
   markDeleted(userId: string): Promise<void>;
+  /**
+   * Rotate (GOO-1136): add `toVersion`'s wrap and make it current, only if the record is active,
+   * is on `fromVersion`, and holds no wrap for `toVersion` yet. Returns false when that condition
+   * fails (a tombstone, another rotation first, a stale `fromVersion`); the caller then reads it.
+   */
+  addVersion(userId: string, fromVersion: number, toVersion: number, wrappedDek: Uint8Array): Promise<boolean>;
+  /**
+   * Retire (GOO-1136): remove one old version's wrap, only if the record is active and `version`
+   * is older than the current one. Removing a wrap that is already gone succeeds. Returns false
+   * when the condition fails.
+   */
+  removeVersion(userId: string, version: number): Promise<boolean>;
 }

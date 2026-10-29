@@ -188,6 +188,49 @@ describe("DynamoDB key store", () => {
     });
   });
 
+  it("rotates with one UpdateItem, only on an active record still on the version read (GOO-1136)", async () => {
+    const call = vi.fn<AwsJsonCall>(async () => ({}));
+    await expect(createDynamoKeyStore(call).addVersion(USER_A, 1, 2, KEY32)).resolves.toBe(true);
+    expect(call).toHaveBeenCalledWith("dynamodb", "UpdateItem", {
+      TableName: "goodparts-user-keys",
+      Key: { user_id: { S: USER_A } },
+      UpdateExpression: "SET current_version = :to, wrapped_deks.#to = :wrap",
+      ConditionExpression: "#status = :active AND current_version = :from AND attribute_not_exists(wrapped_deks.#to)",
+      ExpressionAttributeNames: { "#status": "status", "#to": "2" },
+      ExpressionAttributeValues: {
+        ":active": { S: "active" },
+        ":from": { N: "1" },
+        ":to": { N: "2" },
+        ":wrap": { B: b64(KEY32) },
+      },
+    });
+  });
+
+  it("retires one old wrap, never the current one and never on a tombstone (GOO-1136)", async () => {
+    const call = vi.fn<AwsJsonCall>(async () => ({}));
+    await expect(createDynamoKeyStore(call).removeVersion(USER_A, 1)).resolves.toBe(true);
+    expect(call).toHaveBeenCalledWith("dynamodb", "UpdateItem", {
+      TableName: "goodparts-user-keys",
+      Key: { user_id: { S: USER_A } },
+      UpdateExpression: "REMOVE wrapped_deks.#v",
+      ConditionExpression: "#status = :active AND current_version > :v",
+      ExpressionAttributeNames: { "#status": "status", "#v": "1" },
+      ExpressionAttributeValues: { ":active": { S: "active" }, ":v": { N: "1" } },
+    });
+  });
+
+  it("answers false when a rotation's or retirement's condition fails, and throws anything else", async () => {
+    const refused = vi.fn<AwsJsonCall>(async (_service, action) => {
+      throw new AwsJsonError("dynamodb", action, 400, "ConditionalCheckFailedException");
+    });
+    await expect(createDynamoKeyStore(refused).addVersion(USER_A, 1, 2, KEY32)).resolves.toBe(false);
+    await expect(createDynamoKeyStore(refused).removeVersion(USER_A, 1)).resolves.toBe(false);
+    const throttled = vi.fn<AwsJsonCall>(async (_service, action) => {
+      throw new AwsJsonError("dynamodb", action, 400, "ProvisionedThroughputExceededException");
+    });
+    await expect(createDynamoKeyStore(throttled).addVersion(USER_A, 1, 2, KEY32)).rejects.toBeInstanceOf(AwsJsonError);
+  });
+
   it("reads a tombstone as deleted with no wraps, whatever else is on it", () => {
     const record = parseUserKeyItem(USER_A, { ...active, status: { S: "deleted" } });
     expect(record.status).toBe("deleted");

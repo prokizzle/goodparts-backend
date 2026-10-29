@@ -280,21 +280,34 @@ export interface ClaimSnapshotOptions {
   readonly sources?: readonly string[];
 }
 
+/** The keys one chunk of snapshots is resealed with: who counts as a source, and the owner's. */
+export interface SnapshotKeys {
+  /** Keys whose values are moved: a nested row holding one is resealed whole. */
+  readonly sources: readonly ReadonlyMap<number, KeySet | null>[];
+  /** The owner's keys at header versions, to open what is not a source's. */
+  readonly destinationAt: ReadonlyMap<number, KeySet | null>;
+  /** The owner's current keys, which a resealed row is sealed under. */
+  readonly destination: KeySet;
+}
+
 /**
- * Reseal the destination's merge snapshots that hold bytes under a claimed source's key, until
- * `deadline`. Every outstanding source's key is tried, so a pass for one claim also reseals what
- * another pending claim left in a snapshot; a later pass then finds nothing under that key.
+ * Loads one chunk's keys from the header versions its snapshots name. Every set it returns must be
+ * pushed to `owned`: the loop destroys them once the chunk is sealed.
  */
-export async function resealClaimedSnapshots(
+export type SnapshotKeyPlan = (versions: readonly number[], owned: KeySet[]) => Promise<SnapshotKeys>;
+
+/**
+ * Reseal `ownerId`'s merge snapshots whose nested rows hold a source key's bytes, chunk by chunk,
+ * until `deadline`. The claim rekey (below) and the user rekey (GOO-1136) differ only in `plan`.
+ */
+export async function resealSnapshotsWith(
   db: Db,
-  keyring: Keyring,
-  sourceId: string,
-  destinationId: string,
-  options: ClaimSnapshotOptions = {},
+  ownerId: string,
+  plan: SnapshotKeyPlan,
+  options: { readonly deadline?: number; readonly now?: () => number } = {},
 ): Promise<ClaimSnapshotResult> {
   const deadline = options.deadline ?? Number.POSITIVE_INFINITY;
   const now = options.now ?? Date.now;
-  const sourceIds = [...new Set([sourceId, ...(options.sources ?? (await outstandingClaimSources(db, destinationId)))])];
   let resealed = 0;
   let raced = 0;
   const refused = new Map<string, { table: string; column: string }>();
@@ -309,7 +322,7 @@ export async function resealClaimedSnapshots(
     if (now() >= deadline) return finish({ complete: false });
     const rows: { id: string; xmin: string; snapshot: Json }[] = await bounded(db, (tx) => tx`
       select id::text as id, xmin::text as xmin, snapshot from public.part_merge_history
-       where user_id = ${destinationId}::uuid and id > ${after}::uuid and jsonb_typeof(snapshot) = 'object'
+       where user_id = ${ownerId}::uuid and id > ${after}::uuid and jsonb_typeof(snapshot) = 'object'
        order by id limit ${CLAIM_SNAPSHOT_CHUNK_ROWS}
     `);
     if (rows.length === 0) break;
@@ -318,12 +331,7 @@ export async function resealClaimedSnapshots(
     const writes: { id: string; xmin: string; snapshot: Json }[] = [];
     const owned: KeySet[] = [];
     try {
-      const versions = rows.flatMap((r) => headerVersions(r.snapshot));
-      const sources: Map<number, KeySet | null>[] = [];
-      for (const id of sourceIds) sources.push(await keysAt(keyring, id, versions, owned));
-      const destinationAt = await keysAt(keyring, destinationId, versions, owned);
-      const destination = (await keyring.currentKeys(destinationId)).clone();
-      owned.push(destination);
+      const { sources, destinationAt, destination } = await plan(rows.flatMap((r) => headerVersions(r.snapshot)), owned);
       for (const row of rows) {
         const rebuilt = resealSnapshot(row.snapshot, sources, destinationAt, destination);
         if ("refused" in rebuilt) {
@@ -339,17 +347,17 @@ export async function resealClaimedSnapshots(
     if (writes.length > 0) {
       try {
         const outcome = await bounded(db, async (tx) => {
-          await tx`select public.lock_account_for_write(${destinationId}::uuid)`;
+          await tx`select public.lock_account_for_write(${ownerId}::uuid)`;
           const [gate] = await tx`
             select exists (select 1 from public.entries
-                            where user_id = ${destinationId}::uuid and deleting_at is not null) as delete_begun
+                            where user_id = ${ownerId}::uuid and deleting_at is not null) as delete_begun
           `;
           if (gate?.delete_begun === true) return "delete_begun" as const;
           let written = 0;
           for (const w of writes) {
             const updated: unknown[] = await tx`
               update public.part_merge_history set snapshot = ${tx.json(w.snapshot)}
-               where id = ${w.id}::uuid and user_id = ${destinationId}::uuid and xmin::text = ${w.xmin}
+               where id = ${w.id}::uuid and user_id = ${ownerId}::uuid and xmin::text = ${w.xmin}
               returning 1
             `;
             written += updated.length;
@@ -367,4 +375,32 @@ export async function resealClaimedSnapshots(
     if (rows.length < CLAIM_SNAPSHOT_CHUNK_ROWS) break;
   }
   return finish();
+}
+
+/**
+ * Reseal the destination's merge snapshots that hold bytes under a claimed source's key, until
+ * `deadline`. Every outstanding source's key is tried, so a pass for one claim also reseals what
+ * another pending claim left in a snapshot; a later pass then finds nothing under that key.
+ */
+export async function resealClaimedSnapshots(
+  db: Db,
+  keyring: Keyring,
+  sourceId: string,
+  destinationId: string,
+  options: ClaimSnapshotOptions = {},
+): Promise<ClaimSnapshotResult> {
+  const sourceIds = [...new Set([sourceId, ...(options.sources ?? (await outstandingClaimSources(db, destinationId)))])];
+  return resealSnapshotsWith(
+    db,
+    destinationId,
+    async (versions, owned) => {
+      const sources: Map<number, KeySet | null>[] = [];
+      for (const id of sourceIds) sources.push(await keysAt(keyring, id, versions, owned));
+      const destinationAt = await keysAt(keyring, destinationId, versions, owned);
+      const destination = (await keyring.currentKeys(destinationId)).clone();
+      owned.push(destination);
+      return { sources, destinationAt, destination };
+    },
+    options,
+  );
 }

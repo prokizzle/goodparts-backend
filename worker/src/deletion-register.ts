@@ -33,6 +33,7 @@ import { isSealingEnabled } from "./sealing/enabled.ts";
 import { failureCode } from "./sealing/failure-code.ts";
 import { captureError } from "./sentry.ts";
 import { eraseStorageObject, isStorageConfigured } from "./storage.ts";
+import { liveUserRekeyDeps, parseUserRekey, rekeyUser, type UserRekeyDeps } from "./user-rekey.ts";
 import { createVendorBackoff } from "./vendor-backoff.ts";
 import { VendorErasureError } from "./vendor-erasure-error.ts";
 
@@ -336,6 +337,13 @@ function keyErasure(): KeyErasureDeps {
   return keyErasureDeps;
 }
 
+let userRekeyDeps: UserRekeyDeps | null = null;
+
+function userRekey(): UserRekeyDeps {
+  userRekeyDeps ??= liveUserRekeyDeps();
+  return userRekeyDeps;
+}
+
 async function eraseArtifact(row: DeletionRegisterRow, deadline: number): Promise<EraseOutcome> {
   switch (row.artifactKind) {
     case "storage_object":
@@ -386,6 +394,10 @@ async function eraseArtifact(row: DeletionRegisterRow, deadline: number): Promis
       if (!isSealingEnabled()) return "skipped";
       // The pass's deadline, so ten sweeps cannot hold the polling loop (GOO-1035 review).
       return rekeyClaim({ sourceId: row.artifactRef, destinationId: row.userId }, keyErasure(), deadline);
+    case "user_rekey":
+      if (!isSealingEnabled()) return "skipped";
+      // GOO-1136: a rotated user's reseal, then the old version's wrap goes. The pass's deadline too.
+      return rekeyUser(parseUserRekey(row.artifactRef, row.userId), userRekey(), deadline);
     case "posthog_person_if_orphan": {
       if (!isPostHogErasureConfigured()) {
         warnUnconfiguredOnce("posthog_person_if_orphan");

@@ -87,3 +87,14 @@ export class KeySetDestroyedError extends Error {
     this.name = "KeySetDestroyedError";
   }
 }
+
+/**
+ * A rotation or retirement the key table refused (GOO-1136): the record is on another version
+ * than the caller read, or the version to retire is the current one. Nothing was written.
+ */
+export class KeyRotationConflictError extends Error {
+  constructor() {
+    super("crypto: the key record is not on the version this rotation expected");
+    this.name = "KeyRotationConflictError";
+  }
+}
