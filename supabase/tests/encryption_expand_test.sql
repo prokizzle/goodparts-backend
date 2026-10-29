@@ -338,8 +338,11 @@ select is_empty(
         and r.relname in (select distinct tbl from _expected)
         and (select t.tgname from pg_trigger t
               where t.tgrelid = r.oid and not t.tgisinternal and (t.tgtype & 2) = 2  -- BEFORE
+                -- GOO-1136's version floor runs after it and only raises: it never changes the
+                -- row, so the guard still sees every change another trigger makes.
+                and t.tgname <> 'zzz_key_version_floor'
               order by t.tgname desc limit 1) is distinct from 'zz_seal_guard' $$,
-  'zz_seal_guard is the last BEFORE trigger on all 13 tables');
+  'zz_seal_guard is the last BEFORE trigger that can change the row on all 13 tables');
 select is(
   (select count(*)::int from pg_trigger t
     where t.tgname = 'zz_seal_guard' and t.tgfoid = 'private.seal_guard()'::regprocedure

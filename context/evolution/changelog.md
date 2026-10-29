@@ -1,5 +1,35 @@
 # Changelog
 
+## 2026-10-29 — Writers held to a rotated user's live key versions (GOO-1136 PR3, encryption)
+
+- A new BEFORE trigger on the 13 sealed tables, `zzz_key_version_floor`, refuses with `40001
+  stale_key_version` a write that puts sealed bytes under a version older than the user's current
+  one. That means an INSERT with a `key_version`, or an UPDATE that changes it or a sealed value.
+  A plaintext edit of a row still under the old version is not refused, and neither is the claim's
+  own re-own. It runs after `zz_seal_guard` and only raises, so the two trigger-order tests now
+  allow it there.
+- The five sealed name writers (`reconcile_part_v2`, `reconcile_person_sealed`,
+  `rename_part_sealed`, `rename_person_sealed`, `merge_parts_sealed`) call
+  `private.assert_bidxs_cover_live` after the account lock. It refuses with the same code a
+  blind-index list shorter than the user's live versions. A null or empty list (no keys: the
+  plaintext path) is not checked. Each function is its live definition plus that call, with grants
+  unchanged.
+- Both apply only once a rotation has settled: `private.rotation_settle_window()`, 15 minutes after
+  `rotated_at`, equal to the worker's `USER_REKEY_RETIRE_AFTER_MS`. Inside that window a worker
+  may still cache the old current version, and neither pipeline stage retries 40001.
+- Review fixes (Sentry and Copilot on #1259):
+  - Inside the window the floor is the oldest live version, not none, so a second rotation never
+    reopens a version already retired.
+  - Both lookups read `clock_timestamp()`, not `now()`. A writer whose transaction began before the
+    boundary but got the lock after a retirement is held to the floor in force when it writes.
+  - `undo_merge` restores a pre-rotation snapshot under the version it was sealed with, while that
+    version is live (`app.snapshot_restore`, transaction-local; spliced after its lock). The user
+    rekey reseals the restored rows, and retirement waits until no row uses the version. A snapshot
+    under a retired version is still refused.
+- No user has a rotation, so nothing changes today. Deploy after the GOO-1136 worker (PR2).
+  Before step 15 the vault must refresh its cached versions on `stale_key_version`, since its
+  plaintext fallback ends then (PR4).
+
 ## 2026-10-29 — The worker rotates a user's key and rekeys them (GOO-1136 PR2, encryption)
 
 - `scripts/rotate-user-key.ts --user <id> --from <n> --confirm` (operator, worker host only, no npm

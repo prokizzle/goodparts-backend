@@ -108,7 +108,9 @@ select is(
     where tgrelid = 'public.prompts'::regclass and not tgisinternal
       and (tgtype & 2) = 2),  -- BEFORE
   -- GOO-1036: zy_prompts_source_entry_fill, the entry link's fill, sorts beside it, by the same rule.
-  array['prompts_set_updated_at', 'zy_prompts_source_entry_fill', 'zy_prompts_source_fill', 'zz_seal_guard'],
+  -- zzz_key_version_floor (GOO-1136) only raises, after the guard.
+  array['prompts_set_updated_at', 'zy_prompts_source_entry_fill', 'zy_prompts_source_fill', 'zz_seal_guard',
+        'zzz_key_version_floor'],
   'the fill triggers sort after prompts_set_updated_at and before the seal guard');
 select ok(
   has_column_privilege('authenticated', 'public.prompts', 'source', 'select')

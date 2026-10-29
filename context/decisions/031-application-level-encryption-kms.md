@@ -1679,6 +1679,14 @@ Nick approved the plan on 2026-10-24 (relayed by the GOO cycle coordinator):
   reseals live in `sealing/user-rekey-rows.ts`, and the order in `user-rekey.ts`. The sealer now
   preloads every older version its pending sealed-only rows name before the account lock, and
   defers a row whose version it could not load (`key_not_preloaded`), closing GOO-1146 B1's note.
+- **As built (PR3, the checks).** Both checks start only once a rotation has settled
+  (`private.rotation_settle_window()`, 15 minutes, equal to the worker's retire wait). Inside it, a
+  worker process may still cache the old current version, and neither stage retries 40001, so
+  refusing would fail that user's entries; the rekey sweeps those rows instead. The floor is its
+  own trigger after `zz_seal_guard` and only raises. The count check skips an empty list as well
+  as a null one: a caller without keys sends `'{}'` on the plaintext path. Before step 15 the
+  vault must refresh its cached versions on `stale_key_version`, because its plaintext fallback
+  ends then (PR4).
 
 ## Implementation notes (GOO-1036, before P4) — 2026-10-25: an entry delete finds sealed-only rows by id
 
