@@ -1650,6 +1650,27 @@ triggers read it.
   destination, not delete them. Their `old_name_enc` stays sealed under the source's key, which
   the rekey keeps alive until it finishes, as (a) describes.
 
+## Implementation notes (GOO-1136) — 2026-10-24: rotation and rekey_user, as planned
+
+Nick approved the plan on 2026-10-24 (relayed by the GOO cycle coordinator):
+
+- **The rekey.** A rotation writes version N+1 in DynamoDB, then `record_key_rotation`, which
+  registers a `user_rekey` row. The worker's drain loads every live version before the account
+  lock, reseals each row whole under the current key in one short locked transaction per chunk
+  (compare-and-set on `xmin`, as `claim-reseal.ts`), reseals the nested values and recomputes the
+  embedding hash as the claim rekey does, then retires: `record_key_retired` first, which
+  refuses while anything names the version, then the DynamoDB wrap. Not before the keyring's
+  cache lifetime has passed since the rotation. An open rekey holds the account's shred.
+- **Duplicates across versions.** Impossible before step 15, because the plaintext unique indexes
+  on `canonical_name` still hold. A collision is refused (`user_rekey_duplicate`, table only), and
+  the rekey is charged and blocked for an operator. After step 15 it folds through GOO-1132's
+  fold instead. There is no separate merge rule for the rekey.
+- **Writes after step 15.** The database checks every live version, and writes are never frozen:
+  the `seal_guard` version floor and the `p_name_bidxs` count check (PR3), and `undo_merge` taking
+  `p_name_bidxs` (PR4).
+- **Order.** PR1 `user_key_state` (this note), PR2 the worker, PR3 the checks. PR4 waits for
+  GOO-1036 and PR5 (the fold) for GOO-1132's.
+
 ## Implementation notes (GOO-1036, before P4) — 2026-10-25: an entry delete finds sealed-only rows by id
 
 - **The links.** The entry deletes found an entry's prompts and part suggestions only through

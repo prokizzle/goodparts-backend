@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-29 — A rotated user's live key versions, recorded (GOO-1136 PR1, encryption)
+
+- `private.user_key_state` holds, for each user ever rotated, the version new values seal under
+  and every version still live. Version numbers only: DynamoDB keeps the keys. No row means
+  version 1 only, which is every user today, so no write changes yet. PR3 holds writers to it.
+- `record_key_rotation(user, from, to)` (service_role) records N to N+1 and registers a
+  `user_rekey` row (ref `<user id>:<from>`) in `vendor_erasure_inbox` in the same transaction.
+  A retry is accepted; a skipped or stale version is refused (`key_rotation_out_of_order`). It
+  takes the account lock (a first rotation has no row to lock) and a key-share lock on the
+  `auth.users` row, so concurrent rotations record once and a delete cannot orphan the row
+  (`key-rotation-race.integration.test.ts`, two real sessions).
+- `record_key_retired(user, version)` (service_role) drops an old version under the account lock,
+  and refuses while any `key_version` table row or pending `name_events` name still names it
+  (`key_version_in_use`), or when it is the current version. The event check covers the old name
+  and a rename's destination (`new_key_version`, 20261026000100), both keyed to `key_user_id`.
+- No foreign key to `auth.users`: the content_key trigger removes the row when the account is
+  deleted. Its `user_id` is assigned to the account in the deletion coverage list and
+  `account-deletion-scope.json` (and the app's generated copy).
+- `delete_account_core`'s residue count leaves out `user_rekey`, as 20261017000050 left out the
+  other key kinds: an anchored splice of the live body that refuses unless the filter is there
+  exactly once.
+- Safe before any worker: nothing calls these until the GOO-1136 worker PR.
+
 ## 2026-10-29 — The look-back push's opt-in, marker and claim (GOO-603 AC4)
 
 - `supabase/migrations/…_part_month_push.sql` (additive; every account starts opted out):
@@ -18,6 +41,7 @@
 - Tests: `part_month_push_test.sql` (26); the definer, grant and app-matrix guards list the RPC;
   `delete_entry_review_test.sql` excludes the new timestamp from the merge snapshot's text keys;
   the provider disclosure check pins the new copy and data.
+
 ## 2026-10-25 — Step 15's adoption gate, shortened for the solo beta (decision 031)
 
 - Decision 031, step 15: Nick amended the adoption gate. Production's accounts are his own, so the
@@ -311,6 +335,7 @@
   `writtenInFilter`) now say the worker holds the definition.
 - No migration. The app port follows once this deploys. Deploying waits for the GOO-1143 watch
   and the SSM drift read first.
+
 ## 2026-10-24 — The vault reads the delete review's facts (GOO-1034 PR5a, encryption 13/17)
 
 - New read `GET /vault/v1/review-facts?part_ids=<csv>&person_ids=<csv>`, for the review after a

@@ -27,10 +27,11 @@ insert into public.deletion_register (user_id, artifact_kind, artifact_ref) valu
   ('d1125000-0000-0000-0000-000000000001', 'content_key', 'a1125000-0000-0000-0000-000000000004'),
   ('d1125000-0000-0000-0000-000000000001', 'storage_object', 'audio/d1125000/one.m4a');
 
--- V: only the key kinds outstanding.
+-- V: only the key kinds outstanding, user_rekey (GOO-1136) among them.
 insert into public.deletion_register (user_id, artifact_kind, artifact_ref) values
   ('d1125000-0000-0000-0000-000000000002', 'claim_rekey', 'a1125000-0000-0000-0000-000000000005'),
-  ('d1125000-0000-0000-0000-000000000002', 'content_key', 'a1125000-0000-0000-0000-000000000006');
+  ('d1125000-0000-0000-0000-000000000002', 'content_key', 'a1125000-0000-0000-0000-000000000006'),
+  ('d1125000-0000-0000-0000-000000000002', 'user_rekey', 'd1125000-0000-0000-0000-000000000002:1');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"d1125000-0000-0000-0000-000000000001","role":"authenticated"}';
@@ -53,7 +54,7 @@ set local role postgres;
 select is((select residue from v_residue), 0, 'an account owing only key kinds reports no residue');
 
 select ok(
-  position('artifact_kind not in (''content_key'', ''claim_rekey'')' in
+  position('artifact_kind not in (''content_key'', ''claim_rekey'', ''user_rekey'')' in
            pg_get_functiondef('public.delete_account_core(uuid)'::regprocedure)) > 0
   and position('register_goodparts_residue' in
                pg_get_functiondef('public.delete_account_core(uuid)'::regprocedure)) > 0

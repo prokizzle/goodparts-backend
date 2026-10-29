@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-29 — Key rotation bookkeeping; the deletion scope lists it (GOO-1136 PR1)
+
+- Backend: `private.user_key_state` and the `user_rekey` register kind (see the backend
+  changelog). Its `user_id` joins `account.nonFkColumns` in
+  `backend/supabase/manifests/account-deletion-scope.json`.
+- App: `apps/goodparts/src/data/account-deletion-scope.json` regenerated from it by
+  `scripts/generate-app-contracts.mjs`. No copy or behaviour changes; `src/` only, so OTA-safe.
+
 ## 2026-10-29 — An opt-in push when a part first has something to look back on (GOO-603 AC4)
 
 - Backend: one additive migration adds the opt-in (`profiles.part_month_push`, off), a once-per-part

@@ -95,6 +95,7 @@
       "public.claimed_revenuecat_customers.app_user_id",
       "public.consents.user_id",
       "public.deletion_register.user_id",
+      "private.user_key_state.user_id",
       "public.rights_request_withdrawal_history.account_uid",
       "public.rights_requests.account_uid",
       "public.security_notice_acks.user_id",
