@@ -16,6 +16,7 @@ import {
   SUGGESTION_RUNS_SELECT,
   SUGGESTIONS_SELECT,
 } from "../../vault/queries.ts";
+import { selectColumns } from "../../vault/select-columns.ts";
 import { createVaultHandler, type VaultRequest, type VaultResponse } from "../../vault/routes.ts";
 import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SESSION_A, SUPABASE_URL, USER_A } from "./helpers.ts";
 
@@ -99,6 +100,23 @@ describe("GET /vault/v1/parts/:id/appearances", () => {
     expect(p).toContainEqual(["entries.source", "eq.import"]);
     expect(p).toContainEqual(["order", "entries(occurred_at).desc.nullslast"]);
     expect(p).toContainEqual(["limit", "50"]);
+  });
+
+  it("embeds the entry's own created_at beside source and occurred_at, plaintext timestamps (goodparts-izw)", () => {
+    expect(selectColumns("entry_parts", APPEARANCES_SELECT).filter((c) => c.table === "entries")).toEqual([
+      { table: "entries", column: "source" },
+      { table: "entries", column: "occurred_at" },
+      { table: "entries", column: "created_at" },
+    ]);
+  });
+
+  it("passes the entry embed through as read, created_at included", async () => {
+    const entries = { source: "take", occurred_at: null, created_at: "2026-08-03T10:00:00.123456+00:00" };
+    const { get } = rig(() => ({ status: 200, body: [{ entry_id: ID, quote: null, quote_enc: "\\x01", key_version: 1, entries }] }), markingCodec);
+    expect(json(await get(`/vault/v1/parts/${ID}/appearances`))).toEqual({
+      items: [{ entry_id: ID, quote: "opened:quote", entries }],
+      next_cursor: null,
+    });
   });
 
   it("opens the quote, and refuses an unknown provenance", async () => {

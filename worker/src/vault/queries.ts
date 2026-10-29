@@ -42,8 +42,13 @@ export const PERSONS_SELECT =
 
 export const PROMPTS_SELECT = "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
 
-/** journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. */
-export const APPEARANCES_SELECT = "entry_id,quote_enc,sentiment_enc,stance,created_at,key_version,entries!inner(source,occurred_at)";
+/**
+ * journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. The
+ * entry's own created_at dates a re-analysed entry by when it was written, not by its newest link
+ * (goodparts-izw); like source and occurred_at it is a plain timestamp with no sealed copy.
+ */
+export const APPEARANCES_SELECT =
+  "entry_id,quote_enc,sentiment_enc,stance,created_at,key_version,entries!inner(source,occurred_at,created_at)";
 export const APPEARANCE_SHAPE: RowShape = { table: "entry_parts", text: ["quote"], json: ["sentiment"] };
 
 /** journalLibrary.ts loadMentionAppearances: where a person was mentioned, newest first. */

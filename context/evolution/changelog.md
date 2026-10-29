@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-29 — The appearance read carries the entry's created_at (goodparts-izw)
+
+- `APPEARANCES_SELECT` embeds `entries!inner(source,occurred_at,created_at)`. `entries.created_at`
+  is a plain timestamp with no sealed copy, and M1 does not revoke it, so the select-column guard
+  and the M1 grants test pass it as they pass `occurred_at`. The vault hands the embed on as read.
+- Old apps ignore the extra key. New apps read it as `entryCreatedAt` (see the app changelog).
+
 ## 2026-10-29 — Writers held to a rotated user's live key versions (GOO-1136 PR3, encryption)
 
 - A new BEFORE trigger on the 13 sealed tables, `zzz_key_version_floor`, refuses with `40001

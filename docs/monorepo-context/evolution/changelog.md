@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-29 — Part history dates a take by its entry (goodparts-izw)
+
+- Worker: the vault's appearance read embeds `entries.created_at` beside `source` and
+  `occurred_at` (see the backend changelog). It needs a worker release.
+- App: "How this part has been" dates a take by that value and falls back to the earliest link
+  when an older worker leaves it out. `src/` only, so OTA-safe; fingerprint unchanged
+  (`c7099a3c508e846b05ba821665921333675aa48a`, 226 sources).
+
 ## 2026-10-29 — Key rotation bookkeeping; the deletion scope lists it (GOO-1136 PR1)
 
 - Backend: `private.user_key_state` and the `user_rekey` register kind (see the backend
