@@ -245,6 +245,10 @@ select set_eq(
        -- auth.uid() and assert the expected caller; the table and the operator RPCs stay closed.
        ('my_rights_requests()',                              'authenticated'),
        ('submit_rights_request(text)',                       'authenticated'),
+       -- GOO-900: the same door from goodparts-web (channel web), and the web export's answer,
+       -- which marks only the caller's own pending web export.
+       ('submit_rights_request(text,text)',                  'authenticated'),
+       ('complete_web_export(text,boolean)',                 'authenticated'),
        -- GOO-893: the consent ledger's three doors. Each takes the account from auth.uid() and
        -- asserts the expected caller; the tables, the registry and both trigger functions stay
        -- closed. revoke_consent's collection and sharing kinds go through

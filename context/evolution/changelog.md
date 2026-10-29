@@ -652,6 +652,19 @@
   rows and 2,618 bytes down to 4 rows and 452 bytes. withPartsRoster runs in about 12 stages per
   entry, so about 1,200 part rows per entry become about 130.
 - Worker-only. No migration.
+## 2026-10-24 — A rights request can be filed from goodparts-web (GOO-900 PR-A)
+
+- `submit_rights_request(p_kind, p_channel)` files a request for the caller from `in_app` or
+  `web`. It is the in-app body with the channel as an argument; `email` stays the operator's to
+  record. The one-argument form that old bundles call is untouched. Both share the five-a-day
+  `rights_requests` bucket. The channel is `web`, the CHECK's existing value (the bead's
+  `web_form` does not exist).
+- `complete_web_export(p_ref, p_complete)` marks the caller's own pending web export answered:
+  `fulfilled`, or `partially_fulfilled` when the vault listed values it could not open. It matches
+  nothing for another account, another kind or channel, or a request already answered.
+- Both functions sit in the client-callable lists: `submit_rights_request(text,text)` is
+  account-wide, `complete_web_export` GoodParts-only. Both refuse connector tokens.
+- No client calls either yet; goodparts-web's export page (PR-B) does.
 
 ## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
 

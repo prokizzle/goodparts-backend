@@ -200,9 +200,9 @@ select is(
 -- 11b-3 create_visit_sealed and update_person_relationship_sealed. GOO-1165 adds vault_entry_insight_refs, the
 -- findings route's insight references. GOO-596 adds entry_provenance, the entry's provenance read,
 -- and record_entry_audio_route, the phone's report of a take's route. GOO-603 adds set_part_month_push,
--- the look-back push switch.
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 60,
-  'B covered all 60 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route; GOO-603 set_part_month_push)');
+-- the look-back push switch. GOO-900 adds complete_web_export, the web export's answer.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 61,
+  'B covered all 61 GoodParts-only RPCs (GOO-900 complete_web_export; GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route; GOO-603 set_part_month_push)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(
@@ -212,8 +212,8 @@ select is(
     where v = '42501 app_not_allowed'),
   '{}'::text[],
   'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 31,
-  'B covered all 31 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches, GOO-1153 export_account_data_sealed)');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 32,
+  'B covered all 32 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches, GOO-1153 export_account_data_sealed, GOO-900 submit_rights_request(text,text))');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);
