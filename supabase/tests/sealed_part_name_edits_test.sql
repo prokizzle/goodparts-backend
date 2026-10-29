@@ -8,7 +8,7 @@
 -- The sealed bytes are only shaped like a field (format 1, a key version), and the blind indexes
 -- are 16 arbitrary bytes. Synthetic names only.
 begin;
-select plan(49);
+select plan(53);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values ('c1145a00-0000-0000-0000-0000000000ff', '00000000-0000-0000-0000-000000000000',
@@ -430,6 +430,44 @@ select is(
     where part_id = pg_temp.pid('04') and entry_id = 'c1145a00-0000-0000-0000-000000000e02'),
   1, 'and does not link an entry already linked to it again');
 
+-- goodparts-b7f: a part a sealed confirm creates stores the alias list sealed, so the vault can rename
+-- or merge it at once. A confirm landing on an existing part leaves that part's list as it is.
+insert into public.part_suggestions
+  (id, user_id, run_id, source_kind, name, canonical_name, role_category, description, evidence, confidence)
+values
+  ('c1145a00-0000-0000-0000-0000000000c4', 'c1145a00-0000-0000-0000-0000000000ff', 'c1145a00-0000-0000-0000-0000000000b1',
+   'journal_export', 'Plain Lilac', public.canonicalize_part_name('Plain Lilac'), 'MANAGER', null,
+   '[{"entry_id":"c1145a00-0000-0000-0000-000000000e02","quote":null}]', 0.8),
+  ('c1145a00-0000-0000-0000-0000000000c5', 'c1145a00-0000-0000-0000-0000000000ff', 'c1145a00-0000-0000-0000-0000000000b1',
+   'journal_export', 'Plain Wren', public.canonicalize_part_name('Plain Wren'), 'MANAGER', null,
+   '[{"entry_id":"c1145a00-0000-0000-0000-000000000e02","quote":null}]', 0.8);
+select pg_temp.part('06', 'Plain Wren');
+select pg_temp.seal_part('06', 61);
+select pg_temp.as_user();
+create temporary table _lilac on commit drop as
+  select public.confirm_part_suggestion_sealed(
+           p_suggestion_id => 'c1145a00-0000-0000-0000-0000000000c4', p_name => null, p_key_version => 1,
+           p_name_enc => pg_temp.sealed(221), p_name_bidx => pg_temp.bidx(221), p_name_bidxs => array[pg_temp.bidx(221)],
+           p_description_enc => null, p_name_aliases_enc => pg_temp.sealed(222)) as part_id;
+select public.confirm_part_suggestion_sealed(
+         p_suggestion_id => 'c1145a00-0000-0000-0000-0000000000c5', p_name => null, p_key_version => 1,
+         p_name_enc => pg_temp.sealed(231), p_name_bidx => pg_temp.bidx(231), p_name_bidxs => array[pg_temp.bidx(231)],
+         p_description_enc => null, p_name_aliases_enc => pg_temp.sealed(232));
+reset role;
+select ok(
+  (select p.name_aliases_enc = pg_temp.sealed(222) and p.key_version = 1
+     from public.parts p join _lilac l on l.part_id = p.id),
+  'a part a sealed confirm creates stores its sealed alias list');
+select is(
+  (select name_aliases_enc from public.parts where id = pg_temp.pid('06')),
+  pg_temp.sealed(62),
+  'a confirm landing on an existing part leaves its sealed alias list as it is');
+select ok(
+  (select p.name_aliases_enc is null from public.parts p join _iris i on i.part_id = p.id),
+  'a confirm without the list (the vault before goodparts-b7f) stores none, as before');
+select is(to_regprocedure('public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)'), null,
+  'the seven-argument signature is gone, so no caller binds a stale overload');
+
 select pg_temp.as_user();
 select throws_ok(
   $$ select public.confirm_part_suggestion_sealed('c1145a00-0000-0000-0000-0000000000c3', null,
@@ -450,7 +488,7 @@ select ok(
   and has_function_privilege('authenticated',
     'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and has_function_privilege('authenticated',
-    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
+    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea)', 'execute'),
   'the signed-in user can call the sealed forms');
 select ok(
   not has_function_privilege('anon',
@@ -458,7 +496,7 @@ select ok(
   and not has_function_privilege('anon',
     'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and not has_function_privilege('anon',
-    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
+    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea)', 'execute'),
   'anon cannot');
 select ok(
   not has_function_privilege('service_role',
@@ -466,7 +504,7 @@ select ok(
   and not has_function_privilege('service_role',
     'public.merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'execute')
   and not has_function_privilege('service_role',
-    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'execute'),
+    'public.confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea)', 'execute'),
   'service_role cannot either: the default EXECUTE is revoked, as on the twins (GOO-1134, GOO-1152)');
 
 select * from finish();

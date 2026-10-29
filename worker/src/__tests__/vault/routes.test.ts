@@ -13,7 +13,6 @@ const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln";
 const ID = "33333333-3333-4333-8333-333333333333";
 const ID2 = "44444444-4444-4444-8444-444444444444";
 const TS = "2026-10-08T11:00:00.123456+00:00";
-const NOW_ISO = new Date(NOW_MS).toISOString();
 
 interface RigOptions {
   auth?: AuthResult;
@@ -94,11 +93,11 @@ describe("GET /vault/v1/entries", () => {
 
   it("holds the feed's select list, with the sealed siblings: the only definition since GOO-1034 PR4 removed the app's", () => {
     expect(ENTRIES_SELECT).toBe(
-      "id,transcript,transcript_enc,cleaned_transcript,cleaned_transcript_enc,status,analysis_error,title,title_enc," +
-        "mood_primary,mood_primary_enc,themes,themes_enc,summary,summary_enc,reflection,reflection_enc,key_version," +
+      "id,transcript_enc,cleaned_transcript_enc,status,analysis_error,title_enc," +
+        "mood_primary_enc,themes_enc,summary_enc,reflection_enc,key_version," +
         "created_at,updated_at,occurred_at,source,subject_kind,subject_id,client_submit_key,audio_object_key,deleting_at," +
-        "entry_parts(parts(role_category,name,name_enc,key_version))," +
-        "letter_kind,letter_part_id,letter_person_id,letter_addressee_name,letter_addressee_name_enc",
+        "entry_parts(parts(role_category,name_enc,key_version))," +
+        "letter_kind,letter_part_id,letter_person_id,letter_addressee_name_enc",
     );
   });
 
@@ -224,8 +223,8 @@ describe("GET /vault/v1/entries/:id", () => {
     expect(json(res)).toEqual({ entry: { id: ID, title: "t" } });
     const req = only(requests);
     expect(req.url.searchParams.get("select")).toBe(
-      `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,name_enc,role_category,quote,quote_enc,sentiment,key_version),` +
-        "person_rows:entry_persons(person_id,name,name_enc,context,context_enc,key_version,persons(name,name_enc,key_version))",
+      `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name_enc,role_category,quote_enc,sentiment_enc,key_version),` +
+        "person_rows:entry_persons(person_id,name_enc,context_enc,key_version,persons(name_enc,key_version))",
     );
     expect(req.url.searchParams.get("id")).toBe(`eq.${ID}`);
     expect(req.url.searchParams.get("user_id")).toBe(`eq.${USER_A}`);
@@ -266,8 +265,7 @@ describe("library and insight lists", () => {
     const body = json(await call({ url: "/vault/v1/parts?limit=1" }));
     const req = only(requests);
     expect(PARTS_SELECT).toBe(
-      "id,name,name_enc,canonical_name,role_category,description,description_enc,summary,summary_enc,key_version," +
-        "frequency,color,first_seen,last_seen",
+      "id,name_enc,role_category,description_enc,summary_enc,key_version,frequency,color,first_seen,last_seen",
     );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PARTS_SELECT],
@@ -289,8 +287,7 @@ describe("library and insight lists", () => {
     await call({ url: "/vault/v1/persons" });
     const req = only(requests);
     expect(PERSONS_SELECT).toBe(
-      "id,name,name_enc,canonical_name,relationship,relationship_enc,kind,valence,frequency,summary,summary_enc," +
-        "key_version,first_mentioned,last_mentioned",
+      "id,name_enc,relationship_enc,kind,valence_enc,frequency,summary_enc,key_version,first_mentioned,last_mentioned",
     );
     expect(req.url.pathname).toBe("/rest/v1/persons");
     expect(req.url.searchParams.get("select")).toBe(PERSONS_SELECT);
@@ -327,7 +324,7 @@ describe("library and insight lists", () => {
     const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
     const req = only(requests);
     expect(PROMPTS_SELECT).toBe(
-      "id,type,text,text_enc,target_kind,target_id,target_id_2,payload,payload_enc,key_version,priority,created_at",
+      "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at",
     );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PROMPTS_SELECT],

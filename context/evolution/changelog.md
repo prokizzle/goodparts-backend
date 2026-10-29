@@ -75,6 +75,67 @@
   exactly once.
 - Safe before any worker: nothing calls these until the GOO-1136 worker PR.
 
+## 2026-10-29 — The vault reads and writes sealed values only (goodparts-b7f, step 15 P4)
+
+- Worker, `vault/queries.ts`: no select list names a sealed plaintext column or
+  `canonical_name` any more; every content column is read from its `_enc` sibling with
+  `key_version`. `canonical_name` on parts and persons is derived from the opened name by the
+  codec (`RowShape.canonicalNameOf`, the SQL's twin in `crypto/canonicalize.ts`). The lists are
+  registered in `VAULT_SELECTS`; `vault/select-columns.ts` parses a PostgREST select (embeds
+  included) and holds `M1_REVOKED_COLUMNS`, the 56 columns M1 revokes.
+- `vault/sealed-call.ts`, `writes.ts`, `name-edits.ts`: the plaintext twin calls are gone.
+  Keys off or unavailable is 503 `upstream_unavailable` (logged and reported `keys_unavailable`,
+  nothing written); a stale refusal is tried once more and then passed on as 409; a bug-signal
+  code (`sealed_form_incomplete`, `sealed_transcript_mismatch`) is passed on at once. A roster
+  row the vault cannot read from its sealed value is `part_not_found` / `person_not_found` /
+  `suggestion_not_found`, as the RPC would answer. The import replay probe asks
+  `import_entries_sealed` in its plaintext form (null key version, nothing sealed), which writes
+  nothing. A letter's take is read once per sealed attempt for both the addressee decision and the
+  failed take's version.
+- `sealing/opener.ts` is unchanged: its plaintext fallback serves the pipeline's reads, which
+  run as `service_role` and are untouched by M1. Removing it is an M3 prerequisite with its own
+  outage design (decision 031, this PR's note), not a P4 change.
+- Proof under M1's grants: `vault-m1-grants.integration.test.ts` revokes the 56 columns from
+  `anon`/`authenticated` in a rolled-back transaction, grants the rest, and runs every
+  `VAULT_SELECTS` list as `authenticated`; a plaintext column is refused 42501 in the same run.
+  `no-plaintext-twins.test.ts` pins each sealed RPC's twin name absent from the write sources.
+- The two vault integration fixtures that seeded plaintext-only roster rows now seal them, as
+  every production roster row is (0 unsealed names on 2026-10-29).
+- Left in place, on purpose: `reconcile_person` v1 (worker, `PERSON_RECONCILE_MODE=apply`) is a
+  live path, so it stays until M3 (B5 resolved: an M3 prerequisite, not a P4 removal);
+  `stages/analyze.ts`'s `openedName ?? stored.name` consumer fallback and `claim-reseal.ts`'s
+  `canonical_name` run as `service_role`, which M1 does not revoke.
+- Ships with a worker deploy, which Nick approves; the vault's writes refuse 503 on a worker
+  whose keys are off, so the deploy follows the keys-on check in `backend/worker/aws/README.md`.
+- Review fixes (bot threads on #1253):
+  - Confirming a suggestion into a part sealed before a rotation was refused `stale_key_version`
+    (409) every time: the form went under the current version. The vault now tries the current
+    version first, as a new part needs, then each older loaded version on `stale_key_version`,
+    so the SQL's own match decides (`olderVersions`). Integration test: a v1 part, a v2
+    suggestion.
+  - A row version the keyring cannot give is `KeysUnavailableError`, logged and reported as
+    `keys_unavailable`. A transport 503 is passed on as it is.
+  - With sealing off, a sealed value with no plaintext beside it is 503, not a 200 with the field
+    null (`sealingOffCodec`).
+- Seal at the source (the B/C threads; Nick chose this on 2026-10-29). A rename or merge right
+  after a confirm, or of a row the sealer had not reached, found no sealed value to read and was
+  refused `part_not_found`:
+  - Migration `20261029000500_part_create_seals_aliases.sql`: `reconcile_part_v2` and
+    `confirm_part_suggestion_sealed` take `p_name_aliases_enc` (default null, outside the sealed
+    form, so the worker before this deploy keeps working). A new part stores it under its name's
+    key version; an existing part's list is untouched. Both are spliced from their live
+    definitions, so GOO-1136 PR3's `assert_bidxs_cover_live` call stays. Old signatures dropped,
+    grants and comments carried over.
+  - `stages/analyze.ts`, `stages/suggest-parts.ts` and the vault's confirm send the new part's
+    list sealed (`"[]"`).
+  - `vault/sealed-call.ts` `readSealed`: when a name edit's row has no sealed copy yet, the vault
+    runs `sealUser` for the caller (each chunk under the account lock, 5 s budget) and reads once
+    more. It never reads plaintext: a failed seal (KMS, the key table) is 503 `keys_unavailable`,
+    a held lock is 503, a shredded account is 410. `index.ts` passes `sealUser` as `sealOwner`.
+  - Integration tests (`vault-on-demand-seal.integration.test.ts`): confirm, then rename and merge
+    with no sweep between; confirm of an unswept suggestion; rename of an unswept part; a KMS
+    refusal during the seal answers 503, writing nothing.
+
 ## 2026-10-29 — The look-back push's opt-in, marker and claim (GOO-603 AC4)
 
 - `supabase/migrations/…_part_month_push.sql` (additive; every account starts opted out):

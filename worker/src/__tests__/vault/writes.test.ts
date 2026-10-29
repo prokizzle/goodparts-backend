@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { KeyNotFoundError } from "../../crypto/errors.ts";
+import { KeySet } from "../../crypto/keyset.ts";
+import { loadNameKeys, type NameKeyring } from "../../sealing/name-keys.ts";
 import type { FieldCodec } from "../../vault/codec.ts";
 import { plaintextCodec } from "../../vault/codec.ts";
 import {
@@ -21,6 +24,23 @@ const PERSON = "55555555-5555-4555-8555-555555555555";
 const NEW_ID = "66666666-6666-4666-8666-666666666666";
 const TRANSCRIPT = "a synthetic morning walk by the river";
 
+/**
+ * The write routes' plumbing and ported checks: bodies, codes, headers, buckets and the account pin.
+ * Every write is sealed since step 15's P4 (goodparts-b7f), so the rig carries one live key version;
+ * writes-sealed.test.ts covers the sealed forms themselves. Synthetic text only.
+ */
+const ring = (): NameKeyring => {
+  const v2 = KeySet.fromDek(Buffer.alloc(32, 7), USER_A, 2);
+  return {
+    currentKeys: async () => v2,
+    liveVersions: async () => [2],
+    keysFor: async (_user, version) => {
+      if (version === 2) return v2;
+      throw new KeyNotFoundError(version);
+    },
+  };
+};
+
 type Answer = (req: RecordedRequest) => FakeAnswer | Promise<FakeAnswer>;
 
 /** Answers every RPC with a new uuid and every select with no rows, unless told otherwise. */
@@ -34,6 +54,7 @@ function rig(answer: Answer = defaultAnswer, codec: FieldCodec = plaintextCodec)
     verify: async () => ({ ok: true, user: { sub: USER_A, sessionId: SESSION_A } }),
     postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fake.fetch }),
     codec,
+    nameKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring() }),
     limiters: createVaultLimiters(() => NOW_MS),
     now: () => NOW_MS,
     log: (event, fields) => logs.push({ event, ...fields }),
@@ -61,20 +82,21 @@ function onlyRpc(requests: RecordedRequest[]): RecordedRequest {
 }
 
 describe("POST /vault/v1/entries", () => {
-  it("calls submit_entry with the caller's JWT and expected-caller header, and returns the id", async () => {
+  it("calls submit_entry_sealed with the caller's JWT and expected-caller header, and returns the id", async () => {
     const { post, requests } = rig();
     const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT, prompt_id: ID.toUpperCase(), client_key: "k1" });
     expect(res.status).toBe(200);
     expect(json(res)).toEqual({ id: NEW_ID });
     const req = onlyRpc(requests);
-    expect(rpcName(req)).toBe("submit_entry");
-    expect(rpcArgs(req)).toEqual({
+    expect(rpcName(req)).toBe("submit_entry_sealed");
+    expect(rpcArgs(req)).toMatchObject({
       p_transcript: TRANSCRIPT,
       p_audio_duration: null,
       p_prompt_id: ID,
       p_client_key: "k1",
       p_subject_kind: null,
       p_subject_id: null,
+      p_key_version: 2,
     });
     expect(req.headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(req.headers.apikey).toBe(ANON_KEY);
@@ -111,7 +133,7 @@ describe("POST /vault/v1/entries", () => {
     expect(res.status).toBe(400);
   });
 
-  it("checks a letter's roster part under the caller, then calls submit_letter_entry", async () => {
+  it("checks a letter's roster part under the caller, then calls submit_letter_entry_sealed", async () => {
     const { post, requests } = rig((req) =>
       req.url.pathname === "/rest/v1/parts" ? { status: 200, body: [{ name: "The Gardener" }] } : defaultAnswer(req),
     );
@@ -120,14 +142,14 @@ describe("POST /vault/v1/entries", () => {
     const select = requests[0] as RecordedRequest;
     expect(select.url.pathname).toBe("/rest/v1/parts");
     expect([...select.url.searchParams.entries()]).toEqual([
-      // GOO-1121: the sealed name too, so a sealed-only roster name still resolves (opened, then resealed as the addressee).
-      ["select", "name,name_enc,key_version"],
+      // The sealed name only (step 15, P4): opened, then resealed as the addressee. M1 revokes the plaintext.
+      ["select", "name_enc,key_version"],
       ["id", `eq.${PART}`],
       ["user_id", `eq.${USER_A}`],
       ["limit", "1"],
     ]);
     const rpc = onlyRpc(requests);
-    expect(rpcName(rpc)).toBe("submit_letter_entry");
+    expect(rpcName(rpc)).toBe("submit_letter_entry_sealed");
     expect(rpcArgs(rpc)).toMatchObject({
       p_transcript: TRANSCRIPT,
       p_letter_kind: "to_part",
@@ -189,7 +211,7 @@ describe("POST /vault/v1/entries", () => {
       ["limit", "1"],
     ]);
     // No parts lookup: the deleted part would have refused a retry of an admitted letter.
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry"]);
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry_sealed"]);
   });
 
   it.each([
@@ -222,7 +244,7 @@ describe("POST /vault/v1/entries", () => {
       letter_part_id: PART,
     });
     expect(json(res)).toEqual({ id: NEW_ID });
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry"]);
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry_sealed"]);
   });
 
   it.each([
@@ -247,7 +269,7 @@ describe("POST /vault/v1/entries", () => {
       req.url.pathname === "/rest/v1/entries" ? { status: 200, body: [{ status: "failed", letter_kind: "to_part" }] } : defaultAnswer(req),
     );
     await post("/vault/v1/entries", { transcript: TRANSCRIPT, client_key: "k1", letter_kind: "to_part", letter_part_id: PART });
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry"]);
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_letter_entry_sealed"]);
   });
 
   it("runs the transcript checks before the letter lookup", async () => {
@@ -274,10 +296,10 @@ describe("POST /vault/v1/entries/audio", () => {
     });
   });
 
-  it("calls submit_audio_letter_entry for a letter, with no transcript", async () => {
+  it("calls submit_audio_letter_entry_sealed for a letter, with no transcript", async () => {
     const { post, requests } = rig();
     await post("/vault/v1/entries/audio", { storage_path: `${USER_A}/a.m4a`, letter_kind: "to_self_future" });
-    expect(rpcName(onlyRpc(requests))).toBe("submit_audio_letter_entry");
+    expect(rpcName(onlyRpc(requests))).toBe("submit_audio_letter_entry_sealed");
   });
 
   it("probes an audio letter's replay by its trimmed storage path", async () => {
@@ -286,7 +308,7 @@ describe("POST /vault/v1/entries/audio", () => {
     );
     await post("/vault/v1/entries/audio", { storage_path: ` ${USER_A}/a.m4a `, letter_kind: "to_part", letter_part_id: PART });
     expect(requests[0]?.url.searchParams.get("audio_object_key")).toBe(`eq.${USER_A}/a.m4a`);
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_audio_letter_entry"]);
+    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/entries", "/rest/v1/rpc/submit_audio_letter_entry_sealed"]);
   });
 
   it("leaves a null storage path to the RPC's empty_storage_path", async () => {
@@ -319,12 +341,12 @@ describe("POST /vault/v1/visits", () => {
     note: "a synthetic note",
   };
 
-  it("calls create_visit with every argument named", async () => {
+  it("calls create_visit_sealed with every argument named", async () => {
     const { post, requests } = rig();
     expect(json(await post("/vault/v1/visits", visit))).toEqual({ id: NEW_ID });
     const req = onlyRpc(requests);
-    expect(rpcName(req)).toBe("create_visit");
-    expect(rpcArgs(req)).toEqual({
+    expect(rpcName(req)).toBe("create_visit_sealed");
+    expect(rpcArgs(req)).toMatchObject({
       p_kind: "part",
       p_part_id: PART,
       p_prompt_id: "notice-it",
@@ -412,7 +434,7 @@ describe("POST /vault/v1/persons/:id/relationship", () => {
     const { post, requests } = rig(() => ({ status: 200, body: [row] }), codec);
     const res = await post(`/vault/v1/persons/${PERSON}/relationship`, { relationship: "  neighbour  " });
     expect(json(res)).toEqual({ person: row });
-    expect(rpcArgs(onlyRpc(requests))).toEqual({ p_person_id: PERSON, p_relationship: "neighbour" });
+    expect(rpcArgs(onlyRpc(requests))).toMatchObject({ p_person_id: PERSON, p_relationship: "neighbour" });
     expect(opened).toEqual(["persons.relationship"]);
   });
 
@@ -435,10 +457,10 @@ describe("POST /vault/v1/imports", () => {
   const entries = [{ text: "first synthetic imported entry text here" }, { text: "second synthetic imported entry text here" }];
   const EXISTING = "77777777-7777-4777-8777-777777777777";
 
-  /** import_entries as the database answers it: a known key's batch first, then the kind check. */
+  /** import_entries_sealed as the database answers it: a known key's batch first, then the kind check. */
   function importRpc(known: readonly string[]): Answer {
     return (req) => {
-      if (rpcName(req) !== "import_entries") return defaultAnswer(req);
+      if (rpcName(req) !== "import_entries_sealed") return defaultAnswer(req);
       const args = rpcArgs(req);
       if (typeof args.p_client_key === "string" && known.includes(args.p_client_key.trim())) {
         return { status: 200, body: EXISTING };
@@ -448,11 +470,11 @@ describe("POST /vault/v1/imports", () => {
     };
   }
 
-  it("parses the batch, then calls import_entries with the entries as sent", async () => {
+  it("parses the batch, then calls import_entries_sealed with the entries as sent", async () => {
     const { post, requests } = rig();
     const res = await post("/vault/v1/imports", { source_kind: "text", entries, client_key: "import-1" });
     expect(json(res)).toEqual({ batch_id: NEW_ID });
-    expect(rpcArgs(onlyRpc(requests))).toEqual({ p_source_kind: "text", p_entries: entries, p_client_key: "import-1" });
+    expect(rpcArgs(onlyRpc(requests))).toMatchObject({ p_source_kind: "text", p_entries: entries, p_client_key: "import-1" });
   });
 
   it("names the refused entry, zero-based, as import_entries does", async () => {
@@ -464,8 +486,11 @@ describe("POST /vault/v1/imports", () => {
     });
     expect(res.status).toBe(422);
     expect(json(res)).toEqual({ error: "import_entry_too_short", detail: "entry 1" });
-    // Only the replay probe, which writes nothing: a null kind is refused before any insert.
-    expect(requests.map(rpcArgs)).toEqual([{ p_source_kind: null, p_entries: null, p_client_key: "import-1" }]);
+    // Only the replay probe, which writes nothing: a null kind is refused before any insert. It asks
+    // import_entries_sealed in its plaintext form (no key version, nothing sealed); the twin is revoked.
+    expect(requests.map(rpcArgs)).toEqual([
+      { p_source_kind: null, p_entries: null, p_client_key: "import-1", p_key_version: null, p_transcripts_enc: null, p_transcripts: null },
+    ]);
   });
 
   it("answers a replay of a landed import key-first, even with no payload, as import_entries does", async () => {
@@ -474,7 +499,7 @@ describe("POST /vault/v1/imports", () => {
     expect(json(await post("/vault/v1/imports", { client_key: " import-1 ", entries: "junk" }))).toEqual({
       batch_id: EXISTING,
     });
-    expect(requests.map(rpcName)).toEqual(["import_entries", "import_entries"]);
+    expect(requests.map(rpcName)).toEqual(["import_entries_sealed", "import_entries_sealed"]);
   });
 
   it("does not probe for a replay when the client key itself is refused, as import_entries checks it first", async () => {
@@ -568,6 +593,7 @@ describe("admit", () => {
       },
       postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fakeFetch(defaultAnswer).fetch }),
       codec: plaintextCodec,
+      nameKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring() }),
       limiters: createVaultLimiters(() => NOW_MS),
       now: () => NOW_MS,
       log: () => {},
@@ -602,6 +628,7 @@ describe("admit", () => {
       verify: async () => ({ ok: true, user: { sub: USER_A, sessionId: SESSION_A } }),
       postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fakeFetch(defaultAnswer).fetch }),
       codec: plaintextCodec,
+      nameKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring() }),
       limiters: { ...limiters, perSub: new TokenBucketLimiter({ capacity: 1, refillPerHour: 1, maxKeys: 10, now: () => NOW_MS }) },
       now: () => NOW_MS,
       log: () => {},
@@ -726,6 +753,7 @@ describe("the account pin (GOO-1168)", () => {
       verify: async () => ({ ok: true, user: { sub: USER_A, sessionId: SESSION_A } }),
       postgrest: new PostgrestClient({ supabaseUrl: SUPABASE_URL, anonKey: ANON_KEY, fetch: fakeFetch(defaultAnswer).fetch }),
       codec: plaintextCodec,
+      nameKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring() }),
       limiters: { ...limiters, perSub: new TokenBucketLimiter({ capacity: 1, refillPerHour: 1, maxKeys: 10, now: () => NOW_MS }) },
       now: () => NOW_MS,
       log: () => {},
@@ -787,7 +815,7 @@ describe("body caps", () => {
     const entries = Array.from({ length: 6 }, () => ({ text: "w ".repeat(2_000) }));
     const res = await post("/vault/v1/x/../imports", { source_kind: "text", entries, client_key: "import-dots" });
     expect(json(res)).toEqual({ batch_id: NEW_ID });
-    expect(requests.map(rpcName)).toContain("import_entries");
+    expect(requests.map(rpcName)).toContain("import_entries_sealed");
   });
 
   it("refuses a submit body over the write cap with 413", async () => {

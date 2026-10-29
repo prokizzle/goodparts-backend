@@ -15,12 +15,14 @@
  * plaintext columns go, Postgres cannot run these checks, and the vault's copy is the only one.
  *
  * With the caller's keys (GOO-1121, step 11b), every route but the prompt resolve calls the RPC's
- * sealed form and sends, beside the plaintext SQL still writes, the content sealed under the row's
- * key version: the transcript, a letter's addressee (opened from the roster and resealed under
- * `entries.letter_addressee_name`, with the plaintext echo the RPC compares), a Visit's label and
- * note, a relationship, and one transcript per imported entry with the parsed list the RPC
- * compares. Keys off, or a form the RPC refuses as stale twice or as a bug signal, send the
- * plaintext twin instead (sealed-call.ts): the sealer then seals the row, as today.
+ * sealed form and sends, beside the plaintext SQL still writes until M3, the content sealed under
+ * the row's key version: the transcript, a letter's addressee (opened from the roster and resealed
+ * under `entries.letter_addressee_name`, with the plaintext echo the RPC compares), a Visit's label
+ * and note, a relationship, and one transcript per imported entry with the parsed list the RPC
+ * compares. Since goodparts-b7f (step 15, P4) there is no plaintext twin: keys off, or a form the
+ * RPC refuses as stale twice or as a bug signal, is refused (sealed-call.ts). The one plaintext
+ * twin still called is import_entries_sealed's own plaintext form, as a replay probe that writes
+ * nothing (landedImport below).
  *
  * Content checks run before the RPC's state checks, so a request that is wrong on both counts
  * gets the content code (`empty_transcript` before `trial_exhausted`), where the RPC alone
@@ -31,8 +33,8 @@
  * returns an existing entry, and not when that entry already carries a letter
  * (submit_letter_entry checks only a row written in its own transaction). Otherwise a retry
  * after a lost response would be refused once its part was deleted or renamed. It is read
- * afresh on every attempt, sealed or plain, so a rename the first sealed attempt lost to is
- * sent right on the second (resolveAddressee below).
+ * afresh on every attempt, so a rename the first sealed attempt lost to is sent right on the
+ * second (resolveAddressee below).
  */
 import type { NameKeys } from "../sealing/name-keys.ts";
 import type { FieldCodec } from "./codec.ts";
@@ -43,8 +45,9 @@ import { type AddresseeLookup, assertLetterAddressee, type LetterAddresseeInput 
 import type { VaultLog, VaultReport } from "./log.ts";
 import { pgBtrim, pgCharLength, pgLeft, pgNullifBlank, pgWordCount } from "./pg-text.ts";
 import type { PostgrestClient } from "./postgrest.ts";
+import { PERSON_VERSION_SELECT, ROSTER_NAME_SELECT, TAKE_SELECT } from "./queries.ts";
 import { refused } from "./refusals.ts";
-import { bytea, keysFor, sealedOrPlain as sealedCall } from "./sealed-call.ts";
+import { bytea, requireKeys, sealedWrite } from "./sealed-call.ts";
 import {
   type JsonObject,
   onlyKeys,
@@ -104,9 +107,9 @@ export interface WriteActions {
 
 export interface WriteDeps {
   readonly postgrest: PostgrestClient;
-  /** Opens the content a route returns: the plaintext codec until the reads switch (step 13). */
+  /** Opens the content a route returns. */
   readonly codec: FieldCodec;
-  /** Opens a roster name the vault reseals as a letter's addressee; the sealed codec while sealing is on. */
+  /** Opens a roster name the vault reseals as a letter's addressee. */
   readonly opener: FieldCodec;
   readonly loadKeys: (userId: string) => Promise<NameKeys>;
   readonly log: VaultLog;
@@ -176,8 +179,7 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
   const { postgrest, codec, opener, loadKeys, log, report } = deps;
   const sealedDeps = { loadKeys, log, report };
   type Caller = WriteContext["caller"];
-  const sealedOrPlain = <T>(caller: Caller, sealed: (keys: NameKeys) => Promise<T | null>, plain: () => Promise<T>) =>
-    sealedCall(sealedDeps, "write_plaintext_fallback", caller, sealed, plain);
+  const sealed = <T>(caller: Caller, form: (keys: NameKeys) => Promise<T>) => sealedWrite(sealedDeps, "write_sealed_refused", caller, form);
 
   function rpc(caller: Caller, fn: string, args: Record<string, unknown>): Promise<unknown> {
     return postgrest.rpc(caller.token, fn, args, { [EXPECTED_CALLER_HEADER]: caller.sub });
@@ -186,7 +188,7 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
   /** The stored name of one of the caller's rows, opened, or null when there is no such row. */
   async function storedName(caller: Caller, table: "parts" | "persons", id: string): Promise<string | null> {
     const params: Array<[string, string]> = [
-      ["select", "name,name_enc,key_version"],
+      ["select", ROSTER_NAME_SELECT],
       ["id", `eq.${id}`],
       ["user_id", `eq.${caller.sub}`],
       ...(table === "persons" ? [["kind", "eq.person"] as [string, string]] : []),
@@ -207,7 +209,7 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
     const trimmed = key === null ? "" : pgBtrim(key);
     if (trimmed === "") return null;
     const rows = await postgrest.select(caller.token, "entries", [
-      ["select", "status,letter_kind,key_version"],
+      ["select", TAKE_SELECT],
       ["user_id", `eq.${caller.sub}`],
       [column, `eq.${trimmed}`],
       ["limit", "1"],
@@ -220,10 +222,13 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
    * submit_audio_entry both re-admit by their key, holding the row's version), else null for the
    * current one. Read on each sealed attempt: the row may have moved on since the last.
    */
-  async function failedTakeVersion(caller: Caller, column: TakeKeyColumn, key: string | null): Promise<number | null> {
-    const row = await takeUnderKey(caller, column, key);
+  function failedVersionOf(row: TakeRow | null): number | null {
     if (row === null || row.status !== "failed") return null;
     return typeof row.key_version === "number" ? row.key_version : null;
+  }
+
+  async function failedTakeVersion(caller: Caller, column: TakeKeyColumn, key: string | null): Promise<number | null> {
+    return failedVersionOf(await takeUnderKey(caller, column, key));
   }
 
   const ENTRY_TRANSCRIPT = { table: "entries", column: "transcript" } as const;
@@ -236,8 +241,7 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
    * under a connector's 'mcp:' client key: submit_entry returns that row untouched whatever its
    * status (20261010003000_kill_switches.sql).
    */
-  async function letterSettled(caller: Caller, column: TakeKeyColumn, key: string | null): Promise<boolean> {
-    const row = await takeUnderKey(caller, column, key);
+  function letterSettled(row: TakeRow | null, column: TakeKeyColumn, key: string | null): boolean {
     if (row === null) return false;
     if (column === "client_submit_key" && pgBtrim(key ?? "").startsWith("mcp:")) return true;
     return row.letter_kind !== null || row.status !== "failed";
@@ -251,15 +255,17 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
   }
 
   /**
-   * The addressee the RPC will snapshot, read now, or null for a self letter and for a replay the
-   * RPC returns before it looks: then nothing is sealed for it either. Called inside each sealed
-   * attempt and in the plaintext twin, never once before them: a roster rename between the vault's
-   * read and the RPC's lock is the stale_letter_addressee race sealed-call.ts retries, and a retry
-   * that resent the old name would only be refused again. The twin's call keeps the vault's
-   * checks, with their codes, when the keys are off.
+   * What a letter's sealed form needs from the take under its key, in one read: the addressee the
+   * RPC will snapshot, or null for a self letter and for a replay the RPC returns before it looks
+   * (then nothing is sealed for it either), and the version a failed take keeps. Called inside each
+   * sealed attempt, never once before them: a roster rename between the vault's read and the RPC's
+   * lock is the stale_letter_addressee race sealed-call.ts retries, and a retry that resent the old
+   * name would only be refused again.
    */
-  function resolveAddressee(caller: Caller, column: TakeKeyColumn, key: string | null, letter: LetterAddresseeInput) {
-    return letterSettled(caller, column, key).then((settled) => (settled ? null : assertLetterAddressee(letter, lookupFor(caller))));
+  async function resolveLetter(caller: Caller, column: TakeKeyColumn, key: string | null, letter: LetterAddresseeInput) {
+    const row = await takeUnderKey(caller, column, key);
+    const addressee = letterSettled(row, column, key) ? null : await assertLetterAddressee(letter, lookupFor(caller));
+    return { addressee, version: failedVersionOf(row) };
   }
 
   const submit: WriteAction = async ({ caller, body }) => {
@@ -278,43 +284,30 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
     // The RPC trims the transcript; the sealed copy is of what it stores.
     const stored = pgBtrim(transcript);
     if (letter === null) {
-      return sealedOrPlain(
-        caller,
-        async (keys) => {
-          const vk = keysFor(keys, await failedTakeVersion(caller, "client_submit_key", args.p_client_key));
-          if (vk === null) return null;
-          const id = await rpc(caller, "submit_entry_sealed", {
-            ...args,
-            p_key_version: vk.version,
-            p_transcript_enc: bytea(vk.sealText(ENTRY_TRANSCRIPT, stored)),
-          });
-          return { id: returnedUuid(id) };
-        },
-        async () => ({ id: returnedUuid(await rpc(caller, "submit_entry", args)) }),
-      );
-    }
-    const plainArgs = { ...args, ...letterArgs(letter) };
-    const key = args.p_client_key;
-    return sealedOrPlain(
-      caller,
-      async (keys) => {
-        const addressee = await resolveAddressee(caller, "client_submit_key", key, letter);
-        const vk = keysFor(keys, await failedTakeVersion(caller, "client_submit_key", key));
-        if (vk === null) return null;
-        const id = await rpc(caller, "submit_letter_entry_sealed", {
-          ...plainArgs,
+      return sealed(caller, async (keys) => {
+        const vk = requireKeys(keys, await failedTakeVersion(caller, "client_submit_key", args.p_client_key));
+        const id = await rpc(caller, "submit_entry_sealed", {
+          ...args,
           p_key_version: vk.version,
           p_transcript_enc: bytea(vk.sealText(ENTRY_TRANSCRIPT, stored)),
-          p_letter_addressee_name_enc: bytea(vk.sealText(ENTRY_ADDRESSEE, addressee)),
-          p_letter_addressee_name: addressee,
         });
         return { id: returnedUuid(id) };
-      },
-      async () => {
-        await resolveAddressee(caller, "client_submit_key", key, letter);
-        return { id: returnedUuid(await rpc(caller, "submit_letter_entry", plainArgs)) };
-      },
-    );
+      });
+    }
+    const letterPlainArgs = { ...args, ...letterArgs(letter) };
+    const key = args.p_client_key;
+    return sealed(caller, async (keys) => {
+      const { addressee, version } = await resolveLetter(caller, "client_submit_key", key, letter);
+      const vk = requireKeys(keys, version);
+      const id = await rpc(caller, "submit_letter_entry_sealed", {
+        ...letterPlainArgs,
+        p_key_version: vk.version,
+        p_transcript_enc: bytea(vk.sealText(ENTRY_TRANSCRIPT, stored)),
+        p_letter_addressee_name_enc: bytea(vk.sealText(ENTRY_ADDRESSEE, addressee)),
+        p_letter_addressee_name: addressee,
+      });
+      return { id: returnedUuid(id) };
+    });
   };
 
   const submitAudio: WriteAction = async ({ caller, body }) => {
@@ -327,29 +320,21 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
     };
     const letter = letterInput(body);
     if (letter === null) return { id: returnedUuid(await rpc(caller, "submit_audio_entry", args)) };
-    const plainArgs = { ...args, ...letterArgs(letter) };
+    const letterPlainArgs = { ...args, ...letterArgs(letter) };
     const path = args.p_storage_path;
-    return sealedOrPlain(
-      caller,
-      async (keys) => {
-        const addressee = await resolveAddressee(caller, "audio_object_key", path, letter);
-        // A new row takes the current version. A failed take under the same path is admitted again
-        // and keeps its own (submit_audio_entry), as an older sealer may have left a field under it.
-        const vk = keysFor(keys, await failedTakeVersion(caller, "audio_object_key", path));
-        if (vk === null) return null;
-        const id = await rpc(caller, "submit_audio_letter_entry_sealed", {
-          ...plainArgs,
-          p_key_version: vk.version,
-          p_letter_addressee_name_enc: bytea(vk.sealText(ENTRY_ADDRESSEE, addressee)),
-          p_letter_addressee_name: addressee,
-        });
-        return { id: returnedUuid(id) };
-      },
-      async () => {
-        await resolveAddressee(caller, "audio_object_key", path, letter);
-        return { id: returnedUuid(await rpc(caller, "submit_audio_letter_entry", plainArgs)) };
-      },
-    );
+    return sealed(caller, async (keys) => {
+      // A new row takes the current version. A failed take under the same path is admitted again
+      // and keeps its own (submit_audio_entry), as an older sealer may have left a field under it.
+      const { addressee, version } = await resolveLetter(caller, "audio_object_key", path, letter);
+      const vk = requireKeys(keys, version);
+      const id = await rpc(caller, "submit_audio_letter_entry_sealed", {
+        ...letterPlainArgs,
+        p_key_version: vk.version,
+        p_letter_addressee_name_enc: bytea(vk.sealText(ENTRY_ADDRESSEE, addressee)),
+        p_letter_addressee_name: addressee,
+      });
+      return { id: returnedUuid(id) };
+    });
   };
 
   const createVisit: WriteAction = async ({ caller, body }) => {
@@ -374,21 +359,16 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
     // The RPC stores nullif(btrim(x), ''); a sealed copy goes exactly where it stores a value.
     const storedLabel = label === null ? null : pgNullifBlank(label);
     const storedNote = note === null ? null : pgNullifBlank(note);
-    return sealedOrPlain(
-      caller,
-      async (keys) => {
-        const vk = keysFor(keys);
-        if (vk === null) return null;
-        const id = await rpc(caller, "create_visit_sealed", {
-          ...args,
-          p_key_version: vk.version,
-          p_label_enc: bytea(vk.sealText({ table: "part_visits", column: "label" }, storedLabel)),
-          p_note_enc: bytea(vk.sealText({ table: "part_visits", column: "note" }, storedNote)),
-        });
-        return { id: returnedUuid(id) };
-      },
-      async () => ({ id: returnedUuid(await rpc(caller, "create_visit", args)) }),
-    );
+    return sealed(caller, async (keys) => {
+      const vk = requireKeys(keys);
+      const id = await rpc(caller, "create_visit_sealed", {
+        ...args,
+        p_key_version: vk.version,
+        p_label_enc: bytea(vk.sealText({ table: "part_visits", column: "label" }, storedLabel)),
+        p_note_enc: bytea(vk.sealText({ table: "part_visits", column: "note" }, storedNote)),
+      });
+      return { id: returnedUuid(id) };
+    });
   };
 
   const resolvePrompt: WriteAction = async ({ caller, body, id }) => {
@@ -408,43 +388,47 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
       if (!Array.isArray(rows) || rows.length !== 1) throw new VaultHttpError(502, "upstream_rejected");
       return { person: await openRows(codec, { table: "persons", text: ["relationship"] }, caller.sub, rows[0]) };
     };
-    return sealedOrPlain(
-      caller,
-      async (keys) => {
-        // The person's own version; a person it cannot read goes to the twin, which answers for it.
-        const found = await postgrest.select(caller.token, "persons", [
-          ["select", "key_version"],
-          ["id", `eq.${id}`],
-          ["user_id", `eq.${caller.sub}`],
-          ["limit", "1"],
-        ]);
-        const row = found[0] as { key_version?: unknown } | undefined;
-        if (row === undefined) return null;
-        const vk = keysFor(keys, typeof row.key_version === "number" ? row.key_version : null);
-        if (vk === null) return null;
-        return answer(
-          await rpc(caller, "update_person_relationship_sealed", {
-            ...plainArgs,
-            p_key_version: vk.version,
-            p_relationship_enc: bytea(vk.sealText({ table: "persons", column: "relationship" }, relationship)),
-          }),
-        );
-      },
-      async () => answer(await rpc(caller, "update_person_relationship", plainArgs)),
-    );
+    return sealed(caller, async (keys) => {
+      // The person's own version; a person the caller cannot read is refused as the RPC would.
+      const found = await postgrest.select(caller.token, "persons", [
+        ["select", PERSON_VERSION_SELECT],
+        ["id", `eq.${id}`],
+        ["user_id", `eq.${caller.sub}`],
+        ["limit", "1"],
+      ]);
+      const row = found[0] as { key_version?: unknown } | undefined;
+      if (row === undefined) throw refused("person_not_found");
+      const vk = requireKeys(keys, typeof row.key_version === "number" ? row.key_version : null);
+      return answer(
+        await rpc(caller, "update_person_relationship_sealed", {
+          ...plainArgs,
+          p_key_version: vk.version,
+          p_relationship_enc: bytea(vk.sealText({ table: "persons", column: "relationship" }, relationship)),
+        }),
+      );
+    });
   };
 
   /**
-   * The batch a landed import's client key already names, or null. import_entries answers a known
-   * key with its batch before it checks the kind or the entries (20260929000001_journal_export_
-   * provenance.sql), so a retry need not resend its payload. entry_imports is closed to client
-   * reads, so the RPC itself is asked, with a null kind and no entries: it returns the batch, or
-   * refuses the kind before it writes anything. Any refusal it meets earlier is the caller's.
+   * The batch a landed import's client key already names, or null. import_entries_sealed answers a
+   * known key with its batch before it checks the kind or the entries (20261018002500_sealed_import_
+   * entries.sql, as import_entries did), so a retry need not resend its payload. entry_imports is
+   * closed to client reads, so the RPC itself is asked in its plaintext form (a null key version
+   * and no sealed transcripts, which private.sealed_form admits), with a null kind and no entries:
+   * it returns the batch, or refuses the kind before it writes anything. Any refusal it meets
+   * earlier is the caller's. The twin import_entries is not called: M1 revokes it.
    */
   async function landedImport(caller: WriteContext["caller"], clientKey: unknown): Promise<string | null> {
     try {
       return returnedUuid(
-        await rpc(caller, "import_entries", { p_source_kind: null, p_entries: null, p_client_key: clientKey }),
+        await rpc(caller, "import_entries_sealed", {
+          p_source_kind: null,
+          p_entries: null,
+          p_client_key: clientKey,
+          p_key_version: null,
+          p_transcripts_enc: null,
+          p_transcripts: null,
+        }),
       );
     } catch (err) {
       if (err instanceof VaultHttpError && err.code === "invalid_import_kind") return null;
@@ -471,22 +455,17 @@ export function createWriteActions(deps: WriteDeps): WriteActions {
     const plainArgs = { p_source_kind: sourceKind, p_entries: entries, p_client_key: clientKey };
     // New rows: the current version. The parsed list goes with the sealed copies for the RPC's check;
     // a mismatch is a drift between import-entry.ts and parse_import_entry, reported as a bug signal.
-    return sealedOrPlain(
-      caller,
-      async (keys) => {
-        const vk = keysFor(keys);
-        if (vk === null) return null;
-        const transcripts = parsed.map((p) => p.transcript);
-        const batchId = await rpc(caller, "import_entries_sealed", {
-          ...plainArgs,
-          p_key_version: vk.version,
-          p_transcripts_enc: transcripts.map((t) => bytea(vk.sealText({ table: "entries", column: "transcript" }, t))),
-          p_transcripts: transcripts,
-        });
-        return { batch_id: returnedUuid(batchId) };
-      },
-      async () => ({ batch_id: returnedUuid(await rpc(caller, "import_entries", plainArgs)) }),
-    );
+    return sealed(caller, async (keys) => {
+      const vk = requireKeys(keys);
+      const transcripts = parsed.map((p) => p.transcript);
+      const batchId = await rpc(caller, "import_entries_sealed", {
+        ...plainArgs,
+        p_key_version: vk.version,
+        p_transcripts_enc: transcripts.map((t) => bytea(vk.sealText({ table: "entries", column: "transcript" }, t))),
+        p_transcripts: transcripts,
+      });
+      return { batch_id: returnedUuid(batchId) };
+    });
   };
 
   return { submit, submitAudio, createVisit, resolvePrompt, setPersonRelationship, importEntries };

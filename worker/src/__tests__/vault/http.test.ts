@@ -10,6 +10,9 @@ import {
   type VaultNodeHandler,
   vaultRoute,
 } from "../../vault/http.ts";
+import { KeyNotFoundError } from "../../crypto/errors.ts";
+import { KeySet } from "../../crypto/keyset.ts";
+import { loadNameKeys, type NameKeyring } from "../../sealing/name-keys.ts";
 import { VaultConfigError } from "../../vault/config.ts";
 import { EXPECTED_CALLER_HEADER } from "../../vault/writes.ts";
 import type { BodyLimits } from "../../vault/limits.ts";
@@ -41,6 +44,19 @@ function pinOf(authorization: string | undefined): Record<string, string> {
 }
 
 const ENABLED = { VAULT_ENABLED: "true", SUPABASE_URL, SUPABASE_ANON_KEY: ANON_KEY };
+
+/** A caller's keys for the writes, which are sealed-only since step 15's P4: one live version. */
+const ring = (): NameKeyring => {
+  const v1 = KeySet.fromDek(Buffer.alloc(32, 7), USER_A, 1);
+  return {
+    currentKeys: async () => v1,
+    liveVersions: async () => [1],
+    keysFor: async (_user, version) => {
+      if (version === 1) return v1;
+      throw new KeyNotFoundError(version);
+    },
+  };
+};
 
 let keys: Es256Keys;
 beforeAll(async () => {
@@ -100,7 +116,7 @@ describe("vaultRoute: the server's dispatch", () => {
 
   it("is what index.ts dispatches through, built from the env, before its 404", () => {
     const src = readFileSync(new URL("../../index.ts", import.meta.url), "utf8");
-    const build = src.indexOf("const vault = createVaultFromEnv(process.env);");
+    const build = src.indexOf("const vault = createVaultFromEnv(process.env, {");
     const dispatch = src.indexOf("const vaultHandler = vaultRoute(vault, req.url);");
     const call = src.indexOf("if (vaultHandler) return vaultHandler(req, res);");
     const notFound = src.lastIndexOf("res.writeHead(404);");
@@ -148,6 +164,7 @@ describe("node adapter", () => {
       now: () => NOW_MS,
       log: () => {},
       bodyLimits,
+      nameKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring() }),
     });
     if (!vault) throw new Error("expected a vault");
     return { vault, requests: fake.requests };

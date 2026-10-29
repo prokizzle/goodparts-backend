@@ -1,6 +1,6 @@
 import http from "node:http";
 import { config } from "./config.ts";
-import { closeDb, pingDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, upsertSubscription, userExists } from "./db.ts";
+import { closeDb, pingDb, completeTranscription, failTranscription, getEntry, rcEventSeen, recordRcEvent, sql, upsertSubscription, userExists } from "./db.ts";
 import { runLoop, stop } from "./worker.ts";
 import { authorizeWebhook, parseWebhookBody, mapEventToUpdates, resolveUid } from "./revenuecat.ts";
 import { deleteTranscript, fetchTranscriptText, WEBHOOK_AUTH_HEADER } from "./assemblyai.ts";
@@ -21,11 +21,15 @@ import { backfillEncryptResponse } from "./sealing/backfill-http.ts";
 import { failureCode } from "./sealing/failure-code.ts";
 import { backfillHttpDeps, mergeSnapshotHttpDeps } from "./sealing/hook.ts";
 import { mergeSnapshotBackfillResponse } from "./sealing/merge-snapshot-http.ts";
+import { sealUser } from "./sealing/sealer.ts";
+import { sharedKeyring } from "./sealing/shared-keyring.ts";
 
 // Initialize error reporting before anything else runs (no-op without SENTRY_DSN).
 initSentry();
 
 const MAX_BODY_BYTES = 1_000_000;
+/** How long a vault name edit may spend sealing the caller's pending rows before it reads again. */
+const VAULT_SEAL_BUDGET_MS = 5_000;
 // Bound the complete inbound header block to 8 KiB — intentionally stricter than
 // the W3C Baggage recommendation, which applies to `baggage` alone. Node rejects
 // overflow with 431 before Sentry propagation extraction or route dispatch.
@@ -590,7 +594,11 @@ export async function handleBackfillMergeSnapshots(req: http.IncomingMessage, re
 if (shouldStartServer(process.env.VITEST)) {
   // Decision 031 step 7 (GOO-1028): null unless VAULT_ENABLED is exactly "true"; throws (fails
   // the boot) when enabled with a bad configuration. Not wired to any client yet.
-  const vault = createVaultFromEnv(process.env);
+  // goodparts-b7f: a name edit that needs a row the sweep has not reached seals the caller's
+  // pending rows first, stopping between chunks after VAULT_SEAL_BUDGET_MS.
+  const vault = createVaultFromEnv(process.env, {
+    sealOwner: (userId) => sealUser(sql, sharedKeyring(), userId, { deadline: Date.now() + VAULT_SEAL_BUDGET_MS }),
+  });
   // goodparts-2td: the edge functions' Bedrock calls, signed with the instance role.
   const llmProxy = createLlmProxyFromEnv(process.env);
   const server = http.createServer(HTTP_SERVER_OPTIONS, (req, res) => {

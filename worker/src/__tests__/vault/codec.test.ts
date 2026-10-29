@@ -8,6 +8,7 @@ import {
   type FieldCodec,
   openRows,
   plaintextCodec,
+  sealingOffCodec,
   type RowShape,
 } from "../../vault/codec.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
@@ -218,15 +219,28 @@ describe("openRows", () => {
 });
 
 describe("exportCodecFor (GOO-1153)", () => {
-  it("is the plaintext codec while sealing is off, and builds no keyring", () => {
+  it("is the sealing-off codec while sealing is off, and builds no keyring", () => {
     let built = 0;
     expect(
       exportCodecFor(false, () => {
         built++;
         return rig().keyring;
       }),
-    ).toBe(plaintextCodec);
+    ).toBe(sealingOffCodec);
     expect(built).toBe(0);
+  });
+
+  it("while sealing is off, passes plaintext through but refuses 503 for a sealed value with none beside it (Copilot on #1253)", async () => {
+    const codec = exportCodecFor(false, () => rig().keyring);
+    await expect(codec.openField({ table: "entries", column: "title", userId: USER_A, plaintext: "p", sealed: "\\x01" })).resolves.toBe("p");
+    await expect(codec.openField({ table: "entries", column: "title", userId: USER_A, plaintext: null })).resolves.toBeNull();
+    // Since P4 the vault selects only the sealed column: without keys it cannot answer, and a 200
+    // with the field null would show the user an empty entry.
+    const refusal = await codec
+      .openField({ table: "entries", column: "title", userId: USER_A, plaintext: null, sealed: "\\x01" })
+      .catch((e: unknown) => e);
+    expect(refusal).toBeInstanceOf(VaultHttpError);
+    expect(refusal).toMatchObject({ status: 503, code: "upstream_unavailable" });
   });
 
   it("opens sealed values under the caller's key while sealing is on", async () => {

@@ -1706,3 +1706,49 @@ Nick approved the plan on 2026-10-24 (relayed by the GOO cycle coordinator):
   exists in some form. A sealed name must carry its blind index, so the `name_bidx` unique keys
   still dedupe once `canonical_name` is null. `part_merge_history.snapshot` stays NOT NULL (the
   (c) design). P4's sealed-only writes wait for M1's adoption gate.
+
+## Implementation notes (goodparts-b7f) — 2026-10-29: step 15 P4, the vault reads and writes sealed values only
+
+What P4 changed in the worker, and what it left for later steps:
+
+- **Reads.** No vault select names a sealed plaintext column or `canonical_name`
+  (`vault/queries.ts`, registered in `VAULT_SELECTS`). `canonical_name` is derived from the
+  opened name by the codec, with the SQL's canonicalizer twin, so the app's parts and persons
+  responses keep the field after M1 revokes the column. `vault/select-columns.ts` holds
+  `M1_REVOKED_COLUMNS` (the 56: `SEALED_TABLES` plus the three `canonical_name`s) and parses a
+  PostgREST select list, embeds included, so a test can hold every list to the set.
+- **Writes.** `sealed-call.ts` has no plaintext twin. Keys off or a version the keyring cannot
+  give is 503 `upstream_unavailable`, logged and reported `keys_unavailable`, and nothing is
+  written: the client retries, and a plaintext write would put content back beside the
+  ciphertext. A stale refusal is read and tried once more, then passed on (409). A bug-signal
+  refusal is passed on at once. The import replay probe uses `import_entries_sealed`'s plaintext
+  form (`sealed_form(null, …)` is false), which the RPC answers before any insert.
+- **Opener: unchanged, and an M3 prerequisite.** P4 first dropped the opener's plaintext fallback
+  (a sealed value that will not open read as null). Three pipeline integration tests showed what
+  that costs before M3: suggest-parts writes a duplicate suggestion during a KMS outage instead
+  of matching the existing part, recall answers `lookup_failed`, and a roster row with corrupted
+  sealed aliases reads as having none. M1 does not need the change: the pipeline reads as
+  `service_role`, and the vault's reads select no plaintext column, so the fallback was already
+  moot there. The orchestrator reverted it (2026-10-29). Once M3 drops the columns the fallback
+  has nothing to fall back to, so M3 needs a deliberate outage design first: suggest-parts fails
+  or retries the entry rather than writing a duplicate; recall keeps `lookup_failed`; the
+  corrupted-aliases case in roster-prefilter gets its own decision. `stages/suggest-parts.ts`'s
+  match-roster comment ("read the plaintext") describes the fallback it still has.
+- **Proof.** `vault-m1-grants.integration.test.ts` simulates M1's grant shape on every revoked
+  table (as `realtime_sealed_columns_test.sql` does), runs every `VAULT_SELECTS` list as
+  `authenticated`, and shows the simulation bites (42501 on `entries.transcript`,
+  `parts.canonical_name`, `persons.name`), all rolled back. `no-plaintext-twins.test.ts` pins
+  the twin RPC names absent from the write sources.
+- **B5 resolved: `reconcile_person` v1 stays.** The worker's runtime config sets
+  `PERSON_RECONCILE_MODE=apply`, under which v1 is a reachable fallback in production. A live
+  path is not removed in P4; dropping it is an M3 prerequisite, listed there.
+- **Left as is.** `stages/analyze.ts` keeps its `openedName ?? stored.name` consumer fallback
+  and `claim-reseal.ts` its `canonical_name` read: both run as `service_role`. They go with M3's
+  plaintext drop, not with M1's revokes.
+- **Fixtures.** `vault-name-edits` and `vault-writes` integration tests seeded plaintext-only
+  roster rows; they now seal name, aliases and relationship under the test key, as every
+  production row is (a read-only prod count on 2026-10-29 found 0 unsealed names, transcripts or
+  relationships across parts, persons, part_suggestions and entries).
+- **Rollout.** P4 ships with a worker deploy Nick approves. Merging alone changes nothing in
+  production; the running worker keeps its twins until the deploy. After it, the vault's writes
+  need the keyring on (`CONTENT_SEALING_ENABLED`), or every write is 503.

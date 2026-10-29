@@ -1,17 +1,17 @@
 /**
  * Content fields on their way out of the vault: a `FieldCodec` port over the GOO-1025 crypto.
  *
- * Every content column a route returns goes through `openField`. Today the production codec is
- * `plaintextCodec`, which returns the plaintext column: the `*_enc` columns do not exist until
- * decision 031 step 5. `createSealedCodec` is the shape step 9 switches to. It prefers the
- * sealed sibling when a row carries one, opens it under the caller's own DEK with the AAD bound
- * to table, column and user, and falls back to plaintext while a row is not yet backfilled. It
- * runs only in tests until then, against in-memory KMS and key-store fakes.
+ * Every content column a route returns goes through `openField`. In production that is
+ * `createSealedCodec`: it opens the `_enc` sibling under the caller's own DEK with the AAD bound
+ * to table, column and user. Since goodparts-b7f (step 15, P4) the vault selects no plaintext
+ * content column, so a row with no sealed value reads as null; `plaintextCodec` passes the
+ * plaintext through and serves the tests and the sealing-off configuration.
  *
  * Failures carry a code only: a value that will not open is 500 `decrypt_failed` (whatever the
  * reason: another user's ciphertext, the wrong column, tampering); a crypto-shredded user is
  * 410 `gone`; keys that cannot be had for now are 503 `upstream_unavailable`.
  */
+import { canonicalizeName } from "../crypto/canonicalize.ts";
 import { FieldOpenError, KeyShreddedError } from "../crypto/errors.ts";
 import { openText } from "../crypto/field.ts";
 import type { Keyring } from "../crypto/keyring.ts";
@@ -91,8 +91,23 @@ export function createSealedCodec(keyring: Keyring): FieldCodec {
  * keyring while sealing is on, else the plaintext one. The vault's reads keep `plaintextCodec`
  * until their select lists carry the `_enc` siblings (step 13).
  */
+/**
+ * The codec while sealing is off: plaintext passes through, but a sealed value with no plaintext
+ * beside it is 503 `upstream_unavailable`. Since P4 the vault selects only the sealed columns, so
+ * passing the null on would answer 200 with the content missing (Copilot on #1253); the client
+ * retries a 503, as it does a key outage with sealing on.
+ */
+export const sealingOffCodec: FieldCodec = {
+  async openField({ plaintext, sealed }) {
+    if ((plaintext === null || plaintext === undefined) && sealed !== null && sealed !== undefined) {
+      throw new VaultHttpError(503, "upstream_unavailable");
+    }
+    return plaintext;
+  },
+};
+
 export function exportCodecFor(sealingEnabled: boolean, keyring: () => Keyring): FieldCodec {
-  return sealingEnabled ? createSealedCodec(keyring()) : plaintextCodec;
+  return sealingEnabled ? createSealedCodec(keyring()) : sealingOffCodec;
 }
 
 /** Which columns of a table (and of its embeds) are content. */
@@ -102,6 +117,12 @@ export interface RowShape {
   readonly json?: readonly string[];
   /** Embedded resources by their key in the row (alias or table name). */
   readonly embeds?: Readonly<Record<string, RowShape>>;
+  /**
+   * A text column whose canonical form the row carries as `canonical_name`, derived from the
+   * opened value (crypto/canonicalize.ts, the SQL's twin): the stored column is revoked with the
+   * plaintext (M1), and the app still reads it on parts and persons.
+   */
+  readonly canonicalNameOf?: string;
 }
 
 const ENC_SUFFIX = "_enc";
@@ -133,6 +154,10 @@ async function openRow(codec: FieldCodec, shape: RowShape, userId: string, row: 
       keyVersion: source.key_version,
       encoding,
     });
+  }
+  if (shape.canonicalNameOf !== undefined) {
+    const name = out[shape.canonicalNameOf];
+    out.canonical_name = typeof name === "string" ? canonicalizeName(name) : null;
   }
   return out;
 }

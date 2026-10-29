@@ -2,11 +2,11 @@ import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { nameBlindIndex } from "../../crypto/blind-index.ts";
 import { KeyNotFoundError } from "../../crypto/errors.ts";
-import { openText } from "../../crypto/field.ts";
+import { openText, readKeyVersion, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { sql } from "../../db.ts";
 import { loadNameKeys, type NameKeyring } from "../../sealing/name-keys.ts";
-import { plaintextCodec } from "../../vault/codec.ts";
+import { createSealedCodec } from "../../vault/codec.ts";
 import { createNameEditActions } from "../../vault/name-edits.ts";
 import { PostgrestClient } from "../../vault/postgrest.ts";
 import type { WriteAction } from "../../vault/writes.ts";
@@ -34,18 +34,24 @@ describeDb("the vault's name edits go through sealed against the real RPCs", () 
   });
   afterEach(async () => teardown(fx));
 
-  function actions() {
+  /** `rotated`: the key table rotated once since the rows were sealed, version 2 current. */
+  function actions({ rotated = null as KeySet | null } = {}) {
+    const byVersion = new Map<number, KeySet>([[1, keys], ...(rotated ? [[2, rotated] as const] : [])]);
     const ring: NameKeyring = {
-      currentKeys: async () => keys,
-      liveVersions: async () => [1],
+      currentKeys: async () => rotated ?? keys,
+      liveVersions: async () => [...byVersion.keys()].sort((a, b) => b - a),
       keysFor: async (_u, v) => {
-        if (v !== 1) throw new KeyNotFoundError(v);
-        return keys;
+        const found = byVersion.get(v);
+        if (!found) throw new KeyNotFoundError(v);
+        return found;
       },
     };
     return createNameEditActions({
       postgrest: new PostgrestClient({ supabaseUrl: "http://127.0.0.1", anonKey: "anon", fetch: postgrestOverSql(fx.userId) }),
-      opener: plaintextCodec,
+      // The rows are read from their sealed values (step 15, P4): a real sealed codec over the test keys.
+      opener: createSealedCodec({
+        keysForField: async (_u: string, field: Uint8Array) => byVersion.get(readKeyVersion(field)) ?? keys,
+      } as unknown as Parameters<typeof createSealedCodec>[0]),
       loadKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring }),
       log: (event, fields) => logs.push({ event, ...fields }),
       report: (code) => logs.push({ report: code }),
@@ -55,20 +61,32 @@ describeDb("the vault's name edits go through sealed against the real RPCs", () 
   const call = (action: WriteAction, id: string, body: Record<string, unknown>) =>
     action({ caller: { sub: fx.userId, token: "t" }, body, id, nowMs: 0 });
 
+  /** A sealed JSON text array, as the sealer writes `name_aliases_enc`. */
+  const sealedAliases = (table: "parts" | "persons", aliases: string[]) =>
+    sealText(keys, { table, column: "name_aliases" }, JSON.stringify(aliases));
+
+  // The rows carry their sealed values, as every production roster row does since the backfill
+  // (0 unsealed names in prod on 2026-10-29): since step 15's P4 the vault reads them from
+  // `name_enc` alone, so a plaintext-only row would be part_not_found.
   async function part(name: string, aliases: string[]): Promise<string> {
     const id = randomUUID();
+    const nameEnc = sealText(keys, { table: "parts", column: "name" }, name);
     await sql`
-      insert into public.parts (id, user_id, name, canonical_name, role_category, name_aliases, frequency)
-      values (${id}, ${fx.userId}, ${name}, public.canonicalize_part_name(${name}), 'MANAGER', ${aliases}, 1)
+      insert into public.parts (id, user_id, name, canonical_name, role_category, name_aliases, frequency, name_enc, name_bidx, name_aliases_enc, key_version)
+      values (${id}, ${fx.userId}, ${name}, public.canonicalize_part_name(${name}), 'MANAGER', ${aliases}, 1,
+              ${nameEnc}, ${nameBlindIndex(keys, "parts.name", name)}, ${sealedAliases("parts", aliases)}, 1)
     `;
     return id;
   }
 
   async function person(name: string, aliases: string[], relationship: string | null): Promise<string> {
     const id = randomUUID();
+    const nameEnc = sealText(keys, { table: "persons", column: "name" }, name);
+    const relationshipEnc = relationship === null ? null : sealText(keys, { table: "persons", column: "relationship" }, relationship);
     await sql`
-      insert into public.persons (id, user_id, name, canonical_name, name_aliases, relationship, frequency)
-      values (${id}, ${fx.userId}, ${name}, public.canonicalize_part_name(${name}), ${aliases}, ${relationship}, 1)
+      insert into public.persons (id, user_id, name, canonical_name, name_aliases, relationship, frequency, name_enc, name_bidx, name_aliases_enc, relationship_enc, key_version)
+      values (${id}, ${fx.userId}, ${name}, public.canonicalize_part_name(${name}), ${aliases}, ${relationship}, 1,
+              ${nameEnc}, ${nameBlindIndex(keys, "persons.name", name)}, ${sealedAliases("persons", aliases)}, ${relationshipEnc}, 1)
     `;
     return id;
   }
@@ -147,9 +165,43 @@ describeDb("the vault's name edits go through sealed against the real RPCs", () 
     expect(logs).toEqual([]);
     const [row] = await sql<(NameRow & { summary_enc: Buffer })[]>`select * from public.persons where id = ${primary}`;
     expect(row?.name_aliases).toEqual(expect.arrayContaining(["Plain Sam (friend)", "Plain Sam Two (coworker)"]));
-    // The survivor keeps its name, and this one had no sealed name to keep.
-    expectSealedNames("persons", row as NameRow, { name: false });
-    expect(row?.name_enc).toBeNull();
+    // The survivor keeps its name, sealed as the fixture seeded it.
+    expectSealedNames("persons", row as NameRow);
     expect(openText(keys, { table: "persons", column: "summary" }, row?.summary_enc as Buffer)).toBe("a summary");
+  });
+
+  it("confirms a suggestion into a part sealed under an older live key version (Copilot on #1253)", async () => {
+    // The part was sealed before a rotation; the suggestion after it, under version 2.
+    const existing = await part("Plain Critic", []);
+    const v2 = KeySet.fromDek(Uint8Array.from({ length: 32 }, (_, i) => 255 - i), fx.userId, 2);
+    const entry = randomUUID();
+    await sql`insert into public.entries (id, user_id, status, transcript) values (${entry}, ${fx.userId}, 'enriched', 'a take')`;
+    const [imp] = await sql<{ id: string }[]>`
+      insert into public.entry_imports (user_id, source_kind, entry_count) values (${fx.userId}, 'journal_export', 1) returning id
+    `;
+    const [run] = await sql<{ id: string }[]>`
+      insert into public.part_suggestion_runs (user_id, source_kind, import_id, entry_count, extractor_version)
+      values (${fx.userId}, 'journal_export', ${imp!.id}, 1, 'test') returning id
+    `;
+    const [suggestion] = await sql<{ id: string }[]>`
+      insert into public.part_suggestions (run_id, user_id, source_kind, name, canonical_name, role_category, description,
+                                           evidence, confidence, status, name_enc, name_bidx, description_enc, key_version)
+      values (${run!.id}, ${fx.userId}, 'journal_export', 'Plain Critic', 'plain_critic', 'MANAGER', 'a synthetic description',
+              ${JSON.stringify([{ entry_id: entry, quote: "plain quote" }])}::text::jsonb, 0.9, 'open',
+              ${sealText(v2, { table: "part_suggestions", column: "name" }, "Plain Critic")},
+              ${nameBlindIndex(v2, "part_suggestions.name", "Plain Critic")},
+              ${sealText(v2, { table: "part_suggestions", column: "description" }, "a synthetic description")}, 2)
+      returning id
+    `;
+
+    const result = await call(actions({ rotated: v2 }).confirmPartSuggestion, suggestion!.id, {});
+
+    expect(result).toEqual({ id: existing });
+    expect(logs).toEqual([]);
+    const [row] = await sql<{ key_version: number; name_enc: Buffer }[]>`select key_version, name_enc from public.parts where id = ${existing}`;
+    expect(row?.key_version).toBe(1);
+    expect(openText(keys, { table: "parts", column: "name" }, row!.name_enc)).toBe("Plain Critic");
+    const [link] = await sql<{ n: number }[]>`select count(*)::int as n from public.entry_parts where entry_id = ${entry} and part_id = ${existing}`;
+    expect(link?.n).toBe(1);
   });
 });

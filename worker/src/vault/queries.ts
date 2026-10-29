@@ -19,36 +19,35 @@
 import type { RowShape } from "./codec.ts";
 import { type CursorKind, type CursorValues, isCursorTimestamp, isCursorUuid } from "./cursor.ts";
 
-// GOO-1034 PR1: every content column's `_enc` sibling and the row's key_version ride along, so the
-// sealed codec opens a sealed-only value; the codec drops them from what a route returns.
+// GOO-1034 PR1: every content column rides as its `_enc` sibling with the row's key_version, and
+// the sealed codec opens it; the codec drops both from what a route returns. Since goodparts-b7f
+// (step 15, P4) no list names a plaintext content column or a stored canonical name: M1 revokes
+// them from `authenticated`, and select-columns.test.ts holds every list here to that set.
 export const ENTRIES_SELECT =
-  "id,transcript,transcript_enc,cleaned_transcript,cleaned_transcript_enc,status,analysis_error,title,title_enc," +
-  "mood_primary,mood_primary_enc,themes,themes_enc,summary,summary_enc,reflection,reflection_enc,key_version," +
+  "id,transcript_enc,cleaned_transcript_enc,status,analysis_error,title_enc," +
+  "mood_primary_enc,themes_enc,summary_enc,reflection_enc,key_version," +
   "created_at,updated_at,occurred_at,source,subject_kind,subject_id,client_submit_key,audio_object_key,deleting_at," +
-  "entry_parts(parts(role_category,name,name_enc,key_version))," +
-  "letter_kind,letter_part_id,letter_person_id,letter_addressee_name,letter_addressee_name_enc";
+  "entry_parts(parts(role_category,name_enc,key_version))," +
+  "letter_kind,letter_part_id,letter_person_id,letter_addressee_name_enc";
 
 export const ENTRY_DETAIL_SELECT =
-  `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name,name_enc,role_category,quote,quote_enc,sentiment,key_version),` +
-  "person_rows:entry_persons(person_id,name,name_enc,context,context_enc,key_version,persons(name,name_enc,key_version))";
+  `${ENTRIES_SELECT},part_rows:entry_parts(part_id,name_enc,role_category,quote_enc,sentiment_enc,key_version),` +
+  "person_rows:entry_persons(person_id,name_enc,context_enc,key_version,persons(name_enc,key_version))";
 
 export const PARTS_SELECT =
-  "id,name,name_enc,canonical_name,role_category,description,description_enc,summary,summary_enc,key_version," +
-  "frequency,color,first_seen,last_seen";
+  "id,name_enc,role_category,description_enc,summary_enc,key_version,frequency,color,first_seen,last_seen";
 
 export const PERSONS_SELECT =
-  "id,name,name_enc,canonical_name,relationship,relationship_enc,kind,valence,frequency,summary,summary_enc," +
-  "key_version,first_mentioned,last_mentioned";
+  "id,name_enc,relationship_enc,kind,valence_enc,frequency,summary_enc,key_version,first_mentioned,last_mentioned";
 
-export const PROMPTS_SELECT =
-  "id,type,text,text_enc,target_kind,target_id,target_id_2,payload,payload_enc,key_version,priority,created_at";
+export const PROMPTS_SELECT = "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
 
 /** journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. */
-export const APPEARANCES_SELECT = "entry_id,quote,quote_enc,sentiment,stance,created_at,key_version,entries!inner(source,occurred_at)";
-export const APPEARANCE_SHAPE: RowShape = { table: "entry_parts", text: ["quote"] };
+export const APPEARANCES_SELECT = "entry_id,quote_enc,sentiment_enc,stance,created_at,key_version,entries!inner(source,occurred_at)";
+export const APPEARANCE_SHAPE: RowShape = { table: "entry_parts", text: ["quote"], json: ["sentiment"] };
 
 /** journalLibrary.ts loadMentionAppearances: where a person was mentioned, newest first. */
-export const PERSON_APPEARANCES_SELECT = "entry_id,context,context_enc,key_version,created_at";
+export const PERSON_APPEARANCES_SELECT = "entry_id,context_enc,key_version,created_at";
 export const PERSON_APPEARANCE_SHAPE: RowShape = { table: "entry_persons", text: ["context"] };
 
 /**
@@ -58,20 +57,18 @@ export const PERSON_APPEARANCE_SHAPE: RowShape = { table: "entry_persons", text:
  * attaches them in the embed's shape (GOO-1165).
  */
 export const FINDINGS_SELECT =
-  "id,created_at,occurred_at,source,reflection,reflection_enc,key_version,subject_kind,subject_id," +
-  "entry_parts(part_id,parts(name,name_enc,key_version,first_seen))," +
-  "entry_persons(person_id,persons(name,name_enc,key_version,first_mentioned))";
+  "id,created_at,occurred_at,source,reflection_enc,key_version,subject_kind,subject_id," +
+  "entry_parts(part_id,parts(name_enc,key_version,first_seen))," +
+  "entry_persons(person_id,persons(name_enc,key_version,first_mentioned))";
 
 /** journalLetters.ts LETTER_SELECT: the letters addressed to a part or a person. */
 export const LETTERS_SELECT =
-  "id,created_at,title,title_enc,key_version,letter_kind,letter_part_id,letter_person_id," +
-  "letter_addressee_name,letter_addressee_name_enc";
+  "id,created_at,title_enc,key_version,letter_kind,letter_part_id,letter_person_id,letter_addressee_name_enc";
 export const LETTER_SHAPE: RowShape = { table: "entries", text: ["title", "letter_addressee_name"] };
 
 /** journalImports.ts: a run's suggestions, open and confirmed, by confidence. */
 export const SUGGESTIONS_SELECT =
-  "id,run_id,name,name_enc,role_category,description,description_enc,evidence,evidence_enc,key_version," +
-  "existing_part_id,status,confidence";
+  "id,run_id,name_enc,role_category,description_enc,evidence_enc,key_version,existing_part_id,status,confidence";
 export const SUGGESTION_SHAPE: RowShape = { table: "part_suggestions", text: ["name", "description"], json: ["evidence"] };
 
 /**
@@ -79,14 +76,52 @@ export const SUGGESTION_SHAPE: RowShape = { table: "part_suggestions", text: ["n
  * from, for the candidates the delete named. The description is read only to answer whether there
  * is one; its text never leaves the vault.
  */
-export const REVIEW_PARTS_SELECT =
-  "id,name,name_enc,description,description_enc,key_version,description_set_by,description_model_written_at";
+export const REVIEW_PARTS_SELECT = "id,name_enc,description_enc,key_version,description_set_by,description_model_written_at";
 export const REVIEW_PART_SHAPE: RowShape = { table: "parts", text: ["name", "description"] };
-export const REVIEW_PERSONS_SELECT = "id,name,name_enc,name_aliases,name_aliases_enc,key_version,kind,relationship_set_by";
+export const REVIEW_PERSONS_SELECT = "id,name_enc,name_aliases_enc,key_version,kind,relationship_set_by";
 export const REVIEW_PERSON_SHAPE: RowShape = { table: "persons", text: ["name"], json: ["name_aliases"] };
 
 /** journalImports.ts: the runs' state (a view, no content). */
 export const SUGGESTION_RUNS_SELECT = "run_id,state,entry_count,open_count,created_at,dismissed_at,source_kind";
+
+/** writes.ts storedName: a roster row's name, resealed as a letter's addressee. */
+export const ROSTER_NAME_SELECT = "name_enc,key_version";
+/** writes.ts takeUnderKey: the state of the take a client key or audio path names. No content. */
+export const TAKE_SELECT = "status,letter_kind,key_version";
+/** writes.ts setPersonRelationship: the person's key version. */
+export const PERSON_VERSION_SELECT = "key_version";
+/** name-edits.ts readParts / readPersons: what a name edit's sealed form is built from. */
+export const EDIT_PARTS_SELECT = "id,name_enc,name_aliases_enc,key_version";
+export const EDIT_PERSONS_SELECT = "id,name_enc,name_aliases_enc,relationship_enc,key_version";
+/** name-edits.ts confirmPartSuggestion: the suggestion the part is made from. */
+export const SUGGESTION_CONFIRM_SELECT = "id,name_enc,description_enc,key_version";
+
+/**
+ * Every select the vault sends PostgREST as the caller, with its root table: the set the M1 guards
+ * parse (select-columns.ts). A new select belongs here, or the guards do not see it.
+ */
+export const VAULT_SELECTS: ReadonlyArray<{ readonly name: string; readonly table: string; readonly select: string }> = [
+  { name: "ENTRIES_SELECT", table: "entries", select: ENTRIES_SELECT },
+  { name: "ENTRY_DETAIL_SELECT", table: "entries", select: ENTRY_DETAIL_SELECT },
+  { name: "PARTS_SELECT", table: "parts", select: PARTS_SELECT },
+  { name: "PERSONS_SELECT", table: "persons", select: PERSONS_SELECT },
+  { name: "PROMPTS_SELECT", table: "prompts", select: PROMPTS_SELECT },
+  { name: "APPEARANCES_SELECT", table: "entry_parts", select: APPEARANCES_SELECT },
+  { name: "PERSON_APPEARANCES_SELECT", table: "entry_persons", select: PERSON_APPEARANCES_SELECT },
+  { name: "FINDINGS_SELECT", table: "entries", select: FINDINGS_SELECT },
+  { name: "LETTERS_SELECT", table: "entries", select: LETTERS_SELECT },
+  { name: "SUGGESTIONS_SELECT", table: "part_suggestions", select: SUGGESTIONS_SELECT },
+  { name: "REVIEW_PARTS_SELECT", table: "parts", select: REVIEW_PARTS_SELECT },
+  { name: "REVIEW_PERSONS_SELECT", table: "persons", select: REVIEW_PERSONS_SELECT },
+  { name: "SUGGESTION_RUNS_SELECT", table: "part_suggestion_run_status", select: SUGGESTION_RUNS_SELECT },
+  { name: "ROSTER_NAME_SELECT (parts)", table: "parts", select: ROSTER_NAME_SELECT },
+  { name: "ROSTER_NAME_SELECT (persons)", table: "persons", select: ROSTER_NAME_SELECT },
+  { name: "TAKE_SELECT", table: "entries", select: TAKE_SELECT },
+  { name: "PERSON_VERSION_SELECT", table: "persons", select: PERSON_VERSION_SELECT },
+  { name: "EDIT_PARTS_SELECT", table: "parts", select: EDIT_PARTS_SELECT },
+  { name: "EDIT_PERSONS_SELECT", table: "persons", select: EDIT_PERSONS_SELECT },
+  { name: "SUGGESTION_CONFIRM_SELECT", table: "part_suggestions", select: SUGGESTION_CONFIRM_SELECT },
+];
 
 /** Content columns, for the codec. Names, quotes and every free-text field count. */
 const PART_NAME: RowShape = { table: "parts", text: ["name"] };
@@ -106,7 +141,7 @@ export const ENTRY_SHAPE: RowShape = {
   json: ["themes"],
   embeds: {
     entry_parts: { table: "entry_parts", embeds: { parts: PART_NAME } },
-    part_rows: { table: "entry_parts", text: ["name", "quote"] },
+    part_rows: { table: "entry_parts", text: ["name", "quote"], json: ["sentiment"] },
     person_rows: {
       table: "entry_persons",
       text: ["name", "context"],
@@ -115,14 +150,21 @@ export const ENTRY_SHAPE: RowShape = {
   },
 };
 
+/**
+ * The stored canonical_name is revoked with the plaintext (M1); the app still reads one on a part
+ * and a person (mappers.ts), so the codec derives it from the opened name (`canonicalNameOf`).
+ */
 export const PART_SHAPE: RowShape = {
   table: "parts",
-  text: ["name", "canonical_name", "description", "summary"],
+  text: ["name", "description", "summary"],
+  canonicalNameOf: "name",
 };
 
 export const PERSON_SHAPE: RowShape = {
   table: "persons",
-  text: ["name", "canonical_name", "relationship", "summary"],
+  text: ["name", "relationship", "summary"],
+  json: ["valence"],
+  canonicalNameOf: "name",
 };
 
 export const INSIGHT_SHAPE: RowShape = {

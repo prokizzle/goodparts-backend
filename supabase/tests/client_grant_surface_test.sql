@@ -307,7 +307,7 @@ select set_eq(
        -- GOO-1145: the sealed forms of the part name edits, for the vault's routes (PR4c).
        ('rename_part_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea[],text[])', 'authenticated'),
        ('merge_parts_sealed(uuid,uuid,text,text,integer,bytea,bytea,bytea[],bytea,bytea[],bytea,bytea,text[],text)', 'authenticated'),
-       ('confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)', 'authenticated'),
+       ('confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea)', 'authenticated'),
        -- GOO-1034 PR0: the reads the vault needs that RLS cannot serve; called by the vault's routes (PR1).
        ('vault_insights(integer,timestamp with time zone,uuid)', 'authenticated'),
        ('vault_insight(uuid)',                               'authenticated'),

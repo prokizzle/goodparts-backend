@@ -15,7 +15,7 @@
 --   * the entry_parts row carries quote_enc and key_version.
 -- Synthetic names and ids only (GOO-943).
 begin;
-select plan(31);
+select plan(35);
 
 create function pg_temp.blob(p_version int, p_seed text default 'ab')
 returns bytea language sql immutable as $$
@@ -52,13 +52,13 @@ insert into public.entries (id, user_id, transcript, status) values
 
 select ok(
   not has_function_privilege('authenticated',
-    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea)', 'execute')
+    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea,bytea)', 'execute')
   and not has_function_privilege('anon',
-    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea)', 'execute'),
+    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea,bytea)', 'execute'),
   'no client role may call reconcile_part_v2');
 select ok(
   not has_function_privilege('service_role',
-    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea)', 'execute'),
+    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea,bytea)', 'execute'),
   'nor may service_role (GOO-1152): the worker connects as postgres, which owns it');
 
 -- ---- A new part ------------------------------------------------------------------------------
@@ -209,6 +209,44 @@ select has_index('public', 'part_suggestions', 'part_suggestions_run_name_bidx_k
 select ok(
   (select indisunique from pg_index where indexrelid = 'public.part_suggestions_run_name_bidx_key'::regclass),
   'it is unique');
+
+-- goodparts-b7f: a new part sealed by the worker stores its alias list sealed too; an existing part's
+-- list is untouched, and the plaintext path stores none. The old 14-argument call still binds.
+create temporary table _b7f on commit drop as
+  select r.part_id, r.created
+    from public.reconcile_part_v2(
+      'c1031000-0000-0000-0000-0000000000a1', 'c1031000-0000-0000-0000-000000000e01', 'Plain Wisteria',
+      'MANAGER'::public.role_category, null, 0.5, null, 'observing',
+      1, pg_temp.bidx(9101), array[pg_temp.bidx(9101)], pg_temp.blob(1, '91'), null, null,
+      pg_temp.blob(1, '92')) r;
+select ok(
+  (select b.created and p.name_aliases_enc = pg_temp.blob(1, '92') and p.key_version = 1
+     from _b7f b join public.parts p on p.id = b.part_id),
+  'a new sealed part stores its sealed alias list');
+select is(
+  (select p.name_aliases_enc
+     from public.reconcile_part_v2(
+       'c1031000-0000-0000-0000-0000000000a1', 'c1031000-0000-0000-0000-000000000e01', 'Plain Wisteria',
+       'MANAGER'::public.role_category, null, 0.5, null, 'observing',
+       1, pg_temp.bidx(9101), array[pg_temp.bidx(9101)], pg_temp.blob(1, '91'), null, null,
+       pg_temp.blob(1, '93')) r
+     join public.parts p on p.id = r.part_id),
+  pg_temp.blob(1, '92'),
+  'a matched part keeps the list it has');
+select is(
+  (select p.name_aliases_enc
+     from public.reconcile_part_v2(
+       'c1031000-0000-0000-0000-0000000000a1', 'c1031000-0000-0000-0000-000000000e01', 'Plain Yarrow',
+       'MANAGER'::public.role_category, null, 0.5, null, 'observing',
+       null, null, null, null, null, null, pg_temp.blob(1, '94')) r
+     join public.parts p on p.id = r.part_id),
+  null,
+  'the plaintext path stores no sealed list');
+
+select ok(
+  position('private.assert_bidxs_cover_live(p_user_id, p_name_bidxs)' in pg_get_functiondef(
+    'public.reconcile_part_v2(uuid,uuid,text,public.role_category,text,numeric,text,text,integer,bytea,bytea[],bytea,bytea,bytea,bytea)'::regprocedure)) > 0,
+  'the new signature keeps GOO-1136 PR3''s check of every live version''s index');
 
 select * from finish();
 rollback;

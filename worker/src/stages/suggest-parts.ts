@@ -116,6 +116,8 @@ const CONFIRMED_LISTS = {
 /** The sealed values reconcile_part_v2 takes and returns, and the copy entry_parts gets. */
 const PART_NAME_FIELD = { table: "parts", column: "name" } as const;
 const ENTRY_PART_NAME_FIELD = { table: "entry_parts", column: "name" } as const;
+/** The list a part created here would take, sealed (goodparts-b7f): only when the part was deleted meanwhile. */
+const PART_ALIASES_FIELD = { table: "parts", column: "name_aliases" } as const;
 const ENTRY_PART_QUOTE_FIELD = { table: "entry_parts", column: "quote" } as const;
 const PART_TRIGGERS_FIELD = { table: "parts", column: "triggers" } as const;
 const PART_BELIEFS_FIELD = { table: "parts", column: "beliefs" } as const;
@@ -362,7 +364,8 @@ async function reconcileConfirmed(
       ${keys.version}::int, ${keys.bidx("parts.name", part.name)}::bytea,
       array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
       ${keys.sealText(PART_NAME_FIELD, part.name)}::bytea, null,
-      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, draft.quote)}::bytea
+      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, draft.quote)}::bytea,
+      ${keys.sealText(PART_ALIASES_FIELD, "[]")}::bytea
     )
   `;
   return rows[0];

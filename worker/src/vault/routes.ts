@@ -44,6 +44,7 @@ import { type CursorKind, decodeCursor, encodeCursor } from "./cursor.ts";
 import { invalidRequest, VaultHttpError } from "./errors.ts";
 import { openExport } from "./export.ts";
 import { maxBodyBytesFor, parseLimit, type VaultLimiters, vaultPathname } from "./limits.ts";
+import type { SealOwner } from "./sealed-call.ts";
 import type { VaultLog, VaultReport } from "./log.ts";
 import type { PostgrestClient } from "./postgrest.ts";
 import {
@@ -121,6 +122,11 @@ export interface VaultDeps {
   readonly log: VaultLog;
   /** Reports a plaintext fallback to Sentry by code (name-edits.ts). Defaults to nothing. */
   readonly report?: VaultReport;
+  /**
+   * Seals the caller's pending rows when a name edit needs one the sweep has not reached
+   * (goodparts-b7f, sealed-call.ts readSealed). The worker passes sealUser; absent, nothing is sealed.
+   */
+  readonly sealOwner?: SealOwner;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -195,7 +201,14 @@ export function createVaultHandler(deps: VaultDeps): VaultHandler {
   const loadKeys = deps.nameKeys ?? ((userId: string) => loadNameKeys(userId));
   const report = deps.report ?? (() => {});
   const writes = createWriteActions({ postgrest, codec, opener: exportCodec, loadKeys, log: deps.log, report });
-  const names = createNameEditActions({ postgrest, opener: exportCodec, loadKeys, log: deps.log, report });
+  const names = createNameEditActions({
+    postgrest,
+    opener: exportCodec,
+    loadKeys,
+    log: deps.log,
+    report,
+    ...(deps.sealOwner ? { sealOwner: deps.sealOwner } : {}),
+  });
   const reads = createReadActions(postgrest, codec);
 
   function list<K extends CursorKind>(query: ListQuery<K>): Action {

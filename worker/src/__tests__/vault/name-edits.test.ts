@@ -10,9 +10,11 @@ import { createVaultHandler, type VaultResponse } from "../../vault/routes.ts";
 import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SESSION_A, SUPABASE_URL, USER_A } from "./helpers.ts";
 
 /**
- * The vault's name-edit routes (GOO-1145 PR4c). Each sends the plaintext and, with keys, the sealed
- * forms under the row's own version; a stale refusal is read and tried once more, then sent as
- * plaintext through the RPC's twin. Synthetic names only.
+ * The vault's name-edit routes (GOO-1145 PR4c). Each sends the plaintext and the sealed forms under
+ * the row's own version; a stale refusal is read and tried once more, then refused. Since step 15's
+ * P4 (goodparts-b7f) there is no plaintext twin, and the rows are read from their sealed values: the
+ * rig's codec passes the fixture's plaintext through where a sealed codec would open `name_enc`.
+ * Synthetic names only.
  */
 
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln";
@@ -93,8 +95,9 @@ const isTable = (req: RecordedRequest, table: string) => req.url.pathname === `/
 const part = (id: string, name: string, aliases: string[] = [], key_version: number | null = null) => ({
   id,
   name,
-  canonical_name: name.toLowerCase().replaceAll(" ", "_"),
+  name_enc: null,
   name_aliases: aliases,
+  name_aliases_enc: null,
   key_version,
 });
 const renamed = (id: string, collisionKey: string) => [{ id, canonical_name: "x", collision: false, [collisionKey]: null }];
@@ -152,15 +155,36 @@ describe("POST /vault/v1/parts/:id/rename", () => {
     expect(a.p_name_bidx).toBe(hex(nameBlindIndex(v1, "parts.name", "Plain Rowan Two")));
   });
 
-  it("without keys, calls rename_part with the plaintext alone and reads nothing", async () => {
-    const { post, requests } = rig({
-      keys: "off",
-      answer: (req) => (isRpc(req, "rename_part") ? { status: 200, body: renamed(PART, "collision_part_id") } : undefined),
+  it("refuses 503 for a row under a version the keyring cannot give, logged and reported (Copilot on #1253)", async () => {
+    const { post, requests, logs, reports } = rig({
+      answer: (req) => (isTable(req, "parts") ? { status: 200, body: [part(PART, "Plain Rowan", [], 3)] } : undefined),
     });
     const res = await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" });
-    expect(res.status).toBe(200);
-    expect(requests.map((r) => r.url.pathname)).toEqual(["/rest/v1/rpc/rename_part"]);
-    expect(args(requests[0] as RecordedRequest)).toEqual({ p_part_id: PART, p_name: "Plain Rowan Two" });
+    expect(res.status).toBe(503);
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(rpcs(requests)).toEqual([]);
+    expect(logs).toContainEqual({ event: "name_edit_sealed_refused", uid: USER_A, code: "keys_unavailable" });
+    expect(reports).toEqual([{ code: "keys_unavailable" }]);
+  });
+
+  it("passes on a transport 503 from PostgREST as it is, not as a key failure", async () => {
+    const { post, logs, reports } = rig({
+      answer: (req) => (isTable(req, "parts") ? { status: 503, body: { message: "upstream" } } : undefined),
+    });
+    const res = await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" });
+    expect(res.status).toBe(503);
+    expect(logs.filter((l) => l.code === "keys_unavailable")).toEqual([]);
+    expect(reports).toEqual([]);
+  });
+
+  it("without keys, refuses 503 and reads nothing: no plaintext twin (step 15, P4)", async () => {
+    const { post, requests, logs, reports } = rig({ keys: "off" });
+    const res = await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" });
+    expect(res.status).toBe(503);
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(requests).toEqual([]);
+    expect(logs).toContainEqual({ event: "name_edit_sealed_refused", uid: USER_A, code: "keys_unavailable" });
+    expect(reports).toEqual([{ code: "keys_unavailable" }]);
   });
 
   it("reads again after a stale refusal, and succeeds sealed", async () => {
@@ -186,18 +210,19 @@ describe("POST /vault/v1/parts/:id/rename", () => {
     expect(reports).toEqual([]);
   });
 
-  it("goes plaintext through rename_part after two stale refusals, logged and reported by code only", async () => {
+  it("refuses with the second stale after two sealed attempts, logged and reported by code only; no twin", async () => {
     const { post, requests, logs, reports, loaded } = rig({
       answer: (req) => {
         if (isTable(req, "parts")) return { status: 200, body: [part(PART, "Plain Rowan", [], 2)] };
         if (isRpc(req, "rename_part_sealed")) return refusal("stale_key_version");
-        if (isRpc(req, "rename_part")) return { status: 200, body: renamed(PART, "collision_part_id") };
         return undefined;
       },
     });
-    expect((await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" })).status).toBe(200);
-    expect(rpcs(requests).map(rpcName)).toEqual(["rename_part_sealed", "rename_part_sealed", "rename_part"]);
-    expect(logs).toEqual([{ event: "name_edit_plaintext_fallback", uid: USER_A, code: "stale_key_version" }]);
+    const res = await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" });
+    expect(res.status).toBe(409);
+    expect(json(res)).toEqual({ error: "stale_key_version" });
+    expect(rpcs(requests).map(rpcName)).toEqual(["rename_part_sealed", "rename_part_sealed"]);
+    expect(logs).toEqual([{ event: "name_edit_sealed_refused", uid: USER_A, code: "stale_key_version" }]);
     expect(reports).toEqual([{ code: "stale_key_version" }]);
     expect(loaded[0]?.at(1)).toBeNull();
   });
@@ -216,13 +241,12 @@ describe("POST /vault/v1/parts/:id/rename", () => {
     expect(rpcs(requests).map(rpcName)).toEqual(["rename_part_sealed"]);
   });
 
-  it("a part it cannot read goes to rename_part, which answers for it", async () => {
-    const { post, requests } = rig({
-      answer: (req) => (isRpc(req, "rename_part") ? { status: 500, body: { code: "P0002", message: "part_not_found" } } : undefined),
-    });
+  it("a part it cannot read is refused part_not_found, as the RPC would; no twin", async () => {
+    const { post, requests } = rig();
     const res = await post(`/vault/v1/parts/${PART}/rename`, { name: "Plain Rowan Two" });
     expect(res.status).toBe(404);
-    expect(rpcs(requests).map(rpcName)).toEqual(["rename_part"]);
+    expect(json(res)).toEqual({ error: "part_not_found" });
+    expect(rpcs(requests)).toEqual([]);
   });
 
   it("refuses an empty or uncanonicalizable name with the RPC's codes, before any call", async () => {
@@ -316,19 +340,11 @@ describe("POST /vault/v1/parts/:id/merge", () => {
     expect(requests).toEqual([]);
   });
 
-  it("without keys, calls merge_parts with the plaintext alone", async () => {
-    const { post, requests } = rig({
-      keys: "off",
-      answer: (req) => (isRpc(req, "merge_parts") ? { status: 200, body: PART } : undefined),
-    });
-    await post(`/vault/v1/parts/${PART}/merge`, { secondary_id: OTHER, description: "d" });
-    expect(rpcs(requests).map(rpcName)).toEqual(["merge_parts"]);
-    expect(args(requests[0] as RecordedRequest)).toEqual({
-      p_primary_part_id: PART,
-      p_secondary_part_id: OTHER,
-      p_name: null,
-      p_description: "d",
-    });
+  it("without keys, refuses 503 and calls nothing", async () => {
+    const { post, requests } = rig({ keys: "off" });
+    const res = await post(`/vault/v1/parts/${PART}/merge`, { secondary_id: OTHER, description: "d" });
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(requests).toEqual([]);
   });
 });
 
@@ -365,16 +381,59 @@ describe("POST /vault/v1/part-suggestions/:id/confirm", () => {
     expect(a.p_description_enc).toBeNull();
   });
 
-  it("a suggestion it cannot read goes to confirm_part_suggestion", async () => {
-    const { post, requests } = rig({
-      answer: (req) =>
-        isRpc(req, "confirm_part_suggestion") ? { status: 500, body: { code: "P0002", message: "suggestion_not_found" } } : undefined,
+  const suggestionRow = { status: 200, body: [{ id: SUGGESTION, name: "Plain Fern", description: null }] };
+
+  it("tries the older live version when the part it lands on was sealed before a rotation", async () => {
+    const { post, requests, logs } = rig({
+      answer: (req) => {
+        if (isTable(req, "part_suggestions")) return suggestionRow;
+        if (isRpc(req, "confirm_part_suggestion_sealed")) {
+          return args(req).p_key_version === 1 ? { status: 200, body: PART } : refusal("stale_key_version");
+        }
+        return undefined;
+      },
     });
+    expect(json(await post(`/vault/v1/part-suggestions/${SUGGESTION}/confirm`, {}))).toEqual({ id: PART });
+    const versions = rpcs(requests).map((r) => args(r).p_key_version);
+    expect(versions).toEqual([2, 1]);
+    const underV1 = args(rpcs(requests)[1] as RecordedRequest);
+    expect(openText(v1, { table: "parts", column: "name" }, bytes(underV1.p_name_enc))).toBe("Plain Fern");
+    expect(underV1.p_name_bidx).toBe(hex(nameBlindIndex(v1, "parts.name", "Plain Fern")));
+    expect(logs).toEqual([]);
+  });
+
+  it("passes on stale_key_version when every live version is stale twice: a race, retried once", async () => {
+    const { post, requests, logs } = rig({
+      answer: (req) => {
+        if (isTable(req, "part_suggestions")) return suggestionRow;
+        if (isRpc(req, "confirm_part_suggestion_sealed")) return refusal("stale_key_version");
+        return undefined;
+      },
+    });
+    const res = await post(`/vault/v1/part-suggestions/${SUGGESTION}/confirm`, {});
+    expect(json(res)).toEqual({ error: "stale_key_version" });
+    expect(rpcs(requests).map((r) => args(r).p_key_version)).toEqual([2, 1, 2, 1]);
+    expect(logs).toEqual([{ event: "name_edit_sealed_refused", uid: USER_A, code: "stale_key_version" }]);
+  });
+
+  it("stops at a refusal that is not a stale version, without trying the older one", async () => {
+    const { post, requests } = rig({
+      answer: (req) => {
+        if (isTable(req, "part_suggestions")) return suggestionRow;
+        if (isRpc(req, "confirm_part_suggestion_sealed")) return refusal("suggestion_not_open");
+        return undefined;
+      },
+    });
+    expect(json(await post(`/vault/v1/part-suggestions/${SUGGESTION}/confirm`, {}))).toEqual({ error: "suggestion_not_open" });
+    expect(rpcs(requests).map((r) => args(r).p_key_version)).toEqual([2]);
+  });
+
+  it("a suggestion it cannot read is refused suggestion_not_found; no twin", async () => {
+    const { post, requests } = rig();
     const res = await post(`/vault/v1/part-suggestions/${SUGGESTION}/confirm`, { name: "Plain Gorse" });
     expect(json(res)).toEqual({ error: "suggestion_not_found" });
     expect(res.status).toBe(404);
-    expect(rpcs(requests).map(rpcName)).toEqual(["confirm_part_suggestion"]);
-    expect(args(rpcs(requests)[0] as RecordedRequest)).toEqual({ p_suggestion_id: SUGGESTION, p_name: "Plain Gorse" });
+    expect(rpcs(requests)).toEqual([]);
   });
 
   it("refuses a blank given name", async () => {
@@ -470,13 +529,11 @@ describe("POST /vault/v1/persons/:id/merge", () => {
     expect(reports).toEqual([]);
   });
 
-  it("without keys, calls merge_persons", async () => {
-    const { post, requests } = rig({
-      keys: "off",
-      answer: (req) => (isRpc(req, "merge_persons") ? { status: 200, body: PERSON } : undefined),
-    });
-    await post(`/vault/v1/persons/${PERSON}/merge`, { secondary_id: OTHER });
-    expect(args(requests[0] as RecordedRequest)).toEqual({ p_primary_person_id: PERSON, p_secondary_person_id: OTHER, p_summary: null });
+  it("without keys, refuses 503 and calls nothing", async () => {
+    const { post, requests } = rig({ keys: "off" });
+    const res = await post(`/vault/v1/persons/${PERSON}/merge`, { secondary_id: OTHER });
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(requests).toEqual([]);
   });
 });
 

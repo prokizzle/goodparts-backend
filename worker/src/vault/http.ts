@@ -12,6 +12,7 @@ import type http from "node:http";
 import { createRemoteJWKSet, type JWTVerifyGetKey } from "jose";
 import { createTokenVerifier, jwksUrl } from "./auth.ts";
 import { isSealingEnabled } from "../sealing/enabled.ts";
+import type { NameKeys } from "../sealing/name-keys.ts";
 import { sharedKeyring } from "../sealing/shared-keyring.ts";
 import { exportCodecFor } from "./codec.ts";
 import { countingCodec, DecryptVolume, type PublishVolume, startDecryptVolumePublisher } from "./decrypt-volume.ts";
@@ -31,6 +32,7 @@ import { defaultVaultLog, type VaultLog, type VaultReport } from "./log.ts";
 import { createCloudWatchPublisher } from "./metrics.ts";
 import { PostgrestClient } from "./postgrest.ts";
 import { createVaultHandler, type VaultHead, type VaultResponse } from "./routes.ts";
+import type { SealOwner } from "./sealed-call.ts";
 
 export type VaultNodeHandler = (req: http.IncomingMessage, res: http.ServerResponse) => void;
 
@@ -45,6 +47,10 @@ export interface VaultOverrides {
   readonly bodyLimits?: Partial<BodyLimits>;
   /** Where each minute's decrypt volume goes. Defaults to CloudWatch (metrics.ts). */
   readonly publishVolume?: PublishVolume;
+  /** The caller's keys for the writes; defaults to loadNameKeys over the process keyring. Tests inject a ring. */
+  readonly nameKeys?: (userId: string) => Promise<NameKeys>;
+  /** Seals a caller's pending rows for a name edit (goodparts-b7f). index.ts passes sealUser. */
+  readonly sealOwner?: SealOwner;
 }
 
 /** The address Caddy appended: the last X-Forwarded-For entry. Earlier ones are client-supplied. */
@@ -234,6 +240,8 @@ export function createVaultFromEnv(env: VaultEnv, overrides: VaultOverrides = {}
     // GOO-1034 PR1 (step 13): every read opens sealed values while sealing is on, as the export has
     // since GOO-1153; the select lists carry the `_enc` siblings (queries.ts).
     codec: countingCodec(exportCodecFor(isSealingEnabled(), sharedKeyring), volume),
+    ...(overrides.nameKeys ? { nameKeys: overrides.nameKeys } : {}),
+    ...(overrides.sealOwner ? { sealOwner: overrides.sealOwner } : {}),
     limiters,
     now,
     log,

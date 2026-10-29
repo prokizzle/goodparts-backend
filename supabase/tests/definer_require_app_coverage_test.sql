@@ -89,7 +89,7 @@ select set_eq(
     'cancel_entry_delete(uuid,uuid)',
     'complete_web_export(text,boolean)',
     'confirm_part_suggestion(uuid,text)',
-    'confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea)',
+    'confirm_part_suggestion_sealed(uuid,text,integer,bytea,bytea,bytea[],bytea,bytea)',
     'consume_mcp_entry_read()',
     'create_visit(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid)',
     'create_visit_sealed(text,uuid,text,timestamp with time zone,timestamp with time zone,text,text,text,text,uuid,integer,bytea,bytea)',

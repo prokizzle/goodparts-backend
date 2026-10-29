@@ -117,7 +117,7 @@ describe("upsertParts with sealing off", () => {
     expect(call!.query).not.toMatch(/reconcile_part\(/);
     // The first eight arguments are reconcile_part's, in its order.
     expect(call!.values.slice(0, 8)).toEqual([USER_A, "entry-1", "The Planner", "MANAGER", "keeps lists", 0.2, "I made another list", null]);
-    expect(call!.values.slice(8)).toEqual([null, null, [], null, null, null]);
+    expect(call!.values.slice(8)).toEqual([null, null, [], null, null, null, null]);
     expect(entryPartUpdates(calls)).toHaveLength(0);
   });
 
@@ -144,6 +144,8 @@ describe("upsertParts with sealing on", () => {
     expect(openText(v1, PART_NAME, values[11] as Buffer)).toBe("The Planner");
     expect(openText(v1, PART_DESCRIPTION, values[12] as Buffer)).toBe("keeps lists");
     expect(openText(v1, ENTRY_PART_QUOTE, values[13] as Buffer)).toBe("I made another list");
+    // goodparts-b7f: a part this creates stores its (empty) alias list sealed, for the vault's next edit.
+    expect(openText(v1, { table: "parts", column: "name_aliases" }, values[14] as Buffer)).toBe("[]");
   });
 
   it("uses the opened name and description, never the plaintext beside them", async () => {
@@ -294,7 +296,7 @@ describe("upsertParts with sealing on", () => {
 
     await upsertParts(tx, USER_B, "entry-1", [detected()], [], (await sealedKeys()).forOwner(USER_B));
 
-    expect(reconcile(calls)[0]!.values.slice(8)).toEqual([null, null, [], null, null, null]);
+    expect(reconcile(calls)[0]!.values.slice(8)).toEqual([null, null, [], null, null, null, null]);
   });
 });
 

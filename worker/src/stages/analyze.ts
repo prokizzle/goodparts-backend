@@ -652,6 +652,8 @@ const PART_NAME_FIELD = { table: "parts", column: "name" } as const;
 const PART_DESCRIPTION_FIELD = { table: "parts", column: "description" } as const;
 const ENTRY_PART_NAME_FIELD = { table: "entry_parts", column: "name" } as const;
 const ENTRY_PART_QUOTE_FIELD = { table: "entry_parts", column: "quote" } as const;
+/** A new part's alias list, sealed beside its name so the vault can rename it at once (goodparts-b7f). */
+const PART_ALIASES_FIELD = { table: "parts", column: "name_aliases" } as const;
 
 type ReconciledPart = {
   part_id: string;
@@ -695,7 +697,8 @@ async function reconcilePart(
       array(select decode(h, 'hex') from unnest(${bidxs}::text[]) h),
       ${keys.sealText(PART_NAME_FIELD, written)}::bytea,
       ${keys.sealText(PART_DESCRIPTION_FIELD, p.description)}::bytea,
-      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, p.quote)}::bytea
+      ${keys.sealText(ENTRY_PART_QUOTE_FIELD, p.quote)}::bytea,
+      ${keys.sealText(PART_ALIASES_FIELD, "[]")}::bytea
     )
   `;
   return rows[0];

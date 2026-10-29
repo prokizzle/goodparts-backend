@@ -64,7 +64,8 @@ describe("GET /vault/v1/parts/:id", () => {
   it("reads one part by id and sub with the sealed siblings, 404 when none", async () => {
     const { get, requests } = rig((req) => (req.url.pathname === "/rest/v1/parts" ? { status: 200, body: [{ id: ID, name: "Plain Rowan" }] } : undefined));
     const res = await get(`/vault/v1/parts/${ID.toUpperCase()}`);
-    expect(json(res)).toEqual({ part: { id: ID, name: "Plain Rowan" } });
+    // canonical_name is derived from the opened name: the stored column is revoked with the plaintext (M1).
+    expect(json(res)).toEqual({ part: { id: ID, name: "Plain Rowan", canonical_name: "plain_rowan" } });
     expect(params(only(requests))).toEqual([
       ["select", PARTS_SELECT],
       ["id", `eq.${ID}`],
@@ -445,7 +446,7 @@ describe("the new reads take no client-controlled query", () => {
 describe("GET /vault/v1/persons/:id and /persons/:id/appearances", () => {
   it("reads one person by id and sub with the sealed siblings, 404 when none", async () => {
     const { get, requests } = rig((req) => (req.url.pathname === "/rest/v1/persons" ? { status: 200, body: [{ id: ID, name: "Plain Dana" }] } : undefined));
-    expect(json(await get(`/vault/v1/persons/${ID}`))).toEqual({ person: { id: ID, name: "Plain Dana" } });
+    expect(json(await get(`/vault/v1/persons/${ID}`))).toEqual({ person: { id: ID, name: "Plain Dana", canonical_name: "plain_dana" } });
     expect(params(only(requests))).toEqual([
       ["select", PERSONS_SELECT],
       ["id", `eq.${ID}`],

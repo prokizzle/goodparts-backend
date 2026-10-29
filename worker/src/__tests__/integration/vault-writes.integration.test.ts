@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { KeyNotFoundError } from "../../crypto/errors.ts";
-import { openText, sealText } from "../../crypto/field.ts";
+import { openText, readKeyVersion, sealText } from "../../crypto/field.ts";
 import { KeySet } from "../../crypto/keyset.ts";
 import { sql } from "../../db.ts";
 import { loadNameKeys, type NameKeyring } from "../../sealing/name-keys.ts";
-import { plaintextCodec } from "../../vault/codec.ts";
+import { createSealedCodec, plaintextCodec } from "../../vault/codec.ts";
 import { PostgrestClient } from "../../vault/postgrest.ts";
 import { createWriteActions, type WriteAction } from "../../vault/writes.ts";
 import { FIXED_DEK } from "../crypto/fakes.ts";
@@ -57,7 +57,10 @@ describeDb("the vault's writes go through sealed against the real RPCs", () => {
     return createWriteActions({
       postgrest: new PostgrestClient({ supabaseUrl: "http://127.0.0.1", anonKey: "anon", fetch: postgrestOverSql(fx.userId) }),
       codec: plaintextCodec,
-      opener: plaintextCodec,
+      // The addressee is read from the roster row's sealed name (step 15, P4), under its own version.
+      opener: createSealedCodec({
+        keysForField: async (_u: string, field: Uint8Array) => (readKeyVersion(field) === 1 ? v1 : v2),
+      } as unknown as Parameters<typeof createSealedCodec>[0]),
       loadKeys: (userId) => loadNameKeys(userId, { enabled: true, keyring: ring }),
       log: (event, fields) => logs.push({ event, ...fields }),
       report: (code) => reports.push(code),
@@ -112,8 +115,10 @@ describeDb("the vault's writes go through sealed against the real RPCs", () => {
 
   it("a letter to a roster part: the addressee SQL resolves is the one sealed", async () => {
     const partId = randomUUID();
-    await sql`insert into public.parts (id, user_id, name, canonical_name, role_category)
-              values (${partId}, ${fx.userId}, ' Plain Caretaker ', 'plain_caretaker', 'MANAGER')`;
+    // Sealed as production holds every roster row: the vault reads the addressee from `name_enc` (step 15, P4).
+    const nameEnc = sealText(v1, { table: "parts", column: "name" }, " Plain Caretaker ");
+    await sql`insert into public.parts (id, user_id, name, canonical_name, role_category, name_enc, key_version)
+              values (${partId}, ${fx.userId}, ' Plain Caretaker ', 'plain_caretaker', 'MANAGER', ${nameEnc}, 1)`;
     await call(actions().submit, {
       transcript: "dear plain caretaker you have been working so hard",
       client_key: "k3",
@@ -131,8 +136,9 @@ describeDb("the vault's writes go through sealed against the real RPCs", () => {
 
   it("an audio letter: the addressee sealed, the transcript left to the worker", async () => {
     const personId = randomUUID();
-    await sql`insert into public.persons (id, user_id, name, canonical_name, kind)
-              values (${personId}, ${fx.userId}, 'Plain Dana', 'plain_dana', 'person')`;
+    const nameEnc = sealText(v1, { table: "persons", column: "name" }, "Plain Dana");
+    await sql`insert into public.persons (id, user_id, name, canonical_name, kind, name_enc, key_version)
+              values (${personId}, ${fx.userId}, 'Plain Dana', 'plain_dana', 'person', ${nameEnc}, 1)`;
     const path = `${fx.userId}/a1.m4a`;
     await call(actions().submitAudio, { storage_path: path, letter_kind: "to_person", letter_person_id: personId });
     sealedOnly();

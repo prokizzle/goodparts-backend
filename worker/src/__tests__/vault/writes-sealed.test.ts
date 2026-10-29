@@ -10,12 +10,12 @@ import { ANON_KEY, type FakeAnswer, fakeFetch, NOW_MS, type RecordedRequest, SES
 
 /**
  * The write routes with the caller's keys (GOO-1121 11b-4): each sends its RPC's sealed form with
- * the content sealed under the row's key version, and falls back to the plaintext twin as
- * sealed-call.ts says. writes.test.ts covers the routes with keys off. Synthetic text only.
+ * the content sealed under the row's key version. Since step 15's P4 (goodparts-b7f) there is no
+ * plaintext twin: what the RPC refuses, or keys that are off, is refused as sealed-call.ts says.
+ * writes.test.ts covers the routes' plumbing. Synthetic text only.
  */
 
 const TOKEN = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln";
-const ID = "33333333-3333-4333-8333-333333333333";
 const PART = "44444444-4444-4444-8444-444444444444";
 const PERSON = "55555555-5555-4555-8555-555555555555";
 const NEW_ID = "66666666-6666-4666-8666-666666666666";
@@ -151,16 +151,17 @@ describe("POST /vault/v1/entries, sealed", () => {
     expect(args(requests, "submit_letter_entry_sealed").p_letter_addressee_name).toBeNull();
   });
 
-  it("retries a stale addressee once, then falls back to submit_letter_entry, logged and reported", async () => {
+  it("retries a stale addressee once, then refuses with the second stale, logged and reported; no twin", async () => {
     const { post, requests, logs, reports } = rig((req) => {
       if (isTable(req, "parts")) return { status: 200, body: [{ name: "Plain Caretaker", name_enc: null, key_version: null }] };
       if (isRpc(req, "submit_letter_entry_sealed")) return refusal("stale_letter_addressee");
       return undefined;
     });
     const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT, client_key: "k2", letter_kind: "to_part", letter_part_id: PART });
-    expect(json(res)).toEqual({ id: NEW_ID });
-    expect(rpcs(requests)).toEqual(["submit_letter_entry_sealed", "submit_letter_entry_sealed", "submit_letter_entry"]);
-    expect(logs).toEqual([{ event: "write_plaintext_fallback", uid: USER_A, code: "stale_letter_addressee" }]);
+    expect(res.status).toBe(409);
+    expect(json(res)).toEqual({ error: "stale_letter_addressee" });
+    expect(rpcs(requests)).toEqual(["submit_letter_entry_sealed", "submit_letter_entry_sealed"]);
+    expect(logs).toEqual([{ event: "write_sealed_refused", uid: USER_A, code: "stale_letter_addressee" }]);
     expect(reports).toEqual(["stale_letter_addressee"]);
   });
 
@@ -185,12 +186,13 @@ describe("POST /vault/v1/entries, sealed", () => {
     expect(reports).toEqual([]);
   });
 
-  it("a bug-signal refusal falls back at once, reported", async () => {
+  it("a bug-signal refusal is passed on at once, reported; no twin", async () => {
     const { post, requests, reports } = rig((req) =>
       isRpc(req, "submit_entry_sealed") ? refusal("sealed_form_incomplete", "22023") : undefined,
     );
-    await post("/vault/v1/entries", { transcript: TRANSCRIPT });
-    expect(rpcs(requests)).toEqual(["submit_entry_sealed", "submit_entry"]);
+    const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT });
+    expect(json(res)).toEqual({ error: "sealed_form_incomplete" });
+    expect(rpcs(requests)).toEqual(["submit_entry_sealed"]);
     expect(reports).toEqual(["sealed_form_incomplete"]);
   });
 
@@ -204,11 +206,14 @@ describe("POST /vault/v1/entries, sealed", () => {
     expect(reports).toEqual([]);
   });
 
-  it("with keys off, calls submit_entry as before", async () => {
-    const { post, requests } = rig(undefined, "off");
-    await post("/vault/v1/entries", { transcript: TRANSCRIPT });
-    expect(rpcs(requests)).toEqual(["submit_entry"]);
-    expect(requests.some((r) => isTable(r, "entries"))).toBe(false);
+  it("with keys off, refuses 503 and calls nothing: the vault never writes plaintext (step 15, P4)", async () => {
+    const { post, requests, logs, reports } = rig(undefined, "off");
+    const res = await post("/vault/v1/entries", { transcript: TRANSCRIPT });
+    expect(res.status).toBe(503);
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(requests).toEqual([]);
+    expect(logs).toContainEqual({ event: "write_sealed_refused", uid: USER_A, code: "keys_unavailable" });
+    expect(reports).toEqual(["keys_unavailable"]);
   });
 });
 
@@ -268,11 +273,11 @@ describe("POST /vault/v1/entries/audio, sealed", () => {
     expect(open(v1, "entries", "letter_addressee_name", a.p_letter_addressee_name_enc)).toBe("Plain Dana");
   });
 
-  it("with keys off, still checks the addressee before submit_audio_letter_entry", async () => {
+  it("with keys off, an audio letter is refused 503 before any read", async () => {
     const { post, requests } = rig(undefined, "off");
     const res = await post("/vault/v1/entries/audio", { storage_path: `${USER_A}/a.m4a`, letter_kind: "to_person", letter_person_id: PERSON });
-    expect(json(res)).toEqual({ error: "letter_person_not_owned" });
-    expect(rpcs(requests)).toEqual([]);
+    expect(json(res)).toEqual({ error: "upstream_unavailable" });
+    expect(requests).toEqual([]);
   });
 });
 
@@ -328,13 +333,12 @@ describe("POST /vault/v1/persons/:id/relationship, sealed", () => {
     expect(a.p_key_version).toBe(2);
   });
 
-  it("a person it cannot read goes to update_person_relationship, which answers for it", async () => {
-    const { post, requests } = rig((req) =>
-      isRpc(req, "update_person_relationship") ? refusal("person_not_found", "P0002") : undefined,
-    );
+  it("a person it cannot read is refused person_not_found, as the RPC would; no twin", async () => {
+    const { post, requests } = rig();
     const res = await post(`/vault/v1/persons/${PERSON}/relationship`, { relationship: "friend" });
     expect(res.status).toBe(404);
-    expect(rpcs(requests)).toEqual(["update_person_relationship"]);
+    expect(json(res)).toEqual({ error: "person_not_found" });
+    expect(rpcs(requests)).toEqual([]);
   });
 });
 
@@ -356,19 +360,29 @@ describe("POST /vault/v1/imports, sealed", () => {
     expect((a.p_transcripts_enc as unknown[]).map((e) => open(v2, "entries", "transcript", e))).toEqual(a.p_transcripts);
   });
 
-  it("a parse drift (sealed_transcript_mismatch) falls back to import_entries at once, reported", async () => {
+  it("a parse drift (sealed_transcript_mismatch) is refused at once, reported; no twin", async () => {
     const { post, requests, reports } = rig((req) =>
       isRpc(req, "import_entries_sealed") ? refusal("sealed_transcript_mismatch", "22023") : undefined,
     );
-    expect(json(await post("/vault/v1/imports", { source_kind: "text", entries, client_key: "imp-1" }))).toEqual({ batch_id: NEW_ID });
-    expect(rpcs(requests)).toEqual(["import_entries_sealed", "import_entries"]);
+    expect(json(await post("/vault/v1/imports", { source_kind: "text", entries, client_key: "imp-1" }))).toEqual({
+      error: "sealed_transcript_mismatch",
+    });
+    expect(rpcs(requests)).toEqual(["import_entries_sealed"]);
     expect(reports).toEqual(["sealed_transcript_mismatch"]);
   });
 
-  it("a replay probe still goes to import_entries with no payload", async () => {
-    const { post, requests } = rig((req) => (isRpc(req, "import_entries") ? { status: 200, body: NEW_ID } : undefined));
+  it("a replay probe asks import_entries_sealed in its plaintext form, with no payload and nothing sealed", async () => {
+    const { post, requests } = rig((req) => (isRpc(req, "import_entries_sealed") ? { status: 200, body: NEW_ID } : undefined));
     const res = await post("/vault/v1/imports", { source_kind: "nope", entries, client_key: "imp-1" });
     expect(json(res)).toEqual({ batch_id: NEW_ID });
-    expect(rpcs(requests)).toEqual(["import_entries"]);
+    expect(rpcs(requests)).toEqual(["import_entries_sealed"]);
+    expect(args(requests, "import_entries_sealed")).toEqual({
+      p_source_kind: null,
+      p_entries: null,
+      p_client_key: "imp-1",
+      p_key_version: null,
+      p_transcripts_enc: null,
+      p_transcripts: null,
+    });
   });
 });

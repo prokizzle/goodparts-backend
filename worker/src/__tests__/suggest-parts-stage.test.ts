@@ -535,7 +535,7 @@ describe("an entry that names a suggestion the user already confirmed", () => {
     const reconcile = calls().find((c) => c.text.includes("public.reconcile_part_v2("));
     // owner, entry, the part's current name, its current role (not this entry's), quote; sealing
     // is off, so the sealed half (version, bidx, bidxs, name_enc, quote_enc) is empty.
-    expect(reconcile?.values).toEqual(["u-owner", "e-1", "Critic", "PROTECTOR", "would not let me rest", null, null, [], null, null]);
+    expect(reconcile?.values).toEqual(["u-owner", "e-1", "Critic", "PROTECTOR", "would not let me rest", null, null, [], null, null, null]);
     const lists = writes().find((c) => c.text.startsWith("update public.parts"));
     expect(lists?.text).toContain("public.union_capped_text(triggers");
     // Plaintext only: no key version, so the sealed copies stay as they are.
@@ -718,7 +718,7 @@ describe("sealed reads (GOO-1120)", () => {
 
     const reconcile = calls().find((c) => c.text.includes("public.reconcile_part_v2("));
     expect(reconcile?.values[0]).toBe("u-claimed");
-    expect(reconcile?.values.slice(5)).toEqual([null, null, [], null, null]);
+    expect(reconcile?.values.slice(5)).toEqual([null, null, [], null, null, null]);
     const lists = writes().find((c) => c.text.startsWith("update public.parts"));
     expect(lists?.values.slice(4, 8)).toEqual([null, null, null, null]);
   });
