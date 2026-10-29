@@ -779,6 +779,22 @@
   account-wide, `complete_web_export` GoodParts-only. Both refuse connector tokens.
 - No client calls either yet; goodparts-web's export page (PR-B) does.
 
+## 2026-10-24 — Decision 035: Russia stays out (GOO-1167 spike)
+
+- `decisions/035-russia-reachability.md`, accepted by Nick on 2026-10-24. It is a no-go: keep
+  Russia out of the App Store and Play, and build no route around the Cloudflare throttle.
+- It compares six options: the worker host as an API front, a relay in Russia, chunked or small
+  responses, a Supabase custom domain, EAS Update delivery, and picking a route per network.
+- Findings: the throttle also covers foreign data-centre ranges, so AWS is probably throttled
+  too. EAS Update (`u.expo.dev`, `assets.eascdn.net`) is on Cloudflare as well, so users in
+  Russia get no OTA. A custom domain is still Cloudflare. The quota is per TCP connection, so
+  smaller responses do not help.
+- Also outside the network: no payment route (Play billing suspended, Apple ID top-up blocked
+  since 2026-04-01), and Russia's data-localisation law.
+- The spike's measurement criterion was closed unmeasured: AWS has not been tested from a
+  Russian consumer network, and there is no tester. The recommendation holds without it.
+- Docs only. No code, migration or config change.
+
 ## 2026-10-24 — Roster reads skip rows that cannot be corrections (GOO-1130, encryption)
 
 - `loadPartsRoster` and `loadPersonsRoster` no longer read every row of the user. Their SQL keeps a
