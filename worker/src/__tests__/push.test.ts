@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ANDROID_NOTIFICATION_CHANNEL_ID,
   batchMessages,
+  buildLookBackMessages,
   buildMessages,
   isExpoPushToken,
   isRequestLevelFailure,
@@ -250,5 +251,26 @@ describe("ticketsOf", () => {
   it("returns nothing for a request-level failure, so nothing is pruned on it", () => {
     expect(ticketsOf({ errors: [{ code: "x" }] })).toEqual([]);
     expect(ticketsOf(null)).toEqual([]);
+  });
+});
+
+describe("the look-back push (GOO-603)", () => {
+  it("takes nothing but tokens, so no part can reach Expo", () => {
+    expect(buildLookBackMessages.length).toBe(1);
+  });
+
+  it("carries its fixed copy and a data shape no shipped bundle routes", () => {
+    // Bundles route data.outcome (GOO-866) or data.entryId (older); neither key is here, so a
+    // tap opens the app where it was.
+    expect(buildLookBackMessages([TOKEN_A, "not-a-token"])).toEqual([
+      {
+        to: TOKEN_A,
+        title: "Something new to look back on",
+        body: "Open GoodParts to see it.",
+        sound: "default",
+        channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
+        data: { kind: "look_back" },
+      },
+    ]);
   });
 });

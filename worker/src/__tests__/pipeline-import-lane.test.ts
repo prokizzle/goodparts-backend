@@ -71,7 +71,7 @@ vi.mock("../withdrawalGate.ts", () => ({
   settleVendorSubmission: vi.fn(async () => {}),
   enqueueUnlessWithdrawn: vi.fn(async () => "enqueued"),
 }));
-vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
+vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}), sendLookBackPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import {
@@ -97,7 +97,7 @@ import {
   type EntryRow,
 } from "../db.ts";
 import { enqueueUnlessWithdrawn } from "../withdrawalGate.ts";
-import { sendEntryPush } from "../push-sender.ts";
+import { sendEntryPush, sendLookBackPush } from "../push-sender.ts";
 import { endLiveActivities } from "../apns-sender.ts";
 import type { Stage } from "../stages/types.ts";
 
@@ -201,6 +201,8 @@ describe("an imported entry never pushes", () => {
     // drains it.
     expect(endLiveActivities).toHaveBeenCalledWith("u1", "e1");
     expect(sendEntryPush).not.toHaveBeenCalled();
+    // GOO-603: nor the look-back push, which would spend a part's one push mid-batch.
+    expect(sendLookBackPush).not.toHaveBeenCalled();
   });
 
   it("an imported entry that fails is failed without a push, and its card still ends", async () => {
@@ -239,6 +241,7 @@ describe("a take still pushes", () => {
     await processEntry("e1", "u1", undefined, null, 1);
 
     expect(sendEntryPush).toHaveBeenCalledWith("u1", "e1", "completed");
+    expect(sendLookBackPush).toHaveBeenCalledWith("u1", "e1");
   });
 
   it("a take pushes on a stage failure", async () => {

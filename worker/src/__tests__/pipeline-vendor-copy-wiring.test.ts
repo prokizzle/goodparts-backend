@@ -68,7 +68,7 @@ vi.mock("../sentry.ts", () => ({
   initSentry: vi.fn(),
   flushSentry: vi.fn(async () => {}),
 }));
-vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
+vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}), sendLookBackPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 vi.mock("../withdrawalGate.ts", () => ({
   collectionGate: vi.fn(async () => "proceed"),

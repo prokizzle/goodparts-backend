@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-29 — An opt-in push when a part first has something to look back on (GOO-603 AC4)
+
+- Backend: one additive migration adds the opt-in (`profiles.part_month_push`, off), a once-per-part
+  marker (`parts.month_push_sent_at`), the app's switch `set_part_month_push`, and the worker's
+  gate and claim. backend/context/evolution/changelog.md has the detail.
+- Worker: after a take's own completion push, `sendLookBackPush` claims the take's parts that now
+  clear the card's gate and, if any, sends "Something new to look back on" / "Open GoodParts to see
+  it." with `{ kind: 'look_back' }`. Imports never send it.
+- GoodParts: Settings → Reminders gains the switch. OTA-safe (src and app only).
+- goodparts-web: the Expo subprocessor entry, the privacy page's push line and two help articles
+  describe the push.
+- AC3 (a ChatGPT connector tool for the card) is parked under GOO-1087: the connector is shelved.
+
 ## 2026-10-28 — The dependency gate judges an SDK upgrade against the new SDK (goodparts-8yb)
 
 - `apps/goodparts/scripts/check-dependency-bump.mjs` compared every PR against the base tree's

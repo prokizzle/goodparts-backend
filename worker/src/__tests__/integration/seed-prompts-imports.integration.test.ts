@@ -5,7 +5,7 @@ vi.mock("../../llm.ts", async (importOriginal) => ({
   chat: vi.fn(),
   embed: vi.fn(),
 }));
-vi.mock("../../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
+vi.mock("../../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}), sendLookBackPush: vi.fn(async () => {}) }));
 vi.mock("../../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { sql } from "../../db.ts";

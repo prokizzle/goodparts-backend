@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-29 — The look-back push's opt-in, marker and claim (GOO-603 AC4)
+
+- `supabase/migrations/…_part_month_push.sql` (additive; every account starts opted out):
+  - `profiles.part_month_push boolean not null default false` and `parts.month_push_sent_at`.
+  - `public.set_part_month_push(p_enabled, p_time_zone)`: GoodParts-only definer, pinned to the
+    expected caller, refusing connector tokens. It upserts the profile row (nothing creates one at sign-up) and stores a
+    valid IANA zone in `profiles.time_zone`; an unknown zone is refused (22023).
+  - `private.part_month_ready(part, zone)` restates the app's `partMonthSummary.ts` gate in SQL:
+    entries only, one per entry, imports by `occurred_at`, at least 5 stance-bearing entries over 3
+    calendar months in the phone's zone with 2 stance months, failing closed at 100 links.
+  - `private.claim_part_month_push(user, entry)`: for an opted-in account, marks the entry's ready,
+    unsent parts and returns how many. The UPDATE's `is null` predicate claims a part once.
+- Worker: `push.ts` gains `PUSH_COPY.lookBack`, `LookBackPushData` and `buildLookBackMessages`;
+  `push-sender.ts` gains `sendLookBackPush`, which builds its messages first (no valid token, no
+  claim) and never throws. The pipeline calls it after a take's completion push.
+- Tests: `part_month_push_test.sql` (26); the definer, grant and app-matrix guards list the RPC;
+  `delete_entry_review_test.sql` excludes the new timestamp from the merge snapshot's text keys;
+  the provider disclosure check pins the new copy and data.
+
 ## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
 
 - `supabase/migrations/…_simplerituals_legacy_identities.sql` (additive):

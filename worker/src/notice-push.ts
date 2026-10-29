@@ -23,6 +23,7 @@
  * those keys, only `{ kind: 'security_notice' }`, so on every bundle a tap opens the app where it
  * was. The app reads the notice on every return to the foreground (useSecurityNotice), so the
  * banner is already showing. `kind` follows the app's local reminders (`data.kind`).
+ * The opt-in look-back push (GOO-603) uses the same idea with `{ kind: 'look_back' }`.
  *
  * ## The evidence is counts, not people
  *

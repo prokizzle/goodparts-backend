@@ -40,7 +40,7 @@ vi.mock("../withdrawalGate.ts", () => ({
   // confirming pass cannot stamp effective_at with this message about to appear behind it.
   enqueueUnlessWithdrawn: vi.fn(async () => "enqueued"),
 }));
-vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
+vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}), sendLookBackPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { processEntry } from "../pipeline.ts";

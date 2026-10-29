@@ -8,7 +8,7 @@ vi.mock("../db.ts", () => ({ sql: (...args: unknown[]) => sql(...args) }));
 const captureError = vi.fn();
 vi.mock("../sentry.ts", () => ({ captureError: (...args: unknown[]) => captureError(...args) }));
 
-const { sendEntryPush } = await import("../push-sender.ts");
+const { sendEntryPush, sendLookBackPush } = await import("../push-sender.ts");
 const { EXPO_PUSH_ENDPOINT } = await import("../push.ts");
 
 const USER = "00000000-0000-0000-0000-00000000000a";
@@ -92,5 +92,72 @@ describe("sendEntryPush", () => {
     sql.mockRejectedValueOnce(new Error("db down"));
     await expect(sendEntryPush(USER, ENTRY, "completed")).resolves.toBeUndefined();
     expect(captureError).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("sendLookBackPush (GOO-603)", () => {
+  it("claims, then sends the look-back copy with no entry or part reference", async () => {
+    sql.mockResolvedValueOnce([{ token: TOKEN }]).mockResolvedValueOnce([{ claimed: 1 }]);
+    fetchMock.mockResolvedValueOnce(okResponse({ data: [{ status: "ok" }] }));
+
+    await sendLookBackPush(USER, ENTRY);
+
+    const [claimStrings, ...claimValues] = sql.mock.calls[1] as [string[], ...unknown[]];
+    expect(claimStrings.join("?")).toContain("private.claim_part_month_push(");
+    expect(claimValues).toEqual([USER, ENTRY]);
+    const [, init] = fetchMock.mock.calls[0] as [string, { body: string }];
+    expect(init.body).not.toContain(ENTRY);
+    expect(init.body).not.toContain(USER);
+    expect(JSON.parse(init.body)).toEqual([
+      {
+        to: TOKEN,
+        title: "Something new to look back on",
+        body: "Open GoodParts to see it.",
+        sound: "default",
+        channelId: "default",
+        data: { kind: "look_back" },
+      },
+    ]);
+  });
+
+  it.each([[[]], [[{ token: "not-a-token" }]]])("does not claim with no valid device token (%j)", async (rows) => {
+    sql.mockResolvedValueOnce(rows);
+    await sendLookBackPush(USER, ENTRY);
+    expect(sql).toHaveBeenCalledTimes(1);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([[[{ claimed: 0 }]], [[]]])("sends nothing when nothing was claimed (%j)", async (rows) => {
+    sql.mockResolvedValueOnce([{ token: TOKEN }]).mockResolvedValueOnce(rows);
+    await sendLookBackPush(USER, ENTRY);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed send under its own flow and prunes a dead token", async () => {
+    sql
+      .mockResolvedValueOnce([{ token: TOKEN }])
+      .mockResolvedValueOnce([{ claimed: 2 }])
+      .mockResolvedValueOnce([]);
+    fetchMock
+      .mockResolvedValueOnce(okResponse({ data: [{ status: "error", details: { error: "DeviceNotRegistered" } }] }));
+    await sendLookBackPush(USER, ENTRY);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(sql).toHaveBeenCalledTimes(3);
+
+    sql.mockReset().mockResolvedValueOnce([{ token: TOKEN }]).mockResolvedValueOnce([{ claimed: 1 }]);
+    fetchMock.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({}) });
+    await sendLookBackPush(USER, ENTRY);
+    expect(captureError).toHaveBeenCalledWith(expect.any(Error), { flow: "sendLookBackPush", entryId: ENTRY });
+  });
+
+  it("never throws into the pipeline", async () => {
+    sql.mockResolvedValueOnce([{ token: TOKEN }]).mockRejectedValueOnce(new Error("db down"));
+    await expect(sendLookBackPush(USER, ENTRY)).resolves.toBeUndefined();
+    expect(captureError).toHaveBeenCalledWith(expect.any(Error), {
+      flow: "sendLookBackPush",
+      entryId: ENTRY,
+      userId: USER,
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

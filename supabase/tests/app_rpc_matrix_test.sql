@@ -199,9 +199,10 @@ select is(
 -- submit_entry_sealed, submit_letter_entry_sealed, submit_audio_letter_entry_sealed; 11b-2 import_entries_sealed;
 -- 11b-3 create_visit_sealed and update_person_relationship_sealed. GOO-1165 adds vault_entry_insight_refs, the
 -- findings route's insight references. GOO-596 adds entry_provenance, the entry's provenance read,
--- and record_entry_audio_route, the phone's report of a take's route.
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 59,
-  'B covered all 59 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route)');
+-- and record_entry_audio_route, the phone's report of a take's route. GOO-603 adds set_part_month_push,
+-- the look-back push switch.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 60,
+  'B covered all 60 GoodParts-only RPCs (GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route; GOO-603 set_part_month_push)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(
@@ -234,7 +235,9 @@ insert into goo856_destructive values
   ($$ select public.create_merge_claim() $$),
   ($$ select public.delete_claimed_anonymous_accounts(array['0a856000-0000-0000-0000-0000000000a2']::uuid[]) $$),
   ($$ select public.export_account_data() $$),
-  ($$ select public.export_account_data_sealed() $$);
+  ($$ select public.export_account_data_sealed() $$),
+  -- GOO-603: a connector must not turn on account-wide notifications.
+  ($$ select public.set_part_month_push(true, 'UTC') $$);
 grant select on goo856_destructive to authenticated;
 
 select is(
@@ -245,8 +248,8 @@ select is(
           not in ('42501 oauth_client_refused', '42501 export_refused_for_connector',
                   '42501 connector_revoke_refused_for_connector')),
   '{}'::text[],
-  'every destructive or account RPC refuses both connector tokens (18 overloads x 2 fixtures)');
-select is((select count(*)::int from goo856_destructive), 18, 'C covered all 18 not-connector overloads');
+  'every destructive or account RPC refuses both connector tokens (19 overloads x 2 fixtures)');
+select is((select count(*)::int from goo856_destructive), 19, 'C covered all 19 not-connector overloads');
 reset role;
 select is((select count(*)::int from auth.users where id = '0a856000-0000-0000-0000-0000000000a1'), 1,
   'the refused delete_account left the account in place');

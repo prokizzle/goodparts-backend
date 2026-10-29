@@ -2,11 +2,13 @@ import { sql } from "./db.ts";
 import { captureError } from "./sentry.ts";
 import {
   batchMessages,
+  buildLookBackMessages,
   buildMessages,
   EXPO_PUSH_ENDPOINT,
   isRequestLevelFailure,
   ticketsOf,
   tokensToPrune,
+  type ExpoPushMessage,
   type PushOutcome,
 } from "./push.ts";
 
@@ -47,6 +49,38 @@ async function prune(tokens: string[]): Promise<void> {
 }
 
 /**
+ * Send prepared messages in request-sized batches, pruning the tokens Expo says are dead.
+ * `flow` and `entryId` are for our own error reports only. Throws on a network or database
+ * failure; each caller's own catch keeps that from the pipeline.
+ */
+async function deliver(messages: readonly ExpoPushMessage[], flow: string, entryId: string): Promise<void> {
+  for (const batch of batchMessages(messages)) {
+    const response = await fetch(EXPO_PUSH_ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(batch),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+    });
+
+    // A non-2xx says nothing about individual tokens, so nothing is pruned on it.
+    if (!response.ok) {
+      captureError(new Error(`expo push returned ${response.status}`), { flow, entryId });
+      continue;
+    }
+
+    const payload: unknown = await response.json();
+    if (isRequestLevelFailure(payload)) {
+      // Our bug — a malformed or over-large request — not a dead device. Reported
+      // rather than swallowed, because it means nobody got anything.
+      captureError(new Error("expo push rejected the request"), { flow, entryId });
+      continue;
+    }
+
+    await prune(tokensToPrune(batch, ticketsOf(payload)));
+  }
+}
+
+/**
  * Tell every device this user has registered that their entry finished.
  *
  * `entryId` is for our own error reports only. It is never put in the message: Expo
@@ -64,40 +98,37 @@ export async function sendEntryPush(
     // No rows is the ordinary state for a user who declined notification permission, or
     // whose platform cannot mint a token. Not an error, and not worth a request.
     if (tokens.length === 0) return;
-
-    for (const batch of batchMessages(buildMessages(tokens, outcome))) {
-      const response = await fetch(EXPO_PUSH_ENDPOINT, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json" },
-        body: JSON.stringify(batch),
-        signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
-      });
-
-      // A non-2xx says nothing about individual tokens, so nothing is pruned on it.
-      if (!response.ok) {
-        captureError(new Error(`expo push returned ${response.status}`), {
-          flow: "sendEntryPush",
-          entryId,
-        });
-        continue;
-      }
-
-      const payload: unknown = await response.json();
-      if (isRequestLevelFailure(payload)) {
-        // Our bug — a malformed or over-large request — not a dead device. Reported
-        // rather than swallowed, because it means nobody got anything.
-        captureError(new Error("expo push rejected the request"), {
-          flow: "sendEntryPush",
-          entryId,
-        });
-        continue;
-      }
-
-      await prune(tokensToPrune(batch, ticketsOf(payload)));
-    }
+    await deliver(buildMessages(tokens, outcome), "sendEntryPush", entryId);
   } catch (err) {
     // Includes the timeout, a DNS failure, and anything the database did. All of it is
     // one undelivered notification, and none of it may reach the caller.
     captureError(err, { flow: "sendEntryPush", entryId, userId });
+  }
+}
+
+/**
+ * The opt-in look-back push (GOO-603): after a take completes, claim the parts it touched
+ * whose "How this part has been" card can now show, and send one push if any were claimed.
+ *
+ * `private.claim_part_month_push` decides everything: whether the account opted in, which parts
+ * clear the card's gate, and that each part is claimed once. Messages are built first, so an
+ * account with no valid device token does not spend its parts' one push on nothing. A claim is not
+ * undone when the send fails: the push is at most once per part, never twice.
+ *
+ * Never throws. Never rejects, like sendEntryPush.
+ */
+export async function sendLookBackPush(userId: string, entryId: string): Promise<void> {
+  try {
+    // Built before the claim: tokens that are all malformed send nothing, and must not spend
+    // the parts' one push either (Copilot, #1233).
+    const messages = buildLookBackMessages(await tokensFor(userId));
+    if (messages.length === 0) return;
+    const [claim] = await sql<{ claimed: number }[]>`
+      select private.claim_part_month_push(${userId}, ${entryId}) as claimed
+    `;
+    if (!claim || claim.claimed < 1) return;
+    await deliver(messages, "sendLookBackPush", entryId);
+  } catch (err) {
+    captureError(err, { flow: "sendLookBackPush", entryId, userId });
   }
 }

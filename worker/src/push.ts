@@ -62,14 +62,31 @@ export const PUSH_COPY = {
     title: 'An important notice about your GoodParts account',
     body: 'Open the app to read it.',
   },
+  /**
+   * The opt-in look-back push (GOO-603): sent once per part, the first time its "How this part
+   * has been" card can show, and only to an account that turned it on in Settings. It names no
+   * part: the Lock Screen rule above applies. Sent by push-sender.ts's sendLookBackPush.
+   */
+  lookBack: {
+    title: 'Something new to look back on',
+    body: 'Open GoodParts to see it.',
+  },
 } as const;
 
-/** An entry push's outcome. The notice copy is not one: it has its own sender and data. */
+/** An entry push's outcome. The notice and look-back copy are not: each has its own data. */
 export type PushOutcome = 'completed' | 'failed';
 
 /** The security notice push's data (GOO-920); see notice-push.ts for why it has this shape. */
 export interface NoticePushData {
   kind: 'security_notice';
+}
+
+/**
+ * The look-back push's data (GOO-603). Like the notice's, a shape every shipped bundle ignores:
+ * no `outcome` and no `entryId`, so a tap opens the app where it was. It names no part.
+ */
+export interface LookBackPushData {
+  kind: 'look_back';
 }
 
 /**
@@ -86,7 +103,9 @@ export interface EntryPushData {
   outcome: PushOutcome;
 }
 
-export interface ExpoPushMessage<Data extends EntryPushData | NoticePushData = EntryPushData | NoticePushData> {
+type PushData = EntryPushData | NoticePushData | LookBackPushData;
+
+export interface ExpoPushMessage<Data extends PushData = PushData> {
   to: string;
   title: string;
   body: string;
@@ -95,7 +114,8 @@ export interface ExpoPushMessage<Data extends EntryPushData | NoticePushData = E
   /**
    * The outcome, and nothing that identifies an entry or a user (GOO-866). `entryId` is
    * deliberately absent, not empty: old app bundles treat a missing key as "open the app"
-   * and a present one as a route. A security notice push carries `NoticePushData` instead.
+   * and a present one as a route. A security notice push carries `NoticePushData` instead, and
+   * a look-back push `LookBackPushData`.
    */
   data: Data;
 }
@@ -129,6 +149,18 @@ export function buildMessages(
     sound: 'default',
     channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
     data: { outcome },
+  }));
+}
+
+/** One look-back message per valid token. Takes no part, so nothing about one reaches Expo. */
+export function buildLookBackMessages(tokens: readonly string[]): ExpoPushMessage<LookBackPushData>[] {
+  return tokens.filter(isExpoPushToken).map((to) => ({
+    to,
+    title: PUSH_COPY.lookBack.title,
+    body: PUSH_COPY.lookBack.body,
+    sound: 'default',
+    channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
+    data: { kind: 'look_back' },
   }));
 }
 

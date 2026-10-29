@@ -193,7 +193,9 @@ select is((select (snapshot -> 'secondary')
                            'first_seen', 'last_seen', 'created_at', 'updated_at', 'role_category_reviewed_at',
                            'name_aliases', 'role_category_set_by', 'description_set_by',
                            -- GOO-1026: the name's sealed copies and the row's key version are not text X fed.
-                           'name_enc', 'name_bidx', 'name_aliases_enc', 'alias_bidx', 'key_version']
+                           'name_enc', 'name_bidx', 'name_aliases_enc', 'alias_bidx', 'key_version',
+                           -- GOO-603: the look-back push marker is a timestamp, not text X fed.
+                           'month_push_sent_at']
              from public.part_merge_history where secondary_part_id = '0a104100-0000-0000-0000-000000000b01'),
   '{"summary":null,"summary_enc":null,"description":null,"description_enc":null,"description_model_written_at":null,"triggers":[],"triggers_enc":null,"beliefs":[],"beliefs_enc":null,"embedding_1024":null,"embedding_1024_enc":null,"embedding_1024_hash":null}'::jsonb,
   'finding 1: the absorbed secondary X fed loses its summary, model description, lists and embedding in the snapshot');

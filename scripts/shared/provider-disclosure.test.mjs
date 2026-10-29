@@ -353,7 +353,7 @@ test('the Expo entry says what a completion push actually carries', () => {
   // must be reviewed against the entry.
   const copy = [...push.matchAll(/^ {4}title: (['"])(.+?)\1,\n {4}body: (['"])(.+?)\3,$/gm)]
     .map((match) => ({ title: match[2], body: match[4] }));
-  assert.equal(copy.length, 3, 'expected the completed, failed and notice title and body in PUSH_COPY');
+  assert.equal(copy.length, 4, 'expected the completed, failed, notice and look-back title and body in PUSH_COPY');
   for (const { title, body } of copy) {
     assert.ok(expo.data.includes(`"${title}. ${body}"`),
       `the Expo entry should quote "${title}. ${body}"`);
@@ -368,6 +368,12 @@ test('the Expo entry says what a completion push actually carries', () => {
   assert.match(push, /^export interface NoticePushData \{\n {2}kind: 'security_notice';\n\}$/m,
     'the security notice push data type widened; review the Expo disclosure before sending more');
   assert.match(expo.data, /security notice/);
+  // GOO-603: the opt-in look-back push names no part either.
+  assert.match(push, /^export interface LookBackPushData \{\n {2}kind: 'look_back';\n\}$/m,
+    'the look-back push data type widened; review the Expo disclosure before sending more');
+  assert.match(push, /^ {4}data: \{ kind: 'look_back' \},$/m,
+    'buildLookBackMessages sends more than its kind; review the Expo disclosure');
+  assert.match(expo.data, /look back/);
   assert.match(push, /^ {4}data: \{ outcome \},$/m,
     'buildMessages sends more than the outcome; review the Expo disclosure');
   assert.doesNotMatch(push, /^\s*entryId\s*[:,]/m,

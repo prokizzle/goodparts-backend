@@ -281,6 +281,8 @@ select set_eq(
        ('register_live_activity_token(text)',                'authenticated'),
        ('register_push_token(text,text)',                    'authenticated'),
        ('related_parts_for_mention(uuid,integer)',           'authenticated'),
+       -- GOO-603: the look-back push opt-in.
+       ('set_part_month_push(boolean,text)',                 'authenticated'),
        ('set_part_overrides(uuid,role_category,text)',            'authenticated'),
        -- GOO-953: owner-scoped system relationship reads and corrections.
        ('system_edges()',                                  'authenticated'),

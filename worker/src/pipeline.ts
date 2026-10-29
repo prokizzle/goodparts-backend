@@ -48,7 +48,7 @@ import { detectDuplicatesStage } from "./stages/detect-duplicates.ts";
 import { detectPersonDuplicatesStage } from "./stages/detect-person-duplicates.ts";
 import { detectRenameCandidatesStage } from "./stages/detect-rename-candidates.ts";
 import { captureError } from "./sentry.ts";
-import { sendEntryPush } from "./push-sender.ts";
+import { sendEntryPush, sendLookBackPush } from "./push-sender.ts";
 import { endLiveActivities } from "./apns-sender.ts";
 import { isUserGoneFkError, stageFailureLevel, stageFailureMessage, stageFailureTags } from "./stage-health.ts";
 import { detectCrisisSignal } from "./crisisSignal.ts";
@@ -994,6 +994,10 @@ async function processEntryInScope(
     // in-flight entry, imports included, and batchStateFor counts the same jobs, so an import's
     // completion can be the one that drains it.
     if (!imported) await sendEntryPush(current, entryId, "completed");
+    // GOO-603: the opt-in look-back push, after the entry's own. An import never sends it either:
+    // a batch of imports would otherwise claim a part's one push in the middle of the batch.
+    // Cannot throw.
+    if (!imported) await sendLookBackPush(current, entryId);
     // The Lock Screen card is the same news on a different surface, so it ends here for
     // the same reason — except that it ends only once the user's whole queue has drained,
     // because one card covers all of it. Cannot throw (GOO-355).

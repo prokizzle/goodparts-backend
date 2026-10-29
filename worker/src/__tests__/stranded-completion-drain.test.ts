@@ -55,7 +55,7 @@ vi.mock("../pipeline.ts", () => ({
   processTranscription: vi.fn(async () => ({ status: "done" })),
 }));
 vi.mock("../stages/seed-prompts.ts", () => ({ processSeed: vi.fn(async () => {}) }));
-vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}) }));
+vi.mock("../push-sender.ts", () => ({ sendEntryPush: vi.fn(async () => {}), sendLookBackPush: vi.fn(async () => {}) }));
 vi.mock("../apns-sender.ts", () => ({ endLiveActivities: vi.fn(async () => {}) }));
 
 import { drainStrandedCompletions } from "../worker.ts";
