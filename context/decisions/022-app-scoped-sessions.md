@@ -360,8 +360,8 @@ and `sub` are required, the maximum token age is 10 minutes, and the clock toler
 
 **Nonce: the rule depends on the provider (D3).** This deviates from option (a), which listed
 `nonce` among the checks.
-- **Apple:** if the token has no `nonce` claim, accept it. GoodParts sends none today. If the
-  claim is present, require the raw nonce in the request and match lowercase
+- **Apple:** if the token has no `nonce` claim, accept it. GoodParts builds before 1.0.4 send
+  none. If the claim is present, require the raw nonce in the request and match lowercase
   `hex(sha256(raw))`.
 - **Google:** ignore the claim. On iOS, GoogleSignIn/AppAuth adds a nonce of its own that the
   app never sees, and RNGoogleSignin 16.1.5 has no nonce option. Requiring it would refuse every
@@ -374,6 +374,11 @@ and `sub` are required, the maximum token age is 10 minutes, and the clock toler
   client-generated nonce ties the token to one sign-in attempt, but not to a server challenge,
   so it does not by itself stop replay of a stolen token. The replay ledger and the
   session-age rule below limit a replayed Apple token, before and after GOO-1000.
+  - **Client side built (2026-10-25, GoodParts 1.0.4, SDK 58 store build):** `appleToken` sends
+    `sha256(raw)` to Apple and passes the raw nonce to `linkIdentity`, `signInWithIdToken` and
+    `bind-session`. Still open: making `bind-session` require the claim on GoodParts runtimes
+    from that build on. That is a backend change after the build ships. Until it lands, this
+    deviation stands for older runtimes and is unenforced for new ones.
 
 **Replay and session age.**
 - The replay ledger, `private.id_token_replay`, is keyed on sha256 of the **decoded signature

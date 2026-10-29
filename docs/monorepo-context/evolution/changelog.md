@@ -34,6 +34,60 @@
 - The gate is now importable, with `check-dependency-bump.test.mjs` (15 tests). The `deps` job
   runs those tests after its base install. The test file is a detect input, pinned in
   `workflow-detect-coverage.test.mjs`.
+## 2026-10-25 — GoodParts sends an Apple nonce; ADR 022 notes it (GOO-1000)
+
+- App: Apple sign-in sends `sha256(raw)` to Apple and the raw nonce to Supabase and bind-session,
+  with `expo-crypto` in the SDK 58 store build (app changelog has the detail).
+- `backend/context/decisions/022-app-scoped-sessions.md`: the D3 follow-up records that the client
+  half is built. Requiring the claim on new runtimes is still open.
+
+## 2026-10-24 — GoodParts: Expo SDK 58 and Jest 30, store build (GOO-466)
+
+- App: the SDK 58 / RN 0.88 / Jest 30 move (app changelog has the detail).
+- `scripts/mobile-license-sources.json`:
+  - 38 SDK 58 packages that ship no licence file get version-pinned upstream captures (expo,
+    react-native 0.88.0, metro 0.87.1, flow, hermes).
+  - Ten Jest 30 tooling packages are listed under `notBundled`. One is `@pkgjs/parseargs`, which
+    the EAS builder does not install, so counting it split the Android runtime between EAS and
+    local.
+- `scripts/licence-text-sweep.json`: 52 SDK 57 entries no longer in the shipped set are
+  removed. The same 38 captures are added, and a `knownGaps` note covers the tooling.
+- The sweep is GoodParts-scoped: its stale-key check reads only this app's lockfile. But
+  `mobile-notices.mjs` also reads it for BecomingOne, Shanks and Simple Rituals, and 48 of the
+  removed entries are still in their trees (metro 0.84.4/0.84.5, react-native 0.86.3,
+  hermes-compiler, RevenueCat 19.10.0). Those 48 move unchanged into
+  `mobile-license-sources.json` `packages`, the file all three apps read. Each app's licence map
+  is key-for-key identical to main, so their rendered notices and fingerprints do not move.
+
+## 2026-10-28 — The dependency gate judges an SDK upgrade against the new SDK (goodparts-8yb)
+
+- `apps/goodparts/scripts/check-dependency-bump.mjs` compared every PR against the base tree's
+  `bundledNativeModules.json`. An SDK upgrade therefore failed on every package it moved: #1230
+  (SDK 57 → 58) had 39 such failures, and the required `deps` check could never pass it.
+- When the `expo` range in package.json changes major, the gate now reads the new SDK's pins
+  from `npm pack expo@<head version>`, without installing the head tree. It also owns every
+  pin: a package left at the old SDK's version fails rather than passing as inherited drift.
+- Within one major, nothing changes. The OTA-severance banner prints as before. No bypass was
+  added.
+- The gate is now importable, with `check-dependency-bump.test.mjs` (15 tests). The `deps` job
+  runs those tests after its base install. The test file is a detect input, pinned in
+  `workflow-detect-coverage.test.mjs`.
+
+## 2026-10-23 — GoodParts: posthog-react-native 4.81.2 and two dev bumps, store build (#1022)
+
+- GoodParts only. Dependabot's posthog-react-native ^4.78.0 → ^4.81.2, @testing-library/react-native
+  14.1.0 and @types/node 22.20.5, with the bundled notices regenerated. It moves the app fingerprint
+  (iOS `d689550e` → `d4b8e5d5`, Android `447ea97e` → `9ba20849`, stacked on #1161), so it waits for
+  the next GoodParts store build with #1161. Details are in
+  `apps/goodparts/context/evolution/changelog.md`.
+
+## 2026-10-23 — GoodParts: react-native-purchases 10.15.0, store build (#1161)
+
+- GoodParts only. Dependabot's react-native-purchases 10.12.2 → 10.15.0 bump, with the licence
+  sweep re-keyed to the RevenueCat hybrid packages' 19.12.0 and the bundled notices regenerated.
+  It moves the app fingerprint (iOS `2f6132df` → `d689550e`, Android `1be4164e` → `447ea97e`), so
+  it waits for the next GoodParts store build, batched with #1022. Details are in
+  `apps/goodparts/context/evolution/changelog.md`.
 
 ## 2026-10-28 — private.legacy_identities for the Simple Rituals claim (SIM-230)
 
