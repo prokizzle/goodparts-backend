@@ -361,7 +361,7 @@ select is((select count(*)::int from public.security_notice_acks where user_id =
 
 select is(
   (select public.purge_expired_rights_records(false) - 'run_id' - 'open_requests' - 'deletion_register_unsettled'),
-  '{"dry_run": false, "consents": 0, "deletion_register": 0, "security_notice_acks": 0, "purge_runs": 0, "sweep_runs": 0, "hold_events": 0, "sweep_accounts": 0, "withdrawal_history": 0, "rights_requests_deleted": 0, "rights_requests_deidentified": 0}'::jsonb,
+  '{"dry_run": false, "consents": 0, "deletion_register": 0, "security_notice_acks": 0, "purge_runs": 0, "mcp_disclosures": 0, "sweep_runs": 0, "hold_events": 0, "sweep_accounts": 0, "withdrawal_history": 0, "rights_requests_deleted": 0, "rights_requests_deidentified": 0}'::jsonb,
   'a second live run finds nothing');
 
 insert into public.rights_request_withdrawal_history

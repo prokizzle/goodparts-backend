@@ -21,13 +21,13 @@ insert into public.entries (id, user_id, status, transcript, mood_primary, mood_
 
 -- A: analyzed only before the cutoff. B: only after. C: no analyzing row at all.
 -- D: before AND after (a reanalysis on the new scale). E: before, plus a later non-analyzing call.
-insert into public.llm_calls (stage, model, entry_id, user_id, latency_ms, created_at) values
-  ('analyzing', 'm', '93000000-0000-0000-0000-00000000000a', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T12:00:00Z'),
-  ('analyzing', 'm', '93000000-0000-0000-0000-00000000000b', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T21:00:00Z'),
-  ('analyzing', 'm', '93000000-0000-0000-0000-00000000000d', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-01T09:00:00Z'),
-  ('analyzing', 'm', '93000000-0000-0000-0000-00000000000d', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T22:00:00Z'),
-  ('analyzing', 'm', '93000000-0000-0000-0000-00000000000e', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T10:00:00Z'),
-  ('reflecting', 'm', '93000000-0000-0000-0000-00000000000e', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T23:00:00Z');
+insert into public.llm_calls (stage, model, provider, entry_id, user_id, latency_ms, created_at) values
+  ('analyzing', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000a', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T12:00:00Z'),
+  ('analyzing', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000b', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T21:00:00Z'),
+  ('analyzing', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000d', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-01T09:00:00Z'),
+  ('analyzing', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000d', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T22:00:00Z'),
+  ('analyzing', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000e', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T10:00:00Z'),
+  ('reflecting', 'm', 'bedrock', '93000000-0000-0000-0000-00000000000e', '93000000-0000-0000-0000-0000000000ff', 1, '2026-10-02T23:00:00Z');
 
 select results_eq(
   $$ select scores_nulled, labels_normalised from public.backfill_mood_scale('2026-10-02T20:36:00Z') $$,

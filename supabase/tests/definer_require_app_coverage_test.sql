@@ -101,6 +101,7 @@ select set_eq(
     'entry_delete_latest_begins()',
     'entry_provenance(uuid)',
     'record_entry_audio_route(uuid,text)',
+    'record_mcp_disclosure(text,uuid[],timestamp with time zone)',
     'get_part_depth_consent(uuid)',
     'get_undoable_merge(uuid)',
     'import_entries(text,jsonb,text)',

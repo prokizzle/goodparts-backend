@@ -24,8 +24,8 @@ values
   ('e0000000-0000-0000-0000-00000000000b', 'b2222222-2222-2222-2222-222222222222', 'bob', 'enriched');
 
 -- Alice has an FK-less llm_calls row (soft user_id) — must be purged explicitly.
-insert into public.llm_calls (user_id, stage, model, latency_ms)
-values ('a1111111-1111-1111-1111-111111111111', 'analyze', 'test-model', 1);
+insert into public.llm_calls (user_id, stage, model, provider, latency_ms)
+values ('a1111111-1111-1111-1111-111111111111', 'analyze', 'test-model', 'bedrock', 1);
 
 -- ---- Become Alice and delete her account ----
 set local role authenticated;

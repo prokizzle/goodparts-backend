@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { JEV_PROVIDER } from "../jev/client.ts";
+import { bedrockAdapterConfig } from "../llm/bedrock.ts";
 import { buildLlmCallRow, llmContext, runAsJob } from "../observability.ts";
 
 describe("buildLlmCallRow", () => {
@@ -49,10 +51,9 @@ describe("buildLlmCallRow", () => {
     expect(buildLlmCallRow("m", 1, { completion_tokens: 6 }, "azure", undefined).reasoning_tokens).toBeNull();
   });
 
-  it("defaults stage to 'unknown' and nulls missing usage / provider / context", () => {
-    const row = buildLlmCallRow("m", 5, undefined, undefined, undefined);
+  it("defaults stage to 'unknown' and nulls missing usage / context", () => {
+    const row = buildLlmCallRow("m", 5, undefined, "bedrock", undefined);
     expect(row.stage).toBe("unknown");
-    expect(row.provider).toBeNull();
     expect(row.entry_id).toBeNull();
     expect(row.user_id).toBeNull();
     expect(row.prompt_tokens).toBeNull();
@@ -61,7 +62,7 @@ describe("buildLlmCallRow", () => {
   });
 
   it("keeps the stage + partial usage, nulling absent token fields and ids", () => {
-    const row = buildLlmCallRow("m", 9, { prompt_tokens: 7 }, undefined, { stage: "cleanup" });
+    const row = buildLlmCallRow("m", 9, { prompt_tokens: 7 }, "bedrock", { stage: "cleanup" });
     expect(row.stage).toBe("cleanup");
     expect(row.entry_id).toBeNull();
     expect(row.prompt_tokens).toBe(7);
@@ -73,8 +74,25 @@ describe("buildLlmCallRow", () => {
   // GOO-861: a call made outside any job context used to be indistinguishable ("unknown",
   // null user); it is now marked so a new uncovered path shows up rather than hides.
   it("marks a call with no job context as unattributed", () => {
-    expect(buildLlmCallRow("m", 1, undefined, undefined, undefined).origin).toBe("unattributed");
-    expect(buildLlmCallRow("m", 1, undefined, undefined, { stage: "analyze" }).origin).toBe("unattributed");
+    expect(buildLlmCallRow("m", 1, undefined, "bedrock", undefined).origin).toBe("unattributed");
+    expect(buildLlmCallRow("m", 1, undefined, "bedrock", { stage: "analyze" }).origin).toBe("unattributed");
+  });
+
+  // GOO-894: an access response names the provider that served each analysis call, and
+  // llm_calls refuses a row without one (llm_calls_provider_present).
+  it("requires the serving provider", () => {
+    // @ts-expect-error -- a call site without a provider must not compile.
+    buildLlmCallRow("m", 1, undefined, undefined, undefined);
+    // @ts-expect-error -- nor with a null one.
+    buildLlmCallRow("m", 1, undefined, null, undefined);
+    const row: { provider: string } = buildLlmCallRow("m", 1, undefined, "bedrock", undefined);
+    expect(row.provider).toBe("bedrock");
+  });
+
+  it("every adapter that records llm_calls names its provider", () => {
+    for (const provider of [bedrockAdapterConfig.provider, JEV_PROVIDER]) {
+      expect(provider).toMatch(/^[a-z]+$/);
+    }
   });
 });
 

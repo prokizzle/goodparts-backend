@@ -29,6 +29,9 @@ select is((select s->'cost'->>'llmSpend7d' from _after), (select s->'cost'->>'ll
   'spend is unchanged');
 
 -- A broken-attribution model call is still the newest model call, even with egress rows after it.
+-- GOO-894: llm_calls refuses a new null provider since 20261030000300 (the old null rows
+-- remain). This fixture needs one, so the trigger is off for this rolled-back transaction.
+alter table public.llm_calls disable trigger llm_calls_provider_present;
 insert into public.llm_calls (origin, stage, model, provider, latency_ms, created_at)
 values ('entry_pipeline', 'analyzing', 'deepseek.v3.2', null, 900, now() - interval '1 minute');
 select ok((select jsonb_path_query_array(public.admin_operations_snapshot(), '$.verdict.conditions[*].code')

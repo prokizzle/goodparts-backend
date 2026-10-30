@@ -215,6 +215,8 @@ select set_eq(
        ('entry_provenance(uuid)',                            'authenticated'),
        -- GOO-596: the phone's report of how a take was transcribed. Own entries, null route only.
        ('record_entry_audio_route(uuid,text)',               'authenticated'),
+       -- GOO-894: the connector's disclosure log. Connector sessions only; writes auth.uid().
+       ('record_mcp_disclosure(text,uuid[],timestamp with time zone)', 'authenticated'),
        -- GOO-683. The account holder's own withdrawal controls. All three take the account
        -- from auth.uid(); the operator and drain siblings
        -- (operator_withdraw_account_processing, record_withdrawal_effective) and the shared

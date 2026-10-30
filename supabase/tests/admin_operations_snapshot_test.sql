@@ -392,6 +392,9 @@ values
      || chr(10) || 'ZZSTACKMARKERpangolin at line 42',
    now() - interval '11 days', now() - interval '5 hours');
 
+-- GOO-894: llm_calls refuses a new null provider since 20261030000300 (the old null rows
+-- remain). This fixture needs one, so the trigger is off for this rolled-back transaction.
+alter table public.llm_calls disable trigger llm_calls_provider_present;
 insert into public.llm_calls
   (created_at, stage, model, provider, entry_id, user_id, prompt_tokens, completion_tokens, total_tokens, cost_usd, latency_ms)
 values

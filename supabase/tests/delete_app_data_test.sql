@@ -78,7 +78,7 @@ begin
   insert into public.memory (user_id) values (p_uid);
   insert into public.push_tokens (token, user_id, platform) values ('push-' || p_uid, p_uid, 'ios');
   insert into public.live_activity_tokens (token, user_id) values ('live-' || p_uid, p_uid);
-  insert into public.llm_calls (user_id, stage, model, latency_ms) values (p_uid, 'analyze', 'm', 1);
+  insert into public.llm_calls (user_id, stage, model, provider, latency_ms) values (p_uid, 'analyze', 'm', 'bedrock', 1);
   -- GOO-1040: the tombstone of an entry deleted earlier on its own.
   insert into public.entry_deletions (entry_id, user_id, client_submit_key, requested_at, completed_at)
   values (gen_random_uuid(), p_uid, 'deleted-take', now(), now());

@@ -208,10 +208,10 @@ values ('0a104000-0000-0000-0000-0000000000f5', '0a104000-0000-0000-0000-0000000
        ('0a104000-0000-0000-0000-0000000000f7', '0a104000-0000-0000-0000-0000000000e1', '0a104000-0000-0000-0000-0000000000a1', 'lived_take');
 
 -- Telemetry, synthesis, the audio object, and an AssemblyAI upload with no erase.
-insert into public.llm_calls (user_id, entry_id, stage, model, latency_ms)
-values ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e1', 'analyze', 'm', 1),
-       ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e1', 'reflect', 'm', 1),
-       ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e2', 'analyze', 'm', 1);
+insert into public.llm_calls (user_id, entry_id, stage, model, provider, latency_ms)
+values ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e1', 'analyze', 'm', 'bedrock', 1),
+       ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e1', 'reflect', 'm', 'bedrock', 1),
+       ('0a104000-0000-0000-0000-0000000000a1', '0a104000-0000-0000-0000-0000000000e2', 'analyze', 'm', 'bedrock', 1);
 insert into public.forecasts (user_id, mood_trajectory, based_on_entries)
 values ('0a104000-0000-0000-0000-0000000000a1', 'steady', 5);
 insert into public.memory (user_id, summary, key_insights, recurring_themes, synthesized_at)

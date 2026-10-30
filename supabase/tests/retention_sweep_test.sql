@@ -576,6 +576,7 @@ insert into _not_signals values
   ('private.claim_sealed_reowns', 'written by a claim (GOO-1154) and deleted once the claim rekey reseals the rows; the claim itself needs a live access token, whose refresh auth.sessions records'),
   ('private.claim_folds_pending', 'written by a claim (GOO-1132) and deleted once the worker folds it after the rekey; the claim itself needs a live access token, whose refresh auth.sessions records'),
   ('private.seed_prompt_requests', 'written by seed_prompts at onboarding (GOO-1137) and deleted once the worker drains it, or by the hourly purge; the prompts it seeds are in public.prompts'),
+  ('private.mcp_disclosures', 'written by record_mcp_disclosure during an MCP connector call (GOO-894); the call needs a live connector session, which auth.sessions records, and an anonymous account cannot hold one'),
   ('private.legacy_identities', 'written once, by claim-legacy-firebase during a Simple Rituals claim (SIM-230, SIM-231); the app_simplerituals rows that claim copies, and the session it runs under, are the signal');
 
 create function pg_temp.account_fk_tables() returns setof text language sql stable as $$

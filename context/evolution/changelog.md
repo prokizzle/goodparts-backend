@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-10-30 — The connector's disclosure log and each analysis call's provider (GOO-894)
+
+- New `private.mcp_disclosures` (user_id, tool, entry_ids, at): one row per MCP connector call
+  that returned journal data. RLS on, no client or service_role grant. `entry_ids` holds the
+  entries whose content went out, at most 1000 (the analytics tools read up to 999); empty for
+  derived-only tools.
+- New `public.record_mcp_disclosure(p_tool, p_entry_ids, p_read_started_at)`, the only writer.
+  It is SECURITY DEFINER with the `require_app('goodparts')` and `refuse_dead_connector()`
+  guards, and is granted to authenticated. It writes `auth.uid()` and refuses a session without a
+  `client_id` claim (42501 `connector_only`), so goodparts-web needs no service key for it. It is
+  fenced like `record_edge_llm_call`: `lock_account_for_write`, then 40001 `data_deleted` when
+  `goodparts_data_deleted_at >= p_read_started_at`. A read that raced `delete_app_data` neither
+  writes deleted entry ids back nor returns their content: the tool fails.
+- Both exports gain `mcp_disclosures` ({tool, entry_ids, at}) and `analysis_providers` (from
+  `llm_calls`: entry_id, stage, provider, region, model, created_at). They are anchored splices
+  before the simplerituals line, so `export_account_data_sealed` stays equal.
+- `delete_app_data_goodparts` deletes the log. The account delete cascades it.
+  `purge_expired_rights_records` deletes rows older than `retention_identifier_window()`
+  (24 months) and counts them as `mcp_disclosures`.
+- `llm_calls` gets trigger `llm_calls_provider_present` (BEFORE INSERT OR UPDATE OF provider,
+  23514 on a null provider). The 10 old null rows (2026-08-10..14, counted read-only on prod)
+  stay. Not `CHECK ... NOT VALID`: that is checked on every update of an old row, so
+  `claim_anonymous_data`'s `set user_id` would fail on one and roll the claim back. Every writer
+  already names a provider: the worker, `record_edge_llm_call`'s three edge functions and
+  `record_transcribe_egress`. The snapshot's `llm_attribution_broken` can no longer fire on a new
+  row. Its three tests disable the trigger inside their own rolled-back transaction.
+- Worker: `buildLlmCallRow`'s provider and `LlmCallRow.provider` are `string`, not optional. A
+  `@ts-expect-error` test fails to compile if that loosens.
+- Registries: the definer coverage list, the grant surface, the app RPC matrix (61 → 62), claim
+  `_excluded` (anonymous accounts hold no connector session), the delete_app_data map, export
+  coverage (`llm_calls` moves to exported), the retention sweep's list and the
+  account-deletion-scope manifest (plus the app copy). New `mcp_disclosure_log_test.sql` (29)
+  and `claim_keeps_null_provider_rows_test.sql` (4).
+
 ## 2026-10-30 — The web export removes its own fresh account in one locked transaction (goodparts-5mw)
 
 - New `remove_fresh_web_export_account(uuid) returns boolean`, service_role only, by grant and by

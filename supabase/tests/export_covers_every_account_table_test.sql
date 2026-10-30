@@ -36,6 +36,8 @@ insert into _exported values
   ('public.shanks_meditation_sessions'), ('public.shanks_reflections'),
   ('app_simplerituals.completions'), ('app_simplerituals.profile'), ('app_simplerituals.rituals'),
   ('private.seed_prompt_requests'),
+  -- GOO-894: the connector's disclosure log, and llm_calls as analysis_providers.
+  ('private.mcp_disclosures'), ('public.llm_calls'),
   -- SIM-230: in the Simple Rituals section, read by export_account_data_simplerituals.
   ('private.legacy_identities');
 
@@ -51,7 +53,6 @@ insert into _excluded values
   ('public.deletion_register', 'the operator''s record of deleted accounts; a live account has no rows to export'),
   ('public.entry_deletions', 'the tombstones of entries the account deleted (GOO-1040): ids, submit keys, timestamps and per-artifact statuses, never content; the entries themselves are gone'),
   ('public.live_activity_tokens', 'device delivery credentials, not content; a copy in a shared file would be a credential leak'),
-  ('public.llm_calls', 'per-call token and cost telemetry: model name and counts, never the text sent or returned'),
   ('public.part_suggestion_run_entries', 'worker bookkeeping of which entries a suggestion run read; the suggestions themselves are exported'),
   ('public.part_suggestion_runs', 'worker bookkeeping of a suggestion run; the suggestions themselves are exported'),
   ('public.pipeline_jobs', 'processing bookkeeping per stage; each entry''s own status is exported on the entry'),

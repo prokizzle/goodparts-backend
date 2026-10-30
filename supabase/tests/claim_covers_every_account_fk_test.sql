@@ -101,6 +101,7 @@ insert into _handled values
 
 create temporary table _excluded (col text primary key, reason text not null) on commit drop;
 insert into _excluded values
+  ('private.mcp_disclosures.user_id', 'the MCP connector''s disclosure log (GOO-894); only a connector session writes it, and an anonymous account cannot hold one (goodparts-web has no anonymous sign-in), so a claim source has no rows'),
   ('public.forecasts.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.memory.user_id', 'derived from entries, regenerates; the destination''s row stands'),
   ('public.person_delete_fences.user_id', 'keys of names a deleted person answered to (GOO-1041), worker-read; keyed with the source''s uid, so they would not match under the destination''s; the source is deleted and they go with it; a claimed entry the deleted person was linked to is then unfenced under the destination, so re-analysing it may add them back (accepted edge, decision 032)'),

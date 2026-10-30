@@ -30,6 +30,11 @@ begin
     values ((id_ || '01')::uuid, v_uid, 'journal_export', 1, label || '-import');
   insert into public.entries (id, user_id, transcript, source, import_id)
     values ((id_ || '02')::uuid, v_uid, label || ' wrote this', 'import', (id_ || '01')::uuid);
+  -- GOO-894: a connector call that returned the entry, and the analysis call that read it.
+  insert into private.mcp_disclosures (user_id, tool, entry_ids)
+    values (v_uid, 'get_entry', array[(id_ || '02')::uuid]);
+  insert into public.llm_calls (user_id, entry_id, stage, model, provider, region, latency_ms)
+    values (v_uid, (id_ || '02')::uuid, 'analyzing', 'm', 'bedrock', 'us-east-1', 1);
   insert into public.parts (id, user_id, name, canonical_name, embedding_1024_hash)
     values ((id_ || '03')::uuid, v_uid, label || ' critic', 'critic', 'hash-' || label),
            ((id_ || '04')::uuid, v_uid, label || ' exile', 'exile', null);
@@ -133,7 +138,7 @@ select set_eq(
             ('reflections'), ('meditation_sessions'), ('shanks_reflections'),
             ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
             ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids'),
-            ('seed_prompt_request') $$,
+            ('seed_prompt_request'), ('mcp_disclosures'), ('analysis_providers') $$,
   'the export has the account, the profile and every exported table, and nothing else');
 
 select is(

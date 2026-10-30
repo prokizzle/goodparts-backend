@@ -44,7 +44,8 @@ export interface LlmCallRow {
   origin: string;
   stage: string;
   model: string;
-  provider: string | null;
+  /** GOO-894: the serving provider; llm_calls refuses a row without one. */
+  provider: string;
   /** GOO-596: the provider region the call went to; null when the adapter names none (unknown). */
   region: string | null;
   entry_id: string | null;
@@ -64,7 +65,7 @@ export function buildLlmCallRow(
   model: string,
   latencyMs: number,
   usage: LlmUsage | undefined,
-  provider: string | undefined,
+  provider: string,
   ctx: LlmCallContext | undefined,
   region?: string,
 ): LlmCallRow {
@@ -72,7 +73,7 @@ export function buildLlmCallRow(
     origin: ctx?.origin ?? UNATTRIBUTED_ORIGIN,
     stage: ctx?.stage ?? "unknown",
     model,
-    provider: provider ?? null,
+    provider,
     region: region ?? null,
     entry_id: ctx?.entryId ?? null,
     user_id: ctx?.userId ?? null,

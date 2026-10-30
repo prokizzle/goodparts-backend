@@ -60,6 +60,9 @@ select ok(
 
 -- Unattributed ignoring calls still fire, with a placeholder instead of a name —
 -- attribution breaking (the incident's OTHER bug) must not silence this warn.
+-- GOO-894: llm_calls refuses a new null provider since 20261030000300 (the old null rows
+-- remain). This fixture needs one, so the trigger is off for this rolled-back transaction.
+alter table public.llm_calls disable trigger llm_calls_provider_present;
 update public.llm_calls set provider = null where reasoning_tokens = 47;
 with snap as (select public.admin_operations_snapshot() as s)
 select ok(

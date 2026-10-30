@@ -8,6 +8,7 @@
       "columns": [
         "private.claim_folds_pending.destination_id",
         "private.claim_sealed_reowns.destination_id",
+        "private.mcp_disclosures.user_id",
         "private.name_events.user_id",
         "private.seed_prompt_requests.user_id",
         "public.entries.user_id",
