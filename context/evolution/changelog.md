@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-30 — One shared sign-in, no cross-app data use (GOO-850)
+
+- New decision [037](../decisions/037-no-cross-app-data-use.md) amends 021 Q2. The apps keep one
+  shared sign-in and use no data across apps, so link-time consent is dropped (Nick, 2026-10-08).
+  A future feature that uses one app's data in another must ship with its own consent kind in the
+  consent ledger, per (uid, app), and a server-side check before the first read.
+- Docs only: no migration, no consent kind, no UI.
+
 ## 2026-10-30 — The connector's disclosure log and each analysis call's provider (GOO-894)
 
 - New `private.mcp_disclosures` (user_id, tool, entry_ids, at): one row per MCP connector call
