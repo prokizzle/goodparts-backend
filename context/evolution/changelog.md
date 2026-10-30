@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-30 — The web export removes its own fresh account in one locked transaction (goodparts-5mw)
+
+- New `remove_fresh_web_export_account(uuid) returns boolean`, service_role only, by grant and by
+  operator_delete_account's body guard. It takes `lock_account_for_write`, then the `auth.users`
+  row `FOR UPDATE`, re-checks "no profile, no entries, created within
+  `web_export_fresh_account_window()` (15 minutes)", and deletes through `delete_account_core`.
+  Those are the retention sweep's steps. It returns false and changes nothing for an account that
+  fails the re-check, or one that does not exist.
+- Closes the residual race from #1242's security review: goodparts-web read the two facts and
+  deleted with `auth.admin.deleteUser` as three requests, so a write landing between them was
+  cascaded away. The admin path also skipped the residue register and the `llm_calls` purge.
+- Not client-callable, so no `private.require_app` and no definer exempt entry.
+- `remove_fresh_web_export_account_test.sql` (15): the fresh account goes; a profile written after
+  the route's reads, an entry, or an older account keeps it; the guard and grants hold; and a
+  second session (dblink, connected over the server's address) waits on a writer holding the
+  account lock. Without the lock, that case and the definition check fail.
+
 ## 2026-10-29 — The appearance read carries the entry's created_at (goodparts-izw)
 
 - `APPEARANCES_SELECT` embeds `entries!inner(source,occurred_at,created_at)`. `entries.created_at`

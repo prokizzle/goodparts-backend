@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-30 — The web export's empty-account removal is one locked transaction (goodparts-5mw)
+
+- Backend: new migration `remove_fresh_web_export_account`, service_role only. See the backend
+  changelog. It applies to production on merge.
+- goodparts-web: the export's state route calls it instead of two reads and
+  `auth.admin.deleteUser`. Deploy after the migration is live: the old route still works against
+  the new schema, and the new route needs the function.
+
 ## 2026-10-29 — Part history dates a take by its entry (goodparts-izw)
 
 - Worker: the vault's appearance read embeds `entries.created_at` beside `source` and
