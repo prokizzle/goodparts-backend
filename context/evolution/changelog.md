@@ -736,6 +736,23 @@
   nothing to fold then an undo, an edge to its own fold target, colliding edges with evidence,
   and stale read sets.
 
+## 2026-10-24 — Decision 036: on-device pipeline, not now (GOO-1103, GOO-1104, GOO-1107)
+
+- `decisions/036-on-device-pipeline.md`, Accepted by Nick on 2026-10-24. It compares iOS tiered routing
+  on Foundation Models, Android tiered routing on Gemini Nano (ML Kit Prompt API), and an opt-in
+  on-device mode. It recommends none of them, and keeps the server pipeline.
+- Tiered routing buys almost no privacy: AssemblyAI still transcribes the audio by default, and
+  Postgres still stores the entry. Only a local mode with on-device transcription and a local store
+  keeps content off our servers, and that is a second product.
+- The app already transcribes on the phone with whisper.rn, as the fallback. Making that the
+  default is the larger privacy lever, and a separate question.
+- The window size decides which stages fit. detect-persons and short summaries could move.
+  Analyze (a 1,800-token prompt plus a 4,096 output) leaves about 2,300 tokens for roster and entry
+  on 8,192, so only short entries fit; embed has no on-device equivalent.
+- `expo-ai` cannot be installed: npm has only `0.0.0`, and its docs are next-SDK alpha.
+  Device coverage cannot be measured: PostHog and Sentry carry no device model or OS version.
+- Docs only. No code, migration or config change.
+
 ## 2026-10-24 — deletion-register integration tests survive leftover rows
 
 - Two tests in `deletion-register.integration.test.ts` read the 10 oldest outstanding rows and
