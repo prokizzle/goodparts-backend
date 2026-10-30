@@ -32,10 +32,10 @@
 -- (retain_security_notice_acks_on_user_delete, carried_to) and never re-owned, because an ack is
 -- evidence of what that account read.
 --
--- Per-app schemas: app_simplerituals (adopted by 20261007000020, GOO-848) is excluded, not
--- carried. If Simple Rituals ever calls the claim or the schema is exposed, move these to
--- _handled: rituals (user_id, id) and completions (user_id, date_id, time_of_day) are composite
--- primary keys, so a plain re-own would hit 23505 whenever the destination already has the row.
+-- Per-app schemas: app_simplerituals (adopted by 20261007000020, GOO-848) is _handled, not
+-- _moved (SIM-248): rituals (user_id, id) and completions (user_id, date_id, time_of_day) are
+-- composite primary keys, so a plain re-own would hit 23505 whenever the destination already has
+-- the row. The claim merges each table instead (claim_carries_simplerituals_test.sql).
 begin;
 select plan(6);
 
@@ -83,7 +83,21 @@ insert into _handled values
   ('private.name_events.user_id',
    'update\s+private\.name_events\s+set\s+user_id\s*=\s*v_uid\M',
    'claim_moves_name_events_test.sql',
-   'the source''s pending rename events move to the claimer with key_user_id left as the source''s, whose key sealed their old names; the claimer is sent a rename_propagation message, and the claim_rekey holds the source''s key until they are applied (GOO-1132)');
+   'the source''s pending rename events move to the claimer with key_user_id left as the source''s, whose key sealed their old names; the claimer is sent a rename_propagation message, and the claim_rekey holds the source''s key until they are applied (GOO-1132)'),
+  ('app_simplerituals.rituals.user_id',
+   'update\s+app_simplerituals\.rituals\s+s\s+set\s+user_id\s*=\s*v_uid\M',
+   'claim_carries_simplerituals_test.sql',
+   'composite key (user_id, id): the destination wins an id clash and the source''s copy is deleted; '
+   'the source''s other rituals move after the destination''s last position in their time_of_day (SIM-248)'),
+  ('app_simplerituals.completions.user_id',
+   'insert\s+into\s+app_simplerituals\.completions\s+as\s+d\M',
+   'claim_carries_simplerituals_test.sql',
+   'composite key (user_id, date_id, time_of_day): a shared window keeps the destination''s ids and '
+   'appends the source''s new ones at the later updated_at; the source''s other windows move (SIM-248)'),
+  ('app_simplerituals.profile.user_id',
+   'update\s+app_simplerituals\.profile\s+s\s+set\s+user_id\s*=\s*v_uid\M',
+   'claim_carries_simplerituals_test.sql',
+   'one row per user: the destination''s row stays; the source''s moves only when there is none (SIM-248)');
 
 create temporary table _excluded (col text primary key, reason text not null) on commit drop;
 insert into _excluded values
@@ -99,9 +113,6 @@ insert into _excluded values
   ('public.claimed_revenuecat_customers.destination_user_id', 'names a claim DESTINATION, like claimed_analytics_ids; when a source that was itself a destination is claimed, the vendor trigger hands its rows on to the new destination before the delete (GOO-881)'),
   ('public.shanks_content_reviewers.user_id', 'the operator''s list of accounts that read draft Shanks content (SAT-126): a role the operator grants to one named account, never carried to another by a claim; a claimed source is deleted and its row goes with it'),
   ('public.account_retention_holds.user_id', 'an operator''s hold keeping the account from the retention sweep (GOO-898); a claimed source is deleted and its hold goes with it, and the destination is never anonymous-orphan-shaped, so there is nothing to carry'),
-  ('app_simplerituals.rituals.user_id', 'Simple Rituals merges an account switch on the client (apps/simplerituals/src/supabase/accountMerge.ts: linkIdentity, then on identity_already_exists sign in and upsert newest-wins) and never calls claim_anonymous_data; no client can write the schema today (not exposed through PostgREST, ADR 021 D14a; 0 rows in production). Revisit before Simple Rituals runs on Supabase in release builds or the schema is exposed (GOO-848)'),
-  ('app_simplerituals.completions.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)'),
-  ('app_simplerituals.profile.user_id', 'as app_simplerituals.rituals.user_id (GOO-848)'),
   ('private.session_apps.user_id', 'which app each SESSION belongs to (GOO-855), keyed by session_id with ON DELETE CASCADE from auth.sessions: the anonymous user''s sessions are deleted with it, so their bindings go too, and the destination''s own sessions were bound when they were minted; re-owning a binding would attach it to a session of another user');
 
 -- Every FK column to auth.users outside the auth schema, as schema.table.column.

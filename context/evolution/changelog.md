@@ -16,6 +16,27 @@
   the route's reads, an entry, or an older account keeps it; the guard and grants hold; and a
   second session (dblink, connected over the server's address) waits on a writer holding the
   account lock. Without the lock, that case and the definition check fail.
+## 2026-10-30 — The claim merges Simple Rituals' rows (SIM-248)
+
+- `claim_anonymous_data` now carries `app_simplerituals` instead of leaving it to the source's
+  deletion. rituals and completions have composite keys, so each table is merged, not re-owned:
+  - rituals: the destination wins an id clash, as the client merge does. The source's other
+    rituals go after the destination's last position in their `time_of_day`, in their own order.
+  - completions: a shared window keeps the destination's ids, appends the source's new ones
+    deduped. When that changes the destination's ids, `updated_at` moves to
+    `greatest(both, clock_timestamp())`, so the app's compare-and-swap on `updated_at` fails on a
+    read from before the claim; otherwise it is the later of the two. The source's other windows
+    move. The claim locks the source's windows `FOR UPDATE` first, and merges in one
+    `INSERT ... ON CONFLICT DO UPDATE`, so neither a source write nor a destination insert racing
+    the claim is lost. The test proves the race through dblink when the image has it.
+  - profile: the destination's row stays. The source's moves only when there is none.
+  - The source's remaining rows are then deleted.
+- An anchored splice before step 5. No new function, grant or raise.
+  `claim_covers_every_account_fk_test` moves the three columns from `_excluded` to `_handled`.
+- The client-merge residue goes through the existing `create_merge_claim` and
+  `delete_claimed_anonymous_accounts` pair, which already admit a Simple Rituals session. The new
+  test proves it. The client wiring is a follow-up bead. No release build of Simple Rituals runs on
+  Supabase, so nothing live reaches the new statements.
 
 ## 2026-10-29 — The appearance read carries the entry's created_at (goodparts-izw)
 
