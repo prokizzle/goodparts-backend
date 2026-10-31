@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-31 — Deleting the account returns GoodParts to onboarding (goodparts-auq)
+
+- App: the deletion also clears the onboarding finished flag, answers and first-completion
+  handoff, so the app reopens on onboarding (app changelog). Web: account help says so.
+- Rollout: the help page deploys on merge; the app change ships by OTA, so a bundle without it
+  still opens on the journal until it updates.
+
 ## 2026-10-31 — The privacy page says security and access logs are kept 90 days (GOO-916)
 
 - Web: one sentence in /privacy's Data Retention paragraph, "Security and access logs: kept 90
