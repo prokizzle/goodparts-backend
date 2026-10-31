@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-30 — On iPhone, a 3-day App Store trial replaces the five free entries (goodparts-7sf)
+
+- App: iOS gates recording on Pro, a store trial included, and the paywall offers the trial
+  only to an eligible Apple ID. Android is unchanged. `src/` only, so OTA-safe; fingerprints
+  unchanged (iOS `c7099a3c508e846b05ba821665921333675aa48a`, Android
+  `bdf17d66ce6439f9393755867ba07411aff3ca43`). See the app changelog and decision 042.
+- goodparts-web: nothing here. The billing help article ships in its own PR at release, with the
+  marketing pages, so the site never describes a trial the App Store's build does not have.
+- Backend: nothing. The server's limit of 5 stays as the backstop.
+
 ## 2026-10-30 — The web export's empty-account removal is one locked transaction (goodparts-5mw)
 
 - Backend: new migration `remove_fresh_web_export_account`, service_role only. See the backend
