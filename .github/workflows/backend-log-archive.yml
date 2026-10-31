@@ -1,0 +1,102 @@
+name: Log Archive
+
+# Keeps Supabase's logs past their 7 days (GOO-916, runbook gap 8).
+#
+# Supabase keeps every log source for 7 days and answers at most 24 hours per query, so an
+# incident older than a week has no access evidence left. Nick chose this daily copy over the
+# $60-a-month native log drain. `archive` pulls the previous UTC day of every source through the
+# Management API's read-only logs endpoint and writes one gzip JSON object per source to
+# s3://goodparts-audit-logs-063331380238/supabase/<source>/<day>.json.gz, where a lifecycle rule
+# expires it at 90 days. Each object is listed back and its size checked before the run passes.
+#
+# Two schedules, one file. `check` runs twelve hours after `archive` and fails when yesterday's
+# object is missing or empty for any source. That is the alert for a day the archive never ran
+# (runner down, schedule skipped): a failure step inside the archive job cannot raise it. GitHub
+# notifies on a failed scheduled run as it does for backend-migration-drift.yml. Nick chose this
+# over a Sentry cron monitor so the alert costs nothing.
+#
+# No path filter: a schedule, like backend-migration-drift.yml. Read-only against Supabase; the
+# AWS key can PutObject and ListBucket under supabase/* and nothing else (IAM user
+# goodparts-log-archiver, policy GoodPartsLogArchiverWrite). docs/supabase-log-archive.md has the
+# setup, the bucket and what to do when a run fails.
+on:
+  schedule:
+    # 05:30 UTC: the previous UTC day is complete and Supabase's 7-day window is nowhere near.
+    - cron: "30 5 * * *"
+    # 17:30 UTC: twelve hours later, is yesterday kept? Cron has no timezone; this is deliberate.
+    - cron: "30 17 * * *"
+  workflow_dispatch:
+    inputs:
+      command:
+        description: "archive or check"
+        required: true
+        default: archive
+        type: choice
+        options: [archive, check]
+      day:
+        description: "UTC day as YYYY-MM-DD (default: yesterday)"
+        required: false
+        type: string
+
+concurrency:
+  group: log-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: backend
+
+jobs:
+  archive:
+    name: Copy yesterday's logs to S3
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.command == 'archive' || github.event.schedule == '30 5 * * *' }}
+    # Linux explicitly: a bare `self-hosted` label also matches the org's macOS runner.
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # Fails when any source could not be pulled, written or listed back at the size sent. An
+      # unverified object must never read as a kept day.
+      - name: Archive
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          AWS_LOG_ARCHIVER_ACCESS_KEY_ID: ${{ secrets.AWS_LOG_ARCHIVER_ACCESS_KEY_ID }}
+          AWS_LOG_ARCHIVER_SECRET_ACCESS_KEY: ${{ secrets.AWS_LOG_ARCHIVER_SECRET_ACCESS_KEY }}
+          # The day input reaches the shell only through an environment variable, never as source.
+          ARCHIVE_DAY: ${{ inputs.day }}
+        run: node scripts/supabase-log-archive.mjs archive ${ARCHIVE_DAY:+--day "$ARCHIVE_DAY"}
+
+  check:
+    name: Is yesterday kept?
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.command == 'check' || github.event.schedule == '30 17 * * *' }}
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # Lists yesterday's object for every source. Missing or empty fails the run: that is the alert.
+      - name: Check
+        env:
+          AWS_LOG_ARCHIVER_ACCESS_KEY_ID: ${{ secrets.AWS_LOG_ARCHIVER_ACCESS_KEY_ID }}
+          AWS_LOG_ARCHIVER_SECRET_ACCESS_KEY: ${{ secrets.AWS_LOG_ARCHIVER_SECRET_ACCESS_KEY }}
+          # The day input reaches the shell only through an environment variable, never as source.
+          ARCHIVE_DAY: ${{ inputs.day }}
+        run: node scripts/supabase-log-archive.mjs check ${ARCHIVE_DAY:+--day "$ARCHIVE_DAY"}

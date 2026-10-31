@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-30 — Supabase logs kept 90 days, CloudTrail 400 days (GOO-916)
+
+- `scripts/supabase-log-archive.mjs` copies the previous UTC day of every Supabase log source to
+  `s3://goodparts-audit-logs-063331380238/supabase/<source>/<day>.json.gz` through the Management
+  API's read-only logs endpoint, lists each object back at the size sent, and writes empty days too.
+  `check` lists yesterday's objects and fails on a missing or empty one: the alert for a day the
+  archive never ran. `backend-log-archive.yml` runs them at 05:30 and 17:30 UTC on the self-hosted
+  Linux pool. `scripts/s3-sigv4.mjs` signs the S3 requests with node:crypto, pinned to the S3
+  documentation's worked example; no AWS SDK in `backend/scripts`.
+- The bucket (SSE-S3, versioned, public access blocked, TLS only) expires `supabase/` at 90 days and
+  moves `cloudtrail/` to Glacier Instant Retrieval at 90 days and expires it at 400. The trail
+  `goodparts-management` (multi-region, management events read and write, KMS included, log file
+  validation) started 2026-10-30 23:22 CDT; it is the prerequisite the decision-031 alarm rules
+  were missing. Created by a temporary scoped user from `iam-bootstrap`, deleted the same day. The
+  archive's own IAM user can PutObject and ListBucket under `supabase/*` only (rotation bead
+  goodparts-bij).
+- Nick chose the daily copy over the native log drain ($60 a month) and a GitHub failure over a
+  Sentry cron monitor, both at no cost. Runbook gap 8 is closed; the evidence table, the recipe and
+  `vendor-erasure-coverage.md` say where the copies are. The privacy page's "Security and access
+  logs: kept 90 days" line follows in its own PR once the first day is actually kept.
+
 ## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
 
 - `consents.kind` and `consent_disclosures.kind` admit `legal_notices` (CHECKs dropped and re-added

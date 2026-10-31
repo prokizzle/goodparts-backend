@@ -42,7 +42,13 @@ shows no legacy-key request at all. Before disabling the legacy keys, GOO-1022 S
 
 Supabase keeps logs for **7 days**, and every query covers **at most 24 hours** (Management API and
 MCP alike). So each source needs **7 or more pulls**: one per day, oldest first, because the oldest
-day is the next to disappear. Write the output only to the **restricted incident store**, never to
+day is the next to disappear.
+
+Since 2026-10-30 (GOO-916) every source is also copied once a day to
+`s3://goodparts-audit-logs-063331380238/supabase/<source>/<YYYY-MM-DD>.json.gz` and kept 90 days, so
+a window older than 7 days is read from there, with a scoped profile created for the incident
+(`backend/docs/supabase-log-archive.md`). The pulls below still cover the current day and the last
+7, which the archive has not written yet. Write the output only to the **restricted incident store**, never to
 this repository, Linear or chat.
 
 Sources to pull, in this order:

@@ -854,11 +854,11 @@ region and account are in `breach-containment-recipes.md` § 1.
 
 | Source | What it shows | Retention | Action on day 0 |
 |---|---|---|---|
-| Supabase `edge_logs` (API gateway) | **Who read what, from where, with which key**: request path and query, method, status, client IP (`cf_connecting_ip`), country, user agent, API-key prefix and hash, JWT role, subject and session id | **7 days**; each query covers at most 24 hours | Recipe § 1: 7 daily pulls |
-| Supabase `auth_logs`, `auth_audit_logs` | Sign-ins, token refreshes, user and admin auth events | 7 days | Recipe § 1 |
-| Supabase `postgres_logs` | Statements, roles and errors at the database | 7 days | Recipe § 1 |
-| Supabase `function_edge_logs` | Requests to Edge Functions, with IP, key and JWT fields | 7 days | Recipe § 1 |
-| Supabase `postgrest_logs`, `function_logs`, `storage_logs`, `realtime_logs`, `pgbouncer_logs`, `supavisor_logs`, `workflow_run_logs` | Server process output, not per-request access records (`storage_logs` does record object access) | 7 days | Export `storage_logs` with the recipe if storage objects (audio) may be involved; the rest only if a lead points there |
+| Supabase `edge_logs` (API gateway) | **Who read what, from where, with which key**: request path and query, method, status, client IP (`cf_connecting_ip`), country, user agent, API-key prefix and hash, JWT role, subject and session id | **7 days** in Supabase, each query at most 24 hours; **90 days** in `s3://goodparts-audit-logs-063331380238/supabase/edge_logs/` (one gzip JSON object per UTC day, GOO-916) | Recipe § 1 for the last 7 days; copy the S3 objects for anything older |
+| Supabase `auth_logs`, `auth_audit_logs` | Sign-ins, token refreshes, user and admin auth events | 7 days in Supabase; 90 days in S3 `supabase/<source>/` (GOO-916) | Recipe § 1, or the S3 objects |
+| Supabase `postgres_logs` | Statements, roles and errors at the database | 7 days in Supabase; 90 days in S3 `supabase/postgres_logs/` (GOO-916) | Recipe § 1, or the S3 objects |
+| Supabase `function_edge_logs` | Requests to Edge Functions, with IP, key and JWT fields | 7 days in Supabase; 90 days in S3 `supabase/function_edge_logs/` (GOO-916) | Recipe § 1, or the S3 objects |
+| Supabase `postgrest_logs`, `function_logs`, `storage_logs`, `realtime_logs`, `pgbouncer_logs`, `supavisor_logs`, `workflow_run_logs` | Server process output, not per-request access records (`storage_logs` does record object access) | 7 days in Supabase; 90 days in S3 `supabase/<source>/` (GOO-916) | Export `storage_logs` with the recipe if storage objects (audio) may be involved; the rest only if a lead points there |
 | Supabase tables | `llm_calls`, `pipeline_jobs`, `rc_webhook_events`, `deletion_register`, `vendor_erasure_inbox`, `rights_requests`, `mcp_entry_reads`, `auth.sessions`, `auth.refresh_tokens` | Live data | Snapshot affected rows (ids and timestamps only) |
 | Supabase backups | Point-in-time state | 7 daily, no PITR | Note which backups exist; do not restore over prod |
 | GCP Cloud Logging `_Required` | Admin activity audit logs (Secret Manager, IAM, Cloud Run relay config) | 400 days, cannot be shortened | Query for the window |
@@ -866,7 +866,7 @@ region and account are in `breach-containment-recipes.md` § 1.
 | AWS worker host Docker logs | Worker output on the EC2 host | Bounded by size (3 files of 10 MB), not by days | Copy through SSM Session Manager at once, before any release or `--image` rollback (a release removes the container and its logs); treat as sensitive |
 | Firebase Auth (`goodparts-prod`) | Sign-in IPs for Simple Rituals | A few weeks | Export early |
 | Sentry | uid-scoped errors, traces, breadcrumbs with entryId and userId | Errors 90 days, spans 30 days | Pull the uid timeline |
-| AWS CloudTrail | Management events (IAM, key creation) | 90-day event history | Query; no trail exists for Bedrock data events |
+| AWS CloudTrail | Management events, read and write, every region, KMS included (IAM, key creation, SSM sessions and commands, `sts:AssumeRole`) | 90-day event history, and **400 days** in `s3://goodparts-audit-logs-063331380238/cloudtrail/` from trail `goodparts-management` (2026-10-30, GOO-916; Glacier Instant Retrieval after 90 days) | Query the event history for the last 90 days; copy the S3 objects for the window. Still no Bedrock data events (decision 015) |
 | Amazon Bedrock | **No content evidence.** Model-invocation logging stays off (backend decision 015) | None | Use `llm_calls` in Supabase for who-called-what |
 | Vercel runtime logs | Web, connector, OAuth | Short, plan-dependent | Export immediately |
 | AssemblyAI dashboard | Transcript job metadata | Vendor-set | |
@@ -976,9 +976,11 @@ by this change.
    DPA covers only those; Expo has no US processor terms, only SCC Module Two where GDPR applies
    (Gap 7). Covered by GOO-667.
 7. **Sentry DPA acceptance and AWS BAA acceptance unrecorded; no Expo DPA.** Covered by GOO-666.
-8. **Log retention shorter than a 30-day scoping window.** Supabase logs keep 7 days and there is
-   no CloudTrail trail for Bedrock data events. **Ticket to file:** "Log drain for Supabase and a
-   CloudTrail trail for Bedrock", sized so evidence outlives the 60-day outer limit.
+8. **Log retention shorter than a 30-day scoping window: closed (GOO-916, 2026-10-30).** Every
+   Supabase log source is copied daily to `s3://goodparts-audit-logs-063331380238/supabase/` and kept
+   90 days; the CloudTrail trail `goodparts-management` keeps management events 400 days under
+   `cloudtrail/`. `backend/docs/supabase-log-archive.md` owns both. Bedrock data events stay off
+   (decision 015).
 9. **Apple private relay sender registration unverified.** Check before relying on email to
    Apple users (part of ticket 2).
 10. **Restricted incident store: closed (Nick, 2026-10-08).** Incident records live in a Google
