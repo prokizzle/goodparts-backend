@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-31 — The privacy page says security and access logs are kept 90 days (GOO-916)
+
+- Web: one sentence in /privacy's Data Retention paragraph, "Security and access logs: kept 90
+  days.", the period the daily Supabase log archive keeps under `supabase/` in the audit bucket
+  (backend changelog, 2026-10-30). The page is re-dated. It merges only after the first archived
+  day was verified in S3, so the page never claims a copy that does not exist yet.
+
 ## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
 
 - Backend: migration `legal_notice_contact` adds `private.notice_contacts`, the `legal_notices`
