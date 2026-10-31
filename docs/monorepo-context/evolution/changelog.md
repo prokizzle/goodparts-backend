@@ -7,6 +7,17 @@
   (backend changelog, 2026-10-30). The page is re-dated. It merges only after the first archived
   day was verified in S3, so the page never claims a copy that does not exist yet.
 
+## 2026-10-31 — Security notice names who obtained the data, when known (GOO-921)
+
+- Template 2's in-app body gains an optional sentence, `[WHO OBTAINED IT, IF KNOWN]`, with two
+  examples, for HBNR § 318.6 (third parties that acquired the information, where known). When
+  nobody is known the sentence is deleted; the in-app notice never says "unknown". Template 1
+  keeps "an unknown person". The first example names the party; a description stands in only
+  when naming them would put someone at risk.
+- The runbook's publish SQL carries the same slot and a comment to delete it when unknown.
+- Nick approved the §2 copy on 2026-10-31, the neutral title and its opener included, so the
+  title line no longer says it awaits his review. Docs only.
+
 ## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
 
 - Backend: migration `legal_notice_contact` adds `private.notice_contacts`, the `legal_notices`

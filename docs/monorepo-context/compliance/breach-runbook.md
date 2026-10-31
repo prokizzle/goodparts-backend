@@ -678,9 +678,10 @@ still shows one, and an acknowledgement tapped offline is sent once the device r
    (only its ends are trimmed), so copy it from here and keep its lines flush left.
 
 ```sql
+-- Delete [WHO OBTAINED IT, IF KNOWN] when it isn't known. The body is published byte for byte.
 select public.operator_create_security_notice(
   p_title => 'Important: a security problem affected your account',
-  p_body => $n$On [DATE OF DISCOVERY] we learned that [ONE-SENTENCE DESCRIPTION]. It may have exposed [DATA TYPES] between [START DATE] and [END DATE].
+  p_body => $n$On [DATE OF DISCOVERY] we learned that [ONE-SENTENCE DESCRIPTION]. It may have exposed [DATA TYPES] between [START DATE] and [END DATE]. [WHO OBTAINED IT, IF KNOWN]
 
 What we did: [ONE SENTENCE].
 

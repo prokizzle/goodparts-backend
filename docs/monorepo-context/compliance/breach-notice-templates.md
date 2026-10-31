@@ -145,7 +145,7 @@ Title (at most 120 characters):
 
 > Important: a security problem affected your account
 
-Neutral title, when not every account was affected (for Nick's review):
+Neutral title, when not every account was affected (approved by Nick, 2026-10-31):
 
 > Important: a security problem at GoodParts
 
@@ -154,7 +154,9 @@ and open the body with "It may have affected your account." before the first sen
 Body (at most 4,000 characters):
 
 > On [DATE OF DISCOVERY] we learned that [ONE-SENTENCE DESCRIPTION]. It may have exposed
-> [DATA TYPES] between [START DATE] and [END DATE].
+> [DATA TYPES] between [START DATE] and [END DATE]. [WHO OBTAINED IT, IF KNOWN, e.g. "[NAME OR
+> ORGANIZATION] copied this information." or "[COMPANY NAME] received this information by
+> mistake."]
 >
 > What we did: [ONE SENTENCE].
 >
@@ -167,6 +169,12 @@ Body (at most 4,000 characters):
 > 1-800-697-1220.
 
 Actions: [Read the full notice] (only with a URL) [I’ve read this]
+
+Keep the who-obtained-it sentence only when we know who acquired the information (§ 318.6: third
+parties that acquired it, where known). If we don't know, delete it; never write "unknown" in the
+in-app notice. Use a description such as 'A person outside GoodParts' instead of a name only when
+naming them would put someone at risk. Template 1 keeps "an unknown person". Approved by Nick,
+2026-10-31 (GOO-921).
 
 The agency line stays in because New York's content rule applies "regardless of the method by
 which notice is provided" (GBL 899-aa(7)).
