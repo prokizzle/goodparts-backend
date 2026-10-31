@@ -201,9 +201,10 @@ select is(
 -- findings route's insight references. GOO-596 adds entry_provenance, the entry's provenance read,
 -- and record_entry_audio_route, the phone's report of a take's route. GOO-603 adds set_part_month_push,
 -- the look-back push switch. GOO-900 adds complete_web_export, the web export's answer. GOO-894 adds
--- record_mcp_disclosure, the connector's disclosure log.
-select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 62,
-  'B covered all 62 GoodParts-only RPCs (GOO-894 record_mcp_disclosure; GOO-900 complete_web_export; GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route; GOO-603 set_part_month_push)');
+-- record_mcp_disclosure, the connector's disclosure log. GOO-914 adds set_notice_contact,
+-- my_notice_contact and clear_notice_contact, where legal notices go.
+select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 65,
+  'B covered all 65 GoodParts-only RPCs (GOO-894 record_mcp_disclosure; GOO-900 complete_web_export; GOO-1040 added begin_entry_delete, cancel_entry_delete, delete_entry, verify_entry_deleted; GOO-1050 the begin and cancel token overloads; GOO-1052 entry_delete_latest_begins; GOO-1041 delete_person; GOO-1145 the three sealed part name edits and the two sealed person name edits; GOO-1034 the six vault reads; GOO-1121 the three sealed entry submits, the sealed import, the sealed Visit and relationship edit; GOO-1165 vault_entry_insight_refs; GOO-596 entry_provenance and record_entry_audio_route; GOO-603 set_part_month_push; GOO-914 set_notice_contact, my_notice_contact, clear_notice_contact)');
 
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(

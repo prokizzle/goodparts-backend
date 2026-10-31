@@ -614,6 +614,7 @@ email 1. Phone sign-in is not live.
 
 | User type | Channels to use | HBNR sufficiency | State-law sufficiency |
 |---|---|---|---|
+| Chose an email for legal notices (GoodParts, GOO-914) | Email to that address **plus** in-app notice **plus** the website banner | The person specified email as the method for these notices (§ 318.5(a)(1)), so for them email with the in-app notice is a sufficient channel. No confirmation email was sent at sign-up (Nick accepted the risk); a bounce means this person falls back to the rows below | E-SIGN consumer consent is on file: the 2026-10-30 disclosure (15 U.S.C. 7001(c)(1)) and a `legal_notices` row in `public.consents`. This is also NY's express consent (899-aa(5)(b)); keep the per-notice log |
 | Signed in with email (Google, email, Apple with a real address) | Email **plus** in-app notice **plus** the website banner | Strictest reading: **not sufficient on its own.** "Electronic mail" means email plus text, in-app message or banner (§ 318.2), and may be used only where the person "specified electronic mail as the primary method of communication" (§ 318.5(a)(1)). We do not collect that preference today, so treat these people as having insufficient contact information and include them in the substitute-notice count as well | Electronic notice must be "consistent with" E-SIGN, 15 U.S.C. 7001. Strictest reading: E-SIGN consumer consent must be on file. We do not record it today, so also rely on substitute notice (insufficient contact information). Credential-only breaches may go by email without that question (CA (j)(4), CT (f)(1), WA (4)(d)(i)) |
 | Apple private relay | As above. Mail delivers only if our sending domain is registered with Apple's private email relay service | As above | As above |
 | Anonymous, no contact details | In-app notice **plus** push (where a token exists) **plus** website posting **plus** toll-free number **plus** media where required | Insufficient contact information. At 10 or more people: substitute notice by a 90-day conspicuous homepage posting or major print or broadcast media, each with a toll-free number active 90 days (§ 318.5(a)(2)) | Substitute notice: email where held, conspicuous website posting (CA: at least 30 days via a home-page link in larger or contrasting type), and major statewide media (NRS 603A.220(4)(c); CGS 36a-701b(e); RCW 19.255.010(4)(c); Civ. Code 1798.82(j)(3)). In CT the AG notice must state the grounds |
@@ -640,9 +641,21 @@ Urgent cases with possible imminent misuse may add a phone call or other channel
 to** the notice above, never instead of it (§ 318.5(a)(3)).
 
 Practical consequence today: **every GoodParts breach of any size will need substitute notice**
-(website posting for 90 days plus a toll-free number for 90 days), because no user has a channel
-that is sufficient under the strictest reading. Send the direct notices as well; they are the
-notices people will actually read.
+(website posting for 90 days plus a toll-free number for 90 days) for everyone who has not chosen
+a legal-notice email, because no other channel is sufficient under the strictest reading. Send the
+direct notices as well; they are the notices people will actually read.
+
+The addresses people chose, read-only, as `postgres` in the SQL editor:
+
+```sql
+select n.user_id, n.email, n.set_at, c.version
+  from private.notice_contacts n
+  join public.consents c on c.id = n.consent_id
+ where n.app = 'goodparts' and c.revoked_at is null;
+```
+
+An address goes when the person turns it off, deletes their GoodParts data or deletes the account;
+the consent row stays, revoked, without the address or its hash.
 
 ## In-app security notice
 
@@ -937,9 +950,11 @@ by this change.
    same banner in Simple Rituals, BecomingOne and Shanks (decision 021 Q4; the table's `app`
    column is ready for them); and per-user targeting, if an incident ever touches only a known
    set of accounts.
-2. **No primary-contact preference and no E-SIGN consent for legal notices.** Without them email is
-   not a sufficient channel under HBNR § 318.5(a)(1) or the states' E-SIGN wording. Covered by
-   GOO-914.
+2. **Primary-contact preference and E-SIGN consent: GoodParts email done by GOO-914.** Settings,
+   then Privacy & data, then Legal notices records the address with a `legal_notices` consent to
+   the 2026-10-30 disclosure; see [Notice channels](#notice-channels-by-user-type). It reaches only
+   people on a build with the screen who chose to set it. **Still open** (follow-up beads): a
+   confirmation email to the address, a phone channel, and the same choice in Simple Rituals.
 3. **No toll-free number** for substitute notice (§ 318.5(a)(2), 90 days). Covered by GOO-915,
    including a pre-built, unpublished notice page on the marketing site.
 4. **Backup owner: closed, replaced by continuity controls (Nick, 2026-10-08).** Nick is the sole

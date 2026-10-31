@@ -1,5 +1,28 @@
 # Changelog
 
+## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
+
+- `consents.kind` and `consent_disclosures.kind` admit `legal_notices` (CHECKs dropped and re-added
+  NOT VALID, then validated). The 2026-10-30 disclosure is registered with its text hash.
+- New `private.notice_contacts` (user_id, app, email, consent_id, set_at), one address per account,
+  GoodParts only for now. RLS on, no client or service_role grant. The address is stored trimmed
+  and lower-cased; the CHECK is the app's own test.
+- New `set_notice_contact`, `my_notice_contact`, `clear_notice_contact`: SECURITY DEFINER, bound to
+  the claim's app, refusing connector tokens, asserting the expected caller, granted to
+  authenticated. Saving records a `legal_notices` consent on the ledger's rules (published,
+  unretired disclosure; matching hash; idempotent client key; the consents rate limit) with
+  evidence `{email_sha256}` only, revokes the previous one, and stores the address. A processing
+  withdrawal neither refuses nor revokes it: a breach notice is owed regardless.
+- Splices: both exports carry `notice_contact`; `delete_app_data_goodparts` revokes the consent and
+  deletes the address; `claim_anonymous_data` moves an anonymous address unless the destination has
+  its own; `retain_consents_on_user_delete` strips `email_sha256` as it strips `ip`.
+- The hash lives only as long as the address: every path that deletes the address (a new one,
+  turning it off, the GoodParts delete, the claim, the account delete) strips it from the consent it
+  revokes. `clear_notice_contact` refuses a claimed anonymous session (28000 `account_claimed`), as
+  `set_notice_contact` does, so a stale token cannot turn the destination's notices off (review).
+- Registries: claim, delete, export, retention, session-apps, RPC matrix, grant surface, definer
+  coverage, and `account-deletion-scope.json`. New pgTAP `legal_notice_contact_test.sql` (41).
+
 ## 2026-10-30 — One shared sign-in, no cross-app data use (GOO-850)
 
 - New decision [037](../decisions/037-no-cross-app-data-use.md) amends 021 Q2. The apps keep one
@@ -7,7 +30,6 @@
   A future feature that uses one app's data in another must ship with its own consent kind in the
   consent ledger, per (uid, app), and a server-side check before the first read.
 - Docs only: no migration, no consent kind, no UI.
-
 ## 2026-10-30 — The connector's disclosure log and each analysis call's provider (GOO-894)
 
 - New `private.mcp_disclosures` (user_id, tool, entry_ids, at): one row per MCP connector call

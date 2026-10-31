@@ -8,7 +8,7 @@
 -- export_covers_every_account_table_test.sql holds the export's table list equal to every account
 -- table; this file holds what it returns.
 begin;
-select plan(35);
+select plan(36);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -22,6 +22,7 @@ create function pg_temp.seed(p text, label text) returns void language plpgsql a
 declare
   v_uid uuid := (p || '0000-0000-0000-0000-0000000000ff')::uuid;
   id_ text := p || '0000-0000-0000-0000-0000000000';
+  v_consent bigint;
 begin
   -- analytics_id is set, not defaulted: a random uuid could contain the other account's prefix.
   insert into public.profiles (user_id, display_name, fcm_token, subscription_status, analytics_id)
@@ -94,7 +95,12 @@ begin
     values ((select id from public.security_notices where title = 'Notice 892'), v_uid, p = 'a892');
   insert into public.consents (user_id, kind, app, version, channel, client_key, granted_at, evidence)
     values (v_uid, 'collection', 'goodparts', '2026-10-01', 'app_settings', label || '-live', now(),
-            jsonb_build_object('ip', label || '-ip'));
+            jsonb_build_object('ip', label || '-ip'))
+    returning id into v_consent;
+  -- GOO-914: where legal notices go. The row only needs a consent to point at; which kind is
+  -- legal_notice_contact_test.sql's concern, and a second consent row would move the ledger count.
+  insert into private.notice_contacts (user_id, app, email, consent_id)
+    values (v_uid, 'goodparts', label || '-notices@test.dev', v_consent);
   insert into public.app_analytics_ids (user_id, app, analytics_id) values (v_uid, 'shanks', (id_ || '21')::uuid);
 end;
 $$;
@@ -138,7 +144,7 @@ select set_eq(
             ('reflections'), ('meditation_sessions'), ('shanks_reflections'),
             ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
             ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids'),
-            ('seed_prompt_request'), ('mcp_disclosures'), ('analysis_providers') $$,
+            ('seed_prompt_request'), ('mcp_disclosures'), ('analysis_providers'), ('notice_contact') $$,
   'the export has the account, the profile and every exported table, and nothing else');
 
 select is(
@@ -255,6 +261,11 @@ select is_empty(
 select is(
   (select doc->'consents'->0->>'revoked_at' from _alice), null,
   'the live grant is listed first');
+
+select is(
+  (select (doc->'notice_contact'->0) - 'set_at' - 'consent_id' from _alice),
+  '{"app":"goodparts","email":"alice-notices@test.dev"}'::jsonb,
+  'the legal-notice address is exported with its app (GOO-914)');
 
 -- Simple Rituals. Without the schema the section is empty. 20261007000020 creates it on every
 -- stack, so it is renamed away inside this transaction (undone by the rollback) to exercise the

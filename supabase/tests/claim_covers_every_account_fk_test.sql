@@ -71,6 +71,11 @@ insert into _handled values
    'claim_carries_withdrawals_test.sql',
    'withdrawals of consent: every row is carried in step 4 and the stricter record wins; a same-scope '
    'active episode on both sides folds into the destination''s row at the earlier requested_at (GOO-829)'),
+  ('private.notice_contacts.user_id',
+   'update\s+private\.notice_contacts\s+set\s+user_id\s*=\s*v_uid\s+where\s+user_id\s*=\s*v_anon',
+   'legal_notice_contact_test.sql',
+   'the legal-notices email (GOO-914): moved only to an app where the destination chose none; where it '
+   'did, the anonymous row is deleted and its consent revoked first, so the destination''s choice stands'),
   ('public.part_relationship_evidence.user_id',
    'part_relationship_evidence_owner_after_edge_reown',
    'claim_carries_part_relationship_evidence_test.sql',

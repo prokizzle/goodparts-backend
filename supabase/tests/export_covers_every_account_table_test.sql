@@ -38,6 +38,8 @@ insert into _exported values
   ('private.seed_prompt_requests'),
   -- GOO-894: the connector's disclosure log, and llm_calls as analysis_providers.
   ('private.mcp_disclosures'), ('public.llm_calls'),
+  -- GOO-914: the legal-notices email, as notice_contact.
+  ('private.notice_contacts'),
   -- SIM-230: in the Simple Rituals section, read by export_account_data_simplerituals.
   ('private.legacy_identities');
 

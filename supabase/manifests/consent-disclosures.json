@@ -56,6 +56,13 @@
       "version": "2026-10-14",
       "textSha256": "220f343cb71883297be7bcc8ff6c5213808a5ed1e7090e4e820a08bb5250a473",
       "publishedAt": "2026-10-14 19:04:24+00"
+    },
+    {
+      "kind": "legal_notices",
+      "app": "goodparts",
+      "version": "2026-10-30",
+      "textSha256": "06eb93612ff619513fc8aae29ddfaa4bfd884ea83b7d7068ec6fa514d73b8a95",
+      "publishedAt": "2026-10-30 23:44:11+00"
     }
   ]
 }

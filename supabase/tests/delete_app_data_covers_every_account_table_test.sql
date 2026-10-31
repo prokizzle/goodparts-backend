@@ -85,6 +85,8 @@ insert into _assigned values
   ('private.name_events.user_id', 'goodparts'),
   ('private.seed_prompt_requests.user_id', 'goodparts'),
   ('private.mcp_disclosures.user_id', 'goodparts'),
+  -- GOO-914: the legal-notices email; delete_app_data_goodparts deletes it and revokes its consent.
+  ('private.notice_contacts.user_id', 'goodparts'),
   ('private.claim_sealed_reowns.destination_id', 'goodparts'),
   ('private.claim_folds_pending.destination_id', 'goodparts'),
   -- Whose key sealed the old name: the same rows, deleted by user_id above.

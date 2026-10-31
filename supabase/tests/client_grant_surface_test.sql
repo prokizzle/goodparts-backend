@@ -258,6 +258,12 @@ select set_eq(
        ('grant_consent(text,text,text,text,text,text,timestamp with time zone,timestamp with time zone)', 'authenticated'),
        ('my_consents(uuid)',                                 'authenticated'),
        ('revoke_consent(text,text)',                         'authenticated'),
+       -- GOO-914: where legal notices go. Each takes the account from auth.uid(), asserts the
+       -- expected caller, binds p_app to the claim and refuses a connector token; the contact
+       -- table stays in private.
+       ('set_notice_contact(text,text,text,text,text,timestamp with time zone)', 'authenticated'),
+       ('my_notice_contact(text)',                           'authenticated'),
+       ('clear_notice_contact(text)',                        'authenticated'),
        -- GOO-969: turning analytics off, with its answer. Takes the account from auth.uid(),
        -- asserts the expected caller, refuses a connector token and files no withdrawal.
        ('revoke_analytics_consent(text,text)',               'authenticated'),

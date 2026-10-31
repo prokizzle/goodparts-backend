@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
+
+- Backend: migration `legal_notice_contact` adds `private.notice_contacts`, the `legal_notices`
+  consent kind and its 2026-10-30 disclosure, and `set_notice_contact`, `my_notice_contact` and
+  `clear_notice_contact`; it splices the exports, the GoodParts delete, the anonymous claim and the
+  account delete. See the backend changelog. It applies to production on merge.
+- App: Settings → Privacy & data gains a Legal notices row and screen. Deploy order: the migration
+  first; an older server answers the RPCs as missing and the screen shows its load failure.
+  `src/` and `app/` only, so OTA-safe; fingerprint `74cd26f38441a0bae7fd1a0e29076821db42a1f1`
+  (229 sources).
+- goodparts-web: the account help article describes the screen in the app's words; /privacy lists
+  the address among collected data and says when it is deleted.
+- Runbooks: the breach runbook's notice channels and gap 2; GOO-654-LAUNCH's correction and breach
+  steps.
+
 ## 2026-10-30 — On iPhone, a 3-day App Store trial replaces the five free entries (goodparts-7sf)
 
 - App: iOS gates recording on Pro, a store trial included, and the paywall offers the trial
@@ -9,7 +24,6 @@
 - goodparts-web: nothing here. The billing help article ships in its own PR at release, with the
   marketing pages, so the site never describes a trial the App Store's build does not have.
 - Backend: nothing. The server's limit of 5 stays as the backstop.
-
 ## 2026-10-30 — The web export's empty-account removal is one locked transaction (goodparts-5mw)
 
 - Backend: new migration `remove_fresh_web_export_account`, service_role only. See the backend
