@@ -209,6 +209,13 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — Shanks links no Firebase (GOO-1014, SAT-117)
+
+- Shanks drops `@react-native-firebase/*` and BecomingOne's `withRnFirebaseCocoaPods` plugin, which
+  only Shanks used and which is now deleted. BecomingOne's shared `src/firebase` imports resolve to
+  stubs in Shanks. `scripts/check-meditation-shared-deps.mjs` exempts those five packages, and fails
+  if Shanks declares one. Store build for Shanks; BecomingOne is unchanged.
+
 ## 2026-10-28 — Mobile notices fail on an optional-only lock entry (goodparts-2g9)
 
 - `scripts/mobile-notices.mjs` throws, naming the package, when a shipped lock entry is
