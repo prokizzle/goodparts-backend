@@ -209,6 +209,13 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — Shanks session length in Settings and the player, and autoplay next (SAT-144, SAT-150)
+
+- Shanks turns session length on for TestFlight, with a default in Settings and a mid-session change
+  in the player, and adds "Autoplay next session" with an Up next countdown after the reflection.
+- The mid-session change lives in BecomingOne's shared playback manager (`retargetSession`), opt-in
+  per route; BecomingOne's own player does not use it. Details in both apps' changelogs. JS only.
+
 ## 2026-10-28 — Android: the ambient bed follows the meditation's interruptions (SAT-145)
 
 - In the shared `meditation-audio` package, Android's ambient bed now pauses when the meditation
