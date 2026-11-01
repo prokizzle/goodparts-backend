@@ -209,6 +209,15 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — Shanks: five seconds between the parts, and a closing bell (SAT-142, SAT-146)
+
+- A Shanks meditation keeps at least 5 s between its spoken parts. The player, the app's lists and
+  `publish.py` all count the gaps in its length.
+- A closing bell rings after the last part, switchable in Settings and on by default. It is a
+  bundled ElevenLabs sound effect, with its provenance beside the file.
+- Built in BecomingOne's shared `PlayerRoute`, opt-in per catalog and per route; BecomingOne's own
+  player does not change. JS only, fingerprint unchanged.
+
 ## 2026-10-28 — Shanks session length in Settings and the player, and autoplay next (SAT-144, SAT-150)
 
 - Shanks turns session length on for TestFlight, with a default in Settings and a mid-session change
