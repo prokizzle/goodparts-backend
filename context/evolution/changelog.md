@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-01 — /vault/v1/prompts carries the plaintext text as the fallback for an unsealed row (goodparts-e6v)
+
+- suggest-prompts and seed-prompts insert `prompts.text` in plaintext and the sealer seals it after
+  the job. The app's realtime subscription on `prompts` reloads on that very insert, inside the
+  window, and since P4 (goodparts-b7f) `PROMPTS_SELECT` named only `text_enc`: the sealed codec
+  falls back to the plaintext when there is no sealed value, and that plaintext was not selected,
+  so the route answered 200 with `text: null`. The 1.0.4 store builds crashed Home on it (#1310 is
+  the app side).
+- `PROMPTS_SELECT` now carries `text` beside `text_enc`, so the codec's fallback has a value, and
+  `select-columns.ts` gains `M1_DEFERRED_COLUMNS` (`prompts.text`): M1 must leave that one granted
+  to `authenticated` until goodparts-cje seals prompts at write, which then removes both. The M1
+  unit and integration guards hold every other select to the revoked set as before.
+- Route test: a prompt row the sealer has not reached, read through the sealed codec with a fake
+  PostgREST that answers only the selected columns, comes back with its text. Deploy: one worker
+  image (`backend/worker/deploy.sh`), no migration.
+
 ## 2026-10-30 — Supabase logs kept 90 days, CloudTrail 400 days (GOO-916)
 
 - `scripts/supabase-log-archive.mjs` copies the previous UTC day of every Supabase log source to

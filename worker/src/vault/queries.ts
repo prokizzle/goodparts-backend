@@ -40,7 +40,15 @@ export const PARTS_SELECT =
 export const PERSONS_SELECT =
   "id,name_enc,relationship_enc,kind,valence_enc,frequency,summary_enc,key_version,first_mentioned,last_mentioned";
 
-export const PROMPTS_SELECT = "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
+/**
+ * `text` rides beside `text_enc` as the fallback for a row the sealer has not reached (goodparts-e6v):
+ * suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after, and
+ * the app reloads on that very insert (prompts realtime). With no plaintext in the list the codec
+ * answered `text: null`, and the 1.0.4 app crashed on it. M1 defers `prompts.text`
+ * (select-columns.ts M1_DEFERRED_COLUMNS) until goodparts-cje seals prompts at write; then the
+ * column leaves this list and the deferral goes.
+ */
+export const PROMPTS_SELECT = "id,type,text,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
 
 /**
  * journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. The

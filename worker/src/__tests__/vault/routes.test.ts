@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AuthResult } from "../../vault/auth.ts";
-import { type FieldCodec, plaintextCodec } from "../../vault/codec.ts";
+import { createSealedCodec, type FieldCodec, plaintextCodec } from "../../vault/codec.ts";
+import { Keyring } from "../../crypto/keyring.ts";
+import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
 import { encodeCursor } from "../../vault/cursor.ts";
 import { VaultHttpError } from "../../vault/errors.ts";
 import { createVaultLimiters, TokenBucketLimiter } from "../../vault/limits.ts";
@@ -324,7 +326,7 @@ describe("library and insight lists", () => {
     const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
     const req = only(requests);
     expect(PROMPTS_SELECT).toBe(
-      "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at",
+      "id,type,text,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at",
     );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PROMPTS_SELECT],
@@ -334,6 +336,25 @@ describe("library and insight lists", () => {
       ["limit", "2"],
     ]);
     expect(body.next_cursor).toBe(encodeCursor("prompt", { p: 4, c: TS, i: ID }));
+  });
+
+  it("GET /vault/v1/prompts returns a prompt the sealer has not reached yet with its plaintext text (goodparts-e6v)", async () => {
+    // suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after;
+    // the app's realtime subscription reloads on that insert, inside the window. With no plaintext
+    // in the select the sealed codec answered `text: null`, and the 1.0.4 app crashed on it.
+    // Until goodparts-cje seals prompts at write, the select carries `text` as the fallback.
+    const keyring = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
+    const { call } = rig({
+      codec: createSealedCodec(keyring),
+      // Answers only the columns the select names, as PostgREST would.
+      answer: (req) => {
+        const selected = new Set((req.url.searchParams.get("select") ?? "").split(","));
+        const stored = { id: ID, type: "reflect", text: "a synthetic question", text_enc: null, payload: null, payload_enc: null, key_version: null, priority: 2, created_at: TS };
+        return { status: 200, body: [Object.fromEntries(Object.entries(stored).filter(([k]) => selected.has(k)))] };
+      },
+    });
+    const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
+    expect(body.items).toEqual([{ id: ID, type: "reflect", text: "a synthetic question", payload: null, priority: 2, created_at: TS }]);
   });
 
   it("GET /vault/v1/prompts with a cursor", async () => {

@@ -17,13 +17,22 @@ export interface SelectedColumn {
   readonly column: string;
 }
 
-/** `table.column` for every column M1 revokes from `authenticated` (its 56; see the migration plan on GOO-1036). */
-export const M1_REVOKED_COLUMNS: ReadonlySet<string> = new Set([
-  ...Object.values(SEALED_TABLES).flatMap((t) => Object.keys(t.columns).map((c) => `${t.table}.${c}`)),
-  "parts.canonical_name",
-  "persons.canonical_name",
-  "part_suggestions.canonical_name",
-]);
+/**
+ * Sealed plaintext columns M1 must leave granted to `authenticated` for now: the vault still reads
+ * each as the fallback for a row the sealer has not reached. `prompts.text` goes when goodparts-cje
+ * seals prompts at write (goodparts-e6v; queries.ts PROMPTS_SELECT).
+ */
+export const M1_DEFERRED_COLUMNS: ReadonlySet<string> = new Set(["prompts.text"]);
+
+/** `table.column` for every column M1 revokes from `authenticated` (55 of its 56; see the migration plan on GOO-1036 and M1_DEFERRED_COLUMNS). */
+export const M1_REVOKED_COLUMNS: ReadonlySet<string> = new Set(
+  [
+    ...Object.values(SEALED_TABLES).flatMap((t) => Object.keys(t.columns).map((c) => `${t.table}.${c}`)),
+    "parts.canonical_name",
+    "persons.canonical_name",
+    "part_suggestions.canonical_name",
+  ].filter((c) => !M1_DEFERRED_COLUMNS.has(c)),
+);
 
 const IDENT = /^[a-z_][a-z0-9_]*$/;
 
