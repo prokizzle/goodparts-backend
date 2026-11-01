@@ -326,7 +326,7 @@ describe("library and insight lists", () => {
     const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
     const req = only(requests);
     expect(PROMPTS_SELECT).toBe(
-      "id,type,text,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at",
+      "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at",
     );
     expect([...req.url.searchParams.entries()]).toEqual([
       ["select", PROMPTS_SELECT],
@@ -338,13 +338,14 @@ describe("library and insight lists", () => {
     expect(body.next_cursor).toBe(encodeCursor("prompt", { p: 4, c: TS, i: ID }));
   });
 
-  it("GET /vault/v1/prompts returns a prompt the sealer has not reached yet with its plaintext text (goodparts-e6v)", async () => {
-    // suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after;
-    // the app's realtime subscription reloads on that insert, inside the window. With no plaintext
-    // in the select the sealed codec answered `text: null`, and the 1.0.4 app crashed on it.
-    // Until goodparts-fkq seals the SQL raisers' prompts at write, the select carries `text` as the fallback.
+  it("GET /vault/v1/prompts answers a prompt's text from text_enc alone, null when a row has none (goodparts-fkq)", async () => {
+    // From goodparts-e6v to goodparts-fkq the select carried `text` as the fallback for a row the
+    // sealer had not reached. Every writer now seals at commit (prompt-insert.ts; the SQL-raised
+    // guard prompt and the rename drain's rewrite through seal-pending-prompts.ts), so the select
+    // names no plaintext, like every
+    // other list since goodparts-b7f, and a row without a sealed copy reads as null.
     const keyring = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
-    const { call } = rig({
+    const { call, requests } = rig({
       codec: createSealedCodec(keyring),
       // Answers only the columns the select names, as PostgREST would.
       answer: (req) => {
@@ -354,7 +355,8 @@ describe("library and insight lists", () => {
       },
     });
     const body = json(await call({ url: "/vault/v1/prompts?limit=1" }));
-    expect(body.items).toEqual([{ id: ID, type: "reflect", text: "a synthetic question", payload: null, priority: 2, created_at: TS }]);
+    expect(only(requests).url.searchParams.get("select")?.split(",")).not.toContain("text");
+    expect(body.items).toEqual([{ id: ID, type: "reflect", text: null, payload: null, priority: 2, created_at: TS }]);
   });
 
   it("GET /vault/v1/prompts with a cursor", async () => {

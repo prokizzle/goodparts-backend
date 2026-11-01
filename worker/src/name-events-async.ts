@@ -26,6 +26,8 @@ import {
   reportRefused,
   writePersonRenames,
 } from "./person-rename-sealed.ts";
+import { loadNameKeys, type NameKeys } from "./sealing/name-keys.ts";
+import { sealPendingPrompts } from "./sealing/seal-pending-prompts.ts";
 
 /**
  * The asynchronous branch of the rename_propagation drain (GOO-1144 PR3, decision 031 step 10).
@@ -158,6 +160,8 @@ export interface AsyncApplied {
 
 export interface AsyncDeps {
   readonly keyring: Keyring;
+  /** Whether the owner's prompts are sealed in the transaction (CONTENT_SEALING_ENABLED by default). */
+  readonly sealEnabled?: boolean;
   readonly mode?: NameExpiryMode;
   /** Tests only: runs after each plan, before its transaction, to write what a concurrent writer would. */
   readonly onPlanned?: (attempt: number) => Promise<void>;
@@ -573,6 +577,25 @@ async function planAndApply(
     throw err;
   }
   await deps.onPlanned?.(attempt);
+  // The owner's keys, before the account lock (name-keys.ts): the plaintext propagation below
+  // rewrites a person's name inside an open prompt's text, and the prompt is sealed again before
+  // this transaction commits (goodparts-fkq).
+  const keys = await loadNameKeys(userId, { keyring: deps.keyring, enabled: deps.sealEnabled });
+  try {
+    return await applyPlan(db, userId, events, p, verifyDrift, keys);
+  } finally {
+    keys.release();
+  }
+}
+
+async function applyPlan(
+  db: Db,
+  userId: string,
+  events: readonly AsyncEvent[],
+  p: Plan,
+  verifyDrift: readonly DriftReason[],
+  keys: NameKeys,
+): Promise<AsyncApplied> {
   const result = await db.begin(async (tx: Db) => {
     await tx`select public.lock_account_for_write(${userId}::uuid)`;
     // The events first: one whose scope grew after the plan read it (a person deleted or merged away
@@ -584,6 +607,9 @@ async function planAndApply(
     const { raced: sealedRaced } = await writePersonRenames(tx, userId, p.sealed);
     if (sealedRaced > 0) throw new NameEventsRacedError();
     if ((await writePlaintextPropagation(tx, userId, p.plaintext)) > 0) throw new NameEventsRacedError();
+    // A prompt whose text the rewrite changed lost its sealed copy (seal guard rule A): sealed
+    // again here, so no reader meets it without one (goodparts-fkq).
+    await sealPendingPrompts(tx, userId, keys);
     if ((await writeExpiry(tx, userId, p)) > 0) throw new NameEventsRacedError();
     const deleted: { id: string }[] = await tx`
       delete from private.name_events

@@ -20,12 +20,13 @@ import { reconcileShadow } from "../names/reconcile-person/shadow.ts";
 import type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
 import { isTainted } from "../sealing/taint.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { sealPendingPrompts } from "../sealing/seal-pending-prompts.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { type OpenerDeps, SealingKeysUnavailableError } from "../sealing/opener.ts";
 import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { clampConfidence } from "../util.ts";
-import type { Stage } from "./types.ts";
+import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
 
 export type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
 
@@ -355,6 +356,9 @@ export async function upsertPersons(
     current =
       mode === "apply" ? await reconcileApply(tx, a, current, keys) : await reconcileShadow(tx, a, current, keys.openerDeps);
   }
+  // The guard prompt either call may have raised, sealed before this transaction commits
+  // (goodparts-fkq): the vault reads its text_enc alone, and the app reloads on the insert.
+  await sealPendingPrompts(tx, userId, keys, { source: RELATIONSHIP_GUARD_SOURCE });
 }
 
 /**

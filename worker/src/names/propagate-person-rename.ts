@@ -292,7 +292,9 @@ export async function plainRowsMoved(tx: Db, userId: string, rows: readonly Plai
  * Write `rewrites` in `tx`, each only if its value is still the one read: a compare-and-set on the
  * value, so a sealed-only rewrite of another column of the same row, written first, does not race
  * it. Returns how many raced. Not under app.seal_only: a plaintext change drops its own stale sealed
- * copy (seal guard rule A), and the seal after the message reseals it, as after SQL's propagation.
+ * copy (seal guard rule A). The drain seals a prompt again in this transaction (goodparts-fkq:
+ * sealing/seal-pending-prompts.ts); the other tables wait for the seal after the message, as after
+ * SQL's propagation.
  */
 export async function writePlaintextPropagation(tx: Db, userId: string, rewrites: readonly PlainRewrite[]): Promise<number> {
   let raced = 0;

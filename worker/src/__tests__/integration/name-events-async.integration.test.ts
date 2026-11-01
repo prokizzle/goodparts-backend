@@ -416,4 +416,37 @@ describeDb("rename drain: the asynchronous branch (real database)", () => {
     const [left] = await sql`select count(*)::int as n from pgmq.q_rename_propagation where public.pgmq_payload(message)->>'user_id' = ${fx.userId}`;
     expect(left?.n).toBe(0);
   });
+
+  it("seals a prompt whose text it renamed before the transaction commits, so no reader meets it without text_enc (goodparts-fkq)", async () => {
+    const [person] = await sql<{ id: string }[]>`
+      insert into public.persons (user_id, name, canonical_name, kind)
+      values (${fx.userId}, 'Synthetic Ondine', 'synthetic ondine', 'person') returning id::text as id
+    `;
+    const [prompt] = await sql<{ id: string }[]>`
+      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
+      values (${fx.userId}, 'disambiguate', 'Is Synthetic Ondine the same person as Synthetic Ondine (work)?', 'person', ${person!.id},
+              '{"source": "relationship_guard", "reason": "synthetic"}'::jsonb, 4)
+      returning id::text as id
+    `;
+    await sealUser(sql, keyring, fx.userId);
+    await sql`update public.persons set name = 'Synthetic Marlow', canonical_name = 'synthetic marlow' where id = ${person!.id}`;
+    await event("person", person!.id, "rename", "Synthetic Ondine");
+
+    await applyAsyncNameEvents(sql, fx.userId, { keyring, mode: "exact", sealEnabled: true });
+
+    // The rewrite nulled text_enc (seal guard rule A); the same transaction sealed the new text, and
+    // kept the payload's copy, which the rewrite did not touch.
+    const [after] = await sql<{ text: string; text_enc: Buffer | null; payload_enc: Buffer | null; key_version: number }[]>`
+      select text, text_enc, payload_enc, key_version from public.prompts where id = ${prompt!.id}
+    `;
+    expect(after!.text).toBe("Is Synthetic Marlow the same person as Synthetic Marlow (work)?");
+    expect(after!.text_enc).not.toBeNull();
+    expect(after!.payload_enc).not.toBeNull();
+    const keys = await keyring.keysFor(fx.userId, Number(after!.key_version));
+    expect(openText(keys, { table: "prompts", column: "text" }, after!.text_enc as Buffer)).toBe(after!.text);
+    expect(await events()).toEqual([]);
+    // Nothing left for the sweep.
+    const swept = await sealUser(sql, keyring, fx.userId);
+    expect(swept.tables.find((t) => t.table === "prompts")).toMatchObject({ sealed: 0, failed: [] });
+  });
 });

@@ -195,7 +195,7 @@ export async function drainRenamePropagation(deps: RenamePropagationDeps = {}): 
   await withLeases(queue, leases, async () => {
     for (const m of messages) {
       recordPass();
-      await timeJob(queue, m, length, () => propagateOne(m, deps.keyring));
+      await timeJob(queue, m, length, () => propagateOne(m, deps));
       // After the commit, so the row the rename left unsealed is sealed now. A malformed id is skipped.
       await sealAfterWork(m.userId, deps.seal);
     }
@@ -204,7 +204,7 @@ export async function drainRenamePropagation(deps: RenamePropagationDeps = {}): 
 }
 
 /** One message, start to retire. A `return` before the retire leaves it for redelivery. */
-async function propagateOne(m: RenamePropagationMessage, keyring?: Keyring): Promise<void> {
+async function propagateOne(m: RenamePropagationMessage, deps: RenamePropagationDeps): Promise<void> {
   const queue = config.queues.renamePropagation;
   if (!isUuid(m.userId)) {
     // Poison by construction: no account to lock. Retired, never redelivered.
@@ -225,7 +225,7 @@ async function propagateOne(m: RenamePropagationMessage, keyring?: Keyring): Pro
   }
   let applied: RenameEventsApplied;
   try {
-    applied = await applyRenameEvents(m.userId, RENAME_EVENTS_PER_MESSAGE, keyring ? { keyring } : {});
+    applied = await applyRenameEvents(m.userId, RENAME_EVENTS_PER_MESSAGE, deps.keyring ? { keyring: deps.keyring } : {});
   } catch (err) {
     // Left for redelivery at the visibility timeout; the read_ct ceiling above bounds it.
     console.warn(
@@ -238,7 +238,7 @@ async function propagateOne(m: RenamePropagationMessage, keyring?: Keyring): Pro
   if (applied.asyncPending && !applied.more) {
     let done: AsyncApplied;
     try {
-      done = await applyAsyncNameEvents(db.sql, m.userId, { keyring: keyring ?? sharedKeyring() });
+      done = await applyAsyncNameEvents(db.sql, m.userId, { keyring: deps.keyring ?? sharedKeyring(), sealEnabled: deps.seal?.enabled });
     } catch (err) {
       reportOnce(NAME_PROPAGATION_ASYNC_FAILED, { reason: failureCode(err) });
       return;

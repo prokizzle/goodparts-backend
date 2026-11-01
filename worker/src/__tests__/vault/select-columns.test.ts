@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SEALED_TABLES } from "../../sealing/columns.ts";
 import { VAULT_SELECTS } from "../../vault/queries.ts";
-import { M1_DEFERRED_COLUMNS, M1_REVOKED_COLUMNS, selectColumns } from "../../vault/select-columns.ts";
+import { M1_REVOKED_COLUMNS, selectColumns } from "../../vault/select-columns.ts";
 
 /**
  * goodparts-b7f (decision 031 step 15, P4): the vault reads only what M1 leaves `authenticated`.
@@ -40,14 +40,12 @@ describe("M1_REVOKED_COLUMNS", () => {
   it("is every sealed plaintext column plus the stored canonical names", () => {
     const sealed = Object.values(SEALED_TABLES).flatMap((t) => Object.keys(t.columns).map((c) => `${t.table}.${c}`));
     const all = [...sealed, "parts.canonical_name", "persons.canonical_name", "part_suggestions.canonical_name"];
-    expect([...M1_REVOKED_COLUMNS].sort()).toEqual(all.filter((c) => !M1_DEFERRED_COLUMNS.has(c)).sort());
-    expect(M1_REVOKED_COLUMNS.size).toBe(55);
+    expect([...M1_REVOKED_COLUMNS].sort()).toEqual(all.sort());
+    expect(M1_REVOKED_COLUMNS.size).toBe(56);
   });
 
-  it("defers prompts.text until goodparts-fkq seals every prompt writer (goodparts-e6v)", () => {
-    // The vault's /prompts select names it as the fallback for a row the sealer has not reached.
-    expect([...M1_DEFERRED_COLUMNS]).toEqual(["prompts.text"]);
-    expect(M1_REVOKED_COLUMNS.has("prompts.text")).toBe(false);
+  it("defers nothing: prompts.text is revoked with the rest since goodparts-fkq (was deferred by goodparts-e6v)", () => {
+    expect(M1_REVOKED_COLUMNS.has("prompts.text")).toBe(true);
   });
 });
 
@@ -67,7 +65,7 @@ describe("the vault's select lists under M1", () => {
       const encs = columns.filter((c) => c.column.endsWith("_enc"));
       for (const { table: t, column } of encs) {
         const plain = `${t}.${column.slice(0, -"_enc".length)}`;
-        expect(M1_REVOKED_COLUMNS.has(plain) || M1_DEFERRED_COLUMNS.has(plain), `${name}: ${t}.${column}`).toBe(true);
+        expect(M1_REVOKED_COLUMNS.has(plain), `${name}: ${t}.${column}`).toBe(true);
         expect(columns.some((c) => c.table === t && c.column === "key_version"), `${name}: ${t}.key_version`).toBe(true);
       }
     }

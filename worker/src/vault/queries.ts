@@ -41,15 +41,17 @@ export const PERSONS_SELECT =
   "id,name_enc,relationship_enc,kind,valence_enc,frequency,summary_enc,key_version,first_mentioned,last_mentioned";
 
 /**
- * `text` rides beside `text_enc` as the fallback for a row the sealer has not reached (goodparts-e6v):
- * suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after, and
- * the app reloads on that very insert (prompts realtime). With no plaintext in the list the codec
- * answered `text: null`, and the 1.0.4 app crashed on it. M1 defers `prompts.text`
- * (select-columns.ts M1_DEFERRED_COLUMNS). The TypeScript writers seal at write since goodparts-cje
- * (sealing/prompt-insert.ts); goodparts-fkq moves the SQL raisers over too, and then the column
- * leaves this list and the deferral goes.
+ * `text_enc` alone, as every other list (goodparts-fkq). `text` rode beside it from goodparts-e6v to
+ * goodparts-fkq as the fallback for a row the sealer had not reached: the writers inserted plaintext
+ * and the sealer sealed it after, while the app reloaded on that very insert (prompts realtime), and
+ * the 1.0.4 app crashed on `text: null`. Every prompt writer now carries the sealed copy at commit:
+ * the TypeScript writers in the insert itself (sealing/prompt-insert.ts, goodparts-cje), and the one
+ * SQL raise left, the relationship-guard prompt of reconcile_person and reconcile_person_sealed,
+ * sealed by upsertPersons in the same transaction, as is a prompt whose text the rename drain's
+ * plaintext propagation rewrote (sealing/seal-pending-prompts.ts).
+ * M1 may revoke `prompts.text` with the rest (select-columns.ts).
  */
-export const PROMPTS_SELECT = "id,type,text,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
+export const PROMPTS_SELECT = "id,type,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
 
 /**
  * journalLibrary.ts APPEARANCE_SELECT: where a part surfaced, newest first, lived or imported. The

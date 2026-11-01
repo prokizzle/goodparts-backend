@@ -1,5 +1,45 @@
 # Changelog
 
+## 2026-11-01 — The SQL-raised guard prompt is sealed before its transaction commits; /vault/v1/prompts reads text_enc alone (goodparts-fkq)
+
+- `sealing/seal-pending-prompts.ts`: `sealPendingPrompts(tx, owner, keys, { source? })` reads the
+  owner's prompts with plaintext and no sealed copy in `text` or `payload` (the sweep's predicate,
+  each column on its own), under the account lock, and writes the missing `text_enc` or
+  `payload_enc` (the payload as its jsonb text, the bytes the sweep seals) by coalesce, so a copy
+  already present and a sealed-only column are kept, and `key_version`; a row under another version
+  is left to the rekey. Two callers, both on the transaction that left the plaintext:
+  `upsertPersons` after the mentions, by `source = 'relationship_guard'`, so the prompt
+  reconcile_person (v1) or reconcile_person_sealed raised carries its sealed copy at commit (found by
+  what they are: v1 returns no id); and the rename drain's `planAndApply` after
+  `writePlaintextPropagation`, whose rewrite of a person's name inside an open prompt's `text` had
+  seal guard rule A null `text_enc` until the post-commit sweep (Copilot, #1328). The drain loads the
+  owner's keys before the account lock (`AsyncDeps.sealEnabled`, from `RenamePropagationDeps.seal`).
+  Nothing the worker opened reaches a plaintext column; with sealing off or keys unavailable nothing
+  is read and the plaintext stays for the sweep, where the vault, opening under the same keys, could
+  not have shown it either. No migration: the two SQL functions are unchanged.
+- Every other writer of `prompts.text` or `prompts.payload`, audited in #1328: the submit and
+  resolve RPCs set status and answered_entry_id only; the claim re-owns the row and keeps its sealed
+  values (rule B); `scrub_entry_artifacts` deletes open prompts and rewrites settled ones only;
+  `propagate_person_rename` is unreferenced since the propagation switch (20261025000300); the
+  payload, source and source_entry_id backfills ran once at migration time; the prompts triggers
+  write source, source_entry_id and updated_at. The worker's TypeScript inserts seal in the insert
+  (goodparts-cje); its other prompt statements delete.
+- Only those two SQL functions raise prompts. The cje entry below names `delete_person` and a rename
+  raise among the SQL raisers; `delete_person` deletes open prompts and `rename_person_sealed` writes
+  none.
+- `PROMPTS_SELECT` loses `text`, and `M1_DEFERRED_COLUMNS` goes: `M1_REVOKED_COLUMNS` is all 56
+  again, so GOO-1036's M1 may revoke `prompts.text` with the rest. The vault answers a prompt's text
+  from `text_enc` alone, as it does every other column since goodparts-b7f. A prompt written while
+  the owner's keys cannot be loaded reads as null text until the sweep seals it, as on every table.
+- Tests: the helper's unit test (select shape with and without a source, coalesce in the update,
+  sealed values open to the stored text and payload, a null payload and a null text, nothing
+  pending, sealing off); an integration test drives a splitting mention through `upsertPersons` in
+  apply and shadow mode and shows the guard prompt sealed at commit and the sweep listing nothing;
+  the drain's integration test renames a person inside an open prompt and reads its `text_enc` back
+  open to the new text, `payload_enc` kept, the sweep listing nothing; the vault select and M1 guard
+  tests follow the list. Deploy: one worker image
+  (`backend/worker/deploy.sh`); before it, no open prompt may have a null `text_enc`.
+
 ## 2026-11-01 — Every worker prompt writer seals the text in the insert itself (goodparts-cje)
 
 - `sealing/prompt-insert.ts`: `insertPromptSealed(tx, keys, prompt, { unless })` writes one prompt.
