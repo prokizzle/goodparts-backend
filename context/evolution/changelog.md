@@ -2,13 +2,14 @@
 
 ## 2026-11-01 — Every worker prompt writer seals the text in the insert itself (goodparts-cje)
 
-- `sealing/prompt-insert.ts`: `insertPromptSealed(tx, keys, prompt, { site, unless })` writes one
-  prompt by the prose-site plan (sealed-only.ts, decision 031 option C). Untainted with keys: `text`
-  and `payload` beside `text_enc`, `payload_enc` and `key_version` in the one insert, so the sweep's
-  predicate `(col is not null and col_enc is null)` never lists the row and a reader opening
-  `text_enc` finds it from the first read. Sealing off: plaintext alone, as before. Tainted with keys:
-  sealed-only. Tainted without keys: nothing, reported once by site, and the caller gets null. The
-  caller's `unless` subquery keeps the writers' one-statement `where not exists` guards.
+- `sealing/prompt-insert.ts`: `insertPromptSealed(tx, keys, prompt, { unless })` writes one prompt.
+  With keys: `text` and `payload` beside `text_enc`, `payload_enc` and `key_version` in the one
+  insert, so the sweep's predicate `(col is not null and col_enc is null)` never lists the row and a
+  reader opening `text_enc` finds it from the first read. Sealing off: plaintext alone, as before.
+  The helper applies no taint rule: each site keeps its own (GOO-1146 B3; Nick, 2026-10-20), so the
+  disambiguation writers still store the plaintext built from stored names and withhold only the
+  model's reason. The caller's `unless` subquery keeps the writers' one-statement `where not exists`
+  guards; the caller gets null when that guard found a row.
 - All seven TypeScript writers go through it: suggest-prompts (the enrich/gap_fill set, the quote-back
   reflect, `insertCategoryGapPrompt`), seed-prompts, analyze's `queueLabelDisambiguation`,
   `replaceOpenRenamePrompts`, `replaceOpenPersonDisambiguations` and `replaceOpenPartDisambiguations`.
