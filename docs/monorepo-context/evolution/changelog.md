@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-31 — Biome 2.6.3, with its two newly recommended rules ratcheted to warn (#1235)
+
+- Tooling: `tools/biome` moves from 2.5.15 to 2.6.3. Two rules became recommended, so they
+  report errors: `correctness/noComponentHookFactories` (21 hits, mostly test mocks that build
+  hooks in factories) and `correctness/noReactNativeRawText` (20 hits in GoodParts and Simple
+  Rituals). `biome.json` sets both to `warn`; it is plain JSON, so the reasons live here. Tighten
+  each back to `error` once its hits are fixed.
+- No app lockfile changes, so no fingerprint moves.
+
 ## 2026-10-31 — Deleting the account returns GoodParts to onboarding (goodparts-auq)
 
 - App: the deletion also clears the onboarding finished flag, answers and first-completion
