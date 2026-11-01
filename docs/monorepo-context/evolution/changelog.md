@@ -209,6 +209,16 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — BecomingOne and Shanks move to Expo SDK 58 (SAT-154)
+
+- Both apps go from SDK 56 to SDK 58 (React Native 0.88) for the iOS 27 SDK's scene life cycle,
+  ahead of Apple's April 2027 deadline. GoodParts and Simple Rituals stay on SDK 57: the pin-policy
+  exception covers these two apps only. BecomingOne decision 022.
+- `scripts/mobile-license-sources.json` gains version-pinned licence captures for the SDK 58
+  packages that ship none, and drops 82 captures for versions no lockfile installs. GoodParts
+  installs none of the added or removed versions, so its notices are unchanged.
+- Dependabot: the BecomingOne and Shanks jest floors rise to 31 (jest-expo 58 runs on jest 30).
+
 ## 2026-10-28 — BecomingOne and Shanks move from ESLint to Biome (BOI-40)
 
 - The root `biome.json` and the `biome` workflow now cover BecomingOne (`src`, `app`, its native
