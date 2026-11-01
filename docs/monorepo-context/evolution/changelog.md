@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-11-01 — Why some security alerts had no Dependabot PR, and a lock check for the pipeline (goodparts-dtt)
+
+- Root cause, from the Dependabot Updates run logs: no ignore rule or group limit is involved.
+  While a directory's grouped security PR is open, later security jobs defer ("Deferring
+  creation of a new pull request") and mark every new advisory as handled. The job that
+  updates the open PR refreshes only the dependencies already in it. BecomingOne's
+  node-forge, re2js and undici alerts waited behind #1179, and Shanks and Simple Rituals
+  waited behind #1192 and #1218. `dependabot.yml`'s header now says so: merge security PRs
+  promptly, and `@dependabot recreate` one that had to wait before merging it.
+- `tools/meditation-pipeline` gets a security-only `pip` entry (grouped, version updates off).
+  The new `meditation-pipeline.yml` workflow reruns requirements.in's documented
+  `uv pip compile --universal` command and fails when the committed lock differs. Dependabot's
+  pip updater drops the `--universal` platform markers, which is how #1189 stripped them from
+  19 Linux-only CUDA packages. `ci.yml`'s detect step ignores the new workflow file, and the
+  detect-coverage test pins that.
+- Removed a stale closing comment in `dependabot.yml` that said the worker, the Firebase
+  functions and Shanks had no entry. All three have had one since security updates were set up.
+
 ## 2026-10-31 — Biome 2.6.3, with its two newly recommended rules ratcheted to warn (#1235)
 
 - Tooling: `tools/biome` moves from 2.5.15 to 2.6.3. Two rules became recommended, so they
