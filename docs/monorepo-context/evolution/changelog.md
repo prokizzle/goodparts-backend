@@ -18,6 +18,26 @@
 - Removed a stale closing comment in `dependabot.yml` that said the worker, the Firebase
   functions and Shanks had no entry. All three have had one since security updates were set up.
 
+## 2026-11-01 — Fingerprint measurements fail when fingerprint.config.cjs throws (goodparts-6kx)
+
+- `scripts/check-fingerprint.mjs <app>` loads the app's `fingerprint.config.cjs` in a child process
+  before measuring, then runs `expo-updates fingerprint:generate` on both platforms. It fails when
+  the config throws, when an extra source the config declares is missing from the fingerprint, or
+  when a platform's source count falls below `scripts/fingerprint-floors.json`. `@expo/fingerprint`
+  (0.21.7) catches a throwing config and continues with `{}`, so the plain command exits 0 with a
+  hash missing those inputs: GoodParts drops from 226 / 181 to 76 / 43 sources (its `strict`
+  preset goes too); BecomingOne and Shanks lose only the two notice sources. EAS build and update
+  load the config the same way.
+- It runs in `ci` after the GoodParts install, in the meditation-apps job for BecomingOne and
+  Shanks (after the shared-dependency guard, on the tree EAS builds from), in Simple Rituals' job
+  (floor only; it has no config), and in GoodParts' EAS `publish-production-update` verify job, so
+  an OTA cannot publish under a runtime computed from a broken config. Measured on main
+  2026-11-01: GoodParts 226 / 181, BecomingOne 177 / 178, Shanks 154 / 155, Simple Rituals 102 /
+  106 (iOS / Android). Adding the EAS step leaves the GoodParts fingerprint unchanged
+  (`c7099a3c…` iOS, `bdf17d66…` Android).
+- The measuring instructions in `check-dependency-bump.mjs`, the Android release runbook and the
+  Shanks and Simple Rituals AGENTS.md point at the script.
+
 ## 2026-10-31 — Biome 2.6.3, with its two newly recommended rules ratcheted to warn (#1235)
 
 - Tooling: `tools/biome` moves from 2.5.15 to 2.6.3. Two rules became recommended, so they

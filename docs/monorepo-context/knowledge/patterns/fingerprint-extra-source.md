@@ -62,6 +62,14 @@ The native build reaches the same function through the config plugin. From
     const entries = collectMobileNotices(mod.modRequest.projectRoot);
 ```
 
+## A Config That Throws Is Silently Dropped
+
+`@expo/fingerprint` catches an error from `fingerprint.config.cjs` and continues with an empty
+config, so `fingerprint:generate` (and EAS build and update) still produce a hash, without these
+extra sources. `collectMobileNotices` throws when a license text is missing, so a dependency change
+can trigger it. Measure with `node scripts/check-fingerprint.mjs <app>`, which loads the config
+first and checks every declared source is present (goodparts-6kx).
+
 ## Files Using This Pattern
 
 - `apps/goodparts/fingerprint.config.cjs` — GoodParts.
@@ -69,6 +77,8 @@ The native build reaches the same function through the config plugin. From
 - `apps/shanks-awareness/fingerprint.config.cjs` — Shanks Awareness Training.
 - `scripts/mobile-notices.mjs` — `collectMobileNotices(appRoot)`, the shared function both
   the fingerprint and the native build call.
+- `scripts/check-fingerprint.mjs` — the guarded measurement, with floors in
+  `scripts/fingerprint-floors.json`.
 
 `apps/simplerituals` has no `fingerprint.config.cjs`, and bundles no notice list.
 
