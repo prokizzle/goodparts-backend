@@ -8,6 +8,7 @@ vi.mock("../db.ts", () => ({ sql: vi.fn() }));
 vi.mock("../sentry.ts", () => ({ captureError: vi.fn() }));
 
 import { sql } from "../db.ts";
+import { loadNameKeys } from "../sealing/name-keys.ts";
 import {
   loadDupParts,
   replaceOpenPartDisambiguations,
@@ -30,6 +31,8 @@ import { ANALYZE_USER_LABEL_SOURCE, RELATIONSHIP_GUARD_SOURCE } from "../stages/
 
 const keys = KeySet.fromDek(FIXED_DEK, USER_A, 1);
 const withKeys = { enabled: true, keysFor: async () => keys };
+/** The prompt writers' keys, off: they insert plaintext, as before goodparts-cje. */
+const noPromptKeys = await loadNameKeys(USER_A, { enabled: false });
 const text = (table: string, column: string, value: string) => sealText(keys, { table, column }, value);
 const json = (table: string, column: string, value: unknown) => text(table, column, JSON.stringify(value));
 
@@ -188,7 +191,7 @@ describe("replaceOpenPartDisambiguations", () => {
       if (Array.isArray(first) && "raw" in (first as object)) values.push(rest);
       return inner(first, ...rest);
     };
-    await replaceOpenPartDisambiguations(db, USER_A, [], "e1", withKeys);
+    await replaceOpenPartDisambiguations(db, USER_A, [], "e1", withKeys, noPromptKeys);
     // GOO-1131: no read of the open set before the delete, so nothing can land in between.
     expect(rec.queries[0]).toMatch(/^\s*delete from public\.prompts/);
     expect(rec.queries[0]).toContain("target_kind = 'part'");
@@ -227,7 +230,7 @@ describe("person prompts", () => {
       { a: person("x2", "Avery"), b: person("x1", "Ave"), confidence: 0.9, reason: "synthetic" },
       { a: person("x7", "Blake"), b: person("x8", "Blake B"), confidence: 0.9, reason: "synthetic" },
     ];
-    await replaceOpenPersonDisambiguations(db, USER_A, confirmed, "e1");
+    await replaceOpenPersonDisambiguations(db, USER_A, confirmed, "e1", noPromptKeys);
     expect(rec.deleted).toEqual([["mine"]]);
     const inserts = rec.queries.filter((q) => q.includes("insert into public.prompts"));
     expect(inserts).toHaveLength(1);

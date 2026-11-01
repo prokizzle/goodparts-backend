@@ -4,6 +4,7 @@ import { sql } from "../../db.ts";
 import * as stage from "../../stages/detect-person-duplicates.ts";
 import type { ConfirmedPersonPair, LoadedDupPerson } from "../../stages/detect-person-duplicates.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { loadNameKeys, type NameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * GOO-938: reconcile_person queues a person `disambiguate` prompt (payload.source =
@@ -19,13 +20,15 @@ import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
  * itself; the payload's own source no longer decides. Synthetic names only.
  */
 
-type Replace = (tx: unknown, userId: string, confirmed: ConfirmedPersonPair[]) => Promise<void>;
+type Replace = (tx: unknown, userId: string, confirmed: ConfirmedPersonPair[], entryId: string, keys: NameKeys) => Promise<void>;
 type Cleanup = (tx: unknown, userId: string) => Promise<void>;
 const replaceOpenPersonDisambiguations = (stage as unknown as { replaceOpenPersonDisambiguations?: Replace })
   .replaceOpenPersonDisambiguations;
 const deleteOrphanGuardPrompts = (stage as unknown as { deleteOrphanGuardPrompts?: Cleanup }).deleteOrphanGuardPrompts;
 
 let fx: Fixture;
+/** The writer's keys, off: it inserts plaintext, as before goodparts-cje. */
+const noKeys: NameKeys = await loadNameKeys("00000000-0000-4000-8000-000000000000", { enabled: false });
 const ids = { mom: "", step: "", jon: "", jonathan: "", ana: "", anna: "" };
 
 const person = (id: string, name: string): LoadedDupPerson => ({
@@ -104,7 +107,7 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
     await insertPrompt(ids.ana, ids.anna, { suggestedName: "Ana", reason: "synthetic" }, "dismissed", "relationship_guard");
 
     await sql.begin((tx) =>
-      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.anna, "Anna"], [ids.ana, "Ana"])]),
+      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.anna, "Anna"], [ids.ana, "Ana"])], randomUUID(), noKeys),
     );
 
     expect((await personPrompts()).map((p) => [p.target_id, p.target_id_2, p.source, p.status])).toEqual([
@@ -118,7 +121,7 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
     await insertPrompt(ids.ana, ids.anna, { confidence: 0.7 });
 
     await sql.begin((tx) =>
-      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.jon, "Jon"], [ids.jonathan, "Jonathan"])]),
+      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.jon, "Jon"], [ids.jonathan, "Jonathan"])], randomUUID(), noKeys),
     );
 
     const pairs = (await personPrompts()).map((p) => [p.target_id, p.target_id_2, p.source]);
@@ -132,7 +135,7 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
     await insertPrompt(ids.mom, ids.step, GUARD);
 
     await sql.begin((tx) =>
-      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.step, "Stepmother"], [ids.mom, "Mom"])]),
+      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.step, "Stepmother"], [ids.mom, "Mom"])], randomUUID(), noKeys),
     );
 
     const prompts = await personPrompts();
@@ -144,7 +147,7 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
     await insertPrompt(ids.mom, ids.step, GUARD, "dismissed");
 
     await sql.begin((tx) =>
-      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.mom, "Mom"], [ids.step, "Stepmother"])]),
+      replaceOpenPersonDisambiguations!(tx, fx.userId, [confirmed([ids.mom, "Mom"], [ids.step, "Stepmother"])], randomUUID(), noKeys),
     );
 
     const prompts = await personPrompts();
@@ -168,7 +171,7 @@ describeDb("detect-person-duplicates keeps reconcile_person's guard prompts (rea
 
     let finished = false;
     const replace = sql
-      .begin((tx) => replaceOpenPersonDisambiguations!(tx, fx.userId, []))
+      .begin((tx) => replaceOpenPersonDisambiguations!(tx, fx.userId, [], randomUUID(), noKeys))
       .then(() => {
         finished = true;
       });

@@ -45,8 +45,9 @@ export const PERSONS_SELECT =
  * suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after, and
  * the app reloads on that very insert (prompts realtime). With no plaintext in the list the codec
  * answered `text: null`, and the 1.0.4 app crashed on it. M1 defers `prompts.text`
- * (select-columns.ts M1_DEFERRED_COLUMNS) until goodparts-cje seals prompts at write; then the
- * column leaves this list and the deferral goes.
+ * (select-columns.ts M1_DEFERRED_COLUMNS). The TypeScript writers seal at write since goodparts-cje
+ * (sealing/prompt-insert.ts); goodparts-fkq moves the SQL raisers over too, and then the column
+ * leaves this list and the deferral goes.
  */
 export const PROMPTS_SELECT = "id,type,text,text_enc,target_kind,target_id,target_id_2,payload_enc,key_version,priority,created_at";
 

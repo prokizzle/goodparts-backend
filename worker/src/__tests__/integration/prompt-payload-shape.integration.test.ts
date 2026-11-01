@@ -13,6 +13,7 @@ import { queueLabelDisambiguation } from "../../stages/analyze.ts";
 import { buildCategoryGapPrompt, insertCategoryGapPrompt } from "../../stages/suggest-prompts.ts";
 import { categoryGapIntent, CATEGORY_PROMPTS } from "../../stages/roleCategoryGap.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * GOO-939: every worker writer of prompts.payload stores a jsonb OBJECT, read back through SQL.
@@ -103,7 +104,8 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair], entryId, {}));
+    const noKeys = await loadNameKeys(fx.userId, { enabled: false });
+    await sql.begin(async (tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair], entryId, {}, noKeys));
     expect(await payloadOf("disambiguate")).toEqual([
       { shape: "object", reason: "synthetic", suggested: "The Worrier", kind: null, entryId },
     ]);
@@ -121,7 +123,8 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     });
     // A third part already holds the name: merged_name_collision on every tap.
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")], randomUUID(), {}));
+    const noKeys = await loadNameKeys(fx.userId, { enabled: false });
+    await sql.begin(async (tx) => replaceOpenPartDisambiguations(tx, fx.userId, [pair("the anxious one")], randomUUID(), {}, noKeys));
     const [row] = await sql<{ has: boolean; reason: string }[]>`
       select payload ? 'suggestedName' as has, payload->>'reason' as reason from public.prompts
       where user_id = ${fx.userId} and type = 'disambiguate'
@@ -139,7 +142,8 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId));
+    const noKeys = await loadNameKeys(fx.userId, { enabled: false });
+    await sql.begin(async (tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [pair], entryId, noKeys));
     expect(await payloadOf("disambiguate")).toEqual([
       // No merged name: merge_persons takes none (GOO-1134).
       { shape: "object", reason: "synthetic", suggested: null, kind: null, entryId },
@@ -156,7 +160,8 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       reason: "synthetic",
     };
     const entryId = randomUUID();
-    await sql.begin((tx) => replaceOpenRenamePrompts(tx, fx.userId, [rename], entryId));
+    const noKeys = await loadNameKeys(fx.userId, { enabled: false });
+    await sql.begin(async (tx) => replaceOpenRenamePrompts(tx, fx.userId, [rename], entryId, noKeys));
     expect(await payloadOf("rename")).toEqual([
       { shape: "object", reason: "synthetic", suggested: "The Planner", kind: null, entryId },
     ]);
@@ -166,13 +171,14 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
     await seedPart(ids.a, "The Vigilant Editor");
     await seedPart(ids.b, "The Critic");
     const entryId = randomUUID();
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       queueLabelDisambiguation(
         tx,
         fx.userId,
         entryId,
         { id: ids.a, name: "The Vigilant Editor" },
         { id: ids.b, name: "The Critic" },
+        await loadNameKeys(fx.userId, { enabled: false }),
       ),
     );
     expect(await payloadOf("disambiguate")).toEqual([
@@ -193,7 +199,8 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
     }
     const first = await buildCategoryGapPrompt(fx.userId);
     expect(first?.text).toBe(CATEGORY_PROMPTS.FIREFIGHTER[0]);
-    await sql.begin((tx) => insertCategoryGapPrompt(tx, fx.userId, first!));
+    const noKeys = await loadNameKeys(fx.userId, { enabled: false });
+    await sql.begin(async (tx) => insertCategoryGapPrompt(tx, fx.userId, first!, noKeys));
     expect(await payloadOf("gap_fill")).toEqual([
       { shape: "object", reason: null, suggested: null, kind: "role_category_gap", entryId: null },
     ]);
@@ -241,7 +248,7 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
                 to_jsonb(${JSON.stringify({ suggestedName: "The Keeper", reason: "legacy" })}::text), 4)
       `;
 
-      await sql.begin((tx) => tx.unsafe(migrationSql("_prompt_payload_objects.sql")));
+      await sql.begin(async (tx) => tx.unsafe(migrationSql("_prompt_payload_objects.sql")));
 
       const merges = await sql<{ text: string; status: string; shape: string; suggested: string | null }[]>`
         select text, status::text, jsonb_typeof(payload) as shape, payload->>'suggestedName' as suggested
@@ -262,13 +269,13 @@ describeDb("prompts.payload is a jsonb object for every worker writer (real data
       // The constraint migration refuses to validate over a payload the repair could not convert,
       // rather than discarding it, and restores the constraint once there is none.
       const constraint = migrationSql("_prompt_payload_is_object.sql");
-      await expect(sql.begin((tx) => tx.unsafe(constraint))).rejects.toMatchObject({ code: "23514" });
+      await expect(sql.begin(async (tx) => tx.unsafe(constraint))).rejects.toMatchObject({ code: "23514" });
       await sql`delete from public.prompts where user_id = ${fx.userId} and type = 'rename'`;
-      await sql.begin((tx) => tx.unsafe(constraint));
+      await sql.begin(async (tx) => tx.unsafe(constraint));
       expect(await constraintValidated()).toBe(true);
     } finally {
       await sql`delete from public.prompts where user_id = ${fx.userId}`;
-      if (!(await constraintValidated())) await sql.begin((tx) => tx.unsafe(migrationSql("_prompt_payload_is_object.sql")));
+      if (!(await constraintValidated())) await sql.begin(async (tx) => tx.unsafe(migrationSql("_prompt_payload_is_object.sql")));
     }
   });
 });

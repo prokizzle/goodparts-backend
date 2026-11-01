@@ -16,6 +16,8 @@ import { mayBeMergeSuggested } from "./part-merge-eligibility.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 import type { FieldContext } from "../crypto/field.ts";
 import { preloadedOpenerDeps } from "../sealing/preload.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 import { openRows, type SealedFields } from "../sealing/open-rows.ts";
 import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
 import { type EchoSource, loadPartEchoSources, writtenNameFor } from "../names/echo.ts";
@@ -456,6 +458,8 @@ export async function replaceOpenPartDisambiguations(
   /** Keys loaded before the caller's lock: preloadedOpenerDeps (GOO-1120). Required, so no
    *  caller can fall back to a key fetch under the account lock. */
   openerDeps: OpenerDeps,
+  /** The keys for the prompts' sealed copies (goodparts-cje), loaded before the caller's lock. */
+  keys: NameKeys,
   /** The prompt snapshot's parts, read before the model call (GOO-1139, echo.ts). */
   promptParts: readonly EchoSource[] = [],
 ): Promise<void> {
@@ -483,25 +487,27 @@ export async function replaceOpenPartDisambiguations(
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" seem like the same part. Merge them?`;
     const suggestedName = writtenSuggestedName(c, roster, echoSources);
-    const payload = JSON.stringify({
+    const payload = {
       ...(suggestedName === null ? {} : { suggestedName }),
       confidence: c.confidence,
       ...(withholdReason ? {} : { reason: c.reason }),
       entryId,
-    });
-    // A pair analyze already asked about (in either order) stays a single question.
-    await tx`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, source_entry_id)
-      select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4,
-             nullif(${entryId ?? null}, '')::uuid
-      where not exists (
-        select 1 from public.prompts
-        where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
-          and type = 'disambiguate' and target_kind = 'part'
-          and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
-            or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
-      )
-    `;
+    };
+    // A pair analyze already asked about (in either order) stays a single question. Written with
+    // its sealed copies (goodparts-cje).
+    await insertPromptSealed(
+      tx,
+      keys,
+      { userId, type: "disambiguate", text, targetKind: "part", targetId: c.a.id, targetId2: c.b.id, payload, priority: 4, sourceEntryId: entryId },
+      {
+        unless: (db) => db`
+          select 1 from public.prompts
+          where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+            and type = 'disambiguate' and target_kind = 'part'
+            and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
+              or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))`,
+      },
+    );
   }
 }
 
@@ -715,13 +721,16 @@ async function runDetectDuplicates(ctx: StageContext): Promise<void> {
   // before the fence's account lock, so no DynamoDB/KMS wait holds it (sealing/preload.ts).
   // Whose prompt is whose reads prompts.source, which opens nothing (GOO-1031 PR2).
   const promptKeys = await preloadedOpenerDeps(ctx.userId, ["parts"]);
+  // And the keys for the prompts' sealed copies (goodparts-cje), before the same lock.
+  const keys = await loadNameKeys(ctx.userId);
   try {
     await sql.begin(async (tx) => {
       // GOO-835: the journal this run read may have been deleted during the model call.
       if (!(await stageWriteFence(tx, ctx))) return;
-      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys, promptParts);
+      await replaceOpenPartDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, promptKeys, keys, promptParts);
     });
   } finally {
+    keys.release();
     promptKeys.release();
   }
 }

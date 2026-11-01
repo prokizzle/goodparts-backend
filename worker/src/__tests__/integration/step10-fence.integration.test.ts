@@ -17,6 +17,7 @@ import {
 import { upsertRelationships } from "../../stages/map-relationships.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
 import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * Decision 031 step 10, PR 1 (parts), against the real seal guard:
@@ -150,7 +151,12 @@ describeDb("step 10 parts: the cache fence and the opened-name matches (real dat
     const pair = (id: string, name: string) => ({ id, name, stored_name: name }) as LoadedDupPart;
     const confirmed = [{ a: pair(a, "The Planner"), b: pair(b, "The Organizer"), suggestedName: "the keeper", confidence: 0.9, reason: "same" }];
 
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, confirmed, randomUUID(), withKeys()));
+    const keys = await loadNameKeys(fx.userId, { enabled: true, keyring });
+    try {
+      await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, confirmed, randomUUID(), withKeys(), keys));
+    } finally {
+      keys.release();
+    }
     const [prompt] = await sql`select payload from public.prompts where user_id = ${fx.userId} and type = 'disambiguate'`;
     expect(prompt?.payload).not.toHaveProperty("suggestedName");
   });

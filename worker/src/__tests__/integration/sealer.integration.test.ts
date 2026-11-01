@@ -4,6 +4,8 @@ import { open, openText, sealText } from "../../crypto/field.ts";
 import { Keyring } from "../../crypto/keyring.ts";
 import { sql } from "../../db.ts";
 import { SEAL_CHUNK_ROWS, sealUser } from "../../sealing/sealer.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
+import { insertPromptSealed } from "../../sealing/prompt-insert.ts";
 import { createSealedCodec, openRows } from "../../vault/codec.ts";
 import { ENTRY_SHAPE, PROMPT_SHAPE } from "../../vault/queries.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
@@ -178,6 +180,45 @@ describeDb("sealer: dual-write by per-user sweep", () => {
     expect(part?.key_version).toBe(1);
     expect(openText(keysV1, { table: "parts", column: "summary" }, part?.summary_enc)).toBe("A sealed-only summary.");
     expect(openText(keysV1, { table: "parts", column: "description" }, part?.description_enc)).toBe("keeps lists, revised");
+  });
+
+  it("lists no prompt a writer dual-wrote at insert, and its copies open to the write (goodparts-cje)", async () => {
+    // The guard accepts the insert with both copies and the key version (rule D keeps it: something
+    // is sealed), the predicate `(col is not null and col_enc is null)` never lists the row, and the
+    // writer's one-statement not-exists guard still holds.
+    const text = "a synthetic question written with its sealed copy";
+    const payload = { reason: "synthetic", entryId };
+    const keys = await loadNameKeys(fx.userId, { enabled: true, keyring });
+    let id: string | null = null;
+    let again: string | null = null;
+    try {
+      await sql.begin(async (tx) => {
+        const prompt = { userId: fx.userId, type: "disambiguate", text, targetKind: "part", targetId: partId, payload, priority: 4, sourceEntryId: entryId };
+        const options = {
+          unless: (db: typeof tx) =>
+            db`select 1 from public.prompts where user_id = ${fx.userId}::uuid and type = 'disambiguate' and target_id = ${partId}::uuid`,
+        };
+        id = await insertPromptSealed(tx, keys, prompt, options);
+        again = await insertPromptSealed(tx, keys, prompt, options);
+      });
+    } finally {
+      keys.release();
+    }
+    expect(id).not.toBeNull();
+    expect(again).toBeNull();
+
+    const result = await sealUser(sql, keyring, fx.userId);
+
+    // The fixture's plaintext prompt was pending; the dual-written one never was.
+    expect(result.tables.find((t) => t.table === "prompts")).toMatchObject({ sealed: 1, failed: [] });
+    const [row] = await sql`select text, text_enc, payload, payload_enc, key_version, source_entry_id from public.prompts where id = ${id}`;
+    const current = await keyring.currentKeys(fx.userId);
+    expect(row?.text).toBe(text);
+    expect(openText(current, { table: "prompts", column: "text" }, row?.text_enc)).toBe(text);
+    expect(row?.payload).toEqual(payload);
+    expect(JSON.parse(openText(current, { table: "prompts", column: "payload" }, row?.payload_enc) as string)).toEqual(payload);
+    expect(row?.key_version).toBe(1);
+    expect(row?.source_entry_id).toBe(entryId);
   });
 
   it("finds nothing on a second sweep, and reseals what a later plaintext write made stale", async () => {

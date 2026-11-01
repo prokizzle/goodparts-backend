@@ -14,6 +14,8 @@ import { formatArchetypeHint, nearestArchetype, type ArchetypeMatch } from "../a
 import type { Stage, StageContext } from "./types.ts";
 import { isTainted, withTaintScope } from "../sealing/taint.ts";
 import { loadSettledRenameTargets } from "./settled-prompts.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 
 // Post-enrichment stage (prompt loop): flag the user's parts whose NAME is
 // generic/weak — a bare role suffix, a "Part N" placeholder, or a stock word —
@@ -368,11 +370,18 @@ async function runDetectRenameCandidates(ctx: StageContext): Promise<void> {
   // Replace this stage's open slice atomically (rename only; leave other prompt
   // types + answered/dismissed history untouched). A stale prompt whose part was
   // renamed/deleted is filtered client-side by its missing target.
-  await sql.begin(async (tx) => {
-    // GOO-835: the journal this run read may have been deleted during the model call.
-    if (!(await stageWriteFence(tx, ctx))) return;
-    await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId);
-  });
+  // The keys for the prompts' sealed copies (goodparts-cje), loaded before the fence's account lock
+  // so no KMS wait holds it (name-keys.ts).
+  const keys = await loadNameKeys(ctx.userId);
+  try {
+    await sql.begin(async (tx) => {
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await stageWriteFence(tx, ctx))) return;
+      await replaceOpenRenamePrompts(tx, ctx.userId, confirmed, ctx.entryId, keys);
+    });
+  } finally {
+    keys.release();
+  }
 }
 
 /** Replace this stage's open slice of rename prompts with fresh confirmations. */
@@ -381,6 +390,7 @@ export async function replaceOpenRenamePrompts(
   userId: string,
   confirmed: readonly ConfirmedRename[],
   entryId: string,
+  keys: NameKeys,
 ): Promise<void> {
   // A rename's suggested name sits in its text and payload, and the app shows no rename without
   // it: when the prompt could have shown what the plaintext does not hold, this run writes no
@@ -391,22 +401,25 @@ export async function replaceOpenRenamePrompts(
     // The part's STORED name: prompts.text is a plaintext column (GOO-1120). The suggestion is
     // model output.
     const text = `Your part "${c.part.stored_name}" could use a clearer name. Does "${c.suggestedName}" fit — or what would you call it?`;
-    const payload = JSON.stringify({
+    const payload = {
       suggestedName: c.suggestedName,
       confidence: c.confidence,
       reason: c.reason,
       entryId,
-    });
+    };
     // A part whose rename suggestion the user already dismissed or answered is not asked again
-    // (GOO-939); the stage also drops it before the model call.
-    await tx`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source_entry_id)
-      select ${userId}::uuid, 'rename', ${text}, 'part', ${c.part.id}::uuid, ${payload}::text::jsonb, 4, nullif(${entryId ?? null}, '')::uuid
-      where not exists (
-        select 1 from public.prompts
-        where user_id = ${userId}::uuid and type = 'rename' and target_kind = 'part'
-          and target_id = ${c.part.id}::uuid and status in ('dismissed', 'answered')
-      )
-    `;
+    // (GOO-939); the stage also drops it before the model call. Written with its sealed copies
+    // (goodparts-cje).
+    await insertPromptSealed(
+      tx,
+      keys,
+      { userId, type: "rename", text, targetKind: "part", targetId: c.part.id, payload, priority: 4, sourceEntryId: entryId },
+      {
+        unless: (db) => db`
+          select 1 from public.prompts
+          where user_id = ${userId}::uuid and type = 'rename' and target_kind = 'part'
+            and target_id = ${c.part.id}::uuid and status in ('dismissed', 'answered')`,
+      },
+    );
   }
 }

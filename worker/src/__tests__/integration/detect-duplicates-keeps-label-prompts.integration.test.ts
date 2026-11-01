@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { sql } from "../../db.ts";
 import { replaceOpenPartDisambiguations, type ConfirmedPair, type LoadedDupPart } from "../../stages/detect-duplicates.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * GOO-928: analyze queues a part `disambiguate` prompt (payload.source = 'analyze_user_label')
@@ -73,10 +74,10 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
     await insertPrompt(ids.editor, ids.critic, { source: "analyze_user_label" });
     await insertPrompt(ids.pleaser, ids.helper, { confidence: 0.7 });
 
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.worrier, "The Worrier"], [ids.fretter, "The Fretter"]),
-      ], randomUUID(), {}),
+      ], randomUUID(), {}, await loadNameKeys(fx.userId, { enabled: false })),
     );
 
     const open = await openPartPrompts();
@@ -90,10 +91,10 @@ describeDb("detect-duplicates keeps analyze's label prompts (real database)", ()
   it("does not add a second prompt for a pair analyze already asked about, in either order", async () => {
     await insertPrompt(ids.editor, ids.critic, { source: "analyze_user_label" });
 
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         confirmed([ids.critic, "The Critic"], [ids.editor, "The Vigilant Editor"]),
-      ], randomUUID(), {}),
+      ], randomUUID(), {}, await loadNameKeys(fx.userId, { enabled: false })),
     );
 
     const open = await openPartPrompts();

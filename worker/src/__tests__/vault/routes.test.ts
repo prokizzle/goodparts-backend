@@ -342,7 +342,7 @@ describe("library and insight lists", () => {
     // suggest-prompts and seed-prompts insert the text in plaintext and the sealer seals it after;
     // the app's realtime subscription reloads on that insert, inside the window. With no plaintext
     // in the select the sealed codec answered `text: null`, and the 1.0.4 app crashed on it.
-    // Until goodparts-cje seals prompts at write, the select carries `text` as the fallback.
+    // Until goodparts-fkq seals the SQL raisers' prompts at write, the select carries `text` as the fallback.
     const keyring = new Keyring({ kms: new FakeKms(), store: new FakeKeyStore() });
     const { call } = rig({
       codec: createSealedCodec(keyring),

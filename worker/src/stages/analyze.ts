@@ -17,6 +17,7 @@ import { rethrowIfFenced } from "./entry-alive-fence.ts";
 import { type OpenerDeps, openerFor } from "../sealing/opener.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 import {
   type EchoSource,
   loadPartEchoSources,
@@ -624,27 +625,40 @@ export async function queueLabelDisambiguation(
   entryId: string,
   roster: { id: string; name: string },
   kept: { id: string; name: string },
+  keys: NameKeys,
 ): Promise<void> {
   const text = `"${kept.name}" and "${roster.name}" might be the same part. Merge them?`;
-  const payload = JSON.stringify({
+  const payload = {
     reason: "You named this part yourself, so it was kept apart from an existing part with a different name.",
     source: ANALYZE_USER_LABEL_SOURCE,
     entryId,
-  });
+  };
   // prompts.source is what readers filter on (GOO-1031 PR2); payload.source stays until step 15.
-  await tx`
-    insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, source,
-                                source_entry_id)
-    select ${userId}::uuid, 'disambiguate', ${text}, 'part', ${roster.id}::uuid, ${kept.id}::uuid, ${payload}::text::jsonb, 4,
-           ${ANALYZE_USER_LABEL_SOURCE}, nullif(${entryId ?? null}, '')::uuid
-    where not exists (
-      select 1 from public.prompts
-      where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
-        and type = 'disambiguate' and target_kind = 'part'
-        and ((target_id = ${roster.id}::uuid and target_id_2 = ${kept.id}::uuid)
-          or (target_id = ${kept.id}::uuid and target_id_2 = ${roster.id}::uuid))
-    )
-  `;
+  // Written with its sealed copies (goodparts-cje); the guard keeps one question per pair.
+  await insertPromptSealed(
+    tx,
+    keys,
+    {
+      userId,
+      type: "disambiguate",
+      text,
+      targetKind: "part",
+      targetId: roster.id,
+      targetId2: kept.id,
+      payload,
+      priority: 4,
+      source: ANALYZE_USER_LABEL_SOURCE,
+      sourceEntryId: entryId,
+    },
+    {
+      unless: (db) => db`
+        select 1 from public.prompts
+        where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+          and type = 'disambiguate' and target_kind = 'part'
+          and ((target_id = ${roster.id}::uuid and target_id_2 = ${kept.id}::uuid)
+            or (target_id = ${kept.id}::uuid and target_id_2 = ${roster.id}::uuid))`,
+    },
+  );
 }
 
 /** The sealed text reconcile_part_v2 takes and returns (decision 031 step 10, GOO-1126). */
@@ -810,6 +824,7 @@ export async function upsertParts(
         entryId,
         { id: folded.id, name: folded.stored_name },
         { id: stored.part_id, name: stored.name },
+        keys,
       );
     }
   }

@@ -16,6 +16,7 @@ import {
   resolveConfirmed as resolveConfirmedPeople,
 } from "../stages/detect-person-duplicates.ts";
 import { type LoadedRenamePart, replaceOpenRenamePrompts, resolveRenames } from "../stages/detect-rename-candidates.ts";
+import { loadNameKeys } from "../sealing/name-keys.ts";
 
 /**
  * Decision 031 (GOO-1120): the duplicate and rename stages read OPENED names for the model and the
@@ -26,6 +27,8 @@ import { type LoadedRenamePart, replaceOpenRenamePrompts, resolveRenames } from 
 
 const DECOY = "Decoyed";
 const off = { enabled: false };
+/** Sealing off: the prompt writers insert plaintext, as before goodparts-cje. */
+const noKeys = await loadNameKeys("user", { enabled: false });
 
 /** A transaction handle recording each query's text and values; every query returns no rows. */
 function fakeTx() {
@@ -128,7 +131,7 @@ describe("detect-duplicates", () => {
     const { tx, inserts } = fakeTx();
     const a = part("a", "Plain Planner");
     const b = part("b", "Plain Voice");
-    await replaceOpenPartDisambiguations(tx, "user", [{ a, b, suggestedName: "Plain Planner", confidence: 0.9, reason: "same" }], "entry", off);
+    await replaceOpenPartDisambiguations(tx, "user", [{ a, b, suggestedName: "Plain Planner", confidence: 0.9, reason: "same" }], "entry", off, noKeys);
 
     const [insert] = inserts();
     expect(insert?.values[1]).toBe('"Plain Planner" and "Plain Voice" seem like the same part. Merge them?');
@@ -148,7 +151,7 @@ describe("detect-person-duplicates", () => {
     const { tx, inserts } = fakeTx();
     const a = person("a", "Plain Avery");
     const b = person("b", "Plain Avery Stone");
-    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, confidence: 0.9, reason: "same" }], "entry");
+    await replaceOpenPersonDisambiguations(tx, "user", [{ a, b, confidence: 0.9, reason: "same" }], "entry", noKeys);
 
     const [insert] = inserts();
     expect(insert?.values[1]).toBe('"Plain Avery" and "Plain Avery Stone" might be the same person. Merge them?');
@@ -197,6 +200,7 @@ describe("detect-rename-candidates", () => {
       "user",
       [{ part: p, suggestedName: "The List Keeper", suggestedCanonical: "the_list_keeper", confidence: 0.9, reason: "lists" }],
       "entry",
+      noKeys,
     );
 
     const [insert] = inserts();

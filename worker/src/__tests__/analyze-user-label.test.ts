@@ -93,8 +93,9 @@ describe("a part the user named in their own words (GOO-928)", () => {
     expect(values).toContain("owner");
     expect(values).toContain("part-editor");
     expect(values).toContain("part-new");
-    expect(inserts[0]!.query).toContain("'disambiguate'");
-    expect(inserts[0]!.query).toContain("'part'");
+    // The type and target kind are parameters since goodparts-cje (sealing/prompt-insert.ts).
+    expect(values).toContain("disambiguate");
+    expect(values).toContain("part");
   });
 
   it("keeps the downstream name the persisted one", async () => {

@@ -19,8 +19,9 @@ export interface SelectedColumn {
 
 /**
  * Sealed plaintext columns M1 must leave granted to `authenticated` for now: the vault still reads
- * each as the fallback for a row the sealer has not reached. `prompts.text` goes when goodparts-cje
- * seals prompts at write (goodparts-e6v; queries.ts PROMPTS_SELECT).
+ * each as the fallback for a row the sealer has not reached. `prompts.text` goes with goodparts-fkq,
+ * once the SQL raisers seal at write as the worker's writers do since goodparts-cje (goodparts-e6v;
+ * queries.ts PROMPTS_SELECT).
  */
 export const M1_DEFERRED_COLUMNS: ReadonlySet<string> = new Set(["prompts.text"]);
 

@@ -15,6 +15,8 @@ import { QUOTE_BACK_SOURCE, type Stage, type StageContext } from "./types.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
 import { withheldWhileTainted } from "../sealing/sealed-only.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 import {
   CATEGORY_GAP_PRIORITY,
   categoryGapIntent,
@@ -347,38 +349,52 @@ export const suggestPromptsStage = {
     // untainted run replaces it.
     if (withheld) return;
 
-    // Replace the open soft-prompt set this stage owns (keep answered/dismissed
-    // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a
-    // mid-insert failure can't wipe the open set without replacing it.
-    await sql.begin(async (tx) => {
-      // GOO-835: the journal this run read may have been deleted during the model call.
-      if (!(await stageWriteFence(tx, ctx))) return;
-      await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type in ('enrich', 'gap_fill')`;
-      for (const r of resolved) {
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, priority)
-          values (${ctx.userId}, ${r.type}, ${r.text}, ${r.targetKind}, ${r.targetId}, 3)
-        `;
-      }
-      if (gapPrompt) await insertCategoryGapPrompt(tx, ctx.userId, gapPrompt);
-      if (followUp) {
-        // prompts.source is written here; payload.source stays until step 15 drops the payload.
-        await tx`
-          insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority, source, source_entry_id)
-          values (
-            ${ctx.userId}, 'reflect', 'What feels different about this now?',
-            ${followUp.subject.kind === "part" ? "part" : "person"}, ${followUp.subject.id},
-            ${JSON.stringify({
+    // The keys for the prompts' sealed copies (goodparts-cje), loaded before the fence's account
+    // lock so no KMS wait holds it (name-keys.ts).
+    const keys = await loadNameKeys(ctx.userId);
+    try {
+      // Replace the open soft-prompt set this stage owns (keep answered/dismissed
+      // history and any Phase-2 disambiguate/rename prompts untouched). Atomic so a
+      // mid-insert failure can't wipe the open set without replacing it.
+      await sql.begin(async (tx) => {
+        // GOO-835: the journal this run read may have been deleted during the model call.
+        if (!(await stageWriteFence(tx, ctx))) return;
+        await tx`delete from public.prompts where user_id = ${ctx.userId} and status = 'open' and type in ('enrich', 'gap_fill')`;
+        for (const r of resolved) {
+          await insertPromptSealed(
+            tx,
+            keys,
+            { userId: ctx.userId, type: r.type, text: r.text, targetKind: r.targetKind, targetId: r.targetId, priority: 3 }
+          );
+        }
+        if (gapPrompt) await insertCategoryGapPrompt(tx, ctx.userId, gapPrompt, keys);
+        if (followUp) {
+          // prompts.source is written here; payload.source stays until step 15 drops the payload.
+          await insertPromptSealed(
+            tx,
+            keys,
+            {
+              userId: ctx.userId,
+              type: "reflect",
+              text: "What feels different about this now?",
+              targetKind: followUp.subject.kind === "part" ? "part" : "person",
+              targetId: followUp.subject.id,
+              payload: {
+                source: QUOTE_BACK_SOURCE,
+                subject: { kind: followUp.subject.kind, id: followUp.subject.id },
+                quoted_snippet: followUp.quotedSnippet,
+                source_entry_id: followUp.sourceEntryId,
+              },
+              priority: 4,
               source: QUOTE_BACK_SOURCE,
-              subject: { kind: followUp.subject.kind, id: followUp.subject.id },
-              quoted_snippet: followUp.quotedSnippet,
-              source_entry_id: followUp.sourceEntryId,
-            })}::text::jsonb,
-            4, ${QUOTE_BACK_SOURCE}, nullif(${followUp.sourceEntryId ?? null}, '')::uuid
-          )
-        `;
-      }
-    });
+              sourceEntryId: followUp.sourceEntryId ?? null,
+            }
+          );
+        }
+      });
+    } finally {
+      keys.release();
+    }
   },
 } satisfies Stage;
 
@@ -590,12 +606,13 @@ export async function insertCategoryGapPrompt(
   tx: any,
   userId: string,
   gapPrompt: { text: string; intent: ReturnType<typeof categoryGapIntent> },
+  keys: NameKeys,
 ): Promise<void> {
-  await tx`
-    insert into public.prompts (user_id, type, text, target_kind, target_id, payload, priority)
-    values (${userId}, 'gap_fill', ${gapPrompt.text}, null, null,
-            ${JSON.stringify(gapPrompt.intent)}::text::jsonb, ${CATEGORY_GAP_PRIORITY})
-  `;
+  await insertPromptSealed(
+    tx,
+    keys,
+    { userId, type: "gap_fill", text: gapPrompt.text, payload: gapPrompt.intent, priority: CATEGORY_GAP_PRIORITY }
+  );
 }
 
 /**

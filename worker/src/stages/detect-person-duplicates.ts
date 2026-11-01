@@ -24,6 +24,8 @@ import { isTainted, withTaintScope } from "../sealing/taint.ts";
 import { loadSettledPairKeys, pairKey } from "./settled-prompts.ts";
 import { openRows } from "../sealing/open-rows.ts";
 import type { OpenerDeps } from "../sealing/opener.ts";
+import { loadNameKeys, type NameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 
 // Post-enrichment stage (GOO-330): find pairs of the user's PEOPLE that look like
 // the SAME person recorded two ways (e.g. "Mom" and "my mother"), and write
@@ -309,6 +311,7 @@ export async function replaceOpenPersonDisambiguations(
   userId: string,
   confirmed: readonly ConfirmedPersonPair[],
   entryId: string,
+  keys: NameKeys,
 ): Promise<void> {
   await tx`select public.lock_account_for_write(${userId}::uuid)`;
   // Whose prompt it is reads prompts.source (GOO-1031 PR2), so nothing is opened here: the
@@ -334,23 +337,25 @@ export async function replaceOpenPersonDisambiguations(
   for (const c of excludePairsAlreadyAsked(confirmed, asked)) {
     // Stored names: prompts.text is a plaintext column (GOO-1120).
     const text = `"${c.a.stored_name}" and "${c.b.stored_name}" might be the same person. Merge them?`;
-    const payload = JSON.stringify({
+    const payload = {
       confidence: c.confidence,
       ...(withholdReason ? {} : { reason: c.reason }),
       entryId,
-    });
-    await tx`
-      insert into public.prompts (user_id, type, text, target_kind, target_id, target_id_2, payload, priority, source_entry_id)
-      select ${userId}::uuid, 'disambiguate', ${text}, 'person', ${c.a.id}::uuid, ${c.b.id}::uuid, ${payload}::text::jsonb, 4,
-             nullif(${entryId ?? null}, '')::uuid
-      where not exists (
-        select 1 from public.prompts
-        where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
-          and type = 'disambiguate' and target_kind = 'person'
-          and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
-            or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))
-      )
-    `;
+    };
+    // Written with its sealed copies (goodparts-cje); the guard keeps one question per pair.
+    await insertPromptSealed(
+      tx,
+      keys,
+      { userId, type: "disambiguate", text, targetKind: "person", targetId: c.a.id, targetId2: c.b.id, payload, priority: 4, sourceEntryId: entryId },
+      {
+        unless: (db) => db`
+          select 1 from public.prompts
+          where user_id = ${userId}::uuid and status in ('open', 'dismissed', 'answered')
+            and type = 'disambiguate' and target_kind = 'person'
+            and ((target_id = ${c.a.id}::uuid and target_id_2 = ${c.b.id}::uuid)
+              or (target_id = ${c.b.id}::uuid and target_id_2 = ${c.a.id}::uuid))`,
+      },
+    );
   }
 }
 
@@ -479,13 +484,19 @@ async function runDetectPersonDuplicates(ctx: StageContext): Promise<void> {
   if (confirmed.length === 0) return;
 
   // Replace this stage's open slice atomically (replaceOpenPersonDisambiguations). It opens
-  // nothing (prompts.source, GOO-1031 PR2), so no keys are loaded for it.
-  await sql.begin(async (tx) => {
-    // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
-    // is either visible to the check or waits for this transaction.
-    await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
-    // GOO-835: the journal this run read may have been deleted during the model call.
-    if (!(await stageWriteFence(tx, ctx))) return;
-    await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId);
-  });
+  // nothing (prompts.source, GOO-1031 PR2); the keys are for the prompts' sealed copies
+  // (goodparts-cje), loaded before the account lock so no KMS wait holds it (name-keys.ts).
+  const keys = await loadNameKeys(ctx.userId);
+  try {
+    await sql.begin(async (tx) => {
+      // GOO-938: the account lock before the ownership check, so a claim that re-owns the entry
+      // is either visible to the check or waits for this transaction.
+      await tx`select public.lock_account_for_write(${ctx.userId}::uuid)`;
+      // GOO-835: the journal this run read may have been deleted during the model call.
+      if (!(await stageWriteFence(tx, ctx))) return;
+      await replaceOpenPersonDisambiguations(tx, ctx.userId, confirmed, ctx.entryId, keys);
+    });
+  } finally {
+    keys.release();
+  }
 }

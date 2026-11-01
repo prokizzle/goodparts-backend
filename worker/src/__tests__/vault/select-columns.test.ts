@@ -44,7 +44,7 @@ describe("M1_REVOKED_COLUMNS", () => {
     expect(M1_REVOKED_COLUMNS.size).toBe(55);
   });
 
-  it("defers prompts.text until goodparts-cje seals prompts at write (goodparts-e6v)", () => {
+  it("defers prompts.text until goodparts-fkq seals every prompt writer (goodparts-e6v)", () => {
     // The vault's /prompts select names it as the fallback for a row the sealer has not reached.
     expect([...M1_DEFERRED_COLUMNS]).toEqual(["prompts.text"]);
     expect(M1_REVOKED_COLUMNS.has("prompts.text")).toBe(false);

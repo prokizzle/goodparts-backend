@@ -25,6 +25,7 @@ import {
   type LoadedDupPart,
 } from "../stages/detect-duplicates.ts";
 import { loadRenameParts } from "../stages/detect-rename-candidates.ts";
+import { loadNameKeys } from "../sealing/name-keys.ts";
 import { partIdsByCanonical, upsertRelationships } from "../stages/map-relationships.ts";
 
 /**
@@ -36,6 +37,8 @@ import { partIdsByCanonical, upsertRelationships } from "../stages/map-relations
 const keys = KeySet.fromDek(FIXED_DEK, USER_A, 1);
 const withKeys = { enabled: true, keysFor: async () => keys };
 const off = { enabled: false };
+/** The prompt writer's keys, off: it inserts plaintext, as before goodparts-cje. */
+const noPromptKeys = await loadNameKeys(USER_A, { enabled: false });
 const sealName = (value: string) => sealText(keys, { table: "parts", column: "name" }, value);
 
 const db = sql as unknown as (...args: unknown[]) => Promise<unknown[]>;
@@ -134,13 +137,13 @@ describe("replaceOpenPartDisambiguations: the merge-name collision check (GOO-11
 
   it("drops a suggested name a third part's opened name already holds", async () => {
     h.results = [[], [{ id: "c", name: "Plain Gamma", name_enc: sealName("the keeper") }]];
-    await replaceOpenPartDisambiguations(db, USER_A, [pair], "e1", withKeys);
+    await replaceOpenPartDisambiguations(db, USER_A, [pair], "e1", withKeys, noPromptKeys);
     expect(payloadOf()).not.toHaveProperty("suggestedName");
   });
 
   it("keeps it when only the stale plaintext held it", async () => {
     h.results = [[], [{ id: "c", name: "The Keeper", name_enc: sealName("Plain Gamma") }]];
-    await replaceOpenPartDisambiguations(db, USER_A, [pair], "e1", withKeys);
+    await replaceOpenPartDisambiguations(db, USER_A, [pair], "e1", withKeys, noPromptKeys);
     expect(payloadOf()).toMatchObject({ suggestedName: "The Keeper" });
   });
 });

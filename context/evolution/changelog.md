@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-11-01 — Every worker prompt writer seals the text in the insert itself (goodparts-cje)
+
+- `sealing/prompt-insert.ts`: `insertPromptSealed(tx, keys, prompt, { site, unless })` writes one
+  prompt by the prose-site plan (sealed-only.ts, decision 031 option C). Untainted with keys: `text`
+  and `payload` beside `text_enc`, `payload_enc` and `key_version` in the one insert, so the sweep's
+  predicate `(col is not null and col_enc is null)` never lists the row and a reader opening
+  `text_enc` finds it from the first read. Sealing off: plaintext alone, as before. Tainted with keys:
+  sealed-only. Tainted without keys: nothing, reported once by site, and the caller gets null. The
+  caller's `unless` subquery keeps the writers' one-statement `where not exists` guards.
+- All seven TypeScript writers go through it: suggest-prompts (the enrich/gap_fill set, the quote-back
+  reflect, `insertCategoryGapPrompt`), seed-prompts, analyze's `queueLabelDisambiguation`,
+  `replaceOpenRenamePrompts`, `replaceOpenPersonDisambiguations` and `replaceOpenPartDisambiguations`.
+  Each stage loads the keys (`loadNameKeys`) before the account or profile lock its transaction
+  takes and releases them in a `finally`; the writers take the keys as a parameter.
+- Why: suggest-prompts and seed-prompts inserted plaintext and left the sealer to add `text_enc`
+  after the job, and the app's realtime subscription on `prompts` reloads on that very insert, so the
+  1.0.4 store builds met a row inside the window (goodparts-e6v, #1310, #1311). `PROMPTS_SELECT`
+  still carries `text` as the fallback: the SQL raisers (`reconcile_person`, `delete_person`, the
+  rename raise) write plaintext prompts too, and goodparts-fkq moves them over before the fallback
+  and `M1_DEFERRED_COLUMNS` go (it blocks GOO-1036).
+- Tests: the helper's unit test (dual, plaintext, sealed-only, withheld, guard); the sealer
+  integration test inserts a dual-written prompt through the real guard and shows the sweep lists
+  it as nothing while the fixture's plaintext prompt still seals. Deploy: one worker image
+  (`backend/worker/deploy.sh`), no migration.
+
 ## 2026-11-01 — /vault/v1/prompts carries the plaintext text as the fallback for an unsealed row (goodparts-e6v)
 
 - suggest-prompts and seed-prompts insert `prompts.text` in plaintext and the sealer seals it after

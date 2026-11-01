@@ -21,6 +21,7 @@ import { ANALYZE_USER_LABEL_SOURCE, RELATIONSHIP_GUARD_SOURCE } from "../../stag
 import { encodeHalfvec, halfRound } from "../../vector-search.ts";
 import { FakeKeyStore, FakeKms } from "../crypto/fakes.ts";
 import { describeDb, type Fixture, seedUser, teardown } from "./harness.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * Decision 031 step 9b (GOO-1120): the duplicate stages open what the sealer wrote: the parts and
@@ -150,7 +151,12 @@ describeDb("sealed reads (9b): the duplicate stages open sealed values", () => {
     await sealOnly("prompts", "payload", analyze, JSON.stringify({ confidence: 0.7 }));
     await sealOnly("prompts", "payload", mine, JSON.stringify({ source: ANALYZE_USER_LABEL_SOURCE }));
 
-    await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [], randomUUID(), withKeys()));
+    const keys = await loadNameKeys(fx.userId, { enabled: true, keyring });
+    try {
+      await sql.begin((tx) => replaceOpenPartDisambiguations(tx, fx.userId, [], randomUUID(), withKeys(), keys));
+    } finally {
+      keys.release();
+    }
     expect(await promptExists(analyze)).toBe(true);
     expect(await promptExists(mine)).toBe(false);
   });
@@ -195,7 +201,12 @@ describeDb("sealed reads (9b): the duplicate stages open sealed values", () => {
     await sealOnly("prompts", "payload", guard, JSON.stringify({ confidence: 0.7 }));
     await sealOnly("prompts", "payload", mine, JSON.stringify({ source: RELATIONSHIP_GUARD_SOURCE }));
 
-    await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [], randomUUID()));
+    const keys = await loadNameKeys(fx.userId, { enabled: true, keyring });
+    try {
+      await sql.begin((tx) => replaceOpenPersonDisambiguations(tx, fx.userId, [], randomUUID(), keys));
+    } finally {
+      keys.release();
+    }
     expect(await promptExists(guard)).toBe(true);
     expect(await promptExists(mine)).toBe(false);
   });

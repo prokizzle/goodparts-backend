@@ -11,6 +11,7 @@ import { replaceOpenRenamePrompts, type ConfirmedRename, type LoadedRenamePart }
 import { queueLabelDisambiguation } from "../../stages/analyze.ts";
 import { loadSettledPairKeys, loadSettledRenameTargets, pairKey } from "../../stages/settled-prompts.ts";
 import { describeDb, seedUser, teardown, type Fixture } from "./harness.ts";
+import { loadNameKeys } from "../../sealing/name-keys.ts";
 
 /**
  * GOO-939: a question the user dismissed or answered does not come back.
@@ -102,11 +103,11 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await seedPart(ids.d, "The Fretter");
     await settle("disambiguate", "part", ids.a, ids.b, "dismissed");
 
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       replaceOpenPartDisambiguations(tx, fx.userId, [
         partPair(ids.b, "The Blank Wall", ids.a, "The Fogger"),
         partPair(ids.c, "The Worrier", ids.d, "The Fretter"),
-      ], randomUUID(), {}),
+      ], randomUUID(), {}, await loadNameKeys(fx.userId, { enabled: false })),
     );
 
     expect(await openPrompts("disambiguate", "part")).toEqual([{ target_id: ids.c, target_id_2: ids.d }]);
@@ -121,11 +122,11 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await settle("disambiguate", "person", ids.b, ids.a, "dismissed");
     await settle("disambiguate", "person", ids.c, ids.d, "answered");
 
-    await sql.begin((tx) =>
+    await sql.begin(async (tx) =>
       replaceOpenPersonDisambiguations(tx, fx.userId, [
         personPair(ids.b, "Raphael", ids.a, "Rafe"),
         personPair(ids.d, "Jonathan", ids.c, "Jon"),
-      ], randomUUID()),
+      ], randomUUID(), await loadNameKeys(fx.userId, { enabled: false })),
     );
 
     expect(await openPrompts("disambiguate", "person")).toEqual([]);
@@ -136,11 +137,15 @@ describeDb("settled prompts are not asked again (real database)", () => {
     await seedPart(ids.b, "The Critic");
     await settle("disambiguate", "part", ids.b, ids.a, "dismissed");
 
-    await sql.begin((tx) =>
-      queueLabelDisambiguation(tx, fx.userId, randomUUID(), { id: ids.a, name: "The Vigilant Editor" }, {
-        id: ids.b,
-        name: "The Critic",
-      }),
+    await sql.begin(async (tx) =>
+      queueLabelDisambiguation(
+        tx,
+        fx.userId,
+        randomUUID(),
+        { id: ids.a, name: "The Vigilant Editor" },
+        { id: ids.b, name: "The Critic" },
+        await loadNameKeys(fx.userId, { enabled: false }),
+      ),
     );
 
     expect(await openPrompts("disambiguate", "part")).toEqual([]);
@@ -158,8 +163,14 @@ describeDb("settled prompts are not asked again (real database)", () => {
       reason: "synthetic",
     });
 
-    await sql.begin((tx) =>
-      replaceOpenRenamePrompts(tx, fx.userId, [rename(ids.a, "Part 1", "The Planner"), rename(ids.b, "Part 2", "The Keeper")], randomUUID()),
+    await sql.begin(async (tx) =>
+      replaceOpenRenamePrompts(
+        tx,
+        fx.userId,
+        [rename(ids.a, "Part 1", "The Planner"), rename(ids.b, "Part 2", "The Keeper")],
+        randomUUID(),
+        await loadNameKeys(fx.userId, { enabled: false }),
+      ),
     );
 
     expect(await openPrompts("rename", "part")).toEqual([{ target_id: ids.b, target_id_2: null }]);

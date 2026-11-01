@@ -2,6 +2,8 @@ import { config } from "../config.ts";
 import { SECOND_PERSON } from "./voice.ts";
 import { chat, extractJsonObject } from "../llm.ts";
 import { sql } from "../db.ts";
+import { loadNameKeys } from "../sealing/name-keys.ts";
+import { insertPromptSealed } from "../sealing/prompt-insert.ts";
 
 // Onboarding seed handler (GOO-292): a brand-new user with zero entries has no
 // parts/people yet, so the suggest-prompts stage has nothing to draw on. This
@@ -151,30 +153,34 @@ export async function processSeed(
   const prompts = parseSeedPrompts(raw).slice(0, SEED_PROMPT_COUNT);
   if (prompts.length === 0) return; // non-fatal: keep whatever the client templated
 
-  // Guard-and-insert atomically: re-check inside the tx so a redelivered or
-  // concurrent run that raced past the pre-check can't double-insert. Both
-  // existence checks share the insert's transaction, closing the check→insert
-  // TOCTOU window as well.
-  await sql.begin(async (tx) => {
-    // Serialize concurrent same-user seed runs before the check: multiple worker
-    // instances, or a visibility-timeout redelivery processed alongside the
-    // original, can otherwise BOTH pass the existence check under READ COMMITTED
-    // (neither sees the other's uncommitted insert) and double-insert. Locking the
-    // user's profile row makes the second txn block until the first commits, at
-    // which point it sees the seed prompts and bails. The RPC guarantees the
-    // profile row exists (insert-on-conflict) before enqueueing.
-    await tx`select 1 from public.profiles where user_id = ${userId} for update`;
-    // Takes only, and no parts check, for the reason at the pre-check above (GOO-620).
-    const [seededNow, entriesNow] = await Promise.all([
-      tx`select 1 from public.prompts where user_id = ${userId} and type = 'reflect' and target_kind is null limit 1`,
-      tx`select 1 from public.entries where user_id = ${userId} and source = 'take' limit 1`,
-    ]);
-    if (seededNow.length > 0 || entriesNow.length > 0) return;
-    for (const text of prompts) {
-      await tx`
-        insert into public.prompts (user_id, type, text, target_kind, target_id, priority)
-        values (${userId}, 'reflect', ${text}, null, null, 2)
-      `;
-    }
-  });
+  // The keys for the prompts' sealed copies (goodparts-cje), loaded before the profile lock below
+  // so no KMS wait holds it (name-keys.ts).
+  const keys = await loadNameKeys(userId);
+  try {
+    // Guard-and-insert atomically: re-check inside the tx so a redelivered or
+    // concurrent run that raced past the pre-check can't double-insert. Both
+    // existence checks share the insert's transaction, closing the check→insert
+    // TOCTOU window as well.
+    await sql.begin(async (tx) => {
+      // Serialize concurrent same-user seed runs before the check: multiple worker
+      // instances, or a visibility-timeout redelivery processed alongside the
+      // original, can otherwise BOTH pass the existence check under READ COMMITTED
+      // (neither sees the other's uncommitted insert) and double-insert. Locking the
+      // user's profile row makes the second txn block until the first commits, at
+      // which point it sees the seed prompts and bails. The RPC guarantees the
+      // profile row exists (insert-on-conflict) before enqueueing.
+      await tx`select 1 from public.profiles where user_id = ${userId} for update`;
+      // Takes only, and no parts check, for the reason at the pre-check above (GOO-620).
+      const [seededNow, entriesNow] = await Promise.all([
+        tx`select 1 from public.prompts where user_id = ${userId} and type = 'reflect' and target_kind is null limit 1`,
+        tx`select 1 from public.entries where user_id = ${userId} and source = 'take' limit 1`,
+      ]);
+      if (seededNow.length > 0 || entriesNow.length > 0) return;
+      for (const text of prompts) {
+        await insertPromptSealed(tx, keys, { userId, type: "reflect", text, priority: 2 });
+      }
+    });
+  } finally {
+    keys.release();
+  }
 }
