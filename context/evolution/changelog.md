@@ -16,6 +16,24 @@
   PostgREST that answers only the selected columns, comes back with its text. Deploy: one worker
   image (`backend/worker/deploy.sh`), no migration.
 
+## 2026-11-01 — goodparts-web sessions can bind to goodparts: evidence `web_exchange` (goodparts-m2m)
+
+- GOO-857 gate G1. goodparts-web signs in through Supabase's hosted OAuth or an email link and
+  finishes in its own `/auth/callback`, where the server exchanges the PKCE code for a session. The
+  browser never holds a provider id_token, so bind-session had nothing to verify and web sessions
+  stayed unbound. Under enforcement the web export (GOO-900) and the consent page would be refused.
+- `20261101000100_session_apps_web_exchange.sql`: the `session_apps` evidence CHECK gains
+  `web_exchange` (one ALTER, NOT VALID, then VALIDATE), and `private.bind_session_app` takes it for
+  `goodparts` only, with no token fields. It refuses an anonymous user (`anonymous`) and a session
+  created more than 60 s ago (`session_too_old`), so only the session an exchange has just minted
+  binds. The row is verified and final: no upgrade, and another app's row is `conflict`.
+- Unchanged: the access-token hook (it stamps `web_exchange` as is), the bind-session edge function
+  (it never sends it; no deploy), `session_apps_immutable`. `public.bind_session_app`'s comment now
+  names goodparts-web's server as its second caller.
+- The callback that sends `web_exchange` is the next PR, after this applies in prod.
+- `session_apps_web_exchange_test.sql`, 18 tests. Local `db reset` and full pgTAP: 260 files, 6320
+  tests, PASS.
+
 ## 2026-10-30 — Supabase logs kept 90 days, CloudTrail 400 days (GOO-916)
 
 - `scripts/supabase-log-archive.mjs` copies the previous UTC day of every Supabase log source to
