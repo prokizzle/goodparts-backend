@@ -209,6 +209,12 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — BecomingOne and Shanks move from ESLint to Biome (BOI-40)
+
+- The root `biome.json` and the `biome` workflow now cover BecomingOne (`src`, `app`, its native
+  packages) and Shanks (`src`, `app`), as GOO-821 did for Simple Rituals. ESLint 9 leaves both apps,
+  both packages and both lockfiles. Mapping and the React Compiler decision: BecomingOne decision 021.
+
 ## 2026-10-28 — Shanks links no Firebase (GOO-1014, SAT-117)
 
 - Shanks drops `@react-native-firebase/*` and BecomingOne's `withRnFirebaseCocoaPods` plugin, which
