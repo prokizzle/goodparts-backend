@@ -209,6 +209,12 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — Android: the ambient bed follows the meditation's interruptions (SAT-145)
+
+- In the shared `meditation-audio` package, Android's ambient bed now pauses when the meditation
+  loses audio focus or its headphones, and resumes with it, as iOS does. Native, so a Shanks store
+  build (Android's fingerprint moves; iOS does not). BecomingOne gets it in its next build.
+
 ## 2026-10-28 — BecomingOne and Shanks move to Expo SDK 58 (SAT-154)
 
 - Both apps go from SDK 56 to SDK 58 (React Native 0.88) for the iOS 27 SDK's scene life cycle,
