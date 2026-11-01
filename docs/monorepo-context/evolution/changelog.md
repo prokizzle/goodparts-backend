@@ -209,6 +209,14 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
+## 2026-10-28 — Shanks: the talk unlocks its meditation, and the talk player continues to it (SAT-147, SAT-148)
+
+- In a session with a talk, the meditation stays locked until the talk has finished, wherever it
+  is opened from: the course page, the Library, Today, or the meditation page itself. The talk
+  player gets "Continue to meditation", enabled once the talk has finished.
+- The finish comes from the session history on the phone, through a new subscription in
+  BecomingOne's shared device practice log. JS only, fingerprint unchanged.
+
 ## 2026-10-28 — Shanks: five seconds between the parts, and a closing bell (SAT-142, SAT-146)
 
 - A Shanks meditation keeps at least 5 s between its spoken parts. The player, the app's lists and
