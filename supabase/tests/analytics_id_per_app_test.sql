@@ -18,7 +18,7 @@
 -- All accounts are synthetic.
 
 begin;
-select plan(37);
+select plan(39);
 
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -79,6 +79,8 @@ set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001",
 insert into ids select 'uma-shanks', public.analytics_identity();
 set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"simplerituals"}';
 insert into ids select 'uma-simplerituals', public.analytics_identity();
+set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"roster"}';
+insert into ids select 'uma-roster', public.analytics_identity();
 set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000002","role":"authenticated","app":"becomingone"}';
 insert into ids select 'vic-becomingone', public.analytics_identity();
 set local role postgres;
@@ -92,7 +94,12 @@ select is((select id from ids where who = 'uma-becomingone-2'), (select id from 
           'a per-app id is stable');
 select is((select count(distinct id)::int from ids where who like 'uma-%' and who <> 'uma-becomingone-2'
              and who <> 'uma-unbound'),
-          4, 'each of the four apps gets a different id for the same account');
+          5, 'each of the five apps gets a different id for the same account');
+select isnt((select id from ids where who = 'uma-roster'), (select id from ids where who = 'uma-goodparts'),
+            'The Roster''s id is not the GoodParts id for the same account (goodparts-jux)');
+select is((select analytics_id from public.app_analytics_ids
+            where user_id = 'a1017000-0000-0000-0000-000000000001' and app = 'roster'),
+          (select id from ids where who = 'uma-roster'), 'The Roster''s id is its stored row');
 select isnt((select id from ids where who = 'vic-becomingone'), (select id from ids where who = 'uma-becomingone'),
             'two accounts get different ids in the same app');
 select is((select analytics_id from public.app_analytics_ids
@@ -151,7 +158,7 @@ set local role postgres;
 select set_eq(
   $$ select artifact_ref from public.vendor_erasure_inbox
       where user_id = 'a1017000-0000-0000-0000-000000000001' and artifact_kind = 'posthog_person' $$,
-  $$ select id::text from ids where who in ('uma-goodparts', 'uma-becomingone', 'uma-shanks', 'uma-simplerituals') $$,
+  $$ select id::text from ids where who in ('uma-goodparts', 'uma-becomingone', 'uma-shanks', 'uma-simplerituals', 'uma-roster') $$,
   'a self-delete registers the GoodParts id and every per-app id');
 select is((select count(*)::int from public.app_analytics_ids where user_id = 'a1017000-0000-0000-0000-000000000001'),
           0, 'the per-app rows go with the account');

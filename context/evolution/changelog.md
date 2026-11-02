@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-02 — The Roster's analytics id is held apart from GoodParts' (goodparts-jux)
+
+- `analytics_id_per_app_test.sql` (plan 39) now covers roster: a roster session gets its own id from
+  `analytics_identity()`, stored in `public.app_analytics_ids`, not the GoodParts id for the same
+  account, and a self-delete registers it for PostHog erasure. No migration: goodparts-hvp already
+  admitted roster to the RPC's guard and to the `app_analytics_ids` CHECK.
+
 ## 2026-11-02 — An app's sign-in exports the account plus that app only (goodparts-lyu)
 
 - Decision 037 is amended: the export is per app, for every app. Nick decided this on 2026-11-02.
