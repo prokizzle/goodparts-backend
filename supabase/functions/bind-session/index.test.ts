@@ -22,7 +22,7 @@ import {
   type JWTPayload,
   SignJWT,
 } from 'jose';
-import { type BindDeps, createHandler } from './handler.ts';
+import { type BindDeps, createHandler, nonceRequiredAppsFrom } from './handler.ts';
 import { appleAppFor,
   APPLE_BUNDLE_ID,
   GOOGLE_WEB_CLIENT_ID,
@@ -807,16 +807,18 @@ Deno.test('the real remote key set answering 200 without the token\'s kid is 403
 // ---------------------------------------------------------------------------------------------
 // Nonce, by provider (D3).
 
-Deno.test('Apple nonce: no claim binds; a claim needs the raw nonce whose sha256 hex it is', async () => {
+Deno.test('Apple nonce (GoodParts): no claim and no raw nonce binds (pre-1.0.4); a raw nonce needs the claim; a claim needs the raw nonce whose sha256 hex it is', async () => {
   const raw = 'raw-nonce-0123456789';
   const hashed = await sha256Hex(raw);
   assertEquals(hashed, await sha256Hex(raw));
   assert(/^[0-9a-f]{64}$/.test(hashed));
 
   const cases: { claim?: string; nonce?: string; status: number; error?: string }[] = [
-    { status: 200 }, // no claim, no raw nonce
-    { nonce: raw, status: 200 }, // no claim: a raw nonce is not needed and not checked
-    { claim: hashed, nonce: raw, status: 200 },
+    { status: 200 }, // no claim, no raw nonce: a build before 1.0.4
+    // The 1.0.4 shape with the claim gone: a genuine token always echoes the hash the sheet was
+    // given, so a raw nonce beside a claimless token is not a GoodParts sign-in (goodparts-6dg).
+    { nonce: raw, status: 403, error: 'nonce_missing' },
+    { claim: hashed, nonce: raw, status: 200 }, // GoodParts 1.0.4
     { claim: hashed, status: 403, error: 'nonce_mismatch' }, // claim but no raw nonce
     { claim: hashed, nonce: 'another-raw-nonce', status: 403, error: 'nonce_mismatch' },
     { claim: hashed.toUpperCase(), nonce: raw, status: 403, error: 'nonce_mismatch' },
@@ -830,6 +832,107 @@ Deno.test('Apple nonce: no claim binds; a claim needs the raw nonce whose sha256
     const res = await call(handler, bindRequest(body));
     assertEquals(res.status, status, JSON.stringify({ claim, nonce }));
     if (error) assertEquals(res.body, { error });
+  }
+});
+
+// goodparts-6dg: the nonce-less path is a kill switch for GoodParts. Off (the default), a token
+// with no claim and no raw nonce still binds, logged as apple_nonce_absent so the share of old
+// runtimes can be read from the logs. On (APPLE_NONCE_REQUIRED_APPS lists goodparts), it is 403
+// nonce_required. The other apps' Apple paths are untouched either way.
+const NONCE_REQUIRED_ENV = { ...ENV, APPLE_NONCE_REQUIRED_APPS: 'goodparts' };
+
+async function captureWarnings<T>(run: () => Promise<T>): Promise<{ result: T; logged: string[] }> {
+  const logged: string[] = [];
+  const original = console.warn;
+  console.warn = (...args: unknown[]) => logged.push(args.map((a) => JSON.stringify(a) ?? String(a)).join(' '));
+  try {
+    return { result: await run(), logged };
+  } finally {
+    console.warn = original;
+  }
+}
+
+Deno.test('GoodParts, switch off: a nonce-less Apple token binds and is logged apple_nonce_absent with the uid only', async () => {
+  const { handler, service } = setup();
+  const token = await appleToken();
+  const { result: res, logged } = await captureWarnings(() =>
+    call(handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: token }))
+  );
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'goodparts', evidence: 'id_token_aud', status: 'bound' });
+  assertEquals(service.rpcs.length, 1);
+  assertEquals(logged.length, 1);
+  assert(logged[0].includes('apple_nonce_absent'), logged[0]);
+  assert(logged[0].includes(USER_A), logged[0]);
+  assert(!logged[0].includes('eyJ'), `a JWT reached the logs: ${logged[0]}`);
+});
+
+Deno.test('GoodParts, switch off: a token with the claim and its raw nonce is not logged as absent', async () => {
+  const raw = 'raw-nonce-0123456789';
+  const { handler } = setup();
+  const token = await appleToken({ nonce: await sha256Hex(raw) });
+  const { result: res, logged } = await captureWarnings(() =>
+    call(handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: token, nonce: raw }))
+  );
+  assertEquals(res.status, 200);
+  assertEquals(logged, []);
+});
+
+Deno.test('GoodParts, switch on: a nonce-less Apple token is 403 nonce_required; with the claim and raw nonce it binds', async () => {
+  const raw = 'raw-nonce-0123456789';
+  const refused = setup({ env: NONCE_REQUIRED_ENV });
+  const claimless = await appleToken();
+  const { result: res, logged } = await captureWarnings(() =>
+    call(refused.handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: claimless }))
+  );
+  assertEquals(res.status, 403);
+  assertEquals(res.body, { error: 'nonce_required' });
+  assertEquals(refused.service.rpcs.length, 0);
+  assertEquals(logged.length, 1);
+  assert(logged[0].includes('nonce_required'), logged[0]);
+
+  const bound = setup({ env: NONCE_REQUIRED_ENV });
+  const token = await appleToken({ nonce: await sha256Hex(raw) });
+  const ok = await call(bound.handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: token, nonce: raw }));
+  assertEquals(ok.status, 200);
+  assertEquals(ok.body, { app: 'goodparts', evidence: 'id_token_aud', status: 'bound' });
+
+  // A raw nonce beside a claimless token is still nonce_missing, not nonce_required: the two
+  // codes tell an old runtime from a tampered 1.0.4 request.
+  const missing = setup({ env: NONCE_REQUIRED_ENV });
+  const res2 = await call(
+    missing.handler,
+    bindRequest({ app: 'goodparts', provider: 'apple', id_token: claimless, nonce: raw }),
+  );
+  assertEquals(res2.status, 403);
+  assertEquals(res2.body, { error: 'nonce_missing' });
+});
+
+Deno.test('the switch reads APPLE_NONCE_REQUIRED_APPS as a comma list of known apps; unknown names and case are tolerated', () => {
+  assertEquals([...nonceRequiredAppsFrom(undefined)], []);
+  assertEquals([...nonceRequiredAppsFrom('')], []);
+  assertEquals([...nonceRequiredAppsFrom('goodparts')], ['goodparts']);
+  assertEquals([...nonceRequiredAppsFrom(' GoodParts , shanks ,nope')], ['goodparts', 'shanks']);
+});
+
+Deno.test('switch on for goodparts: Shanks, BecomingOne and Simple Rituals nonce-less Apple tokens still bind, unlogged', async () => {
+  for (const [app, aud] of [
+    ['shanks', SHANKS_BUNDLE_ID],
+    ['becomingone', BECOMINGONE_BUNDLE_ID],
+    ['simplerituals', SIMPLERITUALS_BUNDLE_ID],
+  ] as const) {
+    const { handler } = setup({ env: NONCE_REQUIRED_ENV });
+    const token = await appleToken({ aud });
+    const { result: res, logged } = await captureWarnings(() =>
+      call(handler, bindRequest({ app, provider: 'apple', id_token: token }))
+    );
+    assertEquals(res.status, 200, app);
+    assertEquals(res.body, { app, evidence: 'id_token_aud', status: 'bound' });
+    assertEquals(logged, [], app);
+    // And a raw nonce beside a claimless token is not refused for them either (GoodParts-only rule).
+    const other = setup({ env: NONCE_REQUIRED_ENV });
+    const res2 = await call(other.handler, bindRequest({ app, provider: 'apple', id_token: token, nonce: 'raw' }));
+    assertEquals(res2.status, 200, `${app} with a stray raw nonce`);
   }
 });
 
@@ -1345,6 +1448,13 @@ Deno.test('an rpc failure or an unknown verdict is 500 internal, and no token re
     assertEquals(res.status, 500);
     // A refused token is logged too, still without the token.
     await call(setup().handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: `${token}x` }, jwt));
+    // The nonce refusals and the nonce_absent line carry neither the token nor the raw nonce.
+    await call(setup().handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: token, nonce: RAW_NONCE }, jwt));
+    await call(setup().handler, bindRequest({ app: 'goodparts', provider: 'apple', id_token: token }, jwt));
+    await call(
+      setup({ env: NONCE_REQUIRED_ENV }).handler,
+      bindRequest({ app: 'goodparts', provider: 'apple', id_token: token }, jwt),
+    );
   } finally {
     Object.assign(console, originals);
   }
@@ -1353,8 +1463,10 @@ Deno.test('an rpc failure or an unknown verdict is 500 internal, and no token re
   for (const line of logged) {
     assert(!line.includes('eyJ'), `a JWT reached the logs: ${line}`);
     assert(!line.includes(signature.slice(0, 16)), `a signature reached the logs: ${line}`);
+    assert(!line.includes(RAW_NONCE), `a raw nonce reached the logs: ${line}`);
   }
 });
+const RAW_NONCE = 'raw-nonce-that-must-not-be-logged';
 
 Deno.test('appleAppFor refuses an accepted audience the app map does not cover (list and map diverge)', () => {
   // An audience can be accepted by the verification tuple yet missing from the aud -> app map if the

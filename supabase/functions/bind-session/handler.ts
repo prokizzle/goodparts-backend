@@ -20,6 +20,12 @@
 //   identity_mismatch, replayed, session_older_than_token, not_anonymous   403 {error}
 //   session_gone                     401
 // A token refused here is 403 {error}; a bad body is 400; anything else is 500 {error:'internal'}.
+//
+// Apple nonce (goodparts-6dg, ADR 022 D3): a GoodParts token with no nonce claim is a build before
+// 1.0.4. It binds while APPLE_NONCE_REQUIRED_APPS (a comma list of app names, unset in production
+// at first) does not name goodparts, logged as `apple_nonce_absent` so the share of such runtimes
+// can be read from the logs; once it does, it is 403 nonce_required. A raw nonce beside a claimless
+// GoodParts token is 403 nonce_missing whatever the switch says. ./verify.ts has the rules.
 // Two upstream outages are 503 so the client retries inside the token's ten minutes, rather than
 // reading a refusal: {error:'auth_unavailable'} when GoTrue cannot check the caller (no answer,
 // 5xx, 408, 429, a body that is not JSON), and {error:'provider_keys_unavailable'} when Apple's or Google's key set cannot be fetched.
@@ -30,7 +36,9 @@ import { createClient, isAuthError, isAuthRetryableFetchError, type SupabaseClie
 import { decodeJwt } from 'jose';
 import {
   BOUND_APPS,
+  type BoundApp,
   type KeySource,
+  type NonceRequiredApps,
   PROVIDERS,
   type Provider,
   remoteKeys,
@@ -58,6 +66,9 @@ const MAX_NONCE_LENGTH = 512;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const BOUND = new Set(['bound', 'already_bound', 'upgraded']);
+const NONCE_REQUIRED_APPS_ENV = 'APPLE_NONCE_REQUIRED_APPS';
+/** Logged, with the uid, for every Apple token bound under the pre-1.0.4 rule. */
+const APPLE_NONCE_ABSENT = 'apple_nonce_absent';
 const FORBIDDEN = new Set(['identity_mismatch', 'replayed', 'session_older_than_token', 'not_anonymous']);
 
 export interface BindDeps {
@@ -115,6 +126,15 @@ export function parseBindRequest(body: unknown): BindRequest | null {
     return null;
   }
   return { app, token: { provider: provider as Provider, idToken, nonce } };
+}
+
+/**
+ * The apps APPLE_NONCE_REQUIRED_APPS names: a comma list, case and whitespace tolerated, names
+ * that are not apps dropped. Unset or empty means no app, the pre-1.0.4 path open.
+ */
+export function nonceRequiredAppsFrom(value: string | undefined): NonceRequiredApps {
+  const names = (value ?? '').split(',').map((name) => name.trim().toLowerCase());
+  return new Set(names.filter((name): name is BoundApp => (BOUND_APPS as readonly string[]).includes(name)));
 }
 
 function bearerToken(header: string | null): string | null {
@@ -180,7 +200,8 @@ async function tokenArgs(
 ): Promise<RpcArgs | Response> {
   const { provider, idToken, nonce } = request.token;
   const nowMs = deps.now();
-  const verdict = await verifyIdToken(provider, idToken, nonce, deps.keys, nowMs);
+  const required = nonceRequiredAppsFrom(deps.env(NONCE_REQUIRED_APPS_ENV));
+  const verdict = await verifyIdToken(provider, idToken, nonce, deps.keys, nowMs, required);
   if (!verdict.ok) {
     if (verdict.error === 'provider_keys_unavailable') {
       logCode(`provider_keys_unavailable ${provider}`, caller.uid);
@@ -193,6 +214,7 @@ async function tokenArgs(
     logCode('app_mismatch', caller.uid);
     return json({ error: 'app_mismatch' }, 403);
   }
+  if (verdict.nonceAbsent) logCode(APPLE_NONCE_ABSENT, caller.uid);
   const replayKey = await replayKeyOf(idToken);
   if (replayKey === null) return json({ error: 'token_invalid' }, 403);
   return {

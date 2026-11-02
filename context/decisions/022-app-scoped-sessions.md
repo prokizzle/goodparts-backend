@@ -376,9 +376,32 @@ and `sub` are required, the maximum token age is 10 minutes, and the clock toler
   session-age rule below limit a replayed Apple token, before and after GOO-1000.
   - **Client side built (2026-10-25, GoodParts 1.0.4, SDK 58 store build):** `appleToken` sends
     `sha256(raw)` to Apple and passes the raw nonce to `linkIdentity`, `signInWithIdToken` and
-    `bind-session`. Still open: making `bind-session` require the claim on GoodParts runtimes
-    from that build on. That is a backend change after the build ships. Until it lands, this
-    deviation stands for older runtimes and is unenforced for new ones.
+    `bind-session`.
+  - **Server side (2026-10-29, goodparts-6dg), GoodParts Apple tokens only.** `bind-session`
+    cannot tell a runtime apart: the 1.0.4 client sends no version in the body, the headers or
+    the caller JWT (`x-client-info` is supabase-js's own version, 2.117.3 in 1.0.3 and 1.0.4
+    alike). What 1.0.4 sends and no earlier build ever did is the raw nonce, so the rules key on
+    it:
+    - **R1, always on:** a raw nonce in the request beside a token with no `nonce` claim is 403
+      `nonce_missing`. A genuine token always echoes the hash the sheet was given, and
+      `appleToken()` is the only producer of a GoodParts Apple token (every bind in the flow
+      reuses the one `{token, nonce}` pair it returned), so this shape is never a real sign-in.
+      This closes the D3 deviation for 1.0.4 and later.
+    - **R2, a switch:** no raw nonce and no claim is a build before 1.0.4. It binds while the
+      function's `APPLE_NONCE_REQUIRED_APPS` (a comma list of app names) does not name
+      `goodparts`, and each such bind logs `apple_nonce_absent` with the uid, so the share of old
+      runtimes is readable from the function logs. Setting the variable to `goodparts` turns the
+      same request into 403 `nonce_required`; that is the retirement step, to take when the
+      `apple_nonce_absent` rate has been negligible for a release cycle. No redeploy is needed.
+    - **The bound, stated plainly:** a client that omits the raw nonce looks like 1.0.3 until R2
+      is switched on. It gains nothing beyond what any 1.0.3 user has: the token must still be
+      a genuine RS256 Apple token for the GoodParts bundle id, under ten minutes old, unreplayed,
+      with `sub` among the caller's own identities and a session no older than the token. The
+      nonce adds "minted for this sign-in attempt"; its absence allows a user's own fresh token to
+      be presented from another client within ten minutes, which is the deviation this ADR
+      accepted on 2026-10-07.
+    - Shanks, BecomingOne and Simple Rituals keep the 2026-10-07 rule unchanged: a claim is
+      checked when present, and a claimless token binds.
 
 **Replay and session age.**
 - The replay ledger, `private.id_token_replay`, is keyed on sha256 of the **decoded signature

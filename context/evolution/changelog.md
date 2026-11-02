@@ -259,6 +259,21 @@
 - No user has a rotation, so nothing changes today. Deploy after the GOO-1136 worker (PR2).
   Before step 15 the vault must refresh its cached versions on `stale_key_version`, since its
   plaintext fallback ends then (PR4).
+## 2026-10-29 — bind-session judges GoodParts Apple tokens by their nonce (goodparts-6dg, ADR 022 D3)
+
+- A raw nonce in the request beside a GoodParts Apple token with no `nonce` claim is 403
+  `nonce_missing`. GoodParts 1.0.4 always sends the nonce it hashed for Apple, and Apple always
+  echoes the hash, so that shape is never a genuine 1.0.4 sign-in; builds before 1.0.4 send no raw
+  nonce at all.
+- A token with neither raw nonce nor claim (a build before 1.0.4) still binds, now logged
+  `apple_nonce_absent` with the uid, until the function's `APPLE_NONCE_REQUIRED_APPS` names
+  `goodparts`; then it is 403 `nonce_required`. The variable starts unset. ADR 022's D3 amendment
+  records the rules, the spoofing bound and when to flip the switch.
+- Shanks, BecomingOne and Simple Rituals Apple paths are unchanged.
+- No runtime signal exists to key on instead: the client sends no version in the body, headers
+  or JWT, and `x-client-info` is supabase-js's version, the same pin in 1.0.3 and 1.0.4.
+- Edge functions deploy by hand: `supabase functions deploy bind-session --use-api` from a clean
+  main worktree after the merge, canary-checked.
 
 ## 2026-10-29 — The worker rotates a user's key and rekeys them (GOO-1136 PR2, encryption)
 

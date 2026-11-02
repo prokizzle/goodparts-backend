@@ -24,9 +24,16 @@
 //           Rituals'. Shanks has no Google client (no googleWebClientId, no GoogleService files),
 //           so no Google token is Shanks'.
 //
-// Nonce (ADR 022, D3), by provider:
-//   Apple   no nonce claim: accepted (GoodParts sends none today). A claim present: the caller
-//           must send the raw nonce, and the claim must be its lowercase hex sha256.
+// Nonce (ADR 022, D3; goodparts-6dg), by provider:
+//   Apple   a claim present: the caller must send the raw nonce, and the claim must be its
+//           lowercase hex sha256 (nonce_mismatch otherwise). No claim: accepted for every app but
+//           GoodParts, whose rules are:
+//             - a raw nonce beside a claimless token is `nonce_missing`. GoodParts 1.0.4 and later
+//               always mint a nonce and hand Apple its hash, and Apple always echoes that hash as
+//               the claim, so this shape is never a genuine GoodParts sign-in.
+//             - no raw nonce and no claim is a build before 1.0.4. Accepted, and the verdict
+//               carries `nonceAbsent` so the handler can log it, until `nonceRequiredApps` lists
+//               goodparts: then it is `nonce_required`, and the pre-1.0.4 path is closed.
 //   Google  ignored. GoogleSignIn on iOS adds a nonce the app never sees.
 import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from 'jose';
 
@@ -99,14 +106,30 @@ export type TokenError =
   | 'token_wrong_issuer'
   | 'token_wrong_audience'
   | 'token_wrong_azp'
-  | 'nonce_mismatch';
+  | 'nonce_mismatch'
+  | 'nonce_missing'
+  | 'nonce_required';
 
 /** The provider's key set could not be had, so the token was never judged. Retryable: a 503. */
 export type KeysUnavailable = 'provider_keys_unavailable';
 
 export type TokenVerdict =
-  | { ok: true; app: BoundApp; sub: string; iatSeconds: number; expSeconds: number }
+  | {
+    ok: true;
+    app: BoundApp;
+    sub: string;
+    iatSeconds: number;
+    expSeconds: number;
+    /** An Apple token with no nonce claim, bound under the pre-1.0.4 rule (GoodParts only). */
+    nonceAbsent: boolean;
+  }
   | { ok: false; error: TokenError | KeysUnavailable };
+
+/** The apps whose Apple tokens must carry a nonce claim (goodparts-6dg, R2). */
+export type NonceRequiredApps = ReadonlySet<BoundApp>;
+export const NO_NONCE_REQUIRED: NonceRequiredApps = new Set();
+/** The app whose nonce-less Apple tokens are judged by the goodparts-6dg rules. */
+const NONCE_RULED_APP: BoundApp = 'goodparts';
 
 interface Tuple {
   issuer: string | string[];
@@ -200,10 +223,23 @@ function classify(err: unknown): TokenError | KeysUnavailable {
   return 'token_invalid';
 }
 
-async function nonceMatches(payload: JWTPayload, rawNonce: string | undefined): Promise<boolean> {
-  if (payload.nonce === undefined) return true;
-  if (typeof payload.nonce !== 'string' || rawNonce === undefined) return false;
-  return (await sha256Hex(rawNonce)) === payload.nonce;
+type NonceVerdict = { ok: true; absent: boolean } | { ok: false; error: TokenError };
+
+/** The Apple nonce rules in the header comment. */
+async function appleNonce(
+  payload: JWTPayload,
+  rawNonce: string | undefined,
+  app: BoundApp,
+  required: NonceRequiredApps,
+): Promise<NonceVerdict> {
+  if (payload.nonce !== undefined) {
+    if (typeof payload.nonce !== 'string' || rawNonce === undefined) return { ok: false, error: 'nonce_mismatch' };
+    return (await sha256Hex(rawNonce)) === payload.nonce ? { ok: true, absent: false } : { ok: false, error: 'nonce_mismatch' };
+  }
+  if (app !== NONCE_RULED_APP) return { ok: true, absent: false };
+  if (rawNonce !== undefined) return { ok: false, error: 'nonce_missing' };
+  if (required.has(app)) return { ok: false, error: 'nonce_required' };
+  return { ok: true, absent: true };
 }
 
 /**
@@ -242,6 +278,7 @@ export async function verifyIdToken(
   rawNonce: string | undefined,
   keys: KeySource,
   nowMs: number,
+  nonceRequiredApps: NonceRequiredApps = NO_NONCE_REQUIRED,
 ): Promise<TokenVerdict> {
   const tuple = TUPLES[provider];
   let payload: JWTPayload;
@@ -263,7 +300,12 @@ export async function verifyIdToken(
 
   const app = appFor(provider, payload);
   if (!isBoundApp(app)) return { ok: false, error: app };
-  if (provider === 'apple' && !(await nonceMatches(payload, rawNonce))) return { ok: false, error: 'nonce_mismatch' };
+  let nonceAbsent = false;
+  if (provider === 'apple') {
+    const nonce = await appleNonce(payload, rawNonce, app, nonceRequiredApps);
+    if (!nonce.ok) return { ok: false, error: nonce.error };
+    nonceAbsent = nonce.absent;
+  }
 
-  return { ok: true, app, sub: payload.sub, iatSeconds: payload.iat, expSeconds: payload.exp };
+  return { ok: true, app, sub: payload.sub, iatSeconds: payload.iat, expSeconds: payload.exp, nonceAbsent };
 }
