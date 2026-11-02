@@ -130,14 +130,16 @@ select ok(public.analytics_ids_owned(array[(select id::text from ids where who =
           'a live per-app id is owned');
 
 -- ---- 4. Export ----
+-- The whole-account export (no app claim; goodparts-web's web_exchange session gets the same).
+-- An app's own sign-in gets only its own id since goodparts-lyu: export_scope_test.sql.
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"goodparts"}';
+set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated"}';
 create temp table exported on commit drop as select public.export_account_data() as doc;
 set local role postgres;
 select set_eq(
   $$ select e->>'app' as app, e->>'analytics_id' as id from exported, jsonb_array_elements((doc::jsonb)->'analytics_ids') e $$,
   $$ select app, analytics_id::text as id from public.app_analytics_ids where user_id = 'a1017000-0000-0000-0000-000000000001' $$,
-  'the export carries each per-app id');
+  'the whole-account export carries each per-app id');
 select is(((select doc from exported)::jsonb->'profile'->>'analytics_id'),
           (select id::text from ids where who = 'uma-goodparts'), 'and still the GoodParts id');
 

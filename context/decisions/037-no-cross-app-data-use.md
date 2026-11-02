@@ -57,6 +57,30 @@ practice data on the phone.
   feature exists.
 - Anyone proposing a cross-app feature starts here. It is a policy change as well as a code change.
 
+## Amendment 2026-11-02: the export is per app (goodparts-lyu)
+
+Nick decided this on 2026-11-02, relayed by the coordinator session goodparts-a9.
+
+- **The problem.** `export_account_data()` and `export_account_data_sealed()` are SECURITY
+  DEFINER, so 022's per-app policies never applied to them. A sign-in from any app exported
+  the whole account: a Roster, BecomingOne, Shanks or Simple Rituals sign-in got the GoodParts
+  journal, and a GoodParts sign-in got every other app's rows. That is one app learning that
+  the person uses another, which this decision rules out.
+- **The decision.** A sign-in from one app exports:
+  - the account sections whole: the account, the profile, and the rights requests;
+  - that app's own rows of the app-tagged account sections: consents, analytics ids, security
+    notice acknowledgements, processing withdrawals, and notice contacts;
+  - that app's own sections.
+  The file carries `scope: <app>`. This holds for every app, GoodParts included.
+- **The whole account.** The full export stays available through the web rights-request
+  channel. That is goodparts-web's sign-in, a session bound by evidence `web_exchange`
+  (GOO-900). A token with no `app` claim also gets the full export: unbound GoodParts builds
+  rely on it, and GOO-857 removes that branch.
+- **Where it lives.** Migration `…_export_per_app.sql` adds `private.export_section_class`,
+  which gives every export section a class. A section with no class is dropped from an app's
+  export, so a new section must be classified first. `export_scope_test.sql` fails while a
+  section of a full export has no class.
+
 ## Related
 
 - [021 — Phone OTP login and one shared identity](021-phone-otp-login-shared-identity.md)

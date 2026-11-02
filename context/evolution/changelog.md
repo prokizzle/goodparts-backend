@@ -1,5 +1,27 @@
 # Changelog
 
+## 2026-11-02 — An app's sign-in exports the account plus that app only (goodparts-lyu)
+
+- Decision 037 is amended: the export is per app, for every app. Nick decided this on 2026-11-02.
+- Migration `…_export_per_app.sql` adds three helpers in `private`. Each is owned by postgres,
+  and no API role may execute it.
+  - `export_app_scope()` returns null, meaning the whole account, for a token with no app
+    claim (until GOO-857) or a `web_exchange` session. Otherwise it returns the token's app.
+  - `export_section_class(section)` gives each export section its class.
+  - `export_scope_doc(doc, app)` keeps the account sections whole, that app's tagged rows and
+    its own sections, adds `scope`, and drops any section with no class.
+- `export_account_data()` and `export_account_data_sealed()` pass their document through the
+  filter at their return. Each is rewritten in place from `pg_get_functiondef`.
+- New `export_scope_test.sql` checks:
+  - every section of a full export has a class;
+  - the whole-account paths;
+  - that no BecomingOne, Shanks, Simple Rituals or Roster token gets a GoodParts section;
+  - that no GoodParts token gets another app's section;
+  - the tagged-row filter.
+- `analytics_id_per_app_test.sql` now reads the per-app ids from the whole-account export.
+- GoodParts' in-app export no longer carries Simple Rituals data. The help and `/your-data`
+  wording about this has gone to Nick for approval.
+
 ## 2026-11-02 — The Roster's sessions bind as `roster` and reach the account RPCs (goodparts-hvp)
 
 - Migration `…_roster_app_admission.sql`, additive only:
