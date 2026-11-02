@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-11-02 — The Roster's sessions bind as `roster` and reach the account RPCs (goodparts-hvp)
+
+- Migration `…_roster_app_admission.sql`, additive only:
+  - The app CHECKs on `private.session_apps`, `public.kill_switches` and `public.app_analytics_ids`
+    gain `roster`.
+  - `private.bind_session_app` accepts `p_app = 'roster'`.
+  - The 32 account-wide definer RPCs (GOO-856's second class) admit `roster` in their
+    `require_app` guard: account, consents, withdrawals, rights requests, security notices, merge
+    claims, export, analytics identity, push tokens, kill switches, deletion. They are rewritten
+    in place from `pg_get_functiondef`, as 20261008000130 placed the guard, so only the app list
+    changes.
+- Every GoodParts-only RPC and every GoodParts table still refuses a Roster token.
+  `app_rpc_matrix_test.sql` and `app_scope_policies_test.sql` gain a `roster` column;
+  `claim_carries_roster_test.sql` covers the bind, the claim path, the analytics id and the CHECKs.
+- No `kill_switches` row for `roster`. No Roster client reads the switches yet, and an unread
+  `off` row would block capture on launch day. `current_kill_switches('roster')` returns the empty
+  set, and the first Roster feature that needs a gate seeds its own row.
+- Not yet: the per-app `p_app` lists inside the consent, withdrawal and deletion RPCs. Those land
+  with goodparts-uxd (consent) and goodparts-4q1 (delete and export). bind-session's audience map
+  is goodparts-tqm.
+
 ## 2026-11-02 — The Roster joins the shared backend as its fifth app (goodparts-3sb)
 
 - New decision [038](../decisions/038-roster-fifth-app.md): The Roster runs on the same Supabase

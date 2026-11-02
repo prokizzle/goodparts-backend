@@ -253,8 +253,8 @@ select ok(
   'analytics_identity stays SECURITY DEFINER with a pinned search_path');
 select ok(
   (select pg_get_functiondef('public.analytics_identity()'::regprocedure)
-          ~ 'goo856_app constant boolean := private\.require_app\(''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''\)'),
-  'and keeps its account-wide app guard');
+          ~ 'goo856_app constant boolean := private\.require_app\(''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''\)'),
+  'and keeps its account-wide app guard (all five apps since goodparts-hvp)');
 select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname = 'analytics_identity'),

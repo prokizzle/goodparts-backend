@@ -22,7 +22,7 @@
 --                             (check-grant-drift.mjs PLATFORM_ROWS keeps its client EXECUTE). It
 --                             raises outside an event trigger, so a client call does nothing.
 begin;
-select plan(24);
+select plan(25);
 
 create function pg_temp.goo856_exempt() returns text[] language sql immutable as $$
   select array['connector_session_live', 'app_session_live', 'rls_auto_enable']
@@ -154,7 +154,7 @@ select set_eq(
 
 select set_eq(
   $$ select f::text from pg_temp.goo856_targets() f
-      where pg_temp.goo856_apps(f) = '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''' $$,
+      where pg_temp.goo856_apps(f) = '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''' $$,
   array[
     'ack_security_notice(bigint)',
     'active_processing_withdrawals()',
@@ -189,13 +189,13 @@ select set_eq(
     'withdraw_account_processing(text,text)',
     'withdraw_processing_all_apps(text)'
   ],
-  'account-wide: consents, withdrawals, rights requests, security notices, kill switches, merge claims, export, '
-  'analytics identity, push tokens, account and app deletion');
+  'account-wide, all five apps (goodparts-hvp admitted roster): consents, withdrawals, rights requests, '
+  'security notices, kill switches, merge claims, export, analytics identity, push tokens, account and app deletion');
 
 select is(
   (select count(*)::int from pg_temp.goo856_targets() f
     where pg_temp.goo856_apps(f) not in ('''goodparts''',
-                                         '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')),
+                                         '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''')),
   0, 'every target is in one of the two classes (no meditation-only RPC exists yet)');
 
 -- 3. The app argument is bound to the claim ------------------------------------------------------
@@ -324,10 +324,13 @@ select is(private.require_app('goodparts'), true, 'a token with no app claim pas
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"becomingone"}';
 select throws_ok($$ select private.require_app('goodparts') $$, '42501', 'app_not_allowed',
   'a becomingone token is refused by a goodparts-only guard');
-select is(private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals'), true,
+select is(private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'), true,
   'a becomingone token passes an account-wide guard');
+set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"roster"}';
+select throws_ok($$ select private.require_app('goodparts') $$, '42501', 'app_not_allowed',
+  'a roster token is refused by a goodparts-only guard');
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"nonesuch"}';
-select throws_ok($$ select private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals') $$,
+select throws_ok($$ select private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster') $$,
   '42501', 'app_not_allowed', 'an app no list names is refused everywhere');
 
 -- 7. The probe: the coverage check bites ---------------------------------------------------------

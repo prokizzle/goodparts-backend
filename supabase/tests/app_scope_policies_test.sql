@@ -27,7 +27,7 @@
 --
 -- All identities are synthetic.
 begin;
-select plan(60);
+select plan(64);
 
 -- ---- A. Coverage -----------------------------------------------------------------------------
 
@@ -461,6 +461,23 @@ select is((select count(*)::int from public.entries), 0, 'simplerituals sees no 
 select is((select count(*)::int from public.shanks_reflections), 0, 'simplerituals sees no Shanks reflections');
 select lives_ok($$ update app_simplerituals.rituals set title = 'sr' where id = 'goo854-r1' $$,
                 'simplerituals can update its own ritual');
+
+-- ---- B5b. roster (goodparts-hvp) ---------------------------------------------------------------
+-- The Roster owns no table yet. Its token sees and changes nothing here, the shared profile
+-- included: profiles' app-scope policy names four apps, and Roster's own tables arrive with their
+-- policies.
+
+select set_config('request.jwt.claims', pg_temp.claims('roster'), true);
+select is(pg_temp.counts(), 'entries=0 profiles=0 reflections=0 shanks=0 rituals=0 audio=0',
+          'roster sees no row of any app, GoodParts entries and entry audio included');
+select throws_ok($$ insert into storage.objects (bucket_id, name, owner)
+                    values ('entry-audio', auth.uid()::text || '/ro.wav', auth.uid()) $$,
+                 '42501', null, 'roster cannot upload entry audio');
+select is_empty($$ delete from storage.objects where bucket_id = 'entry-audio' returning name $$,
+                'roster deletes no entry audio');
+select throws_ok($$ insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id)
+                    values ('goo854-ro', auth.uid(), 't', 'must', 'morning', 'l') $$,
+                 '42501', null, 'roster cannot write another app''s row');
 
 -- ---- B6. An unknown app claim ----------------------------------------------------------------
 

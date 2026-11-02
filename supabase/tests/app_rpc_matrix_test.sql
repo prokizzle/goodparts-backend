@@ -3,18 +3,20 @@
 --
 -- Claim fixtures, as GOO-855's hook stamps them:
 --   none            an unbound session (and every GoodParts token until its build binds): no app
---   goodparts | becomingone | shanks | simplerituals   a session bound to that app
+--   goodparts | becomingone | shanks | simplerituals | roster   a session bound to that app
 --   conn_public     the ChatGPT connector today: client_id of a PUBLIC client, live OAuth session,
 --                   no app (the hook never stamps a public client)
 --   conn_allowed    a client_id the owner allowlisted, of a live CONFIDENTIAL client: the hook
 --                   stamps app=goodparts (computed below by calling the hook itself)
 --
 -- What it holds (20261008000130):
---   A. One read and one write per class. GoodParts-only refuses the three meditation apps with
---      42501 app_not_allowed; account-wide admits all four; no claim passes (report-only until
---      GOO-857 enforces).
---   B. Exhaustively: every GoodParts-only RPC refuses every meditation app before reading its
+--   A. One read and one write per class. GoodParts-only refuses every other app (the three
+--      meditation apps and The Roster) with 42501 app_not_allowed; account-wide admits all five; no
+--      claim passes (report-only until GOO-857 enforces).
+--   B. Exhaustively: every GoodParts-only RPC refuses every other app before reading its
 --      arguments, and no account-wide RPC refuses any app for being that app.
+--   E. The Roster (goodparts-hvp, decision 038): its token reads its kill switches (none yet) and
+--      cannot read another app's.
 --   C. Every destructive or account-level RPC refuses both connector tokens with 42501.
 --   D. p_app is bound to the claim: a mismatch is 42501 app_mismatch, a match or no claim passes.
 --      The overloads without p_app act on GoodParts and are bound to it. The two exceptions take
@@ -22,7 +24,7 @@
 --      the explicit whole-account delete).
 -- Tables are GOO-854's (app-scope policies) and are not covered here.
 begin;
-select plan(30);
+select plan(33);
 
 -- ---- Fixtures (synthetic) ----------------------------------------------------------------------
 -- a1 makes every call; a2 is the throwaway account section B runs null-argument calls as, since
@@ -58,11 +60,13 @@ insert into pg_temp.claims values
   ('becomingone',   '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a1","app":"becomingone"}'),
   ('shanks',        '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a1","app":"shanks"}'),
   ('simplerituals', '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a1","app":"simplerituals"}'),
+  ('roster',        '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a1","app":"roster"}'),
   -- Section B's throwaway account.
   ('a2_goodparts',     '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"goodparts"}'),
   ('a2_becomingone',   '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"becomingone"}'),
   ('a2_shanks',        '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"shanks"}'),
-  ('a2_simplerituals', '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"simplerituals"}');
+  ('a2_simplerituals', '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"simplerituals"}'),
+  ('a2_roster',        '{"sub":"0a856000-0000-0000-0000-0000000000a2","role":"authenticated","session_id":"0a856000-0000-0000-0000-0000000005a2","app":"roster"}');
 -- The connector tokens, as the hook leaves them.
 insert into pg_temp.claims
 select f, (private.custom_access_token_hook(jsonb_build_object(
@@ -147,19 +151,19 @@ select is(public.goo856_under(array['none', 'goodparts', 'conn_public', 'conn_al
             $$ select * from public.get_undoable_merge('0a856000-0000-0000-0000-00000000f001') $$),
   '{"none":"ran","goodparts":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
   'GoodParts-only read (get_undoable_merge): no claim, goodparts and both connector tokens run');
-select is(public.goo856_under(array['becomingone', 'shanks', 'simplerituals'],
+select is(public.goo856_under(array['becomingone', 'shanks', 'simplerituals', 'roster'],
             $$ select * from public.get_undoable_merge('0a856000-0000-0000-0000-00000000f001') $$),
-  '{"becomingone":"42501 app_not_allowed","shanks":"42501 app_not_allowed","simplerituals":"42501 app_not_allowed"}'::jsonb,
-  'GoodParts-only read: every meditation app is refused with 42501 app_not_allowed');
+  '{"becomingone":"42501 app_not_allowed","shanks":"42501 app_not_allowed","simplerituals":"42501 app_not_allowed","roster":"42501 app_not_allowed"}'::jsonb,
+  'GoodParts-only read: every other app, The Roster included, is refused with 42501 app_not_allowed');
 
 select is(public.goo856_under(array['none', 'goodparts', 'conn_public', 'conn_allowed'],
             $$ select public.register_live_activity_token('goo856-live-activity') $$),
   '{"none":"ran","goodparts":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
   'GoodParts-only write (register_live_activity_token): no claim, goodparts and both connector tokens run');
-select is(public.goo856_under(array['becomingone', 'shanks', 'simplerituals'],
+select is(public.goo856_under(array['becomingone', 'shanks', 'simplerituals', 'roster'],
             $$ select public.register_live_activity_token('goo856-live-activity-2') $$),
-  '{"becomingone":"42501 app_not_allowed","shanks":"42501 app_not_allowed","simplerituals":"42501 app_not_allowed"}'::jsonb,
-  'GoodParts-only write: every meditation app is refused');
+  '{"becomingone":"42501 app_not_allowed","shanks":"42501 app_not_allowed","simplerituals":"42501 app_not_allowed","roster":"42501 app_not_allowed"}'::jsonb,
+  'GoodParts-only write: every other app, The Roster included, is refused');
 reset role;
 select is((select count(*)::int from public.live_activity_tokens where token = 'goo856-live-activity-2'), 0,
   'GoodParts-only write: a refused call wrote nothing');
@@ -171,23 +175,23 @@ select is(public.goo856_under(array['becomingone'],
   '{"becomingone":"42501 app_not_allowed"}'::jsonb,
   'ADR 022 repro: a becomingone token cannot create a GoodParts entry through submit_entry');
 
-select is(public.goo856_under(array['none', 'goodparts', 'becomingone', 'shanks', 'simplerituals', 'conn_public', 'conn_allowed'],
+select is(public.goo856_under(array['none', 'goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster', 'conn_public', 'conn_allowed'],
             $$ select * from public.my_rights_requests() $$),
-  '{"none":"ran","goodparts":"ran","becomingone":"ran","shanks":"ran","simplerituals":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
+  '{"none":"ran","goodparts":"ran","becomingone":"ran","shanks":"ran","simplerituals":"ran","roster":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
   'account-wide read (my_rights_requests): every fixture runs');
-select is(public.goo856_under(array['none', 'goodparts', 'becomingone', 'shanks', 'simplerituals', 'conn_public', 'conn_allowed'],
+select is(public.goo856_under(array['none', 'goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster', 'conn_public', 'conn_allowed'],
             $$ select public.register_push_token('goo856-push', 'ios') $$),
-  '{"none":"ran","goodparts":"ran","becomingone":"ran","shanks":"ran","simplerituals":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
+  '{"none":"ran","goodparts":"ran","becomingone":"ran","shanks":"ran","simplerituals":"ran","roster":"ran","conn_public":"ran","conn_allowed":"ran"}'::jsonb,
   'account-wide write (register_push_token): every fixture runs');
 
 -- ---- B. Exhaustive, NULL arguments: the guard runs before any argument is read ----------------
 select is(
   (select coalesce(array_agg(k || ' under ' || fx || ': ' || v order by fx, k), '{}')
-     from unnest(array['becomingone', 'shanks', 'simplerituals']) fx,
+     from unnest(array['becomingone', 'shanks', 'simplerituals', 'roster']) fx,
           jsonb_each_text(public.goo856_null_calls('''goodparts''', fx)) e(k, v)
     where v <> '42501 app_not_allowed'),
   '{}'::text[],
-  'every GoodParts-only RPC refuses every meditation app with 42501 app_not_allowed');
+  'every GoodParts-only RPC refuses every other app, The Roster included, with 42501 app_not_allowed');
 -- GOO-1040 adds four: PR1 cancel_entry_delete, delete_entry and verify_entry_deleted; PR3's grant
 -- migration makes begin_entry_delete client-callable (decision 032, rollout). GOO-1050 adds the
 -- stamp-token overloads of begin_entry_delete, cancel_entry_delete and delete_entry. GOO-1052 adds
@@ -209,13 +213,13 @@ select ok((select count(*) from pg_temp.goo856_class('''goodparts''')) = 65,
 -- Account-wide, as the throwaway account: delete_account() runs here, as it may for any app.
 select is(
   (select coalesce(array_agg(k || ' under ' || fx || ': ' || v order by fx, k), '{}')
-     from unnest(array['a2_becomingone', 'a2_shanks', 'a2_simplerituals', 'a2_goodparts']) fx,
-          jsonb_each_text(public.goo856_null_calls('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''', fx)) e(k, v)
+     from unnest(array['a2_becomingone', 'a2_shanks', 'a2_simplerituals', 'a2_roster', 'a2_goodparts']) fx,
+          jsonb_each_text(public.goo856_null_calls('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''', fx)) e(k, v)
     where v = '42501 app_not_allowed'),
   '{}'::text[],
-  'no account-wide RPC refuses any of the four apps for being that app');
-select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals''')) = 32,
-  'B covered all 32 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches, GOO-1153 export_account_data_sealed, GOO-900 submit_rights_request(text,text))');
+  'no account-wide RPC refuses any of the five apps for being that app');
+select ok((select count(*) from pg_temp.goo856_class('''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''')) = 32,
+  'B covered all 32 account-wide RPCs (GOO-1046 added delete_account(boolean), GOO-1019 added current_kill_switches, GOO-1153 export_account_data_sealed, GOO-900 submit_rights_request(text,text); goodparts-hvp admitted roster)');
 
 -- ---- C. Connector tokens -----------------------------------------------------------------------
 create temporary table goo856_destructive (stmt text primary key);
@@ -314,6 +318,18 @@ select is(public.goo856_under(array['simplerituals'], $$ select * from public.cu
   '{"simplerituals":"ran"}'::jsonb, 'current_security_notice: the matching app runs');
 select is(public.goo856_under(array['becomingone'], $$ select * from public.active_processing_withdrawals('0a856000-0000-0000-0000-0000000000a1', 'becomingone') $$),
   '{"becomingone":"ran"}'::jsonb, 'active_processing_withdrawals(uuid, text): the matching app runs');
+
+-- ---- E. The Roster's kill switches (goodparts-hvp) ---------------------------------------------
+-- No row is seeded for roster: no Roster client reads the switches yet, and the first feature that
+-- needs a gate seeds its own. Until then the read runs and returns nothing, which clients read as
+-- their defaults.
+select is(public.goo856_under(array['roster'], $$ select * from public.current_kill_switches('roster') $$),
+  '{"roster":"ran"}'::jsonb, 'current_kill_switches(''roster''): a roster token is not refused');
+select set_config('request.jwt.claims', (select claims from pg_temp.claims where fixture = 'roster'), true);
+select is_empty($$ select * from public.current_kill_switches('roster') $$,
+  'current_kill_switches(''roster'') returns the empty set: no Roster switch is seeded');
+select is(public.goo856_under(array['roster'], $$ select * from public.current_kill_switches('goodparts') $$),
+  '{"roster":"42501 app_mismatch"}'::jsonb, 'a roster token cannot read GoodParts'' kill switches');
 
 -- GoodParts' own calls, with a goodparts token and no claim (journalConsents.ts, securityNotices.ts,
 -- withdrawal reads without p_app).
