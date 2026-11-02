@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-02 — Export copy says GoodParts data only (goodparts-tzu)
+
+- Since goodparts-lyu, a GoodParts sign-in exports GoodParts data only. The app's Export screen no
+  longer lists "BecomingOne and Simple Rituals history" (`accountExportCopy.ts`).
+- goodparts-web: the help article's export paragraph (`/help/account-and-devices`) and the
+  "It stays yours" card on `/your-data` now say the file holds GoodParts data only, and point to a
+  privacy request for everything the account holds, Simple Rituals included. Copy approved by Nick.
+
 ## 2026-11-02 — apps/roster scaffold: Expo SDK 57, iOS 27 deployment target (goodparts-20w)
 
 - New surface `apps/roster/`: Expo SDK 57 pins copied from Simple Rituals, its own `package.json`
