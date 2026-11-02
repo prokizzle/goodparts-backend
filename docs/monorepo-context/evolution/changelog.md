@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-02 — apps/roster scaffold: Expo SDK 57, iOS 27 deployment target (goodparts-20w)
+
+- New surface `apps/roster/`: Expo SDK 57 pins copied from Simple Rituals, its own `package.json`
+  and lockfile (no hoisting), slug `roster`, bundle id and package `com.feelingmindful.roster`,
+  `runtimeVersion.policy: fingerprint`, iOS deployment target 27.0 through `expo-build-properties`
+  so the Foundation Models iOS 27 APIs need no availability gates. EAS project
+  `@inner-loop-studios/roster` created and linked; build images pinned by full name.
+- `scripts/check-licenses.mjs`: the lightningcss MPL-2.0 exception now lists the roster lockfile,
+  for the same reason as the other Expo apps (build-time, via `@expo/metro-config`). The gate
+  discovers lockfiles with `git ls-files`, so the new one was checked at once.
+- GoodParts' fingerprint is untouched (226 iOS / 181 Android sources). CI wiring for the new
+  folder is goodparts-024; the Supabase client is goodparts-tqm.
+
 ## 2026-11-01 — Why some security alerts had no Dependabot PR, and a lock check for the pipeline (goodparts-dtt)
 
 - Root cause, from the Dependabot Updates run logs: no ignore rule or group limit is involved.
