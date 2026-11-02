@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-02 — The Roster joins the shared backend as its fifth app (goodparts-3sb)
+
+- New decision [038](../decisions/038-roster-fifth-app.md): The Roster runs on the same Supabase
+  project, scoped by the `app` claim `roster`, not a separate project. Accepted trade-off: a breach
+  of the project reaches every app; nothing extra is spent. 037 applies in full.
+- The pipeline stays undecided until GOO-1119 reports (goodparts-068). No ad-test gate.
+- Docs only: no migration, no app code. Root `CLAUDE.md` names The Roster.
+
 ## 2026-11-01 — The SQL-raised guard prompt is sealed before its transaction commits; /vault/v1/prompts reads text_enc alone (goodparts-fkq)
 
 - `sealing/seal-pending-prompts.ts`: `sealPendingPrompts(tx, owner, keys, { source? })` reads the
