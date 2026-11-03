@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-02 — The Roster joins CI (goodparts-024)
+
+- `.github/workflows/roster.yml`: typecheck, Biome lint, vitest with coverage, and the fingerprint
+  floor, on `[self-hosted, linux]`. Path-filtered identically on `pull_request` and `push`, shaped on
+  `simplerituals.yml`. The `ci` job's detect step ignores `apps/roster/` and `roster.yml`: the
+  Roster is not a GoodParts input.
+- `@supabase/supabase-js` 2.117.3 is pinned exactly in `apps/roster`. Its package.json and lockfile
+  are homes in `check-supabase-js-pins.mjs` (26 homes with six edge functions), they start
+  `backend-scripts.yml`, and the new Dependabot entry for `/apps/roster` ignores the package
+  along with the Expo SDK-owned set.
+- `biome.json` lints `apps/roster/src` with Simple Rituals' rules, and the app has its `lint`
+  script back (#1345 thread).
+- `scripts/fingerprint-floors.json`: Roster measured 63 iOS / 68 Android sources, floors 56 / 61.
+- The license gate already scanned `apps/roster/package-lock.json` (goodparts-20w): 10 lockfiles OK.
+- GoodParts fingerprint unchanged: 226 iOS / 181 Android sources.
+
 ## 2026-11-02 — Export copy says GoodParts data only (goodparts-tzu)
 
 - Since goodparts-lyu, a GoodParts sign-in exports GoodParts data only. The app's Export screen no

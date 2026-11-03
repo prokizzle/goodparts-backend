@@ -49,6 +49,10 @@ const KNOWN_INPUTS = [
   { workflow: 'simplerituals.yml', file: 'packages/test-lab-device/index.ts', readBy: 'sync-test-lab-device.mjs --check (GOO-1112)' },
   { workflow: 'simplerituals.yml', file: 'scripts/sync-test-lab-device.mjs', readBy: 'Check generated Test Lab detector' },
   { workflow: 'simplerituals.yml', file: 'apps/goodparts/src/services/testLabDevice.ts', readBy: 'sync-test-lab-device.mjs --check (GOO-1112)' },
+  { workflow: 'roster.yml', file: 'biome.json', readBy: 'npm run lint (root Biome config)' },
+  { workflow: 'roster.yml', file: '.gitignore', readBy: 'npm run lint (biome.json vcs.useIgnoreFile)' },
+  { workflow: 'roster.yml', file: 'scripts/fingerprint-floors.json', readBy: 'check-fingerprint.mjs roster (goodparts-6kx)' },
+  { workflow: 'roster.yml', file: 'apps/roster/package-lock.json', readBy: 'npm ci' },
   { workflow: 'backend-scripts.yml', file: '.github/dependabot.yml', readBy: 'check-supabase-js-pins' },
   { workflow: 'backend-scripts.yml', file: 'backend/supabase/config.toml', readBy: 'check-auth-config.test (GOO-828)' },
   { workflow: 'backend-scripts.yml', file: 'backend/supabase/manifests/auth-config-drift.json', readBy: 'check-auth-drift.test (GOO-922)' },
@@ -186,7 +190,7 @@ test('the readers find the gates this guard depends on', () => {
   assert.deepEqual(byName['becomingone.yml'].detects.map((d) => d.job), ['ci']);
   assert.deepEqual(byName['ci.yml'].detects.map((d) => d.job), ['ci', 'deps']);
   assert.ok(byName['ci.yml'].detects[0].patterns.ignore, 'ci job detect has an ignore list');
-  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'meditation-pipeline.yml', 'shanks-web.yml', 'simplerituals.yml']) {
+  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'meditation-pipeline.yml', 'roster.yml', 'shanks-web.yml', 'simplerituals.yml']) {
     assert.ok(byName[name].paths.pull_request?.length > 0, `${name} has a pull_request filter`);
   }
 });
@@ -233,6 +237,10 @@ test('the ci job skips paths the app never reads', () => {
     '.github/workflows/copilot-code-review.yml',
     'apps/shanks-web/src/app/page.tsx',
     '.github/workflows/shanks-web.yml',
+    // The Roster is its own app, not a GoodParts input (goodparts-024).
+    'apps/roster/App.tsx',
+    'apps/roster/package.json',
+    '.github/workflows/roster.yml',
   ]) {
     assert.ok(!detectRuns(ci, file), `ci detect step runs for ${file}`);
   }

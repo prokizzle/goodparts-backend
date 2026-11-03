@@ -121,7 +121,7 @@ function scratchRepo() {
   write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
-  for (const app of ['becomingone', 'shanks-awareness', 'simplerituals']) {
+  for (const app of ['becomingone', 'shanks-awareness', 'simplerituals', 'roster']) {
     write(`../apps/${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
     write(`../apps/${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   }
@@ -146,6 +146,8 @@ test('collectRepoPins records deno.json and deno.lock for every deployable funct
     '../apps/shanks-awareness/package-lock.json',
     '../apps/simplerituals/package.json',
     '../apps/simplerituals/package-lock.json',
+    '../apps/roster/package.json',
+    '../apps/roster/package-lock.json',
     'worker/package.json',
     'worker/package-lock.json',
     'supabase/functions/alpha/deno.json',
@@ -193,6 +195,8 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
     { label: '../apps/shanks-awareness/package-lock.json', version: null },
     { label: '../apps/simplerituals/package.json', version: null },
     { label: '../apps/simplerituals/package-lock.json', version: null },
+    { label: '../apps/roster/package.json', version: null },
+    { label: '../apps/roster/package-lock.json', version: null },
     { label: 'worker/package.json', version: null },
     { label: 'worker/package-lock.json', version: null },
   ]);
@@ -201,10 +205,9 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 // The one that matters in CI: the real tree. A bump that misses a home fails here.
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
-  // App, web, BecomingOne, Shanks, Simple Rituals and worker package.json + lock, and deno.json + deno.lock
-  // for each of the five functions (bind-session, embed-query, recall-answer, suggest-part-names,
-  // transcribe): 22 homes.
-  assert.ok(pins.length >= 22, `expected at least 22 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  // App, web, BecomingOne, Shanks, Simple Rituals, Roster and worker package.json + lock (14), and
+  // deno.json + deno.lock for each edge function under supabase/functions (six today): 26 homes.
+  assert.ok(pins.length >= 26, `expected at least 26 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
   for (const label of [
     '../apps/goodparts-web/package.json',
     '../apps/goodparts-web/package-lock.json',
@@ -212,6 +215,8 @@ test('every in-repo home of @supabase/supabase-js names the same version', () =>
     '../apps/shanks-awareness/package-lock.json',
     '../apps/simplerituals/package.json',
     '../apps/simplerituals/package-lock.json',
+    '../apps/roster/package.json',
+    '../apps/roster/package-lock.json',
     'supabase/functions/recall-answer/deno.json',
     'supabase/functions/recall-answer/deno.lock',
     'supabase/functions/bind-session/deno.json',
