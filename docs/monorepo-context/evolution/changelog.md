@@ -11,6 +11,21 @@
   account".
 - Rollout: the migration applies on merge. The app change is in `src/` only and goes out by OTA,
   with no runtime change.
+## 2026-11-03 — Roster: the weekly episode, from the structured roster, on the phone with a PCC upgrade (goodparts-0pp)
+
+- `apps/roster/src/episode/`: `standings.ts` builds the episode input from stored people and mention
+  rows only (rank by mentions then warmth; moved up / holding / slipped / new / back on the roster /
+  off the roster); `prompt.ts` carries the seed pack's tone and forbidden terms and renders the share
+  text with standings written by code; `path.ts` chooses Private Cloud Compute when available and
+  under quota and falls back to the device on error or a 20 s deadline; `names.ts` scrubs every stored
+  first name from the answer. `weekly-episode.ts` reads the store, writes, saves (`episodes` table,
+  schema version 2) and returns the stored copy on the next open.
+- `EpisodeScreen` is the app's first screen: progress per phase while the model writes, the episode
+  and a share sheet when ready, retry on failure. `App.tsx` mounts it.
+- Tests cover path selection and fallback with the module mocked, the no-first-name rule against a
+  model that writes one, and the store round trip. Episode fixtures are not recorded: the host's
+  on-device model still refuses every request. Decision 005.
+
 ## 2026-11-03 — Roster: on-device extraction and linking into a protected local SQLite store (goodparts-82q)
 
 - `apps/roster/src/extract/`: detection with the worker's `DETECT_PERSONS_SYSTEM` (now a generated
