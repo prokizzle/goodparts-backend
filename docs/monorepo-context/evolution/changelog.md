@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-03 — apps/roster: PCC entitlement on for internal TestFlight builds (goodparts-0pp)
+
+- Apple granted `com.apple.developer.private-cloud-compute` for `com.feelingmindful.roster` on
+  2026-11-02. New `testflight` profile in `eas.json`: store distribution, `ROSTER_PCC_ENTITLEMENT=1`,
+  channel `testflight`, build number from EAS (`appVersionSource: remote`). `development` and
+  `preview` keep the flag off, so their ad-hoc profiles still sign.
+- `app.json` version 1.0.0 → 0.1.0: device builds get their own train; 1.0.0 stays for the store,
+  0.0.1 was the spike. The plugin header, module README and decision 002 record the grant.
+- Roster's iOS fingerprint moved with the version string (nothing is shipped on it yet);
+  GoodParts' is untouched.
+
 ## 2026-11-03 — The Roster joins the consent ledger and delete_app_data (goodparts-uxd)
 
 - Backend: migration `…_roster_consent_admission.sql` admits `roster` to the five app-registry
