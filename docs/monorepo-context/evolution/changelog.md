@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-03 — The Roster joins the consent ledger and delete_app_data (goodparts-uxd)
+
+- Backend: migration `…_roster_consent_admission.sql` admits `roster` to the five app-registry
+  CHECKs, to `revoke_consent`, `revoke_analytics_consent` and `delete_app_data`. It also adds a
+  no-op `delete_app_data_roster`. Decision 038. Details are in `backend/context/evolution/changelog.md`.
+- The deletion-scope manifest lists The Roster with no tables. The app's generated copy,
+  `apps/goodparts/src/data/account-deletion-scope.json`, follows. The GoodParts delete dialog is
+  unchanged: The Roster is not in it, and the dialog test's rule widens to "keeps nothing in the
+  account".
+- Rollout: the migration applies on merge. The app change is in `src/` only and goes out by OTA,
+  with no runtime change.
+
 ## 2026-11-03 — Roster: the v1 seed pack ships in the app bundle (goodparts-ahy)
 
 - `apps/roster/src/seed/seed-pack.v1.json`: twelve nickname style examples (occupation, place or

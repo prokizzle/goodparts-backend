@@ -1,5 +1,33 @@
 # Changelog
 
+## 2026-11-03 — The Roster joins the consent ledger and delete_app_data (goodparts-uxd)
+
+- Migration `…_roster_consent_admission.sql` (decision 038):
+  - The five app-registry CHECKs admit `roster`: `consent_disclosures`, `consents`,
+    `security_notices`, `processing_withdrawals` and `rights_request_withdrawal_history`.
+    `withdrawals_by_app_test.sql` holds them equal, so all five move together.
+  - Each CHECK is dropped, re-added NOT VALID, then validated. `lock_timeout` is 1 s.
+  - `revoke_consent`, `revoke_analytics_consent` and `delete_app_data` accept `p_app 'roster'`.
+    Each body is rewritten in place from `pg_get_functiondef`, so oid, owner, grants and
+    settings stay.
+  - New `delete_app_data_roster(uuid)` deletes nothing and returns empty rows. The Roster keeps
+    its journal on the phone (goodparts-068) and owns no server table. Only `delete_app_data`
+    can call it.
+- Not changed:
+  - No disclosure rows and no copy. A `roster` grant is refused with `unknown_consent_disclosure`
+    until its wording is approved.
+  - The processing-withdrawal and security-notice RPCs still name four apps, so
+    `revoke_consent('collection', 'roster')` is refused with `unknown_withdrawal_app`
+    (goodparts-3gt.1).
+- `account-deletion-scope.json` lists The Roster with no holds and no columns. It is
+  `keepsDataOnDeviceOnly` and not in the GoodParts dialog.
+  - The GOO-1100 rule widens to "keeps nothing in the account".
+  - An app with no columns must be on-device only, out of the dialog, and say where its data is.
+  - The public-page tests cover only apps the delete erases, so the privacy pages need no copy
+    about The Roster yet.
+- Test: `roster_consent_admission_test.sql` (plan 15).
+- Rollout: the migration applies on merge. No client sends `roster` to these RPCs yet.
+
 ## 2026-11-02 — bind-session binds The Roster's Apple tokens (goodparts-tqm)
 
 - `bind-session/verify.ts`: `BoundApp` and `BOUND_APPS` gain `roster`, and `APPLE_AUD_APPS` maps

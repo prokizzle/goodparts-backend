@@ -138,13 +138,26 @@ test('retained columns match the pgTAP exception list', () => {
     listedColumns(CASCADE, '_retained').sort());
 });
 
-test('every app names what it holds and at least one table', () => {
+// An app with no account table (The Roster, goodparts-uxd) is in the manifest because it is in the
+// app registry, but delete_account erases nothing of it. The public pages describe what the delete
+// erases, so they need not name it.
+// Both column lists count: nonFkColumns are app data on the server too.
+const erasesSomething = (app) => app.columns.length > 0 || (app.nonFkColumns ?? []).length > 0;
+
+test('every app names what it holds and at least one table, unless it keeps everything on the phone', () => {
   assert.ok(scope.apps.length > 0);
   for (const app of scope.apps) {
     assert.ok(app.app.trim(), 'app name');
-    assert.ok(app.holds.length > 0, `${app.app} holds nothing`);
-    assert.ok(app.columns.length > 0, `${app.app} has no columns`);
+    assert.equal(app.holds.length > 0, erasesSomething(app),
+      `${app.app}: holds and columns must both be empty or both be listed`);
+    if (erasesSomething(app)) continue;
+    // Holding nothing is allowed only for an app that keeps its data on the phone, is left out of
+    // the GoodParts dialog, and says why.
+    assert.equal(app.keepsDataOnDeviceOnly, true, `${app.app} has no columns but is not on-device only`);
+    assert.equal(app.inGoodPartsDialog, false, `${app.app} has no columns but the dialog names it`);
+    assert.ok(app.keepsDataElsewhere?.trim(), `${app.app} has no columns and does not say where its data is`);
   }
+  assert.ok(scope.apps.filter(erasesSomething).length > 1, 'the manifest places account tables');
 });
 
 const WEB = '../../apps/goodparts-web/src/app/(marketing)/';
@@ -158,8 +171,8 @@ const PAGES = [
 test('each public page that describes account deletion names every other app it erases', () => {
   // GoodParts is the pages' own subject, often through an APP_NAME constant; the understatement
   // GOO-849 fixed was leaving the other apps out.
-  const others = scope.apps.filter(({ app }) => app !== 'GoodParts');
-  assert.equal(others.length, scope.apps.length - 1, 'GoodParts is listed');
+  assert.ok(scope.apps.some(({ app }) => app === 'GoodParts'), 'GoodParts is listed');
+  const others = scope.apps.filter((app) => app.app !== 'GoodParts' && erasesSomething(app));
   for (const page of PAGES) {
     // JSX wraps long lines, so a name can be split across two.
     const source = read(page).replace(/\s+/g, ' ');
@@ -183,7 +196,8 @@ test('each page claims another app only for what was saved to this account', () 
 test('each page says where an on-device app keeps its data (SAT-135)', () => {
   // Shanks never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
-  const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly);
+  // An on-device app with no account table is not one the pages name (see erasesSomething).
+  const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly && erasesSomething(app));
   assert.deepEqual(onDevice.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training']);
   for (const page of PAGES) {
     const source = read(page).replace(/\s+/g, ' ');
@@ -209,12 +223,14 @@ test('a withdrawal for every app does not claim to reach an on-device app\'s dat
   assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved Shanks sentence');
 });
 
-test('the GoodParts dialog leaves out only anonymous-only apps, each with its reason (GOO-1100)', () => {
-  // BecomingOne and Shanks are anonymous-only (BOI-42, SAT-139): no GoodParts account can be theirs,
-  // so the dialog does not name them. delete_account still clears their tables, so they stay here.
-  // An app the dialog leaves out must keep its data on the phone; otherwise the dialog understates.
+test('the GoodParts dialog leaves out only apps that keep nothing in the account, each with its reason (GOO-1100)', () => {
+  // BecomingOne and Shanks are anonymous-only (BOI-42, SAT-139): no GoodParts account can be theirs.
+  // The Roster can share the account but keeps its journal on the phone and saves nothing to it
+  // (goodparts-uxd). So the dialog names none of them. delete_account still clears their tables, so
+  // they stay here. An app the dialog leaves out must keep its data on the phone; otherwise the
+  // dialog understates.
   const unnamed = scope.apps.filter((app) => app.inGoodPartsDialog === false);
-  assert.deepEqual(unnamed.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training']);
+  assert.deepEqual(unnamed.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training', 'The Roster']);
   for (const app of unnamed) {
     assert.ok(app.keepsDataOnDeviceOnly, `${app.app} is left out of the dialog but keeps data in the account`);
     assert.ok(app.notInGoodPartsDialogBecause?.trim(), `${app.app} has no reason for being left out`);

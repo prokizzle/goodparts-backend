@@ -73,6 +73,17 @@
         "app_simplerituals.rituals.user_id",
         "private.legacy_identities.user_id"
       ]
+    },
+    {
+      "app": "The Roster",
+      "key": "roster",
+      "onlyWhatWasSavedToThisAccount": true,
+      "keepsDataOnDeviceOnly": true,
+      "keepsDataElsewhere": "goodparts-068 (decision 038): The Roster keeps its journal only on the phone, so it owns no server table. delete_app_data('roster') deletes nothing and returns empty rows; a Roster table added later is assigned here and deleted by delete_app_data_roster.",
+      "inGoodPartsDialog": false,
+      "notInGoodPartsDialogBecause": "The Roster keeps its journal only on the phone and saves nothing to the account, so the GoodParts delete dialog has nothing of it to name (goodparts-uxd).",
+      "holds": [],
+      "columns": []
     }
   ],
   "account": {
