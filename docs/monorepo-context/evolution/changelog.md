@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-03 — Native settings controls (goodparts-3vp)
+
+- GoodParts: a native time picker for reminders, RN `Switch` for the reminder toggles, and
+  `Appearance.setColorScheme` for the in-app theme. Details are in
+  `apps/goodparts/context/evolution/changelog.md`.
 ## 2026-11-03 — apps/roster: "Write a sample week" on TestFlight builds proves the PCC call (goodparts-0pp)
 
 - Build 10 proved the entitlement is in the signed binary, not that `respond()` reaches Private
