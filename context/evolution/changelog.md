@@ -62,6 +62,17 @@
 - Not yet: the per-app `p_app` lists inside the consent, withdrawal and deletion RPCs. Those land
   with goodparts-uxd (consent) and goodparts-4q1 (delete and export). bind-session's audience map
   is goodparts-tqm.
+## 2026-11-02 — The Roster's pipeline runs on the phone; PCC writes the weekly episode (goodparts-pgx)
+
+- New decision [039](../decisions/039-roster-on-device-pipeline.md), from the GOO-1119 findings
+  (Nick, goodparts-068): on-device extraction and roster-assisted linking into protected local
+  SQLite; the weekly episode on Private Cloud Compute when entitled, otherwise on the phone. Nick
+  applies for `com.apple.developer.private-cloud-compute`. Overnight runs are tested in
+  goodparts-eqg, with app open as the fallback.
+- Rejected: the cloud worker with name stripping, because note content would still reach us.
+- Supports "never readable by us". "Never leaves your phone" waits on backups, sync and PCC being
+  checked.
+- Docs only. GoodParts' server pipeline (036) is unchanged.
 
 ## 2026-11-02 — The Roster joins the shared backend as its fifth app (goodparts-3sb)
 
