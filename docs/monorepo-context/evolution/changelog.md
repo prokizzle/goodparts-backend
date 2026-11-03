@@ -23,6 +23,23 @@
 - goodparts-web: the help article's export paragraph (`/help/account-and-devices`) and the
   "It stays yours" card on `/your-data` now say the file holds GoodParts data only, and point to a
   privacy request for everything the account holds, Simple Rituals included. Copy approved by Nick.
+## 2026-11-02 — Roster: Expo module for Apple Foundation Models, on-device and Private Cloud Compute (goodparts-8kk)
+
+- New local module `apps/roster/modules/foundation-models/` (decision 002): a Swift ExpoModulesCore
+  module exposing `availability`, `quotaUsage` and `respond` for `SystemLanguageModel` and
+  `PrivateCloudComputeLanguageModel`, with the answer constrained by a `DynamicGenerationSchema`
+  built from a JSON Schema subset. Pure Swift (schema builder, error mapping) sits in `ios/Core`
+  with a `Package.swift` so `swift test` runs on a macOS 27 host; the TypeScript wrapper turns the
+  native `{ ok: false, code, message, resetDate }` records into typed error classes
+  (`EntitlementMissingError`, `QuotaReachedError`, `RateLimitedError`, and the rest by code).
+- `app.plugin.js` writes `com.apple.developer.private-cloud-compute` only behind a flag that
+  defaults off (plugin option or `ROSTER_PCC_ENTITLEMENT=1`), so builds sign before Apple grants
+  it, and mirrors the flag into Info.plist so the native side refuses PCC before an unentitled
+  call. The missing entitlement (`ModelManagerServices.ModelManagerError` 1046), PCC quota and
+  `.rateLimited` each map to their own code.
+- Roster's vitest now also runs `modules/*/src`. GoodParts' fingerprint is untouched (226 iOS /
+  181 Android sources); the module only moves Roster's, which has shipped nothing. Background
+  task registration stays with goodparts-7si.
 
 ## 2026-11-02 — apps/roster scaffold: Expo SDK 57, iOS 27 deployment target (goodparts-20w)
 
