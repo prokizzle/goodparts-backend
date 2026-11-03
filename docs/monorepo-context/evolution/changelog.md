@@ -11,6 +11,22 @@
   account".
 - Rollout: the migration applies on merge. The app change is in `src/` only and goes out by OTA,
   with no runtime change.
+## 2026-11-03 — Roster: on-device extraction and linking into a protected local SQLite store (goodparts-82q)
+
+- `apps/roster/src/extract/`: detection with the worker's `DETECT_PERSONS_SYSTEM` (now a generated
+  app contract from `backend/worker/src/stages/detect-persons-prompt.ts`; `ci` checks it), string-rule
+  linking with kin folding and plural stemming before any model or embedding tie-break, one
+  resolution call per open mention with the roster in the prompt, one enrichment call per week whose
+  traits may not copy a standings line. Valence -1..1, roster kinds roster/friend/family/other.
+- `apps/roster/src/store/`: SQLite (roster, aliases, weeks, mentions) over a `SqlDriver`; `expo-sqlite`
+  joins Roster's lockfile. `local-store.ts` opens it under `NSFileProtectionCompleteUntilFirstUserAuthentication`
+  (entitlement from the module's config plugin, one constant on both sides) with the directory
+  excluded from backup, and refuses to open otherwise; `wipeLocalStore()` is the delete-account hook.
+  `no-network.test.ts` keeps both folders free of network and analytics imports.
+- Fixture replay: five synthetic weeks of recorded on-device detections (macOS 27.0 host, 2026-11-02,
+  temperature 0.4) score 23/25 recall with no cross-week split through the store. Resolution and
+  enrichment are stubbed in the replay: the host's on-device model refused every request
+  (`SensitiveContentAnalysisML error 15`) after the detections were recorded. Decision 004.
 
 ## 2026-11-03 — Roster: the v1 seed pack ships in the app bundle (goodparts-ahy)
 

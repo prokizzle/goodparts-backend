@@ -78,6 +78,7 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/manifests/seed-prompt-hints.json', readBy: 'generate-app-contracts --check (GOO-1137)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/seed-prompt-hints.ts', readBy: 'generate-app-contracts --check (GOO-1137)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/stages/insight-gate.ts', readBy: 'generate-app-contracts --check (GOO-1007)' },
+  { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/stages/detect-persons-prompt.ts', readBy: 'generate-app-contracts --check (goodparts-82q)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/supabase/migrations/20260101000000_example.sql', readBy: 'live-schema checks' },
   // The required job's own inputs: a bad edit to `ignore` would silently skip the app suite.
   { workflow: 'ci.yml', job: 'ci', file: 'apps/goodparts/src/x.ts', readBy: 'app typecheck, tests and bundle' },

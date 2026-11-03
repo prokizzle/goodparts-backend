@@ -27,8 +27,10 @@ import { loadPartCanonicals } from "./detect-duplicates.ts";
 import { writeUnderEntryOwner } from "./entry-owner-lock.ts";
 import { clampConfidence } from "../util.ts";
 import { RELATIONSHIP_GUARD_SOURCE, type Stage } from "./types.ts";
+import { DETECT_PERSONS_SYSTEM, KNOWN_SUBJECTS_HEADER } from "./detect-persons-prompt.ts";
 
 export type { ReconcileArgs } from "../names/reconcile-person/v1.ts";
+export { DETECT_PERSONS_SYSTEM, KNOWN_SUBJECTS_HEADER } from "./detect-persons-prompt.ts";
 
 /**
  * Completion budget for the detection call. Was 1024, sized for the JSON roster alone.
@@ -69,49 +71,6 @@ export interface DetectedPerson {
   context: string;
   triggeredParts: string[];
 }
-
-export const DETECT_PERSONS_SYSTEM = `You analyze a journal entry for mentions of specific, identifiable subjects: people
-(by name, role, or relationship), pets, named/specific places, and recurring situations (a repeated
-context the speaker returns to, like "the standup", "Sunday dinner at mom's", "the commute"). For each subject identify:
-- The user's IFS parts are inner voices, not people in their life. Never add a detected part, part name, or inner voice to this subjects list. The DETECTED PARTS roster is context for the triggeredParts field only. Include a real person with the same name only when the entry clearly refers to that external person.
-- name: their name or label (e.g., "Mom", "my boss Sarah", "therapist", "Rex", "the lake house", "the standup")
-- kind: one of "person", "pet", "place", or "situation".
-- kindConfidence: 0..1 — how certain you are of kind. Report high (>= 0.8) ONLY on an explicit
-  cue in THIS entry (an animal word, a location phrase, a human relationship). A bare name with
-  no cue defaults to kind "person" with a MODEST kindConfidence (about 0.3) — never 1.0 without evidence.
-  Situations are held to a HIGHER bar: report kind "situation" ONLY on an explicit recurring-context
-  cue in THIS entry ("again", "every week", "the usual", a named recurring event) — a one-off event
-  is not a situation — and report kindConfidence >= 0.85 only when that recurring cue is unmistakable.
-- relationship: for a person, their relationship to the speaker (parent, boss, partner, friend, therapist, coworker, etc.). Use "" for pets, places, and situations.
-- relationshipConfidence: 0..1 — how certain you are of relationship. High (>= 0.8) only when the
-  relationship is explicit in the text; 0 when relationship is "".
-- valence: how the speaker feels toward this subject in THIS entry, from -1 (tense, hurt, dreaded) to 1 (warm, safe, loved), 0 for neutral or mixed. Use null if there isn't enough to tell. (A beloved dog is positive; a dreaded office is negative.)
-- context: brief description of how they were mentioned
-- triggeredParts: which IFS parts from the provided list seem to activate around this subject (may be empty)
-
-When a list of KNOWN SUBJECTS is provided, reuse an existing subject's EXACT name only when this
-entry clearly identifies that same one: by that name or a short form of it, or by a reference
-that could only be them. A subject the entry gives a different name, or whose relationship
-differs from a known one's (a new boss after a job change, a second sister), is a NEW subject: a
-shared relationship word does not make two subjects the same. Reuse: the entry says "my mother
-called" and "Mom" is known. Keep separate: the entry mentions "my new manager, Priya" and only
-"my boss Sarah" is known. When you do reuse, return the known name exactly as listed: "Dana"
-with "my sister Dana" known returns "my sister Dana", not "Dana".
-A FORMER SPELLINGS list may follow, as "old => current". If the entry uses one of those
-old spellings, return the CURRENT name on the right, never the old one and never the
-arrow line itself. Those are the same subject renamed, not a second one.
-Be conservative: only include a subject that is specific and identifiable. If the entry
-mentions no specific person, pet, place, or situation, return { "persons": [] }.
-Return ONLY valid JSON of this shape:
-{ "persons": [{ "name": "string", "kind": "person"|"pet"|"place"|"situation", "kindConfidence": number, "relationship": "string", "relationshipConfidence": number, "valence": number|null, "context": "string", "triggeredParts": ["string"] }] }`;
-
-/**
- * Reuse on a clear identification only (GOO-931). It said "reuse the exact name when referring to
- * the same one", and with the system prompt's only example a fold ("my mother" is "Mom"), the
- * model filed a stepmom under Mom and a father-in-law under Dad.
- */
-const KNOWN_SUBJECTS_HEADER =
-  "KNOWN SUBJECTS (reuse a name only when this entry clearly means that one, and then return it exactly as listed; a subject named or related differently is a new one):";
 
 /** Build the detect-persons user message, seeding known subjects (dupe prevention).
  *  The seed list spans all kinds (people, pets, places, situations), so it's labelled

@@ -48,6 +48,8 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const analysisErrorsWorker = 'backend/worker/src/analysis-error-codes.ts';
   const seedHintsApp = 'apps/goodparts/src/data/seed-prompt-hints.json';
   const seedHintsWorker = 'backend/worker/src/seed-prompt-hints.ts';
+  const detectPrompt = 'backend/worker/src/stages/detect-persons-prompt.ts';
+  const detectPromptApp = 'apps/roster/src/extract/detect-persons-prompt.ts';
   try {
     for (const path of [
       'scripts/generate-app-contracts.mjs',
@@ -62,6 +64,7 @@ test('generation refreshes both contracts; check detects drift without rewriting
       'backend/supabase/manifests/seed-prompt-hints.json',
       manifest, stages, prompts, recallApp, recallFunction, deletionScope, consentDisclosures,
       eligibility, analysisErrorsApp, analysisErrorsWorker, seedHintsApp, seedHintsWorker,
+      detectPrompt, detectPromptApp,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -137,6 +140,17 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.equal(run().status, 0);
     assert.equal(run('--check').status, 0);
 
+    // The person-detection instructions (goodparts-82q): Roster's on-device extraction reads a
+    // generated copy of the worker's DETECT_PERSONS_SYSTEM, so a reworded prompt must regenerate it.
+    writeFileSync(join(root, detectPrompt),
+      'export const DETECT_PERSONS_SYSTEM = "reworded detection prompt";\nexport const KNOWN_SUBJECTS_HEADER = "KNOWN SUBJECTS:";\n');
+    const staleDetect = readFileSync(join(root, detectPromptApp), 'utf8');
+    assert.notEqual(run('--check').status, 0);
+    assert.equal(readFileSync(join(root, detectPromptApp), 'utf8'), staleDetect);
+    assert.equal(run().status, 0);
+    assert.match(readFileSync(join(root, detectPromptApp), 'utf8'), /DETECT_PERSONS_SYSTEM = "reworded detection prompt";/);
+    assert.equal(run('--check').status, 0);
+
     // The analysis error codes (GOO-1039): the app gets the manifest byte-for-byte, the worker a
     // typed module (its Docker build context is backend/worker alone, so it cannot read the
     // manifest at build time), and --check covers both.
@@ -192,6 +206,7 @@ test('generation refreshes both contracts; check detects drift without rewriting
       '{"why":"t","archetypes":[{"key":"a","label":"A"},{"key":"a","label":"B"}],"focuses":[]}\n');
     assert.notEqual(run().status, 0);
     assert.notEqual(run('--chek').status, 0);
+
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
