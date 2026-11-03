@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-11-03 — Roster: the nightly BGProcessingTask that waits for external power (goodparts-7si)
+
+- `apps/roster/modules/foundation-models` gains a second module, `RosterNightlyTask`, and an
+  AppDelegate subscriber that registers `com.feelingmindful.roster.nightly` before launch returns.
+  The request sets `requiresExternalPower = true`, which expo-background-task cannot; the handler
+  resubmits before it runs (20-hour floor). The production identifier is used from the start
+  because the permitted list is Info.plist, and the probe and the real nightly run are one task.
+- `NightlyTaskCoordinator` (Core, 10 tests) delivers each run to JS once. A run that starts on a
+  cold background launch, before JS subscribes, is held natively and delivered on attach or pull;
+  the five-minute native timeout starts at delivery. Expiration, timeout and a death mid-run
+  (`interrupted`, closed at the next launch) each end the run once, with a duration, in a local
+  JSONL log that holds ids, times and outcomes only.
+- `subscribeNightlyTask`, `scheduleNightlyTask`, `cancelNightlyTask`, `readNightlyLog` in TS; the
+  config plugin adds `BGTaskSchedulerPermittedIdentifiers` and `UIBackgroundModes: processing`.
+- The device check (the task firing on a charging phone) lands on goodparts-eqg, with 8kk's.
+  GoodParts' fingerprint is untouched.
+
 ## 2026-11-02 — The Roster joins CI (goodparts-024)
 
 - `.github/workflows/roster.yml`: typecheck, Biome lint, vitest with coverage, and the fingerprint
