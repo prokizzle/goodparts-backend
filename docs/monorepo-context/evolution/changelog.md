@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-03 — apps/roster: "Write a sample week" on TestFlight builds proves the PCC call (goodparts-0pp)
+
+- Build 10 proved the entitlement is in the signed binary, not that `respond()` reaches Private
+  Cloud Compute on a phone. Nothing wires extraction into the app yet, so a fresh install shows the
+  empty state and never calls the model. The `testflight` EAS profile now also sets
+  `EXPO_PUBLIC_ROSTER_SAMPLE_WEEK=1`; `src/config/sample-week.ts` reads it, and `EpisodeScreen`
+  renders a "Write a sample week" button and a diagnostics line only when it is on. Production,
+  preview and development bundles get undefined and render neither, so this is not user-facing copy.
+- `src/episode/sample-week.ts` seeds three synthetic people with nicknames and two extracted weeks,
+  then the normal episode path runs: PCC when entitled and under quota, otherwise on device, never
+  a mock. Re-seeding re-marks the current week so the episode is written again, not reused.
+- The ready state carries `fellBack`, the failed state `errorName`; the diagnostics line shows
+  them with the episode's own `path` ("Written on Private Cloud Compute · no fallback · source:
+  written", or "QuotaError: …").
+- `app.json` gains `ios.appleTeamId` ABCDE12345, so EAS no longer asks for the team interactively.
+
 ## 2026-11-03 — apps/roster: PCC entitlement on for internal TestFlight builds (goodparts-0pp)
 
 - Apple granted `com.apple.developer.private-cloud-compute` for `com.feelingmindful.roster` on
