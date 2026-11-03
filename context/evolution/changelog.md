@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-02 — bind-session binds The Roster's Apple tokens (goodparts-tqm)
+
+- `bind-session/verify.ts`: `BoundApp` and `BOUND_APPS` gain `roster`, and `APPLE_AUD_APPS` maps
+  `com.feelingmindful.roster` (apps/roster/app.json `ios.bundleIdentifier`) to it. The database
+  already admitted roster (goodparts-hvp).
+- Google: The Roster has no OAuth client yet, so `GOOGLE_AZP_APPS` has no roster entry and every
+  Google token is refused for it (`app_mismatch` or `token_wrong_azp`). Its azp entries come with
+  its clients, as a follow-up.
+- Tests: a Roster Apple token binds and upgrades an asserted session; other apps' tokens are
+  refused for roster and the Roster token for every other app (`app_mismatch`); the Roster
+  Services ID (`.auth`) is `token_wrong_audience`; the cross-app matrix covers five apps.
+- Deploy by hand (clean main worktree, `--use-api`), then a canary bind.
+
 ## 2026-11-02 — The Roster's analytics id is held apart from GoodParts' (goodparts-jux)
 
 - `analytics_id_per_app_test.sql` (plan 39) now covers roster: a roster session gets its own id from

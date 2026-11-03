@@ -29,6 +29,7 @@ import { appleAppFor,
   SHANKS_APPLE_BUNDLE_ID,
   BECOMINGONE_APPLE_BUNDLE_ID,
   SIMPLERITUALS_APPLE_BUNDLE_ID,
+  ROSTER_APPLE_BUNDLE_ID,
   GOOGLE_AZP_APPS,
   type KeySource,
   type Provider,
@@ -70,6 +71,8 @@ const SHANKS_BUNDLE_ID = 'com.feelingmindful.awareness';
 const BECOMINGONE_BUNDLE_ID = 'com.feelingmindful.becomingone';
 // Simple Rituals (SIM-236). Source: apps/simplerituals/app.json ios.bundleIdentifier.
 const SIMPLERITUALS_BUNDLE_ID = 'com.feelingmindful.simplerituals';
+// The Roster (decision 038). Source: apps/roster/app.json ios.bundleIdentifier.
+const ROSTER_BUNDLE_ID = 'com.feelingmindful.roster';
 const APPLE_SERVICES_ID = 'com.feelingmindful.goodparts.auth';
 
 const ENV: Record<string, string> = {
@@ -1043,12 +1046,13 @@ Deno.test('Apple audiences that are not an app bundle id are refused for shanks 
     'com.feelingmindful.awareness.auth',
     'com.feelingmindful.becomingone.auth',
     'com.feelingmindful.simplerituals.auth',
+    'com.feelingmindful.roster.auth',
     [SHANKS_BUNDLE_ID, APPLE_BUNDLE_ID], // an array aud is never one app's token
     [SHANKS_BUNDLE_ID],
     [BECOMINGONE_BUNDLE_ID],
   ];
   for (const aud of auds) {
-    for (const app of ['shanks', 'goodparts', 'becomingone', 'simplerituals']) {
+    for (const app of ['shanks', 'goodparts', 'becomingone', 'simplerituals', 'roster']) {
       const { handler, service } = setup();
       const token = await appleToken({ aud });
       const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: token }));
@@ -1190,6 +1194,7 @@ Deno.test('cross-app refusal every way: each Apple token binds only its own app'
     shanks: SHANKS_BUNDLE_ID,
     becomingone: BECOMINGONE_BUNDLE_ID,
     simplerituals: SIMPLERITUALS_BUNDLE_ID,
+    roster: ROSTER_BUNDLE_ID,
   };
   for (const [tokenApp, aud] of Object.entries(auds)) {
     for (const app of Object.keys(auds)) {
@@ -1478,4 +1483,70 @@ Deno.test('appleAppFor refuses an accepted audience the app map does not cover (
   assertEquals(appleAppFor('com.feelingmindful.becomingone'), 'becomingone');
   assertEquals(appleAppFor('com.feelingmindful.simplerituals'), 'simplerituals');
   assertEquals(appleAppFor('com.feelingmindful.simplerituals.auth'), 'token_wrong_audience');
+});
+
+// ---------------------------------------------------------------------------------------------
+// The Roster (decision 038, goodparts-tqm): Apple by its own bundle id. It has no Google OAuth
+// client yet, so every Google token is refused for it until its azp entries are added.
+
+Deno.test('The Roster binds by its bundle id from apps/roster config, and by no Google client', () => {
+  assertEquals(ROSTER_APPLE_BUNDLE_ID, ROSTER_BUNDLE_ID);
+  assertEquals(appleAppFor(ROSTER_BUNDLE_ID), 'roster');
+  assertEquals(appleAppFor('com.feelingmindful.roster.auth'), 'token_wrong_audience');
+  assertEquals(Object.values(GOOGLE_AZP_APPS).includes('roster'), false);
+});
+
+Deno.test('The Roster Apple token binds to roster, and upgrades an asserted session', async () => {
+  const fresh = setup();
+  const token = await appleToken({ aud: ROSTER_BUNDLE_ID });
+  const res = await call(fresh.handler, bindRequest({ app: 'roster', provider: 'apple', id_token: token }));
+  assertEquals(res.status, 200);
+  assertEquals(res.body, { app: 'roster', evidence: 'id_token_aud', status: 'bound' });
+  assertEquals(fresh.service.rpcs[0].args.p_app, 'roster');
+  assertEquals(fresh.db.sessionApps.get(SESSION_A), { app: 'roster', evidence: 'id_token_aud', user_id: USER_A });
+
+  const db = seed();
+  db.sessionApps.set(SESSION_A, { app: 'roster', evidence: 'asserted', user_id: USER_A });
+  const asserted = setup({ db });
+  const upgraded = await call(asserted.handler, bindRequest({ app: 'roster', provider: 'apple', id_token: token }));
+  assertEquals(upgraded.status, 200);
+  assertEquals(upgraded.body, { app: 'roster', evidence: 'id_token_aud', status: 'upgraded' });
+});
+
+Deno.test('The Roster: another app\'s Apple token is refused for roster, and a Roster token for every other app', async () => {
+  for (const aud of [APPLE_BUNDLE_ID, SHANKS_BUNDLE_ID, BECOMINGONE_BUNDLE_ID, SIMPLERITUALS_BUNDLE_ID]) {
+    const { handler, service, db } = setup();
+    const token = await appleToken({ aud });
+    const res = await call(handler, bindRequest({ app: 'roster', provider: 'apple', id_token: token }));
+    assertEquals(res.status, 403, aud);
+    assertEquals(res.body, { error: 'app_mismatch' });
+    assertEquals(service.rpcs.length, 0);
+    assertEquals(db.sessionApps.size, 0);
+  }
+  const roster = await appleToken({ aud: ROSTER_BUNDLE_ID });
+  for (const app of ['goodparts', 'shanks', 'becomingone', 'simplerituals']) {
+    const { handler, service } = setup();
+    const res = await call(handler, bindRequest({ app, provider: 'apple', id_token: roster }));
+    assertEquals(res.status, 403, app);
+    assertEquals(res.body, { error: 'app_mismatch' });
+    assertEquals(service.rpcs.length, 0);
+  }
+});
+
+Deno.test('The Roster has no Google client: every Google token is refused for roster', async () => {
+  const cases: { azp?: string; error: string }[] = [
+    { azp: GOOGLE_IOS_AZP, error: 'app_mismatch' },
+    { azp: BECOMINGONE_IOS_AZP, error: 'app_mismatch' },
+    { azp: UNLISTED_AZP, error: 'token_wrong_azp' },
+    { azp: undefined, error: 'token_wrong_azp' },
+  ];
+  for (const { azp, error } of cases) {
+    const { handler, service, db } = setup();
+    const token = await googleToken({ azp });
+    const res = await call(handler, bindRequest({ app: 'roster', provider: 'google', id_token: token }));
+    assertEquals(res.status, 403, String(azp));
+    assertEquals(res.body, { error }, String(azp));
+    assertEquals(service.rpcs.length, 0);
+    assertEquals(db.sessionApps.size, 0);
+  }
 });
