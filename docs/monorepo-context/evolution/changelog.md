@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-11-03 — Roster: the v1 seed pack ships in the app bundle (goodparts-ahy)
+
+- `apps/roster/src/seed/seed-pack.v1.json`: twelve nickname style examples (occupation, place or
+  habit; one to three Title Case words; witty, never cruel, never a name), six counter-examples
+  with reasons, seven episode tone notes, ten archetype illustration references and the list of
+  forbidden terms. Nick approved the copy. GOO-1119 found on-device nicknames kind but sometimes
+  silly; the pack is the fix, bundled for v1 (YAGNI on serving it from the backend).
+- `schema.ts` validates the pack by hand (no new dependency): version, non-empty sections, nickname
+  shape and basis, duplicate nicknames and ids, `archetype-<id>` illustration refs, and no
+  forbidden term as a whole word in any string. `real-name.ts` flags real-name-shaped nicknames
+  by context (a capitalised word before a preposition or "the", a possessive, an honorific, an
+  initial); a bare one-word name is left to the generator prompt and to CI's hashed denylist,
+  which `seed-pack.test.ts` also runs over every string in the pack through the repo scanner.
+- Tests: 27 new in vitest (59 total in apps/roster), tsc and Biome clean. No native change;
+  GoodParts' fingerprint is untouched.
+
 ## 2026-11-03 — Roster: the nightly BGProcessingTask that waits for external power (goodparts-7si)
 
 - `apps/roster/modules/foundation-models` gains a second module, `RosterNightlyTask`, and an
