@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-04 — Five free entries before the paywall, app and site (goodparts-npww)
+
+- GoodParts gives five free entries on iPhone and Android again, then the upgrade screen with the
+  3-day trial on Annual; decision 042 is amended
+  (`apps/goodparts/context/decisions/042-ios-store-trial-replaces-free-entries.md`). goodparts-web's
+  billing article, pricing FAQ, help card and compare row say the same. Details are in
+  `apps/goodparts/context/evolution/changelog.md` and `apps/goodparts-web/context/evolution/changelog.md`.
+
 ## 2026-11-03 — Native settings controls (goodparts-3vp)
 
 - GoodParts: a native time picker for reminders, RN `Switch` for the reminder toggles, and
