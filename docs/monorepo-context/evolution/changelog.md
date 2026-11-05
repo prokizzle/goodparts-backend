@@ -16,6 +16,18 @@
   `test_static_catalog.py`), pinned in `workflow-detect-coverage.test.mjs`, which also holds the two
   triggers' filters identical. `ci.yml`'s detect step ignores the new workflow file like the lock
   check's.
+## 2026-11-05 — The Roster folds the safe cold-start splits back together (goodparts-yark)
+
+- `apps/roster/src/extract/new-people.ts`: a possessive label now folds on the same words in the
+  same order ("Marcus' sister" and "Marcus's sister"), or on the person's own name ("Priya's
+  sister Ana" and "Ana"), never on the owner's. Initials count only as capitalised single
+  letters, so "Marcus, a nurse" folds with "Marcus". A bare label may join one with an initial
+  ("Aunt" and "Aunt J"), but two different initials never meet.
+- Enrichment also matches an answer against the seed's first label, the line the model was
+  shown, so "Sam (coworker)" reaches a seed that also has a longer label.
+- Two splits stay on purpose, and decision 004 records why: a bare name cannot bridge two
+  qualified people, and a label that fits two people starts a third. No new mislinks; the
+  fixture keeps 23 of 25 with no splits. `src/` only, so the fingerprint is unchanged.
 
 ## 2026-11-05 — Dependabot alerts without a PR get a written reason (goodparts-dtt)
 
