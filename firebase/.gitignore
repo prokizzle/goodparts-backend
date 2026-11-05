@@ -10,3 +10,8 @@ functions/.env
 functions/.env.*
 # firebase-debug.log, firestore-debug.log and the other emulator logs.
 *.log
+# Shanks static catalog (goodparts-dfkb): catalog.json is committed; the hash-named audio and
+# covers it names are not. `python3 tools/meditation-pipeline/static_catalog.py sync` fetches
+# them from the live site before a deploy.
+hosting/shanks-content/audio/
+hosting/shanks-content/covers/

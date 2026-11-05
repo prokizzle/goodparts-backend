@@ -1,6 +1,6 @@
 # backend/firebase: the `simplerituals` Firebase codebase
 
-This directory is where two pieces of the Firebase project `goodparts-prod` are kept:
+This directory is where three pieces of the Firebase project `goodparts-prod` are kept:
 
 - **The `simplerituals` Firebase functions codebase**, which now deploys two account-deletion
   functions:
@@ -13,6 +13,10 @@ This directory is where two pieces of the Firebase project `goodparts-prod` are 
 - **`firestore.rules`**, the project's Firestore security rules, and their emulator tests. They
   are a single ruleset for the whole project, so they cover Simple Rituals, BecomingOne and the
   legacy GoodParts Firebase path together.
+- **`hosting/shanks-content/`**, the static Shanks Awareness Training catalog (goodparts-dfkb):
+  `catalog.json` and, gitignored, the audio and covers it names. It deploys to the Hosting site
+  `shanks-content` (`https://shanks-content.web.app`), never to the project's default site, which
+  serves the GoodParts API front. See [Shanks static catalog](#shanks-static-catalog).
 
 It was trimmed out of `feeling-mindful/feeling-mindful-backend` (SIM-212). That repository's
 other 23 functions (the GoodParts IFS pipeline, its RevenueCat webhook and the ritual-reminder
@@ -125,6 +129,30 @@ revoked and their rituals are gone, but the profile and the auth user remain.
 - **Never deploy from `feeling-mindful/feeling-mindful-backend`.** Its revoke function lacks
   the check that the Apple code belongs to the caller, its rules lack profile delete, and it
   claims the same function name from another codebase.
+
+## Shanks static catalog
+
+`firebase.json`'s `hosting` entry publishes `hosting/shanks-content/` to the site `shanks-content`,
+with immutable one-year caching on `audio/**` and `covers/**` (content-hash names) and five minutes
+on `catalog.json`. `tools/meditation-pipeline/static_catalog.py` writes the directory and its README
+"Static catalog" section has the publish, unpublish, sync and check commands. The audio and
+covers are public by design (Nick, 2026-11-04): only promoted content is ever written there.
+
+The site exists once; the deploy is the coordinator's, from `backend/firebase`:
+
+```bash
+cd backend/firebase
+npx --yes firebase-tools@15.30.2 hosting:sites:create shanks-content --project goodparts-prod   # once
+python3 ../../tools/meditation-pipeline/static_catalog.py sync       # re-fetch gitignored assets by hash
+npx --yes firebase-tools@15.30.2 deploy --only hosting:shanks-content --project goodparts-prod
+python3 ../../tools/meditation-pipeline/static_catalog.py check      # the live site, file by file
+```
+
+- **Always `--only hosting:shanks-content`.** A bare `--only hosting` would also deploy the
+  default site and replace the GoodParts API front with these files.
+- A deploy carries whatever the directory holds: run `sync` first, or the deploy drops the audio
+  the catalog names and `check` fails on each file.
+- Rollback: Hosting keeps earlier releases; `npx --yes firebase-tools@15.30.2 hosting:rollback --site shanks-content --project goodparts-prod`.
 
 ## Verify a deploy
 

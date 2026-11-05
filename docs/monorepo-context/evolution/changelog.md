@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-05 — Shanks Awareness from static files, with no Supabase (goodparts-dfkb)
+
+- `tools/meditation-pipeline/static_catalog.py` publishes the reviewed, promoted Shanks catalog
+  as `catalog.json` plus content-hash audio and covers into `backend/firebase/hosting/shanks-content/`,
+  imports it once from Supabase, syncs the gitignored assets by hash and checks the live site.
+  `backend/firebase/firebase.json` gains the `shanks-content` Hosting site, deployed only with
+  `--only hosting:shanks-content`. Details in `apps/shanks-awareness/context/evolution/changelog.md`
+  (decision 028 there) and `apps/becomingone/context/evolution/changelog.md`.
+
 ## 2026-11-04 — Five free entries before the paywall, app and site (goodparts-npww)
 
 - GoodParts gives five free entries on iPhone and Android again, then the upgrade screen with the
