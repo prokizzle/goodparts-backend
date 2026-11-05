@@ -12,6 +12,17 @@
   security bump also moves @sentry/node 11.8 to 11.11, which adds an `mcp` data-collection
   category. Commit 137f2f2 on that branch names it off in `WORKER_DATA_COLLECTION` and pins it in
   the resolved-baseline test (GOO-802 lineage).
+## 2026-11-05 — The Roster folds a week's new people and matches enrichment by seed (goodparts-tws)
+
+- `apps/roster/src/extract/new-people.ts`: on a cold start, two mentions of one new person
+  ("Mom", "my mother") become one person with both labels as aliases. Labels fold when they carry
+  the same content words (kin folded), or share a name and one label's words contain the
+  other's. A shared descriptor alone never folds, and a label that fits two of the week's people
+  starts a new one.
+- Enrichment answers attach by seed: exact label, then a unique fold match ("Marcus (nurse)"),
+  then line order only when the model answered once per seed and the answer names no seed.
+- The fixture replay keeps 23 of 25 people with no splits and no mislinks. `src/` only, so the
+  fingerprint is unchanged (a0faff22). Decision 004 records the rules.
 
 ## 2026-11-05 — The Roster drops supabase-js and leaves the pin homes (goodparts-cdd9)
 
