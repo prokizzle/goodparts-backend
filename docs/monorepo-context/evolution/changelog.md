@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-05 — Dependabot alerts without a PR get a written reason (goodparts-dtt)
+
+- `.github/DEPENDABOT-ALERTS.md` records every open alert the updater cannot fix (deepmerge with no
+  patch; glob, minimatch, uuid, zod and @grpc/grpc-js pinned by the Expo, React Native and Firebase
+  toolchains; @vitest/mocker behind vitest), with the "Dependabot Updates" run ids and the parent that
+  pins each one. The alerts stay open; dismissing them was declined. `dependabot.yml`'s header links
+  the file. The failing security jobs for BecomingOne, Shanks Awareness, The Roster and the Firebase
+  functions are these impossible updates, not a workflow bug.
+- `backend/worker`, pending in Dependabot PR #1409 (not on main with this entry): its glob/minimatch
+  security bump also moves @sentry/node 11.8 to 11.11, which adds an `mcp` data-collection
+  category. Commit 137f2f2 on that branch names it off in `WORKER_DATA_COLLECTION` and pins it in
+  the resolved-baseline test (GOO-802 lineage).
+
 ## 2026-11-05 — The Roster drops supabase-js and leaves the pin homes (goodparts-cdd9)
 
 - `apps/roster` no longer depends on `@supabase/supabase-js` (decision 007: v1 has no backend).
