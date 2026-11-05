@@ -25,6 +25,17 @@
   `backend-scripts.yml` no longer filters on the Roster's package files.
 - `apps/roster/src/config/no-backend.test.ts` fails if any `@supabase/*` package returns to the
   manifest or lockfile, or a source file imports one.
+## 2026-11-05 — The Roster owns its detect-persons prompt (goodparts-32nm)
+
+- `apps/roster/src/extract/detect-persons-prompt.ts` is now the Roster's own file, not a copy
+  generated from `backend/worker/src/stages/detect-persons-prompt.ts`, so the Roster keeps its
+  prompt if the worker retires with GoodParts (goodparts-x8fz). The text is unchanged, byte for
+  byte; `extract-week.fixture.test.ts` still pins it by SHA-256. The two prompts may now diverge.
+- `scripts/generate-app-contracts.mjs` no longer imports the worker's prompt or writes the
+  Roster's. Its test drops both from the temp-root copy list and asserts the generator creates
+  neither.
+- `ci.yml`'s contract-authority regexp and `workflow-detect-coverage.test.mjs` drop the worker's
+  prompt, which no `ci` check reads any more.
 
 ## 2026-11-05 — Shanks Awareness from static files, with no Supabase (goodparts-dfkb)
 

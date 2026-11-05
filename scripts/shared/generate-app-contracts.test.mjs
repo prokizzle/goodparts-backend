@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -48,7 +48,6 @@ test('generation refreshes both contracts; check detects drift without rewriting
   const analysisErrorsWorker = 'backend/worker/src/analysis-error-codes.ts';
   const seedHintsApp = 'apps/goodparts/src/data/seed-prompt-hints.json';
   const seedHintsWorker = 'backend/worker/src/seed-prompt-hints.ts';
-  const detectPrompt = 'backend/worker/src/stages/detect-persons-prompt.ts';
   const detectPromptApp = 'apps/roster/src/extract/detect-persons-prompt.ts';
   try {
     for (const path of [
@@ -64,7 +63,6 @@ test('generation refreshes both contracts; check detects drift without rewriting
       'backend/supabase/manifests/seed-prompt-hints.json',
       manifest, stages, prompts, recallApp, recallFunction, deletionScope, consentDisclosures,
       eligibility, analysisErrorsApp, analysisErrorsWorker, seedHintsApp, seedHintsWorker,
-      detectPrompt, detectPromptApp,
     ]) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       copyFileSync(new URL(`../${path}`, import.meta.url), join(root, path));
@@ -140,16 +138,10 @@ test('generation refreshes both contracts; check detects drift without rewriting
     assert.equal(run().status, 0);
     assert.equal(run('--check').status, 0);
 
-    // The person-detection instructions (goodparts-82q): Roster's on-device extraction reads a
-    // generated copy of the worker's DETECT_PERSONS_SYSTEM, so a reworded prompt must regenerate it.
-    writeFileSync(join(root, detectPrompt),
-      'export const DETECT_PERSONS_SYSTEM = "reworded detection prompt";\nexport const KNOWN_SUBJECTS_HEADER = "KNOWN SUBJECTS:";\n');
-    const staleDetect = readFileSync(join(root, detectPromptApp), 'utf8');
-    assert.notEqual(run('--check').status, 0);
-    assert.equal(readFileSync(join(root, detectPromptApp), 'utf8'), staleDetect);
-    assert.equal(run().status, 0);
-    assert.match(readFileSync(join(root, detectPromptApp), 'utf8'), /DETECT_PERSONS_SYSTEM = "reworded detection prompt";/);
-    assert.equal(run('--check').status, 0);
+    // The Roster's detect-persons prompt (goodparts-32nm) is apps/roster's own file, not an
+    // output. The temp root has no worker prompt, so the passing runs above show the generator
+    // no longer reads it; and none of those runs wrote the Roster's copy.
+    assert.equal(existsSync(join(root, detectPromptApp)), false);
 
     // The analysis error codes (GOO-1039): the app gets the manifest byte-for-byte, the worker a
     // typed module (its Docker build context is backend/worker alone, so it cannot read the
