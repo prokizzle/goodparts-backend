@@ -39,7 +39,7 @@ create extension if not exists pgmq;                                  -- durable
 **Worker runtime.** Node.js 24 (LTS; was 22 until GOO-468, see Outcomes) with
 TypeScript 7, ESM. `worker/package.json` declares `"type": "module"`,
 `"engines": { "node": ">=24.13.0" }`, and pins `typescript ^7.0.2`,
-`vitest ^5.0.2`, `@sentry/node 11.8.0` (exact), `@supabase/supabase-js 2.117.3` (exact),
+`vitest ^5.0.2`, `@sentry/node 11.11.0` (exact), `@supabase/supabase-js 2.117.3` (exact),
 and `postgres ^3.4.5`. `worker/tsconfig.json` sets `"target": "ES2022"`,
 `"module": "NodeNext"`, `"strict": true`, `"noUncheckedIndexedAccess": true`, plus
 `"types": ["node"]`, `"allowImportingTsExtensions": true`, and
@@ -86,7 +86,7 @@ advisory, while the app bump moves the Expo fingerprint through the lockfile-fed
 `bundled-license-notices` extraSource and so costs a store build. Revisit with the next
 store build or an advisory, and bump every home in one PR.
 
-**Error reporting and inbound header bound.** `@sentry/node` 11.8.0 (10.74.0 until GOO-802, 10.75.3 until GOO-801) is wired in
+**Error reporting and inbound header bound.** `@sentry/node` 11.11.0 (10.74.0 until GOO-802, 10.75.3 until GOO-801, 11.8.0 until goodparts-dtt) is wired in
 `worker/src/sentry.ts` and initialized as the first statement of `worker/src/index.ts`.
 The worker's Node HTTP server sets `maxHeaderSize` to 8 KiB, so oversized `baggage`
 headers are rejected by Node's parser before Sentry instrumentation or route dispatch.

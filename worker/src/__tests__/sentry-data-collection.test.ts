@@ -43,6 +43,7 @@ describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
       urlQueryParams: keyed,
       graphQL: { document: true, variables: true },
       genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
       databaseQueryData: false,
       queues: false,
       stackFrameVariables: false,
@@ -58,6 +59,7 @@ describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
       databaseQueryData: true,
       queues: true,
       genAI: { inputs: true, outputs: true },
+      mcp: { inputs: true, outputs: true },
     });
   });
 
@@ -74,6 +76,7 @@ describe("WORKER_DATA_COLLECTION (GOO-802)", () => {
       userInfo: false,
       httpBodies: [],
       genAI: { inputs: false, outputs: false },
+      mcp: { inputs: false, outputs: false },
       databaseQueryData: false,
       queues: false,
       stackFrameVariables: false,

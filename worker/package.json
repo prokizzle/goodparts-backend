@@ -16,7 +16,7 @@
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
-    "@sentry/node": "11.8.0",
+    "@sentry/node": "11.11.0",
     "@supabase/supabase-js": "2.117.3",
     "jose": "6.2.12",
     "postgres": "^3.4.5"

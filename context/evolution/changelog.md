@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-05 — Worker: glob 14, minimatch 11, Sentry 11.11 with MCP collection off (goodparts-dtt, #1409)
+
+- Dependabot's security PR takes `glob` 13.0.6 → 14.0.3 (GHSA-3g3m-2fjr-6pw4) and `minimatch`
+  10.2.6 → 11.0.4 (GHSA-g3hv-75wg-m249), and with them `@sentry/node` 11.8.0 → 11.11.0 (exact).
+- Sentry 11.11 adds an `mcp` data-collection category (tool inputs and outputs seen by its MCP
+  server instrumentation), defaulting to on. `WORKER_DATA_COLLECTION` names every category so none
+  takes the SDK's permissive default (GOO-802, GOO-801); the "names every category" test caught the
+  new one. It is set `{ inputs: false, outputs: false }`, like `genAI`; the resolved-baseline and
+  PII tests pin it. The worker runs no MCP server, so nothing observable changes.
+- Decision 001's current-version lines move to 11.11.0.
+
 ## 2026-11-05 — A local Markdown converter for the account export (goodparts-vsjn)
 
 - New `backend/scripts/journal-export-markdown.mjs`: `node backend/scripts/journal-export-markdown.mjs <export.json> <journal.md>`.

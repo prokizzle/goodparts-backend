@@ -67,7 +67,8 @@ const PII_KEY_SNIPPETS = ["forwarded", "-ip", "remote-", "via", "-user"];
  * v11 removes that bridge, and an unset option then takes the SDK's own defaults instead,
  * which turn on user info, cookies, headers, HTTP bodies, query strings, gen-AI inputs and
  * outputs, database query values and queue task arguments. These are the bridge's values, field
- * for field, plus `queues: false` for the category v11 added, so the upgrade changes nothing.
+ * for field, plus `queues: false` and `mcp` off for the categories v11 added, so the upgrade
+ * changes nothing.
  * Every category is named: an omitted field takes the permissive default.
  * sentry-data-collection.test.ts pins the resolved values and checks no category is unnamed.
  *
@@ -84,6 +85,9 @@ export const WORKER_DATA_COLLECTION: NonNullable<Sentry.NodeOptions["dataCollect
   urlQueryParams: { deny: PII_KEY_SNIPPETS },
   graphQL: { document: true, variables: true },
   genAI: { inputs: false, outputs: false },
+  // New in v11.11 (goodparts-dtt): tool inputs and outputs seen by the MCP server instrumentation.
+  // The worker runs no MCP server, but an unnamed field takes the permissive default; off, like genAI.
+  mcp: { inputs: false, outputs: false },
   databaseQueryData: false,
   // New in v11 (GOO-801): arguments passed to queue tasks. v10 had no such capture; off keeps it so.
   queues: false,
