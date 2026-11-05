@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-05 — A local Markdown converter for the account export (goodparts-vsjn)
+
+- New `backend/scripts/journal-export-markdown.mjs`: `node backend/scripts/journal-export-markdown.mjs <export.json> <journal.md>`.
+  - It reads the vault's opened export (`format: goodparts-account-export`, version 2), the file
+    the app's Settings > Export your data or the web export saves, and writes a Markdown journal:
+    entries newest first with transcript, summary, parts and people, then parts, part
+    relationships, people, insights and memory.
+  - Entries sort by parsed time. An import with no `occurred_at` stays undated and sorts last:
+    its `created_at` is only the batch's admission time.
+  - Insight citations (`[entry:<uuid>]`) become the cited entry's title and time.
+  - Node standard library only, no network.
+  - It prints counts per section and the vault's `unreadable` count, never content. Its errors name
+    structure only; a JSON parse error's message is not printed, because it quotes the input.
+  - The Markdown file is created with mode 0600 and never overwrites an existing file.
+- Why not a one-off decrypt script: the vault takes only anonymous or OAuth sessions
+  (`vault/amr.ts`, decision 031), and the deploy role has no KMS actions. The export path keeps
+  decryption in the vault under the account holder's own sign-in.
+- Tests: `journal-export-markdown.test.mjs`, synthetic fixtures only.
+
 ## 2026-11-03 — The Roster joins the consent ledger and delete_app_data (goodparts-uxd)
 
 - Migration `…_roster_consent_admission.sql` (decision 038):
