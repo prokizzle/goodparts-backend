@@ -6,6 +6,11 @@ goodparts-3sb, epic goodparts-3gt). Applies [022](022-app-scoped-sessions.md) an
 the company wiki's seed-pack page (`wiki/concepts/goodparts-seed-pack-backend.md`). That page
 was a workshop proposal Nick never confirmed.
 
+**Superseded for The Roster v1, 2026-11-05:** the app runs fully on the device, with no account
+and no Supabase call ([apps/roster decision 007](../../../apps/roster/context/decisions/007-on-device-no-backend-v1.md),
+goodparts-f2fl). The server work below is applied and stays. A later Roster version that adds an
+account starts from this decision.
+
 ## Context
 
 The Roster is a new app, specified on the company wiki (`wiki/concepts/roster-tracker-app.md`).

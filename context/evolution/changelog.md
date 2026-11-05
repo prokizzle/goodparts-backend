@@ -19,6 +19,16 @@
   decryption in the vault under the account holder's own sign-in.
 - Tests: `journal-export-markdown.test.mjs`, synthetic fixtures only.
 
+## 2026-11-05 — Decision 038 is superseded for The Roster v1 (goodparts-f2fl)
+
+- The Roster v1 runs fully on the device: no account, no sign-in, no Supabase call
+  (`apps/roster` decision 007). 038 carries a status note pointing there.
+- Nothing on the server changes. The two roster migrations, the no-op
+  `delete_app_data('roster')` and bind-session's Apple audience stay applied, and go with
+  goodparts-x8fz if the project retires.
+- goodparts-3gt.1 (withdrawal and security-notice app lists) and goodparts-hso (Google `azp`)
+  close as not needed.
+
 ## 2026-11-03 — The Roster joins the consent ledger and delete_app_data (goodparts-uxd)
 
 - Migration `…_roster_consent_admission.sql` (decision 038):
