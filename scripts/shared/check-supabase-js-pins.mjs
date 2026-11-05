@@ -9,7 +9,6 @@
  *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.117.3"   (exact)
  *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.117.3"   (exact)
  *   ../apps/simplerituals/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
- *   ../apps/roster/package.json              "@supabase/supabase-js": "2.117.3"   (exact)
  *   worker/package.json                      "@supabase/supabase-js": "2.117.3"   (exact)
  *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.117.3"
  *
@@ -143,10 +142,8 @@ export function collectRepoPins(root) {
     // Simple Rituals joined after Dependabot #709 bumped its caret range alone past the hold.
     { label: '../apps/simplerituals/package.json', version: readOrNull('../apps/simplerituals/package.json', packageJsonPin) },
     { label: '../apps/simplerituals/package-lock.json', version: readOrNull('../apps/simplerituals/package-lock.json', packageLockPin) },
-    // The Roster, the fifth app on the shared backend (decision 038), from its first CI wiring
-    // (goodparts-024).
-    { label: '../apps/roster/package.json', version: readOrNull('../apps/roster/package.json', packageJsonPin) },
-    { label: '../apps/roster/package-lock.json', version: readOrNull('../apps/roster/package-lock.json', packageLockPin) },
+    // The Roster is not a home: v1 has no backend and ships no supabase-js (apps/roster
+    // decision 007, goodparts-cdd9). Its own test keeps the package out.
     { label: 'worker/package.json', version: readOrNull('worker/package.json', packageJsonPin) },
     { label: 'worker/package-lock.json', version: readOrNull('worker/package-lock.json', packageLockPin) },
   ];
@@ -173,7 +170,7 @@ export function collectRepoPins(root) {
  * one home alone (GOO-793). A directory with no Dependabot entry passes. The worker has an
  * entry for security updates only, so it needs the ignore as well.
  */
-export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/apps/becomingone', '/apps/shanks-awareness', '/apps/simplerituals', '/apps/roster', '/backend/worker'];
+export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/apps/becomingone', '/apps/shanks-awareness', '/apps/simplerituals', '/backend/worker'];
 
 /** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
 function dependabotEntries(text) {

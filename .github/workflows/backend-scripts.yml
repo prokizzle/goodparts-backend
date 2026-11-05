@@ -23,7 +23,8 @@ name: Scripts
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
 #     worker/package{,-lock}.json, the package{,-lock}.json of apps/goodparts,
 #     apps/goodparts-web (web since GOO-793), the meditation apps, apps/simplerituals (in
-#     this filter only since GOO-886) and apps/roster (goodparts-024), and .github/dependabot.yml, whose entries for
+#     this filter only since GOO-886), and .github/dependabot.yml (The Roster left the pin in
+#     goodparts-cdd9: it ships no supabase-js), whose entries for
 #     those homes must ignore supabase-js. Its test also reads .github/workflows/ci.yml to
 #     confirm the required `ci` job runs the check with no skip condition. That step, not
 #     this workflow, is what blocks a merge. This workflow runs it again alongside the
@@ -76,9 +77,6 @@ on:
       # Simple Rituals joined the supabase-js pin after Dependabot #709 (GOO-886).
       - "apps/simplerituals/package.json"
       - "apps/simplerituals/package-lock.json"
-      # The Roster joined the pin with its CI wiring (goodparts-024).
-      - "apps/roster/package.json"
-      - "apps/roster/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"
@@ -161,9 +159,6 @@ on:
       # Simple Rituals joined the supabase-js pin after Dependabot #709 (GOO-886).
       - "apps/simplerituals/package.json"
       - "apps/simplerituals/package-lock.json"
-      # The Roster joined the pin with its CI wiring (goodparts-024).
-      - "apps/roster/package.json"
-      - "apps/roster/package-lock.json"
       - "backend/worker/package.json"
       - "backend/worker/package-lock.json"
       - "apps/goodparts/src/services/admit-rejection-codes.json"

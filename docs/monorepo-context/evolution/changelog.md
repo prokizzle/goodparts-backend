@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-05 — The Roster drops supabase-js and leaves the pin homes (goodparts-cdd9)
+
+- `apps/roster` no longer depends on `@supabase/supabase-js` (decision 007: v1 has no backend).
+  The Roster's fingerprint does not move (`check-fingerprint.mjs roster`: iOS `ea494434`, 75
+  sources; Android `f4171ed5`, 79, before and after): supabase-js is pure JS, and the Roster has no
+  license-notices extra source hashing its lockfile, unlike GoodParts.
+- `check-supabase-js-pins.mjs` drops the two Roster homes (24 homes with six edge functions) and
+  `/apps/roster` from `DEPENDABOT_HOMES`. Its test asserts no Roster home comes back.
+- `.github/dependabot.yml` no longer ignores supabase-js for `/apps/roster`, and
+  `backend-scripts.yml` no longer filters on the Roster's package files.
+- `apps/roster/src/config/no-backend.test.ts` fails if any `@supabase/*` package returns to the
+  manifest or lockfile, or a source file imports one.
+
 ## 2026-11-05 — Shanks Awareness from static files, with no Supabase (goodparts-dfkb)
 
 - `tools/meditation-pipeline/static_catalog.py` publishes the reviewed, promoted Shanks catalog
