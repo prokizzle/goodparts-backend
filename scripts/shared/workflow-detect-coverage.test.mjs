@@ -53,6 +53,9 @@ const KNOWN_INPUTS = [
   { workflow: 'roster.yml', file: '.gitignore', readBy: 'npm run lint (biome.json vcs.useIgnoreFile)' },
   { workflow: 'roster.yml', file: 'scripts/fingerprint-floors.json', readBy: 'check-fingerprint.mjs roster (goodparts-6kx)' },
   { workflow: 'roster.yml', file: 'apps/roster/package-lock.json', readBy: 'npm ci' },
+  { workflow: 'meditation-pipeline-tests.yml', file: 'backend/firebase/firebase.json', readBy: 'test_static_catalog.py (shanks-content Hosting site)' },
+  { workflow: 'meditation-pipeline-tests.yml', file: 'tools/meditation-pipeline/requirements.in', readBy: 'test_vad.py (lock covers requirements.in)' },
+  { workflow: 'meditation-pipeline-tests.yml', file: 'tools/meditation-pipeline/requirements.txt', readBy: 'test_vad.py (lock covers requirements.in)' },
   { workflow: 'backend-scripts.yml', file: '.github/dependabot.yml', readBy: 'check-supabase-js-pins' },
   { workflow: 'backend-scripts.yml', file: 'backend/supabase/config.toml', readBy: 'check-auth-config.test (GOO-828)' },
   { workflow: 'backend-scripts.yml', file: 'backend/supabase/manifests/auth-config-drift.json', readBy: 'check-auth-drift.test (GOO-922)' },
@@ -190,7 +193,7 @@ test('the readers find the gates this guard depends on', () => {
   assert.deepEqual(byName['becomingone.yml'].detects.map((d) => d.job), ['ci']);
   assert.deepEqual(byName['ci.yml'].detects.map((d) => d.job), ['ci', 'deps']);
   assert.ok(byName['ci.yml'].detects[0].patterns.ignore, 'ci job detect has an ignore list');
-  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'meditation-pipeline.yml', 'roster.yml', 'shanks-web.yml', 'simplerituals.yml']) {
+  for (const name of ['backend-scripts.yml', 'backend-worker.yml', 'becomingone.yml', 'meditation-pipeline-tests.yml', 'meditation-pipeline.yml', 'roster.yml', 'shanks-web.yml', 'simplerituals.yml']) {
     assert.ok(byName[name].paths.pull_request?.length > 0, `${name} has a pull_request filter`);
   }
 });
@@ -234,6 +237,7 @@ test('the ci job skips paths the app never reads', () => {
     'tools/meditation-pipeline/publish.py',
     'tools/meditation-pipeline/requirements.txt',
     '.github/workflows/meditation-pipeline.yml',
+    '.github/workflows/meditation-pipeline-tests.yml',
     '.github/workflows/copilot-code-review.yml',
     'apps/shanks-web/src/app/page.tsx',
     '.github/workflows/shanks-web.yml',

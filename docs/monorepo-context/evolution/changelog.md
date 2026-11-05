@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-11-05 — The meditation pipeline's unit tests run in CI (goodparts-mw15)
+
+- New `.github/workflows/meditation-pipeline-tests.yml` runs
+  `python3 -m unittest discover -s tools/meditation-pipeline -p 'test_*.py' -v` on
+  `[self-hosted, linux]` for every change to the tool's `.py` files, its `scripts/*.sh` or the
+  workflow. Standard library only: the tests stub `elevenlabs`, `torch` and `silero_vad`.
+- Skips are explicit: the step summary lists each skipped test with its reason, and only three
+  reasons are allowed (no ffmpeg, no torch/silero-vad stack, `RUN_POSTGRES_TESTS` unset); any other
+  skip fails the job. `test_real_audio_and_offline_dry_run` is now ffmpeg-gated like the duration
+  test beside it, instead of erroring on a runner without ffmpeg.
+- Its own workflow rather than a job in `meditation-pipeline.yml`: the lock check and the tests
+  want different path filters. The filter covers the suite's read set (`requirements.in`,
+  `requirements.txt` for `test_vad.py`; `backend/firebase/firebase.json` for
+  `test_static_catalog.py`), pinned in `workflow-detect-coverage.test.mjs`, which also holds the two
+  triggers' filters identical. `ci.yml`'s detect step ignores the new workflow file like the lock
+  check's.
+
 ## 2026-11-05 — Dependabot alerts without a PR get a written reason (goodparts-dtt)
 
 - `.github/DEPENDABOT-ALERTS.md` records every open alert the updater cannot fix (deepmerge with no
