@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-06 — The Roster keeps "not on your roster anymore" visible after a rename (goodparts-4sff)
+
+- A rename on a person who was removed in the meantime returns `ROSTER.personMissing`. RosterView
+  cleared its message bar after every rename, and the reload that drops the person unmounts
+  PersonDetail with its inline alert, so the user landed on the list without seeing why
+  (Copilot round 3 on #1424).
+- RosterView now puts `personMissing` in its own message bar, which the list keeps showing, and
+  hands PersonDetail `null` for it so the message is not shown twice before the reload.
+- Test: the rename returns `personMissing`; one alert shows; after the reload without the person,
+  the list shows the alert.
+
 ## 2026-11-06 — goodparts-web becomes a closed page that keeps the policies (goodparts-suaz)
 
 - Shutdown plan D9. `/` now says GoodParts has closed and gives privacy@feelingmindful.com for data
