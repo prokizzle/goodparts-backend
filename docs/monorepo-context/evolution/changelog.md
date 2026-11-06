@@ -14,6 +14,28 @@
   it is on screen. Copy is placeholder (`src/extract/copy.ts`, goodparts-9yfm). Decision 009.
 - JavaScript only, through the existing module and plugin: the fingerprint is unchanged
   (`a0faff220b0bcbcafa54452be469994c27c1a01d`, 98 sources).
+## 2026-11-06 — The Roster speaks: the drama-queen voice in every string and in the episode prompt (goodparts-9yfm)
+
+- New `apps/roster/src/copy/`: every user-facing string, one bundle per surface, in the voice Nick
+  set on 2026-11-05 (strings from his design on the bead). `src/onboarding/copy.ts` and
+  `src/paywall/copy.ts` are folded in; screens import `src/copy` and hold no prose.
+- `voice.ts` is the hard-limit check (nothing past "damn" or "hell", no body or health jokes,
+  nothing explicit, never the word the voice is named after); `all-copy.test.ts` holds every
+  string, the sample episode and the seed pack's tone lines to it and to the forbidden terms.
+  `facts.test.ts` pins what the voice wraps: the disclosure claims, the plan labels, prices only
+  from the store string, Apple's subscription sentences, "Restore Purchases", "Delete everything",
+  the delete consequence, the note cap, and that failure lines say the notes are saved.
+- The seed pack's tone lines carry the persona and the hard limits; nicknames-only, standings from
+  code, no note text and the forbidden terms stand. A device-model refusal now returns the
+  template recap (`src/episode/template.ts`, one voiced sentence per standing) instead of an error;
+  `WrittenEpisode.refused` records it.
+- `src/episode/eval/`: twelve synthetic weeks covering every standing, a runner over the real
+  `writeEpisode` that counts refusals, errors, hard-limit hits and forbidden terms, and a panel on
+  the Episode tab under the TestFlight-only sample-week flag that shares the report as text. The
+  on-device refusal rate waits for the next TestFlight build (no EAS build in this bead).
+- Decision 010 holds the voice guide for every later string (goodparts-xc4g's Roster screen first).
+- Source only: the Roster fingerprint is unchanged (`489053dff5f73265de5f5fadcd818d55ed985bc5`,
+  75 sources, before and after).
 
 ## 2026-11-05 — The Roster's first run: onboarding, the data disclosure, the Apple Intelligence fallback and a sample week (goodparts-fzhh)
 
