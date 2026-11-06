@@ -11,6 +11,14 @@
   is still loading, uses `EXTRACTION_COPY.pastWeek`: it names the week ("the week of 26 October"),
   keeps "They're saved", and makes no edit promise. Refusals and model errors keep "Try again";
   a week too long to read still has none.
+## 2026-11-06 — The nightly stop ends a week in pieces too (goodparts-sxxu)
+
+- `apps/roster/src/extract/chunked.ts`: the run's signal was checked between weeks only, so an
+  expiry or the 290 s deadline during a multi-chunk week still started the remaining chunks, splits
+  and shortened retries. `extractNotes` now takes the signal and checks it before every model call,
+  throwing `ExtractionStoppedError`; `extractPendingWeeks` turns that into `stopped: true`, leaves
+  the week pending with nothing written, and starts no later week. Tests cover the mid-week stop in
+  both; decision 009 records it. Source only; the fingerprint does not move (489053df, 75 sources).
 
 ## 2026-11-06 — The Roster becomes a personal sideloaded app (goodparts-oak6)
 
