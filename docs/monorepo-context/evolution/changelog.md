@@ -18,6 +18,15 @@
   10 App IDs a week, 7-day profiles), re-run from Xcode over the installed app and never delete
   first (the local SQLite store goes with the app), the install steps, the device checklist. The
   one entitlement left, Data Protection, a Personal Team signs.
+## 2026-11-06 — A big roster no longer reads as a week too long (goodparts-xa7f)
+
+- `apps/roster/src/extract/extract-week.ts`: the resolution prompt lists every stored person, so
+  a large roster could overflow it when the note fit; the week then failed as `tooLong`, with no
+  "Try again". An overflowing resolution call is now asked over each half of the roster, down to
+  one person. Over parts an answer is a candidate, never a link (an empty part may hide two
+  matches); if any person never fit, the mention is left to the string rules. `tooLong` stays for note-length overflows.
+- Tests: an 82-person synthetic roster is read through parts; two parts naming people stay
+  ambiguous; one person who never fits leaves the mention to the rules.
 
 ## 2026-11-06 — An episode is rewritten when any week it read changes (goodparts-4uq0)
 
