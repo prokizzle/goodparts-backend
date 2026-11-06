@@ -10,6 +10,15 @@
   `useRefreshAfterExtraction` rewrites a mounted Episode tab and the stale episode and its share
   go. Tests cover the summary, the counter and the mounted tab; decision 009 records it.
 - Source only; the Roster's fingerprint does not move (489053df, 75 sources).
+## 2026-11-05 — The Roster reads a long week in pieces (goodparts-kzmx)
+
+- `apps/roster/src/extract/chunked.ts`: a week's notes go to the on-device model in chunks of whole
+  notes. A chunk that overflows the context window is split, and a single note that still does is
+  shortened for the model only; the stored notes never change. Later chunks link to the people
+  earlier chunks found.
+- A week that cannot fit even one shortened note fails as `tooLong`: a clear status line on the
+  Notes tab with no "Try again", which used to resend the same oversized input forever. Decision
+  009 amended. JavaScript only; fingerprint unchanged (`a0faff220b0bcbcafa54452be469994c27c1a01d`, 98).
 
 ## 2026-11-05 — The Roster reads saved notes: extraction on save, on open and nightly (goodparts-vj8u)
 
