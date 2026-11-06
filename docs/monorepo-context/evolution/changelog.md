@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-05 — The Roster's Notes tab: typed or dictated notes, kept on the phone (goodparts-4h8f)
+
+- `apps/roster/src/notes/` replaces the Notes placeholder: this week's notes, newest week only,
+  with add, edit and delete-after-confirm. Notes are typed, or dictated with the keyboard's own
+  microphone; the app records no audio (decision 007).
+- The local store gains a `notes` table (schema v3). A change to a note sets its week back to
+  `pending` so the nightly extraction (goodparts-vj8u) reads it again; `wipe` deletes notes first.
+- Notes and Episode share one store connection (`src/store/app-store.ts`). Sentry gains a `notes`
+  stage and the `NoteTextError` class; no note text is reported. `no-network.test.ts` now covers
+  `src/notes`.
+- Source only; the Roster's fingerprint does not move.
+
 ## 2026-11-05 — The meditation pipeline's unit tests run in CI (goodparts-mw15)
 
 - New `.github/workflows/meditation-pipeline-tests.yml` runs
@@ -41,6 +53,7 @@
   security bump also moves @sentry/node 11.8 to 11.11, which adds an `mcp` data-collection
   category. Commit 137f2f2 on that branch names it off in `WORKER_DATA_COLLECTION` and pins it in
   the resolved-baseline test (GOO-802 lineage).
+
 ## 2026-11-05 — The Roster folds a week's new people and matches enrichment by seed (goodparts-tws)
 
 - `apps/roster/src/extract/new-people.ts`: on a cold start, two mentions of one new person
@@ -52,6 +65,17 @@
   then line order only when the model answered once per seed and the answer names no seed.
 - The fixture replay keeps 23 of 25 people with no splits and no mislinks. `src/` only, so the
   fingerprint is unchanged (a0faff22). Decision 004 records the rules.
+## 2026-11-05 — The Roster's Notes tab: typed or dictated notes, kept on the phone (goodparts-4h8f)
+
+- `apps/roster/src/notes/` replaces the Notes placeholder: this week's notes, newest week only,
+  with add, edit and delete-after-confirm. Notes are typed, or dictated with the keyboard's own
+  microphone; the app records no audio (decision 007).
+- The local store gains a `notes` table (schema v3). A change to a note sets its week back to
+  `pending` so the nightly extraction (goodparts-vj8u) reads it again; `wipe` deletes notes first.
+- Notes and Episode share one store connection (`src/store/app-store.ts`). Sentry gains a `notes`
+  stage and the `NoteTextError` class; no note text is reported. `no-network.test.ts` now covers
+  `src/notes`.
+- Source only; the Roster's fingerprint does not move.
 
 ## 2026-11-05 — The Roster drops supabase-js and leaves the pin homes (goodparts-cdd9)
 
