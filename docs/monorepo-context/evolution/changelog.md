@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-06 — Dependabot holds the Roster on react-native-purchases 10.x (goodparts-ss26)
+
+- #1396 bumped react-native-purchases to 11.0.0, which needs the PurchasesHybridCommon 20.1.0 pod.
+  The pod is unpublished during the CocoaPods trunk freeze, and RevenueCat's 11.0.0 release notes
+  say "Expo apps should stay on 10.x for now"; the Swift Package Manager route needs React Native
+  0.88+. #1396 is closed, and `/apps/roster` now ignores react-native-purchases `>= 11`, a version
+  floor so a security job cannot take it across the major either.
+- Lift the ignore together with an iOS build that resolves the pod. The `@sentry/react-native`
+  bump from the same group comes back on its own and waits for the first device run (oak6).
+
 ## 2026-11-06 — The Roster keeps "not on your roster anymore" visible after a rename (goodparts-4sff)
 
 - A rename on a person who was removed in the meantime returns `ROSTER.personMissing`. RosterView
