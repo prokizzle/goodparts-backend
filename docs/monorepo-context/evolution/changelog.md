@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-06 — The Roster names the week an extraction failure is about (goodparts-54ld)
+
+- The Notes tab shows only the current week, but the runner's failed state covered every week.
+  After a rollover, an older week too long to read made the current, extracted week say "Shorten
+  or delete one and I'll read the week again", about notes the tab cannot reach.
+- `extraction-runner.ts`: the failed state carries `weekStartsOn`, the newest week with the shown
+  reason (`null` for `error`). The reason order is unchanged.
+- `ExtractionStatus` takes the Notes tab's week. A failure about another week, or while the tab
+  is still loading, uses `EXTRACTION_COPY.pastWeek`: it names the week ("the week of 26 October"),
+  keeps "They're saved", and makes no edit promise. Refusals and model errors keep "Try again";
+  a week too long to read still has none.
+
 ## 2026-11-06 — The Roster becomes a personal sideloaded app (goodparts-oak6)
 
 - Direction from Nick, 2026-11-06: GoodParts, Simple Rituals, Shanks and BecomingOne are coming
