@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-06 — Deleting a week's last note takes its episode with it (goodparts-tyaw)
+
+- `apps/roster/src/extract/extract-pending.ts`: a pending week with no notes but with mentions is
+  cleared as before and now also loses its stored episode (`RosterStore.deleteEpisode`), and is
+  listed in `PendingRunSummary.cleared`. A week that was always empty, such as a fresh rollover,
+  is left alone and listed in `empty` only.
+- `extraction-runner.ts`: `extractedRuns` advances for a run that extracted or cleared a week, so
+  `useRefreshAfterExtraction` rewrites a mounted Episode tab and the stale episode and its share
+  go. Tests cover the summary, the counter and the mounted tab; decision 009 records it.
+- Source only; the Roster's fingerprint does not move (489053df, 75 sources).
+
 ## 2026-11-05 — The Roster reads saved notes: extraction on save, on open and nightly (goodparts-vj8u)
 
 - `apps/roster/src/extract/extraction-runner.ts`: one run at a time over every pending week, oldest
