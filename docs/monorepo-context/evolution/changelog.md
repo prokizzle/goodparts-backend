@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-11-05 — The Roster reads saved notes: extraction on save, on open and nightly (goodparts-vj8u)
+
+- `apps/roster/src/extract/extraction-runner.ts`: one run at a time over every pending week, oldest
+  first, asked for by each note save, the app opening or returning to the foreground, and the
+  nightly BGProcessingTask (`runNow(signal)`, now attached and scheduled at launch). A week
+  re-extracts from all its notes and its mentions are replaced.
+- Store migration 4 adds `weeks.revision`, bumped by the note triggers; a week is marked extracted
+  only at the revision it was read at, so a note saved mid-run is read again.
+- A guardrail refusal, a model error and any other error each show a status line on the Notes tab
+  with "Try again"; only the last is reported to Sentry (new stage `extraction`). "Delete
+  everything" during a run stops it quietly. The Episode tab rewrites after new extraction once
+  it is on screen. Copy is placeholder (`src/extract/copy.ts`, goodparts-9yfm). Decision 009.
+- JavaScript only, through the existing module and plugin: the fingerprint is unchanged
+  (`a0faff220b0bcbcafa54452be469994c27c1a01d`, 98 sources).
+
 ## 2026-11-05 — The Roster's first run: onboarding, the data disclosure, the Apple Intelligence fallback and a sample week (goodparts-fzhh)
 
 - `apps/roster/src/onboarding/`: welcome, a five-bullet disclosure shown once, then "You're all
