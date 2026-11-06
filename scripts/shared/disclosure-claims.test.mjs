@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 
 /**
  * Recipient-entry claims that can be checked against code (GOO-868, from the GOO-666 processor
@@ -87,8 +87,8 @@ test('the Apple entry names the Live Activity push the worker sends to APNs dire
 
 test('the RevenueCat entry names the email and Stripe used by web billing', () => {
   const billing = entry(/RevenueCat/);
-  const upgrade = read(`${WEB}app/(service)/upgrade/page.tsx`);
-  assert.match(upgrade, /customerEmail: session\.user\.email,/);
+  // The /upgrade page that sent the email went with the closed site (goodparts-suaz); the policy
+  // keeps describing what applied.
   assert.match(billing.data, /email address/);
   assert.match(billing.name, /Stripe/);
   assert.match(billing.purpose, /RevenueCat Web Billing, with Stripe processing the payment/);
@@ -118,14 +118,12 @@ test('the pages state the database backup window and keep the six-month ceiling'
   const supabase = entry(/^Supabase$/);
   const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
   const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
-  const help = read(`${WEB}app/(marketing)/help/account-and-devices/page.tsx`).replace(/\s+/g, ' ');
   assert.match(supabase.purpose, /daily database backups for 7 days/);
   assert.match(privacy, /keeps daily backups for 7 days/);
   assert.match(health, /daily backups are kept for 7 days/);
-  // GOO-849's ceiling, stated the same way on all three pages.
+  // GOO-849's ceiling, stated the same way on both policy pages (the help article went with goodparts-suaz).
   assert.match(privacy, /backup copies within six months/);
   assert.match(health, /no later than six months after authentication/);
-  assert.match(help, /from backups within six months/);
   // Recipient deletion is not wired for every recipient (RevenueCat E8, Sentry), so the promise is qualified.
   assert.doesNotMatch(health, /notifying recipients to delete/);
   assert.match(health, /asking the recipients that hold the data to delete it, with these exceptions/);
@@ -231,7 +229,7 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   assert.doesNotMatch(posthog.text, /\bDPA\b|data processing (?:agreement|addendum)/i);
 });
 
-test('while the ChatGPT connector is off, the inventory and pages say so and the routes refuse', () => {
+test('while the ChatGPT connector is off, the inventory and pages say so and its routes are gone', () => {
   // GOO-862 gate: Vercel's terms prohibit sensitive data in Customer Data, so the connector is
   // dark (MCP_CONNECTOR_ENABLED unset) and nothing published may say journal data flows through
   // Vercel. The disclosure and the default-off gate are held together.
@@ -241,13 +239,9 @@ test('while the ChatGPT connector is off, the inventory and pages say so and the
   assert.match(vercel.purpose, /currently unavailable/);
   assert.match(entry(/^OpenAI ChatGPT$/).data, /^Nothing while the ChatGPT connector is unavailable\./);
 
-  const flag = read(`${WEB}lib/connector-flag.ts`);
-  assert.match(flag, /export const CONNECTOR_FLAG = "MCP_CONNECTOR_ENABLED";/);
-  // GOO-1021 put the refusal-copy review in front of the comparison; it can only keep it off.
-  assert.match(flag, /return (?:copyReviewed && )?env\[CONNECTOR_FLAG\]\?\.trim\(\)\.toLowerCase\(\) === "true";/,
-    'the connector must stay off unless the flag is set to true');
-  assert.match(read(`${WEB}app/mcp/route.ts`), /export \{ gated as GET, gated as POST, gated as DELETE \};/);
-  assert.match(read(`${WEB}app/.well-known/oauth-protected-resource/route.ts`), /export const GET = gateConnector\(/);
+  // goodparts-suaz removed the connector: no /mcp or OAuth metadata route is left to serve it.
+  assert.ok(!existsSync(new URL(`${WEB}app/mcp/route.ts`, ROOT)), 'the MCP route is back; restore the connector gate checks');
+  assert.ok(!existsSync(new URL(`${WEB}app/.well-known/oauth-protected-resource/route.ts`, ROOT)), 'the OAuth metadata route is back');
 
   const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
   const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');

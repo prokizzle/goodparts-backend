@@ -22,7 +22,7 @@ name: Scripts
 #     (the live read is backend-migration-drift.yml's)
 #   - check-supabase-js-pins(.test): supabase/functions/*/{index.ts,deno.json,deno.lock},
 #     worker/package{,-lock}.json, the package{,-lock}.json of apps/goodparts,
-#     apps/goodparts-web (web since GOO-793), the meditation apps, apps/simplerituals (in
+#     the meditation apps (goodparts-web left the pin in goodparts-suaz), apps/simplerituals (in
 #     this filter only since GOO-886), and .github/dependabot.yml (The Roster left the pin in
 #     goodparts-cdd9: it ships no supabase-js), whose entries for
 #     those homes must ignore supabase-js. Its test also reads .github/workflows/ci.yml to
@@ -43,12 +43,9 @@ name: Scripts
 #     to what a completion push carries (GOO-876)
 #   - provider-disclosure.test also reads recall-answer's compose.ts, and the recall contract
 #     manifest sits in manifests/; both are under backend/supabase/** (GOO-788)
-#   - embed-query-width.test: embed-query's handler.ts (under backend/supabase/**), the web MCP
-#     route that checks the width of the vector it returns (GOO-873), and the web journal reads
-#     that pick the search RPC by that width (GOO-874)
 #   - account-deletion-scope.test: the deletion-scope manifest, three pgTAP files and the
 #     migrations (all under backend/supabase/**; the third pgTAP file and the migrations since
-#     GOO-835), the four public pages that describe account deletion, and every app-owned
+#     GOO-835), the two policy pages that describe account deletion (four until goodparts-suaz), and every app-owned
 #     migration directory, apps/*/supabase/migrations (GOO-849)
 #   - disclosure-claims.test: the Sentry, APNs, AssemblyAI and web-billing code behind the
 #     recipient entries, plus the transcribe edge function (under backend/supabase/**) (GOO-868),
@@ -68,8 +65,6 @@ on:
       - "backend/supabase/**"
       - "apps/goodparts/package.json"
       - "apps/goodparts/package-lock.json"
-      - "apps/goodparts-web/package.json"
-      - "apps/goodparts-web/package-lock.json"
       - "apps/becomingone/package.json"
       - "apps/becomingone/package-lock.json"
       - "apps/shanks-awareness/package.json"
@@ -102,14 +97,8 @@ on:
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
-      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873)
-      # and the search RPC the journal reads pick for each (GOO-874).
-      - "apps/goodparts-web/src/app/mcp/route.ts"
-      - "apps/goodparts-web/src/lib/mcp-journal-reads.ts"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
       - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
-      - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"
-      - "apps/goodparts-web/src/app/(marketing)/help/account-and-devices/page.tsx"
       # ...and every app-owned migration's foreign keys to auth.users (GOO-849).
       - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
@@ -126,19 +115,18 @@ on:
       - "backend/worker/src/pipeline.ts"
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
-      - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
       # ...and the RevenueCat v2 erasure behind account deletion, its config rule and the
       # deploy preflight that repeats it (GOO-883).
       - "backend/worker/src/revenuecat-erasure.ts"
       - "backend/worker/src/config.ts"
       - "backend/worker/deploy-config.sh"
       # ...and the PostHog entry to the worker's person erasure, the app's PostHog options and the
-      # build profiles that would ship its keys; the connector entries to the default-off gate on
-      # the connector routes (GOO-862).
+      # build profiles that would ship its keys; the connector entries to the absence of the
+      # connector routes, removed with the closed site (GOO-862, goodparts-suaz).
       - "backend/worker/src/posthog-erasure.ts"
       - "apps/goodparts/src/services/posthogConfig.ts"
       - "apps/goodparts/eas.json"
-      - "apps/goodparts-web/src/lib/connector-flag.ts"
+      - "apps/goodparts-web/src/app/mcp/route.ts"
       - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
       # remove-person-runbook-copy.test.mjs holds the pgTAP copy to the runbook's block (GOO-1040).
       - "apps/goodparts-web/GOO-654-LAUNCH.md"
@@ -150,8 +138,6 @@ on:
       - "backend/supabase/**"
       - "apps/goodparts/package.json"
       - "apps/goodparts/package-lock.json"
-      - "apps/goodparts-web/package.json"
-      - "apps/goodparts-web/package-lock.json"
       - "apps/becomingone/package.json"
       - "apps/becomingone/package-lock.json"
       - "apps/shanks-awareness/package.json"
@@ -184,14 +170,8 @@ on:
       - "backend/worker/src/push.ts"
       - "apps/goodparts-web/src/lib/subprocessors.json"
       - "apps/goodparts-web/src/app/(marketing)/privacy/page.tsx"
-      # embed-query-width.test.mjs reads the MCP route's accepted embedding widths (GOO-873)
-      # and the search RPC the journal reads pick for each (GOO-874).
-      - "apps/goodparts-web/src/app/mcp/route.ts"
-      - "apps/goodparts-web/src/lib/mcp-journal-reads.ts"
       # account-deletion-scope.test.mjs reads the public pages that describe deletion (GOO-849).
       - "apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx"
-      - "apps/goodparts-web/src/app/(marketing)/your-data/page.tsx"
-      - "apps/goodparts-web/src/app/(marketing)/help/account-and-devices/page.tsx"
       # ...and every app-owned migration's foreign keys to auth.users (GOO-849).
       - "apps/*/supabase/migrations/**"
       # check-supabase-js-pins reads the Dependabot ignores for each pinned home (GOO-793).
@@ -208,19 +188,18 @@ on:
       - "backend/worker/src/pipeline.ts"
       - "backend/worker/src/apns.ts"
       - "backend/worker/src/assemblyai.ts"
-      - "apps/goodparts-web/src/app/(service)/upgrade/page.tsx"
       # ...and the RevenueCat v2 erasure behind account deletion, its config rule and the
       # deploy preflight that repeats it (GOO-883).
       - "backend/worker/src/revenuecat-erasure.ts"
       - "backend/worker/src/config.ts"
       - "backend/worker/deploy-config.sh"
       # ...and the PostHog entry to the worker's person erasure, the app's PostHog options and the
-      # build profiles that would ship its keys; the connector entries to the default-off gate on
-      # the connector routes (GOO-862).
+      # build profiles that would ship its keys; the connector entries to the absence of the
+      # connector routes, removed with the closed site (GOO-862, goodparts-suaz).
       - "backend/worker/src/posthog-erasure.ts"
       - "apps/goodparts/src/services/posthogConfig.ts"
       - "apps/goodparts/eas.json"
-      - "apps/goodparts-web/src/lib/connector-flag.ts"
+      - "apps/goodparts-web/src/app/mcp/route.ts"
       - "apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts"
       # remove-person-runbook-copy.test.mjs holds the pgTAP copy to the runbook's block (GOO-1040).
       - "apps/goodparts-web/GOO-654-LAUNCH.md"

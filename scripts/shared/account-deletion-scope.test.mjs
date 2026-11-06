@@ -164,9 +164,8 @@ const WEB = '../../apps/goodparts-web/src/app/(marketing)/';
 const PAGES = [
   `${WEB}privacy/page.tsx`,
   `${WEB}consumer-health-privacy/page.tsx`,
-  `${WEB}your-data/page.tsx`,
-  `${WEB}help/account-and-devices/page.tsx`,
 ];
+// /your-data and the account help article went with the closed site (goodparts-suaz).
 
 test('each public page that describes account deletion names every other app it erases', () => {
   // GoodParts is the pages' own subject, often through an APP_NAME constant; the understatement

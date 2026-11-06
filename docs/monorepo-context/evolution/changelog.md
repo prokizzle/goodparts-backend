@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-11-06 — goodparts-web becomes a closed page that keeps the policies (goodparts-suaz)
+
+- Shutdown plan D9. `/` now says GoodParts has closed and gives privacy@feelingmindful.com for data
+  requests. The copy is one constant, `CLOSED_COPY` in `src/lib/closed-site.ts`, pinned by its test;
+  Nick approved it on 2026-11-06, with no store names.
+- `/privacy`, `/consumer-health-privacy` and `/terms` keep their text and gain a one-line banner
+  dated 5 November 2026. Every other marketing URL redirects to `/` (307, `REDIRECTED_PATHS`).
+- Removed: the MCP server and OAuth routes, account, auth, `/s` cards, story, ops and upgrade
+  pages, the analytics and smart banner, and every module only they reached. Dependencies drop to
+  next, react and react-dom.
+- goodparts-web is no longer a `@supabase/supabase-js` pin home. `check-supabase-js-pins.mjs` and
+  its test drop it (still 22 homes). Root `CLAUDE.md` still lists goodparts-web among them; that
+  line is left for a follow-up.
+- Cross-surface tests: account-deletion-scope reads the two policy pages; disclosure-claims checks
+  that the connector routes are gone; embed-query-width is deleted with the MCP route; the
+  `backend-scripts.yml` filters and their detect-coverage pins follow.
+
 ## 2026-11-06 — The Roster's nightly run stops re-reading weeks too long to read (goodparts-b7nw)
 
 - `runNow` retries failed weeks, and the nightly task is a cold launch each night, so every night

@@ -5,7 +5,6 @@
  * The client library is pinned exactly across the app, worker and edge functions, on purpose:
  *
  *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.117.3"   (exact)
- *   ../apps/goodparts-web/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
  *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.117.3"   (exact)
  *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.117.3"   (exact)
  *   ../apps/simplerituals/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
@@ -19,9 +18,9 @@
  * they agreed. This script is that check. It reads every home, and exits non-zero the
  * moment two of them disagree or one is missing.
  *
- * The monorepo app's package.json and lockfile are checked too, and so are goodparts-web's
- * (GOO-793: web declared `^2.112.1`, a range, so a grouped Dependabot PR for that directory
- * could move web alone). Every package.json home must be an EXACT version; a range reads as
+ * The monorepo app's package.json and lockfile are checked too. goodparts-web was a home (GOO-793)
+ * until goodparts-suaz made it a closed page with no Supabase client. Every package.json home
+ * must be an EXACT version; a range reads as
  * `range <spec>` and fails the check even when its lockfile happens to agree. Dependencies
  * remain isolated; this guard enforces agreement without hoisting or sharing lockfiles.
  *
@@ -131,8 +130,6 @@ export function collectRepoPins(root) {
   const pins = [
     { label: '../apps/goodparts/package.json', version: readOrNull('../apps/goodparts/package.json', packageJsonPin) },
     { label: '../apps/goodparts/package-lock.json', version: readOrNull('../apps/goodparts/package-lock.json', packageLockPin) },
-    { label: '../apps/goodparts-web/package.json', version: readOrNull('../apps/goodparts-web/package.json', packageJsonPin) },
-    { label: '../apps/goodparts-web/package-lock.json', version: readOrNull('../apps/goodparts-web/package-lock.json', packageLockPin) },
     // The meditation apps joined the exact pin in GOO-795; Shanks bundles BecomingOne's
     // Supabase code, so the two must also agree with each other.
     { label: '../apps/becomingone/package.json', version: readOrNull('../apps/becomingone/package.json', packageJsonPin) },
@@ -170,7 +167,7 @@ export function collectRepoPins(root) {
  * one home alone (GOO-793). A directory with no Dependabot entry passes. The worker has an
  * entry for security updates only, so it needs the ignore as well.
  */
-export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/goodparts-web', '/apps/becomingone', '/apps/shanks-awareness', '/apps/simplerituals', '/backend/worker'];
+export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/becomingone', '/apps/shanks-awareness', '/apps/simplerituals', '/backend/worker'];
 
 /** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
 function dependabotEntries(text) {

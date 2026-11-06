@@ -68,7 +68,7 @@ const KNOWN_INPUTS = [
   { workflow: 'backend-scripts.yml', file: 'backend/worker/src/pipeline.ts', readBy: 'disclosure-claims.test (GOO-1016)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/src/services/posthogConfig.ts', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts/eas.json', readBy: 'disclosure-claims.test (GOO-862)' },
-  { workflow: 'backend-scripts.yml', file: 'apps/goodparts-web/src/lib/connector-flag.ts', readBy: 'disclosure-claims.test (GOO-862)' },
+  { workflow: 'backend-scripts.yml', file: 'apps/goodparts-web/src/app/mcp/route.ts', readBy: 'disclosure-claims.test (GOO-862, goodparts-suaz)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts-web/src/app/.well-known/oauth-protected-resource/route.ts', readBy: 'disclosure-claims.test (GOO-862)' },
   { workflow: 'backend-scripts.yml', file: 'apps/goodparts-web/GOO-654-LAUNCH.md', readBy: 'remove-person-runbook-copy.test (GOO-1040)' },
   { workflow: 'ci.yml', job: 'ci', file: 'backend/worker/src/crisisSignal.ts', readBy: 'Check generated crisis signal' },

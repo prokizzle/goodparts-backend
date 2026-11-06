@@ -119,8 +119,6 @@ function scratchRepo() {
   };
   write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
-  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
-  write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   for (const app of ['becomingone', 'shanks-awareness', 'simplerituals']) {
     write(`../apps/${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
     write(`../apps/${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
@@ -138,8 +136,6 @@ test('collectRepoPins records deno.json and deno.lock for every deployable funct
   assert.deepEqual(collectRepoPins(root).map((p) => p.label), [
     '../apps/goodparts/package.json',
     '../apps/goodparts/package-lock.json',
-    '../apps/goodparts-web/package.json',
-    '../apps/goodparts-web/package-lock.json',
     '../apps/becomingone/package.json',
     '../apps/becomingone/package-lock.json',
     '../apps/shanks-awareness/package.json',
@@ -185,8 +181,6 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
   assert.deepEqual(collectRepoPins(root), [
     { label: '../apps/goodparts/package.json', version: null },
     { label: '../apps/goodparts/package-lock.json', version: null },
-    { label: '../apps/goodparts-web/package.json', version: null },
-    { label: '../apps/goodparts-web/package-lock.json', version: null },
     { label: '../apps/becomingone/package.json', version: null },
     { label: '../apps/becomingone/package-lock.json', version: null },
     { label: '../apps/shanks-awareness/package.json', version: null },
@@ -201,14 +195,14 @@ test('collectRepoPins reads a missing worker manifest as null instead of throwin
 // The one that matters in CI: the real tree. A bump that misses a home fails here.
 test('every in-repo home of @supabase/supabase-js names the same version', () => {
   const pins = collectRepoPins(ROOT);
-  // App, web, BecomingOne, Shanks, Simple Rituals and worker package.json + lock (12), and
-  // deno.json + deno.lock for each edge function under supabase/functions (six today): 24 homes.
-  // The Roster is not a home (apps/roster decision 007, goodparts-cdd9).
-  assert.ok(pins.length >= 24, `expected at least 24 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
+  // App, BecomingOne, Shanks, Simple Rituals and worker package.json + lock (10), and
+  // deno.json + deno.lock for each edge function under supabase/functions (six today): 22 homes.
+  // The Roster is not a home (apps/roster decision 007, goodparts-cdd9), and goodparts-web left
+  // with the closed site (goodparts-suaz).
+  assert.ok(pins.length >= 22, `expected at least 22 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
   assert.ok(!pins.some((p) => p.label.startsWith('../apps/roster/')), 'The Roster ships no supabase-js and is not a home');
+  assert.ok(!pins.some((p) => p.label.startsWith('../apps/goodparts-web/')), 'goodparts-web ships no supabase-js since goodparts-suaz');
   for (const label of [
-    '../apps/goodparts-web/package.json',
-    '../apps/goodparts-web/package-lock.json',
     '../apps/becomingone/package.json',
     '../apps/shanks-awareness/package-lock.json',
     '../apps/simplerituals/package.json',
@@ -234,19 +228,6 @@ test('collectRepoPins catches app manifest and resolved-version drift', () => {
   assert.equal(findDisagreements(pins).length, 3);
 });
 
-test('collectRepoPins fails when only goodparts-web drifts', () => {
-  const { root, write } = scratchRepo();
-  // The grouped Dependabot `all` PR for /apps/goodparts-web moves only web's copy.
-  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.117.2' } }));
-  write('../apps/goodparts-web/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.117.2' } } }));
-  const disagreements = findDisagreements(collectRepoPins(root));
-  assert.deepEqual(
-    disagreements.find((d) => d.version === '2.117.2')?.labels,
-    ['../apps/goodparts-web/package.json', '../apps/goodparts-web/package-lock.json'],
-    formatReport(disagreements),
-  );
-});
-
 test('collectRepoPins fails when only a meditation app drifts', () => {
   const { root, write } = scratchRepo();
   // BecomingOne's grouped Dependabot PR, or a hand bump in Shanks alone (GOO-795).
@@ -260,15 +241,15 @@ test('collectRepoPins fails when only a meditation app drifts', () => {
   );
 });
 
-test('collectRepoPins fails on a range spec in goodparts-web even when the lock agrees', () => {
+test('collectRepoPins fails on a range spec even when the lock agrees', () => {
   const { root, write } = scratchRepo();
   // The state GOO-793 found: `^2.112.1` in package.json, the lock happening to resolve the
   // pinned version. The lock agreeing today does not stop the next install moving it.
-  write('../apps/goodparts-web/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.112.3' } }));
+  write('../apps/simplerituals/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.112.3' } }));
   const disagreements = findDisagreements(collectRepoPins(root));
   assert.deepEqual(
     disagreements.find((d) => d.version === 'range ^2.112.3')?.labels,
-    ['../apps/goodparts-web/package.json'],
+    ['../apps/simplerituals/package.json'],
     formatReport(disagreements),
   );
 });
