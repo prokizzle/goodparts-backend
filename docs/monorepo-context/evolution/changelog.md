@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-06 — The Roster's sideload caps Metro at two workers in Xcode's bundle phase (goodparts-oak6)
+
+- Nick's first Release build to the device died in "Bundle React Native code and images" with
+  only `Command PhaseScriptExecution failed with a nonzero exit code`. The activity log had the
+  real line: the kernel killed `expo export:embed` ("Killed: 9") 29 s into a cold `--reset-cache`
+  bundle, on a 16 GB Mac with 23 GB of swap in use. The project, Hermes and the node path were
+  fine; an xcodebuild of the same configuration passed.
+- `scripts/sideload-prebuild.mjs` now writes `EXTRA_PACKAGER_ARGS="--max-workers 2"` into
+  `ios/.xcode.env.local` next to `NODE_BINARY`; react-native-xcode.sh appends it to the
+  export:embed call. The runbook names the hidden error and where to read it.
+
 ## 2026-11-06 — The Roster's sideload claims no entitlement (goodparts-oak6)
 
 - Xcode refused the first device build of the personal sideload: the Personal Team's provisioning
