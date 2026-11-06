@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-06 — The Roster becomes a personal sideloaded app (goodparts-oak6)
+
+- Direction from Nick, 2026-11-06: GoodParts, Simple Rituals, Shanks and BecomingOne are coming
+  down, with the paid Apple Developer and Expo plans. The Roster stays as a local Xcode build
+  signed by his free Personal Team and installed on his phone. Decision 012.
+- `apps/roster/app.config.js`: wraps `app.json`; `ROSTER_VARIANT=sideload` gives the build its
+  own bundle id (`com.feelingmindful.roster.sideload`), no `appleTeamId`, EAS Update off, Private
+  Cloud Compute off through the plugin option, and no Sentry config plugin. Unset, it returns
+  `app.json` byte for byte; the fingerprint stays at 489053df (75 sources).
+- `src/config/free-episodes.ts`: `EXPO_PUBLIC_ROSTER_FREE_EPISODES=1` makes the episode free.
+  `App.tsx` then never configures RevenueCat and `EpisodeGate` renders the episode in place of the
+  paywall, so Restore never appears. No EAS profile sets the flag; tests hold that.
+- `scripts/sideload-prebuild.mjs` (not an npm script) writes `.env.local`, runs the prebuild,
+  restores `package.json` (prebuild rewrites two scripts, a fingerprint input) and refuses a
+  project that is not the sideload build. `docs/sideload-runbook.md`: Personal Team limits (3 apps,
+  10 App IDs a week, 7-day profiles), re-run from Xcode over the installed app and never delete
+  first (the local SQLite store goes with the app), the install steps, the device checklist. The
+  one entitlement left, Data Protection, a Personal Team signs.
+
 ## 2026-11-06 — An episode is rewritten when any week it read changes (goodparts-4uq0)
 
 - `apps/roster/src/store/migrations.ts`: schema version 6 adds `episode_inputs`, the weeks an
