@@ -13,6 +13,17 @@
   (`episode-inputs.ts`) finds the same weeks at the same revisions, none extracted since.
   Regression tests cover both cases; decision 005 records it.
 - Source only; the Roster's fingerprint does not move (489053df, 75 sources).
+## 2026-11-06 — The Roster's Settings: Restore Purchases, privacy and support links, version (goodparts-5uod)
+
+- `apps/roster/src/settings/SettingsScreen.tsx` adds Restore Purchases, the Privacy Policy and
+  Support links, and the app's version; "Delete everything" stays as the disclosure promises.
+- Restore is the paywall's flow, moved to `src/purchases/restore.ts` and shared by both screens,
+  with the paywall's strings. With no SDK key it asks nothing and says the store did not answer.
+- `src/settings/links.ts` pins feelingmindful.com/apps/roster/privacy and /support; the pages are
+  not live yet (feeling-mindful-website), so the store build waits for them.
+- The version is read at runtime from the embedded config (`src/config/version.ts`,
+  `Constants.expoConfig.version`), so a store build shows the version its build set. expo-constants
+  comes with `expo` and stays undeclared: declaring it moves the fingerprint (a0faff2… to 333d9a4…).
 
 ## 2026-11-06 — Deleting a week's last note takes its episode with it (goodparts-tyaw)
 
@@ -33,7 +44,6 @@
 - A week that cannot fit even one shortened note fails as `tooLong`: a clear status line on the
   Notes tab with no "Try again", which used to resend the same oversized input forever. Decision
   009 amended. JavaScript only; fingerprint unchanged (`a0faff220b0bcbcafa54452be469994c27c1a01d`, 98).
-
 ## 2026-11-05 — The Roster reads saved notes: extraction on save, on open and nightly (goodparts-vj8u)
 
 - `apps/roster/src/extract/extraction-runner.ts`: one run at a time over every pending week, oldest
