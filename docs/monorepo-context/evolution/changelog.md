@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-11-05 — The Roster's first run: onboarding, the data disclosure, the Apple Intelligence fallback and a sample week (goodparts-fzhh)
+
+- `apps/roster/src/onboarding/`: welcome, a five-bullet disclosure shown once, then "You're all
+  set" or "Episodes need Apple Intelligence". The Episode tab shows the fallback whenever the
+  on-device model is unavailable, rechecked when the app returns to the foreground, with this
+  week's note count read from the Notes store.
+- Every disclosure claim is a test (`copy.test.ts`): no network client or backend SDK, no note text
+  in the episode prompt, Sentry events without names or text, no RevenueCat app user id, and
+  "Delete everything" in Settings. PostHog stays out of the copy until goodparts-qh4z wires it.
+- `src/sample/`: a read-only sample week in every build, built in memory from the synthetic seed
+  cast, with bundled prose pinned to the computed standings. It never opens the store.
+- Settings gets "Delete everything" (destructive confirm; wipes the store through the shared
+  connection Notes and Episode use, `src/store/app-store.ts`, and clears the onboarding flag) and "See a sample week". Decision 008.
+- `src/` and `App.tsx` only; `expo-sqlite/kv-store` ships in the existing `expo-sqlite`. The
+  fingerprint is unchanged (`a0faff220b0bcbcafa54452be469994c27c1a01d`, 98 sources).
 ## 2026-11-05 — The Roster's Notes tab: typed or dictated notes, kept on the phone (goodparts-4h8f)
 
 - `apps/roster/src/notes/` replaces the Notes placeholder: this week's notes, newest week only,
