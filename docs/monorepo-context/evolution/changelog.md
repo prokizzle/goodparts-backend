@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-06 — An episode is rewritten when any week it read changes (goodparts-4uq0)
+
+- `apps/roster/src/store/migrations.ts`: schema version 6 adds `episode_inputs`, the weeks an
+  episode was built from at the note revision each was read at. `NewEpisode.inputs` carries them
+  into `saveEpisode`; `episodeForWeek` returns them in week order. Episodes saved before this
+  version have none and are rewritten once.
+- `src/episode/weekly-episode.ts`: the saved episode was reused unless its own week was extracted
+  after it was written, so a re-extraction of an older input week, or an extraction finishing while
+  the episode was being written, left a stale episode on screen. It now reads every input week's
+  revision before its mentions and reuses the saved copy only while `episodeInputsChanged`
+  (`episode-inputs.ts`) finds the same weeks at the same revisions, none extracted since.
+  Regression tests cover both cases; decision 005 records it.
+- Source only; the Roster's fingerprint does not move (489053df, 75 sources).
+
 ## 2026-11-06 — Deleting a week's last note takes its episode with it (goodparts-tyaw)
 
 - `apps/roster/src/extract/extract-pending.ts`: a pending week with no notes but with mentions is
