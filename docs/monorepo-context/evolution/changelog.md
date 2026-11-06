@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-06 — The Roster's sideload claims no entitlement (goodparts-oak6)
+
+- Xcode refused the first device build of the personal sideload: the Personal Team's provisioning
+  profile does not carry Data Protection, so it cannot sign
+  `com.apple.developer.default-data-protection`. The Foundation Models config plugin gains a
+  `dataProtection` option; the sideload variant passes `false` and now writes an empty entitlements
+  file, while the store variant keeps the entitlement. `scripts/sideload-prebuild.mjs` refuses any
+  entitlement claim in the generated project.
+- Protection does not change: the class is iOS's default for an app's files, and
+  `DirectoryProtection.swift` already sets it on the store directory as a file attribute. The local
+  store checks backup exclusion only. The sideload runbook, decision 012 and decision 004 are
+  corrected; `plugin.test.ts`, `app-config.test.ts` and `sideload-prebuild.test.ts` pin the drop.
+
 ## 2026-11-06 — Dependabot holds the Roster on react-native-purchases 10.x (goodparts-ss26)
 
 - #1396 bumped react-native-purchases to 11.0.0, which needs the PurchasesHybridCommon 20.1.0 pod.
