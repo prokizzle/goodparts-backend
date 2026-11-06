@@ -55,6 +55,24 @@
   `EpisodeScreen.rename.test.tsx` (rename on the Roster tab, then Episode writes; undo leaves the
   written episode alone).
 
+## 2026-11-06 — The Roster's typecheck and tests gate the merge (goodparts-n93u)
+
+- #1424 and #1426 merged a semantic conflict that broke main's Roster typecheck (TS2739 in
+  `EpisodeScreen.invalidation.test.tsx`) with nothing blocking it: roster.yml is optional and
+  main is not strict. Three agents merge Roster PRs in parallel, so it would recur.
+- The required `ci` job's detect step now writes a second output, `roster`, from the Roster's
+  inputs (`apps/roster/` and `ci.yml` itself). Three steps at the end of the job (`npm ci`,
+  `npm run typecheck`, `npm run test:coverage` in `apps/roster`) run on it and skip in seconds
+  otherwise. The GoodParts steps keep their `run` guard, so a Roster-only PR still skips the
+  app suite and a GoodParts-only PR skips the Roster's. Required checks stay ci, deps and
+  actionlint; `[self-hosted, linux]` unchanged.
+- roster.yml keeps the fingerprint floor and the Biome lint; its typecheck and test steps are
+  gone rather than run twice on the one runner.
+- `workflow-detect-coverage.test.mjs` pins the Roster paths to the ci job's `roster` pattern
+  and to its ignore list at once: the Roster steps run on them, the app suite does not. The
+  name-denylist scanner and list are Roster inputs too (`seed-pack.test.ts` runs the scanner
+  against the seed pack; Copilot on #1437).
+
 ## 2026-11-06 — The Roster's nightly run stops re-reading weeks too long to read (goodparts-b7nw)
 
 - `runNow` retries failed weeks, and the nightly task is a cold launch each night, so every night

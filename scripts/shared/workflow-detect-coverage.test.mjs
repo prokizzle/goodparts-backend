@@ -93,6 +93,14 @@ const KNOWN_INPUTS = [
   { workflow: 'ci.yml', job: 'ci', file: 'scripts/sync-test-lab-device.mjs', readBy: 'Check generated Test Lab detector (GOO-1112)' },
   { workflow: 'ci.yml', job: 'ci', file: 'scripts/generate-notices.mjs', readBy: 'Check third-party notices are current' },
   { workflow: 'ci.yml', job: 'ci', file: 'scripts/mobile-notices.mjs', readBy: 'Check third-party notices are current' },
+  // The Roster's required run rides the same job on its own `roster` output (goodparts-n93u).
+  { workflow: 'ci.yml', job: 'ci', file: 'apps/roster/src/x.ts', readBy: 'Roster typecheck and tests' },
+  { workflow: 'ci.yml', job: 'ci', file: 'apps/roster/package.json', readBy: 'Roster npm ci' },
+  { workflow: 'ci.yml', job: 'ci', file: 'apps/roster/package-lock.json', readBy: 'Roster npm ci' },
+  { workflow: 'ci.yml', job: 'ci', file: 'apps/roster/tsconfig.json', readBy: 'Roster typecheck' },
+  { workflow: 'ci.yml', job: 'ci', file: 'apps/roster/vitest.config.ts', readBy: 'Roster tests' },
+  { workflow: 'ci.yml', job: 'ci', file: 'scripts/check-name-denylist.mjs', readBy: 'Roster seed-pack.test.ts (Copilot on #1437)' },
+  { workflow: 'ci.yml', job: 'ci', file: 'scripts/name-denylist.json', readBy: 'Roster seed-pack.test.ts (Copilot on #1437)' },
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/package.json', readBy: 'dependency-bump check' },
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/package-lock.json', readBy: 'dependency-bump check' },
   { workflow: 'ci.yml', job: 'deps', file: 'apps/goodparts/.npmrc', readBy: 'npm ci' },
@@ -241,12 +249,31 @@ test('the ci job skips paths the app never reads', () => {
     '.github/workflows/copilot-code-review.yml',
     'apps/shanks-web/src/app/page.tsx',
     '.github/workflows/shanks-web.yml',
-    // The Roster is its own app, not a GoodParts input (goodparts-024).
-    'apps/roster/App.tsx',
-    'apps/roster/package.json',
+    // The Roster's own workflow is still not a GoodParts input (goodparts-024).
     '.github/workflows/roster.yml',
   ]) {
     assert.ok(!detectRuns(ci, file), `ci detect step runs for ${file}`);
+  }
+});
+
+test('the ci job runs the Roster steps, not the app suite, on Roster paths', () => {
+  // goodparts-n93u: the Roster's typecheck and tests sit inside the required job on a second
+  // output. Its paths must stay on the app suite's ignore list (a Roster PR must not pay the
+  // 7 to 20 minute GoodParts run) and be admitted by the `roster` pattern alone, or a broken
+  // Roster type merges green again as on 2026-11-06.
+  const [ci] = byName['ci.yml'].detects;
+  assert.ok(ci.patterns.roster, 'ci job detect has a roster pattern');
+  for (const file of ['apps/roster/App.tsx', 'apps/roster/package.json', 'apps/roster/src/store/roster-store.ts']) {
+    assert.ok(ci.patterns.ignore.test(file), `app suite skips ${file}`);
+    assert.ok(ci.patterns.roster.test(file), `Roster steps run for ${file}`);
+    assert.ok(detectRuns(ci, file), `ci detect step admits ${file}`);
+  }
+  assert.ok(ci.patterns.roster.test('.github/workflows/ci.yml'), 'the job itself is a Roster input');
+  for (const file of ['scripts/check-name-denylist.mjs', 'scripts/name-denylist.json']) {
+    assert.ok(ci.patterns.ignore.test(file) && ci.patterns.roster.test(file), `the seed-pack test reads ${file}`);
+  }
+  for (const file of ['apps/goodparts/src/x.ts', '.github/workflows/roster.yml', 'backend/worker/src/x.ts']) {
+    assert.ok(!ci.patterns.roster.test(file), `Roster steps skip ${file}`);
   }
 });
 
