@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-11-06 — The Roster's nightly run stops re-reading weeks too long to read (goodparts-b7nw)
+
+- `runNow` retries failed weeks, and the nightly task is a cold launch each night, so every night
+  re-split and re-shortened each week that had already failed as `tooLong` with the same notes
+  (Copilot on #1425).
+- Store migration 7 (`weeks.failure_reason`): a failed mark stores why, read back as
+  `Week.failureReason` while the week is failed. `extractPendingWeeks` skips a failed `tooLong`
+  week on `includeFailed` runs and keeps retrying `blocked` and `model` ones; a note change sets
+  the week pending, and then it is read as before.
+- `extraction-runner.ts` reads each failed week's reason from the store instead of an in-memory
+  map, so a relaunched runner names a `tooLong` week as such and makes no model call for it.
+  A week that failed before migration 7 has no stored reason, counts as `model`, and is retried once.
+- Tests: two `runNow` calls without a restart, the second with no model call for the `tooLong`
+  week; a fresh runner on a store with a `tooLong` week; the v6 to v7 upgrade.
+
 ## 2026-11-06 — The Roster names the week an extraction failure is about (goodparts-54ld)
 
 - The Notes tab shows only the current week, but the runner's failed state covered every week.
