@@ -27,6 +27,23 @@
 - Cross-surface tests: account-deletion-scope reads the two policy pages; disclosure-claims checks
   that the connector routes are gone; embed-query-width is deleted with the MCP route; the
   `backend-scripts.yml` filters and their detect-coverage pins follow.
+## 2026-11-06 — The Roster's other tabs catch up after a week's notes go and after a rename (goodparts-5jwk)
+
+- Deleting a week's last note: since goodparts-tyaw the run that clears its mentions moves
+  `extractedRuns`, which reloads the Roster list, and an open person detail reloads its receipts
+  with the refreshed person. `RosterScreen.refresh.test.tsx` covers the whole path with the real
+  runner: the detail's receipts for the deleted week go.
+- A rename, a pick and each undo now bump `appRosterChanges` (`src/roster/roster-changes.ts`)
+  through `useRoster`'s `onChanged`; a refused write does not. A mounted Episode tab in its empty
+  state (no one in the cast has a nickname) retries when it next comes on screen
+  (`useRetryWhenEmpty`). A written episode is not rewritten for a nickname change, which would
+  spend model calls on every rename.
+- A write made while an Episode run is still writing is held until the run ends: the run may have
+  read the cast before the rename, so an empty result retries and a written one passes it over
+  (Copilot on #1438).
+- Tests: the counter, the retry hook, `onChanged` in `useRoster`, and
+  `EpisodeScreen.rename.test.tsx` (rename on the Roster tab, then Episode writes; undo leaves the
+  written episode alone).
 
 ## 2026-11-06 — The Roster's nightly run stops re-reading weeks too long to read (goodparts-b7nw)
 
