@@ -26,6 +26,30 @@
   stage and the `NoteTextError` class; no note text is reported. `no-network.test.ts` now covers
   `src/notes`.
 - Source only; the Roster's fingerprint does not move.
+## 2026-11-06 — The Roster gates the episode on the `episodes` entitlement behind a paywall with Restore (goodparts-dsvh)
+
+- `apps/roster/App.tsx` calls `configurePurchases()` once at start (decision 003: public key only,
+  RevenueCat's anonymous id as the app user id) and the Episode tab is now `EpisodeGate`: a
+  spinner until CustomerInfo is known, the paywall while `episodes` is inactive, `EpisodeScreen`
+  once it is active. Without `EXPO_PUBLIC_RC_IOS_KEY` the episode stays locked.
+- New `apps/roster/src/paywall/`: `usePaywall` reads the current offering, matches the monthly and
+  annual packages by App Store product id, asks RevenueCat whether the account is eligible for the
+  annual plan's free week (the trial strings show only then), runs one purchase or restore at a
+  time and reports restored, nothing to restore, purchase failed, purchase pending (Ask to Buy) or
+  restore failed; a cancelled App Store sheet says nothing. `PaywallView` shows both plans with the
+  packages' localized `priceString`, annual preselected, the primary button following the
+  selection, and Restore Purchases in every state; "Not now" is disabled while a purchase or
+  restore runs.
+  Copy is the coordinator's exact strings from the bead (Nick delegated it on 2026-11-05); no price
+  is written in code and `copy.test.ts` holds the seed pack's forbidden terms against it.
+- Three strings the bead did not cover are proposed, not approved: the restore-failed, the
+  prices-unavailable and the purchase-pending lines. Terms of Use points at Apple's standard EULA; the privacy link points
+  at a page that does not exist yet.
+- Order with goodparts-fzhh (#1418): `EpisodeGate` takes the root's model check and shows the
+  Apple Intelligence fallback (`EpisodeUnavailable`, moved out of `EpisodeScreen`) before any
+  paywall, then the paywall, then the episode. `EpisodeScreen` is the episode container only.
+- Only `src/` and `App.tsx` changed: the Roster fingerprint is unchanged
+  (`489053dff5f73265de5f5fadcd818d55ed985bc5`, 75 sources, before and after).
 
 ## 2026-11-05 — The meditation pipeline's unit tests run in CI (goodparts-mw15)
 
