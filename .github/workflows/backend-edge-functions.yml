@@ -45,7 +45,7 @@ defaults:
 jobs:
   deno:
     name: Check, lint, test
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:

@@ -41,7 +41,7 @@ defaults:
 jobs:
   firebase:
     name: Build, test, rules
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
 
     steps:

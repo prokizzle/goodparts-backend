@@ -74,7 +74,7 @@ defaults:
 jobs:
   integration:
     name: SQL integration
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     # Raised from 20 for GOO-383: a failing `supabase db start` burned 13-19 minutes on its
     # own, so the second attempt could not have finished inside the old budget — the job would
     # have been killed mid-retry and reported as a timeout rather than as whatever it is.

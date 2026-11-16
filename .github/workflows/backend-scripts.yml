@@ -218,7 +218,7 @@ defaults:
 jobs:
   scripts:
     name: Unit tests, migration hygiene
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:

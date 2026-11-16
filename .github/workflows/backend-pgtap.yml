@@ -51,7 +51,7 @@ jobs:
     # `docker:dind` sidecar reachable from the runner, which backend-worker-integration.yml already
     # relies on to start this same Supabase stack. The steps below mirror that workflow's, for the
     # same reasons it documents (GOO-383).
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     # Matches backend-worker-integration.yml: a cold `supabase db start` plus one retry after a
     # prune can take most of this on a pod with an empty image store.
     timeout-minutes: 40

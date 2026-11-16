@@ -45,7 +45,7 @@ jobs:
   drift:
     name: Repo vs production
     # Linux explicitly: a bare `self-hosted` label also matches the org's macOS runner.
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
 
     steps:
