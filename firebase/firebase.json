@@ -32,44 +32,5 @@
       "enabled": false
     },
     "singleProjectMode": true
-  },
-  "hosting": [
-    {
-      "site": "shanks-content",
-      "public": "hosting/shanks-content",
-      "ignore": [
-        "**/.*",
-        "**/*.md"
-      ],
-      "headers": [
-        {
-          "source": "/audio/**",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=31536000, immutable"
-            }
-          ]
-        },
-        {
-          "source": "/covers/**",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=31536000, immutable"
-            }
-          ]
-        },
-        {
-          "source": "/catalog.json",
-          "headers": [
-            {
-              "key": "Cache-Control",
-              "value": "public, max-age=300"
-            }
-          ]
-        }
-      ]
-    }
-  ]
+  }
 }
