@@ -1,0 +1,4 @@
+[tools]
+# The worker's engines floor is Node 24.13 (worker/package.json); the Firebase functions run on 22
+# in production and are tested on 22 in CI.
+node = "24"

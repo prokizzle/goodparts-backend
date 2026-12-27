@@ -1,3 +1,19 @@
 node_modules/
 .env
 .env.*
+.env*.local
+
+# build and test output
+dist/
+coverage/
+*.tsbuildinfo
+
+# macOS
+.DS_Store
+
+# Claude Code: share the project hooks, keep machine-local state out
+.claude/scheduled_tasks.lock
+.claude/settings.local.json
+
+# jj (Jujutsu) colocated VCS state
+.jj/
