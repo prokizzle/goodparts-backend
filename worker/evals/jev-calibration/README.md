@@ -35,8 +35,6 @@ a DPA (GOO-997). A recorded run goes in with `--answers`.
     relationship: William / Liam stay separate, because a false merge costs more than a missed one.
   - A title with a surname and a bare first name, with nothing joining them, are not merged.
 
-Every name was checked with `node scripts/check-name-denylist.mjs` (GOO-943).
-
 ## Request
 
 `buildJevRequest` lives in `src/jev/contract.ts` (moved there for the GOO-973 client, since the

@@ -1,13 +1,59 @@
-# Feeling Mindful Supabase
+Copyright (C) 2026 Nick Prokesch. Licensed under the GNU Affero General Public License v3.0 only.
 
-[![pgTAP](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-pgtap.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-pgtap.yml)
-[![Migration Lint](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-migration-lint.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-migration-lint.yml)
-[![Worker](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-worker.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-worker.yml)
-[![Edge Functions](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-edge-functions.yml/badge.svg)](https://github.com/feeling-mindful/goodparts/actions/workflows/backend-edge-functions.yml)
+# GoodParts backend
 
-Supabase backend and external LLM worker for Feeling Mindful / GoodParts. The repo owns the Postgres schema, row-level security policies, the queue-backed entry analysis pipeline, async long-audio transcription, RevenueCat subscription webhook handling, and BecomingOne meditation content migration tooling.
+The shared backend for the GoodParts family of apps: the Supabase Postgres schema with its
+row-level security, grants and RPCs, the queue-backed TypeScript worker that transcribes and
+analyses journal entries, the Deno edge functions, and the Firebase project. Clients call Postgres
+RPCs; the database is the system of record, and the worker drains `pgmq` queues to run the
+LLM-backed stages.
 
-> The `.github/copilot/` documentation set this generator normally reads (Architecture, Technology_Stack, Coding_Standards, Unit_Tests, Workflow_Analysis, Project_Folder_Structure, Code_Exemplars) and `.github/copilot-instructions.md` are **not present** in this checkout. This README is generated from the repository source itself — migrations, worker code, edge functions, tests, CI workflows, and `AGENTS.md`.
+## Related repositories
+
+This repository was the `backend/` directory of a monorepo. The apps now live in sibling
+repositories:
+
+| Repository | What it is |
+|---|---|
+| `goodparts` | The GoodParts mobile app (Expo, iOS and Android), the main client of this backend |
+| `goodparts-web` | The Next.js site for GoodParts, including the privacy policy and terms |
+| `becomingone` | The BecomingOne meditation app |
+| `simplerituals` | The Simple Rituals habit app |
+| `roster` | The Roster iOS app |
+| `goodparts-backend` | This repository |
+
+Some files are shared by contract: this repository generates the apps' copies of manifests such
+as the analysis error codes and seed prompt hints, and syncs `packages/crisis-signal` and
+`packages/test-lab-device` into them. Those scripts and the tests that compare an app's copy
+with the source here look for the apps as sibling checkouts:
+
+```text
+<apps root>/goodparts-backend   # this repository
+<apps root>/goodparts
+<apps root>/goodparts-web
+<apps root>/simplerituals
+...
+```
+
+`<apps root>` is `GOODPARTS_APPS_ROOT` when it is set, otherwise the directory that holds this
+checkout (`scripts/shared/paths.mjs`). When an app is not checked out, the tests that need it skip
+with a message naming it, and the generators write and check only this repository's copies.
+
+## Quick start
+
+From the repository root:
+
+```bash
+(cd worker && npm ci)
+(cd tools/biome && npm ci)
+
+(cd worker && npm run typecheck && npm test && npm run build)
+node --test 'scripts/shared/*.test.mjs'
+tools/biome/node_modules/.bin/biome lint
+```
+
+`.github/workflows/ci.yml` runs these checks on every pull request. The database, edge function
+and Firebase suites are under Testing below.
 
 ## Technology Stack
 
@@ -87,7 +133,7 @@ Node caps the complete inbound request-header block at 8 KiB, so an oversized W3
 
 ## Getting Started
 
-Prerequisites: Node.js 24.13+ (the `engines` floor; `backend-worker.yml` tests on that minor), npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions.
+Prerequisites: Node.js 24.13+ (the `engines` floor; `backend-worker.yml` tests on that minor; `mise.toml` pins Node 24), npm, Supabase CLI, Docker (for the local stack and the worker image), and Deno 2 if you touch edge functions. Node 22 builds `firebase/functions`.
 
 Start Supabase locally:
 
@@ -160,23 +206,37 @@ Configuration is **fail-closed**: `DATABASE_URL` throws at import if missing, an
 
 ```text
 .
-├── .githooks/pre-push          # standalone-repo hook; not wired up in the monorepo
-├── docs/superpowers/           # design specs and implementation plans
-├── scripts/                    # BecomingOne Firestore -> Supabase seeding (+ node:test)
+├── .github/workflows/          # ci.yml (unfiltered), lint-workflows.yml, path-filtered backend-*.yml
+├── .githooks/pre-push          # optional local checks: git config core.hooksPath .githooks
+├── context/                    # Context Mesh docs for the backend: intent, decisions, patterns, history
+├── docs/
+│   ├── monorepo-context/       # cross-app Context Mesh docs from the former monorepo, compliance runbooks
+│   └── superpowers/            # design specs and implementation plans
+├── firebase/                   # Firestore rules and Cloud Functions (see firebase/README.md)
+├── packages/
+│   ├── crisis-signal/          # source of the crisis-signal copies in the worker and apps
+│   └── test-lab-device/        # source of the Test Lab device check copied into the apps
+├── scripts/shared/             # contract generators, checks, operational scripts (+ node:test)
 ├── supabase/
 │   ├── config.toml             # local stack + global Storage ceiling (buckets are migration-owned)
-│   ├── functions/              # Deno edge functions (transcribe, suggest-part-names)
+│   ├── functions/              # Deno edge functions
+│   ├── manifests/              # contracts the worker, functions, apps and tests read
 │   ├── migrations/             # ordered SQL: schema, RLS, grants, RPCs, queues, cron
 │   └── tests/                  # pgTAP
+├── tools/biome/                # pinned Biome for lint
 └── worker/
+    ├── aws/                    # AWS deploy tooling and runbook
     ├── Dockerfile
-    ├── evals/                  # promptfoo configs (analyze, suggest-prompts)
+    ├── evals/                  # promptfoo configs
     └── src/
         ├── stages/             # one module per pipeline stage
         └── __tests__/          # Vitest
 ```
 
 Each edge function splits into `handler.ts` (all logic plus pure, testable helpers) and `index.ts` (a bare `Deno.serve(handler)`), so tests import the handler without starting a server.
+
+The tables, functions and tests named `shanks_*` belong to Shanks Awareness Training, an app whose
+code is not public. Its schema stays here because the migrations and the pgTAP suite depend on it.
 
 ## Key Features
 
@@ -194,7 +254,7 @@ Each edge function splits into `handler.ts` (all logic plus pure, testable helpe
 
 ## Development Workflow
 
-Branch off `main` and open a pull request against it. The backend's CI workflows run on pull requests and on pushes to `main` that touch their paths; the list is under Testing below.
+Branch off `main` and open a pull request against it. `ci.yml` runs on every pull request and push to `main`; the other workflows run when their paths change. The list is under Testing below.
 
 Database changes — migrations are the source of truth and are **additive**. Never edit a migration that has landed; add a new ordered one (the `submit_audio_entry` and `reconcile_*` chains are each a sequence of refinements):
 
@@ -223,7 +283,7 @@ cd worker
 docker build -t goodparts-worker .   # entrypoint: node dist/index.js, listens on $PORT
 ```
 
-Deploy from `backend/` with the [AWS worker runbook](worker/aws/README.md):
+Deploy from the repository root with the [AWS worker runbook](worker/aws/README.md):
 
 ```bash
 ./worker/deploy.sh --prepare   # prepare image/role/HTTPS; no queue consumer
@@ -244,12 +304,12 @@ is `worker/aws/infrastructure.yaml`; non-secret runtime settings are `worker/aws
 Seed BecomingOne content from Firestore (dry run by default):
 
 ```bash
-node scripts/seed-becomingone-content.mjs
+node scripts/shared/seed-becomingone-content.mjs
 
 GOOGLE_APPLICATION_CREDENTIALS=/path/to/service-account.json \
 SUPABASE_URL=... \
 SUPABASE_SERVICE_ROLE_KEY=... \
-node scripts/seed-becomingone-content.mjs --live
+node scripts/shared/seed-becomingone-content.mjs --live
 ```
 
 ## Coding Standards
@@ -278,6 +338,7 @@ Comments in this codebase record *why* a branch acks instead of retries, or why 
 Database (pgTAP) — covers RLS isolation, column privileges, RPC semantics, queue behavior, and cross-user leakage. No per-file filter; the whole suite runs in one pass. The pgTAP extension is installed by the test runner, not by a migration:
 
 ```bash
+supabase db start
 supabase test db
 ```
 
@@ -287,63 +348,51 @@ Worker (Vitest):
 cd worker
 npm test
 npx vitest run -t "<test name>"
-npx vitest run src/__tests__/transcription-webhook.test.ts
+npm run test:integration   # real-Postgres SQL tests; needs `supabase db start`, skips when no DB answers
 ```
 
 `worker/vitest.config.ts` injects harmless env so `config.ts` can be imported without real secrets. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are pinned **empty on purpose** so `storage.test.ts` keeps asserting the unconfigured-worker contract — do not fill them in.
 
-Edge functions (Deno) — Vitest never sees these, so run them directly:
+Edge functions (Deno) — Vitest never sees these; `backend-edge-functions.yml` has the exact per-function `deno check`, `deno lint` and `deno test -A` commands.
+
+Scripts and contracts:
 
 ```bash
-deno test -A supabase/functions/transcribe/index.test.ts
-deno test -A supabase/functions/suggest-part-names/index.test.ts
+node --test 'scripts/shared/*.test.mjs'
+node scripts/shared/generate-app-contracts.mjs --check
+node scripts/shared/sync-crisis-signal.mjs --check
+node scripts/shared/check-migration-hygiene.mjs origin/main
 ```
 
-Seed script:
-
-```bash
-node --test scripts/seed-becomingone-content.test.mjs
-```
+Firebase: `cd firebase/functions && npm ci && npm run build && npm run test:coverage`; the Firestore rules suite runs under the emulator in `backend-firebase.yml`.
 
 Prompt and model evals — synthetic fixtures only, never real journal text:
 
 ```bash
 cd worker/evals
 export AWS_PROFILE=bedrock
-npx promptfoo@latest eval                              # analyze-stage model/cost comparison
-npx promptfoo@latest eval -c suggest-prompts.eval.yaml # prompt-anchoring regression
-npx promptfoo@latest view
+npx promptfoo@latest eval
+npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 ```
 
-See [`worker/evals/README.md`](worker/evals/README.md) for the rubric, the schema assertions, and why word count is deliberately not asserted.
+See [`worker/evals/README.md`](worker/evals/README.md) for the rubric.
 
-Continuous integration lives in `.github/workflows/` at the monorepo root. Six workflows cover the backend. Each is path-filtered on both pull requests and pushes to `main`, and each also triggers on its own workflow file. Paths are from the repository root:
+Continuous integration (`.github/workflows/`, all on GitHub-hosted `ubuntu-latest`):
 
-| Workflow | Check | Triggers on | Runs |
-|---|---|---|---|
-| `backend-migration-lint.yml` | `Squawk` | `backend/supabase/migrations/**/*.sql`, `backend/.squawk.toml` | Squawk 2.62.0 over changed migrations only |
-| `backend-pgtap.yml` | `pgTAP` | `backend/supabase/migrations/**/*.sql`, `backend/supabase/tests/**/*.sql`, `backend/supabase/config.toml` | `supabase db start`, then `supabase test db` (Supabase CLI 2.113.0) |
-| `backend-worker.yml` | `Typecheck, test, build` | `backend/worker/**`, `backend/supabase/functions/**` | `npm ci`, typecheck, Vitest, build (Node 24.13 floor) |
-| `backend-edge-functions.yml` | `Check, lint, test` | `backend/supabase/functions/**` | per-function `deno check`, `deno lint`, per-function `deno test -A` (Deno 2.9.5) |
-| `backend-worker-integration.yml` | `SQL integration` | `backend/worker/**`, `backend/supabase/migrations/**`, `backend/supabase/config.toml` | `npm ci`, `supabase db start`, `npm run test:integration` against the local stack |
-| `backend-scripts.yml` | `Unit tests, migration hygiene` | `backend/scripts/**`, `backend/supabase/**`, `backend/worker/package.json`, `backend/worker/package-lock.json`, `apps/goodparts/src/services/admit-rejection-codes.json` | `node --test 'scripts/*.test.mjs'` (including the supabase-js pin and admit-manifest copy checks), then `check-migration-hygiene.mjs origin/main` |
+| Workflow | Triggers on | Runs |
+|---|---|---|
+| `ci.yml` | every pull request and push to `main` | contract and generator checks, supabase-js pin and auth-config guards, `node --test 'scripts/shared/*.test.mjs'`, migration hygiene, Biome lint |
+| `lint-workflows.yml` | every pull request and push to `main` | actionlint |
+| `backend-migration-lint.yml` | `supabase/migrations/**/*.sql`, `.squawk.toml` | Squawk over changed migrations only |
+| `backend-pgtap.yml` | `supabase/migrations/**/*.sql`, `supabase/tests/**/*.sql`, `supabase/config.toml` | `supabase db start`, then `supabase test db` |
+| `backend-worker.yml` | `worker/**`, `supabase/functions/**` and the files its tests read | `npm ci`, typecheck, Vitest, build, crisis-signal copy check |
+| `backend-edge-functions.yml` | `supabase/functions/**` | per-function `deno check`, `deno lint`, `deno test -A` |
+| `backend-worker-integration.yml` | `worker/**`, `supabase/migrations/**`, `supabase/config.toml` | `npm ci`, `supabase db start`, `npm run test:integration` |
+| `backend-firebase.yml` | `firebase/**` | build, Vitest with coverage, Firestore rules under the emulator |
+| `backend-migration-drift.yml` | daily schedule, manual dispatch | read-only comparison of the migrations with production ([`docs/ci-migration-drift.md`](docs/ci-migration-drift.md)) |
+| `backend-log-archive.yml` | daily schedule, manual dispatch | Supabase log archive |
 
-`backend-migration-drift.yml` runs daily at 14:00 UTC or by manual dispatch and compares the repository's migrations with production, read-only; see [`docs/ci-migration-drift.md`](docs/ci-migration-drift.md).
-
-None of these is a required check. Branch protection on `main` requires only `ci`, `deps` and `actionlint`, which belong to the mobile app's `ci.yml` and to `lint-workflows.yml`. A red backend check shows on the PR but does not block the merge by itself, and a green PR means only that the workflows matching its paths passed. When a test starts reading a new path, add that path to its workflow's filters, on both triggers.
-
-Every job runs on the self-hosted Linux pool (`runs-on: [self-hosted, linux]`), pgTAP and SQL integration included: each runner pod carries a `docker:dind` sidecar, which is where `supabase db start` gets Docker. Nothing runs on GitHub-hosted runners, whose minutes are capped for the org (GOO-583). `deno fmt --check` is deliberately not gated — these files use single quotes and `deno fmt` rewrites them to double, so enabling it would fail every file and force an unrelated reformat.
-
-`.githooks/pre-push` is the standalone backend repository's pre-push hook. It is kept but **not wired up** in the monorepo (see the root `CLAUDE.md`), and `git config core.hooksPath .githooks` would not enable it: that value resolves against the repository root, where there is no `.githooks/`, so git would run no hooks at all, including the global ones the setting overrides. Pointed at `backend/.githooks` it would still check nothing, because it matches paths relative to `backend/` (`^worker/`, `^supabase/`) while git reports them from the repository root. Its references to `origin/master`, for the merge base and for the fetch before the hygiene check, are also wrong for this repository, which has only `main`. What it checked, keyed on paths relative to `backend/`:
-
-| Changed paths | Hook runs |
-|---|---|
-| `worker/**` | typecheck + Vitest |
-| `supabase/functions/**` | per-function `deno check`, `deno lint`, per-function `deno test -A` |
-| `supabase/migrations/**` | migration hygiene, then Squawk (unpinned) on the changed files |
-| `supabase/{migrations,tests}/**`, `supabase/config.toml` | `supabase migration up` + `supabase test db` |
-
-It has no counterpart to `backend-scripts.yml`'s unit tests, supabase-js pin guard or admit-manifest copy check, and does not run the SQL integration suite.
+Each workflow's own file lists its exact path filters. When a test starts reading a new path, add that path to its workflow's filters, on both triggers; `scripts/shared/workflow-detect-coverage.test.mjs` checks the known cases.
 
 ## Contributing
 
@@ -370,8 +419,8 @@ Further guidance: [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md).
 
 ## License
 
-See the repository-root [LICENSE](../LICENSE).
+Copyright (C) 2026 Nick Prokesch.
 
-The repository's own source is proprietary and confidential. Third-party dependencies remain
-under their own licenses, and `scripts/check-licenses.mjs` gates the tracked lockfiles in CI
-before any install runs.
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Affero General Public License as published by the Free Software Foundation, version 3 only.
+The full text is in [LICENSE](LICENSE). Third-party dependencies remain under their own licenses.

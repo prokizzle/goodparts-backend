@@ -94,9 +94,9 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
   [[ -z "${local_sha:-}" ]] && continue
   [[ "$local_sha" == "$ZERO" ]] && continue          # branch deletion: nothing to check
   if [[ "$remote_sha" == "$ZERO" || -z "${remote_sha:-}" ]]; then
-    # New branch on the remote: compare against master rather than the whole history.
-    base="$(git merge-base "$local_sha" origin/master 2>/dev/null \
-         || git merge-base "$local_sha" master 2>/dev/null || true)"
+    # New branch on the remote: compare against main rather than the whole history.
+    base="$(git merge-base "$local_sha" origin/main 2>/dev/null \
+         || git merge-base "$local_sha" main 2>/dev/null || true)"
     if [[ -z "$base" ]]; then
       # No visible common ancestor: shallow clone, unfetched refs, a non-origin remote,
       # or genuinely unrelated history. Must NOT fall through to `git diff <sha>` with a
@@ -104,7 +104,7 @@ while read -r local_ref local_sha _remote_ref remote_sha; do
       # after committing, so the diff comes back empty and every check is silently
       # skipped. Silence would read as success. Fail SAFE by verifying every tracked
       # path: over-checking costs time, under-checking ships unverified code.
-      verify_all_paths "$local_sha" "no merge base against master" "$local_ref"
+      verify_all_paths "$local_sha" "no merge base against main" "$local_ref"
       continue
     fi
     range="$base..$local_sha"
@@ -209,19 +209,19 @@ fi
 UNTRACKED_MIGRATIONS="$(git ls-files --others --exclude-standard -- 'supabase/migrations/*.sql' 2>/dev/null || true)"
 if touches '^supabase/migrations/' || [[ -n "$UNTRACKED_MIGRATIONS" ]]; then
   ran=1
-  # Fetch origin/master FIRST, and fail if that fetch fails (GOO-434). The hygiene
-  # check's ordering/collision comparison is against origin/master, and a stale local
+  # Fetch origin/main FIRST, and fail if that fetch fails (GOO-434). The hygiene
+  # check's ordering/collision comparison is against origin/main, and a stale local
   # ref makes it silently vacuous: incident 2 pushed a version that collided with a
-  # migration merged to master hours earlier, this hook said "all checks passed"
+  # migration merged to main hours earlier, this hook said "all checks passed"
   # against its old ref, and CI found the duplicate-key failure after the fact. A
   # passed-against-a-stale-ref result must not count as passed — and the push this
   # hook is guarding needs the same network the fetch does, so failing here does not
   # block anything the push itself could have done.
-  log "fetching origin/master so the hygiene comparison is against current state"
-  git fetch --quiet origin master \
-    || fail "could not fetch origin/master — the migration ordering check would run against a stale ref (GOO-434)"
+  log "fetching origin/main so the hygiene comparison is against current state"
+  git fetch --quiet origin main \
+    || fail "could not fetch origin/main — the migration ordering check would run against a stale ref (GOO-434)"
   log "checking migration hygiene (tracked, unique, in order, no version collisions)"
-  node scripts/check-migration-hygiene.mjs || fail "migration hygiene check failed"
+  node scripts/shared/check-migration-hygiene.mjs || fail "migration hygiene check failed"
 fi
 
 # --- migrations: Squawk on changed files only (mirrors migration-lint.yml) ----------

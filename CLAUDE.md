@@ -6,7 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-Paths below are relative to `backend/`. The workflows live at the repo root as `.github/workflows/backend-*.yml`.
+This repository is `goodparts-backend`, the shared backend for the sibling app repositories (`goodparts`, `goodparts-web`, `becomingone`, `simplerituals`, `roster`). Paths below are relative to its root. The workflows are `.github/workflows/ci.yml` (the unfiltered check) and the path-filtered `backend-*.yml`.
+
+Scripts live in `scripts/shared/`. Checks that read an app's copy of a contract find the apps as sibling checkouts: under `GOODPARTS_APPS_ROOT` when it is set, otherwise in the directory that holds this checkout (`scripts/shared/paths.mjs`). Without the checkout those tests skip with a message naming it, and the generators write only this repository's copies.
 
 Worker (`cd worker` first — all npm scripts are scoped there):
 
@@ -58,27 +60,28 @@ No workflow deploys edge functions (migrations auto-apply on merge; functions do
 Seed script and evals:
 
 ```bash
-node --test 'scripts/*.test.mjs'                     # what backend-scripts.yml runs
-node scripts/seed-becomingone-content.mjs            # dry run by default; --live to write
-node scripts/check-migration-hygiene.mjs             # no prod access: order, uniqueness, tracked
-node scripts/check-migration-drift.mjs --project-ref leedktubqleobkmejral  # needs SUPABASE_ACCESS_TOKEN; read-only endpoint
-node scripts/check-auth-drift.mjs                    # needs SUPABASE_ACCESS_TOKEN; GET only (GOO-922)
-node scripts/check-supabase-js-pins.mjs              # worker + app + every edge function pin the same supabase-js
+node --test 'scripts/shared/*.test.mjs'              # what ci.yml runs
+node scripts/shared/seed-becomingone-content.mjs            # dry run by default; --live to write
+node scripts/shared/check-migration-hygiene.mjs      # no prod access: order, uniqueness, tracked
+node scripts/shared/check-migration-drift.mjs --project-ref leedktubqleobkmejral  # needs SUPABASE_ACCESS_TOKEN; read-only endpoint
+node scripts/shared/check-auth-drift.mjs             # needs SUPABASE_ACCESS_TOKEN; GET only (GOO-922)
+node scripts/shared/check-supabase-js-pins.mjs       # worker, every edge function and each checked-out app pin the same supabase-js
+node scripts/shared/generate-app-contracts.mjs [--check]  # this repo's generated copies, plus each checked-out app's
 
 cd worker/evals && export AWS_PROFILE=bedrock
 npx promptfoo@latest eval                            # analyze-stage model comparison
 npx promptfoo@latest eval -c suggest-prompts.eval.yaml
 ```
 
-CI (`.github/workflows/` at the repo root): `backend-migration-lint.yml` (Squawk 2.62.0, changed migrations only), `backend-pgtap.yml` (Supabase CLI 2.113.0), `backend-worker.yml` (Node 24: `npm ci`, typecheck, Vitest, build), `backend-edge-functions.yml` (Deno 2.9.5: `deno check`, `deno lint`, `deno test -A`), `backend-worker-integration.yml` (`npm ci` + local Supabase Postgres, integration tests on worker or migration changes), `backend-scripts.yml` (`node --test scripts/*.test.mjs` + migration hygiene, filtered on every path its tests read), `backend-firebase.yml` (Node 22 for `firebase/`: `npm ci`, build, Vitest with coverage, the Firestore rules suite under the emulator; `firebase/README.md` has the deploy commands), and `backend-migration-drift.yml` (daily or manual, read-only, repo vs production). All on the **self-hosted** Linux pool, including `backend-pgtap.yml`, which starts Supabase on the runner pods' dind sidecar the same way `backend-worker-integration.yml` does. Nothing runs on GitHub-hosted runners: the org's hosted minutes are capped (GOO-583). None of these is a required check, so each one except `backend-migration-drift.yml` (schedule and manual dispatch only) is path-filtered on both pull requests and pushes (GOO-583). Check which workflows your change actually triggers before assuming it is covered, and when a test starts reading a new path, add that path to its workflow's filters.
+CI (`.github/workflows/`): `ci.yml` (every pull request and push to `main`, no path filter: the contract and generator checks, `node --test 'scripts/shared/*.test.mjs'`, migration hygiene, and Biome), `lint-workflows.yml` (actionlint), `backend-migration-lint.yml` (Squawk 2.62.0, changed migrations only), `backend-pgtap.yml` (Supabase CLI 2.113.0), `backend-worker.yml` (Node 24: `npm ci`, typecheck, Vitest, build), `backend-edge-functions.yml` (Deno 2.9.5: `deno check`, `deno lint`, `deno test -A`), `backend-worker-integration.yml` (`npm ci` + local Supabase Postgres, integration tests on worker or migration changes), `backend-firebase.yml` (Node 22 for `firebase/`: `npm ci`, build, Vitest with coverage, the Firestore rules suite under the emulator; `firebase/README.md` has the deploy commands), and `backend-migration-drift.yml` (daily or manual, read-only, repo vs production). All run on GitHub-hosted `ubuntu-latest`; `backend-pgtap.yml` and `backend-worker-integration.yml` start Supabase with the runner's Docker. The `backend-*` workflows except `backend-migration-drift.yml` (schedule and manual dispatch only) are path-filtered on both pull requests and pushes. Check which workflows your change actually triggers before assuming it is covered, and when a test starts reading a new path, add that path to its workflow's filters.
 
 **pgTAP and worker integration validate migrations against a throwaway local stack, which proves a migration is correct and never that it is deployed.** That distinction is GOO-347: production ran four migrations behind for five days with CI green throughout. `backend-migration-drift.yml` is the check that asks production; `docs/ci-migration-drift.md` covers which check fires when, and what to do about each.
 
-Deploying the worker to AWS (GOO-945), from `backend/`:
+Deploying the worker to AWS (GOO-945), from the repository root:
 
 ```bash
 export AWS_PROFILE=goodparts-worker-deploy   # role profile from worker/aws/README.md
-supabase link --project-ref leedktubqleobkmejral  # once; the deploy runs scripts/check-linked-project.mjs then `supabase db push --linked`
+supabase link --project-ref leedktubqleobkmejral  # once; the deploy runs scripts/shared/check-linked-project.mjs then `supabase db push --linked`
 ./worker/deploy-config.sh --dry-run  # verify account and public subnet; print the change set, then delete it
 ./worker/deploy.sh --dry-run
 ./worker/deploy.sh --prepare        # immutable image, native role and HTTPS; no queue consumer

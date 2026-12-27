@@ -2,7 +2,7 @@
 
 ## Project Overview
 
-This repository contains the Supabase backend and external TypeScript worker for Feeling Mindful / GoodParts. The database is the system of record: clients call Postgres RPCs, migrations define authorization and schema, and the worker drains PGMQ queues to run LLM-backed enrichment stages.
+This repository (`goodparts-backend`) contains the Supabase backend and external TypeScript worker shared by the GoodParts, BecomingOne, Simple Rituals and Roster apps, which live in sibling repositories (`goodparts`, `goodparts-web`, `becomingone`, `simplerituals`, `roster`). The database is the system of record: clients call Postgres RPCs, migrations define authorization and schema, and the worker drains PGMQ queues to run LLM-backed enrichment stages.
 
 Main components:
 
@@ -11,7 +11,10 @@ Main components:
 - `worker/`: Node.js 24 TypeScript worker that polls `entry_pipeline` and `post_enrichment`.
 - `worker/src/stages/`: individual pipeline stages.
 - `worker/evals/`: promptfoo evals for analyze-stage model and prompt changes.
-- `scripts/`: one-off and migration support scripts, currently BecomingOne Firestore-to-Supabase seeding.
+- `scripts/shared/`: contract generators and checks, migration hygiene and drift checks, operational scripts, and BecomingOne Firestore-to-Supabase seeding, with their `node:test` suites. `paths.mjs` finds sibling app checkouts (`GOODPARTS_APPS_ROOT`, else the directory holding this checkout).
+- `firebase/`: the Firebase project (Firestore rules and Cloud Functions).
+- `packages/`: `crisis-signal` and `test-lab-device`, the sources the sync scripts copy into the worker and the apps.
+- `docs/monorepo-context/`: the cross-app Context Mesh documents from the former monorepo, including compliance runbooks.
 - `context/`: Context Mesh documentation — intent, decisions, patterns, and evolution history for the existing system.
 
 Architecture summary:
@@ -44,7 +47,7 @@ The `@` prefix below is an agent-tooling reference convention (the form Claude C
 
 ## Setup Commands
 
-`.githooks/pre-push` is the standalone backend repository's hook and is **not wired up** in the monorepo (see the root `CLAUDE.md`). Do not set `core.hooksPath` for it; `README.md` explains why and lists what it checks. Run the commands under Testing Instructions for the paths you changed.
+`.githooks/pre-push` runs path-filtered local checks before a push; enable it with `git config core.hooksPath .githooks`. Run the commands under Testing Instructions for the paths you changed.
 
 Install worker dependencies:
 
@@ -151,7 +154,7 @@ npm run build
 Seed script tests:
 
 ```bash
-node --test scripts/seed-becomingone-content.test.mjs
+node --test scripts/shared/seed-becomingone-content.test.mjs
 ```
 
 Analyze-stage evals:
@@ -206,7 +209,7 @@ cd worker
 npm run build
 ```
 
-Worker code deployment, from `backend/` (see `worker/aws/README.md`):
+Worker code deployment, from the repository root (see `worker/aws/README.md`):
 
 ```bash
 ./worker/deploy.sh --prepare  # image, role and HTTPS preparation; no consumer
