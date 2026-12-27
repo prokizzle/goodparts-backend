@@ -552,9 +552,9 @@
 
 ## 2026-10-25 — Step 15's adoption gate, shortened for the solo beta (decision 031)
 
-- Decision 031, step 15: Nick amended the adoption gate. Production's accounts are his own, so the
+- Decision 031, step 15: Nick amended the adoption gate. Production's accounts are their own, so the
   gate is no longer 95% of active installs on a vault-reading bundle for 14 days. It is now:
-  GoodParts 1.0.4 out and running on each of his devices, then 48 hours with zero plaintext RPC
+  GoodParts 1.0.4 out and running on each of their devices, then 48 hours with zero plaintext RPC
   calls and table reads in the `pg_stat_statements` diff. M1's revokes may start after that; its
   other checks are unchanged. Docs only.
 - Refined 2026-10-28 with the M1 plan: M1 waits for BOTH conditions. (1) At least 48 hours have

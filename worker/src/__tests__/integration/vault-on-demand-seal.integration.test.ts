@@ -127,7 +127,7 @@ describeDb("the vault seals a row it needs before a name edit, never reading pla
     expect(openText(keys, { table: "parts", column: "name_aliases" }, created!.name_aliases_enc as Buffer)).toBe("[]");
 
     await call(vault.renamePart, confirmed.id, { name: "Plain Bramble Two" });
-    const other = await part("Plain Clover", { sealed: true });
+    const other = await part("Plain Thistle", { sealed: true });
     await call(vault.mergeParts, confirmed.id, { secondary_id: other });
 
     expect(logs).toEqual([]);
@@ -135,7 +135,7 @@ describeDb("the vault seals a row it needs before a name edit, never reading pla
     expect(merged?.name).toBe("Plain Bramble Two");
     expect(openText(keys, { table: "parts", column: "name" }, merged!.name_enc as Buffer)).toBe("Plain Bramble Two");
     const aliases = JSON.parse(openText(keys, { table: "parts", column: "name_aliases" }, merged!.name_aliases_enc as Buffer));
-    expect([...aliases].sort()).toEqual(["Plain Bramble", "Plain Clover"]);
+    expect([...aliases].sort()).toEqual(["Plain Bramble", "Plain Thistle"]);
   });
 
   it("confirms a suggestion the sweep has not reached, sealing it first", async () => {

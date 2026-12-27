@@ -246,11 +246,11 @@ select ok(
   'without the mark a partial sealed write keeps what it rewrote and loses the index it did not (rule A)');
 
 -- A plaintext merge drops the survivor's sealed name; its undo puts it back.
-select pg_temp.part('14', 'Plain Clover');
+select pg_temp.part('14', 'Plain Thistle');
 select pg_temp.seal_part('14', 141);
 select pg_temp.part('15', 'Plain Dill');
 select pg_temp.as_user();
-select public.merge_parts(pg_temp.pid('14'), pg_temp.pid('15'), 'Plain Clover New');
+select public.merge_parts(pg_temp.pid('14'), pg_temp.pid('15'), 'Plain Thistle New');
 reset role;
 select pg_temp.note_merges();
 select ok(
@@ -260,7 +260,7 @@ select pg_temp.as_user();
 select public.undo_merge((select id from _merges where primary_part_id = pg_temp.pid('14')));
 reset role;
 select ok(
-  (select name = 'Plain Clover' and name_enc = pg_temp.sealed(141) and name_bidx = pg_temp.bidx(141)
+  (select name = 'Plain Thistle' and name_enc = pg_temp.sealed(141) and name_bidx = pg_temp.bidx(141)
           and name_aliases_enc = pg_temp.sealed(142) and key_version = 1
      from public.parts where id = pg_temp.pid('14')),
   'its undo puts the sealed name forms back: they open to the name restored beside them');

@@ -314,7 +314,7 @@ point at — no longer holds.
 Two residues, both small and both stated rather than tidied away:
 
 1. **The owner's own three recordings stay in the program.** The opt-out is forward-looking
-   only. Those are the 2026-08-14..17 entries from `@prokes.ch`; no other account has ever
+   only. Those are the 2026-08-14..17 entries from the owner's own account; no other account has ever
    taken the audio path, so nothing belonging to a user is affected and no notice is owed.
 2. **It is still not assertable per request.** AssemblyAI's transcript API has no equivalent
    of the gateway's per-call ZDR option, so this remains the one guarantee in the table that

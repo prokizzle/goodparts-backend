@@ -19,7 +19,7 @@ export const SEED_PROMPT_COUNT = 4;
 
 /**
  * Verbatim from GOO-1115's pool, which Nick approved word for word on 2026-10-15. They show the
- * model the voice; do not reword them without his approval.
+ * model the voice; do not reword them without their approval.
  */
 export const SEED_EXAMPLES: readonly string[] = [
   "What's usually going on right before you get hard on yourself?",

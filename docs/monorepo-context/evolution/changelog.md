@@ -136,7 +136,7 @@
 
 - Direction from Nick, 2026-11-06: GoodParts, Simple Rituals, Shanks and BecomingOne are coming
   down, with the paid Apple Developer and Expo plans. The Roster stays as a local Xcode build
-  signed by his free Personal Team and installed on his phone. Decision 012.
+  signed by their free Personal Team and installed on their phone. Decision 012.
 - `apps/roster/app.config.js`: wraps `app.json`; `ROSTER_VARIANT=sideload` gives the build its
   own bundle id (`com.feelingmindful.roster.sideload`), no `appleTeamId`, EAS Update off, Private
   Cloud Compute off through the plugin option, and no Sentry config plugin. Unset, it returns
@@ -221,7 +221,7 @@
 ## 2026-11-06 — The Roster speaks: the drama-queen voice in every string and in the episode prompt (goodparts-9yfm)
 
 - New `apps/roster/src/copy/`: every user-facing string, one bundle per surface, in the voice Nick
-  set on 2026-11-05 (strings from his design on the bead). `src/onboarding/copy.ts` and
+  set on 2026-11-05 (strings from their design on the bead). `src/onboarding/copy.ts` and
   `src/paywall/copy.ts` are folded in; screens import `src/copy` and hold no prose.
 - `voice.ts` is the hard-limit check (nothing past "damn" or "hell", no body or health jokes,
   nothing explicit, never the word the voice is named after); `all-copy.test.ts` holds every
@@ -630,7 +630,7 @@
   when naming them would put someone at risk.
 - The runbook's publish SQL carries the same slot and a comment to delete it when unknown.
 - Nick approved the §2 copy on 2026-10-31, the neutral title and its opener included, so the
-  title line no longer says it awaits his review. Docs only.
+  title line no longer says it awaits their review. Docs only.
 
 ## 2026-10-30 — Where to send legal notices, with E-SIGN consent (GOO-914)
 
@@ -1832,7 +1832,7 @@
 - `context/compliance/breach-runbook.md`: Nick is the sole designated incident official (company
   of one; GOO-667 amendment, 2026-10-08). The backup-owner and escalation-channel placeholders
   are replaced by continuity controls: privacy@ must deliver to two destinations Nick controls
-  (not yet verified; Gap 4), Hermes watches it read-only and alerts him (task t_eb2d751a), and
+  (not yet verified; Gap 4), Hermes watches it read-only and alerts them (task t_eb2d751a), and
   Phase 1 records day 0 and the 60-day deadline the moment an incident is logged. Revisit when a
   second person joins.
 - Processor table and Gap 5: Vercel and Twilio were notified on 2026-10-07, and each row carries

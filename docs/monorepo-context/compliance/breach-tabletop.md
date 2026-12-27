@@ -54,7 +54,7 @@ States are unknown for most.
 - Is the CT AG notified? (Expected: yes if any CT resident might be affected; before or with
   individuals.)
 
-**Inject 4 (Day 4).** A detective calls Nick and asks him to hold notice for a week. Nothing in
+**Inject 4 (Day 4).** A detective calls Nick and asks them to hold notice for a week. Nothing in
 writing.
 
 - What do you record, and when does the hold end? (Expected: name, agency, date, request; ask for

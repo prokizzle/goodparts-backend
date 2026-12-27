@@ -105,8 +105,8 @@ replaces is a vendor's breach notice going unread while the 60-day clock runs. T
 cover it:
 
 1. **privacy@ cannot go unread.** It must deliver to at least two destinations Nick controls.
-   Verified 2026-10-08 (Hermes task t_eb2d751a): privacy@ is an alias on nick@feelingmindful.com
-   and a filter forwards it to nick@prokes.ch. A synthetic test mail reached both.
+   Verified 2026-10-08 (Hermes task t_eb2d751a): privacy@ is an alias on <owner work email>
+   and a filter forwards it to <owner personal email>. A synthetic test mail reached both.
 2. **privacy@ is watched.** Hermes monitors privacy@ read-only every 5 minutes and alerts Nick on
    Telegram on any vendor, breach or legal notice (watch d8fd2861ef55, live since 2026-10-08).
 3. **The deadline is tracked in writing.** Day 0 and the 60-day outer deadline go into the
@@ -985,7 +985,7 @@ by this change.
 9. **Apple private relay sender registration unverified.** Check before relying on email to
    Apple users (part of ticket 2).
 10. **Restricted incident store: closed (Nick, 2026-10-08).** Incident records live in a Google
-    Drive folder owned by nick@feelingmindful.com and shared with no one. Nothing goes in Linear.
+    Drive folder owned by <owner work email> and shared with no one. Nothing goes in Linear.
 11. **Unverified citations:** NRS 603A.040(2) exclusions; the CT text was checked against the
     Justia 2025 mirror plus official excerpts; the WA AG submission form URL; the CO subsection
     letters ((1)(e), (1)(g), (1)(h), (2)(c), (2)(d), (2)(f)) were read from the colorado.public.law

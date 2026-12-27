@@ -134,8 +134,8 @@ accounts.
 
 ## 2. Nick confirms the list
 
-Send Nick the count and the list through the coordinator. Go on only with the exact list he
-confirms. If he drops any id, delete it from the list, and add nothing.
+Send Nick the count and the list through the coordinator. Go on only with the exact list they
+confirm. If they drop any id, delete it from the list, and add nothing.
 
 ## 3. Delete through the normal account-delete path
 
