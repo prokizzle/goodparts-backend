@@ -1,6 +1,6 @@
 # Breach-notification runbook (GOO-903)
 
-> **Not legal advice.** Feeling Mindful Labs LLC has no counsel. This runbook is a
+> **Not legal advice.** Nick Prokesch has no counsel. This runbook is a
 > compliance-reviewer work product written under the role split Nick accepted: Claude checks the
 > statutes and builds the procedure, and Nick decides and signs. Wherever a provision can be read
 > more than one way, the runbook follows the **strictest** reading. Statute text was last checked

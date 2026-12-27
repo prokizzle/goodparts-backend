@@ -107,7 +107,7 @@ Send in at least 10-point type (CA). Subject line for email: **Notice of Data Br
 >
 > ## For More Information
 >
-> Feeling Mindful Labs LLC, [POSTAL ADDRESS].
+> Nick Prokesch, [POSTAL ADDRESS].
 >
 > - Call us free at **[TOLL-FREE NUMBER]**, [HOURS AND TIME ZONE], until at least [DATE + 90 DAYS].
 > - Email **privacy@feelingmindful.com**.
@@ -233,7 +233,7 @@ Send updates to ag.breach@ct.gov quoting the PR# case number.
 
 > **Re: Notice of data breach under Conn. Gen. Stat. § 36a-701b**
 >
-> Feeling Mindful Labs LLC, [ADDRESS], operator of [APP NAME], reports a breach of security
+> Nick Prokesch, [ADDRESS], operator of [APP NAME], reports a breach of security
 > affecting [NUMBER] Connecticut residents [or: "an estimated [NUMBER]; residence is unknown for
 > [NUMBER] people, who are included"].
 >
@@ -260,7 +260,7 @@ Update it when facts unknown at submission become known.
 
 > **Data breach notice under RCW 19.255.010(7)**
 >
-> Feeling Mindful Labs LLC, [ADDRESS], operator of [APP NAME].
+> Nick Prokesch, [ADDRESS], operator of [APP NAME].
 >
 > 1. **Number of Washington consumers affected:** [NUMBER, or "an estimated [NUMBER]"].
 > 2. **Types of personal information:** [CATEGORIES].
@@ -289,7 +289,7 @@ Required when notices at one time exceed: 1,000 (NRS 603A.220(6); 9 V.S.A. 2435(
 Com. Code 521.053(h)). Send to Equifax, Experian and TransUnion (confirm each agency's current
 breach-notification address). Do not send names or other personal information.
 
-> Feeling Mindful Labs LLC notifies you under [STATUTES] that on [DATE] it notified [NUMBER]
+> Nick Prokesch notifies you under [STATUTES] that on [DATE] it notified [NUMBER]
 > people of a breach of security. Notice was given by [METHODS] (distribution). A copy of the
 > notice is attached (content). Contact: privacy@feelingmindful.com, [PHONE].
 
@@ -301,9 +301,9 @@ individual notice.
 
 > **FOR IMMEDIATE RELEASE: [DATE]**
 >
-> **Feeling Mindful Labs notifies [APP NAME] users of a data breach**
+> **Nick Prokesch notifies [APP NAME] users of a data breach**
 >
-> Feeling Mindful Labs LLC, maker of the [APP NAME] app, is notifying people about a security
+> Nick Prokesch, maker of the [APP NAME] app, is notifying people about a security
 > problem that may have exposed their information.
 >
 > On [DATE OF DISCOVERY], the company learned that [ONE-SENTENCE DESCRIPTION]. Between [START]
@@ -332,7 +332,7 @@ Consumer Protection) and save every confirmation.
 
 > **Re: Notice under N.Y. Gen. Bus. Law § 899-aa(8)(a)**
 >
-> Feeling Mindful Labs LLC, [ADDRESS], operator of [APP NAME], reports a breach of the security
+> Nick Prokesch, [ADDRESS], operator of [APP NAME], reports a breach of the security
 > of the system affecting an estimated [NUMBER] New York residents [or: "[NUMBER] people whose
 > state of residence is unknown, all treated as possible New York residents"].
 >
@@ -359,7 +359,7 @@ V.S.A. 2435(b)(3)(B)(i)). It is confidential by statute ((b)(3)(B)(iv)). Use the
 form, https://ago.vermont.gov/form/vermont-state-security-breach-preliminary-reporting-form. If
 the breach date is unknown, send it as soon as it is known ((b)(3)(B)(iii)).
 
-> - **Entity:** Feeling Mindful Labs LLC, [ADDRESS]; type: other commercial.
+> - **Entity:** Nick Prokesch, [ADDRESS]; type: other commercial.
 > - **Submitted by:** [NAME], [TITLE], privacy@feelingmindful.com, [PHONE].
 > - **Breach occurred:** [DATE OR "unknown; will follow"]. **Breach discovered:** [DAY 0].
 > - **Description:** [TWO OR THREE SENTENCES: what was exposed (categories only), how, and that
@@ -415,7 +415,7 @@ Required if **500 or more** Coloradans are affected; due **no later than day 30*
 6-1-716(2)(f)). Use https://coag.gov/data-breach-notification-report-form. The form asks for the
 breach dates and the date of determination; give day 0 as the date of determination.
 
-> Feeling Mindful Labs LLC, [ADDRESS], operator of [APP NAME]: [NUMBER] Colorado residents;
+> Nick Prokesch, [ADDRESS], operator of [APP NAME]: [NUMBER] Colorado residents;
 > breach [DATE OR RANGE]; determined [DAY 0]; information involved [CATEGORIES]; notice to
 > residents [DATE, METHODS]; contact [NAME], privacy@feelingmindful.com, [PHONE].
 
