@@ -2,6 +2,7 @@
   "name": "simplerituals-functions",
   "version": "1.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "description": "The simplerituals Firebase functions codebase: Apple revocation and auth-delete Firestore cleanup for Simple Rituals account deletion.",
   "main": "lib/index.js",
   "scripts": {
