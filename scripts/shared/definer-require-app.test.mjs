@@ -24,8 +24,8 @@ import { readMigrations } from './sql-definitions.mjs';
  * It also holds the guard migration's own target list to the classes the pgTAP test pins.
  */
 
-const MIGRATIONS = new URL('../supabase/migrations/', import.meta.url);
-const COVERAGE_TEST = new URL('../supabase/tests/definer_require_app_coverage_test.sql', import.meta.url);
+const MIGRATIONS = new URL('../../supabase/migrations/', import.meta.url);
+const COVERAGE_TEST = new URL('../../supabase/tests/definer_require_app_coverage_test.sql', import.meta.url);
 // Found by name, not by version: the version is renumbered to the next free slot when the branch
 // is rebased onto main, and a pinned version would then fail as missing.
 const GUARD_SUFFIX = '_definer_functions_require_app.sql';

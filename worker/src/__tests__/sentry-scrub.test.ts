@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { Breadcrumb, Event } from "@sentry/node";
 import { describe, expect, it } from "vitest";
 import {
@@ -588,12 +588,21 @@ describe("worker-specific error text", () => {
   });
 });
 
-describe("parity with the app's scrubber (GOO-865)", () => {
-  // No shared package in this monorepo, so the app keeps its own copy of the scrubber. The
-  // denylists are the part that must not drift: a key the app filters, the worker must too.
-  const APP_POLICY = join(import.meta.dirname, "../../../../apps/goodparts/src/services/sentryScrubPolicy.ts");
+// The goodparts app is its own repository, checked out beside this one or under
+// GOODPARTS_APPS_ROOT (scripts/shared/paths.mjs). Without it the parity checks skip.
+const APPS_ROOT = process.env.GOODPARTS_APPS_ROOT
+  ? resolve(process.env.GOODPARTS_APPS_ROOT)
+  : resolve(import.meta.dirname, "../../../..");
+const APP_DIR = join(APPS_ROOT, "goodparts");
+const HAS_APP = existsSync(join(APP_DIR, "package.json"));
+
+describe.skipIf(!HAS_APP)("parity with the app's scrubber (GOO-865)", () => {
+  // No shared package between the two repositories, so the app keeps its own copy of the
+  // scrubber. The denylists are the part that must not drift: a key the app filters, the worker
+  // must too.
+  const APP_POLICY = join(APP_DIR, "src/services/sentryScrubPolicy.ts");
   const WORKER_POLICY = join(import.meta.dirname, "../sentry-scrub-policy.ts");
-  const APP_SCRUBBER = join(import.meta.dirname, "../../../../apps/goodparts/src/services/sentryScrub.ts");
+  const APP_SCRUBBER = join(APP_DIR, "src/services/sentryScrub.ts");
   const WORKER_SCRUBBER = join(import.meta.dirname, "../sentry-scrub.ts");
 
   function listAfter(source: string, marker: string): string[] {

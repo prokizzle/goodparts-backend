@@ -594,7 +594,7 @@ test('compareToManifest treats a manifest with no codes object as unusable', () 
 
 // --- GOO-786: the letter doors are covered ------------------------------------------------
 
-const LETTER_MIGRATION = new URL('../supabase/migrations/20260930000001_entry_letter_addressee.sql', import.meta.url);
+const LETTER_MIGRATION = new URL('../../supabase/migrations/20260930000001_entry_letter_addressee.sql', import.meta.url);
 
 test('the letter migration raises only the five letter codes, all from assert_letter_addressee', async () => {
   const { readFileSync } = await import('node:fs');
@@ -620,7 +620,7 @@ test('compareToManifest FAILS when assert_letter_addressee gains a raise nobody 
   );
   assert.notEqual(withNewRaise, letterSql);
   const manifest = JSON.parse(
-    readFileSync(new URL('../supabase/manifests/admit-rejection-codes.json', import.meta.url), 'utf8'),
+    readFileSync(new URL('../../supabase/manifests/admit-rejection-codes.json', import.meta.url), 'utf8'),
   );
   const { missing } = compareToManifest(codesOf(withNewRaise), manifest);
   assert.deepEqual(missing, ['letter_addressee_archived (sqlstate 22023, raised in assert_letter_addressee)']);

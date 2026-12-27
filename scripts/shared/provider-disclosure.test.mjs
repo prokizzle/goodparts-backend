@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { appUrl, skipUnlessApps } from './paths.mjs';
 
 /**
  * The published privacy policy must name the processors that actually receive journal text.
@@ -21,29 +22,33 @@ import { existsSync, readFileSync } from 'node:fs';
  * other, so the inventory and the routes cannot drift apart again.
  */
 
-const GATEWAY = new URL('../worker/src/llm/gateway.ts', import.meta.url);
-const CONSUMER_HEALTH_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/consumer-health-privacy/page.tsx', import.meta.url);
+const GATEWAY = new URL('../../worker/src/llm/gateway.ts', import.meta.url);
+const CONSUMER_HEALTH_PAGE = appUrl('goodparts-web', 'src/app/(marketing)/consumer-health-privacy/page.tsx');
 /** The edge functions that call Bedrock (GOO-873), by the file holding the model call. */
 const BEDROCK_EDGE_FUNCTIONS = [
-  new URL('../supabase/functions/embed-query/handler.ts', import.meta.url),
-  new URL('../supabase/functions/suggest-part-names/handler.ts', import.meta.url),
+  new URL('../../supabase/functions/embed-query/handler.ts', import.meta.url),
+  new URL('../../supabase/functions/suggest-part-names/handler.ts', import.meta.url),
   // recall-answer (GOO-788) keeps its model call in compose.ts, beside its handler.
-  new URL('../supabase/functions/recall-answer/compose.ts', import.meta.url),
+  new URL('../../supabase/functions/recall-answer/compose.ts', import.meta.url),
 ];
 const BEDROCK_HOST = 'bedrock-runtime.us-east-1.amazonaws.com';
 /** Since goodparts-2td the edges hand their model calls to the worker's LLM proxy, our own host. */
 const WORKER_LLM_HOST = 'worker.goodparts.ai';
-const LLM_PROXY = new URL('../worker/src/llm-proxy/handler.ts', import.meta.url);
-const PRIVACY_PAGE = new URL('../../apps/goodparts-web/src/app/(marketing)/privacy/page.tsx', import.meta.url);
+const LLM_PROXY = new URL('../../worker/src/llm-proxy/handler.ts', import.meta.url);
+const PRIVACY_PAGE = appUrl('goodparts-web', 'src/app/(marketing)/privacy/page.tsx');
 
-const INVENTORY = new URL('../../apps/goodparts-web/src/lib/subprocessors.json', import.meta.url);
+const INVENTORY = appUrl('goodparts-web', 'src/lib/subprocessors.json');
 const read = (url) => readFileSync(url, 'utf8');
-const inventory = JSON.parse(read(INVENTORY));
+// The inventory and the privacy pages live in the goodparts-web repo (paths.mjs). Without that
+// checkout the tests that read them skip, and the worker and edge checks still run.
+const SKIP_WEB = skipUnlessApps('goodparts-web');
+const inventory = SKIP_WEB ? {} : JSON.parse(read(INVENTORY));
 
 test('the worker has no gateway adapter, so no gateway provider allowlist exists to disclose', () => {
   // GOO-887. The allowlist lived in the gateway adapter; with the adapter gone there is no
   // provider set to reconcile, and the inventory must not keep publishing one.
   assert.equal(existsSync(GATEWAY), false, 'worker/src/llm/gateway.ts is back; it needs decision 005 and a disclosure review');
+  // The inventory half needs the goodparts-web checkout; `inventory` is empty without it.
   for (const key of ['gatewayProviders', 'gatewayData', 'gatewayRouting']) {
     assert.equal(key in inventory, false, `subprocessors.json still publishes ${key}`);
   }
@@ -81,11 +86,11 @@ test('the worker\'s LLM proxy sends the edges\' calls to Bedrock in us-east-1 an
   const proxy = read(LLM_PROXY);
   assert.match(proxy, /import \{ BEDROCK_OPENAI_BASE_URL, BEDROCK_ORIGIN \} from "\.\.\/llm\/bedrock\.ts";/);
   assert.equal([...proxy.matchAll(/https?:\/\/[\w.-]+/g)].length, 0, 'the proxy names a URL of its own');
-  const adapter = read(new URL('../worker/src/llm/bedrock.ts', import.meta.url));
+  const adapter = read(new URL('../../worker/src/llm/bedrock.ts', import.meta.url));
   assert.ok(adapter.includes(`export const BEDROCK_HOST = "${BEDROCK_HOST}";`));
 });
 
-test('the published inventory names Amazon Bedrock for what the edge functions send it', () => {
+test('the published inventory names Amazon Bedrock for what the edge functions send it', { skip: SKIP_WEB }, () => {
   // GOO-873. Journal-derived text (part quotes, recall evidence) and search phrases reach
   // Amazon Bedrock from the three edge functions, not AI Gateway. The inventory has to name
   // that recipient and stop attributing search phrases to the gateway's providers.
@@ -98,7 +103,7 @@ test('the published inventory names Amazon Bedrock for what the edge functions s
   assert.doesNotMatch(vercel.data, /search phrases sent through AI Gateway/i);
 });
 
-test('no inventory entry describes AI Gateway as a route or a fallback for our AI processing', () => {
+test('no inventory entry describes AI Gateway as a route or a fallback for our AI processing', { skip: SKIP_WEB }, () => {
   // GOO-887. The key is revoked and unmounted, so a sentence offering AI Gateway as a fallback
   // (or as where inference runs) would publish a recipient that no longer exists. GOO-862
   // rewrote the Vercel entry, so it is no longer excluded.
@@ -108,7 +113,7 @@ test('no inventory entry describes AI Gateway as a route or a fallback for our A
   }
 });
 
-test('the recipient inventory has a review date and describes data and purposes', () => {
+test('the recipient inventory has a review date and describes data and purposes', { skip: SKIP_WEB }, () => {
   assert.match(inventory.lastReviewed, /^\d{4}-\d{2}-\d{2}$/);
   assert.equal(new Date(inventory.lastReviewed).toISOString().slice(0, 10), inventory.lastReviewed);
   assert.ok(inventory.services.length > 0);
@@ -120,7 +125,7 @@ test('the recipient inventory has a review date and describes data and purposes'
   }
 });
 
-test('the privacy page renders the maintained inventory and review date', () => {
+test('the privacy page renders the maintained inventory and review date', { skip: SKIP_WEB }, () => {
   const page = read(PRIVACY_PAGE);
   assert.match(page, /import subprocessors from "@\/lib\/subprocessors\.json"/);
   for (const expression of [
@@ -129,7 +134,7 @@ test('the privacy page renders the maintained inventory and review date', () => 
   ]) assert.ok(page.includes(expression), `privacy page stopped rendering ${expression}`);
 });
 
-test('neither privacy page renders an AI Gateway provider section any more', () => {
+test('neither privacy page renders an AI Gateway provider section any more', { skip: SKIP_WEB }, () => {
   // GOO-887. The "AI Gateway Inference Providers (Fallback Only)" list and its two paragraphs
   // went with the inventory keys they rendered.
   for (const url of [PRIVACY_PAGE, CONSUMER_HEALTH_PAGE]) {
@@ -144,14 +149,14 @@ test('neither privacy page renders an AI Gateway provider section any more', () 
 test('the worker can be configured for exactly one route: Bedrock', () => {
   // GOO-864 removed OpenRouter, GOO-872 added Bedrock in us-east-1, and GOO-887 retired the
   // gateway. A route added needs a disclosure review first, and this is where that shows up.
-  const deployment = JSON.parse(read(new URL('../worker/aws/runtime.json', import.meta.url)));
+  const deployment = JSON.parse(read(new URL('../../worker/aws/runtime.json', import.meta.url)));
   assert.equal(deployment.environment.LLM_PROVIDER, 'bedrock', 'AWS runtime must use only Bedrock');
   assert.doesNotMatch(JSON.stringify(deployment), /OPENROUTER|AI_GATEWAY_|ai-gateway\.vercel\.sh/i,
     'a new provider credential requires recipient-inventory review');
-  assert.equal(existsSync(new URL('../worker/src/llm/openrouter.ts', import.meta.url)), false,
+  assert.equal(existsSync(new URL('../../worker/src/llm/openrouter.ts', import.meta.url)), false,
     'a second LLM adapter needs a disclosure review (decision 005)');
   assert.equal(existsSync(GATEWAY), false, 'a second LLM adapter needs a disclosure review (decision 005)');
-  const factory = read(new URL('../worker/src/llm/factory.ts', import.meta.url));
+  const factory = read(new URL('../../worker/src/llm/factory.ts', import.meta.url));
   assert.match(factory, /return createHttpLlmPort\(bedrockAdapterConfig\);/);
   assert.equal((factory.match(/createHttpLlmPort\(/g) ?? []).length, 1,
     'the factory builds exactly one adapter: Bedrock');
@@ -161,7 +166,7 @@ test('the worker can be configured for exactly one route: Bedrock', () => {
 test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing else', () => {
   // GOO-945. Journal text leaves the worker for one AWS host. The instance-role
   // metadata service carries credentials, never journal text.
-  const adapter = read(new URL('../worker/src/llm/bedrock.ts', import.meta.url));
+  const adapter = read(new URL('../../worker/src/llm/bedrock.ts', import.meta.url));
   assert.ok(adapter.includes(`export const BEDROCK_HOST = "${BEDROCK_HOST}";`), 'worker bedrock.ts host');
   assert.match(adapter, /url\.host !== BEDROCK_HOST/, 'worker bedrock.ts no longer pins the signing host');
   const allowed = new Set([
@@ -169,7 +174,7 @@ test('the worker\'s Bedrock adapter reaches Bedrock in us-east-1 and nothing els
     'http://internal.amazon.com',
   ]);
   for (const file of ['bedrock.ts', 'aws-credentials.ts', 'aws-sigv4.ts']) {
-    const text = read(new URL(`../worker/src/llm/${file}`, import.meta.url));
+    const text = read(new URL(`../../worker/src/llm/${file}`, import.meta.url));
     for (const [url] of text.matchAll(/https?:\/\/[\w.-]+/g)) {
       assert.ok(allowed.has(url), `worker/src/llm/${file} names ${url}; a new recipient needs a disclosure review`);
     }
@@ -231,18 +236,18 @@ export function bedrockRouteDisclosureGaps(deployment, inventoryJson) {
   ].filter(([pattern]) => !sentences.some((sentence) => pattern.test(sentence))).map(([, label]) => label);
 }
 
-test('switching the worker to Bedrock needs the inventory to cover journal analysis there', () => {
+test('switching the worker to Bedrock needs the inventory to cover journal analysis there', { skip: SKIP_WEB }, () => {
   // GOO-875 flips LLM_PROVIDER. Until the Amazon Bedrock entry names background journal
   // analysis and embeddings, that flip fails here, so the disclosure cannot trail the routing.
-  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
+  const deployment = read(new URL('../../worker/service.yaml', import.meta.url));
   assert.deepEqual(bedrockRouteDisclosureGaps(deployment, inventory), [],
     'the Bedrock entry must cover journal text, background analysis and embeddings before the worker routes to it');
 });
 
-test('the published inventory already covers the GOO-875 cut-over (simulated flip)', () => {
+test('the published inventory already covers the GOO-875 cut-over (simulated flip)', { skip: SKIP_WEB }, () => {
   // GOO-885. The cut-over must not wait on a disclosure edit, so the flip is simulated here
   // against the real inventory without touching service.yaml.
-  const deployment = read(new URL('../worker/service.yaml', import.meta.url));
+  const deployment = read(new URL('../../worker/service.yaml', import.meta.url));
   const flipped = cutOverDeployment(deployment);
   if (!routesWorkerToBedrock(deployment)) {
     assert.notEqual(flipped, deployment, 'service.yaml no longer carries the commented cut-over block to simulate');
@@ -251,19 +256,19 @@ test('the published inventory already covers the GOO-875 cut-over (simulated fli
   assert.deepEqual(bedrockRouteDisclosureGaps(flipped, inventory), []);
 });
 
-test('the simulated flip is a no-op once service.yaml really routes to Bedrock', () => {
+test('the simulated flip is a no-op once service.yaml really routes to Bedrock', { skip: SKIP_WEB }, () => {
   // GOO-875 uncomments the block itself; the simulated-flip test must keep passing then.
-  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  const live = read(new URL('../../worker/service.yaml', import.meta.url));
   const reallyFlipped = simulateBedrockCutOver(live);
   assert.ok(routesWorkerToBedrock(reallyFlipped));
   assert.equal(cutOverDeployment(reallyFlipped), reallyFlipped);
   assert.deepEqual(bedrockRouteDisclosureGaps(cutOverDeployment(reallyFlipped), inventory), []);
 });
 
-test('the interim "either route" wording goes when the worker routes to Bedrock', () => {
+test('the interim "either route" wording goes when the worker routes to Bedrock', { skip: SKIP_WEB }, () => {
   // GOO-885 review. The purpose says the move is under way; once service.yaml flips, that
   // sentence is stale and this fails until it is edited with the flip.
-  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  const live = read(new URL('../../worker/service.yaml', import.meta.url));
   assert.deepEqual(staleCutOverWording(live, inventory), []);
   // GOO-875 flipped service.yaml and removed the sentence, so the live inventory no longer shows
   // the guard biting. The pre-flip wording, held as a fixture, still has to be refused.
@@ -278,11 +283,11 @@ test('the interim "either route" wording goes when the worker routes to Bedrock'
     'the guard should bite on the interim wording once the worker routes to Bedrock');
 });
 
-test('the gateway key is unmounted, so the inventory carries no AI Gateway fallback', () => {
+test('the gateway key is unmounted, so the inventory carries no AI Gateway fallback', { skip: SKIP_WEB }, () => {
   // GOO-875 kept the key mounted for a two-week rollback and published the fallback; GOO-887
   // revoked it, unmounted it and removed that disclosure. Both halves are held together: a key
   // mounted again fails above, and a fallback sentence published again fails here.
-  const live = read(new URL('../worker/service.yaml', import.meta.url));
+  const live = read(new URL('../../worker/service.yaml', import.meta.url));
   assert.ok(routesWorkerToBedrock(live));
   assert.doesNotMatch(live, /- name: AI_GATEWAY_API_KEY\n/);
   const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
@@ -293,7 +298,7 @@ test('the gateway key is unmounted, so the inventory carries no AI Gateway fallb
 
 test('a simulated flip fails while the Bedrock entry names only the edge functions\' traffic', () => {
   // The guard has to bite: the pre-GOO-885 wording (edge-function traffic only) is refused.
-  const flipped = simulateBedrockCutOver(read(new URL('../worker/service.yaml', import.meta.url)));
+  const flipped = simulateBedrockCutOver(read(new URL('../../worker/service.yaml', import.meta.url)));
   const narrow = {
     services: [{
       name: 'Amazon Web Services (Amazon Bedrock, US East)',
@@ -314,7 +319,7 @@ test('a simulated flip fails while the Bedrock entry names only the edge functio
   assert.deepEqual(bedrockRouteDisclosureGaps(flipped, denied), ['journal text', 'background journal analysis', 'embeddings']);
 });
 
-test('the Amazon Bedrock entry states the reviewed account controls and the models in use', () => {
+test('the Amazon Bedrock entry states the reviewed account controls and the models in use', { skip: SKIP_WEB }, () => {
   // GOO-885. Region, retention, logging and training are account facts (verified read-only
   // against the AWS account on 2026-10-01); the model list is held to the code here.
   const bedrock = inventory.services.find(({ name }) => /Amazon Bedrock/.test(name));
@@ -327,7 +332,7 @@ test('the Amazon Bedrock entry states the reviewed account controls and the mode
   // and embeddings use the raw transcript when cleaning did not run.
   assert.match(bedrock.data, /context derived from your journal/);
   assert.match(bedrock.data, /whole journal transcripts \(cleaned where available\)/);
-  const config = read(new URL('../worker/src/config.ts', import.meta.url));
+  const config = read(new URL('../../worker/src/config.ts', import.meta.url));
   const models = {
     'deepseek.v3.2': 'DeepSeek V3.2',
     'qwen.qwen3-next-80b-a3b': 'Qwen3 Next',
@@ -340,12 +345,12 @@ test('the Amazon Bedrock entry states the reviewed account controls and the mode
   for (const name of Object.values(models)) assert.ok(text.includes(name), `the Bedrock entry should name ${name}`);
 });
 
-test('the Expo entry says what a completion push actually carries', () => {
+test('the Expo entry says what a completion push actually carries', { skip: SKIP_WEB }, () => {
   // GOO-876. Every completion push is relayed through exp.host, and since GOO-866 its data
   // is the outcome alone. The inventory has to name the generic copy the worker sends, and
   // must not claim (or, after a regression, quietly omit) more than that: if push.ts starts
   // sending an entry reference again, this fails until the disclosure is reviewed.
-  const push = read(new URL('../worker/src/push.ts', import.meta.url));
+  const push = read(new URL('../../worker/src/push.ts', import.meta.url));
   const expo = inventory.services.find(({ name }) => name === 'Expo');
   assert.ok(expo, 'Expo relays every completion push and must be listed as a recipient');
 

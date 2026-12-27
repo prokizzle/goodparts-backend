@@ -30,7 +30,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseToml } from './toml-config.mjs';
 
-const DEFAULT_CONFIG = fileURLToPath(new URL('../supabase/config.toml', import.meta.url));
+const DEFAULT_CONFIG = fileURLToPath(new URL('../../supabase/config.toml', import.meta.url));
 
 const isRemotes = (segments) => segments[0]?.toLowerCase() === 'remotes';
 

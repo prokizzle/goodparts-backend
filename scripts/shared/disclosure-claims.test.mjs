@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { appUrl, repoUrl, skipUnlessApps } from './paths.mjs';
 
 /**
  * Recipient-entry claims that can be checked against code (GOO-868, from the GOO-666 processor
@@ -15,17 +16,28 @@ import { existsSync, readFileSync } from 'node:fs';
  * AssemblyAI training opt-out, Sentry's server-side scrubbing) are not checked here.
  */
 
-const ROOT = new URL('../../', import.meta.url);
-const read = (path) => readFileSync(new URL(path, ROOT), 'utf8');
+// Paths keep their monorepo spelling: backend/<x> is this repository, apps/<app>/<x> a sibling
+// app checkout (paths.mjs). A test that reads an app that is not checked out skips.
+const resolve = (path) => {
+  if (path.startsWith('backend/')) return repoUrl(path.slice('backend/'.length));
+  const app = /^apps\/([^/]+)\/(.*)$/.exec(path);
+  assert.ok(app, `unexpected path ${path}`);
+  return appUrl(app[1], app[2]);
+};
+const read = (path) => readFileSync(resolve(path), 'utf8');
 const WEB = 'apps/goodparts-web/src/';
-const inventory = JSON.parse(read(`${WEB}lib/subprocessors.json`));
+let inventoryCache;
+const inventory = () => {
+  inventoryCache ??= JSON.parse(read(`${WEB}lib/subprocessors.json`));
+  return inventoryCache;
+};
 const entry = (pattern) => {
-  const found = inventory.services.find(({ name }) => pattern.test(name));
+  const found = inventory().services.find(({ name }) => pattern.test(name));
   assert.ok(found, `subprocessors.json has no entry matching ${pattern}`);
   return { ...found, text: `${found.data} ${found.purpose}` };
 };
 
-test('the Sentry entry matches the app and worker SDK configuration', () => {
+test('the Sentry entry matches the app and worker SDK configuration', { skip: skipUnlessApps('goodparts', 'goodparts-web') }, () => {
   const sentry = entry(/^Sentry$/);
   const layout = read('apps/goodparts/app/_layout.tsx');
   const appConfig = read('apps/goodparts/src/services/sentry.ts');
@@ -70,7 +82,7 @@ test('the Sentry entry matches the app and worker SDK configuration', () => {
   assert.match(sentry.purpose, /the app and worker remove fields that can hold journal content/);
 });
 
-test('the Apple entry names the Live Activity push the worker sends to APNs directly', () => {
+test('the Apple entry names the Live Activity push the worker sends to APNs directly', { skip: skipUnlessApps('goodparts-web') }, () => {
   const apple = entry(/Apple Push Notification service/);
   const apns = read('backend/worker/src/apns.ts');
   assert.match(apns, /export const APNS_HOST = "api\.push\.apple\.com";/);
@@ -85,7 +97,7 @@ test('the Apple entry names the Live Activity push the worker sends to APNs dire
     'the Live Activity content state carries more than a label and progress; review the Apple entry');
 });
 
-test('the RevenueCat entry names the email and Stripe used by web billing', () => {
+test('the RevenueCat entry names the email and Stripe used by web billing', { skip: skipUnlessApps('goodparts-web') }, () => {
   const billing = entry(/RevenueCat/);
   // The /upgrade page that sent the email went with the closed site (goodparts-suaz); the policy
   // keeps describing what applied.
@@ -95,7 +107,7 @@ test('the RevenueCat entry names the email and Stripe used by web billing', () =
   assert.match(read(`${WEB}app/(marketing)/privacy/page.tsx`), /RevenueCat Web Billing, with Stripe as its payment processor/);
 });
 
-test('the AssemblyAI entry matches the endpoint and the deletion the code performs', () => {
+test('the AssemblyAI entry matches the endpoint and the deletion the code performs', { skip: skipUnlessApps('goodparts-web') }, () => {
   const assembly = entry(/^AssemblyAI/);
   const edge = read('backend/supabase/functions/transcribe/handler.ts');
   const worker = read('backend/worker/src/assemblyai.ts');
@@ -114,7 +126,7 @@ test('the AssemblyAI entry matches the endpoint and the deletion the code perfor
   assert.doesNotMatch(assembly.text, /do not permit training/);
 });
 
-test('the pages state the database backup window and keep the six-month ceiling', () => {
+test('the pages state the database backup window and keep the six-month ceiling', { skip: skipUnlessApps('goodparts-web') }, () => {
   const supabase = entry(/^Supabase$/);
   const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
   const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
@@ -157,7 +169,7 @@ test('account deletion reaches RevenueCat through the v2 customer delete, wired 
   assert.ok(preflight.includes('/^proj[0-9a-f]+$/'), 'AWS deployment must check the same project id rule');
 });
 
-test('the Supabase entry no longer describes AI assistant opt-ins that are off', () => {
+test('the Supabase entry no longer describes AI assistant opt-ins that are off', { skip: skipUnlessApps('goodparts-web') }, () => {
   // GOO-862 gate, item 5: get_organization returned opt_in_tags [] on 2026-10-01, so the
   // sentence saying the dashboard AI assistant was enabled over-disclosed. Re-enabling an opt-in
   // needs this entry to say so again.
@@ -165,7 +177,7 @@ test('the Supabase entry no longer describes AI assistant opt-ins that are off',
   assert.doesNotMatch(supabase.text, /AI assistant|to OpenAI/);
 });
 
-test('the RevenueCat retention wording matches the customer delete on account deletion', () => {
+test('the RevenueCat retention wording matches the customer delete on account deletion', { skip: skipUnlessApps('goodparts-web') }, () => {
   // GOO-883 deletes the RevenueCat customer through the v2 API (asserted above), so no page may
   // say RevenueCat keeps the subscription records; Stripe and the stores still keep theirs.
   const billing = entry(/RevenueCat/);
@@ -186,7 +198,7 @@ test('the RevenueCat retention wording matches the customer delete on account de
   assert.match(health, /we delete the RevenueCat customer record/);
 });
 
-test('the PostHog entry matches decision 032 and what reaches PostHog today', () => {
+test('the PostHog entry matches decision 032 and what reaches PostHog today', { skip: skipUnlessApps('goodparts', 'goodparts-web') }, () => {
   // GOO-862 gate, item 6b: the worker sends PostHog person deletions, so PostHog is a recipient
   // and must be named. Each claim in the entry is held to the code that makes it true.
   const posthog = entry(/^PostHog$/);
@@ -229,7 +241,7 @@ test('the PostHog entry matches decision 032 and what reaches PostHog today', ()
   assert.doesNotMatch(posthog.text, /\bDPA\b|data processing (?:agreement|addendum)/i);
 });
 
-test('while the ChatGPT connector is off, the inventory and pages say so and its routes are gone', () => {
+test('while the ChatGPT connector is off, the inventory and pages say so and its routes are gone', { skip: skipUnlessApps('goodparts-web') }, () => {
   // GOO-862 gate: Vercel's terms prohibit sensitive data in Customer Data, so the connector is
   // dark (MCP_CONNECTOR_ENABLED unset) and nothing published may say journal data flows through
   // Vercel. The disclosure and the default-off gate are held together.
@@ -240,8 +252,8 @@ test('while the ChatGPT connector is off, the inventory and pages say so and its
   assert.match(entry(/^OpenAI ChatGPT$/).data, /^Nothing while the ChatGPT connector is unavailable\./);
 
   // goodparts-suaz removed the connector: no /mcp or OAuth metadata route is left to serve it.
-  assert.ok(!existsSync(new URL(`${WEB}app/mcp/route.ts`, ROOT)), 'the MCP route is back; restore the connector gate checks');
-  assert.ok(!existsSync(new URL(`${WEB}app/.well-known/oauth-protected-resource/route.ts`, ROOT)), 'the OAuth metadata route is back');
+  assert.ok(!existsSync(resolve(`${WEB}app/mcp/route.ts`)), 'the MCP route is back; restore the connector gate checks');
+  assert.ok(!existsSync(resolve(`${WEB}app/.well-known/oauth-protected-resource/route.ts`)), 'the OAuth metadata route is back');
 
   const privacy = read(`${WEB}app/(marketing)/privacy/page.tsx`).replace(/\s+/g, ' ');
   const health = read(`${WEB}app/(marketing)/consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');

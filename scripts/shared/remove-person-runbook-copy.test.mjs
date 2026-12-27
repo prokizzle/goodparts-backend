@@ -1,13 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { appUrl, skipUnlessApps } from './paths.mjs';
 
 // GOO-1040: ops runs the runbook's remove-a-person block on production journal data, and
 // remove_person_runbook_test.sql proves a copy of it. This holds the copy to the runbook, so an
 // edit to either one alone fails here instead of leaving ops with SQL no test ran.
 
-const RUNBOOK = new URL('../../apps/goodparts-web/GOO-654-LAUNCH.md', import.meta.url);
-const PGTAP = new URL('../supabase/tests/remove_person_runbook_test.sql', import.meta.url);
+const RUNBOOK = appUrl('goodparts-web', 'GOO-654-LAUNCH.md');
+const PGTAP = new URL('../../supabase/tests/remove_person_runbook_test.sql', import.meta.url);
 const SECTION = '**Removing a person on a request (GOO-1040).**';
 const COPY_START = '-- ---- The runbook block, as written';
 const COPY_END = '-- ---- End of the runbook block';
@@ -46,13 +47,13 @@ function pgtapCopy(sqlFile) {
   return sqlFile.slice(sqlFile.indexOf('\n', start) + 1, end).trim();
 }
 
-test('the pgTAP test runs the runbook remove-a-person block as written', () => {
+test('the pgTAP test runs the runbook remove-a-person block as written', { skip: skipUnlessApps('goodparts-web') }, () => {
   const expected = expectedCopy(runbookBlock(readFileSync(RUNBOOK, 'utf8')));
   assert.equal(pgtapCopy(readFileSync(PGTAP, 'utf8')), expected,
-    'change apps/goodparts-web/GOO-654-LAUNCH.md and remove_person_runbook_test.sql together');
+    'change goodparts-web/GOO-654-LAUNCH.md and remove_person_runbook_test.sql together');
 });
 
-test('a changed statement in the runbook block no longer matches the copy', () => {
+test('a changed statement in the runbook block no longer matches the copy', { skip: skipUnlessApps('goodparts-web') }, () => {
   const block = runbookBlock(readFileSync(RUNBOOK, 'utf8'));
   const edited = block.replace('and ep.person_id <> current_setting', 'and ep.person_id = current_setting');
   assert.notEqual(edited, block);

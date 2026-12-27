@@ -1,9 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   PACKAGE,
   DEPENDABOT_HOMES,
@@ -16,8 +15,7 @@ import {
   packageJsonPin,
   packageLockPin,
 } from './check-supabase-js-pins.mjs';
-
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+import { APPS_ROOT, REPO_ROOT as ROOT } from './paths.mjs';
 
 test('packageJsonPin reads the exact dependency spec', () => {
   const text = JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3', postgres: '^3.4.5' } });
@@ -112,50 +110,66 @@ test('formatReport names every home under its version', () => {
 // collectRepoPins over a synthetic tree: both homes per function are always rows, and a
 // function that lacks one reads as null so findDisagreements can name it as (missing).
 function scratchRepo() {
-  const root = path.join(mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-')), 'backend');
+  // The backend checkout and its sibling app checkouts, as collectRepoPins sees them.
+  const appsRoot = mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-'));
+  const root = path.join(appsRoot, 'goodparts-backend');
   const write = (rel, text) => {
     mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
     writeFileSync(path.join(root, rel), text);
   };
-  write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
-  write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
+  write('../goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
+  write('../goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   for (const app of ['becomingone', 'shanks-awareness', 'simplerituals']) {
-    write(`../apps/${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
-    write(`../apps/${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
+    write(`../${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
+    write(`../${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   }
   write('worker/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('worker/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   write('supabase/functions/alpha/index.ts', '');
   write('supabase/functions/alpha/deno.json', JSON.stringify({ imports: { [PACKAGE]: `npm:${PACKAGE}@2.112.3` } }));
   write('supabase/functions/alpha/deno.lock', JSON.stringify({ version: '5', specifiers: { [`npm:${PACKAGE}@2.112.3`]: '2.112.3' } }));
-  return { root, write };
+  return { root, appsRoot, write, pins: () => collectRepoPins(root, { appsRoot }) };
 }
 
 test('collectRepoPins records deno.json and deno.lock for every deployable function', () => {
-  const { root } = scratchRepo();
-  assert.deepEqual(collectRepoPins(root).map((p) => p.label), [
-    '../apps/goodparts/package.json',
-    '../apps/goodparts/package-lock.json',
-    '../apps/becomingone/package.json',
-    '../apps/becomingone/package-lock.json',
-    '../apps/shanks-awareness/package.json',
-    '../apps/shanks-awareness/package-lock.json',
-    '../apps/simplerituals/package.json',
-    '../apps/simplerituals/package-lock.json',
+  const { pins } = scratchRepo();
+  assert.deepEqual(pins().map((p) => p.label), [
+    'goodparts/package.json',
+    'goodparts/package-lock.json',
+    'becomingone/package.json',
+    'becomingone/package-lock.json',
+    'shanks-awareness/package.json',
+    'shanks-awareness/package-lock.json',
+    'simplerituals/package.json',
+    'simplerituals/package-lock.json',
     'worker/package.json',
     'worker/package-lock.json',
     'supabase/functions/alpha/deno.json',
     'supabase/functions/alpha/deno.lock',
   ]);
-  assert.deepEqual(findDisagreements(collectRepoPins(root)), []);
+  assert.deepEqual(findDisagreements(pins()), []);
+});
+
+test('collectRepoPins leaves out an app that is not checked out, and every app without an apps root', () => {
+  const { root, appsRoot } = scratchRepo();
+  rmSync(path.join(appsRoot, 'becomingone'), { recursive: true });
+  const labels = collectRepoPins(root, { appsRoot }).map((p) => p.label);
+  assert.ok(!labels.some((l) => l.startsWith('becomingone/')), labels.join(', '));
+  assert.ok(labels.includes('goodparts/package.json'), labels.join(', '));
+  assert.deepEqual(collectRepoPins(root).map((p) => p.label), [
+    'worker/package.json',
+    'worker/package-lock.json',
+    'supabase/functions/alpha/deno.json',
+    'supabase/functions/alpha/deno.lock',
+  ]);
 });
 
 test('collectRepoPins reports a new function without a deno.json as a missing home', () => {
-  const { root, write } = scratchRepo();
+  const { write, pins: collect } = scratchRepo();
   // A function whose handler imports `npm:@supabase/supabase-js@2.100.0` inline and has no
   // deno.json is exactly the drift the guard exists for; it must not be invisible.
   write('supabase/functions/gamma/index.ts', "import 'npm:@supabase/supabase-js@2.100.0';\n");
-  const pins = collectRepoPins(root);
+  const pins = collect();
   assert.deepEqual(
     pins.filter((p) => p.label.includes('gamma')),
     [
@@ -178,35 +192,26 @@ test('collectRepoPins ignores _-prefixed helper dirs and dirs without an index.t
 
 test('collectRepoPins reads a missing worker manifest as null instead of throwing', () => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'supabase-js-pins-empty-'));
-  assert.deepEqual(collectRepoPins(root), [
-    { label: '../apps/goodparts/package.json', version: null },
-    { label: '../apps/goodparts/package-lock.json', version: null },
-    { label: '../apps/becomingone/package.json', version: null },
-    { label: '../apps/becomingone/package-lock.json', version: null },
-    { label: '../apps/shanks-awareness/package.json', version: null },
-    { label: '../apps/shanks-awareness/package-lock.json', version: null },
-    { label: '../apps/simplerituals/package.json', version: null },
-    { label: '../apps/simplerituals/package-lock.json', version: null },
+  assert.deepEqual(collectRepoPins(root, { appsRoot: root }), [
     { label: 'worker/package.json', version: null },
     { label: 'worker/package-lock.json', version: null },
   ]);
 });
 
 // The one that matters in CI: the real tree. A bump that misses a home fails here.
-test('every in-repo home of @supabase/supabase-js names the same version', () => {
-  const pins = collectRepoPins(ROOT);
-  // App, BecomingOne, Shanks, Simple Rituals and worker package.json + lock (10), and
-  // deno.json + deno.lock for each edge function under supabase/functions (six today): 22 homes.
-  // The Roster is not a home (apps/roster decision 007, goodparts-cdd9), and goodparts-web left
-  // with the closed site (goodparts-suaz).
-  assert.ok(pins.length >= 22, `expected at least 22 homes, found ${pins.length}: ${JSON.stringify(pins)}`);
-  assert.ok(!pins.some((p) => p.label.startsWith('../apps/roster/')), 'The Roster ships no supabase-js and is not a home');
-  assert.ok(!pins.some((p) => p.label.startsWith('../apps/goodparts-web/')), 'goodparts-web ships no supabase-js since goodparts-suaz');
+test('every home of @supabase/supabase-js names the same version', () => {
+  const pins = collectRepoPins(ROOT, { appsRoot: APPS_ROOT });
+  // Worker package.json + lock (2), and deno.json + deno.lock for each edge function under
+  // supabase/functions (six today): 14 homes in this repository. Each app checked out beside it
+  // adds two (paths.mjs). The Roster is not a home (Roster decision 007, goodparts-cdd9), and
+  // goodparts-web left with the closed site (goodparts-suaz).
+  const inRepo = pins.filter((p) => p.label.startsWith('worker/') || p.label.startsWith('supabase/'));
+  assert.ok(inRepo.length >= 14, `expected at least 14 homes, found ${inRepo.length}: ${JSON.stringify(pins)}`);
+  assert.ok(!pins.some((p) => p.label.startsWith('roster/')), 'The Roster ships no supabase-js and is not a home');
+  assert.ok(!pins.some((p) => p.label.startsWith('goodparts-web/')), 'goodparts-web ships no supabase-js since goodparts-suaz');
   for (const label of [
-    '../apps/becomingone/package.json',
-    '../apps/shanks-awareness/package-lock.json',
-    '../apps/simplerituals/package.json',
-    '../apps/simplerituals/package-lock.json',
+    'worker/package.json',
+    'worker/package-lock.json',
     'supabase/functions/recall-answer/deno.json',
     'supabase/functions/recall-answer/deno.lock',
     'supabase/functions/bind-session/deno.json',
@@ -219,47 +224,47 @@ test('every in-repo home of @supabase/supabase-js names the same version', () =>
 });
 
 test('collectRepoPins catches app manifest and resolved-version drift', () => {
-  const { root, write } = scratchRepo();
-  write('../apps/goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.115.0' } }));
-  write('../apps/goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.116.0' } } }));
-  const pins = collectRepoPins(root);
-  assert.equal(pins.find(p => p.label === '../apps/goodparts/package.json')?.version, '2.115.0');
-  assert.equal(pins.find(p => p.label === '../apps/goodparts/package-lock.json')?.version, '2.116.0');
+  const { write, pins: collect } = scratchRepo();
+  write('../goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.115.0' } }));
+  write('../goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.116.0' } } }));
+  const pins = collect();
+  assert.equal(pins.find(p => p.label === 'goodparts/package.json')?.version, '2.115.0');
+  assert.equal(pins.find(p => p.label === 'goodparts/package-lock.json')?.version, '2.116.0');
   assert.equal(findDisagreements(pins).length, 3);
 });
 
 test('collectRepoPins fails when only a meditation app drifts', () => {
-  const { root, write } = scratchRepo();
+  const { write, pins: collect } = scratchRepo();
   // BecomingOne's grouped Dependabot PR, or a hand bump in Shanks alone (GOO-795).
-  write('../apps/shanks-awareness/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
-  write('../apps/shanks-awareness/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
-  const disagreements = findDisagreements(collectRepoPins(root));
+  write('../shanks-awareness/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
+  write('../shanks-awareness/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
+  const disagreements = findDisagreements(collect());
   assert.deepEqual(
     disagreements.filter((d) => d.version !== '2.112.3').flatMap((d) => d.labels),
-    ['../apps/shanks-awareness/package.json', '../apps/shanks-awareness/package-lock.json'],
+    ['shanks-awareness/package.json', 'shanks-awareness/package-lock.json'],
     formatReport(disagreements),
   );
 });
 
 test('collectRepoPins fails on a range spec even when the lock agrees', () => {
-  const { root, write } = scratchRepo();
+  const { write, pins: collect } = scratchRepo();
   // The state GOO-793 found: `^2.112.1` in package.json, the lock happening to resolve the
   // pinned version. The lock agreeing today does not stop the next install moving it.
-  write('../apps/simplerituals/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.112.3' } }));
-  const disagreements = findDisagreements(collectRepoPins(root));
+  write('../simplerituals/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.112.3' } }));
+  const disagreements = findDisagreements(collect());
   assert.deepEqual(
     disagreements.find((d) => d.version === 'range ^2.112.3')?.labels,
-    ['../apps/simplerituals/package.json'],
+    ['simplerituals/package.json'],
     formatReport(disagreements),
   );
 });
 
 test('collectRepoPins checks every deployable function, including ones added later', () => {
-  const { root, write } = scratchRepo();
+  const { write, pins: collect } = scratchRepo();
   write('supabase/functions/recall-answer/index.ts', '');
   write('supabase/functions/recall-answer/deno.json', JSON.stringify({ imports: { [PACKAGE]: `npm:${PACKAGE}@2.117.0` } }));
   write('supabase/functions/recall-answer/deno.lock', JSON.stringify({ version: '5', specifiers: { [`npm:${PACKAGE}@2.117.0`]: '2.117.0' } }));
-  const disagreements = findDisagreements(collectRepoPins(root));
+  const disagreements = findDisagreements(collect());
   assert.deepEqual(
     disagreements.find((d) => d.version === '2.117.0')?.labels,
     ['supabase/functions/recall-answer/deno.json', 'supabase/functions/recall-answer/deno.lock'],
@@ -320,9 +325,8 @@ test('dependabotGaps accepts a home with no Dependabot entry at all (updated by 
 });
 
 test('the required ci job runs this check on every PR, with no skip condition', () => {
-  // backend-scripts.yml is path-filtered and optional. Only a step inside the required `ci`
-  // job, outside the detect step's guard, makes a missed home block the merge.
-  const ci = readFileSync(path.join(ROOT, '..', '.github', 'workflows', 'ci.yml'), 'utf8');
+  // Only a step inside the required `ci` job, with no guard, makes a missed home block the merge.
+  const ci = readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8');
   const jobStart = ci.search(/^  ci:$/m);
   assert.ok(jobStart >= 0, 'ci.yml has no `ci` job');
   const rest = ci.slice(jobStart + 1);
@@ -339,10 +343,10 @@ test('the required ci job runs this check on every PR, with no skip condition', 
     false,
     'the pin step must fail the required check, not be allowed to fail',
   );
-  assert.match(step, /node backend\/scripts\/check-supabase-js-pins\.mjs/);
+  assert.match(step, /node scripts\/shared\/check-supabase-js-pins\.mjs/);
 });
 
 test('the real dependabot.yml never bumps supabase-js in a pinned home', () => {
-  const text = readFileSync(path.join(ROOT, '..', '.github', 'dependabot.yml'), 'utf8');
+  const text = readFileSync(path.join(ROOT, '.github', 'dependabot.yml'), 'utf8');
   assert.deepEqual(dependabotGaps(text, DEPENDABOT_HOMES), []);
 });

@@ -1,12 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { APP_REPOS, appsRootUrl } from './paths.mjs';
 
 /**
  * The account export reads every app-owned table (GOO-892).
  *
  * export_covers_every_account_table_test.sql (pgTAP) holds export_account_data() to every account
- * table the local schema has. An app's own migrations (apps/<app>/supabase/migrations) would run
+ * table the local schema has. An app's own migrations (<app>/supabase/migrations in
+ * each sibling app checkout, see paths.mjs) would run
  * in production only, so pgTAP would never see their tables. None exists today: Simple Rituals'
  * app_simplerituals was the case until 20261007000020 adopted it (GOO-848). This file covers that
  * gap from the source, should an app directory return:
@@ -19,10 +21,9 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
  * reads it.
  */
 
-const MIGRATIONS = new URL('../supabase/migrations/', import.meta.url);
-const APPS_DIR = new URL('../../apps/', import.meta.url);
+const MIGRATIONS = new URL('../../supabase/migrations/', import.meta.url);
 const GUARD = readFileSync(
-  new URL('../supabase/tests/export_covers_every_account_table_test.sql', import.meta.url), 'utf8');
+  new URL('../../supabase/tests/export_covers_every_account_table_test.sql', import.meta.url), 'utf8');
 
 /** schema.table.column of every `references auth.users` inside a `create table` of a SQL file. */
 export function authUserKeys(sql) {
@@ -39,11 +40,13 @@ export function authUserKeys(sql) {
   return found;
 }
 
-const appKeys = readdirSync(APPS_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => new URL(`${entry.name}/supabase/migrations/`, APPS_DIR))
+// Only the sibling app checkouts present are scanned; without them there are no app keys.
+const appKeys = APP_REPOS
+  .map((app) => new URL(`${app}/supabase/migrations/`, appsRootUrl))
   .filter((dir) => existsSync(dir))
-  .flatMap((dir) => readdirSync(dir).filter((file) => file.endsWith('.sql')).sort()
+  // A file named like one of this repository's migrations is a reference copy (shanks-awareness
+  // keeps such copies) that pgTAP already covers here.
+  .flatMap((dir) => readdirSync(dir).filter((file) => file.endsWith('.sql') && !readdirSync(MIGRATIONS).includes(file)).sort()
     .flatMap((file) => authUserKeys(readFileSync(new URL(file, dir), 'utf8'))));
 
 /** The body of the newest backend migration's definition of public.<name>. */

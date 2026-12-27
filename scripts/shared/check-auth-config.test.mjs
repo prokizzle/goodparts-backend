@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { smsConfirmationViolations } from './check-auth-config.mjs';
 
-const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
+const CONFIG_URL = new URL('../../supabase/config.toml', import.meta.url);
 const SCRIPT = fileURLToPath(new URL('./check-auth-config.mjs', import.meta.url));
 
 /** The committed shape of the section, with the two values each case varies. */

@@ -7,7 +7,7 @@
  *
  * A path both gates must admit but only one does is a silent skip: the filter starts the
  * workflow, the detect step finds "nothing it reads" and every step is skipped. No YAML
- * dependency: backend/scripts has no package.json, and the shapes read here are the narrow,
+ * dependency: scripts/shared has no package.json, and the shapes read here are the narrow,
  * uniform ones every workflow in this repository uses. Anything outside them throws, so a
  * new shape fails the guard loudly instead of being read as "no filter".
  */

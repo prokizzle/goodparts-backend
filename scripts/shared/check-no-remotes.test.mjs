@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { remotesViolations } from './check-no-remotes.mjs';
 
-const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
+const CONFIG_URL = new URL('../../supabase/config.toml', import.meta.url);
 const SCRIPT = fileURLToPath(new URL('./check-no-remotes.mjs', import.meta.url));
 
 const BASE = ['[auth]', 'enable_signup = true', '', '[auth.sms]', 'enable_confirmations = true'].join(

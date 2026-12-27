@@ -428,7 +428,7 @@ describe("AWS activation gates", () => {
     const f = fixture();
     await deploy({ image }, f.deps);
     const gates = f.events.filter(e => e === "activate" || e.startsWith("supabase") || e.startsWith("node"));
-    expect(gates).toEqual(["node scripts/check-linked-project.mjs", "supabase db push --linked", "node scripts/check-migrations-applied.mjs", "activate"]);
+    expect(gates).toEqual(["node scripts/shared/check-linked-project.mjs", "supabase db push --linked", "node scripts/shared/check-migrations-applied.mjs", "activate"]);
   });
   it("a pending migration leaves the prepared host inactive", async () => {
     const f = fixture(true);

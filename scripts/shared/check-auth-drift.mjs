@@ -46,9 +46,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseToml } from './toml-config.mjs';
 
 const API = 'https://api.supabase.com';
-const DEFAULT_CONFIG = fileURLToPath(new URL('../supabase/config.toml', import.meta.url));
+const DEFAULT_CONFIG = fileURLToPath(new URL('../../supabase/config.toml', import.meta.url));
 const DEFAULT_MANIFEST = fileURLToPath(
-  new URL('../supabase/manifests/auth-config-drift.json', import.meta.url),
+  new URL('../../supabase/manifests/auth-config-drift.json', import.meta.url),
 );
 export const SECRET_OMITTED = 'secret/omitted';
 

@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 /**
- * Asserts that every in-repo pin of `@supabase/supabase-js` names the same version.
+ * Asserts that every pin of `@supabase/supabase-js` names the same version.
  *
- * The client library is pinned exactly across the app, worker and edge functions, on purpose:
+ * The client library is pinned exactly across the apps, worker and edge functions, on purpose:
  *
- *   ../apps/goodparts/package.json           "@supabase/supabase-js": "2.117.3"   (exact)
- *   ../apps/becomingone/package.json         "@supabase/supabase-js": "2.117.3"   (exact)
- *   ../apps/shanks-awareness/package.json    "@supabase/supabase-js": "2.117.3"   (exact)
- *   ../apps/simplerituals/package.json       "@supabase/supabase-js": "2.117.3"   (exact)
  *   worker/package.json                      "@supabase/supabase-js": "2.117.3"   (exact)
  *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.117.3"
+ *   goodparts/package.json                   "@supabase/supabase-js": "2.117.3"   (exact, sibling)
+ *   becomingone/package.json                 "@supabase/supabase-js": "2.117.3"   (exact, sibling)
+ *   shanks-awareness/package.json            "@supabase/supabase-js": "2.117.3"   (exact, sibling)
+ *   simplerituals/package.json               "@supabase/supabase-js": "2.117.3"   (exact, sibling)
+ *
+ * The worker and the edge functions are in this repository and are always checked. The apps
+ * were under apps/ in the monorepo and are separate repositories now; each one is checked when
+ * its checkout sits in the apps root (GOODPARTS_APPS_ROOT, else the directory holding this
+ * repository; see paths.mjs) and is left out otherwise.
  *
  * plus the lockfiles that freeze each of those (each `package-lock.json`, each
  * function's `deno.lock`). Decision 010 keeps the edge-function pins per function rather
@@ -18,8 +23,8 @@
  * they agreed. This script is that check. It reads every home, and exits non-zero the
  * moment two of them disagree or one is missing.
  *
- * The monorepo app's package.json and lockfile are checked too. goodparts-web was a home (GOO-793)
- * until goodparts-suaz made it a closed page with no Supabase client. Every package.json home
+ * goodparts-web was a home (GOO-793) until goodparts-suaz made it a closed page with no Supabase
+ * client. Every package.json home
  * must be an EXACT version; a range reads as
  * `range <spec>` and fails the check even when its lockfile happens to agree. Dependencies
  * remain isolated; this guard enforces agreement without hoisting or sharing lockfiles.
@@ -34,22 +39,23 @@
  * At 2.117.3 since GOO-1080 (2026-10-12), which ended the GOO-793 hold at 2.116.0. The app
  * bump moves the Expo fingerprint (lockfile package@version feeds the bundled-license-notices
  * extraSource), so a bump waits for a store build or an advisory, and moves every home in one
- * PR. Decision 001 (backend/context/decisions/001-tech-stack.md) records both.
+ * PR. Decision 001 (context/decisions/001-tech-stack.md) records both.
  *
  * Wired into the REQUIRED `ci` job in .github/workflows/ci.yml, which runs this test file and
  * then this script on every PR with no skip condition. A bump that misses a home therefore
  * blocks the merge instead of surfacing as a runtime mismatch between the worker and a
- * function. The optional, path-filtered backend-scripts.yml also runs it with the other
- * backend script tests (`node --test scripts/*.test.mjs`). The test file runs this
- * against the real tree.
+ * function. The test file runs this against the real tree. CI checks out this repository
+ * alone, so there it covers the worker and the edge functions; run it locally with the app
+ * checkouts beside this one before a bump.
  *
  * USAGE
- *   node scripts/check-supabase-js-pins.mjs            # exit 0 = every pin agrees
- *   node scripts/check-supabase-js-pins.mjs --json     # machine-readable list of pins
+ *   node scripts/shared/check-supabase-js-pins.mjs            # exit 0 = every pin agrees
+ *   node scripts/shared/check-supabase-js-pins.mjs --json     # machine-readable list of pins
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
+import { APPS_ROOT, REPO_ROOT } from './paths.mjs';
 
 export const PACKAGE = '@supabase/supabase-js';
 const NPM_SPECIFIER_PREFIX = `npm:${PACKAGE}@`;
@@ -122,28 +128,28 @@ export function findDisagreements(pins) {
  * `npm:…@X` or float) shows up as `(missing)` instead of silently not being a home at all.
  * The worker's two homes are likewise recorded as `null` rather than throwing when absent.
  */
-export function collectRepoPins(root) {
-  const readOrNull = (rel, reader) => {
-    const abs = path.join(root, rel);
+export function collectRepoPins(root, { appsRoot = null } = {}) {
+  const readOrNull = (base, rel, reader) => {
+    const abs = path.join(base, rel);
     return existsSync(abs) ? reader(readFileSync(abs, 'utf8')) : null;
   };
-  const pins = [
-    { label: '../apps/goodparts/package.json', version: readOrNull('../apps/goodparts/package.json', packageJsonPin) },
-    { label: '../apps/goodparts/package-lock.json', version: readOrNull('../apps/goodparts/package-lock.json', packageLockPin) },
-    // The meditation apps joined the exact pin in GOO-795; Shanks bundles BecomingOne's
-    // Supabase code, so the two must also agree with each other.
-    { label: '../apps/becomingone/package.json', version: readOrNull('../apps/becomingone/package.json', packageJsonPin) },
-    { label: '../apps/becomingone/package-lock.json', version: readOrNull('../apps/becomingone/package-lock.json', packageLockPin) },
-    { label: '../apps/shanks-awareness/package.json', version: readOrNull('../apps/shanks-awareness/package.json', packageJsonPin) },
-    { label: '../apps/shanks-awareness/package-lock.json', version: readOrNull('../apps/shanks-awareness/package-lock.json', packageLockPin) },
-    // Simple Rituals joined after Dependabot #709 bumped its caret range alone past the hold.
-    { label: '../apps/simplerituals/package.json', version: readOrNull('../apps/simplerituals/package.json', packageJsonPin) },
-    { label: '../apps/simplerituals/package-lock.json', version: readOrNull('../apps/simplerituals/package-lock.json', packageLockPin) },
-    // The Roster is not a home: v1 has no backend and ships no supabase-js (apps/roster
-    // decision 007, goodparts-cdd9). Its own test keeps the package out.
-    { label: 'worker/package.json', version: readOrNull('worker/package.json', packageJsonPin) },
-    { label: 'worker/package-lock.json', version: readOrNull('worker/package-lock.json', packageLockPin) },
-  ];
+  const pins = [];
+  // The app homes, each only when its sibling checkout is in appsRoot. The meditation apps
+  // joined the exact pin in GOO-795; Shanks bundles BecomingOne's Supabase code, so the two
+  // must also agree with each other. Simple Rituals joined after Dependabot #709 bumped its
+  // caret range alone past the hold. The Roster is not a home: v1 has no backend and ships no
+  // supabase-js (Roster decision 007, goodparts-cdd9).
+  for (const app of appsRoot ? APP_HOMES : []) {
+    if (!existsSync(path.join(appsRoot, app, 'package.json'))) continue;
+    for (const [file, reader] of [['package.json', packageJsonPin], ['package-lock.json', packageLockPin]]) {
+      const rel = path.join(app, file);
+      pins.push({ label: rel, version: readOrNull(appsRoot, rel, reader) });
+    }
+  }
+  pins.push(
+    { label: 'worker/package.json', version: readOrNull(root, 'worker/package.json', packageJsonPin) },
+    { label: 'worker/package-lock.json', version: readOrNull(root, 'worker/package-lock.json', packageLockPin) },
+  );
   const fnRoot = path.join(root, 'supabase', 'functions');
   const fns = existsSync(fnRoot)
     ? readdirSync(fnRoot, { withFileTypes: true })
@@ -155,8 +161,8 @@ export function collectRepoPins(root) {
   for (const fn of fns) {
     const cfg = path.join('supabase', 'functions', fn, 'deno.json');
     const lock = path.join('supabase', 'functions', fn, 'deno.lock');
-    pins.push({ label: cfg, version: readOrNull(cfg, denoJsonPin) });
-    pins.push({ label: lock, version: readOrNull(lock, denoLockPin) });
+    pins.push({ label: cfg, version: readOrNull(root, cfg, denoJsonPin) });
+    pins.push({ label: lock, version: readOrNull(root, lock, denoLockPin) });
   }
   return pins;
 }
@@ -165,9 +171,13 @@ export function collectRepoPins(root) {
  * Dependabot directories that hold a package.json home of the pin. Each must ignore the
  * package outright. Otherwise its weekly grouped PR, or a grouped security PR, moves that
  * one home alone (GOO-793). A directory with no Dependabot entry passes. The worker has an
- * entry for security updates only, so it needs the ignore as well.
+ * entry for security updates only, so it needs the ignore as well. Each app repository keeps
+ * its own dependabot.yml, which this repository cannot see.
  */
-export const DEPENDABOT_HOMES = ['/apps/goodparts', '/apps/becomingone', '/apps/shanks-awareness', '/apps/simplerituals', '/backend/worker'];
+export const DEPENDABOT_HOMES = ['/worker'];
+
+/** Sibling app repositories that pin the package; see collectRepoPins. */
+export const APP_HOMES = ['goodparts', 'becomingone', 'shanks-awareness', 'simplerituals'];
 
 /** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
 function dependabotEntries(text) {
@@ -214,13 +224,13 @@ export function formatReport(disagreements) {
     lines.push(`  ${version}`);
     for (const label of labels) lines.push(`    - ${label}`);
   }
-  lines.push('Bump every home together (see scripts/check-supabase-js-pins.mjs header).');
+  lines.push('Bump every home together (see scripts/shared/check-supabase-js-pins.mjs header).');
   return lines.join('\n');
 }
 
 function main(argv) {
-  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const pins = collectRepoPins(root);
+  const root = REPO_ROOT;
+  const pins = collectRepoPins(root, { appsRoot: APPS_ROOT });
   if (argv.includes('--json')) {
     process.stdout.write(`${JSON.stringify(pins, null, 2)}\n`);
   }
@@ -229,7 +239,7 @@ function main(argv) {
     process.stderr.write(`${formatReport(disagreements)}\n`);
     process.exit(1);
   }
-  const dependabotPath = path.join(root, '..', '.github', 'dependabot.yml');
+  const dependabotPath = path.join(root, '.github', 'dependabot.yml');
   const gaps = existsSync(dependabotPath) ? dependabotGaps(readFileSync(dependabotPath, 'utf8'), DEPENDABOT_HOMES) : [];
   if (gaps.length > 0) {
     process.stderr.write(`.github/dependabot.yml would bump ${PACKAGE} alone in: ${gaps.join(', ')}. Ignore it there with versions: [">= 0"].\n`);

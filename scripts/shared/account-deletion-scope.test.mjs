@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { APP_REPOS, appUrl, appsRootUrl, skipUnlessApps } from './paths.mjs';
 
 /**
  * The account-deletion scope manifest must describe what delete_account() actually erases (GOO-849).
@@ -12,8 +13,9 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
  *   live schema == GOO-827's lists     claim_covers_every_account_fk_test.sql (pgTAP)
  *   every key cascades but retained    delete_account_cascades_every_account_fk_test.sql (pgTAP)
  *   GOO-827's lists == this manifest   this file
- *   app migrations == this manifest    this file: every apps/<app>/supabase/migrations FK
- *   manifest names == dialog copy      apps/goodparts deleteAccountCopy test
+ *   app migrations == this manifest    this file: every <app>/supabase/migrations FK in the
+ *                                      sibling app checkouts (scripts/shared/paths.mjs)
+ *   manifest names == dialog copy      the goodparts app's deleteAccountCopy test
  *   app keys == the app registry       this file: the consent_disclosures app CHECK
  *   per-app assignment == this file    this file: delete_app_data_covers_every_account_table_test
  *                                      (pgTAP) holds it to the schema and delete_app_data (GOO-835)
@@ -23,11 +25,11 @@ import { readFileSync, readdirSync, existsSync } from 'node:fs';
  */
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
-const scope = JSON.parse(read('../supabase/manifests/account-deletion-scope.json'));
-const COVERAGE = read('../supabase/tests/claim_covers_every_account_fk_test.sql');
-const CASCADE = read('../supabase/tests/delete_account_cascades_every_account_fk_test.sql');
-const PER_APP = read('../supabase/tests/delete_app_data_covers_every_account_table_test.sql');
-const MIGRATIONS = new URL('../supabase/migrations/', import.meta.url);
+const scope = JSON.parse(read('../../supabase/manifests/account-deletion-scope.json'));
+const COVERAGE = read('../../supabase/tests/claim_covers_every_account_fk_test.sql');
+const CASCADE = read('../../supabase/tests/delete_account_cascades_every_account_fk_test.sql');
+const PER_APP = read('../../supabase/tests/delete_app_data_covers_every_account_table_test.sql');
+const MIGRATIONS = new URL('../../supabase/migrations/', import.meta.url);
 
 const COLUMN = /'([a-z0-9_]+\.[a-z0-9_]+\.[a-z0-9_]+)'/g;
 
@@ -72,17 +74,20 @@ export function authUserFkColumns(sql) {
   return found;
 }
 
-const APPS_DIR = new URL('../../apps/', import.meta.url);
+// The apps were under apps/ in the monorepo and are sibling checkouts now (paths.mjs). Only the
+// ones checked out are scanned, so without them this finds no app-owned migration directory.
+/** Every app-owned migration directory: <app>/supabase/migrations under the apps root. */
+const appMigrationDirs = APP_REPOS
+  .map((app) => `${app}/supabase/migrations`)
+  .filter((dir) => existsSync(new URL(dir, appsRootUrl)));
 
-/** Every app-owned migration directory: apps/<app>/supabase/migrations. */
-const appMigrationDirs = readdirSync(APPS_DIR, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory())
-  .map((entry) => `apps/${entry.name}/supabase/migrations`)
-  .filter((dir) => existsSync(new URL(`../../${dir}`, import.meta.url)));
+// A file named like one of this repository's migrations is a reference copy of it (the
+// shanks-awareness repository keeps such copies), and pgTAP already covers it here.
+const BACKEND_MIGRATIONS = new Set(readdirSync(MIGRATIONS));
 
 function migrationFkColumns(dir) {
-  const url = new URL(`../../${dir}/`, import.meta.url);
-  return readdirSync(url).filter((file) => file.endsWith('.sql')).sort()
+  const url = new URL(`${dir}/`, appsRootUrl);
+  return readdirSync(url).filter((file) => file.endsWith('.sql') && !BACKEND_MIGRATIONS.has(file)).sort()
     .flatMap((file) => authUserFkColumns(readFileSync(new URL(file, url), 'utf8')));
 }
 
@@ -101,7 +106,7 @@ test('no column is placed twice', () => {
 test('the manifest places exactly the columns GOO-827 lists, plus the app-owned migrations', () => {
   const inMigrations = manifestColumns.filter((column) => !outsideBackend.has(column));
   assert.deepEqual([...inMigrations].sort(), [...accountFkColumns].sort(),
-    'Add the new column to backend/supabase/manifests/account-deletion-scope.json under the app '
+    'Add the new column to supabase/manifests/account-deletion-scope.json under the app '
     + 'whose data it holds, then run node scripts/generate-app-contracts.mjs');
 });
 
@@ -122,7 +127,7 @@ test('every app-owned migration key is placed under the app whose directory hold
   }
   const allAppKeys = appMigrationDirs.flatMap(migrationFkColumns);
   assert.deepEqual(allAppKeys.sort(), [...outsideBackend].sort(),
-    'Place the new column in backend/supabase/manifests/account-deletion-scope.json under the app '
+    'Place the new column in supabase/manifests/account-deletion-scope.json under the app '
     + 'whose migrations create it, with schemaInAppMigrations naming that directory');
 });
 
@@ -160,14 +165,16 @@ test('every app names what it holds and at least one table, unless it keeps ever
   assert.ok(scope.apps.filter(erasesSomething).length > 1, 'the manifest places account tables');
 });
 
-const WEB = '../../apps/goodparts-web/src/app/(marketing)/';
+const WEB = appUrl('goodparts-web', 'src/app/(marketing)/').href;
+// The public pages live in the goodparts-web repo; without that checkout these tests skip.
+const SKIP_WEB = skipUnlessApps('goodparts-web');
 const PAGES = [
   `${WEB}privacy/page.tsx`,
   `${WEB}consumer-health-privacy/page.tsx`,
 ];
 // /your-data and the account help article went with the closed site (goodparts-suaz).
 
-test('each public page that describes account deletion names every other app it erases', () => {
+test('each public page that describes account deletion names every other app it erases', { skip: SKIP_WEB }, () => {
   // GoodParts is the pages' own subject, often through an APP_NAME constant; the understatement
   // GOO-849 fixed was leaving the other apps out.
   assert.ok(scope.apps.some(({ app }) => app === 'GoodParts'), 'GoodParts is listed');
@@ -181,7 +188,7 @@ test('each public page that describes account deletion names every other app it 
   }
 });
 
-test('each page claims another app only for what was saved to this account', () => {
+test('each page claims another app only for what was saved to this account', { skip: SKIP_WEB }, () => {
   // The shipped BecomingOne and Simple Rituals builds keep their data in Firebase, which
   // delete_account never reaches. Overstating the delete is as deceptive as understating it.
   for (const page of PAGES) {
@@ -192,7 +199,7 @@ test('each page claims another app only for what was saved to this account', () 
   }
 });
 
-test('each page says where an on-device app keeps its data (SAT-135)', () => {
+test('each page says where an on-device app keeps its data (SAT-135)', { skip: SKIP_WEB }, () => {
   // Shanks never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
   // An on-device app with no account table is not one the pages name (see erasesSomething).
@@ -209,7 +216,7 @@ test('each page says where an on-device app keeps its data (SAT-135)', () => {
   }
 });
 
-test('a withdrawal for every app does not claim to reach an on-device app\'s data (SAT-129)', () => {
+test('a withdrawal for every app does not claim to reach an on-device app\'s data (SAT-129)', { skip: SKIP_WEB }, () => {
   // Shanks keeps practice data only on the phone, which no request to us can reach.
   const source = read(`${WEB}consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
   assert.ok(!source.includes('applied to all of them, including data an app keeps in its own storage'),

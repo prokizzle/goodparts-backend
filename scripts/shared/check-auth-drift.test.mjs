@@ -16,8 +16,8 @@ import {
 } from './check-auth-drift.mjs';
 
 const SCRIPT_URL = new URL('./check-auth-drift.mjs', import.meta.url);
-const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
-const MANIFEST_URL = new URL('../supabase/manifests/auth-config-drift.json', import.meta.url);
+const CONFIG_URL = new URL('../../supabase/config.toml', import.meta.url);
+const MANIFEST_URL = new URL('../../supabase/manifests/auth-config-drift.json', import.meta.url);
 const REF = 'leedktubqleobkmejral';
 
 const TOML = [

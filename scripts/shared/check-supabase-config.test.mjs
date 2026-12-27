@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseToml } from './toml-config.mjs';
 
-const CONFIG_URL = new URL('../supabase/config.toml', import.meta.url);
+const CONFIG_URL = new URL('../../supabase/config.toml', import.meta.url);
 
 /**
  * The byte cap `20260724000002_entry_audio_bucket.sql` gives the `entry-audio` bucket:

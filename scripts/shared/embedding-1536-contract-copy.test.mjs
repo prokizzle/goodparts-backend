@@ -17,9 +17,9 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
  * The migration is found by suffix: its version slot is renumbered at push.
  */
 
-const MIGRATIONS = new URL('../supabase/migrations/', import.meta.url);
+const MIGRATIONS = new URL('../../supabase/migrations/', import.meta.url);
 const SUFFIX = '_embedding_1536_contract.sql';
-const PGTAP = new URL('../supabase/tests/embedding_1536_contract_test.sql', import.meta.url);
+const PGTAP = new URL('../../supabase/tests/embedding_1536_contract_test.sql', import.meta.url);
 const REPO_ROOT = new URL('../../', import.meta.url);
 
 const squash = (sql) => sql.replace(/\s+/g, ' ').trim();
@@ -87,7 +87,8 @@ test('the guard names no repository file that does not exist', () => {
   const guard = guardBlock(migration());
   const paths = guard.match(/\b(?:backend\/)?(?:worker|supabase|scripts)\/[\w./-]+\.(?:ts|mjs|sql)\b/g) ?? [];
   for (const path of paths) {
-    const resolved = path.startsWith('backend/') ? path : `backend/${path}`;
+    // The guard still spells paths as the monorepo did (backend/...); this repository is that root.
+    const resolved = path.startsWith('backend/') ? path.slice('backend/'.length) : path;
     assert.ok(existsSync(new URL(resolved, REPO_ROOT)), `the guard names ${path}, which does not exist`);
   }
 });

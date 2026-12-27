@@ -32,7 +32,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseToml } from './toml-config.mjs';
 
-const DEFAULT_CONFIG = fileURLToPath(new URL('../supabase/config.toml', import.meta.url));
+const DEFAULT_CONFIG = fileURLToPath(new URL('../../supabase/config.toml', import.meta.url));
 
 /** Tables under [auth.sms] that are not providers. */
 const NON_PROVIDER_TABLES = new Set(['test_otp']);

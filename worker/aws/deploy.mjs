@@ -126,9 +126,9 @@ export function assertVaultAlarm(config, outputs) {
 
 export function migrationGate(run) {
   // Keep the GOO-343/344 and wrong-linked-project incident gates, in this order.
-  run('node', ['scripts/check-linked-project.mjs']);
+  run('node', ['scripts/shared/check-linked-project.mjs']);
   run('supabase', ['db', 'push', '--linked']);
-  run('node', ['scripts/check-migrations-applied.mjs']);
+  run('node', ['scripts/shared/check-migrations-applied.mjs']);
 }
 export function assertImage(image, repository) {
   if (!image?.startsWith(`${repository}@sha256:`) || !/@sha256:[a-f0-9]{64}$/.test(image)) {

@@ -11,11 +11,11 @@ import { readFileSync, readdirSync } from 'node:fs';
  * text the app never shipped).
  */
 const manifest = JSON.parse(
-  readFileSync(new URL('../supabase/manifests/consent-disclosures.json', import.meta.url), 'utf8'),
+  readFileSync(new URL('../../supabase/manifests/consent-disclosures.json', import.meta.url), 'utf8'),
 );
 // A version is opaque text ("2026-10-08.2", GOO-918): match it literally, never as a pattern.
 const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const migrationsDir = new URL('../supabase/migrations/', import.meta.url);
+const migrationsDir = new URL('../../supabase/migrations/', import.meta.url);
 const seeds = readdirSync(migrationsDir)
   .filter((name) => name.endsWith('.sql'))
   .map((name) => readFileSync(new URL(name, migrationsDir), 'utf8'))
