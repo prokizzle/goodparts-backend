@@ -1,0 +1,130 @@
+name: CI
+
+# The required check for this repository. No path filter on purpose: a required check that a path
+# filter skips never reports, and GitHub then holds the merge. Everything here reads files with
+# node:fs and needs no install except the Biome job, so the whole workflow costs about a minute.
+#
+# The heavier suites are their own path-filtered workflows: backend-worker.yml (worker typecheck,
+# tests, build), backend-worker-integration.yml and backend-pgtap.yml (both start a local Supabase
+# stack in Docker), backend-edge-functions.yml (Deno), backend-firebase.yml and
+# backend-migration-lint.yml. The two scheduled ones, backend-migration-drift.yml and
+# backend-log-archive.yml, read production and need repository secrets.
+#
+# This checks out this repository alone, so the script tests that compare the backend with a copy
+# in an app repository (generated contracts, disclosure pages, the header contract) skip here and
+# say so. Run them locally with the app checkouts beside this one; see scripts/shared/paths.mjs.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Script checks and tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # check-migration-hygiene compares added migrations against the merge base. A shallow
+          # clone has no merge base, and the script fails closed on that rather than passing.
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          # `node --test` with a glob, and generate-app-contracts' .ts imports, need Node 22.18+.
+          node-version: "24"
+          package-manager-cache: false
+
+      # GOO-1039: the manifest holds the closed code set, and the three SQL sweeps write its
+      # sentence for each code. Unguarded: it reads the manifest and the migrations only.
+      - name: Check analysis error codes
+        run: node --test scripts/shared/analysis-error-codes.test.mjs
+
+      # The onboarding hints are keys from one manifest, never free text (GOO-1137). The SQL
+      # CHECKs are pinned here, unguarded.
+      - name: Check seed prompt hints
+        run: node --test scripts/shared/seed-prompt-hints.test.mjs
+
+      # `@supabase/supabase-js` is pinned by hand to one exact version in every home: the worker's
+      # package.json and lockfile, and the deno.json and deno.lock of every edge function (the
+      # check finds functions under supabase/functions/, so a new one adds two). The app
+      # repositories are homes too; they are checked when checked out beside this one (GOO-793).
+      - name: Check supabase-js pins agree
+        run: |
+          node --test scripts/shared/check-supabase-js-pins.test.mjs
+          node scripts/shared/check-supabase-js-pins.mjs
+
+      # GOO-828: `[auth.sms] enable_confirmations` must stay true in config.toml (with it off,
+      # updateUser({ phone }) confirms a number without an OTP, ADR 021).
+      #
+      # GOO-922: and config.toml declares no [remotes] block. A remote is what makes the Supabase
+      # GitHub integration apply this file's [auth] (written for the local stack) to that project on
+      # merge; pointed at production it would turn off Apple sign-in, anonymous sign-in and the
+      # OAuth server.
+      - name: Check auth config guards (SMS confirmations, no [remotes])
+        run: |
+          node --test scripts/shared/check-auth-config.test.mjs scripts/shared/check-no-remotes.test.mjs
+          node scripts/shared/check-auth-config.mjs
+          node scripts/shared/check-no-remotes.mjs
+
+      # GOO-886: every path-filtered workflow's two triggers agree, and the files the worker tests
+      # read from outside worker/ start the worker workflows.
+      - name: Check workflow filters agree with detect steps
+        run: node --test scripts/shared/workflow-detect-coverage.test.mjs
+
+      # The generated copies inside this repository: the worker's analysis error codes and seed
+      # prompt hints, and recall-answer's copy of the recall contract.
+      - name: Check generated app contracts
+        run: node scripts/shared/generate-app-contracts.mjs --check
+
+      - name: Check generated crisis signal
+        run: node scripts/shared/sync-crisis-signal.mjs --check
+
+      # Quoted glob: node expands it itself. Unquoted, a shell with no matching files would pass
+      # the literal pattern through and `node --test` would exit 0 having run nothing.
+      - name: Script unit tests
+        run: node --test 'scripts/shared/*.test.mjs'
+
+      # The checks that need no production access: filenames parse, versions are unique,
+      # nothing is added out of order relative to main. The out-of-order case is the one that
+      # defeated `supabase db push` and left production four migrations behind for five days
+      # (GOO-347).
+      - name: Migration hygiene
+        run: node scripts/shared/check-migration-hygiene.mjs origin/main
+
+  biome:
+    name: Biome lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      # The pinned binary lives in its own tools/biome lockfile, apart from the worker's.
+      - name: Install Biome
+        working-directory: tools/biome
+        run: npm ci
+
+      # Run from the root so Biome finds biome.json and .gitignore there. Warnings are the
+      # ratchet in biome.json and do not fail the job; errors do.
+      - name: Lint
+        run: tools/biome/node_modules/.bin/biome lint --reporter=github --reporter=default

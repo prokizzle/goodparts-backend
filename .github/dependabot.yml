@@ -1,0 +1,41 @@
+# Dependabot for this repository. Version updates are off (open-pull-requests-limit: 0) for the
+# worker and the Firebase functions, which are updated by hand; each entry keeps one grouped PR
+# for security updates. Alerts and security updates themselves are repository settings.
+#
+# `ignore` applies to security updates too, except that a security job drops `update-types` and
+# applies only version ranges, so every ignore names its versions explicitly.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: "/worker"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+    ignore:
+      # The worker is a supabase-js home (GOO-793): every home moves together, by hand.
+      # scripts/shared/check-supabase-js-pins.mjs fails if this ignore goes missing.
+      - dependency-name: "@supabase/supabase-js"
+        versions: [">= 0"]
+
+  - package-ecosystem: npm
+    directory: "/firebase/functions"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    groups:
+      security:
+        applies-to: security-updates
+        patterns:
+          - "*"
+
+  # Biome, the linter (root biome.json). Its own lockfile, so a bump touches nothing else.
+  - package-ecosystem: npm
+    directory: "/tools/biome"
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1

@@ -1,13 +1,11 @@
 name: Firebase functions
 
-# Builds and tests backend/firebase/: simpleRitualsAppleRevoke, the one Cloud Function Simple
+# Builds and tests firebase/: simpleRitualsAppleRevoke, the one Cloud Function Simple
 # Rituals calls, and the goodparts-prod Firestore rules with their emulator suite (SIM-212).
-# Nothing here deploys. Deploys are the manual, scoped commands in backend/firebase/README.md.
+# Nothing here deploys. Deploys are the manual, scoped commands in firebase/README.md.
 #
-# Path-filtered on both triggers because it is NOT a required status check: branch protection on
-# main requires only `ci`, `deps` and `actionlint`, and a skipped optional workflow costs nothing.
-# If this is ever made required, drop the filters first (see the header of ci.yml). `ci` itself
-# skips these paths: its ignore list covers backend/ and backend-*.yml.
+# Path-filtered on both triggers because it is not a required status check; a skipped optional
+# workflow costs nothing. If this is ever made required, drop the filters first.
 #
 # Keep the two path lists identical. They cover everything the job reads: the functions, the
 # rules the suite loads, and firebase.json, which emulators:exec reads. One job with one set of
@@ -15,13 +13,13 @@ name: Firebase functions
 on:
   pull_request:
     paths:
-      - "backend/firebase/**"
+      - "firebase/**"
       - ".github/workflows/backend-firebase.yml"
   push:
     branches:
       - main
     paths:
-      - "backend/firebase/**"
+      - "firebase/**"
       - ".github/workflows/backend-firebase.yml"
 
 concurrency:
@@ -36,7 +34,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: backend/firebase/functions
+    working-directory: firebase/functions
 
 jobs:
   firebase:
@@ -53,10 +51,9 @@ jobs:
         with:
           # The deployed runtime: engines.node in functions/package.json is 22.
           node-version: "22"
-          # No Actions npm cache, on purpose: see the `ci` job's Setup Node.js step in ci.yml.
           package-manager-cache: false
 
-      # `npm ci`, not `install`: the committed lockfile is the one the license gate in `ci` read.
+      # `npm ci`, not `install`: the committed lockfile is authoritative.
       - name: Install dependencies
         run: npm ci
 
@@ -73,7 +70,7 @@ jobs:
       - name: Type-check tests
         run: npm run typecheck
 
-      # The 5xx alert is rendered from checked-in source, with Nick's real channel bound only at
+      # The 5xx alert is rendered from checked-in source, with the owner's real channel bound only at
       # apply time. Render it here with a dummy goodparts-prod channel name so syntax/policy-shape
       # regressions fail in CI rather than after merge.
       - name: Render Apple revoke 5xx alert policy
@@ -117,7 +114,7 @@ jobs:
       - name: Unit tests with coverage
         run: npm run test:coverage
 
-      # The Firestore emulator runs on Java, which the self-hosted runner image provides. A demo-
+      # The Firestore emulator runs on Java, which the GitHub-hosted Ubuntu image provides. A demo-
       # project id exists only inside the emulator, so nothing here can reach goodparts-prod.
       # test:rules fails rather than skips when the emulator is missing.
       - name: Firestore rules tests

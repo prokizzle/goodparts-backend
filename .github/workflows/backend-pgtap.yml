@@ -6,29 +6,26 @@ name: pgTAP
 # transactional semantics that squawk/migration-lint can't see. Kept separate
 # from migration-lint so a lint-only change doesn't spin up Docker.
 
-# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
-# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
-# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
-# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
-# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
-# required, drop the pull_request filter first (see the header of ci.yml).
+# Path-filtered on both triggers, so it is not a required status check: a required check that a
+# path filter skips never reports, and GitHub then holds the merge. The required check is the
+# `ci` job in ci.yml, which has no filter. If this is ever made required, drop the filters first.
 #
-# Keep the two path lists identical. `backend/supabase/config.toml` is on both because
+# Keep the two path lists identical. `supabase/config.toml` is on both because
 # `supabase db start` reads it (extensions, schemas, auth); the old detect step missed it.
 on:
   pull_request:
     paths:
-      - "backend/supabase/migrations/**/*.sql"
-      - "backend/supabase/tests/**/*.sql"
-      - "backend/supabase/config.toml"
+      - "supabase/migrations/**/*.sql"
+      - "supabase/tests/**/*.sql"
+      - "supabase/config.toml"
       - ".github/workflows/backend-pgtap.yml"
   push:
     branches:
       - main
     paths:
-      - "backend/supabase/migrations/**/*.sql"
-      - "backend/supabase/tests/**/*.sql"
-      - "backend/supabase/config.toml"
+      - "supabase/migrations/**/*.sql"
+      - "supabase/tests/**/*.sql"
+      - "supabase/config.toml"
       - ".github/workflows/backend-pgtap.yml"
 
 concurrency:
@@ -38,19 +35,12 @@ concurrency:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: backend
 
 jobs:
   pgtap:
     name: pgTAP
-    # On the self-hosted ARC pool, NOT ubuntu-latest. The org's GitHub-hosted Actions minutes are
-    # exhausted for the billing cycle and capped by a hard budget, and this job used to bill at
-    # least a minute on every run (GOO-583). The pool has Docker: each runner pod carries a
-    # `docker:dind` sidecar reachable from the runner, which backend-worker-integration.yml already
-    # relies on to start this same Supabase stack. The steps below mirror that workflow's, for the
-    # same reasons it documents (GOO-383).
+    # GitHub-hosted Ubuntu runners have Docker. The steps below mirror backend-worker-integration.yml,
+    # which starts this same Supabase stack, for the same reasons it documents (GOO-383).
     runs-on: ubuntu-latest
     # Matches backend-worker-integration.yml: a cold `supabase db start` plus one retry after a
     # prune can take most of this on a pod with an empty image store.
@@ -67,9 +57,9 @@ jobs:
           package-manager-cache: false
 
       # Installed from npm rather than supabase/setup-cli@v1. That action downloads a github.com
-      # release asset over HTTP/1.1, which fails from these pods almost every time (GOO-383; the
-      # full diagnosis is in backend-worker-integration.yml). The npm package ships the same
-      # prebuilt binary and touches only the npm registry.
+      # release asset over HTTP/1.1, which failed from the old self-hosted pods almost every time
+      # (GOO-383; the diagnosis is in backend-worker-integration.yml). The npm package ships the
+      # same prebuilt binary and touches only the npm registry.
       #
       # Pinned for reproducible CI (bump intentionally), and to the same version as
       # backend-worker-integration.yml so both suites run the same stack.

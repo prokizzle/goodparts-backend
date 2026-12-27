@@ -5,20 +5,16 @@ name: Worker
 # logic — the redelivery and idempotency rules there are load-bearing (a wrong
 # retry can delete a user's only recording) and neither squawk nor pgTAP can see
 # them. Kept separate from the SQL workflows so a migration-only change doesn't
-# run npm, and self-hosted like migration-lint because nothing here needs Docker
-# (pgTAP and Worker Integration are the ones that start Docker, on the same pool's dind sidecar).
+# run npm. Nothing here needs Docker (pgTAP and Worker Integration are the ones that start it).
 
-# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
-# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
-# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
-# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
-# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
-# required, drop the pull_request filter first (see the header of ci.yml).
+# Path-filtered on both triggers, so it is not a required status check: a required check that a
+# path filter skips never reports, and GitHub then holds the merge. The required check is the
+# `ci` job in ci.yml, which has no filter. If this is ever made required, drop the filters first.
 #
-# Keep the two path lists identical, and keep the detect step's `own` regexp admitting every entry:
-# the filter starts this workflow, and a path `own` misses then skips every step and reports green
-# (recall-contract.json and the app's sentryScrub.ts did, GOO-886). backend/scripts'
-# workflow-detect-coverage.test.mjs holds the two together.
+# Keep the two path lists identical; scripts/shared/workflow-detect-coverage.test.mjs checks that
+# and that the files the tests read from outside worker/ are on them. The monorepo also listed
+# the goodparts app's sentryScrub.ts here; the app is its own repository now, and
+# sentry-scrub.test.ts skips its parity check when no app checkout is beside this one.
 #
 # The edge functions are on both because the privacy and
 # provider-discard contract tests (worker Vitest) read their source: since GOO-873 for the
@@ -27,45 +23,35 @@ name: Worker
 on:
   pull_request:
     paths:
-      - "backend/worker/**"
+      - "worker/**"
       - "packages/crisis-signal/**"
-      - "scripts/sync-crisis-signal.mjs"
-      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
-      - "apps/goodparts/src/services/crisisSignal.ts"
-      - "apps/goodparts/src/services/partCrisisTerms.ts"
-      - "backend/supabase/functions/**"
+      - "scripts/shared/sync-crisis-signal.mjs"
+      - "scripts/shared/paths.mjs"
+      - "supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
-      - "backend/supabase/manifests/recall-contract.json"
-      # sentry-scrub.test.ts checks its denylist against the app's copy (GOO-865).
-      - "apps/goodparts/src/services/sentryScrub.ts"
-      - "apps/goodparts/src/services/sentryScrubPolicy.ts"
+      - "supabase/manifests/recall-contract.json"
       # titan-similarity-thresholds.test.ts checks its corpus copy against the seed (GOO-880).
-      - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
+      - "supabase/migrations/20260806000004_seed_parts_corpus.sql"
       # sealing-columns.test.ts holds the sealer to the seal guard arguments (GOO-1027).
-      - "backend/supabase/migrations/20261008000700_encryption_expand.sql"
-      - "backend/supabase/tests/realtime_sealed_columns_test.sql"
+      - "supabase/migrations/20261008000700_encryption_expand.sql"
+      - "supabase/tests/realtime_sealed_columns_test.sql"
       - ".github/workflows/backend-worker.yml"
   push:
     branches:
       - main
     paths:
-      - "backend/worker/**"
+      - "worker/**"
       - "packages/crisis-signal/**"
-      - "scripts/sync-crisis-signal.mjs"
-      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
-      - "apps/goodparts/src/services/crisisSignal.ts"
-      - "apps/goodparts/src/services/partCrisisTerms.ts"
-      - "backend/supabase/functions/**"
+      - "scripts/shared/sync-crisis-signal.mjs"
+      - "scripts/shared/paths.mjs"
+      - "supabase/functions/**"
       # recallContract.test.ts reads the recall contract manifest (GOO-788).
-      - "backend/supabase/manifests/recall-contract.json"
-      # sentry-scrub.test.ts checks its denylist against the app's copy (GOO-865).
-      - "apps/goodparts/src/services/sentryScrub.ts"
-      - "apps/goodparts/src/services/sentryScrubPolicy.ts"
+      - "supabase/manifests/recall-contract.json"
       # titan-similarity-thresholds.test.ts checks its corpus copy against the seed (GOO-880).
-      - "backend/supabase/migrations/20260806000004_seed_parts_corpus.sql"
+      - "supabase/migrations/20260806000004_seed_parts_corpus.sql"
       # sealing-columns.test.ts holds the sealer to the seal guard arguments (GOO-1027).
-      - "backend/supabase/migrations/20261008000700_encryption_expand.sql"
-      - "backend/supabase/tests/realtime_sealed_columns_test.sql"
+      - "supabase/migrations/20261008000700_encryption_expand.sql"
+      - "supabase/tests/realtime_sealed_columns_test.sql"
       - ".github/workflows/backend-worker.yml"
 
 concurrency:
@@ -77,7 +63,7 @@ permissions:
 
 defaults:
   run:
-    working-directory: backend/worker
+    working-directory: worker
 
 jobs:
   worker:
@@ -88,29 +74,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-        with:
-          fetch-depth: 2
-
-      - name: Detect worker changes
-        id: changes
-        run: |
-          set -euo pipefail
-          list="$RUNNER_TEMP/changed-paths.txt"
-          if ! git diff --no-renames --name-only HEAD^1 HEAD > "$list"; then
-            echo "::warning::Could not diff this change; running the worker."
-            echo "run=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          own='^(backend/worker/|packages/crisis-signal/|scripts/sync-crisis-signal\.mjs$|apps/goodparts/src/services/(crisisSignal|partCrisisTerms)\.ts$|backend/supabase/functions/|backend/supabase/manifests/recall-contract\.json$|apps/goodparts/src/services/sentryScrub(Policy)?\.ts$|backend/supabase/migrations/20260806000004_seed_parts_corpus\.sql$|backend/supabase/migrations/20261008000700_encryption_expand\.sql$|backend/supabase/tests/realtime_sealed_columns_test\.sql$|\.github/workflows/backend-worker\.yml$)'
-          if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No worker inputs changed; skipping."
-            echo "run=false" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Setup Node.js
-        if: steps.changes.outputs.run != 'false'
         uses: actions/setup-node@v6
         with:
           # Matches the `engines.node: >=24.13.0` floor in worker/package.json
@@ -120,34 +85,29 @@ jobs:
           # tracks @types/node's minor (24.13 ↔ ^24.13) on purpose: typings
           # never describe an API the floor lacks, so the two move together.
           node-version: "24.13"
-          # No Actions npm cache, on purpose: see the `ci` job's Setup Node.js step in ci.yml.
           package-manager-cache: false
 
       # `npm ci` (not `install`) so the committed lockfile is authoritative and a
       # lockfile that has drifted from package.json fails here rather than
       # silently resolving to different versions than a developer ran locally.
       - name: Install dependencies
-        if: steps.changes.outputs.run != 'false'
         run: npm ci
 
+      # The worker's copies only: the goodparts app's copies are checked when it is checked out.
       - name: Check generated crisis signal
-        if: steps.changes.outputs.run != 'false'
         working-directory: .
-        run: node scripts/sync-crisis-signal.mjs --check
+        run: node scripts/shared/sync-crisis-signal.mjs --check
 
       - name: Type check
-        if: steps.changes.outputs.run != 'false'
         run: npm run typecheck
 
       # vitest.config.ts injects the env this needs; no secrets are required, and
       # the DB client is constructed lazily and never connects.
       - name: Unit tests
-        if: steps.changes.outputs.run != 'false'
         run: npm test
 
       # Catches what --noEmit cannot: emit-time failures, and the
       # rewriteRelativeImportExtensions rewriting that makes the .ts-extension
       # imports resolve in dist/.
       - name: Build
-        if: steps.changes.outputs.run != 'false'
         run: npm run build

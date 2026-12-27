@@ -5,30 +5,27 @@ name: Edge Functions
 # runtime), and the SQL workflows are path-filtered away from them. Their tests
 # cover the pure helpers each handler is split around — request construction,
 # response parsing, the audio size cap, the polling backoff — plus the handler's
-# auth and method gating. Self-hosted like migration-lint; no Docker needed.
+# auth and method gating. No Docker needed.
 
-# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
-# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
-# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
-# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
-# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
-# required, drop the pull_request filter first (see the header of ci.yml).
+# Path-filtered on both triggers, so it is not a required status check: a required check that a
+# path filter skips never reports, and GitHub then holds the merge. The required check is the
+# `ci` job in ci.yml, which has no filter. If this is ever made required, drop the filters first.
 #
 # Keep the two path lists identical.
 on:
   pull_request:
     paths:
-      - "backend/supabase/functions/**"
+      - "supabase/functions/**"
       # recall-answer imports its generated copy of this manifest (GOO-788).
-      - "backend/supabase/manifests/recall-contract.json"
+      - "supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-edge-functions.yml"
   push:
     branches:
       - main
     paths:
-      - "backend/supabase/functions/**"
+      - "supabase/functions/**"
       # recall-answer imports its generated copy of this manifest (GOO-788).
-      - "backend/supabase/manifests/recall-contract.json"
+      - "supabase/manifests/recall-contract.json"
       - ".github/workflows/backend-edge-functions.yml"
 
 concurrency:
@@ -38,9 +35,6 @@ concurrency:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: backend
 
 jobs:
   deno:

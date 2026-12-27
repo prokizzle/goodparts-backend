@@ -1,27 +1,24 @@
 name: Migration Lint
 
-# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
-# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
-# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
-# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
-# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
-# required, drop the pull_request filter first (see the header of ci.yml).
+# Path-filtered on both triggers, so it is not a required status check: a required check that a
+# path filter skips never reports, and GitHub then holds the merge. The required check is the
+# `ci` job in ci.yml, which has no filter. If this is ever made required, drop the filters first.
 #
 # Keep the two path lists identical. A run triggered by a deleted or renamed migration finds
 # nothing to lint (the lint step only takes added or modified files) and exits cleanly.
 on:
   pull_request:
     paths:
-      - "backend/supabase/migrations/**/*.sql"
+      - "supabase/migrations/**/*.sql"
       - ".github/workflows/backend-migration-lint.yml"
-      - "backend/.squawk.toml"
+      - ".squawk.toml"
   push:
     branches:
       - main
     paths:
-      - "backend/supabase/migrations/**/*.sql"
+      - "supabase/migrations/**/*.sql"
       - ".github/workflows/backend-migration-lint.yml"
-      - "backend/.squawk.toml"
+      - ".squawk.toml"
 
 concurrency:
   group: migration-lint-${{ github.event.pull_request.number || github.ref }}
@@ -30,9 +27,6 @@ concurrency:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: backend
 
 jobs:
   squawk:

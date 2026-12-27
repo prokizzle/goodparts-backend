@@ -1,0 +1,79 @@
+# Static analysis of the workflow files themselves.
+#
+# This is a SEPARATE workflow file on purpose, and the separation is the entire point.
+#
+# GitHub parses each workflow file independently, and a file that does not parse produces a
+# run with no jobs, no log, and a 0s red X. A lint step living inside `ci.yml` therefore
+# cannot catch a mistake that breaks `ci.yml`: the file it would have reported on is the
+# same file that stopped it from running. That is not hypothetical: in the monorepo this came
+# from, a commit put `${{ secrets.* }}` in a step `if:`, which is a parse error rather than a
+# runtime one, and it took the required checks off the branch at once with nothing to read.
+#
+# From here, that failure is visible: this file still parses, so it still runs, and
+# actionlint reports the offending line and column in the file that does not.
+#
+# actionlint additionally shells out to shellcheck for `run:` blocks and pyflakes for `run:`
+# python, but only when those binaries are on the runner, and neither is installed here — it
+# disables the rule and stays green otherwise. So treat that as a bonus this job may or may
+# not deliver; the YAML and expression checking above is what it guarantees.
+name: Lint workflows
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# Deliberately NOT filtered with `paths:` to .github/workflows. A required status check that
+# is skipped by a path filter never reports, and GitHub counts never-reported as pending, so
+# a path-filtered gate would block every PR that does not touch a workflow. It costs a
+# checkout and a ~3MB download.
+# Keyed on the PR number rather than `github.head_ref`, which is only a branch NAME and so
+# is shared by any two pull requests that happen to have picked the same one — a fork and a
+# dependabot branch most realistically. Those two PRs would land in one concurrency group and
+# cancel each other, and a cancelled run reports as a non-success check, so once this gate is
+# required that collision blocks a PR with nothing wrong with it. ci.yml keys on the PR number
+# too (GOO-583).
+concurrency:
+  group: lint-workflows-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # Pinned by version AND checksum rather than pulling a third-party action, because a
+      # gate whose job is to catch supply-chain-shaped mistakes should not introduce one. The
+      # checksums are the published ones for v1.7.12; a tampered or truncated download fails
+      # here rather than silently linting nothing.
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: "1.7.12"
+          SHA256_AMD64: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          SHA256_ARM64: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6
+        run: |
+          set -euo pipefail
+          case "$(uname -m)" in
+            x86_64)          arch=amd64; sha=$SHA256_AMD64 ;;
+            aarch64|arm64)   arch=arm64; sha=$SHA256_ARM64 ;;
+            *) echo "::error::Unsupported runner architecture $(uname -m)"; exit 1 ;;
+          esac
+          tarball="actionlint_${ACTIONLINT_VERSION}_linux_${arch}.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
+          echo "${sha}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
+
+      # No file arguments: actionlint discovers every file under .github/workflows, so a new
+      # workflow is covered the moment it is added rather than when someone remembers to list
+      # it here.
+      - name: Lint workflow files
+        run: |
+          "$RUNNER_TEMP/actionlint" -color

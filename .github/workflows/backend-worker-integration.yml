@@ -2,33 +2,25 @@ name: Worker Integration
 
 # The worker's SQL, run against a real Postgres.
 #
-# worker.yml covers the worker's LOGIC with a database client that is constructed lazily and
+# backend-worker.yml covers the worker's LOGIC with a database client that is constructed lazily and
 # never connects. That cannot see the failure this exists for: a query that is valid
 # TypeScript and wrong at the database. GOO-335 has the case — an empty `excludeIds` was
 # substituted with a `[""]` sentinel, which is not a uuid, so the query raised 22P02 and the
 # surrounding catch reported it as "no similar entries". Silent degradation in a retrieval
 # function, invisible to every other gate.
 #
-# Separate from worker.yml because the requirements are opposite: that job must stay fast and
-# run on every push, this one starts a database. Separate from pgtap.yml because that tests
+# Separate from backend-worker.yml because the requirements are opposite: that job must stay fast
+# and run on every push, this one starts a database. Separate from backend-pgtap.yml because that tests
 # the database's own functions (RPCs, RLS, grants) and this tests the client's queries
 # against them — different code, different failure.
 #
-# Runs on the self-hosted ARC runners, which DO have Docker: the runner pod carries a
-# `docker:dind` sidecar, and the two containers share the pod's network namespace, so a port
-# published by dockerd is reachable at 127.0.0.1 from the runner. (This was not true until
-# the dind sidecar was given `--host=unix:///run/docker/docker.sock` to match the runner's
-# DOCKER_HOST — before that the socket was created one directory above the shared mount and
-# no workflow could reach Docker at all, which is why pgTAP used to run on ubuntu-latest. It no
-# longer does: GitHub-hosted minutes are capped and exhausted, and backend-pgtap.yml now mirrors
-# the steps below on this pool, GOO-583.)
+# Runs on GitHub-hosted Ubuntu runners, which have Docker. Several steps below were written for
+# the self-hosted Kubernetes pool this used to run on (GOO-383); they are best-effort or harmless
+# on a hosted runner and are kept for when the job moves again.
 
-# Path-filtered on both triggers. This is NOT a required status check: branch protection on main
-# requires only `ci`, `deps` and `actionlint`. This header used to say otherwise (GOO-478, from
-# the backend repo before the fold), and on that basis the pull_request trigger ran on every PR
-# and an in-job detect step skipped the work, which took a runner pod on every PR just to find
-# nothing to do (GOO-583). A skipped optional workflow costs nothing. If this is ever made
-# required, drop the pull_request filter first (see the header of ci.yml).
+# Path-filtered on both triggers, so it is not a required status check: a required check that a
+# path filter skips never reports, and GitHub then holds the merge. The required check is the
+# `ci` job in ci.yml, which has no filter. If this is ever made required, drop the filters first.
 #
 # Keep the two path lists identical. Migrations are an input as well as worker code, and that
 # is the point: these tests assert the worker's queries against the live schema, so a migration
@@ -37,27 +29,23 @@ name: Worker Integration
 on:
   pull_request:
     paths:
-      - "backend/worker/**"
+      - "worker/**"
       - "packages/crisis-signal/**"
-      - "scripts/sync-crisis-signal.mjs"
-      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
-      - "apps/goodparts/src/services/crisisSignal.ts"
-      - "apps/goodparts/src/services/partCrisisTerms.ts"
-      - "backend/supabase/migrations/**"
-      - "backend/supabase/config.toml"
+      - "scripts/shared/sync-crisis-signal.mjs"
+      - "scripts/shared/paths.mjs"
+      - "supabase/migrations/**"
+      - "supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
   push:
     branches:
       - main
     paths:
-      - "backend/worker/**"
+      - "worker/**"
       - "packages/crisis-signal/**"
-      - "scripts/sync-crisis-signal.mjs"
-      # sync-crisis-signal.mjs --check reads the app's generated copy too (GOO-886).
-      - "apps/goodparts/src/services/crisisSignal.ts"
-      - "apps/goodparts/src/services/partCrisisTerms.ts"
-      - "backend/supabase/migrations/**"
-      - "backend/supabase/config.toml"
+      - "scripts/shared/sync-crisis-signal.mjs"
+      - "scripts/shared/paths.mjs"
+      - "supabase/migrations/**"
+      - "supabase/config.toml"
       - ".github/workflows/backend-worker-integration.yml"
 
 concurrency:
@@ -67,9 +55,6 @@ concurrency:
 permissions:
   contents: read
 
-defaults:
-  run:
-    working-directory: backend
 
 jobs:
   integration:
@@ -88,16 +73,14 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: "24"
-          # No Actions npm cache, on purpose: see the `ci` job's Setup Node.js step in ci.yml.
           package-manager-cache: false
 
       - name: Install dependencies
-        working-directory: backend/worker
+        working-directory: worker
         run: npm ci
 
       - name: Check generated crisis signal
-        working-directory: .
-        run: node scripts/sync-crisis-signal.mjs --check
+        run: node scripts/shared/sync-crisis-signal.mjs --check
 
       # Installed from npm rather than supabase/setup-cli@v1, which fetches the binary from a
       # github.com release asset. That is GOO-383's third symptom (`socket hang up`), and it is
@@ -263,7 +246,7 @@ jobs:
       # Without it, a stack that failed to start would skip every test and report green —
       # a workflow that starts a database and then asserts nothing is worse than no workflow.
       - name: Run SQL integration tests
-        working-directory: backend/worker
+        working-directory: worker
         env:
           INTEGRATION_REQUIRE_DB: "1"
         run: npm run test:integration
@@ -273,7 +256,7 @@ jobs:
       # embedding_1024 siblings end to end. No Bedrock call is made: every test that embeds
       # mocks embed().
       - name: Run SQL integration tests (1024-wide embeddings)
-        working-directory: backend/worker
+        working-directory: worker
         env:
           INTEGRATION_REQUIRE_DB: "1"
           LLM_PROVIDER: bedrock
