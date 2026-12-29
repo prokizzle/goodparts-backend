@@ -46,7 +46,7 @@ surface one answer to consult.
   — the GoodParts app mesh
 - [Project Intent: GoodParts Web](../../apps/goodparts-web/context/intent/project-intent.md)
   — the GoodParts Web mesh
-- [Project Intent: Feeling Mindful Supabase](../../backend/context/intent/project-intent.md)
+- [Project Intent: GoodParts Backend](../../backend/context/intent/project-intent.md)
   — the backend mesh
 
 ## Status

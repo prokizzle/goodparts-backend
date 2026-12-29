@@ -31,7 +31,7 @@ files that shape the native build.
 ## Example
 
 From `apps/goodparts/fingerprint.config.cjs` (byte-identical in `apps/becomingone` and
-`apps/shanks-awareness`):
+App B's repository):
 
 ```js
 // The native license list must match the dependencies in an OTA bundle.
@@ -74,7 +74,7 @@ first and checks every declared source is present (goodparts-6kx).
 
 - `apps/goodparts/fingerprint.config.cjs` — GoodParts.
 - `apps/becomingone/fingerprint.config.cjs` — BecomingOne.
-- `apps/shanks-awareness/fingerprint.config.cjs` — Shanks Awareness Training.
+- App B's repository — App B.
 - `scripts/mobile-notices.mjs` — `collectMobileNotices(appRoot)`, the shared function both
   the fingerprint and the native build call.
 - `scripts/check-fingerprint.mjs` — the guarded measurement, with floors in
@@ -90,8 +90,8 @@ first and checks every declared source is present (goodparts-6kx).
 - [Pattern: Generated Copy with a Check Mode](generated-copy-with-check.md)
 - [Decision: Fingerprint Runtime Version with License Notices](../../../apps/becomingone/context/decisions/012-fingerprint-runtime-version.md)
   — the BecomingOne mesh
-- [Decision: Fingerprint Runtime Version](../../../apps/shanks-awareness/context/decisions/006-fingerprint-runtime-version.md)
-  — the Shanks Awareness Training mesh
+- Decision: Fingerprint Runtime Version
+  — the App B mesh
 
 ## Status
 

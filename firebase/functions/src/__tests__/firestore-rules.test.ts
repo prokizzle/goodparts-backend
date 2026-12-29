@@ -15,7 +15,7 @@ import {
 
 // `npm test` runs without an emulator and skips this suite. `npm run test:rules` sets
 // RULES_EMULATOR_REQUIRED, so there a missing emulator fails the run instead. A skipped
-// suite used to pass feeling-mindful-backend's CI while testing nothing (finding F3 in
+// suite used to pass the previous backend repository's CI while testing nothing (finding F3 in
 // apps/simplerituals/docs/security/firestore-rules-audit.md).
 if (process.env.RULES_EMULATOR_REQUIRED === "1" && !process.env.FIRESTORE_EMULATOR_HOST) {
   throw new Error(

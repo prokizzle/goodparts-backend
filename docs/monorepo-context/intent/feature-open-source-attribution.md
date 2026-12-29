@@ -2,7 +2,7 @@
 
 ## What
 
-GoodParts, BecomingOne and Shanks Awareness Training each carry an offline list of the
+GoodParts, BecomingOne and App B each carry an offline list of the
 open-source software and fonts they bundle, with each package's license text and required
 notices. The list is built from what the app actually installs. Simple Rituals, which is also
 built for the App Store, shows no notices yet.
@@ -21,9 +21,9 @@ itself a license violation.
 
 ## Acceptance Criteria
 
-- [x] GoodParts, BecomingOne and Shanks Awareness Training each show offline open-source
+- [x] GoodParts, BecomingOne and App B each show offline open-source
       notices for the libraries and fonts they bundle.
-- [x] GoodParts, BecomingOne and Shanks Awareness Training cannot bundle a package or font
+- [x] GoodParts, BecomingOne and App B cannot bundle a package or font
       whose notice is missing from their list.
 - [ ] Simple Rituals shows offline open-source notices.
 - [x] No JavaScript package arrives in any surface under a license outside the approved set
@@ -35,27 +35,27 @@ itself a license violation.
 
 - [Project Intent](project-intent.md)
 - [Feature: BecomingOne Meditation](feature-becomingone.md)
-- [Feature: Shanks Awareness Training](feature-shanks-awareness.md)
+- Feature: App B
 - [Decision: Root-Owned Mobile Notice Tooling](../decisions/006-root-mobile-notice-tooling.md)
 - [Decision: Repository-Wide License Allowlist Gate](../decisions/010-license-allowlist-gate.md)
 - [Decision: Bundle license notices in the native apps](../../apps/goodparts/context/decisions/027-bundled-license-notices.md)
   — the GoodParts app mesh's record of the notice screens
 - [Decision: Bundled License Notices](../../apps/becomingone/context/decisions/019-bundled-license-notices.md)
   — the BecomingOne mesh
-- [Decision: Bundled License Notices](../../apps/shanks-awareness/context/decisions/007-bundled-license-notices.md)
-  — the Shanks Awareness Training mesh
+- Decision: Bundled License Notices
+  — the App B mesh
 - [Pattern: Generated Copy with a Check Mode](../knowledge/patterns/generated-copy-with-check.md)
 - [Pattern: Fingerprint Extra Source for Root-Generated Native Content](../knowledge/patterns/fingerprint-extra-source.md)
 - [Feature: Open-Source Licenses](../../apps/becomingone/context/intent/feature-open-source-licenses.md)
   — the BecomingOne mesh
-- [Feature: Open-Source License Notices](../../apps/shanks-awareness/context/intent/feature-open-source-license-notices.md)
-  — the Shanks Awareness Training mesh
+- Feature: Open-Source License Notices
+  — the App B mesh
 - [Project Intent: GoodParts](../../apps/goodparts/context/intent/project-intent.md)
   — the GoodParts app mesh
 - [Project Intent: BecomingOne](../../apps/becomingone/context/intent/project-intent.md)
   — the BecomingOne mesh
-- [Project Intent: Shanks Awareness Training](../../apps/shanks-awareness/context/intent/project-intent.md)
-  — the Shanks Awareness Training mesh
+- Project Intent: App B
+  — the App B mesh
 
 ## Status
 

@@ -32,7 +32,7 @@ BecomingOne, the Firebase project `goodparts-prod`. This runbook covers all of t
 | App | Data that matters here |
 |---|---|
 | GoodParts | Journal text, audio, transcripts, parts, insights, mood, account identifiers, auth credentials and tokens |
-| BecomingOne, Shanks Awareness Training | Listening history, account identifiers, tokens. A token from either app that can read GoodParts data is a GoodParts exposure (decision 021, line 98) |
+| BecomingOne, App B | Listening history, account identifiers, tokens. A token from either app that can read GoodParts data is a GoodParts exposure (decision 021, line 98) |
 | Simple Rituals | Ritual history in Firestore, Firebase anonymous or Apple identity |
 
 The regimes this runbook is built for:
@@ -94,11 +94,11 @@ Signed: ______________________ (Nick Prokesch)   Date: ____________
 | Role | Who | Duties |
 |---|---|---|
 | Incident lead and sole designated incident official | **Nick Prokesch** (confirmed owner, 2026-09-19; sole official, 2026-10-08) | Declares the incident, owns the clock, decides reportability, signs and sends every notice |
-| Designated official for provider notices (§ 318.3(b)) | privacy@feelingmindful.com, read by Nick | Receives and acknowledges processor breach notices. The vendor notices name privacy@ as the designated contact |
+| Designated official for provider notices (§ 318.3(b)) | nick@prokes.ch, read by Nick | Receives and acknowledges processor breach notices. The vendor notices name privacy@ as the designated contact |
 | Compliance reviewer | Claude (not counsel) | Drafts determinations, clocks and notices from this runbook; never sends anything and never decides |
 | privacy@ monitor | Hermes (maintenance-phase), read-only, Hermes task t_eb2d751a | Watches privacy@ and alerts Nick on any vendor, breach or legal notice. Never replies, sends or decides |
 
-**Continuity instead of a backup person (Nick, 2026-10-08).** Feeling Mindful is a company of one,
+**Continuity instead of a backup person (Nick, 2026-10-08).** The operation is one person,
 so Nick is the sole designated incident official and there is no backup owner. Neither HBNR
 (16 CFR Part 318) nor Washington's MHMD requires a second person (GOO-667 amendment). The risk this
 replaces is a vendor's breach notice going unread while the 60-day clock runs. Three controls
@@ -447,7 +447,7 @@ Day 0 = discovery as defined [above](#day-0). Calendar days.
 | CO | Individuals | Any CO resident | Most expedient, **≤ 30 days** after determining a breach occurred | Day 30 | C.R.S. 6-1-716(2)(a), https://leg.colorado.gov/sites/default/files/images/olls/crs2024-title-06.pdf |
 | CO | Attorney General | **≥ 500** CO residents | **≤ 30 days** after determination | Day 30 at the latest | 6-1-716(2)(f); form at https://coag.gov/data-breach-notification-report-form |
 | CO | Consumer reporting agencies | > 1,000 at one time | Without unreasonable delay | Same day as individuals | 6-1-716(2)(d) |
-| Processor → us | Feeling Mindful | Processor discovers breach of our data | NV, WA, CA, VT: "immediately"; NY: immediately and ≤ 30 days; FL: ≤ 10 days; HBNR service provider: ≤ 60 days | Contract target: 72 hours | NRS 603A.220(2); RCW 19.255.010(2); Civ. Code 1798.82(b); 9 V.S.A. 2435(b)(2); GBL 899-aa(3); Fla. Stat. 501.171(6)(a); 16 CFR 318.3(b), 318.4(a) |
+| Processor → us | Nick Prokesch | Processor discovers breach of our data | NV, WA, CA, VT: "immediately"; NY: immediately and ≤ 30 days; FL: ≤ 10 days; HBNR service provider: ≤ 60 days | Contract target: 72 hours | NRS 603A.220(2); RCW 19.255.010(2); Civ. Code 1798.82(b); 9 V.S.A. 2435(b)(2); GBL 899-aa(3); Fla. Stat. 501.171(6)(a); 16 CFR 318.3(b), 318.4(a) |
 | Every other state, territory and DC | Regulator, then individuals | Any resident, or any unknown-state person | Per statute | **Catch-all:** regulator preliminary notice day 10; regulator copy one business day before individuals; individuals day 30 | [Catch-all rule](#which-states-are-pre-loaded-and-the-catch-all-for-the-rest) |
 
 Notes:
@@ -619,7 +619,7 @@ email 1. Phone sign-in is not live.
 | Apple private relay | As above. Mail delivers only if our sending domain is registered with Apple's private email relay service | As above | As above |
 | Anonymous, no contact details | In-app notice **plus** push (where a token exists) **plus** website posting **plus** toll-free number **plus** media where required | Insufficient contact information. At 10 or more people: substitute notice by a 90-day conspicuous homepage posting or major print or broadcast media, each with a toll-free number active 90 days (§ 318.5(a)(2)) | Substitute notice: email where held, conspicuous website posting (CA: at least 30 days via a home-page link in larger or contrasting type), and major statewide media (NRS 603A.220(4)(c); CGS 36a-701b(e); RCW 19.255.010(4)(c); Civ. Code 1798.82(j)(3)). In CT the AG notice must state the grounds |
 | Deceased person | Next of kin only if the person gave their details and authorized contact (§ 318.5(a)(1)) | | |
-| Simple Rituals, BecomingOne, Shanks | Same pattern; these apps have the same anonymous-user gap | | |
+| Simple Rituals, BecomingOne, App B | Same pattern; these apps have the same anonymous-user gap | | |
 
 State rules that tighten this table:
 
@@ -687,7 +687,7 @@ What we did: [ONE SENTENCE].
 
 What you can do: [ONE OR TWO SENTENCES].
 
-Questions: call [TOLL-FREE NUMBER] or email privacy@feelingmindful.com.
+Questions: call [TOLL-FREE NUMBER] or email nick@prokes.ch.
 
 Help from government agencies: FTC, IdentityTheft.gov, 1-877-438-4338; New York Attorney General, ag.ny.gov, 1-800-771-7755; New York Department of State, dos.ny.gov/consumer-protection, 1-800-697-1220.$n$,
   p_created_by => 'nick',
@@ -711,7 +711,7 @@ select public.operator_publish_security_notice(<id>, 'nick');
    happened. A send the worker never finished (it died mid-send) is retried to everyone after ten
    minutes, at most three attempts. Only
    GoodParts registers push tokens, so a notice for another app sends no push. The link, if any,
-   must be https on `goodparts.ai` or `feelingmindful.com`. Only one notice per app can be live;
+   must be https on `goodparts.ai` or the operator domain. Only one notice per app can be live;
    publishing a second is refused until the first is retired. A notice whose `ends_at` has
    passed cannot be published.
 2. **Read acknowledgement counts.** This is the evidence for Phase 5 step 7. It is read-only, so
@@ -816,7 +816,7 @@ contact, so keep it current (Gap 6).
 
 Clauses every processor contract or written instruction should carry (strictest reading):
 
-1. Notice to our designated official, privacy@feelingmindful.com, **without undue delay and
+1. Notice to our designated official, nick@prokes.ch, **without undue delay and
    within 72 hours** of the processor discovering a breach affecting our data. Statutes require
    "immediately" (NRS 603A.220(2), RCW 19.255.010(2), Civ. Code 1798.82(b), 9 V.S.A.
    2435(b)(2), GBL 899-aa(3)) or within 10 days (Fla. Stat. 501.171(6)(a)).
@@ -843,7 +843,7 @@ Intake procedure when a processor notice arrives:
 the same statutes and the customer notifies its users. Add that contract's clause to this
 section.
 
-**Cross-app.** All four apps share Feeling Mindful's account system. A breach in one app that
+**Cross-app.** All four apps share one account system. A breach in one app that
 reaches shared identity or GoodParts data is a breach for each app whose data is reachable; notify
 under each app's name as the person knows it.
 
@@ -948,7 +948,7 @@ by this change.
    template 3's text to every push token, recorded with Expo's tickets and receipts in
    `public.security_notice_pushes` (GOO-920). **Still open:** a link back to the notice from
    Settings for 90 days; and the
-   same banner in Simple Rituals, BecomingOne and Shanks (decision 021 Q4; the table's `app`
+   same banner in Simple Rituals, BecomingOne and App B (decision 021 Q4; the table's `app`
    column is ready for them); and per-user targeting, if an incident ever touches only a known
    set of accounts.
 2. **Primary-contact preference and E-SIGN consent: GoodParts email done by GOO-914.** Settings,

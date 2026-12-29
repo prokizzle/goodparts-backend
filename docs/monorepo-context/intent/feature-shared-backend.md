@@ -16,7 +16,7 @@ from one place lets a contract change and the clients that depend on it be revie
 
 ## Acceptance Criteria
 
-- [x] The GoodParts app, the ChatGPT connector and Shanks Awareness Training read and write
+- [x] The GoodParts app, the ChatGPT connector and App B read and write
       through the same backend, and BecomingOne does too when it is configured to.
 - [x] Every app that reads a person's journal sees the same entries and the same analysis.
 - [x] A person's journal and what was derived from it are readable only by that person.
@@ -26,7 +26,7 @@ from one place lets a contract change and the clients that depend on it be revie
 ## Related
 
 - [Project Intent](project-intent.md)
-- [Project Intent: Feeling Mindful Supabase](../../backend/context/intent/project-intent.md)
+- [Project Intent: GoodParts Backend](../../backend/context/intent/project-intent.md)
   — the backend mesh, which documents every backend feature
 - [Feature: Crisis Language Safeguard](feature-crisis-safeguard.md)
 - [Feature: Account-Wide Privacy Withdrawal](feature-privacy-withdrawal.md)

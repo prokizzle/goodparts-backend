@@ -3,7 +3,7 @@
 ## Context
 
 The GoodParts app mesh records the decision to bundle open-source license notices in the
-native apps (GOO-578): native license screens in GoodParts, BecomingOne and Shanks Awareness
+native apps (GOO-578): native license screens in GoodParts, BecomingOne and App B
 Training, fed by the repository's own npm collector, generated from each app's own installed
 lockfile, failing prebuild on missing attribution, and included in each app's fingerprint.
 That decision names three apps. The tooling that carries it out has to serve all three
@@ -35,7 +35,7 @@ it by relative path.
 - **CI.** `ci.yml` runs the generator in `--check` mode against the GoodParts acknowledgements
   data, then exports both platforms and runs `mobile-notices.mjs` against the source maps so a
   bundled package without a notice fails. `becomingone.yml` runs the same export check for
-  BecomingOne and Shanks Awareness Training, and its path filter includes the shared scripts.
+  BecomingOne and App B, and its path filter includes the shared scripts.
 
 Simple Rituals is not wired in: its `app.json` lists no notice plugin and it has no
 `fingerprint.config.cjs`. Its lockfile is still covered by the license gate (decision 010).
@@ -64,7 +64,7 @@ Outcomes to be documented as project evolves.
 
 - [Project Intent](../intent/project-intent.md)
 - [Feature: BecomingOne Meditation](../intent/feature-becomingone.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Open-Source Attribution and License Compliance](../intent/feature-open-source-attribution.md)
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
 - [Decision: Repository-Wide License Allowlist Gate](010-license-allowlist-gate.md)
@@ -72,8 +72,8 @@ Outcomes to be documented as project evolves.
   — the GoodParts app mesh's record of the notice screens
 - [Decision: Bundled License Notices](../../apps/becomingone/context/decisions/019-bundled-license-notices.md)
   — the BecomingOne mesh
-- [Decision: Bundled License Notices](../../apps/shanks-awareness/context/decisions/007-bundled-license-notices.md)
-  — the Shanks Awareness Training mesh
+- Decision: Bundled License Notices
+  — the App B mesh
 - [Pattern: Generated Copy with a Check Mode](../knowledge/patterns/generated-copy-with-check.md)
 - [Pattern: Fingerprint Extra Source for Root-Generated Native Content](../knowledge/patterns/fingerprint-extra-source.md)
 

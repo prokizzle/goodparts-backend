@@ -1,8 +1,8 @@
-# Project Intent: Feeling Mindful Supabase
+# Project Intent: GoodParts Backend
 
 ## What
 
-Feeling Mindful (shipped as "GoodParts") is a journaling product built around Internal
+GoodParts is a journaling product built around Internal
 Family Systems (IFS) therapy concepts. This repository is its backend: the database that
 holds every user's journal and the derived understanding of it, plus the background
 processing that turns raw writing and speech into that understanding.

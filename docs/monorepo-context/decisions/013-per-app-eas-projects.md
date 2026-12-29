@@ -2,8 +2,8 @@
 
 ## Context
 
-Four surfaces are Expo apps built and updated through EAS: GoodParts, BecomingOne, Shanks
-Awareness Training and Simple Rituals. EAS reads an app's configuration from the directory it
+Four surfaces are Expo apps built and updated through EAS: GoodParts, BecomingOne, App B
+App B and Simple Rituals. EAS reads an app's configuration from the directory it
 is linked to, and EAS Workflows resolve `.eas/workflows/` against the linked project's base
 directory. After the fold every app lives two levels below the repository root, while the
 GitHub repository is shared by all of them.
@@ -16,14 +16,14 @@ Each Expo app is its own EAS project, configured entirely inside its own directo
 |---|---|---|---|
 | `apps/goodparts` | `eas.json`, `app.json`, `fingerprint.config.cjs`, `.eas/workflows/publish-production-update.yml` | Present | `development`, `preview`, `production` |
 | `apps/becomingone` | `eas.json`, `app.json`, `fingerprint.config.cjs` | Present | `development`, `development-testflight`, `preview`, `production` |
-| `apps/shanks-awareness` | `eas.json`, `app.json`, `fingerprint.config.cjs` | Not yet: its `README.md` requires a separate EAS project and App Store record before release | None set |
+| App B's repository | `eas.json`, `app.json`, `fingerprint.config.cjs` | Not yet: its `README.md` requires a separate EAS project and App Store record before release | None set |
 | `apps/simplerituals` | `eas.json`, `app.json` | Present | `development`, `preview`, `production` |
 
 - **All four set `runtimeVersion.policy` to `fingerprint`**, so an over-the-air update reaches
   only binaries built from the same native inputs. The policy itself is each app mesh's
   decision.
-- **Identities are never shared.** Each app has its own bundle identifier, and Shanks
-  Awareness Training's `AGENTS.md` forbids copying BecomingOne's EAS, OAuth, App Store or
+- **Identities are never shared.** Each app has its own bundle identifier, and App B
+  App B's `AGENTS.md` forbids copying BecomingOne's EAS, OAuth, App Store or
   update-channel identifiers into it.
 - **Only GoodParts publishes automatically.** Its EAS workflow publishes a production update
   on every push to `main`, after re-running typecheck and tests on the merged commit. The
@@ -68,7 +68,7 @@ records that it "cost six merges with no OTA published, silently" until GOO-555 
 - [Project Intent](../intent/project-intent.md)
 - [Feature: GoodParts Voice Journal](../intent/feature-goodparts-journal.md)
 - [Feature: BecomingOne Meditation](../intent/feature-becomingone.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Simple Rituals](../intent/feature-simple-rituals.md)
 - [Decision: Technology Stack](001-tech-stack.md)
 - [Decision: History-Preserving Fold of Separate Repositories](003-history-preserving-fold.md)
@@ -80,10 +80,10 @@ records that it "cost six merges with no OTA published, silently" until GOO-555 
   — the Simple Rituals mesh
 - [Decision: Fingerprint Runtime Version with License Notices](../../apps/becomingone/context/decisions/012-fingerprint-runtime-version.md)
   — the BecomingOne mesh
-- [Decision: Fingerprint Runtime Version](../../apps/shanks-awareness/context/decisions/006-fingerprint-runtime-version.md)
-  — the Shanks Awareness Training mesh
-- [Decision: Own App Identity](../../apps/shanks-awareness/context/decisions/004-own-app-identity.md)
-  — the Shanks Awareness Training mesh
+- Decision: Fingerprint Runtime Version
+  — the App B mesh
+- Decision: Own App Identity
+  — the App B mesh
 - [CLAUDE.md](../../CLAUDE.md) — "What the fold did NOT change" and "Reading Android release
   state"
 - [Decision: EAS Build and Submit, Fastlane for Metadata Only](../../apps/becomingone/context/decisions/013-release-tooling.md)

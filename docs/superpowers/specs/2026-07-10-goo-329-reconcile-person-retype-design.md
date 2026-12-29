@@ -1,8 +1,8 @@
 # GOO-329 — Retype a mention when new context challenges its type
 
 **Date:** 2026-07-10
-**Issue:** [GOO-329](https://linear.app/feelingmindful/issue/GOO-329/retype-a-mention-when-new-context-challenges-its-type)
-**Repo:** feeling-mindful-supabase (backend-only; no goodparts client change)
+**Issue:** GOO-329
+**Repo:** the previous Supabase repository (backend-only; no goodparts client change)
 **Depends on:** GOO-328 (`mention_kind` enum + `persons.kind` + detection) — PR #49
 
 ## Problem

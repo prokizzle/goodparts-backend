@@ -12,7 +12,7 @@ reach for; the call site in `becomingone.yml` has no such comment.
 ## When to Use
 
 - Adding a CI step, a check script or an operator tool to GoodParts. The records state the
-  rule for GoodParts only; BecomingOne, Shanks Awareness Training and Simple Rituals use the
+  rule for GoodParts only; BecomingOne, App B and Simple Rituals use the
   same fingerprint policy, so it applies to them by inference (decision 007).
 - Running shared root tooling against an app from inside the app's directory.
 
@@ -60,7 +60,7 @@ From `apps/goodparts/scripts/play-status.mjs`:
   `node scripts/check-postgrest-embeds.mjs` and `node ../../scripts/mobile-notices.mjs`, each
   with the fingerprint comment.
 - `.github/workflows/becomingone.yml` — `npx expo export` and
-  `node ../../scripts/mobile-notices.mjs` for BecomingOne and Shanks Awareness Training, with
+  `node ../../scripts/mobile-notices.mjs` for BecomingOne and App B, with
   no comment naming the fingerprint.
 - `apps/goodparts/scripts/play-status.mjs` — the read-only Play release report.
 - `apps/goodparts/scripts/play-promote.mjs` — moves an uploaded build between testing tracks.

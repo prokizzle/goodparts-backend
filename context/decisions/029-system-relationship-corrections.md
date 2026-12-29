@@ -48,7 +48,7 @@ strength or free-text model evidence.
 - [Decision: Relationship evidence by source entry](027-part-relationship-evidence.md)
 - [Decision: App-scoped sessions](022-app-scoped-sessions.md)
 - [Pattern: Security-definer RPC](../knowledge/patterns/security-definer-rpc.md)
-- [GOO-953](https://linear.app/feelingmindful/issue/GOO-953/system-view-owner-scoped-read-rpc-thats-not-right-corrections-that)
+- GOO-953
 
 ## Status
 

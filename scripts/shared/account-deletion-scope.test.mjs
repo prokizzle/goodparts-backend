@@ -82,7 +82,7 @@ const appMigrationDirs = APP_REPOS
   .filter((dir) => existsSync(new URL(dir, appsRootUrl)));
 
 // A file named like one of this repository's migrations is a reference copy of it (the
-// shanks-awareness repository keeps such copies), and pgTAP already covers it here.
+// second meditation app's repository keeps such copies), and pgTAP already covers it here.
 const BACKEND_MIGRATIONS = new Set(readdirSync(MIGRATIONS));
 
 function migrationFkColumns(dir) {
@@ -199,7 +199,7 @@ test('each page claims another app only for what was saved to this account', { s
   }
 });
 
-test('each page says where an on-device app keeps its data (SAT-135)', { skip: SKIP_WEB }, () => {
+test('each page says where an on-device app keeps its data', { skip: SKIP_WEB }, () => {
   // Shanks never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
   // An on-device app with no account table is not one the pages name (see erasesSomething).
@@ -216,12 +216,12 @@ test('each page says where an on-device app keeps its data (SAT-135)', { skip: S
   }
 });
 
-test('a withdrawal for every app does not claim to reach an on-device app\'s data (SAT-129)', { skip: SKIP_WEB }, () => {
+test('a withdrawal for every app does not claim to reach an on-device app\'s data', { skip: SKIP_WEB }, () => {
   // Shanks keeps practice data only on the phone, which no request to us can reach.
   const source = read(`${WEB}consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
   assert.ok(!source.includes('applied to all of them, including data an app keeps in its own storage'),
     'the withdrawal paragraph claims a request reaches every app\'s own storage');
-  // The whole approved sentence (Nick, SAT-129), so dropping its scope or its instruction fails.
+  // The whole approved sentence (Nick), so dropping its scope or its instruction fails.
   const approved = 'a request that does not name an app is applied to all of them, including data '
     + 'BecomingOne or Simple Rituals keeps in its own storage. Shanks Awareness Training keeps its '
     + 'practice data only on your phone, where no request to us can reach it; delete it in that '
@@ -230,7 +230,7 @@ test('a withdrawal for every app does not claim to reach an on-device app\'s dat
 });
 
 test('the GoodParts dialog leaves out only apps that keep nothing in the account, each with its reason (GOO-1100)', () => {
-  // BecomingOne and Shanks are anonymous-only (BOI-42, SAT-139): no GoodParts account can be theirs.
+  // BecomingOne and Shanks are anonymous-only (BOI-42): no GoodParts account can be theirs.
   // The Roster can share the account but keeps its journal on the phone and saves nothing to it
   // (goodparts-uxd). So the dialog names none of them. delete_account still clears their tables, so
   // they stay here. An app the dialog leaves out must keep its data on the phone; otherwise the

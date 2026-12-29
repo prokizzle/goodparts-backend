@@ -1,0 +1,17 @@
+# Synthetic test fixtures that gitleaks' generic-api-key rule flags (fixed UUIDs and
+# sb_secret_synthetic... stubs). None is a real credential.
+supabase/tests/consents_sharing_disclosure_test.sql:generic-api-key:31
+supabase/tests/consents_sharing_disclosure_v2_test.sql:generic-api-key:54
+supabase/tests/consents_sharing_disclosure_v2_test.sql:generic-api-key:58
+supabase/tests/consents_sharing_disclosure_v2_test.sql:generic-api-key:64
+supabase/tests/consents_sharing_disclosure_v2_test.sql:generic-api-key:76
+supabase/tests/import_journal_export_test.sql:generic-api-key:62
+worker/aws/deploy.test.mjs:generic-api-key:500
+worker/src/__tests__/vault/config.test.ts:generic-api-key:63
+worker/src/__tests__/vault/config.test.ts:generic-api-key:79
+worker/src/__tests__/vault/http.test.ts:generic-api-key:148
+worker/src/__tests__/vault/name-edits.test.ts:generic-api-key:20
+worker/src/__tests__/vault/reads.test.ts:generic-api-key:28
+worker/src/__tests__/vault/routes.test.ts:generic-api-key:14
+worker/src/__tests__/vault/writes-sealed.test.ts:generic-api-key:18
+worker/src/__tests__/vault/writes.test.ts:generic-api-key:20

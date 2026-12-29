@@ -19,7 +19,7 @@ account deletion, data export, consent, entitlements, per-app identifiers and CI
 
 There were two ways to host it:
 
-1. **The same Supabase project** as GoodParts, BecomingOne, Shanks Awareness and Simple Rituals
+1. **The same Supabase project** as GoodParts, BecomingOne, App B and Simple Rituals
    (`leedktubqleobkmejral`), with its data scoped by the access token's `app` claim (022).
 2. **A separate Supabase project**, as the wiki's seed-pack page proposed.
 

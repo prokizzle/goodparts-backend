@@ -14,7 +14,7 @@ This directory is where three pieces of the Firebase project `goodparts-prod` ar
   are a single ruleset for the whole project, so they cover Simple Rituals, BecomingOne and the
   legacy GoodParts Firebase path together.
 
-It was trimmed out of `feeling-mindful/feeling-mindful-backend` (SIM-212). That repository's
+It was trimmed out of the previous backend repository (SIM-212). That repository's
 other 23 functions (the GoodParts IFS pipeline, its RevenueCat webhook and the ritual-reminder
 pair) are not here and are not deployed. `firestore.indexes.json` and `storage.rules` are here
 only so the project is described in one place; they are never deployed from here (see
@@ -122,7 +122,7 @@ revoked and their rituals are gone, but the profile and the auth user remain.
   The build compiles only deployed source; `tsconfig.json` excludes `src/__tests__` and
   `*.test.ts`, so no test file reaches `lib/`. `npm run typecheck` (`tsconfig.test.json`, no
   emit) still type-checks the tests.
-- **Never deploy from `feeling-mindful/feeling-mindful-backend`.** Its revoke function lacks
+- **Never deploy from the previous backend repository.** Its revoke function lacks
   the check that the Apple code belongs to the caller, its rules lack profile delete, and it
   claims the same function name from another codebase.
 
@@ -216,7 +216,7 @@ curl -s -o /tmp/resp.json -w '%{http_code}\n' \
 `firebase.json` lists `firestore.indexes.json` and `storage.rules` so it describes the whole
 project, but they are never deployed from here:
 
-- **`firestore.indexes.json`** was copied verbatim from `feeling-mindful-backend`, where it has
+- **`firestore.indexes.json`** was copied verbatim from the previous backend repository, where it has
   not changed since the repository split on 2026-06-07. On 2026-09-23 its six composite indexes
   and two field overrides matched `gcloud firestore indexes composite list` and
   `gcloud firestore indexes fields list` for `goodparts-prod`. Its `vectorIndexes` block has no
@@ -226,6 +226,6 @@ project, but they are never deployed from here:
   (`firebase.storage/goodparts-prod.firebasestorage.app` → ruleset
   `2a552559-4951-4887-a40e-c50ec4af0093`, created 2026-06-11), read from the Firebase Rules
   API on 2026-09-23, sha256 `46f5180a07b2f9b935a2cfdc58e1a14df4203f3130e39b52a72eaeb9c80cc13a`.
-  It is BecomingOne's meditation-audio ruleset. `feeling-mindful-backend`'s own `storage.rules`
+  It is BecomingOne's meditation-audio ruleset. The previous backend repository's own `storage.rules`
   (any signed-in user reads everything, admins write) is not what is live, so it was not
   copied.

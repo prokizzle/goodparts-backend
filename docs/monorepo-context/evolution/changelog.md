@@ -47,7 +47,7 @@
 
 ## 2026-11-06 — goodparts-web becomes a closed page that keeps the policies (goodparts-suaz)
 
-- Shutdown plan D9. `/` now says GoodParts has closed and gives privacy@feelingmindful.com for data
+- Shutdown plan D9. `/` now says GoodParts has closed and gives nick@prokes.ch for data
   requests. The copy is one constant, `CLOSED_COPY` in `src/lib/closed-site.ts`, pinned by its test;
   Nick approved it on 2026-11-06, with no store names.
 - `/privacy`, `/consumer-health-privacy` and `/terms` keep their text and gain a one-line banner
@@ -134,7 +134,7 @@
 
 ## 2026-11-06 — The Roster becomes a personal sideloaded app (goodparts-oak6)
 
-- Direction from Nick, 2026-11-06: GoodParts, Simple Rituals, Shanks and BecomingOne are coming
+- Direction from Nick, 2026-11-06: GoodParts, Simple Rituals, App B and BecomingOne are coming
   down, with the paid Apple Developer and Expo plans. The Roster stays as a local Xcode build
   signed by their free Personal Team and installed on their phone. Decision 012.
 - `apps/roster/app.config.js`: wraps `app.json`; `ROSTER_VARIANT=sideload` gives the build its
@@ -179,8 +179,8 @@
   Support links, and the app's version; "Delete everything" stays as the disclosure promises.
 - Restore is the paywall's flow, moved to `src/purchases/restore.ts` and shared by both screens,
   with the paywall's strings. With no SDK key it asks nothing and says the store did not answer.
-- `src/settings/links.ts` pins feelingmindful.com/apps/roster/privacy and /support; the pages are
-  not live yet (feeling-mindful-website), so the store build waits for them.
+- `src/settings/links.ts` pins the Roster privacy and support pages; the pages are
+  not live yet (the website repository), so the store build waits for them.
 - The version is read at runtime from the embedded config (`src/config/version.ts`,
   `Constants.expoConfig.version`), so a store build shows the version its build set. expo-constants
   comes with `expo` and stays undeclared: declaring it moves the fingerprint (a0faff2… to 333d9a4…).
@@ -327,7 +327,7 @@
   patch; glob, minimatch, uuid, zod and @grpc/grpc-js pinned by the Expo, React Native and Firebase
   toolchains; @vitest/mocker behind vitest), with the "Dependabot Updates" run ids and the parent that
   pins each one. The alerts stay open; dismissing them was declined. `dependabot.yml`'s header links
-  the file. The failing security jobs for BecomingOne, Shanks Awareness, The Roster and the Firebase
+  the file. The failing security jobs for BecomingOne, App B, The Roster and the Firebase
   functions are these impossible updates, not a workflow bug.
 - `backend/worker`, pending in Dependabot PR #1409 (not on main with this entry): its glob/minimatch
   security bump also moves @sentry/node 11.8 to 11.11, which adds an `mcp` data-collection
@@ -381,13 +381,13 @@
 - `ci.yml`'s contract-authority regexp and `workflow-detect-coverage.test.mjs` drop the worker's
   prompt, which no `ci` check reads any more.
 
-## 2026-11-05 — Shanks Awareness from static files, with no Supabase (goodparts-dfkb)
+## 2026-11-05 — App B from static files, with no Supabase (goodparts-dfkb)
 
-- `tools/meditation-pipeline/static_catalog.py` publishes the reviewed, promoted Shanks catalog
+- `tools/meditation-pipeline/static_catalog.py` publishes the reviewed, promoted App B catalog
   as `catalog.json` plus content-hash audio and covers into `backend/firebase/hosting/shanks-content/`,
   imports it once from Supabase, syncs the gitignored assets by hash and checks the live site.
   `backend/firebase/firebase.json` gains the `shanks-content` Hosting site, deployed only with
-  `--only hosting:shanks-content`. Details in `apps/shanks-awareness/context/evolution/changelog.md`
+  `--only hosting:shanks-content`. Details in App B's repository
   (decision 028 there) and `apps/becomingone/context/evolution/changelog.md`.
 
 ## 2026-11-04 — Five free entries before the paywall, app and site (goodparts-npww)
@@ -566,7 +566,7 @@
   While a directory's grouped security PR is open, later security jobs defer ("Deferring
   creation of a new pull request") and mark every new advisory as handled. The job that
   updates the open PR refreshes only the dependencies already in it. BecomingOne's
-  node-forge, re2js and undici alerts waited behind #1179, and Shanks and Simple Rituals
+  node-forge, re2js and undici alerts waited behind #1179, and App B and Simple Rituals
   waited behind #1192 and #1218. `dependabot.yml`'s header now says so: merge security PRs
   promptly, and `@dependabot recreate` one that had to wait before merging it.
 - `tools/meditation-pipeline` gets a security-only `pip` entry (grouped, version updates off).
@@ -576,7 +576,7 @@
   19 Linux-only CUDA packages. `ci.yml`'s detect step ignores the new workflow file, and the
   detect-coverage test pins that.
 - Removed a stale closing comment in `dependabot.yml` that said the worker, the Firebase
-  functions and Shanks had no entry. All three have had one since security updates were set up.
+  functions and App B had no entry. All three have had one since security updates were set up.
 
 ## 2026-11-01 — Fingerprint measurements fail when fingerprint.config.cjs throws (goodparts-6kx)
 
@@ -586,17 +586,17 @@
   when a platform's source count falls below `scripts/fingerprint-floors.json`. `@expo/fingerprint`
   (0.21.7) catches a throwing config and continues with `{}`, so the plain command exits 0 with a
   hash missing those inputs: GoodParts drops from 226 / 181 to 76 / 43 sources (its `strict`
-  preset goes too); BecomingOne and Shanks lose only the two notice sources. EAS build and update
+  preset goes too); BecomingOne and App B lose only the two notice sources. EAS build and update
   load the config the same way.
 - It runs in `ci` after the GoodParts install, in the meditation-apps job for BecomingOne and
-  Shanks (after the shared-dependency guard, on the tree EAS builds from), in Simple Rituals' job
+  App B (after the shared-dependency guard, on the tree EAS builds from), in Simple Rituals' job
   (floor only; it has no config), and in GoodParts' EAS `publish-production-update` verify job, so
   an OTA cannot publish under a runtime computed from a broken config. Measured on main
-  2026-11-01: GoodParts 226 / 181, BecomingOne 177 / 178, Shanks 154 / 155, Simple Rituals 102 /
+  2026-11-01: GoodParts 226 / 181, BecomingOne 177 / 178, App B 154 / 155, Simple Rituals 102 /
   106 (iOS / Android). Adding the EAS step leaves the GoodParts fingerprint unchanged
   (`c7099a3c…` iOS, `bdf17d66…` Android).
 - The measuring instructions in `check-dependency-bump.mjs`, the Android release runbook and the
-  Shanks and Simple Rituals AGENTS.md point at the script.
+  App B and Simple Rituals AGENTS.md point at the script.
 
 ## 2026-10-31 — Biome 2.6.3, with its two newly recommended rules ratcheted to warn (#1235)
 
@@ -725,7 +725,7 @@
 - `scripts/licence-text-sweep.json`: 52 SDK 57 entries no longer in the shipped set are
   removed. The same 38 captures are added, and a `knownGaps` note covers the tooling.
 - The sweep is GoodParts-scoped: its stale-key check reads only this app's lockfile. But
-  `mobile-notices.mjs` also reads it for BecomingOne, Shanks and Simple Rituals, and 48 of the
+  `mobile-notices.mjs` also reads it for BecomingOne, App B and Simple Rituals, and 48 of the
   removed entries are still in their trees (metro 0.84.4/0.84.5, react-native 0.86.3,
   hermes-compiler, RevenueCat 19.10.0). Those 48 move unchanged into
   `mobile-license-sources.json` `packages`, the file all three apps read. Each app's licence map
@@ -769,7 +769,7 @@
 - GoodParts: `src/data/account-deletion-scope.json` is regenerated from the backend manifest. It
   adds one column under Simple Rituals; the delete dialog's copy is unchanged. OTA-safe (src only).
 
-## 2026-10-28 — Shanks: the talk unlocks its meditation, and the talk player continues to it (SAT-147, SAT-148)
+## 2026-10-28 — App B: the talk unlocks its meditation, and the talk player continues to it
 
 - In a session with a talk, the meditation stays locked until the talk has finished, wherever it
   is opened from: the course page, the Library, Today, or the meditation page itself. The talk
@@ -777,29 +777,29 @@
 - The finish comes from the session history on the phone, through a new subscription in
   BecomingOne's shared device practice log. JS only, fingerprint unchanged.
 
-## 2026-10-28 — Shanks: five seconds between the parts, and a closing bell (SAT-142, SAT-146)
+## 2026-10-28 — App B: five seconds between the parts, and a closing bell
 
-- A Shanks meditation keeps at least 5 s between its spoken parts. The player, the app's lists and
+- A App B meditation keeps at least 5 s between its spoken parts. The player, the app's lists and
   `publish.py` all count the gaps in its length.
 - A closing bell rings after the last part, switchable in Settings and on by default. It is a
   bundled ElevenLabs sound effect, with its provenance beside the file.
 - Built in BecomingOne's shared `PlayerRoute`, opt-in per catalog and per route; BecomingOne's own
   player does not change. JS only, fingerprint unchanged.
 
-## 2026-10-28 — Shanks session length in Settings and the player, and autoplay next (SAT-144, SAT-150)
+## 2026-10-28 — App B session length in Settings and the player, and autoplay next
 
-- Shanks turns session length on for TestFlight, with a default in Settings and a mid-session change
+- App B turns session length on for TestFlight, with a default in Settings and a mid-session change
   in the player, and adds "Autoplay next session" with an Up next countdown after the reflection.
 - The mid-session change lives in BecomingOne's shared playback manager (`retargetSession`), opt-in
   per route; BecomingOne's own player does not use it. Details in both apps' changelogs. JS only.
 
-## 2026-10-28 — Android: the ambient bed follows the meditation's interruptions (SAT-145)
+## 2026-10-28 — Android: the ambient bed follows the meditation's interruptions
 
 - In the shared `meditation-audio` package, Android's ambient bed now pauses when the meditation
-  loses audio focus or its headphones, and resumes with it, as iOS does. Native, so a Shanks store
+  loses audio focus or its headphones, and resumes with it, as iOS does. Native, so an App B store
   build (Android's fingerprint moves; iOS does not). BecomingOne gets it in its next build.
 
-## 2026-10-28 — BecomingOne and Shanks move to Expo SDK 58 (SAT-154)
+## 2026-10-28 — BecomingOne and App B move to Expo SDK 58
 
 - Both apps go from SDK 56 to SDK 58 (React Native 0.88) for the iOS 27 SDK's scene life cycle,
   ahead of Apple's April 2027 deadline. GoodParts and Simple Rituals stay on SDK 57: the pin-policy
@@ -807,27 +807,27 @@
 - `scripts/mobile-license-sources.json` gains version-pinned licence captures for the SDK 58
   packages that ship none, and drops 82 captures for versions no lockfile installs. GoodParts
   installs none of the added or removed versions, so its notices are unchanged.
-- Dependabot: the BecomingOne and Shanks jest floors rise to 31 (jest-expo 58 runs on jest 30).
+- Dependabot: the BecomingOne and App B jest floors rise to 31 (jest-expo 58 runs on jest 30).
 
-## 2026-10-28 — BecomingOne and Shanks move from ESLint to Biome (BOI-40)
+## 2026-10-28 — BecomingOne and App B move from ESLint to Biome (BOI-40)
 
 - The root `biome.json` and the `biome` workflow now cover BecomingOne (`src`, `app`, its native
-  packages) and Shanks (`src`, `app`), as GOO-821 did for Simple Rituals. ESLint 9 leaves both apps,
+  packages) and App B (`src`, `app`), as GOO-821 did for Simple Rituals. ESLint 9 leaves both apps,
   both packages and both lockfiles. Mapping and the React Compiler decision: BecomingOne decision 021.
 
-## 2026-10-28 — Shanks links no Firebase (GOO-1014, SAT-117)
+## 2026-10-28 — App B links no Firebase (GOO-1014)
 
-- Shanks drops `@react-native-firebase/*` and BecomingOne's `withRnFirebaseCocoaPods` plugin, which
-  only Shanks used and which is now deleted. BecomingOne's shared `src/firebase` imports resolve to
-  stubs in Shanks. `scripts/check-meditation-shared-deps.mjs` exempts those five packages, and fails
-  if Shanks declares one. Store build for Shanks; BecomingOne is unchanged.
+- App B drops `@react-native-firebase/*` and BecomingOne's `withRnFirebaseCocoaPods` plugin, which
+  only App B used and which is now deleted. BecomingOne's shared `src/firebase` imports resolve to
+  stubs in App B. `scripts/check-meditation-shared-deps.mjs` exempts those five packages, and fails
+  if App B declares one. Store build for App B; BecomingOne is unchanged.
 
 ## 2026-10-28 — Mobile notices fail on an optional-only lock entry (goodparts-2g9)
 
 - `scripts/mobile-notices.mjs` throws, naming the package, when a shipped lock entry is
   `optional` without `dev` and without os/cpu, and notBundled does not list it. The EAS builder
   skips those installs, so the notices hash and the runtime version came out different there
-  (@pkgjs/parseargs, GOO-466). A test runs the guard over the GoodParts, BecomingOne and Shanks
+  (@pkgjs/parseargs, GOO-466). A test runs the guard over the GoodParts, BecomingOne and App B
   lockfiles. The notices themselves are unchanged, so no fingerprint moves.
 
 ## 2026-10-28 — Realtime sealed-columns proof (goodparts-i7d)
@@ -864,7 +864,7 @@
 
 ## 2026-10-25 — BecomingOne practice data stays off the server (goodparts-eg0)
 
-- Backend: the BecomingOne twin of SAT-138 revokes client INSERT and UPDATE on `reflections` and
+- Backend: the BecomingOne twin of an App B change revokes client INSERT and UPDATE on `reflections` and
   `meditation_sessions` and drops both from `supabase_realtime` (backend changelog has the detail).
 - BecomingOne: `src/supabase/reflections.ts` notes that the Supabase practice path is unreachable and
   now refused by the server. Comment only.
@@ -1004,10 +1004,10 @@
 - Merge and deploy order: merge this PR (the migration applies, the old worker ignores the table),
   then deploy the worker, then PR2 switches seed_prompts to write the row.
 
-## 2026-10-19 — Android pads a single-chunk meditation to its length (SAT-153)
+## 2026-10-19 — Android pads a single-chunk meditation to its length
 
-- BecomingOne and Shanks share `meditation-audio`. Its Android engine now adds trailing silence
-  after a lone chunk, matching iOS. Native, so it ships with the next BecomingOne/Shanks store
+- BecomingOne and App B share `meditation-audio`. Its Android engine now adds trailing silence
+  after a lone chunk, matching iOS. Native, so it ships with the next BecomingOne/App B store
   build. Details are in the BecomingOne changelog.
 
 ## 2026-10-18 — Separate Sentry field policy from scrub traversal
@@ -1095,18 +1095,18 @@
   app's copy, `apps/goodparts/src/data/account-deletion-scope.json`. The delete dialog's copy is
   unchanged (`deleteAccountCopy.test.ts` passes), and the change is src-only, so it is OTA-safe.
 
-## 2026-10-16 — Chunk-built Shanks meditations run at least 10 minutes (SAT-143)
+## 2026-10-16 — Chunk-built App B meditations run at least 10 minutes
 
 - Cross-surface, two parts:
-  - App: the shared BecomingOne code floors a chunk-built Shanks meditation at 10:00, padded
+  - App: the shared BecomingOne code floors a chunk-built App B meditation at 10:00, padded
     with silence. It changes the length shown in the catalog and the length played.
-    (`apps/becomingone/src/playback/chunkFloor.ts`; Shanks only.)
+    (`apps/becomingone/src/playback/chunkFloor.ts`; App B only.)
   - Publishing: `tools/meditation-pipeline/publish.py` writes a chunk-built meditation's
     `duration` as at least `CHUNK_SESSION_FLOOR_SECONDS` (600).
 - Whole-audio meditations, talks and one-chunk meditations are exempt, in the app and in
   `publish.py` alike (`MIN_FLOORED_CHUNKS` = 2). Android pads silence only between chunks, so a
   lone chunk ends with its speech. A trailing-silence port to Android would lift this; that is
-  native code for a store build. SAT-142's minimum gap stays open as one constant
+  native code for a store build. an App B ticket's minimum gap stays open as one constant
   that is 0 for now.
 - Ships by OTA (`src/` only, no lockfile). Rows already published keep their stored duration; the
   app floors them as it reads them.
@@ -1121,7 +1121,7 @@
   `backend-firebase.yml` runs it after the build, and fails if a test file ever reaches `lib/`.
   Vitest and coverage are unchanged.
 - Decision 018 said the revoke function sat beside 22 other functions in
-  `feeling-mindful/feeling-mindful-backend`. Its `functions/src/index.ts` on `main` exports 24, so
+  the previous backend repository. Its `functions/src/index.ts` on `main` exports 24, so
   it was 23 others, as the SIM-212 trim commit (`830b28a9d`) already said.
 - Nothing deployed.
 
@@ -1145,24 +1145,24 @@
 - BecomingOne's in-app anonymous-account note gets the GOO-1117 wording. Providers are asked to delete
   their copies "where they hold any", and the account is kept longer only while a privacy request or
   appeal is still open, or while it is on a retention hold. The BecomingOne web pages
-  (feeling-mindful-website) already name the hold, so they do not change here.
+  (the website repository) already name the hold, so they do not change here.
 
-## 2026-10-15 — Shanks names what keeps an unused anonymous account (GOO-1117)
+## 2026-10-15 — App B names what keeps an unused anonymous account (GOO-1117)
 
-- Cross-surface: the Shanks legal pages (shanks-web) and the in-app note (shanks-awareness) now say
+- Cross-surface: the App B legal pages (App B web) and the in-app note (App B) now say
   an unused anonymous account is kept past 12 months only while a privacy request or appeal is
   still open, or while it is on a retention hold. Provider deletion is softened to "where they hold
-  any". This lands before the sweep goes live on 2026-11-02 (GOO-1099). The Shanks note no longer
+  any". This lands before the sweep goes live on 2026-11-02 (GOO-1099). The App B note no longer
   re-exports BecomingOne's, and BecomingOne's wording is unchanged.
 
 ## 2026-10-15 — The GoodParts delete dialog names only the apps that can share the account (GOO-1100)
 
-- Cross-surface: BecomingOne and Shanks Awareness Training are anonymous-only (BOI-42, SAT-139), so
+- Cross-surface: BecomingOne and App B are anonymous-only (BOI-42), so
   a GoodParts account can never be theirs. The signed-in delete dialog now names GoodParts and Simple
   Rituals only, in wording Nick approved on 2026-10-15. The signed-out dialog is unchanged.
 - Backend: `account-deletion-scope.json` keeps both apps, since delete_account still clears their
   tables, and marks them `inGoodPartsDialog: false` with a reason. BecomingOne is now
-  `keepsDataOnDeviceOnly`, like Shanks. The app's generated copy is regenerated (decision 005).
+  `keepsDataOnDeviceOnly`, like App B. The app's generated copy is regenerated (decision 005).
 - goodparts.ai: no page quoted the old dialog sentences, so none changed.
 - OTA-safe: src-only in GoodParts, no package or lockfile change.
 
@@ -1193,26 +1193,26 @@
   `f8fd906e896ccdb04eefe17ea8786f2ae09ff359`, Android `c968ac2a96d48e5574b100876c0361245e39e61a`).
   Card copy and the new analytics text wait on Nick's re-sign before merge.
 
-## 2026-10-13 — Shared playback fixes for Shanks and BecomingOne (SAT-141)
+## 2026-10-13 — Shared playback fixes for App B and BecomingOne
 
 - Cross-surface: BecomingOne's shared player and native audio package change for both apps.
   Sessions autoplay when opened. The scrubber seeks where it is dragged. Re-signing after a
   failure runs in the manager. iOS: one audio session, Now Playing and remote commands at session
   level, the next chunk prefetched, silence kept audible during gaps, and cache files readable
   while locked. Android: fades and seeks use measured chunk lengths.
-- Store build for both apps: Shanks fingerprints iOS `226c9856393d61d4076225e6254b8f779752a9f1`,
+- Store build for both apps: App B fingerprints iOS `226c9856393d61d4076225e6254b8f779752a9f1`,
   Android `230c80cc4871168d5fbba67d6b3357148647f69f`; BecomingOne iOS
   `56088c5acf100b7a2e5bf403bdbd08f600499359`, Android `4d323659a69c1c7449075ad261488697bf895f3d`.
 
-## 2026-10-13 — Shanks "Order of the Day" redesign
+## 2026-10-13 — App B "Order of the Day" redesign
 
-- Cross-surface: `scripts/mobile-license-sources.json` swaps Shanks' bundled font from Fraunces to
-  Source Serif 4. The app itself is in `apps/shanks-awareness` (decision 026, `DESIGN.md`).
+- Cross-surface: `scripts/mobile-license-sources.json` swaps App B's bundled font from Fraunces to
+  Source Serif 4. The app itself is in App B's repository (decision 026, `DESIGN.md`).
 
 ## 2026-10-13 — BecomingOne is anonymous-only, with practice data on the phone (BOI-42)
 
 - Cross-surface:
-  - BecomingOne follows Shanks. The device practice log moves into the shared code, and both apps
+  - BecomingOne follows App B. The device practice log moves into the shared code, and both apps
     keep practice data on the phone.
   - Sign-in and merge claims are removed from the shared code, and both sign-in packages are
     uninstalled from both apps.
@@ -1222,50 +1222,50 @@
 - Both apps' fingerprints move (store builds). Nick approved the copy on 2026-10-13. Supersedes the account
   half of BOI-22.
 
-## 2026-10-13 — Impeccable tooling: Shanks product record and build path
+## 2026-10-13 — Impeccable tooling: App B product record and build path
 
 - New `.impeccable/config.json` at the root (`buildPath: comp`, Nick's choice): Impeccable starts
   showcase surfaces from an image comp; app screens stay code-first. It is a workflow setting read by
   the Impeccable skill, not product truth.
-- `apps/shanks-awareness/PRODUCT.md` is the first Impeccable product record (Shanks app and site).
+- App B's repository is the first Impeccable product record (App B app and site).
 
-## 2026-10-13 — Shanks is anonymous-only (SAT-139)
+## 2026-10-13 — App B is anonymous-only
 
 - Cross-surface: BecomingOne's shared code gains an account-linking switch and an
-  anonymous-account "Delete my data" flow. Shanks drops Sign in with Apple, its entitlement and
+  anonymous-account "Delete my data" flow. App B drops Sign in with Apple, its entitlement and
   `EmailAddress` from its privacy manifest, and replaces its on-phone delete with "Delete my
-  data". Supersedes the Shanks half of SAT-118. Shanks' fingerprint moves (store build);
-  BecomingOne's does not. Detail in the Shanks changelog and decision 025.
+  data". Supersedes the App B half of an App B ticket. App B's fingerprint moves (store build);
+  BecomingOne's does not. Detail in the App B changelog and decision 025.
 
-## 2026-10-13 — Shanks course sessions, client half (SAT-130)
+## 2026-10-13 — App B course sessions, client half
 
 - Cross-surface: BecomingOne's shared catalog, player and session lifecycle learn course sessions
-  and talks for the Shanks catalog, and Shanks' course page lists sessions (talk whole, then
-  meditation, with the notice). Stacked on the SAT-130 backend change. BecomingOne behaviour is
-  unchanged; both apps' fingerprints are unchanged, so it ships by OTA. Detail in the Shanks
+  and talks for the App B catalog, and App B's course page lists sessions (talk whole, then
+  meditation, with the notice). Stacked on an App B ticket backend change. BecomingOne behaviour is
+  unchanged; both apps' fingerprints are unchanged, so it ships by OTA. Detail in the App B
   changelog and decision 024.
 
-## 2026-10-13 — Shanks course sessions: schema and publisher (SAT-130, PR 1 of 2)
+## 2026-10-13 — App B course sessions: schema and publisher (PR 1 of 2)
 
 - Cross-surface: the backend gains `shanks_course_sessions` and `shanks_talks` (talks kept out of
   the meditations shipped builds list), and `tools/meditation-pipeline/publish.py` writes them,
   with whole-audio talks and PNG cover art.
-  Backend and Shanks changelogs have the detail. The app reads sessions in PR 2, after SAT-135;
+  Backend and App B changelogs have the detail. The app reads sessions in PR 2, after an App B ticket;
   the migration lands first, so the new tables exist before any client selects them. A sessioned
   course is not promoted until that client is the minimum supported build.
 
-## 2026-10-13 — Consumer health withdrawal wording for Shanks' on-phone data (SAT-129)
+## 2026-10-13 — Consumer health withdrawal wording for App B's on-phone data
 
 - goodparts-web /consumer-health-privacy no longer says a withdrawal naming no app reaches every
-  app's own storage: Shanks' practice data is on the phone (SAT-135). A backend scripts test holds
+  app's own storage: App B's practice data is on the phone. A backend scripts test holds
   the wording (goodparts-web and backend changelogs).
 
-## 2026-10-13 — Account copy: Shanks practice data stays on the phone (SAT-135, GoodParts side)
+## 2026-10-13 — Account copy: App B practice data stays on the phone (GoodParts side)
 
-- SAT-135 moves Shanks reflections and meditation history to on-device storage. The account
-  deletion scope manifest marks Shanks `keepsDataOnDeviceOnly` (regenerated into the app), and
+- An App B ticket moves App B reflections and meditation history to on-device storage. The account
+  deletion scope manifest marks App B `keepsDataOnDeviceOnly` (regenerated into the app), and
   the GoodParts delete dialog, the export list and the four web pages that describe account export
-  and deletion now say Shanks keeps them only on the phone. Lands after SAT-135's client PR (#1030).
+  and deletion now say App B keeps them only on the phone. Lands after an App B ticket's client PR (#1030).
 - `backend/scripts/account-deletion-scope.test.mjs` and the app's copy tests hold every page and
   the dialog to that sentence; the app change is `src/` only (OTA-safe).
 
@@ -1273,46 +1273,45 @@
 
 - Backend migration `20261013000000` schedules GOO-898's sweep daily, dry until 2026-11-02
   00:00 UTC (`anonymous_account_sweep_live_from()`, 30 days after the last notice) and live from
-  then, so the 12-month promise GoodParts, BecomingOne and Shanks make to anonymous users is kept.
+  then, so the 12-month promise GoodParts, BecomingOne and App B make to anonymous users is kept.
   The goodparts-web runbook (`GOO-654-LAUNCH.md`) changes with it; no app or page copy changes.
 
-## 2026-10-13 — Shanks practice data stays on the phone (SAT-135)
+## 2026-10-13 — App B practice data stays on the phone
 
 - Cross-surface: BecomingOne's shared code gains a practice-log switch (`PRACTICE_STORE`,
-  `src/practiceLog/`), and Shanks registers a device store, so Shanks reflections and session
+  `src/practiceLog/`), and App B registers a device store, so App B reflections and session
   history no longer reach Supabase. BecomingOne's behavior is unchanged. Each app's changelog
-  records the detail; Shanks decision 022 records the decision.
-- Not in this change: revoking client INSERT/UPDATE on the Shanks tables (after this build
-  ships), and the GoodParts and goodparts-web copy that still describes Shanks data as
+  records the detail; App B decision 022 records the decision.
+- Not in this change: revoking client INSERT/UPDATE on the App B tables (after this build
+  ships), and the GoodParts and goodparts-web copy that still describes App B data as
   server-side.
 
-## 2026-10-13 — Shanks Web surface (SAT-62, SAT-73)
+## 2026-10-13 — App B Web surface
 
-- New surface `apps/shanks-web/`: the static Next.js marketing site for Shanks Awareness
+- New surface App B's web project: the static Next.js marketing site for App B
   Training, with its own lockfile, `AGENTS.md` and Context Mesh. No data capture, no
   environment variables, no supabase-js; `noindex` on a `vercel.app` subdomain until a domain is
-  chosen (SAT-70).
-- `scripts/check-licenses.mjs`: `WEB_LOCKFILES` widens to `apps/shanks-web/package-lock.json`, so
+  chosen.
+- `scripts/check-licenses.mjs`: `WEB_LOCKFILES` widens to App B's web project, so
   the sharp/libvips LGPL exceptions (server-side only) cover it; the repo test expects the new
   lockfile.
-- `ci.yml`: the `ci` job's detect step ignores `apps/shanks-web/` and `shanks-web.yml`, so a
-  Shanks Web-only PR skips the app suite. Triggers stay unfiltered; `deps` is unchanged.
-- New optional workflow `shanks-web.yml` (job `shanks-web`): typecheck, test and build,
+- `ci.yml`: the `ci` job's detect step ignores App B's web project and App B's web project, so a
+  App B Web-only PR skips the app suite. Triggers stay unfiltered; `deps` is unchanged.
+- New optional workflow App B's web project (job App B's web project): typecheck, test and build,
   path-filtered identically on `pull_request` and `push`; `workflow-detect-coverage.test.mjs`
   pins the ci-job skip.
-- Dependabot: weekly grouped npm entry for `/apps/shanks-web`. Biome: `apps/shanks-web/src/**`
+- Dependabot: weekly grouped npm entry for App B's web project. Biome: App B's web project
   in `biome.json` (react and next domains) and in both `biome.yml` trigger lists.
 
-## 2026-10-13 — Native audio cache: signed-URL keys and iOS status check (SAT-128)
+## 2026-10-13 — Native audio cache: signed-URL keys and iOS status check
 
-- Cross-surface: BecomingOne's `packages/meditation-audio` serves both BecomingOne and Shanks
-  Awareness. Both apps' fingerprints move; each app's changelog records them. No backend change.
+- Cross-surface: BecomingOne's `packages/meditation-audio` serves both BecomingOne and App B. Both apps' fingerprints move; each app's changelog records them. No backend change.
 
 ## 2026-10-12 — @supabase/supabase-js 2.116.0 → 2.117.3 (GOO-1080)
 
 - Cross-surface. Every pinned home moves together, and `check-supabase-js-pins.mjs` reports
   "2.117.3 in all 24 homes":
-  - the manifest and lockfile of GoodParts, goodparts-web, BecomingOne, Shanks Awareness, Simple
+  - the manifest and lockfile of GoodParts, goodparts-web, BecomingOne, App B, Simple
     Rituals and the worker
   - `deno.json` + `deno.lock` of the six edge functions
 - Each lockfile changes only the six `@supabase/*` packages. GoodParts' third-party notices are
@@ -1323,7 +1322,7 @@
   only in the six packages.
 - The docs that named 2.116.0 now say 2.117.3: backend Decision 001 (a GOO-1080 Outcomes entry
   ends the GOO-793 hold), the `check-supabase-js-pins.mjs` header, the two Dependabot comments, and
-  the BecomingOne and Shanks Awareness tech-stack decisions.
+  the BecomingOne and App B tech-stack decisions.
 - Relevant upstream changes:
   - auth returns the stored session when another tab or instance wins a token refresh
   - PostgREST type-depth fixes
@@ -1339,7 +1338,7 @@
     lockfile record.
   - **BecomingOne:** iOS `cffdb7d2` → `26eb72f2`, Android `2c95b623` → `d0b4a614`. Rides its next
     store build (BOI-41).
-  - **Shanks Awareness:** iOS `ca31fbdc` → `6fc4c4db`, Android `c39a3a22` → `944fd063`. Rides its
+  - **App B:** iOS `ca31fbdc` → `6fc4c4db`, Android `c39a3a22` → `944fd063`. Rides its
     next store build.
   - **Simple Rituals:** unchanged by this change (iOS `20409e5b`, Android `0ae7dffb`, as GOO-1077
     left them); it ships in GOO-1077's store build.
@@ -1431,9 +1430,9 @@
 ## 2026-10-11 — BecomingOne deletion requests notify Sentry and Expo (BOI-35)
 
 - Nick decided on 2026-10-11 that every BecomingOne deletion request is passed to Sentry and
-  Expo. BecomingOne's new Consumer Health Data Privacy Policy, on feelingmindful.com, says so.
+  Expo. BecomingOne's new Consumer Health Data Privacy Policy says so.
 - `apps/goodparts-web/GOO-654-LAUNCH.md` gains the operator steps:
-  - Sentry: email compliance@sentry.io for org `feeling-mindful`, project `becoming-one`, and
+  - Sentry: email compliance@sentry.io for the Sentry org, project `becoming-one`, and
     delete the issues of an installation id if the person gives one;
   - Expo: submit expo.dev/contact while logged in to the owning account, because Expo publishes no
     privacy email;
@@ -1534,14 +1533,14 @@
   the flow and the owed-cancel ledger. When two phones delete one entry, the earlier phone's
   failure no longer clears the later phone's stamp. No copy changes.
 
-## 2026-10-09 — Shanks session length, built and hidden (SAT-124, app half)
+## 2026-10-09 — App B session length, built and hidden (app half)
 
-- Spans Shanks and BecomingOne's shared player. Shanks' meditation screen can offer the
+- Spans App B and BecomingOne's shared player. App B's meditation screen can offer the
   recording's length, then 10, 15, 20 and 30 minutes where longer, remembered per account on the
   device; BecomingOne's `PlayerRoute` reads an optional `minutes` param and pads silence evenly,
   never below the recording. BecomingOne passes no param, so its sessions play as recorded.
-  Details are in each app's changelog and Shanks decision 021.
-- Hidden: `SESSION_LENGTH_ENABLED` stays false until SAT-127 is signed. The copy is approved
+  Details are in each app's changelog and App B decision 021.
+- Hidden: `SESSION_LENGTH_ENABLED` stays false until an App B ticket is signed. The copy is approved
   (`SESSION_LENGTH_COPY_REVIEWED`, Nick, 2026-10-09). JS only, and no catalog read changes: the
   picker needs only the meditation's duration, so the database half's new columns are not read.
 
@@ -1557,16 +1556,16 @@
   `backend/context/evolution/changelog.md` and GoodParts decision 032.
 - Rollout: the migration applies on merge, and the RPC keeps its signature.
 
-## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
+## 2026-10-09 — App B chunk tags and teacher tenancy (database half)
 
-- Spans the backend, the meditation pipeline and Shanks' docs; no app code changes. Migration
+- Spans the backend, the meditation pipeline and App B's docs; no app code changes. Migration
   `20261009011000` gives `shanks_chunks` its content tags (source, phase, themes, depth, wrap
   group and role, stretchable, course-only, health flag), `shanks_meditations` a `source`, and
-  every Shanks catalog table a `tenant` column with a restrictive tenant-scope policy. Themes are
+  every App B catalog table a `tenant` column with a restrictive tenant-scope policy. Themes are
   lower-case words. Deferred content-rules triggers check tenancy, that a meditation's chunks
   share its source, deeper-chunk wrapping and unmixed course sources at commit, under the
   publish-order lock.
-  Details are in `backend/context/evolution/changelog.md` and Shanks decision 021.
+  Details are in `backend/context/evolution/changelog.md` and App B decision 021.
 - `publish.py` writes the tags, each meditation's `source` (overriding the bundle's) and the
   manifest's `tenant`, and refuses content that breaks the rules before any upload.
 - Rollout: the migration applies on merge. Every new column is nullable or has a default
@@ -1574,18 +1573,18 @@
   until GOO-857, so existing readers are unaffected. The session-length app half follows once
   this is applied in production.
 
-## 2026-10-09 — Shanks audio is private, signed per reader (SAT-126, PR 2)
+## 2026-10-09 — App B audio is private, signed per reader (PR 2)
 
-- Spans the backend, BecomingOne's shared playback code, Shanks and the meditation pipeline.
+- Spans the backend, BecomingOne's shared playback code, App B and the meditation pipeline.
   Migration `20261009010000` creates `shanks-content` as a private, MP3-only bucket, and a
-  `storage.objects` policy lets a signed-in reader read an object only when a Shanks catalog row
+  `storage.objects` policy lets a signed-in reader read an object only when an App B catalog row
   they can read names it. PR 1's draft stage therefore covers audio too. Details are in
-  `backend/context/evolution/changelog.md` and Shanks decision 020.
+  `backend/context/evolution/changelog.md` and App B decision 020.
 - The app signs a session's `storage://` values in one call and re-signs once when a session of
   signed audio fails, per opened lesson. A result that arrives after the reader has moved to
   another lesson is dropped, and the screen stays on "loading" until the new session reports.
   `publish.py` uploads to the private bucket and writes `storage://` values.
-- Rollout: the migration applies on merge. Production had no such bucket and no Shanks rows on
+- Rollout: the migration applies on merge. Production had no such bucket and no App B rows on
   2026-10-09, so nothing live changes. BecomingOne's own URLs resolve as before.
 
 ## 2026-10-09 — Single-entry delete, app and web (GOO-1040 PR 3)
@@ -1603,14 +1602,14 @@
   kept delete can be retried, and the runbook's remove-a-person SQL is now a block a pgTAP test
   runs as written.
 
-## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126, PR 1)
+## 2026-10-09 — App B content is a draft until reviewed (PR 1)
 
-- Spans the backend, BecomingOne's shared catalog reads, Shanks, the meditation pipeline and its
-  skills. Migration `20261009005000` gives every Shanks catalog row a `status`; listeners read
+- Spans the backend, BecomingOne's shared catalog reads, App B, the meditation pipeline and its
+  skills. Migration `20261009005000` gives every App B catalog row a `status`; listeners read
   published rows only, a listed reviewer reads drafts too. Publish order is checked at commit and
-  serialized by one advisory lock. Details in `backend/context/evolution/changelog.md` and Shanks
+  serialized by one advisory lock. Details in `backend/context/evolution/changelog.md` and App B
   decision 019.
-- Rollout: the migration applies on merge. A BecomingOne or Shanks bundle that reads `status` and
+- Rollout: the migration applies on merge. A BecomingOne or App B bundle that reads `status` and
   reaches a database without it retries the read without the column, so the app may ship either
   side of the migration. `publish.py --live` now writes drafts; `--promote` publishes.
 - Contracts: the account-deletion manifest gains `shanks_content_reviewers`, and its generated
@@ -1725,7 +1724,7 @@
 
 ## 2026-10-08 — Root CLAUDE.md points at the company wiki
 
-- A new section, "Company knowledge: feeling-mindful-wiki", gives the wiki's location, read order and
+- A new section, "Company knowledge: the previous project wiki", gives the wiki's location, read order and
   GoodParts pages. The wiki is the authority on business context; this repo is the authority on
   technical behaviour. Docs only.
 
@@ -1807,14 +1806,14 @@
 - Release order: the edge secrets and the function deploy must be live before the app change
   ships, or Apple-linked iOS users cannot delete their account.
 
-## 2026-10-08 — Shanks autolinks only its own node_modules; the CI guard checks it (PR #920)
+## 2026-10-08 — App B autolinks only its own node_modules; the CI guard checks it (PR #920)
 
-- `.github/workflows/becomingone.yml`: the Shanks leg installs BecomingOne's dependencies, runs
+- `.github/workflows/becomingone.yml`: the App B leg installs BecomingOne's dependencies, runs
   `scripts/check-meditation-shared-deps.mjs --require-live` (it fails if a native module resolves
   from another app's node_modules), then removes them, so typecheck, export and jest run on the
   same tree EAS sees. Cross-surface rule: an app that shares code with a sibling sets
   `expo.autolinking.searchPaths` to its own `node_modules`, or its local and EAS fingerprints
-  differ (Shanks EAS build 55). Shanks decisions 004 and 006 carry the amendments.
+  differ (App B EAS build 55). App B decisions 004 and 006 carry the amendments.
 
 ## 2026-10-08 — Analytics consent: ledger kind and disclosure (GOO-969)
 
@@ -1855,7 +1854,7 @@
   sign-in; the Node engine and paths in Simple Rituals.
 - Adds non-obvious rules: CI migration hygiene refuses a migration that sorts before main's tip
   (rename it if unapplied, repair it if applied); the crisis-signal generated contract; edge
-  function deploys are manual; the shared BecomingOne/Shanks dependency guard; Simple Rituals'
+  function deploys are manual; the shared BecomingOne/App B dependency guard; Simple Rituals'
   version-as-fingerprint OTA trap.
 - Removes a stray empty `user_id` file from the repository root.
 
@@ -1882,23 +1881,23 @@
 
 - Decision 022 option (a), step 3. Every database function a client can call now checks the
   session's `app` claim before anything else. GoodParts-only functions refuse a BecomingOne,
-  Shanks or Simple Rituals session. Account-wide ones (consents, withdrawals, rights requests,
+  App B or Simple Rituals session. Account-wide ones (consents, withdrawals, rights requests,
   deletion) serve all four apps, and an RPC naming an app must name the session's own. A token
   with no claim still passes until GOO-857 enforces.
 - The ChatGPT connector cannot call the destructive or account-level functions; its own calls
   (save, resolve a prompt, the read budget, the withdrawal gate) are unchanged.
 - A pgTAP matrix (shared with GOO-834) and a migration lint keep new functions guarded.
 
-## 2026-10-08 — Shanks Awareness Training sessions bind to app=shanks (GOO-1009)
+## 2026-10-08 — App B sessions bind to app=shanks (GOO-1009)
 
 - bind-session (GOO-855) bound only GoodParts sessions, so once GOO-857 removes the `app is null`
-  branch a Shanks user would see none of their data. It now binds Shanks too: an asserted bind
-  for an anonymous session, or a Shanks Apple id_token (aud `com.feelingmindful.awareness`).
+  branch an App B user would see none of their data. It now binds App B too: an asserted bind
+  for an anonymous session, or an App B Apple id_token (aud `com.feelingmindful.awareness`).
   Refusal holds in both directions: neither app's token binds the other's session. No migration.
-- The Shanks catalog path in `apps/becomingone` calls bind-session after anonymous sign-in and
+- The App B catalog path in `apps/becomingone` calls bind-session after anonymous sign-in and
   after an Apple upgrade, and runs an ensure-bound check on launch. GoodParts is unchanged.
 - Production's Apple provider lists `com.feelingmindful.awareness` since 2026-10-08 (owner
-  step, applied after Nick approved), so Shanks' Apple sign-in passes GoTrue.
+  step, applied after Nick approved), so App B's Apple sign-in passes GoTrue.
   `backend/supabase/manifests/auth-config-drift.json` records the applied value.
 
 ## 2026-10-07 — Layered cloud-transcription consent; disclosure 2026-10-08 (GOO-1003)
@@ -2119,12 +2118,12 @@
   had after GOO-935 (RLS). goodparts-web's session-gate comment follows. Gates re-enabling the
   connector (GOO-862). Detail in `backend/context/evolution/changelog.md`.
 
-## 2026-10-02 — BecomingOne and Shanks Awareness state the 12-month anonymous-account rule (BOI-32)
+## 2026-10-02 — BecomingOne and App B state the 12-month anonymous-account rule (BOI-32)
 
 - The anonymous-account sweep (GOO-898) covers every anonymous account in the shared Supabase
-  project. Shanks always signs in anonymously there and BecomingOne does when
+  project. App B always signs in anonymously there and BecomingOne does when
   `EXPO_PUBLIC_USE_SUPABASE` is on, so both now state the rule where a user continues without
-  signing in (and in Shanks' Settings), from one module in `apps/becomingone/src/privacy/`. Neither
+  signing in (and in App B's Settings), from one module in `apps/becomingone/src/privacy/`. Neither
   app is publicly released yet; this is their release gate. JS only, fingerprints unchanged.
 
 ## 2026-10-02 — Disconnect ChatGPT from Settings (GOO-901)
@@ -2171,14 +2170,14 @@
 ## 2026-10-02 — Per-app data deletion RPC (GOO-835)
 
 - Backend: `20261002000006` adds `delete_app_data(p_app)`, which deletes one app's rows (GoodParts,
-  BecomingOne, Shanks or Simple Rituals) and keeps the account and every shared record (ADR 021
+  BecomingOne, App B or Simple Rituals) and keeps the account and every shared record (ADR 021
   D2). `delete_account` stays the global delete. PostHog and RevenueCat records go only with the
   whole account. pgTAP holds every per-user table to an app or to the account. The worker fences
   its post-enrichment writes on the run's entry under the account lock, so work in flight cannot
   write back derived data after the delete (effective from the next worker deploy).
 - `account-deletion-scope.json` gains app keys and non-FK columns; the GoodParts app's generated
   copy under `src/data/` follows. No app code or copy change, no UI: per-app delete screens are
-  BOI-22, SAT-118 and SIM-232. Fingerprint unchanged.
+  BOI-22 and SIM-232. Fingerprint unchanged.
 
 ## 2026-10-02 — ChatGPT connector's sharing consent recorded in the consent ledger (GOO-917)
 
@@ -2190,7 +2189,7 @@
   and the app's generated copy carry the same row.
 - No app code change: the generated registry copy gains a row no app code reads.
 
-## 2026-10-02 — ChatGPT connector refused on BecomingOne and Shanks history (GOO-834)
+## 2026-10-02 — ChatGPT connector refused on BecomingOne and App B history (GOO-834)
 
 - Backend: `20261002000004` adds a restrictive RLS policy on `reflections`,
   `meditation_sessions`, `shanks_reflections` and `shanks_meditation_sessions` that refuses any
@@ -2454,7 +2453,7 @@
   sensitive query and fragment parameters, URL credentials and UUIDs are masked, and span
   attributes go through the content-key denylist at any depth. `email` joins the denylist. Every
   app's `beforeSendTransaction` already ran through `scrubEventSafely`; the worker now does too,
-  though it sends no transactions. Fingerprints for GoodParts, BecomingOne, Shanks Awareness and
+  though it sends no transactions. Fingerprints for GoodParts, BecomingOne, App B and
   Simple Rituals are unchanged on both platforms. Review follow-ups: the quoted-field scan is
   linear again on hyphen runs, email addresses are filtered in free text and URLs, and fetch, xhr
   and http breadcrumbs get the span URL treatment too (the worker had no breadcrumb URL sanitizer;
@@ -2463,7 +2462,7 @@
 ## 2026-09-30 — Sentry scrubber gets a fourth copy, in Simple Rituals (SIM-237)
 
 - The content scrubber now has four copies: GoodParts' (`apps/goodparts/src/services/sentryScrub.ts`,
-  the authority), the worker's, BecomingOne's (shared with Shanks Awareness) and now Simple
+  the authority), the worker's, BecomingOne's (shared with App B) and now Simple
   Rituals' (`apps/simplerituals/src/observability/sentryScrub.ts`). Each copy's parity test keeps
   it identical to the authority below the header, quote style aside. So a denylist key or pattern
   change lands in all four in one PR, starting with the authority. This change adds the ritual and
@@ -2488,7 +2487,7 @@
   well under a second. A new test asserts the step stays unguarded.
 - `.github/dependabot.yml` gives every npm entry an `applies-to: security-updates` group
   matching `*`, so a directory's security fixes arrive as one PR. `backend/worker`,
-  `backend/firebase/functions` and `apps/shanks-awareness` get security-only entries
+  `backend/firebase/functions` and App B's repository get security-only entries
   (`open-pull-requests-limit: 0`, which leaves version updates off). Without an entry, a
   security PR there would carry no ignore list.
 - Every `ignore` now names its versions. SDK-dictated packages use `versions: [">= 0"]`,
@@ -2512,7 +2511,7 @@
   `preset: recommended`, over `apps/goodparts/{src,app}`, `apps/goodparts-web/src`,
   `backend/worker/src`, `backend/firebase/functions/src`, `scripts/` and `backend/scripts/`.
   React and React Native domains on for GoodParts, React and Next for goodparts-web. Excluded:
-  the Deno edge functions (they keep `deno lint`), BecomingOne, Shanks Awareness and Simple
+  the Deno edge functions (they keep `deno lint`), BecomingOne, App B and Simple
   Rituals (phases 2 and 3), test fixtures (one is truncated JSON on purpose), and the generated
   copies (third-party notices, the app-contract copies). There is no build-output exclusion:
   every include is a `src/` or scripts folder, so none holds any. A catch-all `!**/lib` would
@@ -2583,7 +2582,7 @@
 - GoodParts Web and ChatGPT Connector — the public site, the ChatGPT connector, upgrade and
   operations pages.
 - BecomingOne Meditation — the IFS meditation app whose engine a second app reuses.
-- Shanks Awareness Training — a meditation app on the BecomingOne engine with its own
+- App B — a meditation app on the BecomingOne engine with its own
   identity, catalog and content pipeline.
 - Simple Rituals — the daily rituals app, folded in with no backend in this repository.
 - Shared Backend Platform — the system of record and background processing that serve the
@@ -2599,7 +2598,7 @@
 - npm with one `package.json` and lockfile per surface; no workspace root and no hoisting
 - Node 22 at the root through `mise.toml`, Node 22.23.2 pinned for the GoodParts app and
   GoodParts Web in CI, Node 24.13 for the worker
-- Expo SDK 57 (GoodParts, Simple Rituals) and Expo SDK 56 (BecomingOne, Shanks Awareness
+- Expo SDK 57 (GoodParts, Simple Rituals) and Expo SDK 56 (BecomingOne, App B
   Training), each app its own EAS project with a fingerprint runtime version
 - Next.js 16 for GoodParts Web, deployed to Vercel
 - Supabase (PostgreSQL 17, Deno edge functions) and a Node worker on Cloud Run
@@ -2635,7 +2634,7 @@
   no backend sync".
 - `backend/firebase/` now holds `simpleRitualsAppleRevoke` and the project's Firestore rules as
   the `simplerituals` functions codebase. Seven commits of history came with them: four from
-  `feeling-mindful-backend` and three fixes ported from the #534 fold branch.
+  the previous backend repository and three fixes ported from the #534 fold branch.
 - New decision 018. Decisions 001, 002, 003, 004, 010, 011 and 012, the project intent and the
   Simple Rituals and BecomingOne features record the new surface, its lockfile, its workflow,
   its deploy order, and the corrected premise.

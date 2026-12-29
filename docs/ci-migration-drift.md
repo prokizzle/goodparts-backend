@@ -53,7 +53,7 @@ SUPABASE_ACCESS_TOKEN=... node scripts/check-migration-drift.mjs --project-ref l
 ```bash
 # 1. Create a token at https://supabase.com/dashboard/account/tokens
 # 2. Add it to the repo (or the org, if other repos will want it)
-gh secret set SUPABASE_ACCESS_TOKEN --repo feeling-mindful/goodparts
+gh secret set SUPABASE_ACCESS_TOKEN --repo prokizzle/goodparts-backend
 # 3. Prove it works before waiting a day for the schedule
 gh workflow run backend-migration-drift.yml
 ```

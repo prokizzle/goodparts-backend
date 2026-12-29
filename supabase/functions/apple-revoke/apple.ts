@@ -20,7 +20,7 @@ export interface AppleClient {
 }
 
 /**
- * One Sign in with Apple key per app (ADR 021 D14d). BecomingOne, Shanks and Simple Rituals are
+ * One Sign in with Apple key per app (ADR 021 D14d). BecomingOne, App B and Simple Rituals are
  * added by their own tickets, each with its own key.
  */
 export const APPLE_CLIENTS: Readonly<Record<string, AppleClient>> = Object.freeze({

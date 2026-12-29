@@ -103,7 +103,7 @@
 - New `export_scope_test.sql` checks:
   - every section of a full export has a class;
   - the whole-account paths;
-  - that no BecomingOne, Shanks, Simple Rituals or Roster token gets a GoodParts section;
+  - that no BecomingOne, App B, Simple Rituals or Roster token gets a GoodParts section;
   - that no GoodParts token gets another app's section;
   - the tagged-row filter.
 - `analytics_id_per_app_test.sql` now reads the per-app ids from the whole-account export.
@@ -419,7 +419,7 @@
   `apple_nonce_absent` with the uid, until the function's `APPLE_NONCE_REQUIRED_APPS` names
   `goodparts`; then it is 403 `nonce_required`. The variable starts unset. ADR 022's D3 amendment
   records the rules, the spoofing bound and when to flip the switch.
-- Shanks, BecomingOne and Simple Rituals Apple paths are unchanged.
+- App B, BecomingOne and Simple Rituals Apple paths are unchanged.
 - No runtime signal exists to key on instead: the client sends no version in the body, headers
   or JWT, and `x-client-info` is supabase-js's version, the same pin in 1.0.3 and 1.0.4.
 - Edge functions deploy by hand: `supabase functions deploy bind-session --use-api` from a clean
@@ -928,7 +928,7 @@
 
 ## 2026-10-25 — No client writes BecomingOne practice data to the server (goodparts-eg0)
 
-- Migration `becomingone_practice_writes_revoked`, the BecomingOne twin of SAT-138:
+- Migration `becomingone_practice_writes_revoked`, the BecomingOne twin of an App B change:
   - `authenticated` loses INSERT and UPDATE on `public.reflections` and `public.meditation_sessions`,
     column grants included. SELECT and DELETE stay for export, counts, "Delete my data", the claim
     and retention.
@@ -946,7 +946,7 @@
 - Five tests that wrote these tables as a client now seed rows as the server, or assert the
   refusal: becomingone_rls, app_scope_policies, session_apps_becomingone, withdrawals_by_app and
   connector_tokens_refused_on_meditation_tables. In withdrawals_by_app, the "BecomingOne is
-  admitted" controls now read `processing_withdrawn_for_me`, as the Shanks side already does.
+  admitted" controls now read `processing_withdrawn_for_me`, as the App B side already does.
 - Full pgTAP suite: 244 files, 5977 tests, PASS with CLI 2.113.0.
 
 ## 2026-10-25 — Entry deletes find prompts and suggestions by id; names may be sealed-only (GOO-1036, before P4)
@@ -1268,7 +1268,7 @@
   `auth.hook.custom_access_token.*` entries are deleted: the GOO-855 hook was enabled in production
   on 2026-10-08 00:29Z, so local and prod agree. `auth.site_url` is `https://goodparts.ai` and
   `auth.additional_redirect_urls` is `https://goodparts.ai/auth/callback**` plus the Vercel
-  callback: goodparts-web has served goodparts.ai since #415/#417 (app.feelingmindful.com 404s),
+  callback: goodparts-web has served goodparts.ai since #415/#417 (the old app domain 404s),
   and production's Auth URL configuration followed in the dashboard between the drift runs of
   2026-10-11T18:36Z and 2026-10-12T21:58Z. No commit or bead records that owner step; the daily
   runs do. `verified_at` moves to 2026-10-23 (run 39919633067's read-only GET).
@@ -2502,25 +2502,25 @@
   migration drops plaintext. The plaintext fallback here goes with it. Worker deploy is manual,
   after merge.
 
-## 2026-10-16 — No client writes Shanks practice data to the server (SAT-138)
+## 2026-10-16 — No client writes App B practice data to the server
 
 - `supabase/migrations/…_shanks_practice_writes_revoked.sql`: authenticated (and anon) lose
   INSERT and UPDATE on `shanks_reflections` and `shanks_meditation_sessions`, column grants
   included. SELECT and DELETE stay, for export, counts, "Delete my data", the anonymous claim and
   the retention sweep. Both tables leave the `supabase_realtime` publication. The owner and
   `*_collection_withdrawn` policies stay as a second lock.
-- Gate (SAT-138, critic #16), checked 2026-10-16:
-  - App code: no Shanks or BecomingOne path writes either table. `practiceLog/router.ts` sends
+- Gate (critic #16), checked 2026-10-16:
+  - App code: no App B or BecomingOne path writes either table. `practiceLog/router.ts` sends
     every write to the device store (`practiceStoreFor` returns `'device'`).
   - App Store Connect: the only build in an external TestFlight group is 58, which contains
-    SAT-135. Builds 56 and 57 were internal only. Shanks is not on the App Store.
-- `supabase/tests/shanks_practice_writes_revoked_test.sql` (new, 12): a Shanks token cannot insert
+    an App B ticket. Builds 56 and 57 were internal only. App B is not on the App Store.
+- `supabase/tests/shanks_practice_writes_revoked_test.sql` (new, 12): an App B token cannot insert
   or update either table, not even as the old idempotent upsert. The owner still reads and deletes.
   No client column grant remains, and neither table is published.
-- Updated to the new surface: `client_grant_surface_test.sql` (the Shanks column rows go, and
+- Updated to the new surface: `client_grant_surface_test.sql` (the App B column rows go, and
   `check-grant-drift.mjs` reads the same rows), `shanks_awareness_rls_test.sql`,
   `connector_tokens_refused_on_meditation_tables_test.sql` and `withdrawals_by_app_test.sql`.
-  Shanks rows are now seeded by the server, and client writes expect 42501.
+  App B rows are now seeded by the server, and client writes expect 42501.
 - BecomingOne's `reflections` and `meditation_sessions` are unchanged. BOI-42 put BecomingOne on
   the device too, so a matching revoke needs its own build gate.
 - Applies on merge.
@@ -2563,7 +2563,7 @@
 
 - `manifests/account-deletion-scope.json`: BecomingOne gains `keepsDataOnDeviceOnly` (BOI-42,
   apps/becomingone decision 020), and its `keepsDataElsewhere` no longer describes Firebase. BecomingOne
-  and Shanks Awareness Training gain `inGoodPartsDialog: false` and `notInGoodPartsDialogBecause`: both
+  and App B gain `inGoodPartsDialog: false` and `notInGoodPartsDialogBecause`: both
   are anonymous-only, so the GoodParts dialog does not name them. Their columns stay, because
   delete_account and delete_app_data still clear them; pgTAP and the per-app assignment are unchanged.
 - `scripts/account-deletion-scope.test.mjs`: the on-device check expects both apps, and a new check
@@ -2584,18 +2584,18 @@
 - `account-deletion-scope.test.mjs`: the check that each page names every other app now ignores
   line wrapping, and the on-device check matches the app named before "keep(s) your reflections and
   meditation history only on your phone" in one sentence. The goodparts.ai pages now name
-  BecomingOne and Shanks together, in wording Nick approved. The manifest is unchanged; whether it
+  BecomingOne and App B together, in wording Nick approved. The manifest is unchanged; whether it
   should mark BecomingOne as on-device is a follow-up.
 
-## 2026-10-13 — Shanks course sessions and talks (SAT-130, PR 1 of 2)
+## 2026-10-13 — App B course sessions and talks (PR 1 of 2)
 
 - New migration `*_shanks_course_sessions.sql` (find it by suffix; the slot may be renumbered).
   `shanks_course_sessions` holds a course's ordered sessions: title, description, optional
-  `talk_id`, meditation, required non-blank notice, cover, with `status`/`reviewed_by` (SAT-126)
-  and `tenant` (SAT-124). Unique `(course_id, order_index)`, deferred so a reorder passes in one
+  `talk_id`, meditation, required non-blank notice, cover, with `status`/`reviewed_by`
+  and `tenant`. Unique `(course_id, order_index)`, deferred so a reorder passes in one
   transaction.
 - `shanks_talks` holds talks: one recording played whole, `audio_url` required. Talks are kept out
-  of `shanks_meditations` on purpose: shipped Shanks builds list every readable meditation in no
+  of `shanks_meditations` on purpose: shipped App B builds list every readable meditation in no
   course as a standalone meditation, so a published talk there would play alone, without its
   session notice.
 - Read surface of both mirrors `shanks_courses`: `course_sessions_read` / `talks_read` (published,
@@ -2613,7 +2613,7 @@
   `cover_asset` (course, session, talk or meditation) or a readable talk's `audio_url`. Indexes on
   those columns.
 - Gate (migration header, README): old builds play a sessioned course's meditations flat, without
-  the notice; do not promote one until the SAT-135 client is the minimum supported build.
+  the notice; do not promote one until an App B ticket client is the minimum supported build.
 - One id, one row: `shanks_catalog_id_guard()`, a BEFORE INSERT OR UPDATE OF id trigger on all
   five catalog tables under a per-id advisory lock, refuses an id another catalog table holds
   (23505, `shanks_catalog_id_taken`), since publish.py promotes and unpublishes by id (Sentry on
@@ -2622,17 +2622,17 @@
   `shanks_meditations` that returns no talk; `shanks_private_audio_test.sql` expects the wider MIME
   list. Client reads of the new tables come in PR 2.
 
-## 2026-10-13 — Deletion-scope test: on-device data in the withdrawal paragraph (SAT-129)
+## 2026-10-13 — Deletion-scope test: on-device data in the withdrawal paragraph
 
 - `scripts/account-deletion-scope.test.mjs` checks that /consumer-health-privacy does not claim a
-  withdrawal reaches an on-device app's data, and says where Shanks' practice data is. No schema
+  withdrawal reaches an on-device app's data, and says where App B's practice data is. No schema
   or manifest change.
 
-## 2026-10-13 — Deletion scope: Shanks keeps practice data on the device (SAT-137)
+## 2026-10-13 — Deletion scope: App B keeps practice data on the device
 
-- `manifests/account-deletion-scope.json` gains `keepsDataOnDeviceOnly`, set on Shanks Awareness
-  Training: its app keeps reflections and meditation history only on the phone (SAT-135, #1030,
-  apps/shanks-awareness decision 023) and never writes `shanks_reflections` or
+- `manifests/account-deletion-scope.json` gains `keepsDataOnDeviceOnly`, set on App B
+  Training: its app keeps reflections and meditation history only on the phone (#1030,
+  apps/App B decision 023) and never writes `shanks_reflections` or
   `shanks_meditation_sessions`. The columns stay in the manifest, so `delete_account`,
   `delete_app_data('shanks')` and `export_account_data` still cover them and find nothing.
 - The flag is a copy contract: the GoodParts delete dialog and every public page describing
@@ -2642,7 +2642,7 @@
 
 ## 2026-10-13 — The orphaned anonymous account sweep is scheduled (GOO-1099)
 
-- BecomingOne, Shanks and GoodParts tell anonymous users an account unused for 12 months is
+- BecomingOne, App B and GoodParts tell anonymous users an account unused for 12 months is
   deleted (GOO-934, BOI-32), but production had no job running GOO-898's sweep, so nothing was.
   Migration `20261013000000` adds pg_cron job `sweep-orphaned-anonymous-accounts`: daily at 04:43
   UTC, `sweep_orphaned_anonymous_accounts(p_dry_run => now() <
@@ -2961,7 +2961,7 @@
 ## 2026-10-09 — The PostHog analytics id is per app (GOO-1017)
 
 - New `app_analytics_ids (user_id, app, analytics_id)`: one random PostHog id per account and app
-  for BecomingOne, Shanks and Simple Rituals. Server-only. GoodParts keeps
+  for BecomingOne, App B and Simple Rituals. Server-only. GoodParts keeps
   `profiles.analytics_id`, so no GoodParts person in PostHog changes.
 - `analytics_identity()` keeps its signature and returns the id for the token's app claim. A
   goodparts claim, or none (GoodParts builds before the session bind), returns the profile's id,
@@ -2973,7 +2973,7 @@
 - `export_account_data()` adds `analytics_ids`. `delete_app_data` is unchanged: analytics ids go
   with the account. Disclosure and subprocessor text are unchanged.
 
-## 2026-10-09 — Shanks chunk tags and teacher tenancy (SAT-124, database half)
+## 2026-10-09 — App B chunk tags and teacher tenancy (database half)
 
 - Migration `*_shanks_chunk_tags.sql`: `shanks_chunks` gains `source` (recorded|ai_voice), `phase`,
   `themes`, `depth` (standard|deeper), `wrap_group`/`wrap_role`, `stretchable`, `course_only` and
@@ -3026,18 +3026,18 @@
 - Script fixes: `definer-require-app.test.mjs` removes a target a later migration drops, and
   `newestCheckValues` skips a CHECK that names a column only as `is [not] null`.
 
-## 2026-10-09 — Shanks audio is private (SAT-126 PR 2)
+## 2026-10-09 — App B audio is private (an App B ticket PR 2)
 
 - Migration `*_shanks_private_audio.sql` creates `shanks-content` as a private, MP3-only bucket and
   a `storage.objects` SELECT policy for authenticated: an object is readable (and signable) only
   when a `shanks_chunks` or `shanks_meditations` row the reader can read names it as
   `storage://shanks-content/<key>`. The draft stage therefore carries over to audio; a connector
   token and anon read none. `audio_url` is indexed on both tables.
-- Production had no such bucket and no Shanks rows on 2026-10-09, so nothing live changes.
+- Production had no such bucket and no App B rows on 2026-10-09, so nothing live changes.
 - `shanks_private_audio_test.sql` (15), including index use and the service-role bypass;
   `client_grant_surface_test.sql` lists the new policy.
 
-## 2026-10-09 — Shanks content is a draft until reviewed (SAT-126)
+## 2026-10-09 — App B content is a draft until reviewed
 
 - `shanks_meditations`, `shanks_chunks` and `shanks_courses` gain `status` (`draft` or
   `published`; existing rows backfilled `published`, new rows default `draft`) and `reviewed_by`.
@@ -3045,14 +3045,14 @@
   service-role-only `shanks_content_reviewers`, asked through `private.is_shanks_content_reviewer()`
   (SECURITY DEFINER; EXECUTE for authenticated so the policy can call it). anon still reads nothing.
 - The three tables gain GOO-834's restrictive `<table>_no_oauth_client` refusal, since their read
-  is no longer a plain `true`: a connector token reads no Shanks content. The reviewer table is
+  is no longer a plain `true`: a connector token reads no App B content. The reviewer table is
   operator data, named in the claim, export, retention and deletion-scope coverage lists (and
   `account-deletion-scope.json`, with the app copy regenerated).
 - Deferred constraint triggers (`private.shanks_publish_order()`) refuse at commit a published
   course with a draft meditation, a published meditation with a draft section, and a meditation
   in a published course going back to draft alone (errcode 23514, `shanks_publish_order`).
-- Production held no Shanks catalog rows and no `shanks-content` bucket on 2026-10-09, so no
-  published content changes state. A Shanks build that reads `status` falls back to the old
+- Production held no App B catalog rows and no `shanks-content` bucket on 2026-10-09, so no
+  published content changes state. A App B build that reads `status` falls back to the old
   column list until it is applied.
 - Every publish-order check first takes one transaction-level advisory lock, so two concurrent
   commits (say, publishing a course while unpublishing a meditation in it) are checked one after
@@ -3783,7 +3783,7 @@
 
 ## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24)
 
-- bind-session now accepts `app=becomingone`, the same way it accepts Shanks (GOO-1009): an
+- bind-session now accepts `app=becomingone`, the same way it accepts App B (GOO-1009): an
   asserted bind for an anonymous session, an Apple id_token whose aud is BecomingOne's bundle id
   `com.feelingmindful.becomingone`, or a Google id_token under the shared web client aud whose
   azp is BecomingOne's iOS client (`…jivjkmb1secj53cf1rkeuvnarce0nbig`, from
@@ -4036,14 +4036,14 @@
 - Edge functions (`transcribe`, `embed-query`, `recall-answer`, `suggest-part-names`) are a
   separate change.
 
-## 2026-10-08 — bind-session binds Shanks Awareness Training sessions (GOO-1009)
+## 2026-10-08 — bind-session binds App B sessions (GOO-1009)
 
 - `functions/bind-session` accepts `app='shanks'`. An asserted bind works only for an anonymous
   live user, under the same rule as GoodParts. An Apple id_token whose aud is
-  `com.feelingmindful.awareness` (Shanks' bundle id) maps to shanks; `com.feelingmindful.goodparts`
+  `com.feelingmindful.awareness` (App B's bundle id) maps to shanks; `com.feelingmindful.goodparts`
   still maps to goodparts. The `.auth` Services ID and `com.feelingmindful.becomingone` are refused.
   `body.app` must equal the mapped app (403 `app_mismatch`), so neither app's token binds the
-  other's session. Shanks has no Google client, so a Shanks Google token is refused. The Apple
+  other's session. App B has no Google client, so an App B Google token is refused. The Apple
   nonce rule is unchanged.
 - No migration: GOO-855's registry, bind and hook already list `shanks`. New
   `tests/session_apps_shanks_test.sql` (24) pins the database half: an asserted shanks bind on an
@@ -4138,9 +4138,9 @@
   - `private.backfill_session_apps(p_created_before default now())`: insert-only, owner-only
     (no API role may execute it). Binds a session as `goodparts`/`backfill` only when it predates
     the cutoff, is not an OAuth session, has a `GoodParts/` User-Agent or an `okhttp/` one on a
-    still-anonymous account (a permanent account can be shared with Shanks through Apple or Google
+    still-anonymous account (a permanent account can be shared with App B through Apple or Google
     sign-in), its user has an entry or a GoodParts collection grant (revoked or carried included),
-    and the account shows no other app: no BecomingOne, Shanks or Simple Rituals data, and no
+    and the account shows no other app: no BecomingOne, App B or Simple Rituals data, and no
     consent, processing withdrawal, notice ack or session binding for another app. Returns a
     count per outcome. The effective cutoff is `least(p_created_before, now() - 15 min)`, longer
     than bind-session's 10-minute `maxTokenAge` plus retries, so no run (a manual `now()` one
@@ -4152,7 +4152,7 @@
     `asserted` one; another app is still `conflict` and changes nothing.
   - RESTRICTIVE `<table>_app_scope` policies on the 24 client-reachable per-user tables the
     catalog yields plus `insight_parts` (owners from `account-deletion-scope.json`: 17 GoodParts,
-    2 BecomingOne, 2 Shanks, 3 Simple Rituals, `profiles` for all four) and
+    2 BecomingOne, 2 App B, 3 Simple Rituals, `profiles` for all four) and
     `objects_entry_audio_app_scope` on the entry-audio bucket. Report-only: a null `app` claim
     passes; GOO-857 drops that branch.
 - pgTAP: `session_apps_backfill_test.sql` (the other-app tables it probes must equal the tables
@@ -5105,7 +5105,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - `operator_withdraw_account_processing` gains a required `p_app` (a registry key or `all`) and the
   four-argument form is dropped; `GOO-654-LAUNCH.md` has the call. An unscoped emailed request is
   `all`.
-- BecomingOne and Shanks: restrictive `<table>_insert_collection_withdrawn` and
+- BecomingOne and App B: restrictive `<table>_insert_collection_withdrawn` and
   `<table>_update_collection_withdrawn` on `reflections`, `meditation_sessions`,
   `shanks_reflections` and `shanks_meditation_sessions` refuse (42501) a new row or an edit while
   the caller has withdrawn collection in that app. SELECT and DELETE stay open.
@@ -5126,19 +5126,19 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   non-GoodParts episodes, so record none until the new revision serves.
 - Tests: `withdrawals_by_app_test.sql` (110); `client_grant_surface_test.sql` gains the six doors
   and eight policies; the operator calls in three suites pass `p_app`. Review mutants are covered:
-  a Shanks-only withdrawal refuses Shanks inserts and edits and admits BecomingOne's and
+  an App B-only withdrawal refuses App B inserts and edits and admits BecomingOne's and
   GoodParts', each policy's `WITH CHECK` is held to its own app, and a claim with BecomingOne
   active on both sides (and claim 7's dates) proves an anonymous episode is absorbed only into the
   destination's episode of the same app, never back-dating another app's.
 - `rights_request_withdrawal_history.superseded_by_deletion`'s comment says the flag separates
   verified from unverified for GoodParts rows only; other apps' active episodes are always
-  flagged, though BecomingOne's and Shanks' RLS gates applied synchronously.
+  flagged, though BecomingOne's and App B's RLS gates applied synchronously.
 - Not closed: Simple Rituals has no Supabase gate (data in Firebase), and the shipped BecomingOne
   build's Firestore reflection sync is outside the new policies, so a `simplerituals`,
   `becomingone` or `all` withdrawal needs a hand-stop in Firebase (`GOO-654-LAUNCH.md`). For the
   same reason `withdraw_processing_all_apps` and `withdraw_account_processing(scope,
   'simplerituals')` are not to be offered by a client yet (their comments say so). Other apps'
-  `effective_at` stays null; BecomingOne and Shanks clients see a raw 42501; `p_app` is
+  `effective_at` stays null; BecomingOne and App B clients see a raw 42501; `p_app` is
   client-supplied until GOO-857.
 - Shipped GoodParts bundles labelled their privacy controls "Account-wide"; once this applies,
   their `withdraw_account_processing(scope)` withdraws GoodParts only. Enforcement is unchanged
@@ -5180,9 +5180,9 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   `delete_account`. The app caches the analytics id for the session and PostHog's SDK keeps the
   identified id, so an erased person would be recreated; the RevenueCat subscriber is the
   account's purchase history and entitlement.
-- BecomingOne (`reflections`, `meditation_sessions`) and Shanks (`shanks_*`): their two tables
+- BecomingOne (`reflections`, `meditation_sessions`) and App B (`shanks_*`): their two tables
   each. Simple Rituals: `app_simplerituals.*` when that schema exists (production only until
-  GOO-848), zeros otherwise. Firebase data is not reached (BOI-22, SAT-118, SIM-232).
+  GOO-848), zeros otherwise. Firebase data is not reached (BOI-22, SIM-232).
 - `manifests/account-deletion-scope.json`: each app gains `key` (the consent registry's
   vocabulary); GoodParts gains `nonFkColumns` (`llm_calls`), the account gains `nonFkColumns`
   (the six FK-less records). The app copy is regenerated; the dialog copy is unchanged.
@@ -5240,7 +5240,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 - `docs/ci-migration-drift.md`, `CLAUDE.md`: how the check reads production, that a read-only
   token is enough, and the new invocation.
 
-## 2026-10-02 — ChatGPT connector tokens refused on BecomingOne and Shanks history (GOO-834)
+## 2026-10-02 — ChatGPT connector tokens refused on BecomingOne and App B history (GOO-834)
 
 - `20261002000004_connector_tokens_refused_on_meditation_tables.sql`: a RESTRICTIVE policy
   `<table>_no_oauth_client`, FOR ALL TO authenticated, USING and WITH CHECK
@@ -5319,7 +5319,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
 
 - `20261002000003_security_notices.sql` (breach runbook Gap 1, GOO-903):
   - `public.security_notices`: title, body, severity, an optional link restricted to
-    `goodparts.ai` and `feelingmindful.com`, a start and end window, and created, published and
+    `goodparts.ai` and the operator domain, a start and end window, and created, published and
     retired stamps. A partial unique index allows one live (published, not retired) notice per
     app. Published text is never edited; a correction is a retire and a new notice.
   - `public.security_notice_acks`: `(notice_id, user_id)` unique, `was_anonymous` at ack time,
@@ -6065,7 +6065,7 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   accepted D1–D17. One shared `auth.users` identity with app-scoped data, `twilio_verify` at
   launch, and a server-verified lazy claim for Simple Rituals' Firebase users in a store build.
 - D1 is subject to GOO-853's outcome. Decision 022 chose app-scoped sessions (option (a)) and kept
-  D1; Stage 2 cannot start until that build (GOO-854–858, BOI-24, SAT-121, SIM-236) lands.
+  D1; Stage 2 cannot start until that build (GOO-854–858, BOI-24, SIM-236) lands.
 - "Counsel sign-off" is replaced by the SMS launch gate (GOO-831): owner-led review with an AI
   compliance reviewer (goodparts-4b) and no attorney. Nick adopted positions Q1–Q7 and accepted
   the residual risk (GOO-831 comment 742c9d3b), which closes requirement #17 of 20. The rest is
@@ -6127,12 +6127,12 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   prototype confirms the hook, policy and storage parts; RPCs need explicit guards.
 - Options (b) separate projects and (c) token exchange are costed in the decision. Nick chose (a)
   on 2026-09-30, keeping ADR 021 D1, and accepted N2–N4. The build is filed as Backlog
-  (GOO-854–858, BOI-24, SAT-121, SIM-236); nothing is built yet.
+  (GOO-854–858, BOI-24, SIM-236); nothing is built yet.
 
 ## 2026-09-30 — Account-deletion scope manifest (GOO-849)
 
 - `supabase/manifests/account-deletion-scope.json` places every column with a foreign key to
-  `auth.users` under the app whose data it holds (GoodParts, BecomingOne, Shanks Awareness
+  `auth.users` under the app whose data it holds (GoodParts, BecomingOne, App B
   Training, Simple Rituals), the account-level rows, or `retained`. `node
   scripts/generate-app-contracts.mjs` copies it to the GoodParts app, whose delete dialog must
   name every app in it.
@@ -6147,19 +6147,19 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   parses every `apps/*/supabase/migrations` directory and holds its foreign keys to `auth.users`
   equal to those columns, so a new app-owned table fails until it is placed. Prod matched on
   2026-09-30: 33 cascading columns plus `account_merge_claims.anon_user_id` (SET NULL).
-- BecomingOne, Shanks Awareness Training and Simple Rituals are flagged
+- BecomingOne, App B and Simple Rituals are flagged
   `onlyWhatWasSavedToThisAccount`: the shipped BecomingOne and Simple Rituals builds keep their data
   in Firebase (`keepsDataElsewhere`), so the copy claims only rows saved to this account.
   `backend-scripts.yml` filters on `apps/*/supabase/migrations/**` as well.
 
-## 2026-09-30 — The account claim carries Shanks Awareness history (GOO-827)
+## 2026-09-30 — The account claim carries App B history (GOO-827)
 
 - **Bug**: `claim_anonymous_data` re-owned BecomingOne's `reflections` and `meditation_sessions`
-  but not their Shanks copies, `shanks_reflections` and `shanks_meditation_sessions`
+  but not their App B copies, `shanks_reflections` and `shanks_meditation_sessions`
   (20260913000002). Both cascade from `auth.users`, so the claim's final delete of the anonymous
-  user erased that user's Shanks reflections and sessions. Latent since 2026-09-13: production
+  user erased that user's App B reflections and sessions. Latent since 2026-09-13: production
   holds 0 rows in both tables and 0 consumed claims, and no shipped client mints a claim from a
-  Shanks session (only GoodParts' `journalAccount.ts` calls `create_merge_claim`).
+  App B session (only GoodParts' `journalAccount.ts` calls `create_merge_claim`).
 - **Fix**: migration `20260930000005_claim_carries_shanks_history.sql` restates the function from
   production's `pg_get_functiondef` (md5 `762fe765…`, identical to `20260930000003`) with one
   block added in step 3: drop an anonymous `shanks_meditation_sessions` row whose
@@ -7467,11 +7467,11 @@ See [Decision 027](../decisions/027-part-relationship-evidence.md).
   project intent, Decisions 001/006/010, the pgTAP and handler-split patterns, and
   `docs/ci-migration-drift.md` now point at the `backend-*.yml` workflows.
 
-## 2026-09-13 — Separate Shanks Awareness Training catalog
+## 2026-09-13 — Separate App B catalog
 
 Added independent content, reflections, and session tables with the existing owner-RLS
 and column-grant contract. A shared client table map selects the catalog without changing
-old BecomingOne clients. See decision 014. Migration requires deployment before Shanks
+old BecomingOne clients. See decision 014. Migration requires deployment before App B
 can read its catalog; the design handoff contains no recordings to seed.
 
 ## 2026-09-11 — Supabase Preview stops re-applying the entry-audio bucket
@@ -7600,7 +7600,7 @@ can read its catalog; the design handoff contains no recordings to seed.
   and its five `@supabase/*` sub-packages moved, nothing else), and each edge function's
   `deno.json` + `deno.lock` (`embed-query`, `suggest-part-names`, `transcribe`), regenerated
   with `deno cache --frozen=false` so `--frozen` CI checks still pass. The mobile app
-  (`feeling-mindful/goodparts`) is the third surface and moves in its own PR.
+  (the previous monorepo) is the third surface and moves in its own PR.
 - **New guard**: `scripts/check-supabase-js-pins.mjs` reads every in-repo home (worker
   package.json + package-lock, and deno.json + deno.lock for every deployable function —
   8 today) and exits non-zero if two disagree or one is missing. Both homes are recorded

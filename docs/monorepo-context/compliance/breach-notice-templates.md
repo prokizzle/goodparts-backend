@@ -110,7 +110,7 @@ Send in at least 10-point type (CA). Subject line for email: **Notice of Data Br
 > Nick Prokesch, [POSTAL ADDRESS].
 >
 > - Call us free at **[TOLL-FREE NUMBER]**, [HOURS AND TIME ZONE], until at least [DATE + 90 DAYS].
-> - Email **privacy@feelingmindful.com**.
+> - Email **nick@prokes.ch**.
 > - Read updates at **[WEBSITE NOTICE URL]**.
 > - Open **[APP NAME]** to read this notice in the app.
 
@@ -134,7 +134,7 @@ account as delivery evidence. How to publish, count and retire it: runbook,
 [In-app security notice](breach-runbook.md#in-app-security-notice).
 
 It is plain text: no bold, no links in the body. "Read the full notice" appears below the body
-only when the notice has a URL set (https on goodparts.ai or feelingmindful.com). A link back to
+only when the notice has a URL set (https on goodparts.ai or the operator domain). A link back to
 the notice from Settings for 90 days is a follow-up.
 
 The notice is shown to **every** user of the app: there is no per-user targeting. The title
@@ -162,7 +162,7 @@ Body (at most 4,000 characters):
 >
 > What you can do: [ONE OR TWO SENTENCES].
 >
-> Questions: call [TOLL-FREE NUMBER] or email privacy@feelingmindful.com.
+> Questions: call [TOLL-FREE NUMBER] or email nick@prokes.ch.
 >
 > Help from government agencies: FTC, IdentityTheft.gov, 1-877-438-4338; New York Attorney
 > General, ag.ny.gov, 1-800-771-7755; New York Department of State, dos.ny.gov/consumer-protection,
@@ -193,7 +193,7 @@ notice sends it; see the runbook's In-app security notice section.
 
 ## 4. Website posting (substitute notice)
 
-Post on the **home page** of feelingmindful.com and the app's marketing page, as a conspicuous
+Post on the **home page** of the operator website and the app's marketing page, as a conspicuous
 banner or a link in larger, contrasting type, labelled to show its importance. Keep it up for **at
 least 90 days** (HBNR § 318.5(a)(2); CA requires 30). The toll-free number must stay active for the
 same 90 days.
@@ -204,7 +204,7 @@ same 90 days.
 > [END DATE].]
 >
 > **Was my information involved?** Call **[TOLL-FREE NUMBER]**, [HOURS], or email
-> privacy@feelingmindful.com from the address on your account. If you used the app without an
+> nick@prokes.ch from the address on your account. If you used the app without an
 > account, open the app to see whether this notice applies to you.
 
 ## 5. FTC form preparation
@@ -249,7 +249,7 @@ Send updates to ag.breach@ct.gov quoting the PR# case number.
 >   major statewide media ([OUTLETS])."] (Required to justify substitute notice, 36a-701b(e).)
 > - **Identity-theft services:** not applicable; no Social Security or taxpayer identification
 >   numbers were involved.
-> - **Contact:** [NAME], privacy@feelingmindful.com, [PHONE].
+> - **Contact:** [NAME], nick@prokes.ch, [PHONE].
 
 ## 7. Washington Attorney General
 
@@ -269,7 +269,7 @@ Update it when facts unknown at submission become known.
 > 4. **Containment:** [SUMMARY OF STEPS AND DATES].
 > 5. **Sample notice:** attached, with no personal information.
 >
-> Contact: [NAME], privacy@feelingmindful.com, [PHONE].
+> Contact: [NAME], nick@prokes.ch, [PHONE].
 
 ## 8. California Attorney General sample
 
@@ -291,7 +291,7 @@ breach-notification address). Do not send names or other personal information.
 
 > Nick Prokesch notifies you under [STATUTES] that on [DATE] it notified [NUMBER]
 > people of a breach of security. Notice was given by [METHODS] (distribution). A copy of the
-> notice is attached (content). Contact: privacy@feelingmindful.com, [PHONE].
+> notice is attached (content). Contact: nick@prokes.ch, [PHONE].
 
 ## 10. Media statement
 
@@ -316,7 +316,7 @@ individual notice.
 > People who used [APP NAME] between [START] and [END] should [PROTECTIVE STEPS].
 >
 > To find out whether your information was involved, call **[TOLL-FREE NUMBER]**, [HOURS], until
-> at least [DATE + 90 DAYS], email privacy@feelingmindful.com, or visit [WEBSITE NOTICE URL].
+> at least [DATE + 90 DAYS], email nick@prokes.ch, or visit [WEBSITE NOTICE URL].
 >
 > Media contact: [NAME], [EMAIL].
 
@@ -349,7 +349,7 @@ Consumer Protection) and save every confirmation.
 >   posting at [URL], and notice to major statewide media."]
 > - **Consumer reporting agencies:** [notified on [DATE] / not required: fewer than 5,001 NY
 >   residents].
-> - **Contact:** [NAME], privacy@feelingmindful.com, [PHONE].
+> - **Contact:** [NAME], nick@prokes.ch, [PHONE].
 
 ## 12. Vermont Attorney General
 
@@ -360,7 +360,7 @@ form, https://ago.vermont.gov/form/vermont-state-security-breach-preliminary-rep
 the breach date is unknown, send it as soon as it is known ((b)(3)(B)(iii)).
 
 > - **Entity:** Nick Prokesch, [ADDRESS]; type: other commercial.
-> - **Submitted by:** [NAME], [TITLE], privacy@feelingmindful.com, [PHONE].
+> - **Submitted by:** [NAME], [TITLE], nick@prokes.ch, [PHONE].
 > - **Breach occurred:** [DATE OR "unknown; will follow"]. **Breach discovered:** [DAY 0].
 > - **Description:** [TWO OR THREE SENTENCES: what was exposed (categories only), how, and that
 >   investigation and containment are under way].
@@ -401,7 +401,7 @@ time (written notice to the Office of the Attorney General, PL-01 The Capitol, T
 > 3. **Free services offered:** [none / SERVICE AND HOW TO USE IT].
 > 4. **Notice to individuals:** a copy is attached [or: "notice will be sent on [DATE] by
 >    [METHODS]"].
-> 5. **Contact:** [NAME], [ADDRESS], [PHONE], privacy@feelingmindful.com.
+> 5. **Contact:** [NAME], [ADDRESS], [PHONE], nick@prokes.ch.
 >
 > [Only if requesting the extension: "We request 15 additional days for notice to individuals
 > under § 501.171(3)(a) for this good cause: [REASON]."]
@@ -417,7 +417,7 @@ breach dates and the date of determination; give day 0 as the date of determinat
 
 > Nick Prokesch, [ADDRESS], operator of [APP NAME]: [NUMBER] Colorado residents;
 > breach [DATE OR RANGE]; determined [DAY 0]; information involved [CATEGORIES]; notice to
-> residents [DATE, METHODS]; contact [NAME], privacy@feelingmindful.com, [PHONE].
+> residents [DATE, METHODS]; contact [NAME], nick@prokes.ch, [PHONE].
 
 ## 16. Catch-all regulator notices (every non-pre-loaded state)
 

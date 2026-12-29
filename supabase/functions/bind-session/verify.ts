@@ -9,7 +9,7 @@
 //
 // Which app a token proves:
 //   Apple   aud must be exactly one app's bundle id, which names the app: GoodParts
-//           (com.feelingmindful.goodparts), Shanks Awareness Training
+//           (com.feelingmindful.goodparts), App B
 //           (com.feelingmindful.awareness, GOO-1009), BecomingOne
 //           (com.feelingmindful.becomingone, BOI-24), Simple Rituals
 //           (com.feelingmindful.simplerituals, SIM-236) or The Roster (com.feelingmindful.roster,
@@ -22,8 +22,8 @@
 //           google-services.json lists no Android client, so a BecomingOne Android token is
 //           refused until its client id is added here. Simple Rituals' iOS client shares the
 //           project, but Simple Rituals is Apple-only (GOO-822), so no Google token is Simple
-//           Rituals'. Shanks has no Google client (no googleWebClientId, no GoogleService files),
-//           so no Google token is Shanks'. The Roster has no Google OAuth client yet, so no Google
+//           Rituals'. App B has no Google client (no googleWebClientId, no GoogleService files),
+//           so no Google token is App B's. The Roster has no Google OAuth client yet, so no Google
 //           token is The Roster's; its azp entries come with its clients (goodparts-tqm follow-up).
 //
 // Nonce (ADR 022, D3; goodparts-6dg), by provider:
@@ -47,7 +47,7 @@ export type BoundApp = 'goodparts' | 'shanks' | 'becomingone' | 'simplerituals' 
 export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'shanks', 'becomingone', 'simplerituals', 'roster'];
 
 export const APPLE_BUNDLE_ID = 'com.feelingmindful.goodparts';
-/** Shanks Awareness Training. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. */
+/** App B (a second meditation app). Source: its app.json ios.bundleIdentifier. */
 export const SHANKS_APPLE_BUNDLE_ID = 'com.feelingmindful.awareness';
 /** BecomingOne (BOI-24). Source: apps/becomingone/app.json ios.bundleIdentifier. */
 export const BECOMINGONE_APPLE_BUNDLE_ID = 'com.feelingmindful.becomingone';

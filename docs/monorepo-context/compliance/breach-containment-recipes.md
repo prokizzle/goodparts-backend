@@ -16,16 +16,16 @@ Nothing here should need looking up at 2am.
 | Supabase project (all four apps) | `leedktubqleobkmejral` (`https://leedktubqleobkmejral.supabase.co`) | | Database, auth, storage, Edge Functions (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`), logs |
 | GCP project | `goodparts-prod` | `us-central1` | No worker service: Cloud Run `goodparts-worker` is deleted (GOO-947); Cloud Run `simpleritualsapplerevoke` (Simple Rituals Apple revoke function); Secret Manager (the Simple Rituals revoke function's secrets and a few older keys; the worker's copies are deleted, GOO-947); Cloud Logging (old worker and relay logs until they expire); Firebase |
 | AWS account | `063331380238` | `us-east-1` | The Supabase pipeline worker: one EC2 host in CloudFormation stack `goodparts-worker` (stack output `InstanceId`), container `goodparts-worker` run by systemd unit `goodparts-worker.service`, public at `https://worker.goodparts.ai`; its bounded Docker logs and encrypted EBS volume; SSM Parameter Store SecureStrings under `/goodparts-worker/`; ECR repository `goodparts-worker`; Amazon Bedrock through the host's instance role (the old federated role `goodparts-worker-bedrock` is deleted, GOO-947); CloudTrail event history |
-| Sentry | organization `feeling-mindful` | | Errors and traces with user ids |
+| Sentry | the Sentry organization | | Errors and traces with user ids |
 | Vercel | the GoodParts web project (`apps/goodparts-web`) | | Web app, MCP connector, OAuth; env `SUPABASE_SECRET_KEY` |
-| EAS | one project per app (`apps/goodparts`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`) | | Builds and OTA updates; the production environment holds each app's `EXPO_PUBLIC_SUPABASE_*` key |
+| EAS | one project per app (`apps/goodparts`, `apps/becomingone`, App B's repository, `apps/simplerituals`) | | Builds and OTA updates; the production environment holds each app's `EXPO_PUBLIC_SUPABASE_*` key |
 
 Which surface reads which Supabase key (from the code, and from `edge_logs`, on 2026-10-09; GOO-1022):
 
 | Surface | Variable | Key type it should hold |
 |---|---|---|
-| GoodParts, BecomingOne apps | `EXPO_PUBLIC_SUPABASE_ANON_KEY`, falling back to `EXPO_PUBLIC_SUPABASE_KEY` | Publishable (`sb_publishable_`). A 24-hour `edge_logs` sample on 2026-10-09 shows every current GoodParts, BecomingOne and Shanks build sending it; the local `apps/goodparts/.env.local` uses it too. An older installed build could still send the legacy `anon` JWT: the 72-hour sweep (GOO-1022 S6) checks before the legacy keys are disabled |
-| Shanks Awareness, Simple Rituals apps | `EXPO_PUBLIC_SUPABASE_KEY` | Publishable |
+| GoodParts, BecomingOne apps | `EXPO_PUBLIC_SUPABASE_ANON_KEY`, falling back to `EXPO_PUBLIC_SUPABASE_KEY` | Publishable (`sb_publishable_`). A 24-hour `edge_logs` sample on 2026-10-09 shows every current GoodParts, BecomingOne and App B build sending it; the local `apps/goodparts/.env.local` uses it too. An older installed build could still send the legacy `anon` JWT: the 72-hour sweep (GOO-1022 S6) checks before the legacy keys are disabled |
+| App B, Simple Rituals apps | `EXPO_PUBLIC_SUPABASE_KEY` | Publishable |
 | Worker (`goodparts-worker`, AWS host) | `SUPABASE_SERVICE_ROLE_KEY` from SSM parameter `/goodparts-worker/SUPABASE_SERVICE_ROLE_KEY`, read on the host only when a release activates; also `DATABASE_URL` (database password) from `/goodparts-worker/DATABASE_URL` | Secret (`sb_secret_`): moved from the legacy `service_role` JWT on 2026-10-09 (GOO-1022 S3, parameter version 2) |
 | Web (Vercel) | `SUPABASE_SECRET_KEY` | Secret (GOO-1022 S4, 2026-10-09; the unused legacy variables were removed) |
 | All six Edge Functions (`apple-revoke`, `bind-session`, `embed-query`, `recall-answer`, `suggest-part-names`, `transcribe`) | `SUPABASE_SERVICE_ROLE_KEY` and, where a function makes a user-scoped client, `SUPABASE_ANON_KEY`, both injected by the platform | The new keys: in the 2026-10-09 `edge_logs` sample, every request the Edge Runtime made carried a secret (`sb_secret_`) or publishable (`sb_publishable_`) key and none carried a legacy JWT key, so the platform fills these variable names with the new keys. No code change is needed to retire the legacy keys |
@@ -178,7 +178,7 @@ as exposed unless the logs prove otherwise.
 | Worker host logs (short-lived) | **30 days of worker logs are not kept anywhere.** The worker's Docker logs on the AWS host are capped at 3 files of 10 MB (`--log-opt max-size=10m --log-opt max-file=3`), so older lines rotate out. Copy them at once: open an SSM Session Manager session on the stack's `InstanceId` (no SSH), check `systemctl status goodparts-worker`, and save the `goodparts-worker` container's Docker logs into the restricted store. Treat them as sensitive. A release removes the old `goodparts-worker` container and its Docker logs. Copy the host logs before running `./worker/deploy.sh` |
 | Worker evidence that lasts | Sentry (below); Supabase tables such as `worker_job_runs`, `llm_calls` and `worker_host_samples` (query them into the restricted store; `worker_host_samples` holds host and container numbers only, one row a minute for 30 days); CloudTrail (next row) for AWS API calls, including SSM sessions, commands and parameter writes |
 | AWS CloudTrail (90 days) | `aws cloudtrail lookup-events --region us-east-1 --start-time <ISO> --end-time <ISO> --output json > cloudtrail.json` (account `063331380238`; management events only) |
-| Sentry | Organization `feeling-mindful`: export the affected users' issues and events for the window |
+| Sentry | The Sentry organization: export the affected users' issues and events for the window |
 | Vercel | Runtime logs for the web project, exported immediately (short retention) |
 
 ## 2. Supabase key compromise
@@ -241,7 +241,7 @@ worker, web, local scripts and all six Edge Functions already use the new keys (
    the legacy `anon` JWT (`request.sb.jwt.apikey.payload.role = 'anon'`), set each app's EAS
    production `EXPO_PUBLIC_SUPABASE_KEY` (and `EXPO_PUBLIC_SUPABASE_ANON_KEY`, which wins when
    set) to the `sb_publishable_` key and publish OTAs in this order: **GoodParts** (most user data),
-   **BecomingOne**, **Shanks Awareness**, **Simple Rituals** (OTAs for build 24 must be published
+   **BecomingOne**, **App B**, **Simple Rituals** (OTAs for build 24 must be published
    from commit `fa32e0c9`, whose runtime matches that build; main's runtime does not). Confirm
    each from `eas workflow:runs`/`eas update:list`, never from config. An installed app picks up
    an OTA only on its next launch, so some users stay on the old key.

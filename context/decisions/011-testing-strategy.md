@@ -201,7 +201,7 @@ Configs and scripts (`vitest run`, integration config) needed no obsolete-option
 ### Required status checks on `master` (2026-08-19, GOO-478)
 
 *Pre-fold history. This section applied to `master` in the standalone
-`feeling-mindful/feeling-mindful-supabase` repository. None of the contexts it lists is
+The previous Supabase repository. None of the contexts it lists is
 required on `main` in the monorepo; see the 2026-09-14 section below.*
 
 "Four workflows, one per layer" only gates merges if all four are **required** in branch
@@ -224,7 +224,7 @@ Required contexts as of 2026-08-19: `pgTAP`, `Squawk`, `Typecheck, test, build`,
 
 ### Required and optional checks after the monorepo fold (2026-09-14, GOO-583)
 
-The backend now lives in `backend/` of `feeling-mindful/goodparts`, and its workflows are
+The backend then lived in `backend/` of the previous monorepo, and its workflows are
 `.github/workflows/backend-*.yml` at that repository's root. The GOO-478 list above did not
 carry over: branch protection on `main` requires exactly `ci` and `deps` (the mobile app's
 `ci.yml`) and `actionlint` (`lint-workflows.yml`). The six backend contexts are optional.

@@ -65,8 +65,8 @@ const SIMPLERITUALS_IOS_AZP = '775330661162-i35bukia4je0e2ab6chsbki9lj99lool.app
 /** An azp no app config lists, shaped like an Android client: refused for every app. */
 const UNLISTED_AZP = '775330661162-unlistedunlistedunlistedunlisted0.apps.googleusercontent.com';
 
-// Shanks Awareness Training (GOO-1009): its iOS bundle id, which is the aud of its native Apple
-// tokens. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. Shanks has no Google config.
+// App B (GOO-1009): its iOS bundle id, which is the aud of its native Apple
+// tokens. Source: App B's app.json ios.bundleIdentifier. App B has no Google config.
 const SHANKS_BUNDLE_ID = 'com.feelingmindful.awareness';
 const BECOMINGONE_BUNDLE_ID = 'com.feelingmindful.becomingone';
 // Simple Rituals (SIM-236). Source: apps/simplerituals/app.json ios.bundleIdentifier.
@@ -952,7 +952,7 @@ Deno.test('Google nonce is ignored: an iOS-shaped token with an unknown nonce bi
 });
 
 // ---------------------------------------------------------------------------------------------
-// Shanks Awareness Training (GOO-1009): asserted for anonymous sessions, Apple by its own bundle id,
+// App B (GOO-1009): asserted for anonymous sessions, Apple by its own bundle id,
 // never Google, and never another app's token.
 
 Deno.test('Shanks bundle id is the one in apps/shanks-awareness/app.json', () => {

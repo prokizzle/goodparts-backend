@@ -235,7 +235,7 @@ Configuration is **fail-closed**: `DATABASE_URL` throws at import if missing, an
 
 Each edge function splits into `handler.ts` (all logic plus pure, testable helpers) and `index.ts` (a bare `Deno.serve(handler)`), so tests import the handler without starting a server.
 
-The tables, functions and tests named `shanks_*` belong to Shanks Awareness Training, an app whose
+The tables, functions and tests named `shanks_*` belong to App B, an app whose
 code is not public. Its schema stays here because the migrations and the pgTAP suite depend on it.
 
 ## Key Features

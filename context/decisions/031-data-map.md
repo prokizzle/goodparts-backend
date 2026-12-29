@@ -62,7 +62,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
 
 **`part_visits`** (4 rows; no policies and no `authenticated` grant, so it is reachable only through RPCs): `label` (self-finding, ≤80 chars), `note` (≤2000 chars; a both-sides note too, GOO-1045). `source_edge_id` is an id, not content.
 
-**`reflections`** (BecomingOne) and **`shanks_reflections`** (Shanks): `body` and `moods[]`. Both have 0 rows.
+**`reflections`** (BecomingOne) and **`shanks_reflections`** (App B): `body` and `moods[]`. Both have 0 rows.
 
 **`app_simplerituals.rituals`**: `title` and `subtitle`. 0 rows, and this is low-sensitivity.
 
@@ -92,7 +92,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
   - `merge_persons` writes `summary`.
 - **Other RPCs:** `confirm_part_suggestion`, `resolve_prompt`, `update_person_relationship`.
 - **Direct table write:** the only one is `insights.update({is_read})` in `journalInsights.ts:72`, which touches no content.
-- **BecomingOne and Shanks:** write `reflections.body` directly under the `owner_all` RLS policy.
+- **BecomingOne and App B:** write `reflections.body` directly under the `owner_all` RLS policy.
 
 **Worker (`backend/worker/src`):** it connects directly to Postgres with `DATABASE_URL`. Prod shows `postgres` sessions through Supavisor, so it bypasses RLS.
 - **Transcription:** `db.ts:730` writes `entries.transcript` from AssemblyAI.
@@ -264,7 +264,7 @@ material and is `'{}'` under every version.
 
 **Not sealed:** `analysis_error` (codes only, GOO-1039), `canonical_name` (dropped at contract; the
 vault's `PART_SHAPE`/`PERSON_SHAPE` still list it as text and must stop before step 9), stance,
-role and status columns, `parts_knowledge_base`, BecomingOne/Shanks reflections, Simple Rituals,
+role and status columns, `parts_knowledge_base`, BecomingOne/App B reflections, Simple Rituals,
 `profiles.display_name`.
 
 **The seal guard** (`private.seal_guard`, trigger `zz_seal_guard` on all 13 tables): a re-own nulls

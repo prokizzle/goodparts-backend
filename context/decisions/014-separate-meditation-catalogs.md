@@ -2,8 +2,8 @@
 
 ## Context
 
-Shanks needs its own catalog and private practice history. Shipped BecomingOne clients
-query unfiltered table names; adding a catalog column would expose Shanks rows to them.
+App B needs its own catalog and private practice history. Shipped BecomingOne clients
+query unfiltered table names; adding a catalog column would expose App B rows to them.
 
 ## Decision
 
@@ -22,7 +22,7 @@ content is readable by authenticated users; personal rows are always owner-scope
 
 ## Outcomes
 
-Migration and client selection added; production rollout and Shanks content ingestion remain
+Migration and client selection added; production rollout and App B content ingestion remain
 separate release steps. Daily movement and meal planning are device-local in this version.
 
 ## Related

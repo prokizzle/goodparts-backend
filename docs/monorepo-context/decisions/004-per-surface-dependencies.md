@@ -14,7 +14,7 @@ installs.
 Every surface keeps its own `package.json` and `package-lock.json`, installs inside its own
 directory, and shares nothing through `node_modules`. There is no root `package.json`, no npm
 workspace and no shared lockfile. Seven lockfiles are tracked: `apps/goodparts`,
-`apps/goodparts-web`, `apps/becomingone`, `apps/shanks-awareness`, `apps/simplerituals`,
+`apps/goodparts-web`, `apps/becomingone`, App B's repository, `apps/simplerituals`,
 `backend/worker` and `backend/firebase/functions` (decision 018).
 
 Where two surfaces must agree, the agreement is checked or generated, not installed:
@@ -23,8 +23,8 @@ Where two surfaces must agree, the agreement is checked or generated, not instal
   `@supabase/supabase-js` names one version across the worker, each edge function's
   `deno.json` and `deno.lock`, and the package.json and lockfile of `apps/goodparts` and
   `apps/goodparts-web` (GOO-568, GOO-793). The backend mesh owns the per-function pins. The
-  required `ci` job runs the check on every PR (2026-09-30). BecomingOne, Shanks Awareness
-  Training and Simple Rituals are unchecked. Shanks runs BecomingOne's shared Supabase code
+  required `ci` job runs the check on every PR (2026-09-30). BecomingOne, App B
+  Training and Simple Rituals are unchecked. App B runs BecomingOne's shared Supabase code
   on its own 2.108.2.
 - **Contracts duplicated by necessity are compared from source.**
   `backend/scripts/expected-caller-contract.test.mjs` keeps the app header, the SQL
@@ -36,7 +36,7 @@ Where two surfaces must agree, the agreement is checked or generated, not instal
   depends on it; its consumers receive generated copies (decision 005).
 - **Build tooling is referenced by path.** The Expo apps load the root notice tooling as
   `../../scripts/...` from `app.json` and `fingerprint.config.cjs` (decision 006).
-- **Shanks Awareness Training reaches BecomingOne through `file:` dependencies** and still
+- **App B reaches BecomingOne through `file:` dependencies** and still
   resolves from its own lockfile. Its mesh records how that mirror is kept current.
 - **Root tooling installs nothing into a surface.** The root scripts use only Node built-ins
   or resolve packages through the app they serve. The Python content pipeline in
@@ -72,7 +72,7 @@ A workspace root with one hoisted lockfile is the alternative the records name a
 
 - The fold kept the GoodParts fingerprint at `1c6f497a2b43387e2705d1300e420aae96013800`, 188
   sources, before and after (`CLAUDE.md`).
-- `apps/shanks-awareness/README.md` records GOO-645: refreshing the sibling dependency mirror
+- App B's repository records GOO-645: refreshing the sibling dependency mirror
   left both platform fingerprints unchanged at 109 sources each.
 
 ## Related
@@ -80,7 +80,7 @@ A workspace root with one hoisted lockfile is the alternative the records name a
 - [Project Intent](../intent/project-intent.md)
 - [Feature: GoodParts Voice Journal](../intent/feature-goodparts-journal.md)
 - [Feature: BecomingOne Meditation](../intent/feature-becomingone.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Simple Rituals](../intent/feature-simple-rituals.md)
 - [Feature: Shared Backend Platform](../intent/feature-shared-backend.md)
 - [Decision: Technology Stack](001-tech-stack.md)
@@ -98,19 +98,19 @@ A workspace root with one hoisted lockfile is the alternative the records name a
   — the Simple Rituals mesh
 - [Decision: Fingerprint Runtime Version with License Notices](../../apps/becomingone/context/decisions/012-fingerprint-runtime-version.md)
   — the BecomingOne mesh
-- [Decision: Fingerprint Runtime Version](../../apps/shanks-awareness/context/decisions/006-fingerprint-runtime-version.md)
-  — the Shanks Awareness Training mesh
-- [Decision: Isolated App Lockfile](../../apps/shanks-awareness/context/decisions/005-isolated-app-lockfile.md)
-  — the Shanks Awareness Training mesh's record of its own lockfile
+- Decision: Fingerprint Runtime Version
+  — the App B mesh
+- Decision: Isolated App Lockfile
+  — the App B mesh's record of its own lockfile
 - [Decision: Deno Edge Functions for Synchronous, User-Waiting AI](../../backend/context/decisions/010-edge-functions-for-synchronous-ai.md)
   — the backend mesh's reason for per-function pins
 - [Pattern: Fingerprint Extra Source for Root-Generated Native Content](../knowledge/patterns/fingerprint-extra-source.md)
-- [Decision: Shared BecomingOne Meditation Engine](../../apps/shanks-awareness/context/decisions/002-shared-becomingone-engine.md)
-  — the Shanks Awareness Training mesh
-- [Decision: BecomingOne Source as the Shared Engine for Shanks](../../apps/becomingone/context/decisions/018-shared-engine-for-shanks.md)
+- Decision: Shared BecomingOne Meditation Engine
+  — the App B mesh
+- Decision: BecomingOne Source as the Shared Engine for App B
   — the BecomingOne mesh
-- [Decision: Isolated Pipeline Dependencies](../../apps/shanks-awareness/context/decisions/017-isolated-pipeline-dependencies.md)
-  — the Shanks Awareness Training mesh
+- Decision: Isolated Pipeline Dependencies
+  — the App B mesh
 - [Decision: Zero Data Retention Is the Guarantee, and What It Is Worth](../../backend/context/decisions/015-gateway-zero-data-retention.md)
   — the backend mesh
 - [Decision: Regulated Data Classification of Journal Content](../../apps/goodparts-web/context/decisions/009-regulated-data-classification.md)

@@ -12,7 +12,7 @@
       "api_field": "site_url",
       "local": "http://127.0.0.1:3000",
       "prod": "https://goodparts.ai",
-      "reason": "Local is the supabase init template value for a local stack. Production points at the deployed web app, as apps/goodparts-web/README.md (setup step 3) says to set the Site URL to the deployment origin. That origin is https://goodparts.ai: goodparts-web has served goodparts.ai since #415/#417 (2026-09-16), when app.feelingmindful.com was found to 404 (DEPLOYMENT_NOT_FOUND). Production's Site URL was moved to it in the dashboard between the daily drift runs of 2026-10-11T18:36Z and 2026-10-12T21:58Z, with the store launch (#999) and the web Subscription & billing page (GOO-1067); no commit or bead records that owner step (goodparts-t54)."
+      "reason": "Local is the supabase init template value for a local stack. Production points at the deployed web app, as apps/goodparts-web/README.md (setup step 3) says to set the Site URL to the deployment origin. That origin is https://goodparts.ai: goodparts-web has served goodparts.ai since #415/#417 (2026-09-16), when the old app domain was found to 404 (DEPLOYMENT_NOT_FOUND). Production's Site URL was moved to it in the dashboard between the daily drift runs of 2026-10-11T18:36Z and 2026-10-12T21:58Z, with the store launch (#999) and the web Subscription & billing page (GOO-1067); no commit or bead records that owner step (goodparts-t54)."
     },
     {
       "toml_key": "auth.additional_redirect_urls",
@@ -85,7 +85,7 @@
       "api_field": "external_apple_client_id",
       "local": "",
       "prod": "com.feelingmindful.goodparts.auth,com.feelingmindful.goodparts,com.feelingmindful.awareness,com.feelingmindful.becomingone,com.feelingmindful.simplerituals",
-      "reason": "Production lists GoodParts' two Apple client IDs (ADR 021 D14d) and, since 2026-10-08 (GOO-1009, applied by the owner via the Management API after Nick approved), Shanks Awareness Training's bundle id com.feelingmindful.awareness, so GoTrue accepts a Shanks Apple id_token and bind-session maps it to app=shanks. Since 2026-10-08 (BOI-24, applied by the owner via the Management API after Nick approved) it also lists BecomingOne's com.feelingmindful.becomingone, which bind-session maps to app=becomingone. Since 2026-10-23 (SIM-236, added by Nick in the Supabase dashboard under Authentication > Providers > Apple) it also lists Simple Rituals' com.feelingmindful.simplerituals, which bind-session maps to app=simplerituals. Client IDs are not secret. Local has none because Apple is disabled locally."
+      "reason": "Production lists GoodParts' two Apple client IDs (ADR 021 D14d) and, since 2026-10-08 (GOO-1009, applied by the owner via the Management API after Nick approved), App B's bundle id com.feelingmindful.awareness, so GoTrue accepts an App B Apple id_token and bind-session maps it to app=shanks. Since 2026-10-08 (BOI-24, applied by the owner via the Management API after Nick approved) it also lists BecomingOne's com.feelingmindful.becomingone, which bind-session maps to app=becomingone. Since 2026-10-23 (SIM-236, added by Nick in the Supabase dashboard under Authentication > Providers > Apple) it also lists Simple Rituals' com.feelingmindful.simplerituals, which bind-session maps to app=simplerituals. Client IDs are not secret. Local has none because Apple is disabled locally."
     },
     {
       "toml_key": "auth.oauth_server.enabled",

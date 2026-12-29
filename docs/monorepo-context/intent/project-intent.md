@@ -10,7 +10,7 @@ one platform live here:
 - **GoodParts Web**, the public marketing site, the GoodParts connector for ChatGPT, account
   consent, the web upgrade page and an operations dashboard.
 - **BecomingOne**, an IFS-based meditation app.
-- **Shanks Awareness Training**, a separate meditation app that reuses BecomingOne's engine
+- **App B**, a separate meditation app that reuses BecomingOne's engine
   with its own identity and catalog.
 - **Simple Rituals**, a daily habit app. It was folded in last. Its shipped release keeps its
   data in a separate online service, and this repository holds the two parts of that service
@@ -23,12 +23,12 @@ The root owns what spans those surfaces: the continuous-integration workflows, t
 gate, the generators that copy backend-owned facts and shared code into the app and the
 worker, the native license-notice tooling, the copy linter configuration and the agent
 tooling. Each surface owns everything else and has its own guide and its own Context Mesh.
-The meditation content pipeline sits in `tools/` at the root but serves only Shanks
-Awareness Training, and that app's mesh records it.
+The meditation content pipeline sits in `tools/` at the root but serves only App B
+App B, and that app's mesh records it.
 
 ## Why
 
-GoodParts, GoodParts Web and Shanks Awareness Training call one backend, and BecomingOne can
+GoodParts, GoodParts Web and App B call one backend, and BecomingOne can
 switch to it, so a change to that backend's contract and a change to the client that uses it
 belong in one reviewable history. Before the fold they lived in separate
 repositories, and three facts were kept in sync by hand: the database client version, the
@@ -44,7 +44,7 @@ backend stay out of the repository.
 ## Current State
 
 - Seven installable surfaces, each with its own package manifest and lockfile and no workspace
-  root: the GoodParts app, GoodParts Web, BecomingOne, Shanks Awareness Training, Simple
+  root: the GoodParts app, GoodParts Web, BecomingOne, App B, Simple
   Rituals, the backend worker, and Simple Rituals' server functions. The backend's database,
   edge functions and scripts sit beside the worker under the backend directory.
 - Thirteen GitHub Actions workflows cover every surface, all on a self-hosted Linux runner
@@ -52,8 +52,8 @@ backend stay out of the repository.
   workflow is path-filtered, scheduled or dispatch-only.
 - Generated copies carry two backend-owned contracts and the crisis-language detector into
   the app and the worker, and a stale copy fails the checks.
-- Every surface has its own mesh: the GoodParts app, GoodParts Web, BecomingOne, Shanks
-  Awareness Training, Simple Rituals and the backend. This root mesh links to them and does
+- Every surface has its own mesh: the GoodParts app, GoodParts Web, BecomingOne, App B
+  App B, Simple Rituals and the backend. This root mesh links to them and does
   not restate them.
 
 ## Current Features
@@ -63,7 +63,7 @@ backend stay out of the repository.
 - [GoodParts Web and ChatGPT Connector](feature-goodparts-web.md) — the public site, the
   ChatGPT connector, upgrade and operations pages.
 - [BecomingOne Meditation](feature-becomingone.md) — the IFS meditation app.
-- [Shanks Awareness Training](feature-shanks-awareness.md) — a meditation app built on the
+- App B — a meditation app built on the
   BecomingOne engine with its own catalog and content pipeline.
 - [Simple Rituals](feature-simple-rituals.md) — the daily rituals app.
 - [Shared Backend Platform](feature-shared-backend.md) — the system of record and the

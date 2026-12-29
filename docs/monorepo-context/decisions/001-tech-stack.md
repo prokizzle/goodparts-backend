@@ -17,7 +17,7 @@ Per surface, as pinned at HEAD:
 | `apps/goodparts` | Expo SDK `~57.0.24`, React Native `0.86.2`, React `19.2.3`, TypeScript `~6.0.3` | Jest `^29.7.0` (`jest-expo`) | `22.23.2` |
 | `apps/goodparts-web` | Next.js `^16.3.5`, React `^19.3.0`, TypeScript `^7.0.2`; `engines.node` `>=22` | `node --test` | `22.23.2` |
 | `apps/becomingone` | Expo SDK `~56.0.11`, React Native `0.85.3`, React `19.2.3`, TypeScript `~6.0.3` | Jest `^29.7.0` | `22` |
-| `apps/shanks-awareness` | Expo SDK `~56.0.11`, React Native `0.85.3`, TypeScript `~6.0.3`; BecomingOne through `file:` dependencies | Jest `^29.7.0` | `22` |
+| App B's repository | Expo SDK `~56.0.11`, React Native `0.85.3`, TypeScript `~6.0.3`; BecomingOne through `file:` dependencies | Jest `^29.7.0` | `22` |
 | `apps/simplerituals` | Expo SDK `~57.0.11`, React Native `0.86.2`, TypeScript `~6.0.3`; `engines.node` `>=22.13.0` | Vitest `^4.1.8` | `22` |
 | `backend/worker` | Node `engines` `>=24.13.0`, TypeScript `^7.0.2`, Docker `node:24-slim` image on Cloud Run | Vitest `^5.0.1` | `24.13` |
 | `backend/supabase` | PostgreSQL 17 (`major_version = 17` in `config.toml`), Deno `v2.9.5` in the edge-function workflow, Supabase CLI `2.113.0` in the drift check | pgTAP, `deno test` | `24` for the backend scripts |
@@ -46,7 +46,7 @@ Shared toolchain:
   hand from `backend/firebase/`, with the scoped commands in its `README.md` (decision 018).
 - **Prose and content tooling.** Vale lints the GoodParts app's user-facing copy (decision
   014). `tools/meditation-pipeline/` is Python with its own `requirements.txt` and virtual
-  environment; the Shanks Awareness Training mesh records it.
+  environment; the App B mesh records it.
 - **Agent tooling.** Skills live in `.agents/skills/` and reach Claude through
   `.claude/skills/` symlinks, and `.claude/settings.json` pins the shared plugin set
   (decision 015).
@@ -83,7 +83,7 @@ Alternatives not documented in existing codebase.
 - [Feature: GoodParts Voice Journal](../intent/feature-goodparts-journal.md)
 - [Feature: GoodParts Web and ChatGPT Connector](../intent/feature-goodparts-web.md)
 - [Feature: BecomingOne Meditation](../intent/feature-becomingone.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Simple Rituals](../intent/feature-simple-rituals.md)
 - [Feature: Shared Backend Platform](../intent/feature-shared-backend.md)
 - [Decision: Per-Surface Dependencies with No Hoisting](004-per-surface-dependencies.md)
@@ -98,14 +98,14 @@ Alternatives not documented in existing codebase.
   — the GoodParts Web mesh
 - [Decision: Technology Stack](../../apps/becomingone/context/decisions/001-tech-stack.md) —
   the BecomingOne mesh
-- [Decision: Technology Stack](../../apps/shanks-awareness/context/decisions/001-tech-stack.md)
-  — the Shanks Awareness Training mesh
+- Decision: Technology Stack
+  — the App B mesh
 - [Decision: Expo SDK 57 / React Native / TypeScript stack with generated native projects](../../apps/simplerituals/context/decisions/001-expo-react-native-typescript-stack.md)
   — the Simple Rituals mesh
 - [Decision: Technology Stack](../../backend/context/decisions/001-tech-stack.md) — the
   backend mesh
-- [Decision: Isolated Pipeline Dependencies](../../apps/shanks-awareness/context/decisions/017-isolated-pipeline-dependencies.md)
-  — the Shanks Awareness Training mesh's record of the Python content pipeline
+- Decision: Isolated Pipeline Dependencies
+  — the App B mesh's record of the Python content pipeline
 
 ## Status
 

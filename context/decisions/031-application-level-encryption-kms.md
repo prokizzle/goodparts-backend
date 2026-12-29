@@ -152,7 +152,7 @@ Each migration is its own PR, because merging one auto-applies it to prod.
 
 1. **Accept the service-role oracle until the device-key binding ships?** *Default:* yes. Ship the `amr` allowlist in the first OTA and put the device binding in the next store build. Until then, a service-role key leak counts as notifiable.
 2. **Purge the orphaned anonymous test accounts before backfill?** This is a prod delete through the normal deletion flow. *Default:* yes.
-3. **BecomingOne and Shanks `reflections.body` (0 rows)?** *Default:* out of scope under a signed risk acceptance. Revisit before either app gets real users.
+3. **BecomingOne and App B `reflections.body` (0 rows)?** *Default:* out of scope under a signed risk acceptance. Revisit before either app gets real users.
 4. **Is eventual (seconds-late) rename propagation acceptable?** *Default:* yes. The job is idempotent on `(entity, new_bidx)`.
 
 ## Implementation plan (child issues, in order)

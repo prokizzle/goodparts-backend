@@ -19,7 +19,7 @@ for confirmation or made a verified deletion request. It states only what we can
   of schedule drift). If the coverage table no longer says 7 daily backups with PITR off, stop and
   recompute.
 - `[APPS]`: the apps the account was used with that this deletion covered (the shared account spans
-  GoodParts, BecomingOne, Shanks Awareness Training and Simple Rituals data saved to it).
+  GoodParts, BecomingOne, App B and Simple Rituals data saved to it).
 
 Before sending, check that the account's `revenuecat_subscriber` row in `deletion_register` is
 confirmed. The subscription sentence says a web subscription "was cancelled", which is true only
@@ -28,11 +28,11 @@ changing the wording; any other wording needs App Compliance's review first.
 
 ## Template
 
-> Subject: Your Feeling Mindful account has been deleted
+> Subject: Your account has been deleted
 >
 > Hello,
 >
-> We deleted your Feeling Mindful account and the data saved to it on [DELETION DATE]. This covers
+> We deleted your account and the data saved to it on [DELETION DATE]. This covers
 > what you saved through [APPS].
 >
 > Here is what that means:
@@ -57,9 +57,9 @@ changing the wording; any other wording needs App Compliance's review first.
 > Simple Rituals, is not part of this account and is not affected. You can delete it from inside that
 > app, or reply to this email and we will help.
 >
-> If you have questions, reply to this email or write to privacy@feelingmindful.com.
+> If you have questions, reply to this email or write to nick@prokes.ch.
 >
-> Feeling Mindful
+> Nick Prokesch
 
 ## BecomingOne requests
 

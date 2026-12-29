@@ -262,7 +262,7 @@ The GOO-793 hold above said to revisit with the next store build or an advisory,
 every home in one PR. GOO-1080 did that, riding the GoodParts store build that GOO-1077 and the
 GOO-1082 firebase uninstall already needed. Every home moved together:
 
-- the exact pin and lockfile of GoodParts, goodparts-web, BecomingOne, Shanks Awareness, Simple
+- the exact pin and lockfile of GoodParts, goodparts-web, BecomingOne, App B, Simple
   Rituals and the worker;
 - the `deno.json` and `deno.lock` of each of the six edge functions.
 

@@ -69,7 +69,7 @@ the repository, a bead or chat.
   safe: a source already kept is left as is, so a rerun only fills the gaps. `archive` refuses a
   day that has not ended and a day older than Supabase's 7 days, which could only be written empty.
 - **`check` failed.** Yesterday has no object for a source. If `archive` did not run at all, look
-  at the runner pool first (`gh api /orgs/feeling-mindful/actions/runners`), then dispatch
+  at the runner pool first (`gh api /repos/prokizzle/goodparts-backend/actions/runners`), then dispatch
   `archive`. If `archive` ran and passed, the key or bucket changed under it: compare
   `objectKey()` with the listing before touching anything.
 - **403 from S3.** The archiver's key was deleted, rotated without updating the secrets, or the

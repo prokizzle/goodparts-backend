@@ -33,7 +33,7 @@ Both Apple calls time out after 10 seconds.
 Every client also needs `APPLE_REVOKE_TEAM_ID`, the Apple developer team id. The private key is
 the `.p8` file's PEM text; literal `\n` escapes are accepted. A missing or blank secret answers
 503 `apple_revoke_not_configured` before any call to Apple, and the log names the missing
-secret, never its value. BecomingOne, Shanks and Simple Rituals are added by their own tickets,
+secret, never its value. BecomingOne, App B and Simple Rituals are added by their own tickets,
 each with its own key and secret names.
 
 `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform.

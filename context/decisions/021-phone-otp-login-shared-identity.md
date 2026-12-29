@@ -2,9 +2,9 @@
 
 **Status: Accepted 2026-09-30 — all recommendations accepted by Nick; legal positions Q1–Q7 adopted and residual risk accepted by the owner (GOO-831); launch gated on verified build/contract work (GOO-831).**
 
-**D1's shared identity is subject to the outcome of GOO-853 (per-app token scoping spike, options a/b/c, Nick's choice), which may revise D1.** Today every app's session can read and write another app's rows for a shared uid (same user, cross-app), so the Stage 2 shared-identity work cannot start until GOO-853 is decided and built. GOO-853 has since been decided: [022](022-app-scoped-sessions.md) (accepted 2026-09-30) chose option (a), which keeps D1. Its build (GOO-854–GOO-858, BOI-24, SAT-121, SIM-236) has not started, so Stage 2 still waits on it.
+**D1's shared identity is subject to the outcome of GOO-853 (per-app token scoping spike, options a/b/c, Nick's choice), which may revise D1.** Today every app's session can read and write another app's rows for a shared uid (same user, cross-app), so the Stage 2 shared-identity work cannot start until GOO-853 is decided and built. GOO-853 has since been decided: [022](022-app-scoped-sessions.md) (accepted 2026-09-30) chose option (a), which keeps D1. Its build (GOO-854–GOO-858, BOI-24, SIM-236) has not started, so Stage 2 still waits on it.
 
-This came out of spike GOO-822, written 2026-09-30. Nick accepted every recommendation, D1–D17, the same day. The spike itself built nothing and wrote nothing to production auth, the Supabase dashboard, Firebase or Twilio. Since then three fixes it found have merged: the claim carries Shanks history (GOO-827, #722), the delete dialog names every app (GOO-849, #727), and Shanks uses the App Store Connect bundle ID (SAT-120). The rest is filed as follow-ups (see the end of this doc).
+This came out of spike GOO-822, written 2026-09-30. Nick accepted every recommendation, D1–D17, the same day. The spike itself built nothing and wrote nothing to production auth, the Supabase dashboard, Firebase or Twilio. Since then three fixes it found have merged: the claim carries App B history (GOO-827, #722), the delete dialog names every app (GOO-849, #727), and App B uses the App Store Connect bundle ID. The rest is filed as follow-ups (see the end of this doc).
 
 Phone login does not go live for real users until the [SMS launch gate](#compliance-and-the-sms-launch-gate) (GOO-831) passes. That gate replaces the "counsel sign-off" the proposal first asked for. The review is owner-led, with an AI compliance reviewer (the goodparts-4b session) and no attorney. **Nothing in this ADR is legal advice.**
 
@@ -30,7 +30,7 @@ These are the spike's questions, S1–S7. "Q1–Q7" elsewhere in this ADR means 
 | S3 | What does linking and collision handling look like? | Anonymous → phone keeps the uid. A collision goes through the GOO-750 merge claim. Of the three gaps found, `shanks_*` is fixed (GOO-827); BecomingOne (BOI-21) and the error key (GOO-843) remain. | §2 |
 | S4 | Provider and cost? | Verify ≈ $0.058 per OTP sent. On Twilio's Verify sender route there is no customer A2P 10DLC Brand or Campaign registration. A hook plus toll-free ≈ $0.021, but it needs toll-free verification. | §3 |
 | S5 | Abuse controls? | Country allowlist, Fraud Guard, the project SMS bucket, cooldowns and a spend cap. CAPTCHA is deferred, against Supabase's own advice, because it would break anonymous sign-in; the compliance review marks that Revisit. | §4 |
-| S6 | Firebase migration and store-build order? | Only Simple Rituals (SR) has Firebase users: a lazy claim verified on the server, shipped in a store build. BecomingOne and Shanks go Supabase-only before their first release. | §5 |
+| S6 | Firebase migration and store-build order? | Only Simple Rituals (SR) has Firebase users: a lazy claim verified on the server, shipped in a store build. BecomingOne and App B go Supabase-only before their first release. | §5 |
 | S7 | UX, App Store and web/MCP? | Phone doesn't satisfy 4.8 in place of Apple. Single-field OTP entry. The consent page needs a phone path for existing accounts only, with identical responses for known and unknown numbers. | §6, §7 |
 
 ## Context
@@ -45,7 +45,7 @@ How each app signs in today (`origin/main`, 2026-09-30):
 |---|---|---|---|
 | GoodParts | Supabase | Anonymous first, then Apple (iOS) or Google through `linkIdentity` or `signInWithIdToken`. Collisions go through the merge claim (GOO-750). | Yes |
 | BecomingOne | Supabase **and** `@react-native-firebase/auth`, chosen by `USE_SUPABASE` (`src/supabase/config.ts:15`). Every EAS profile pins `EXPO_PUBLIC_USE_SUPABASE` to `"false"` (`eas.json:21,35,52`). | Anonymous, Apple, Google | No. ASC 1.0 is `PREPARE_FOR_SUBMISSION`. |
-| Shanks Awareness | Supabase at runtime (`USE_SUPABASE` is forced true for catalog `shanks`). It still imports BecomingOne's `src/firebase/auth` and links `@react-native-firebase/*`. | Apple only | No. ASC 1.0 is `PREPARE_FOR_SUBMISSION`. |
+| App B | Supabase at runtime (`USE_SUPABASE` is forced true for catalog `shanks`). It still imports BecomingOne's `src/firebase/auth` and links `@react-native-firebase/*`. | Apple only | No. ASC 1.0 is `PREPARE_FOR_SUBMISSION`. |
 | Simple Rituals | Firebase Auth on `goodparts-prod` (JS SDK, AsyncStorage persistence, `src/firebase/config.ts:46`) | Anonymous; optional Apple through `OAuthProvider`, revoked through `simpleRitualsAppleRevoke` | Yes. 1.0.0 (build 24, runtime `40c58aba`) and 1.0.1 (build 26, runtime `ffe7ad89`) are `READY_FOR_SALE`. 1.0.2 is in flight (SIM-229). iOS only: SR is not on Google Play (D14c). |
 
 Backend state:
@@ -61,19 +61,19 @@ Backend state:
   - `sms_autoconfirm = false`, so SMS confirmations are effectively **on** in production. The repo's `config.toml` said `enable_confirmations = false` until GOO-828 set it to `true` and added the guard
   - `rate_limit_sms_sent` 30 an hour, `sms_max_frequency` 5 s, `sms_otp_exp` 60 s, `sms_otp_length` 6
   - CAPTCHA (Turnstile) off; manual linking on; anonymous sign-ins limited to 30 an hour
-- One Supabase project serves GoodParts, BecomingOne and Shanks. Per-app data is separated by **table**, not by an app column: BecomingOne has `reflections` and `meditation_sessions`, and Shanks has the `shanks_*` copies ([014](014-separate-meditation-catalogs.md)).
+- One Supabase project serves GoodParts, BecomingOne and App B. Per-app data is separated by **table**, not by an app column: BecomingOne has `reflections` and `meditation_sessions`, and App B has the `shanks_*` copies ([014](014-separate-meditation-catalogs.md)).
   - Every per-user table has owner RLS on `user_id` and `ON DELETE CASCADE` to `auth.users`.
 - GoodParts holds health-adjacent data. `apps/goodparts-web/context/decisions/009-regulated-data-classification.md`:
   - treats Washington's My Health My Data Act (MHMD) as always applying, with separate consent for collection and for sharing, and an accurate list of recipients
   - treats the FTC Health Breach Notification Rule (HBNR) as possibly applying (GOO-654, GOO-666, GOO-667)
-- Under MHMD, consumer health data includes "data that identifies a consumer seeking health care services" (RCW 19.373.010(8)(b)(xii), <https://app.leg.wa.gov/RCW/default.aspx?cite=19.373.010>, re-checked 2026-09-30). Under adopted position Q1, a phone number linked to GoodParts, BecomingOne or Shanks is therefore consumer health data.
+- Under MHMD, consumer health data includes "data that identifies a consumer seeking health care services" (RCW 19.373.010(8)(b)(xii), <https://app.leg.wa.gov/RCW/default.aspx?cite=19.373.010>, re-checked 2026-09-30). Under adopted position Q1, a phone number linked to GoodParts, BecomingOne or App B is therefore consumer health data.
 - **Connecticut** is added to the applicability list alongside MHMD and HBNR. The CTDPA amendments (PA 25-113), effective 2026-07-01, cover any business that processes sensitive data, whatever its size, and consumer health data is sensitive data (goodparts-4b's review, below). Sources for CT, HBNR, NIST and the other laws cited are in "Applicable law and standards".
 
 ## Proposal
 
 ### 1. Identity model: one shared identity, app-scoped data
 
-**Accepted:** one `auth.users` row per person across GoodParts, BecomingOne, Shanks and, once it has migrated, Simple Rituals. Data, consent, withdrawal and deletion are then scoped per app on top of that identity. Sessions are scoped per app too, by 022.
+**Accepted:** one `auth.users` row per person across GoodParts, BecomingOne, App B and, once it has migrated, Simple Rituals. Data, consent, withdrawal and deletion are then scoped per app on top of that identity. Sessions are scoped per app too, by 022.
 
 - Per-app phone identities can't be built in one project (see below).
 - D1's shared identity is subject to the outcome of GOO-853 (per-app token scoping spike, options a/b/c, Nick's choice), which may revise D1. 022 chose (a) and kept D1; had it chosen (b), separate Supabase projects, D1 would have been reversed.
@@ -90,7 +90,7 @@ Why one shared identity:
    - The Send SMS hook payload is `{ user, sms: { otp } }` with no app or client field (<https://supabase.com/docs/guides/auth/auth-hooks/send-sms-hook>, fetched 2026-09-30).
    - There is one `[auth.sms] template` per project.
    - The custom access-token hook gets no client identifier either. **Correction (022):** the spike concluded from this that app-scoped tokens were impossible. They are not. The hook runs on every issue and refresh and can read tables, so it can stamp an `app` claim from a server-side session-to-app binding recorded at sign-in from evidence the other apps can't produce.
-4. **Separate projects are not the only isolation (corrected by 022).** They remain the hardest isolation and cost a migration: BecomingOne and Shanks already live in this project and share one client service through a table map (014). 022's option (a) gives per-app isolation inside the one project instead.
+4. **Separate projects are not the only isolation (corrected by 022).** They remain the hardest isolation and cost a migration: BecomingOne and App B already live in this project and share one client service through a table map (014). 022's option (a) gives per-app isolation inside the one project instead.
 
 **Privacy risks of a shared identity.** D1 had to weigh these. The first is addressed by 022 once built; the others by D13, D17 and the launch gate.
 
@@ -111,18 +111,18 @@ Before phone login makes shared uids common, the changes below, plus a brand-neu
   - Fix:
     - add `delete_app_data(p_app)`
     - keep a global "delete my whole account" option that names every app; an unscoped request means everything, including backups, auth logs and processors such as Twilio
-    - give BecomingOne and Shanks in-app deletion (Guideline 5.1.1(v)); neither calls any delete RPC today (BOI-22, SAT-118)
+    - give BecomingOne and App B in-app deletion (Guideline 5.1.1(v)); neither calls any delete RPC today (BOI-22)
   - Built (GOO-835, `20261002000006`): `delete_app_data(p_app)` deletes one app's rows and keeps `auth.users` and every shared row (profiles, rate limits, store events, withdrawals, claimed ids, consents, security notice acks, rights records, the erasure register and inbox, merge claims). `account-deletion-scope.json` is the assignment, and `delete_app_data_covers_every_account_table_test.sql` fails on any per-user table no app or the account owns. Connector tokens are refused (42501).
   - Vendor erasure on a per-app GoodParts delete: AssemblyAI transcripts and leftover audio are registered for the drain, as `delete_account` does. The PostHog person and the RevenueCat subscriber are **not** erased: the app caches the analytics id for the session and PostHog's SDK keeps the identified id, so the person would be recreated; the RevenueCat subscriber is the account's purchase history and entitlement, and erasing it would break restore while the store keeps billing. Both go with `delete_account`. Revisit PostHog when a per-app UI exists and can reset the id.
-  - No evidence row: as with `delete_account`, `rights_requests` stays operator-written. Firebase data is not reached (BOI-22, SAT-118, SIM-232).
+  - No evidence row: as with `delete_account`, `rights_requests` stays operator-written. Firebase data is not reached (BOI-22, SIM-232).
   - The operator's door is `operator_delete_account` (GOO-895, `20261002000010`), service_role only, never the dashboard's Delete user. It and `delete_account` share `delete_account_core` (lock, residue, `llm_calls`, delete), so the two cannot drift. It records the deletion on the request as `rights_requests.deletion_executed_at` and never sets the outcome: the request is answered only after the vendor check (GOO-654-LAUNCH.md), so a `fulfilled` written at deletion time would claim a completion that has not happened.
   - In-flight work: a post-enrichment run already past the queue purge would otherwise write a forecast, memory, insights, prompts or `llm_calls` derived from the deleted journal, since the account (and so the `auth.users` FK that stops it under `delete_account`) survives. The worker fences each of those writes: under `lock_account_for_write`, and only while the run's entry still exists under the user (`stages/entry-alive-fence.ts`). Effective from the next worker deploy. Not fenced: an in-flight `seed_prompts` run, which writes onboarding prompts from its message, not from the journal.
   - The shared profile keeps the account's quota and trial counter; its GoodParts-only markers (`prompts_seeded_at`, `last_forecast_notified`) are reset so a returning user is onboarded again.
-  - What a per-app GoodParts delete leaves, which any per-app copy (this app's, BOI-22, SAT-118, SIM-232) must generate from rather than say "all of your GoodParts data": GoodParts analytics events in PostHog, consents granted for `goodparts`, the profile's quota and trial counter, and GoodParts residue in `deletion_register` until the drain erases it. `residue` in the result counts only the app's own registered copies (audio, AssemblyAI), never the account-level vendor records.
+  - What a per-app GoodParts delete leaves, which any per-app copy (this app's, BOI-22, SIM-232) must generate from rather than say "all of your GoodParts data": GoodParts analytics events in PostHog, consents granted for `goodparts`, the profile's quota and trial counter, and GoodParts residue in `deletion_register` until the drain erases it. `residue` in the result counts only the app's own registered copies (audio, AssemblyAI), never the account-level vendor records.
 - **ChatGPT connector tokens are refused outside the GoodParts journal** (D4, GOO-834). Inferred from code when this ADR was written; measured and fixed since (2026-10-02, `20261002000004`). Inside the journal, RLS admits a connector token only while its OAuth session is live: a disconnected token is refused at once on every client-reachable per-user table in `public` and on storage objects, not at `exp` (`app_simplerituals` is unexposed today and not yet covered) (GOO-935, `20261002000015`). SECURITY DEFINER RPCs bypass RLS, so every client-callable one now refuses a disconnected token itself: `refuse_dead_connector()` is its first declaration (GOO-937, `20261002000016`), pinned per function by `connector_definer_liveness_test.sql`. A global PostgREST pre-request hook was rejected: one fault in it would take the API down for every app.
   - The connector's credential is an ordinary `authenticated` JWT carrying `client_id` (`20260918000001_oauth_clients_never_readmit.sql:16-21,79`).
-  - The BecomingOne and Shanks per-user tables have owner-all RLS, and no policy anywhere was restrictive.
-  - For a shared uid, a GoodParts connector token could therefore read and write that user's BecomingOne and Shanks rows. The MCP consent never covered that.
+  - The BecomingOne and App B per-user tables have owner-all RLS, and no policy anywhere was restrictive.
+  - For a shared uid, a GoodParts connector token could therefore read and write that user's BecomingOne and App B rows. The MCP consent never covered that.
   - Measured on a scratch stack with a token minted through the real authorize, consent and `/oauth/token` flow: select, insert, update and delete all succeeded on all four tables. Password and anonymous sessions carry no `client_id`; the connector's access token does, keeps it on refresh, and its refresh token is refused by `/auth/v1/token`, so it cannot be exchanged for a session-shaped token.
   - Fix (GOO-834): a RESTRICTIVE policy `<table>_no_oauth_client`, FOR ALL TO authenticated, USING and WITH CHECK `(select auth.jwt() ->> 'client_id') is null`, on `reflections`, `meditation_sessions`, `shanks_reflections` and `shanks_meditation_sessions`. After it, the connector reads and changes 0 rows and its inserts fail 42501; app sessions are unchanged. pgTAP: `connector_tokens_refused_on_meditation_tables_test.sql`.
   - Not closed by RLS: SECURITY DEFINER functions. `claim_anonymous_data` is the only one that touches these tables (it needs a merge-claim token and returns nothing from them). Client-callable definer RPCs over deletion, consent and rights (`delete_account`, `withdraw_account_processing`, `grant_consent`, `revoke_consent`, `submit_rights_request`, `ack_security_notice`) also accept a connector token today. 022's RPC guards (GOO-857) are where those close.
@@ -131,13 +131,13 @@ Before phone login makes shared uids common, the changes below, plus a brand-neu
   - Cloud consent is keyed by uid (`apps/goodparts/context/decisions/003-cloud-transcription.md:157`).
   - MHMD wants separate consent per purpose, and a withdrawal made in GoodParts must not be ambiguous for the other apps.
   - Under Q7, withdrawal takes effect immediately on every processing path: the 60-minute token window is removed. `claim_anonymous_data` must also carry the anonymous account's withdrawal rows (GOO-829).
-  - Built (GOO-836, `20261002000008`): `processing_withdrawals.app` (default `goodparts`, the registry CHECK), one active episode per `(uid, app, scope)`. The old signatures mean GoodParts (`has_withdrawn_processing(uuid, text)`, `withdraw_account_processing(text)`, `reinstate_account_processing(text)`, `current_processing_withdrawals()`, `active_processing_withdrawals(uuid)`), so every GoodParts gate, the worker, the connector and shipped bundles ignore other apps' withdrawals; overloads take `p_app`, and `withdraw_processing_all_apps(scope)` writes one row per app. The operator path names an app or `all` (an unscoped email is `all`). BecomingOne and Shanks tables refuse INSERT and UPDATE while their own app's collection is withdrawn (restrictive `<table>_{insert,update}_collection_withdrawn`); SELECT and DELETE stay open. The consent ledger stamps and refuses per app, and the claim carries `app`. `delete_app_data` deletes no consent or withdrawal row: deleting a withdrawal would lift that app's gate. pgTAP: `withdrawals_by_app_test.sql`.
-  - Not closed by GOO-836: Simple Rituals withdrawals are recorded but have no Supabase gate (its data is in Firebase, follow-up on SIM); BecomingOne TestFlight build 30, the last build without BOI-42, has an unconfirmed backend. It was most likely built with `EXPO_PUBLIC_USE_SUPABASE=true` (the EAS `production` variable was created at 2026-10-08 07:56Z; the build started at 08:19Z), which sends its reflections and sessions to the Supabase tables these policies already gate. Production held 0 rows in both on 2026-10-17. Because that is unproven, a `becomingone` or `all` withdrawal still stops its Firestore sync by hand as a precaution until build 30 expires (2027-01-06) or is retired (GOO-654-LAUNCH.md's procedure). Builds with BOI-42 (31 onward) keep reflections and session history on the phone and write to neither backend, so no Firestore gate is needed for them (BOI-31); the self-service doors `withdraw_processing_all_apps` and `withdraw_account_processing(scope, 'simplerituals')` record a withdrawal nothing enforces or reports to an operator, so no client may offer them for a Firebase-backed app until that gate exists or the call also files a rights request; the worker confirms only GoodParts episodes, so other apps' `effective_at` stays null; BecomingOne and Shanks clients get a raw 42501 (UX follow-ups on BOI and SAT); `p_app` is client-supplied until GOO-857; Q7's 60-minute token window outside MCP is tracked on its own.
+  - Built (GOO-836, `20261002000008`): `processing_withdrawals.app` (default `goodparts`, the registry CHECK), one active episode per `(uid, app, scope)`. The old signatures mean GoodParts (`has_withdrawn_processing(uuid, text)`, `withdraw_account_processing(text)`, `reinstate_account_processing(text)`, `current_processing_withdrawals()`, `active_processing_withdrawals(uuid)`), so every GoodParts gate, the worker, the connector and shipped bundles ignore other apps' withdrawals; overloads take `p_app`, and `withdraw_processing_all_apps(scope)` writes one row per app. The operator path names an app or `all` (an unscoped email is `all`). BecomingOne and App B tables refuse INSERT and UPDATE while their own app's collection is withdrawn (restrictive `<table>_{insert,update}_collection_withdrawn`); SELECT and DELETE stay open. The consent ledger stamps and refuses per app, and the claim carries `app`. `delete_app_data` deletes no consent or withdrawal row: deleting a withdrawal would lift that app's gate. pgTAP: `withdrawals_by_app_test.sql`.
+  - Not closed by GOO-836: Simple Rituals withdrawals are recorded but have no Supabase gate (its data is in Firebase, follow-up on SIM); BecomingOne TestFlight build 30, the last build without BOI-42, has an unconfirmed backend. It was most likely built with `EXPO_PUBLIC_USE_SUPABASE=true` (the EAS `production` variable was created at 2026-10-08 07:56Z; the build started at 08:19Z), which sends its reflections and sessions to the Supabase tables these policies already gate. Production held 0 rows in both on 2026-10-17. Because that is unproven, a `becomingone` or `all` withdrawal still stops its Firestore sync by hand as a precaution until build 30 expires (2027-01-06) or is retired (GOO-654-LAUNCH.md's procedure). Builds with BOI-42 (31 onward) keep reflections and session history on the phone and write to neither backend, so no Firestore gate is needed for them (BOI-31); the self-service doors `withdraw_processing_all_apps` and `withdraw_account_processing(scope, 'simplerituals')` record a withdrawal nothing enforces or reports to an operator, so no client may offer them for a Firebase-backed app until that gate exists or the call also files a rights request; the worker confirms only GoodParts episodes, so other apps' `effective_at` stays null; BecomingOne and App B clients get a raw 42501 (UX follow-ups on BOI and SAT); `p_app` is client-supplied until GOO-857; Q7's 60-minute token window outside MCP is tracked on its own.
 - ~~**Cross-app linking needs explicit, separate consent at link time** (Q2, GOO-850), including for existing users who sign in to a second app.~~ **Amended by [037](037-no-cross-app-data-use.md)** (Nick, 2026-10-08, recorded 2026-10-30): the apps share a sign-in but use no data across apps, so there is no link-time step. Consent is asked, per (uid, app) in the consent ledger and checked on the server, before any future feature uses one app's data in another.
 - **Enumeration: identical responses** (Q3, GOO-841). See §4.
 - **The OTP text is brand-neutral** (D6).
   - A lock-screen preview reading "Your GoodParts code" tells anyone holding the phone that the number belongs to someone using a mental-health app. It tells the SMS provider and the carrier the same.
-  - One template serves every app. Accepted text: `Feeling Mindful code: 123456`.
+  - One template serves every app. Accepted text: `<company name> code: 123456` (a neutral company name, not an app name).
 - **Sessions are app-scoped** (022, GOO-854–GOO-858).
 
 ### 2. Linking and collisions
@@ -155,7 +155,7 @@ Everything here was measured on the local stack with test OTPs (§8) unless mark
 
 The spike found three gaps:
 
-- **Shanks tables were not moved. Fixed** (GOO-827, #722): the claim now carries `shanks_reflections` and `shanks_meditation_sessions`, and a pgTAP test holds every table with a foreign key to `auth.users` to either moved or explicitly excluded.
+- **App B tables were not moved. Fixed** (GOO-827, #722): the claim now carries `shanks_reflections` and `shanks_meditation_sessions`, and a pgTAP test holds every table with a foreign key to `auth.users` to either moved or explicitly excluded.
 - **BecomingOne drops anonymous data on a collision** (BOI-21).
   - Its Supabase upgrade path falls back to `signInWithIdToken` on `identity_already_exists` with no claim (`apps/becomingone/src/supabase/auth.ts:152-170`). The same would happen on `phone_exists`.
   - Its Firebase path drops data the same way (`src/firebase/auth.ts:139-143`).
@@ -179,7 +179,7 @@ Why Verify:
   - With native `twilio_verify` there is **no customer Brand or Campaign registration**, so most of the 30–90 day lead time the spike first counted goes away.
   - EIN-backed registration applies only to a **custom sender**. A 10DLC number needs Brand and Campaign registration. A toll-free sender needs toll-free verification with a 9-digit EIN, and from 2026-09-15 new submissions also need separate privacy-policy and terms URLs.
   - GOO-830 is rescoped accordingly ("Confirm Twilio Verify's sender route needs no customer A2P registration (register only for a custom sender)") and lowered to Medium.
-  - Source synthesis: `~/repos/feeling-mindful/reports/sms-otp-carrier-legal-trun_e00dc973a9.md`.
+  - Source synthesis: `a private research report`.
 - **Fraud Guard is on by default** for Verify, at the **Standard** level. The levels are Basic, Standard and Max (<https://www.twilio.com/docs/verify/preventing-toll-fraud/sms-fraud-guard>, fetched 2026-09-30).
 - **Verify Geo Permissions** give a per-country allowlist with no code of ours (<https://www.twilio.com/docs/verify/preventing-toll-fraud/verify-geo-permissions>).
 
@@ -303,7 +303,7 @@ The goodparts-web consent page is covered in §7: under Q3 its `shouldCreateUser
 
 ### 5. Firebase migration and store-build sequencing
 
-**Only Simple Rituals has Firebase users.** App Store Connect (read-only, 2026-09-30) shows that BecomingOne and Shanks have never shipped. They need no user migration and go Supabase-only before their first submission.
+**Only Simple Rituals has Firebase users.** App Store Connect (read-only, 2026-09-30) shows that BecomingOne and App B have never shipped. They need no user migration and go Supabase-only before their first submission.
 
 **Simple Rituals: a lazy claim, verified on the server. No bulk import.**
 
@@ -364,7 +364,7 @@ Two stale facts, now answered:
 - **GoodParts already offers Apple sign-in on Supabase with no revoke path.** `git grep -i 'auth/revoke\|apple-revoke'` over `apps/goodparts` and `backend/supabase` finds nothing. That is a Guideline 5.1.1(v) gap today (<https://developer.apple.com/news/?id=12m75xbj>, 2022-05-24).
 - Deleting a migrated SR user also deletes the legacy Firebase user. That triggers `simpleRitualsCleanupDeletedUser`'s `recursiveDelete`.
 
-**Supabase Apple provider client IDs (D14d).** Each app keeps its own primary App ID; live apps are not regrouped. Today the provider lists only `com.feelingmindful.goodparts.auth` and `com.feelingmindful.goodparts`. Each app's client ID is added when its stage lands. **Shanks comes first:** it already signs in with Apple through Supabase. In `apps/shanks-awareness` `settings.tsx`, `signInWithApple` from `becomingone/src/firebase/auth` branches on `USE_SUPABASE` (`auth.ts:154`) to `signInWithAppleSupabase`, which uses `linkIdentity` and `signInWithIdToken`, and Shanks always runs with Supabase. So `com.feelingmindful.awareness` must be on the provider's client-ID list before Shanks' first TestFlight sign-in test. That owner step is tracked on SAT-120.
+**Supabase Apple provider client IDs (D14d).** Each app keeps its own primary App ID; live apps are not regrouped. Today the provider lists only `com.feelingmindful.goodparts.auth` and `com.feelingmindful.goodparts`. Each app's client ID is added when its stage lands. **App B comes first:** it already signs in with Apple through Supabase. In App B's repository `settings.tsx`, `signInWithApple` from `becomingone/src/firebase/auth` branches on `USE_SUPABASE` (`auth.ts:154`) to `signInWithAppleSupabase`, which uses `linkIdentity` and `signInWithIdToken`, and App B always runs with Supabase. So `com.feelingmindful.awareness` must be on the provider's client-ID list before App B's first TestFlight sign-in test. That owner step is tracked on an App B ticket.
 
 **Firestore after the claim.**
 - A rule refuses client writes under a migrated `users/{uid}/**`. An old SR build on a second device then can't write diverging data, and it shows the existing `CompletionSyncBanner` and `UpdateBanner`.
@@ -379,12 +379,12 @@ No analytics SDK is needed. Anonymous users who never reopen the app are counted
 
 **Sequencing.** Backend prerequisites land first, then clients. Migrations apply automatically on merge. **Stage 2 cannot start until GOO-853's outcome (022, option (a)) is built, and no stage puts phone login in front of real users until the SMS launch gate (GOO-831) passes.**
 
-| Stage | GoodParts | BecomingOne | Shanks | Simple Rituals |
+| Stage | GoodParts | BecomingOne | App B | Simple Rituals |
 |---|---|---|---|---|
-| **0: backend, no client change** | `enable_confirmations` guard (GOO-828); restrictive `client_id` RLS (GOO-834); `claim_anonymous_data` covers `shanks_*` with a table-coverage test (done, GOO-827) and withdrawal rows (GOO-829); `delete_app_data` (GOO-835); app column on consent and withdrawals (GOO-836); `apple-revoke` edge function (GOO-837); app-scoped sessions in report-only form, then the RPC guards (022: GOO-854–GOO-856) | none | Owner adds `com.feelingmindful.awareness` to the Supabase Apple provider's client IDs before the first TestFlight sign-in test (SAT-120) | `app_simplerituals` adopted as a no-op migration (GOO-848), plus `legacy_identities` (SIM-230); `claim-legacy-firebase` tested against the emulators (SIM-231) |
+| **0: backend, no client change** | `enable_confirmations` guard (GOO-828); restrictive `client_id` RLS (GOO-834); `claim_anonymous_data` covers `shanks_*` with a table-coverage test (done, GOO-827) and withdrawal rows (GOO-829); `delete_app_data` (GOO-835); app column on consent and withdrawals (GOO-836); `apple-revoke` edge function (GOO-837); app-scoped sessions in report-only form, then the RPC guards (022: GOO-854–GOO-856) | none | Owner adds `com.feelingmindful.awareness` to the Supabase Apple provider's client IDs before the first TestFlight sign-in test | `app_simplerituals` adopted as a no-op migration (GOO-848), plus `legacy_identities` (SIM-230); `claim-legacy-firebase` tested against the emulators (SIM-231) |
 | **0b: owner-run provider test** | In a **non-production** Supabase project: `twilio_verify` end to end for `sms` and `phone_change`, the enumeration response shapes, and which OTP expiry governs (GOO-833) | none | none | none |
 | **1: provider on (owner)** | The owner enables `twilio_verify` with confirmations on, the allowlist, Fraud Guard Standard, a low `sms_sent`, `max_frequency` 60 s, a 300 s OTP expiry (or Verify's lifetime, per GOO-833) and the spend cap. Needs the Twilio DPA and listings first (GOO-840). No client offers phone yet, but `PUT /user` and `/otp` can already send from direct API calls (§4), so **schedule Stage 1 for just before Stage 2 ships**, not weeks ahead. | none | none | none |
-| **2: clients** | Blocked until 022 is enforced (GOO-857) and App Attest / Play Integrity evidence exists for phone-OTP sessions (GOO-858). Phone link and sign-in UI with linking consent (GOO-850) and SMS consent text (GOO-852); key on `phone_exists`; merge claim for collisions; Apple revoke (re-auth) on delete (GOO-843). **JS-only, so it ships by OTA to the current runtime**: `autoComplete="one-time-code"` needs no native module (§6), and `src/` doesn't feed the fingerprint. Measure the fingerprint if `package.json` changes (GOO-465/472). Raise `sms_sent` to peak need. | **The first submission is Supabase-only** (D16, BOI-20): drop `@react-native-firebase/*` and `src/firebase/*`; bind the session (BOI-24); merge claim on collision (BOI-21); phone UI (BOI-23); in-app deletion with Apple revoke (BOI-22). A native change costs nothing before the first build. | Same first-submission build: move imports to `becomingone/src/supabase/*`; drop the Firebase packages (SAT-117); bind the session (SAT-121); merge claim and deletion with Apple revoke (SAT-118); phone UI (SAT-119). | **Store build, not OTA** (D12d): the claim flow behind a server kill switch (SIM-232). 1.0.2 (SIM-229) is already in flight with the RevenueCat bump, so this is a separate **1.0.3**. iOS only (D14c). |
+| **2: clients** | Blocked until 022 is enforced (GOO-857) and App Attest / Play Integrity evidence exists for phone-OTP sessions (GOO-858). Phone link and sign-in UI with linking consent (GOO-850) and SMS consent text (GOO-852); key on `phone_exists`; merge claim for collisions; Apple revoke (re-auth) on delete (GOO-843). **JS-only, so it ships by OTA to the current runtime**: `autoComplete="one-time-code"` needs no native module (§6), and `src/` doesn't feed the fingerprint. Measure the fingerprint if `package.json` changes (GOO-465/472). Raise `sms_sent` to peak need. | **The first submission is Supabase-only** (D16, BOI-20): drop `@react-native-firebase/*` and `src/firebase/*`; bind the session (BOI-24); merge claim on collision (BOI-21); phone UI (BOI-23); in-app deletion with Apple revoke (BOI-22). A native change costs nothing before the first build. | Same first-submission build: move imports to `becomingone/src/supabase/*`; drop the Firebase packages; bind the session; merge claim and deletion with Apple revoke; phone UI. | **Store build, not OTA** (D12d): the claim flow behind a server kill switch (SIM-232). 1.0.2 (SIM-229) is already in flight with the RevenueCat bump, so this is a separate **1.0.3**. iOS only (D14c). |
 | **3: cutover** | none | none | none | Once the D12e threshold is met: Firestore write-block rule for migrated users, then a minimum version (SIM-233, SIM-234). Phone OTP is added only now (JS, SIM-235). |
 | **4: cleanup** | CAPTCHA only if D9 is revisited to yes, and only after a captcha-capable store build of every app is widely installed (GOO-846) | Same | Same | Purge the Firestore copies after the grace period. **Keep** `simpleRitualsAppleRevoke`. |
 
@@ -397,7 +397,7 @@ The SR claim could technically ship by OTA, since `firebase` and `@supabase/supa
 - **Guideline 4.8.**
   - The exemption says "another login service is not required if your app **exclusively** uses your company's own account setup and sign-in systems" (<https://developer.apple.com/app-store/review/guidelines/#login-services>, re-checked 2026-09-30).
   - Phone OTP through our own Supabase Auth counts as our own system. It adds no 4.8 obligation, but an app that also offers Google is not "exclusively" our own, so phone **can't** replace Apple as the equivalent option.
-  - Keep Apple wherever Google is offered (GoodParts, BecomingOne). Shanks and SR offer Apple only and are not affected either way.
+  - Keep Apple wherever Google is offered (GoodParts, BecomingOne). App B and SR offer Apple only and are not affected either way.
 - **Autofill needs no native work on Expo 56/57.**
   - In RN 0.85/0.86, `autoComplete="one-time-code"` maps to iOS `oneTimeCode` and to Android `AUTOFILL_HINT_SMS_OTP` (installed RN 0.85.3, `TextInput.js:851,891`; `ReactTextInputManager.kt:1087`; <https://reactnative.dev/docs/textinput>).
   - It is JS-only and safe to ship by OTA.
@@ -451,7 +451,7 @@ The SR claim could technically ship by OTA, since `firebase` and `@supabase/supa
 - A BecomingOne or SR phone user who signs in here has no GoodParts Pro and gets `CHATGPT_SUBSCRIPTION_REQUIRED` (:57-62). That is safe, but the message should say the account has no GoodParts journal. It must not name the other app, because that would itself disclose app use.
 - `/upgrade` passes `customerEmail: session.user.email` (:77), which is undefined for phone-only users. The RevenueCat paywall then asks for an email itself. `/upgrade` gets phone sign-in in the same PR (D15b).
 - Supabase's OAuth server supports a `phone` scope that puts `phone_number` into ID tokens and UserInfo (<https://supabase.com/docs/guides/auth/oauth-server/oauth-flows>). The ChatGPT client is restricted to `openid` so no phone number reaches OpenAI (D15c, GOO-842).
-- The connector's reach into BecomingOne and Shanks tables is covered in §1 and D4.
+- The connector's reach into BecomingOne and App B tables is covered in §1 and D4.
 
 ### 8. Local prototype evidence
 
@@ -478,7 +478,7 @@ Not tested here:
 - real Apple id tokens
 - `twilio_verify` end to end (send and check for `sms` and `phone_change`; GOO-833)
 - a real SMS provider's response shape
-- the ChatGPT connector's reach into BecomingOne and Shanks tables (inferred from code)
+- the ChatGPT connector's reach into BecomingOne and App B tables (inferred from code)
 
 Measured since: the hosted rate-limit and OTP-expiry values (D14e), and cross-app token reach, which 022 measured on a local stack (§1).
 
@@ -486,7 +486,7 @@ Measured since: the hosted rate-limit and OTP-expiry values (D14e), and cross-ap
 
 The compliance review is **owner-led, with an AI compliance reviewer (the goodparts-4b session) and no attorney**. Nick has no outside counsel. An optional fixed-fee attorney review was recommended once; it is **not a gate**. None of this is legal advice. Decision 009 records the same (its 2026-09-30 note).
 
-Source: goodparts-4b's report, `~/repos/feeling-mindful/reports/sms-identity-compliance-check-2026-09-30.md` (the "compliance check" below).
+Source: goodparts-4b's report, `a private research report` (the "compliance check" below).
 
 ### Applicable law and standards
 
@@ -503,7 +503,7 @@ This list is the source for every law and standard the ADR cites; other sections
 
 Nick adopts the conservative readings as the legal basis. They replace the questions the compliance check had left for counsel:
 
-- **Q1:** GoodParts, BecomingOne and Shanks are "health care services", so a linked phone number is consumer health data.
+- **Q1:** GoodParts, BecomingOne and App B are "health care services", so a linked phone number is consumer health data.
 - **Q2:** cross-app linking is not necessary, so it needs explicit, separate consent at link time, including for existing users (GOO-850).
 - **Q3:** registration disclosure counts as sharing, so responses must be identical for registered and unregistered numbers (GOO-841).
 - **Q4:** plan the HBNR breach response as if all four apps are PHR vendors: 60 days from discovery, and a notice method for phone-only users (GOO-667).
@@ -545,9 +545,9 @@ D1–D17 are accepted by the owner. D1 is held by the SMS launch gate (GOO-831):
 | D1 shared `auth.users` identity, per-app data | Needs conditions | Holds only while the SMS launch gate (GOO-831) stays a hard gate before any real user uses phone login or the shared identity. The counsel condition was replaced on 2026-09-30 by owner risk acceptance, Q1–Q7 and the goodparts-4b review; this ADR and decision 009 say so. Subject to GOO-853 (decided in 022: option (a), D1 kept; build GOO-854–GOO-858) and linking consent (GOO-850). |
 | D2 per-app deletion plus global delete | Holds, with changes | Unscoped request = everything, incl. backups (WA 6 months, NV 2 years) and processor notices, Twilio included; per-app only as a user-picked scope (CCPA §7022(h), NRS 603A.515). GOO-835, GOO-849. |
 | D3 per-app consent and withdrawal | Holds, but is not enough | Split collection from sharing consent or record necessity per recipient; company-wide withdrawal; immediate (Q7) on every processing path, which meets CT's 15 days. GOO-836, GOO-829. |
-| D4 ChatGPT connector refused on BecomingOne/Shanks tables | Holds | Extend the same scoping to every app's tokens and to RLS: GOO-853 (022), alongside GOO-834. |
+| D4 ChatGPT connector refused on BecomingOne/App B tables | Holds | Extend the same scoping to every app's tokens and to RLS: GOO-853 (022), alongside GOO-834. |
 | D5 permanent-account merge | No legal blocker found | |
-| D6 neutral SMS text "Feeling Mindful code" | Holds | Record the trade-off against NIST's guidance to name the service; code-only for TCPA/CASL (GOO-852). |
+| D6 neutral SMS text "<company name> code" | Holds | Record the trade-off against NIST's guidance to name the service; code-only for TCPA/CASL (GOO-852). |
 | D7 Twilio `twilio_verify` provider | Needs conditions | **Conditional on an executed Twilio DPA with no unresolved own-use clause and on the policy + `subprocessors.json` listing** (GOO-840, GOO-666), a deletion path (GOO-835), and the §318.3(b) notice, now required under Q1/Q4 (GOO-667). |
 | D8 US and CA only; low `rate_limit_sms_sent`; spend cap | Holds | |
 | D9 CAPTCHA deferred | **Revisit** | Not legally required, but weakens reasonable security while confirmations are off in the repo and step-up is UI-only. Temporary, with NIST failed-attempt limits and the spend cap. GOO-838, GOO-846. |
@@ -555,7 +555,7 @@ D1–D17 are accepted by the owner. D1 is held by the SMS launch gate (GOO-831):
 | D11 plain SMS now, domain-bound codes later | No legal blocker found | |
 | D12 Simple Rituals Firebase-to-Supabase move | No legal blocker found | Must not link SR data to GoodParts health data without disclosure (SR data may become health data once linked); keep data per app. |
 | D13 phone never the sole method; review access | Holds | Matches NIST's non-restricted alternative requirement. |
-| D14 facts (SR schema, Shanks bundle ID, SR on Play, Apple `.p8` scope, prod auth values) | No legal blocker found | D14d verified: Apple's `sub` is team-scoped, so uids are shared through Apple as well as Google. |
+| D14 facts (SR schema, App B bundle ID, SR on Play, Apple `.p8` scope, prod auth values) | No legal blocker found | D14d verified: Apple's `sub` is team-scoped, so uids are shared through Apple as well as Google. |
 | D15 consent page, `/upgrade`, openid-only scope | Holds (openid-only scope) | D15a's `shouldCreateUser: false` exception no longer goes to counsel: under Q3 it must give identical responses whether or not the number is registered, or be dropped (GOO-844, GOO-841). |
 | D16 BecomingOne first release Supabase-only | No legal blocker found | BOI-20 is blocked by GOO-850 and GOO-853's build (BOI-24). |
 | D17 recycled numbers and SIM swap | Holds | Step-up must be enforced **server-side** (RLS/RPC), plus SIM-change/porting signals and a stronger check for rights requests. GOO-839, GOO-668. |
@@ -568,20 +568,20 @@ D1–D17 are accepted by the owner. D1 is held by the SMS launch gate (GOO-831):
 | 2 | Binding Twilio processor contract, no own use; DPA + Verify terms reviewed | partial | GOO-840, GOO-666, GOO-671 |
 | 3 | Twilio notified of PHR-vendor status (16 CFR 318.3(b)), all four apps | partial | GOO-667 |
 | 4 | Collection consent separate from sharing consent, or necessity basis per recipient (incl. Twilio) | partial | GOO-836 |
-| 5 | Cross-app linking disclosed as a purpose + explicit consent at link time (incl. existing users) | none → **new GOO-850** | GOO-850; consumers blocked by it: BOI-20, SAT-117, SIM-232, GOO-843, BOI-23, SAT-119, SIM-235; policy line on GOO-840 |
+| 5 | Cross-app linking disclosed as a purpose + explicit consent at link time (incl. existing users) | none → **new GOO-850** | GOO-850; consumers blocked by it: BOI-20, SIM-232, GOO-843, BOI-23, SIM-235; policy line on GOO-840 |
 | 6 | Withdrawal company-wide, every app, immediate (Q7) on every processing path | partial | GOO-836, GOO-829 |
 | 7 | Unscoped deletion = everything, incl. backups, auth logs, processors, Twilio | partial | GOO-835 |
 | 8 | Delete-dialog copy accurate | full | GOO-849 (sole owner; bullet removed from GOO-835) |
 | 9 | Reasonable security (umbrella of 18, 19, 20) | partial | GOO-828, GOO-841, GOO-853 |
-| 10 | Separate "Privacy" link in store + settings; CT LLM-training statement; last-updated date | partial (GoodParts mostly met; BOI/SAT/SIM none) | BOI-20, SAT-117, SIM-232; training statement on GOO-840 |
+| 10 | Separate "Privacy" link in store + settings; CT LLM-training statement; last-updated date | partial (GoodParts mostly met; BOI/SAT/SIM none) | BOI-20, SIM-232; training statement on GOO-840 |
 | 11 | Secure rights-request authentication, not phone OTP alone | partial | GOO-668 |
 | 12 | Breach procedure: recycled number, SIM swap, cross-app token reads, number claimed without code; phone-only notice | partial | GOO-667, GOO-839, GOO-671 |
 | 13 | Connecticut data protection assessment (§42-522) | none → **new GOO-851** | GOO-851 |
 | 14 | NIST SP 800-63B-4 SMS auth; server-side step-up; SIM-change signals; recorded risk acceptance | partial | GOO-838, GOO-839, GOO-846 |
-| 15 | SMS consent text at phone field, stored consent records, STOP handling | none → **new GOO-852** | GOO-852; blocks GOO-843, BOI-23, SAT-119, SIM-235, GOO-844 |
-| 16 | In-app deletion in every app with phone login; phone identity in both D2 paths; SIWA revocation | partial | GOO-835, GOO-837, BOI-22, SAT-118, SIM-232 |
+| 15 | SMS consent text at phone field, stored consent records, STOP handling | none → **new GOO-852** | GOO-852; blocks GOO-843, BOI-23, SIM-235, GOO-844 |
+| 16 | In-app deletion in every app with phone login; phone identity in both D2 paths; SIWA revocation | partial | GOO-835, GOO-837, BOI-22, SIM-232 |
 | 17 | Counsel decision → replaced by owner risk acceptance + Q1–Q7 + goodparts-4b gate | **closed** by the Q1–Q7 adoption and risk acceptance (742c9d3b) | GOO-831 |
-| 18 | Per-app token scoping: another app's session can read AND write the GoodParts journal today | none → **new GOO-853** (decided in 022; build GOO-854–GOO-858, BOI-24, SAT-121, SIM-236) | GOO-853 (related GOO-834, prior art FMA-75 canceled) |
+| 18 | Per-app token scoping: another app's session can read AND write the GoodParts journal today | none → **new GOO-853** (decided in 022; build GOO-854–GOO-858, BOI-24, SIM-236) | GOO-853 (related GOO-834, prior art FMA-75 canceled) |
 | 19 | Identical responses whether a number is registered, incl. GoTrue native endpoints | partial | GOO-841, GOO-833, GOO-843, GOO-844 |
 | 20 | SMS confirmations on in `config.toml` (main, now) and production | partial: on in `config.toml` with a CI guard (GOO-828); on in production per D14e, re-read 2026-10-02 | GOO-828, GOO-838 |
 
@@ -596,7 +596,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
      - (a) one shared `auth.users` identity with per-app data, consent, withdrawal and deletion
      - (b) separate Supabase projects per app, or at least GoodParts apart from the meditation apps
    - **R: (a). Accepted.** It no longer waits on any legal decision: the counsel condition was replaced by the SMS launch gate (GOO-831), which holds real-user launch until the build and contract work is verified.
-   - **D1's shared identity is subject to the outcome of GOO-853 (per-app token scoping spike, options a/b/c, Nick's choice), which may revise D1.** Stage 2 cannot start until GOO-853 is decided and built. It was decided in 022: option (a), D1 kept (N1). The build is GOO-854–GOO-858, BOI-24, SAT-121 and SIM-236.
+   - **D1's shared identity is subject to the outcome of GOO-853 (per-app token scoping spike, options a/b/c, Nick's choice), which may revise D1.** Stage 2 cannot start until GOO-853 is decided and built. It was decided in 022: option (a), D1 kept (N1). The build is GOO-854–GOO-858, BOI-24 and SIM-236.
    - (a):
      - Keeps the cross-app join and matches what already happens with Apple and Google users.
      - Makes the prerequisites in §1 mandatory.
@@ -604,7 +604,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
      - Leaves an enumeration signal across the app family unless responses are made identical (Q3).
    - (b):
      - The hardest isolation of GoodParts' health data from the other apps' sessions and phone lookups.
-     - Moves BecomingOne and Shanks out (the 014 table map is rebuilt, and their un-shipped status makes this cheapest now), loses the join, and means one SMS setup per project.
+     - Moves BecomingOne and App B out (the 014 table map is rebuilt, and their un-shipped status makes this cheapest now), loses the join, and means one SMS setup per project.
 2. **D2: What "Delete" means in each app.**
    - Options:
      - (a) per-app `delete_app_data(app)` by default, plus an explicit "delete my whole account" that names every app
@@ -620,7 +620,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
    - (a) is a migration plus a gate change in every admit path. (b) is no work, but it is ambiguous under MHMD's per-purpose consent, and it would surprise a BecomingOne user who withdrew in GoodParts.
 4. **D4: ChatGPT connector scope.**
    - Options:
-     - (a) refuse OAuth-client tokens on BecomingOne and Shanks tables (restrictive RLS on `client_id`)
+     - (a) refuse OAuth-client tokens on BecomingOne and App B tables (restrictive RLS on `client_id`)
      - (b) leave the connector with owner-level reach
    - **R: (a). Accepted.**
    - (a) means the connector can never read meditation history, which the consent never offered anyway. (b) keeps a reach the consent doesn't describe.
@@ -636,7 +636,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 
 6. **D6: SMS brand text.**
    - Options:
-     - (a) neutral "Feeling Mindful code: 123456" for every app
+     - (a) neutral "<company name> code: 123456" for every app
      - (b) per-app branding through a custom Send SMS hook, plus an app signal we would have to invent (and which would rule out Verify, see §3)
    - **R: (a). Accepted.**
    - (a) reveals nothing about mental-health app use on the lock screen or to carriers, and fits a shared identity, at the cost of weaker recognition of each app. NIST suggests naming the service; the trade-off is recorded.
@@ -668,7 +668,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 11. **D11: Domain-bound SMS codes.**
     - Options:
       - (a) not now; plain SMS
-      - (b) adopt them on a neutral domain such as feelingmindful.com. That needs an AASA file listing all four app IDs, plus a `webcredentials:` store build of each app before the template changes.
+      - (b) adopt them on a neutral company domain. That needs an AASA file listing all four app IDs, plus a `webcredentials:` store build of each app before the template changes.
     - **R: (a) now, (b) later as one coordinated item** (GOO-847). **Accepted.**
     - (a) forgoes phishing-resistant autofill. Doing (b) only partly turns autofill off in the apps that lack the entitlement.
 12. **D12: Simple Rituals migration choices. Accepted as recommended.**
@@ -696,9 +696,9 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 
 14. **D14.**
     - a. **`app_simplerituals` in production.** It exactly matches `apps/simplerituals/supabase/migrations/20260622_app_simplerituals.sql`, sits outside the backend migration history, and is not exposed through PostgREST. Adopted as a no-op migration: GOO-848.
-    - b. **Shanks bundle ID.** Nick chose `com.feelingmindful.awareness` (ASC record 6757964670, "Shanks Awareness Training", with SIWA, HealthKit and build 54). `app.json` and Shanks ADR 004 were amended in SAT-120.
+    - b. **App B bundle ID.** Nick chose `com.feelingmindful.awareness` (with SIWA, HealthKit and build 54). `app.json` and App B ADR 004 were amended in an App B ticket.
     - c. **SR on Google Play.** No: 0 Android EAS builds, and the Play API returns 404 for `com.feelingmindful.simplerituals`. No Android staging track is needed.
-    - d. **Sign in with Apple keys.** Nick chose **one `.p8` key per app.** Each app keeps its own primary App ID, with its key stored in Vault or Secret Manager. Every app's client ID is added to the Supabase Apple provider (today only `com.feelingmindful.goodparts.auth` and `com.feelingmindful.goodparts`) when that app's stage lands; live apps are not regrouped. The Apple `sub` is team-scoped (§1), so one Apple ID has the same `sub` in every app in team ABCDE12345 whether or not the App IDs are grouped, and D1 holds. SR's revoke uses key `Z6M8H3UV34` with `client_id` `com.feelingmindful.simplerituals`. Shanks is sequenced first (§5, SAT-120).
+    - d. **Sign in with Apple keys.** Nick chose **one `.p8` key per app.** Each app keeps its own primary App ID, with its key stored in Vault or Secret Manager. Every app's client ID is added to the Supabase Apple provider (today only `com.feelingmindful.goodparts.auth` and `com.feelingmindful.goodparts`) when that app's stage lands; live apps are not regrouped. The Apple `sub` is team-scoped (§1), so one Apple ID has the same `sub` in every app in team ABCDE12345 whether or not the App IDs are grouped, and D1 holds. SR's revoke uses key `Z6M8H3UV34` with `client_id` `com.feelingmindful.simplerituals`. App B is sequenced first (§5).
     - e. **Production auth values:** `external_phone_enabled` false; `sms_autoconfirm` false, so confirmations are effectively on, while the repo's `config.toml` says `enable_confirmations = false` (GOO-828 covers the guard); `rate_limit_sms_sent` 30/h; `sms_max_frequency` 5 s; `sms_otp_exp` 60 s; `sms_otp_length` 6; no Twilio SIDs set; CAPTCHA (Turnstile) off; manual linking on; anonymous sign-ins 30/h.
        - **Explicit OTP expiry:** set the SMS OTP expiry to **300 s (5 minutes)**, not the 60 s production value, since SMS delivery can lag. Pair it with Verify's own code expiry: under `twilio_verify`, Verify's code lifetime (default 10 minutes) governs, so record which setting governs and confirm it in the GOO-833 owner check. Set `max_frequency` to 60 s, the documented hosted default, rather than 5 s.
 
@@ -731,7 +731,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 
 ## Follow-ups (filed)
 
-31 follow-ups were filed on acceptance, all parented to GOO-822 (GOO 18, SIM 6, BOI 4, SAT 3), plus SAT-120 and GOO-848. GOO-827 and GOO-828 cover two drafts that were not filed separately. The compliance review added GOO-850–GOO-852 and the GOO-853 spike; 022 added its build. Within each group the order is the build order.
+31 follow-ups were filed on acceptance, all parented to GOO-822 (GOO 18, SIM 6, BOI 4, App B 3), plus one more App B ticket and GOO-848. GOO-827 and GOO-828 cover two drafts that were not filed separately. The compliance review added GOO-850–GOO-852 and the GOO-853 spike; 022 added its build. Within each group the order is the build order.
 
 ### Launch gate and compliance
 
@@ -749,7 +749,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **GOO-856** Guard the 38 SECURITY DEFINER RPCs and 4 edge functions; pgTAP app matrix.
 - **GOO-857** Enforce (drop the app-is-null branch): the auto-reject criterion 1 check point.
 - **GOO-858** App Attest / Play Integrity evidence for phone-OTP sessions.
-- **BOI-24**, **SAT-121**, **SIM-236** Each app binds its Supabase session after sign-in.
+- **BOI-24**, **an App B ticket**, **SIM-236** Each app binds its Supabase session after sign-in.
 
 ### GOO (backend and GoodParts)
 
@@ -757,7 +757,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **GOO-832** Local phone-OTP test setup and integration tests.
 - **GOO-833** Owner-run `twilio_verify` end-to-end check in a non-production project (response shapes, which OTP expiry governs).
 - **GOO-830** Confirm Twilio Verify's sender route needs no customer A2P registration (register only for a custom sender). Rescoped, Medium.
-- **GOO-834** Refuse ChatGPT connector tokens on BecomingOne and Shanks tables. Done (`20261002000004`).
+- **GOO-834** Refuse ChatGPT connector tokens on BecomingOne and App B tables. Done (`20261002000004`).
 - **GOO-827** `claim_anonymous_data` carries `shanks_*` rows, with a table-coverage test. Done (#722).
 - **GOO-829** `claim_anonymous_data` carries the anonymous account's `processing_withdrawals` rows.
 - **GOO-835** Per-app deletion: `delete_app_data(p_app)`, global deletion across Supabase and Firebase, processors and backups.
@@ -782,12 +782,12 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **BOI-22** In-app account and data deletion with Apple revoke.
 - **BOI-23** Phone OTP option next to Apple and Google.
 
-### SAT (Shanks Awareness)
+### SAT (App B)
 
-- **SAT-120** Adopt the ASC bundle ID `com.feelingmindful.awareness` in `app.json` and amend Shanks ADR 004. Done; the Supabase Apple client-ID owner step is tracked here.
-- **SAT-117** Remove Firebase imports and native modules.
-- **SAT-118** Merge claim and in-app deletion for Shanks.
-- **SAT-119** Phone OTP option in Shanks.
+- **an App B ticket** Adopt the ASC bundle ID `com.feelingmindful.awareness` in `app.json` and amend App B ADR 004. Done; the Supabase Apple client-ID owner step is tracked here.
+- **an App B ticket** Remove Firebase imports and native modules.
+- **an App B ticket** Merge claim and in-app deletion for App B.
+- **an App B ticket** Phone OTP option in App B.
 
 ### SIM (Simple Rituals)
 
@@ -831,7 +831,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - `apps/goodparts/context/decisions/003-cloud-transcription.md`
 - `apps/simplerituals/context/decisions/006-backend-facade-behind-flag.md`, `007-firebase-ships-supabase-gated-off.md`
 - `backend/firebase/README.md`
-- goodparts-4b's compliance check, `~/repos/feeling-mindful/reports/sms-identity-compliance-check-2026-09-30.md`; carrier and Twilio synthesis, `~/repos/feeling-mindful/reports/sms-otp-carrier-legal-trun_e00dc973a9.md`
+- goodparts-4b's compliance check, `a private research report`; carrier and Twilio synthesis, `a private research report`
 - GOO-831 (launch gate), GOO-750 (merge-claim TTL), GOO-654 / GOO-666 / GOO-667 (MHMD / HBNR), SIM-212, SIM-229
 
 ## Status
