@@ -676,7 +676,7 @@ Deno.test('a GoodParts or unbound session is transcribed', async () => {
 });
 
 Deno.test('another app\'s session is refused with 403 app_not_allowed and no provider call', async () => {
-  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+  for (const app of ['becomingone', 'meditation', 'simplerituals']) {
     const restoreEnv = withHandlerEnv();
     const { calls, restore } = stubAuthedFetch('uid-A');
     try {

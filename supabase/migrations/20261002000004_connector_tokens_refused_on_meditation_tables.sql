@@ -1,4 +1,4 @@
--- GOO-834 (ADR 021 D4): refuse the ChatGPT connector's token on BecomingOne and Shanks history.
+-- GOO-834 (ADR 021 D4): refuse the ChatGPT connector's token on BecomingOne and Meditation history.
 --
 -- THE DEFECT. The connector's credential is an ordinary `authenticated` JWT for the user's own
 -- uid, minted by Supabase's OAuth server. The four per-user tables below carry one policy each,
@@ -42,7 +42,7 @@
 -- RPC is to be guarded per app under ADR 022 (GOO-857), which covers it with the rest, so it is
 -- not re-defined here.
 --
--- THE APPS ARE UNAFFECTED. BecomingOne, Shanks and GoodParts all sign in with user sessions, which
+-- THE APPS ARE UNAFFECTED. BecomingOne, Meditation and GoodParts all sign in with user sessions, which
 -- carry no client_id, so `client_id is null` holds for every request they make. No custom access
 -- token hook exists (supabase/config.toml) that could stamp one on. Known edge, failing closed: if
 -- such a hook were ever added and stamped client_id onto session tokens, these four tables would go
@@ -60,7 +60,7 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'reflections', 'meditation_sessions', 'shanks_reflections', 'shanks_meditation_sessions'
+    'reflections', 'meditation_sessions', 'meditation_reflections', 'meditation_meditation_sessions'
   ] loop
     execute format($f$
       create policy %1$I on public.%2$I

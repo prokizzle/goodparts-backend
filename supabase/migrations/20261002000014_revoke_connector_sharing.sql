@@ -65,7 +65,7 @@ begin
   if (auth.jwt() ->> 'client_id') is not null then
     raise exception 'connector_revoke_refused_for_connector' using errcode = '42501';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_consent_app' using errcode = '22023';
   end if;
   perform public.assert_expected_caller(v_uid);

@@ -25,8 +25,8 @@ describe("liveActivityTopic", () => {
   it("suffixes the bundle id, because the bare topic is refused", () => {
     // Sending to the bundle id alone comes back TopicDisallowed — the probe that
     // identified the auth key relied on exactly this suffix being right.
-    expect(liveActivityTopic("com.feelingmindful.goodparts")).toBe(
-      "com.feelingmindful.goodparts.push-type.liveactivity",
+    expect(liveActivityTopic("ch.prokes.goodparts")).toBe(
+      "ch.prokes.goodparts.push-type.liveactivity",
     );
   });
 });
@@ -114,9 +114,9 @@ describe("dismissAfterSeconds", () => {
 
 describe("endHeaders", () => {
   it("declares the push type APNs needs to route this at a card", () => {
-    const headers = endHeaders("com.feelingmindful.goodparts", "jwt");
+    const headers = endHeaders("ch.prokes.goodparts", "jwt");
     expect(headers["apns-push-type"]).toBe("liveactivity");
-    expect(headers["apns-topic"]).toBe("com.feelingmindful.goodparts.push-type.liveactivity");
+    expect(headers["apns-topic"]).toBe("ch.prokes.goodparts.push-type.liveactivity");
     expect(headers["apns-priority"]).toBe("10");
     expect(headers.authorization).toBe("bearer jwt");
   });

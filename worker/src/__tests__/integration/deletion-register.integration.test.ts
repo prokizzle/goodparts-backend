@@ -298,7 +298,7 @@ describeDb("deletion_register SQL helpers", () => {
   it("admits a PostHog row for every per-app analytics id of a deleted account (GOO-1017)", async () => {
     const gone = await seedUser(); // with a profile, so it has the GoodParts id
     await sql`insert into public.app_analytics_ids (user_id, app) values
-                (${gone.userId}, 'becomingone'), (${gone.userId}, 'shanks')`;
+                (${gone.userId}, 'becomingone'), (${gone.userId}, 'meditation')`;
     const ids = await sql<{ id: string }[]>`
       select analytics_id::text as id from public.profiles where user_id = ${gone.userId}
       union all

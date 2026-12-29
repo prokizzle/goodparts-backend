@@ -2,7 +2,7 @@
 --
 -- A claim ends by deleting the anonymous user. Nearly every per-user table cascades from
 -- auth.users, so a table the claim does not re-own loses the anonymous account's rows silently:
--- that is how shanks_reflections and shanks_meditation_sessions were erased from 2026-09-13 until
+-- that is how meditation_reflections and meditation_meditation_sessions were erased from 2026-09-13 until
 -- GOO-827, and how part suggestions nearly were before GOO-785 added them. This file makes a new
 -- foreign key to auth.users a failing test until someone decides what a claim does with it.
 --
@@ -51,8 +51,8 @@ insert into _moved values
   ('public.part_visits.user_id'), ('public.parts.user_id'), ('public.parts_knowledge_base.user_id'),
   ('public.persons.user_id'), ('public.pipeline_jobs.user_id'), ('public.prompts.user_id'),
   ('public.push_tokens.user_id'), ('public.rc_webhook_events.user_id'),
-  ('public.reflections.user_id'), ('public.shanks_meditation_sessions.user_id'),
-  ('public.shanks_reflections.user_id'),
+  ('public.reflections.user_id'), ('public.meditation_meditation_sessions.user_id'),
+  ('public.meditation_reflections.user_id'),
   -- SIM-230: a Simple Rituals account's legacy Firebase identity follows the account.
   ('private.legacy_identities.user_id');
 
@@ -117,7 +117,7 @@ insert into _excluded values
   ('public.app_analytics_ids.user_id', 'a per-app PostHog id belongs to the account that used the app and is never moved: when a claimed or erased-on-behalf source is deleted, the vendor trigger keeps its ids against the destination in claimed_analytics_ids, before they cascade away (GOO-1017)'),
   ('public.claimed_analytics_ids.destination_user_id', 'names a claim DESTINATION, the account the claim keeps; its rows go when that account is deleted, after the vendor trigger registers them (GOO-867), and when a source that was itself a destination is claimed, the vendor trigger hands them on to the new destination first (GOO-881)'),
   ('public.claimed_revenuecat_customers.destination_user_id', 'names a claim DESTINATION, like claimed_analytics_ids; when a source that was itself a destination is claimed, the vendor trigger hands its rows on to the new destination before the delete (GOO-881)'),
-  ('public.shanks_content_reviewers.user_id', 'the operator''s list of accounts that read draft App B content: a role the operator grants to one named account, never carried to another by a claim; a claimed source is deleted and its row goes with it'),
+  ('public.meditation_content_reviewers.user_id', 'the operator''s list of accounts that read draft App B content: a role the operator grants to one named account, never carried to another by a claim; a claimed source is deleted and its row goes with it'),
   ('public.account_retention_holds.user_id', 'an operator''s hold keeping the account from the retention sweep (GOO-898); a claimed source is deleted and its hold goes with it, and the destination is never anonymous-orphan-shaped, so there is nothing to carry'),
   ('private.session_apps.user_id', 'which app each SESSION belongs to (GOO-855), keyed by session_id with ON DELETE CASCADE from auth.sessions: the anonymous user''s sessions are deleted with it, so their bindings go too, and the destination''s own sessions were bound when they were minted; re-owning a binding would attach it to a session of another user');
 

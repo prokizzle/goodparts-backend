@@ -72,7 +72,7 @@ describe("simpleRitualsAppleRevoke wiring", () => {
     const header = JSON.parse(Buffer.from(encodedHeader, "base64url").toString("utf8")) as Record<string, unknown>;
     const payload = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8")) as Record<string, unknown>;
     expect(header).toEqual({ alg: "ES256", kid: KEY_ID, typ: "JWT" });
-    expect(payload).toMatchObject({ iss: TEAM_ID, sub: "com.feelingmindful.simplerituals" });
+    expect(payload).toMatchObject({ iss: TEAM_ID, sub: "ch.prokes.simplerituals" });
     const signatureValid = createVerify("SHA256")
       .update(`${encodedHeader}.${encodedPayload}`)
       .verify({ key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(encodedSignature, "base64url"));

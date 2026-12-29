@@ -39,7 +39,7 @@ set local statement_timeout = '30s';
 revoke execute on function public.register_goodparts_residue(uuid) from service_role;
 revoke execute on function public.delete_app_data_goodparts(uuid) from service_role;
 revoke execute on function public.delete_app_data_becomingone(uuid) from service_role;
-revoke execute on function public.delete_app_data_shanks(uuid) from service_role;
+revoke execute on function public.delete_app_data_meditation(uuid) from service_role;
 revoke execute on function public.delete_app_data_simplerituals(uuid) from service_role;
 revoke execute on function public.export_account_data_simplerituals(uuid) from service_role;
 revoke execute on function public.purge_pgmq_for_user(uuid) from service_role;

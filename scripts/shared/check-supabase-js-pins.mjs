@@ -8,7 +8,7 @@
  *   supabase/functions/<fn>/deno.json         "npm:@supabase/supabase-js@2.117.3"
  *   goodparts/package.json                   "@supabase/supabase-js": "2.117.3"   (exact, sibling)
  *   becomingone/package.json                 "@supabase/supabase-js": "2.117.3"   (exact, sibling)
- *   shanks-awareness/package.json            "@supabase/supabase-js": "2.117.3"   (exact, sibling)
+ *   meditation/package.json            "@supabase/supabase-js": "2.117.3"   (exact, sibling)
  *   simplerituals/package.json               "@supabase/supabase-js": "2.117.3"   (exact, sibling)
  *
  * The worker and the edge functions are in this repository and are always checked. The apps
@@ -177,7 +177,7 @@ export function collectRepoPins(root, { appsRoot = null } = {}) {
 export const DEPENDABOT_HOMES = ['/worker'];
 
 /** Sibling app repositories that pin the package; see collectRepoPins. */
-export const APP_HOMES = ['goodparts', 'becomingone', 'shanks-awareness', 'simplerituals'];
+export const APP_HOMES = ['goodparts', 'becomingone', 'meditation', 'simplerituals'];
 
 /** Splits dependabot.yml into its `updates:` entries, keyed by `directory`. No YAML dep. */
 function dependabotEntries(text) {

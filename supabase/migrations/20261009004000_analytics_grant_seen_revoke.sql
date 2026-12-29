@@ -37,7 +37,7 @@ CREATE OR REPLACE FUNCTION public.grant_consent(p_kind text, p_app text, p_versi
  SET search_path TO ''
 AS $function$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo856_app_arg constant boolean := private.require_app_arg(p_app);
   goo937_live constant boolean := public.refuse_dead_connector();
   goo856_no_connector constant boolean := private.refuse_connector();

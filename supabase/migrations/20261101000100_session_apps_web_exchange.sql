@@ -84,7 +84,7 @@ declare
 begin
   -- 1. invalid
   if p_user_id is null or p_session_id is null
-     or p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals')
+     or p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals')
      or p_evidence is null or p_evidence not in ('id_token_aud', 'asserted', 'web_exchange')
      -- Only goodparts-web signs in this way.
      or (v_is_web and p_app <> 'goodparts')

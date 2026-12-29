@@ -59,7 +59,7 @@ select n.nspname as schema_name, c.relname as table_name, p.polname, p.polpermis
   join pg_namespace n on n.oid = c.relnamespace
  where pg_get_expr(p.polqual, p.polrelid) like '%''app''::text%'
    -- The teacher scope on the App B catalog compares the claim with a tenant column, not a
-   -- fixed owner app; shanks_chunk_tags_test.sql pins its shape.
+   -- fixed owner app; meditation_chunk_tags_test.sql pins its shape.
    and p.polname not like '%\_tenant\_scope';
 
 grant select on scoped_tables, app_policies to authenticated;
@@ -73,8 +73,8 @@ select set_eq(
             ('public.part_relationship_evidence'), ('public.part_relationships'),
             ('public.part_suggestion_run_entries'), ('public.part_suggestion_runs'),
             ('public.part_suggestions'), ('public.parts'), ('public.persons'), ('public.profiles'),
-            ('public.prompts'), ('public.reflections'), ('public.shanks_meditation_sessions'),
-            ('public.shanks_reflections') $$,
+            ('public.prompts'), ('public.reflections'), ('public.meditation_meditation_sessions'),
+            ('public.meditation_reflections') $$,
   'the catalog rule finds the 25 client-reachable per-user tables the migration scopes');
 
 select is_empty(
@@ -98,7 +98,7 @@ select set_eq(
             case when qual like '%''becomingone''%' and qual like '%''goodparts''%' then 'all'
                  when qual like '%''goodparts''%' then 'goodparts'
                  when qual like '%''becomingone''%' then 'becomingone'
-                 when qual like '%''shanks''%' then 'shanks'
+                 when qual like '%''meditation''%' then 'meditation'
                  when qual like '%''simplerituals''%' then 'simplerituals' end
        from app_policies where schema_name <> 'storage' $$,
   $$ values ('app_simplerituals.completions:simplerituals'), ('app_simplerituals.profile:simplerituals'),
@@ -111,14 +111,14 @@ select set_eq(
             ('public.part_suggestion_runs:goodparts'), ('public.part_suggestions:goodparts'),
             ('public.parts:goodparts'), ('public.persons:goodparts'), ('public.prompts:goodparts'),
             ('public.meditation_sessions:becomingone'), ('public.reflections:becomingone'),
-            ('public.shanks_meditation_sessions:shanks'), ('public.shanks_reflections:shanks'),
+            ('public.meditation_meditation_sessions:meditation'), ('public.meditation_reflections:meditation'),
             ('public.profiles:all') $$,
   'each table names its owner app; profiles (account-wide) names all four');
 
 select is(
   (select count(*)::int from app_policies
     where qual like '%''goodparts''%' and qual like '%''becomingone''%'
-      and qual like '%''shanks''%' and qual like '%''simplerituals''%'),
+      and qual like '%''meditation''%' and qual like '%''simplerituals''%'),
   1, 'only profiles lists all four apps');
 
 select is(
@@ -135,7 +135,7 @@ select is(
 -- Read-only catalog content every signed-in session reads, whatever its app. Evidence, held by
 -- the assertions below: no user_id column, authenticated holds SELECT only, and the one policy is
 -- `<x>_read FOR SELECT TO authenticated USING (true)`. A per-app policy would narrow nothing per
--- user, and the App B app reads the shanks_ twins under BecomingOne's engine (decision 022's
+-- user, and the App B app reads the meditation_ twins under BecomingOne's engine (decision 022's
 -- shared content), so GOO-857 leaves content to the catalog's own read policies.
 create temp table app_scope_allowlist (schema_name text, table_name text, reason text not null,
                                        primary key (schema_name, table_name));
@@ -143,11 +143,11 @@ insert into app_scope_allowlist values
   ('public', 'meditations', 'BecomingOne meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
   ('public', 'courses', 'BecomingOne course catalog: no user rows, SELECT-only, courses_read USING (true)'),
   ('public', 'chunks', 'BecomingOne meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
-  ('public', 'shanks_meditations', 'App B meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
-  ('public', 'shanks_courses', 'App B course catalog: no user rows, SELECT-only, courses_read USING (true)'),
-  ('public', 'shanks_chunks', 'App B meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
-  ('public', 'shanks_course_sessions', 'App B course sessions: no user rows, SELECT-only, course_sessions_read published or reviewer'),
-  ('public', 'shanks_talks', 'App B course talks: no user rows, SELECT-only, talks_read published or reviewer');
+  ('public', 'meditation_meditations', 'App B meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
+  ('public', 'meditation_courses', 'App B course catalog: no user rows, SELECT-only, courses_read USING (true)'),
+  ('public', 'meditation_chunks', 'App B meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
+  ('public', 'meditation_course_sessions', 'App B course sessions: no user rows, SELECT-only, course_sessions_read published or reviewer'),
+  ('public', 'meditation_talks', 'App B course talks: no user rows, SELECT-only, talks_read published or reviewer');
 
 create function pg_temp.client_reachable(p_rel oid) returns boolean language sql stable as $$
   select has_any_column_privilege('anon', p_rel, 'SELECT,INSERT,UPDATE,REFERENCES')
@@ -179,10 +179,10 @@ create function pg_temp.app_scope_shape_ok(p_policy oid) returns boolean languag
      and pg_get_expr(p.polqual, p.polrelid) in (
            select '((( SELECT (auth.jwt() ->> ''app''::text)) IS NULL) OR (( SELECT (auth.jwt() ->> ''app''::text)) = '''
                   || a || '''::text))'
-             from unnest(array['goodparts', 'becomingone', 'shanks', 'simplerituals']) a
+             from unnest(array['goodparts', 'becomingone', 'meditation', 'simplerituals']) a
            union all
            select '((( SELECT (auth.jwt() ->> ''app''::text)) IS NULL) OR (( SELECT (auth.jwt() ->> ''app''::text)) = ANY '
-                  || '(ARRAY[''goodparts''::text, ''becomingone''::text, ''shanks''::text, ''simplerituals''::text])))')
+                  || '(ARRAY[''goodparts''::text, ''becomingone''::text, ''meditation''::text, ''simplerituals''::text])))')
     from pg_policy p where p.oid = p_policy
 $$;
 
@@ -345,7 +345,7 @@ insert into public.entries (user_id) values ('0a854000-0000-0000-0000-0000000001
 insert into public.profiles (user_id) values ('0a854000-0000-0000-0000-0000000001aa');
 insert into public.reflections (user_id, lesson_id, body)
 values ('0a854000-0000-0000-0000-0000000001aa', 'goo854-lesson', 'synthetic');
-insert into public.shanks_reflections (user_id, lesson_id, body)
+insert into public.meditation_reflections (user_id, lesson_id, body)
 values ('0a854000-0000-0000-0000-0000000001aa', 'goo854-lesson', 'synthetic');
 insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id)
 values ('goo854-r1', '0a854000-0000-0000-0000-0000000001aa', 'synthetic', 'must', 'morning', 'l');
@@ -374,9 +374,9 @@ create function pg_temp.claims(p_app text) returns text language sql as $$
 $$;
 
 create function pg_temp.counts() returns text language sql as $$
-  select format('entries=%s profiles=%s reflections=%s shanks=%s rituals=%s audio=%s',
+  select format('entries=%s profiles=%s reflections=%s meditation=%s rituals=%s audio=%s',
     (select count(*) from public.entries), (select count(*) from public.profiles),
-    (select count(*) from public.reflections), (select count(*) from public.shanks_reflections),
+    (select count(*) from public.reflections), (select count(*) from public.meditation_reflections),
     (select count(*) from app_simplerituals.rituals),
     (select count(*) from storage.objects where bucket_id = 'entry-audio'))
 $$;
@@ -386,7 +386,7 @@ grant execute on function pg_temp.claims(text), pg_temp.counts() to authenticate
 
 set local role authenticated;
 select set_config('request.jwt.claims', pg_temp.claims(null), true);
-select is(pg_temp.counts(), 'entries=1 profiles=1 reflections=1 shanks=1 rituals=1 audio=1',
+select is(pg_temp.counts(), 'entries=1 profiles=1 reflections=1 meditation=1 rituals=1 audio=1',
           'no app claim: every owner table and the bucket are visible');
 -- No client writes BecomingOne practice data since goodparts-eg0 (…_becomingone_practice_writes_revoked),
 -- so a reflection insert is refused for every claim; the Simple Rituals write below still shows
@@ -408,7 +408,7 @@ select is((select count(*)::int from public.profiles), 1, 'goodparts sees the sh
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 2,
           'goodparts sees its entry audio');
 select is((select count(*)::int from public.reflections), 0, 'goodparts sees no BecomingOne reflections');
-select is((select count(*)::int from public.shanks_reflections), 0, 'goodparts sees no App B reflections');
+select is((select count(*)::int from public.meditation_reflections), 0, 'goodparts sees no App B reflections');
 select is((select count(*)::int from app_simplerituals.rituals), 0, 'goodparts sees no Simple Rituals rituals');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'gp') $$,
                  '42501', null, 'goodparts cannot write a BecomingOne reflection');
@@ -430,7 +430,7 @@ select is((select count(*)::int from public.profiles), 1, 'becomingone sees the 
 select is((select count(*)::int from public.entries), 0, 'becomingone sees no GoodParts entries');
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 0,
           'becomingone sees no entry audio');
-select is((select count(*)::int from public.shanks_reflections), 0, 'becomingone sees no App B reflections');
+select is((select count(*)::int from public.meditation_reflections), 0, 'becomingone sees no App B reflections');
 select is((select count(*)::int from app_simplerituals.rituals), 0, 'becomingone sees no rituals');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'bo') $$,
                  '42501', null, 'becomingone writes no reflection either: its practice data stays on the phone (goodparts-eg0)');
@@ -440,17 +440,17 @@ select throws_ok($$ insert into storage.objects (bucket_id, name, owner)
 select is_empty($$ delete from storage.objects where bucket_id = 'entry-audio' returning name $$,
                 'becomingone deletes no entry audio');
 
--- ---- B4. shanks ------------------------------------------------------------------------------
+-- ---- B4. meditation ------------------------------------------------------------------------------
 
-select set_config('request.jwt.claims', pg_temp.claims('shanks'), true);
-select is((select count(*)::int from public.shanks_reflections), 1, 'shanks sees its reflections');
-select is((select count(*)::int from public.profiles), 1, 'shanks sees the shared profile');
-select is((select count(*)::int from public.entries), 0, 'shanks sees no GoodParts entries');
-select is((select count(*)::int from public.reflections), 0, 'shanks sees no BecomingOne reflections');
+select set_config('request.jwt.claims', pg_temp.claims('meditation'), true);
+select is((select count(*)::int from public.meditation_reflections), 1, 'meditation sees its reflections');
+select is((select count(*)::int from public.profiles), 1, 'meditation sees the shared profile');
+select is((select count(*)::int from public.entries), 0, 'meditation sees no GoodParts entries');
+select is((select count(*)::int from public.reflections), 0, 'meditation sees no BecomingOne reflections');
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 0,
-          'shanks sees no entry audio');
+          'meditation sees no entry audio');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'sh') $$,
-                 '42501', null, 'shanks cannot write a BecomingOne reflection');
+                 '42501', null, 'meditation cannot write a BecomingOne reflection');
 
 -- ---- B5. simplerituals -----------------------------------------------------------------------
 
@@ -458,7 +458,7 @@ select set_config('request.jwt.claims', pg_temp.claims('simplerituals'), true);
 select is((select count(*)::int from app_simplerituals.rituals), 2, 'simplerituals sees its rituals');
 select is((select count(*)::int from public.profiles), 1, 'simplerituals sees the shared profile');
 select is((select count(*)::int from public.entries), 0, 'simplerituals sees no GoodParts entries');
-select is((select count(*)::int from public.shanks_reflections), 0, 'simplerituals sees no App B reflections');
+select is((select count(*)::int from public.meditation_reflections), 0, 'simplerituals sees no App B reflections');
 select lives_ok($$ update app_simplerituals.rituals set title = 'sr' where id = 'goo854-r1' $$,
                 'simplerituals can update its own ritual');
 
@@ -468,7 +468,7 @@ select lives_ok($$ update app_simplerituals.rituals set title = 'sr' where id = 
 -- policies.
 
 select set_config('request.jwt.claims', pg_temp.claims('roster'), true);
-select is(pg_temp.counts(), 'entries=0 profiles=0 reflections=0 shanks=0 rituals=0 audio=0',
+select is(pg_temp.counts(), 'entries=0 profiles=0 reflections=0 meditation=0 rituals=0 audio=0',
           'roster sees no row of any app, GoodParts entries and entry audio included');
 select throws_ok($$ insert into storage.objects (bucket_id, name, owner)
                     values ('entry-audio', auth.uid()::text || '/ro.wav', auth.uid()) $$,
@@ -482,7 +482,7 @@ select throws_ok($$ insert into app_simplerituals.rituals (id, user_id, title, t
 -- ---- B6. An unknown app claim ----------------------------------------------------------------
 
 select set_config('request.jwt.claims', pg_temp.claims('not-an-app'), true);
-select is(pg_temp.counts(), 'entries=0 profiles=0 reflections=0 shanks=0 rituals=0 audio=0',
+select is(pg_temp.counts(), 'entries=0 profiles=0 reflections=0 meditation=0 rituals=0 audio=0',
           'an app claim no app owns sees nothing, the shared profile included');
 
 -- ---- B7. A connector token: client_id, no app ------------------------------------------------

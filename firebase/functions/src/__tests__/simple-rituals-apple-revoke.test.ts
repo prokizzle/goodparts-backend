@@ -11,7 +11,7 @@ const APPLE_SUB = "001234.abcdef.0001";
 
 /** Minimal unsigned JWT — only the payload is read, exactly as production does. */
 function idTokenFor(sub: string): string {
-  const payload = Buffer.from(JSON.stringify({ sub, aud: "com.feelingmindful.simplerituals" })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ sub, aud: "ch.prokes.simplerituals" })).toString("base64url");
   return `header.${payload}.signature`;
 }
 
@@ -32,7 +32,7 @@ describe("Simple Rituals Apple client secret", () => {
       exp: 1_700_086_400,
       iat: 1_700_000_000,
       iss: "TEAM123456",
-      sub: "com.feelingmindful.simplerituals",
+      sub: "ch.prokes.simplerituals",
     });
     expect(encodedSignature).toMatch(/^[A-Za-z0-9_-]+$/);
   });
@@ -77,7 +77,7 @@ describe("revokeAppleAuthorizationCode", () => {
     const [tokenUrl] = fetchMock.mock.calls[0];
     expect(tokenUrl).toBe("https://appleid.apple.com/auth/token");
     expect(formBody(fetchMock.mock.calls[0])).toEqual({
-      client_id: "com.feelingmindful.simplerituals",
+      client_id: "ch.prokes.simplerituals",
       client_secret: "client_secret_jwt",
       code: "code_123",
       grant_type: "authorization_code",
@@ -86,7 +86,7 @@ describe("revokeAppleAuthorizationCode", () => {
     const [revokeUrl] = fetchMock.mock.calls[1];
     expect(revokeUrl).toBe("https://appleid.apple.com/auth/revoke");
     expect(formBody(fetchMock.mock.calls[1])).toEqual({
-      client_id: "com.feelingmindful.simplerituals",
+      client_id: "ch.prokes.simplerituals",
       client_secret: "client_secret_jwt",
       token: "rt_abc",
       token_type_hint: "refresh_token",

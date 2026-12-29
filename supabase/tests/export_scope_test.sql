@@ -3,7 +3,7 @@
 --   * every section a full export carries has a class (private.export_section_class), so no
 --     section reaches an app-scoped export unclassified;
 --   * no app claim, and a goodparts-web session (evidence web_exchange), get the whole account;
---   * a token of each of becomingone, shanks, simplerituals and roster gets no GoodParts section,
+--   * a token of each of becomingone, meditation, simplerituals and roster gets no GoodParts section,
 --     and a goodparts token gets no other app's section;
 --   * each app keeps its own sections, the account sections whole, and only its own rows of the
 --     app-tagged ones (consents, analytics_ids, processing_withdrawals, notice_contact);
@@ -32,19 +32,19 @@ insert into public.entries (id, user_id, transcript)
 values ('1e700000-0000-0000-0000-0000000000e1', '1e700000-0000-0000-0000-0000000000a1', 'a synthetic entry');
 insert into public.reflections (user_id, lesson_id, body)
 values ('1e700000-0000-0000-0000-0000000000a1', 'lyu-lesson', 'synthetic');
-insert into public.shanks_reflections (user_id, lesson_id, body)
+insert into public.meditation_reflections (user_id, lesson_id, body)
 values ('1e700000-0000-0000-0000-0000000000a1', 'lyu-lesson', 'synthetic');
 insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id)
 values ('lyu-r1', '1e700000-0000-0000-0000-0000000000a1', 'synthetic', 'must', 'morning', 'l1');
 -- Disclosures for the meditation apps' consents, which the seed does not carry.
 insert into public.consent_disclosures (kind, app, version, text_sha256)
 values ('collection', 'becomingone', '2026-10-01', repeat('b', 64)),
-       ('collection', 'shanks', '2026-10-01', repeat('c', 64))
+       ('collection', 'meditation', '2026-10-01', repeat('c', 64))
 on conflict do nothing;
 insert into public.consents (user_id, kind, app, version, channel, client_key, granted_at)
 values ('1e700000-0000-0000-0000-0000000000a1', 'collection', 'goodparts', '2026-10-01', 'app_settings', 'lyu-gp', now()),
        ('1e700000-0000-0000-0000-0000000000a1', 'collection', 'becomingone', '2026-10-01', 'app_settings', 'lyu-bo', now()),
-       ('1e700000-0000-0000-0000-0000000000a1', 'collection', 'shanks', '2026-10-01', 'app_settings', 'lyu-sh', now());
+       ('1e700000-0000-0000-0000-0000000000a1', 'collection', 'meditation', '2026-10-01', 'app_settings', 'lyu-sh', now());
 insert into public.app_analytics_ids (user_id, app)
 values ('1e700000-0000-0000-0000-0000000000a1', 'becomingone'),
        ('1e700000-0000-0000-0000-0000000000a1', 'roster');
@@ -90,7 +90,7 @@ insert into docs values
   ('goodparts',   pg_temp.export_as('goodparts', '1e700000-0000-0000-0000-0000000005a1')),
   ('goodparts_sealed', pg_temp.export_as('goodparts', '1e700000-0000-0000-0000-0000000005a1', true)),
   ('becomingone', pg_temp.export_as('becomingone', '1e700000-0000-0000-0000-0000000005a1')),
-  ('shanks',      pg_temp.export_as('shanks', '1e700000-0000-0000-0000-0000000005a1')),
+  ('meditation',      pg_temp.export_as('meditation', '1e700000-0000-0000-0000-0000000005a1')),
   ('simplerituals', pg_temp.export_as('simplerituals', '1e700000-0000-0000-0000-0000000005a1')),
   ('roster',      pg_temp.export_as('roster', '1e700000-0000-0000-0000-0000000005a1')),
   ('roster_sealed', pg_temp.export_as('roster', '1e700000-0000-0000-0000-0000000005a1', true));
@@ -106,10 +106,10 @@ select is(pg_temp.sections_of(pg_temp.d('none_sealed'), null), '{}'::text[],
   'every section of a full export_account_data_sealed() has a class');
 
 -- ---- B. The whole account -----------------------------------------------------------------------
-select ok(pg_temp.d('none') ?& array['entries', 'reflections', 'shanks_reflections', 'simplerituals']
+select ok(pg_temp.d('none') ?& array['entries', 'reflections', 'meditation_reflections', 'simplerituals']
           and not pg_temp.d('none') ? 'scope',
   'no app claim: the whole account, every app''s sections, no scope (until GOO-857)');
-select is(pg_temp.apps_in(pg_temp.d('none'), 'consents'), array['becomingone', 'goodparts', 'shanks'],
+select is(pg_temp.apps_in(pg_temp.d('none'), 'consents'), array['becomingone', 'goodparts', 'meditation'],
   'no app claim: every app''s consents');
 select is(pg_temp.d('web') - 'exported_at', pg_temp.d('none') - 'exported_at',
   'a goodparts-web session (web_exchange): the same whole-account export');
@@ -120,7 +120,7 @@ select is(pg_temp.d('web_sealed') - 'exported_at', pg_temp.d('none_sealed') - 'e
 select is(pg_temp.d('goodparts') ->> 'scope', 'goodparts', 'a goodparts app session is scoped to goodparts');
 select ok(jsonb_array_length(pg_temp.d('goodparts') -> 'entries') = 1, 'and keeps its entries');
 select is(array(select k from jsonb_object_keys(pg_temp.d('goodparts')) k
-                 where private.export_section_class(k) in ('becomingone', 'shanks', 'simplerituals', 'roster')),
+                 where private.export_section_class(k) in ('becomingone', 'meditation', 'simplerituals', 'roster')),
   '{}'::text[], 'a goodparts token receives no other app''s section');
 select is(pg_temp.apps_in(pg_temp.d('goodparts'), 'consents'), array['goodparts'],
   'and only its own consents');
@@ -129,7 +129,7 @@ select is(pg_temp.apps_in(pg_temp.d('goodparts'), 'analytics_ids'), '{}'::text[]
 select ok(pg_temp.d('goodparts') ?& array['account', 'profile', 'rights_requests', 'format', 'format_version'],
   'the account sections stay whole');
 select is(array(select k from jsonb_object_keys(pg_temp.d('goodparts_sealed')) k
-                 where private.export_section_class(k) in ('becomingone', 'shanks', 'simplerituals')),
+                 where private.export_section_class(k) in ('becomingone', 'meditation', 'simplerituals')),
   '{}'::text[], 'export_account_data_sealed(): a goodparts token receives no other app''s section');
 select ok(jsonb_array_length(pg_temp.d('goodparts_sealed') -> 'entries') = 1
           and pg_temp.d('goodparts_sealed') ->> 'scope' = 'goodparts',
@@ -138,31 +138,31 @@ select ok(jsonb_array_length(pg_temp.d('goodparts_sealed') -> 'entries') = 1
 -- ---- D. The other apps ----------------------------------------------------------------------------
 select is(
   (select coalesce(array_agg(l || ':' || k order by l, k), '{}')
-     from unnest(array['becomingone', 'shanks', 'simplerituals', 'roster', 'roster_sealed']) l,
+     from unnest(array['becomingone', 'meditation', 'simplerituals', 'roster', 'roster_sealed']) l,
           jsonb_object_keys(pg_temp.d(l)) k
     where private.export_section_class(k) = 'goodparts'),
   '{}'::text[],
-  'a becomingone, shanks, simplerituals or roster token receives no GoodParts section (both exports)');
+  'a becomingone, meditation, simplerituals or roster token receives no GoodParts section (both exports)');
 select is(
   (select coalesce(array_agg(l || ':' || (pg_temp.d(l) ->> 'scope') order by l), '{}')
-     from unnest(array['becomingone', 'shanks', 'simplerituals', 'roster']) l
+     from unnest(array['becomingone', 'meditation', 'simplerituals', 'roster']) l
     where pg_temp.d(l) ->> 'scope' is distinct from l),
   '{}'::text[], 'each export says which app it is scoped to');
 select is(pg_temp.sections_of(pg_temp.d('becomingone'), 'becomingone'), array['meditation_sessions', 'reflections'],
   'becomingone keeps its own sections');
-select is(pg_temp.sections_of(pg_temp.d('becomingone'), 'shanks') || pg_temp.sections_of(pg_temp.d('becomingone'), 'simplerituals'),
+select is(pg_temp.sections_of(pg_temp.d('becomingone'), 'meditation') || pg_temp.sections_of(pg_temp.d('becomingone'), 'simplerituals'),
   '{}'::text[], 'and no App B or Simple Rituals section');
-select is(pg_temp.sections_of(pg_temp.d('shanks'), 'shanks'), array['shanks_meditation_sessions', 'shanks_reflections'],
-  'shanks keeps its own sections');
-select is(pg_temp.sections_of(pg_temp.d('shanks'), 'becomingone'), '{}'::text[], 'and no BecomingOne section');
+select is(pg_temp.sections_of(pg_temp.d('meditation'), 'meditation'), array['meditation_meditation_sessions', 'meditation_reflections'],
+  'meditation keeps its own sections');
+select is(pg_temp.sections_of(pg_temp.d('meditation'), 'becomingone'), '{}'::text[], 'and no BecomingOne section');
 select is(pg_temp.sections_of(pg_temp.d('simplerituals'), 'simplerituals'), array['simplerituals'],
   'simplerituals keeps its section');
 select is(jsonb_array_length(pg_temp.d('simplerituals') -> 'simplerituals' -> 'rituals'), 1,
   'with its rituals');
 select is(pg_temp.apps_in(pg_temp.d('becomingone'), 'consents'), array['becomingone'],
   'becomingone gets only its own consents');
-select is(pg_temp.apps_in(pg_temp.d('shanks'), 'consents'), array['shanks'],
-  'shanks gets only its own consents');
+select is(pg_temp.apps_in(pg_temp.d('meditation'), 'consents'), array['meditation'],
+  'meditation gets only its own consents');
 select is(pg_temp.apps_in(pg_temp.d('roster'), 'consents'), '{}'::text[],
   'roster gets no other app''s consent');
 select is(pg_temp.apps_in(pg_temp.d('roster'), 'analytics_ids'), array['roster'],

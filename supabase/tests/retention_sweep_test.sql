@@ -156,10 +156,10 @@ select pg_temp.account(32, interval '12 months');
 select pg_temp.account(n, interval '13 months') from generate_series(70, 81) n;
 insert into public.reflections (user_id, lesson_id, body, created_at)
 values (pg_temp.u(70), 'l1', '', now() - interval '1 day');
-insert into public.shanks_meditation_sessions
+insert into public.meditation_meditation_sessions
   (user_id, lesson_id, duration_seconds, completed, client_session_id, created_at)
 values (pg_temp.u(71), 'l1', 60, true, 's71', now() - interval '1 day');
-insert into public.shanks_reflections (user_id, lesson_id, body, created_at)
+insert into public.meditation_reflections (user_id, lesson_id, body, created_at)
 values (pg_temp.u(72), 'l1', '', now() - interval '1 day');
 insert into public.security_notices (title, body, created_by, published_at, published_by)
 values ('Notice 898', 'Synthetic.', 'op', now() - interval '2 days', 'op');
@@ -567,7 +567,7 @@ insert into _not_signals values
   ('public.account_retention_holds', 'its own exclusion (hold), not a signal'),
   ('public.person_delete_fences', 'written when the account deletes a person (GOO-1041), in-flight fences swept after a day, linked ones kept with their entry; not counted as use'),
   ('public.resynthesis_owed', 'written by the worker when a collection withdrawal drops a rebuild (GOO-1048); not the account''s use'),
-  ('public.shanks_content_reviewers', 'the operator''s reviewer list, not a signal of use; a reviewer account that goes inactive and anonymous is swept like any other'),
+  ('public.meditation_content_reviewers', 'the operator''s reviewer list, not a signal of use; a reviewer account that goes inactive and anonymous is swept like any other'),
   ('public.app_analytics_ids', 'written by an RPC only (analytics_identity, GOO-1017); it needs a live access token, whose refresh auth.sessions records'),
   ('public.claimed_analytics_ids', 'names a claim destination, a signed-in account the sweep never selects'),
   ('public.claimed_revenuecat_customers', 'names a claim destination, a signed-in account the sweep never selects'),

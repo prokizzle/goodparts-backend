@@ -72,7 +72,7 @@ create table if not exists public.consent_disclosures (
       check (kind in ('collection', 'sharing', 'sms_verification')),
   app text not null
     constraint consent_disclosures_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   version text not null
     constraint consent_disclosures_version_check check (length(version) between 1 and 64),
   -- Lowercase hex sha256 of the exact UTF-8 text shown. A disclosure edited without a version
@@ -124,7 +124,7 @@ create table if not exists public.consents (
     constraint consents_kind_check check (kind in ('collection', 'sharing', 'sms_verification')),
   app text not null default 'goodparts'
     constraint consents_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   version text not null,
   -- What the client attested it showed; equal to the registry's text_sha256 when present.
   disclosure_sha256 text
@@ -382,7 +382,7 @@ begin
   if p_kind is null or p_kind not in ('collection', 'sharing', 'sms_verification') then
     raise exception 'unknown_consent_kind' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_consent_app' using errcode = '22023';
   end if;
 

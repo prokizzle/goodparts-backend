@@ -47,7 +47,7 @@ set statement_timeout = '60s';
 
 alter table public.consent_disclosures
   drop constraint if exists consent_disclosures_app_check,
-  add constraint consent_disclosures_app_check check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  add constraint consent_disclosures_app_check check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.consent_disclosures
   -- squawk-ignore constraint-missing-not-valid
@@ -55,7 +55,7 @@ alter table public.consent_disclosures
 
 alter table public.consents
   drop constraint if exists consents_app_check,
-  add constraint consents_app_check check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  add constraint consents_app_check check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.consents
   -- squawk-ignore constraint-missing-not-valid
@@ -63,7 +63,7 @@ alter table public.consents
 
 alter table public.security_notices
   drop constraint if exists security_notices_app_check,
-  add constraint security_notices_app_check check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  add constraint security_notices_app_check check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.security_notices
   -- squawk-ignore constraint-missing-not-valid
@@ -71,7 +71,7 @@ alter table public.security_notices
 
 alter table public.processing_withdrawals
   drop constraint if exists processing_withdrawals_app_check,
-  add constraint processing_withdrawals_app_check check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  add constraint processing_withdrawals_app_check check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.processing_withdrawals
   -- squawk-ignore constraint-missing-not-valid
@@ -79,7 +79,7 @@ alter table public.processing_withdrawals
 
 alter table public.rights_request_withdrawal_history
   drop constraint if exists rights_request_withdrawal_history_app_check,
-  add constraint rights_request_withdrawal_history_app_check check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  add constraint rights_request_withdrawal_history_app_check check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.rights_request_withdrawal_history
   -- squawk-ignore constraint-missing-not-valid
@@ -108,8 +108,8 @@ revoke all on function public.delete_app_data_roster(uuid) from public, anon, au
 
 do $rewrite$
 declare
-  c_old constant text := $q$p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals')$q$;
-  c_new constant text := $q$p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster')$q$;
+  c_old constant text := $q$p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals')$q$;
+  c_new constant text := $q$p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster')$q$;
   c_case_old constant text := $q$    when 'simplerituals' then public.delete_app_data_simplerituals(v_uid)
 $q$;
   c_case_new constant text := $q$    when 'simplerituals' then public.delete_app_data_simplerituals(v_uid)

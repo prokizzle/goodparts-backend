@@ -21,11 +21,11 @@
 --     per account and covers neither the destination's own work nor the work this claim moves
 --     onto it; the next confirming pass re-measures the merged account.
 --   * in step 3: meditation_sessions is unique (user_id, client_session_id), like the
---     shanks_meditation_sessions copy GOO-827 handled. The anonymous duplicate of a session the
+--     meditation_meditation_sessions copy GOO-827 handled. The anonymous duplicate of a session the
 --     destination already holds is dropped before the re-own, so the claim no longer fails 23505.
 --
 -- claim_anonymous_data is restated in full from its newest definition,
--- 20260930000005_claim_carries_shanks_history.sql (no later migration restates it), copied from
+-- 20260930000005_claim_carries_meditation_history.sql (no later migration restates it), copied from
 -- that file with only the GOO-829 lines added. On a local stack with every earlier migration
 -- applied, pg_get_functiondef before this migration (md5 26574b12bfd64bebd53e71a6d38cc0ea) and
 -- after it (md5 081653fbfd7c74adb29434e79dfdb692) differ by added lines only, exactly these.
@@ -525,7 +525,7 @@ begin
   update public.insights             set user_id = v_uid where user_id = v_anon;
   update public.llm_calls            set user_id = v_uid where user_id = v_anon;
   -- GOO-829: meditation_sessions is unique (user_id, client_session_id), the client's idempotency
-  -- key, exactly as its Shanks copy below is. The plain re-own failed the whole claim on 23505
+  -- key, exactly as its Meditation copy below is. The plain re-own failed the whole claim on 23505
   -- whenever both accounts held the same session. A session the destination already holds under
   -- the same key is the same session, so the anonymous copy is dropped first, as the client's
   -- upsert (ignoreDuplicates) would have, and the destination's row stands.
@@ -574,17 +574,17 @@ begin
   update public.prompts              set user_id = v_uid where user_id = v_anon;
   update public.rc_webhook_events    set user_id = v_uid where user_id = v_anon;
   update public.reflections          set user_id = v_uid where user_id = v_anon;
-  -- GOO-827: Shanks Awareness history (20260913000002). Both tables cascade from auth.users, so
-  -- left here they were deleted with the anonymous account below. shanks_meditation_sessions is
+  -- GOO-827: Meditation Awareness history (20260913000002). Both tables cascade from auth.users, so
+  -- left here they were deleted with the anonymous account below. meditation_meditation_sessions is
   -- unique (user_id, client_session_id), the client's idempotency key: a session the destination
   -- already holds under the same key is the same session, so the anonymous copy is dropped first,
   -- as the client's upsert (ignoreDuplicates) would have, rather than failing the claim on 23505.
-  delete from public.shanks_meditation_sessions a
+  delete from public.meditation_meditation_sessions a
    where a.user_id = v_anon
-     and exists (select 1 from public.shanks_meditation_sessions t
+     and exists (select 1 from public.meditation_meditation_sessions t
                   where t.user_id = v_uid and t.client_session_id = a.client_session_id);
-  update public.shanks_meditation_sessions set user_id = v_uid where user_id = v_anon;
-  update public.shanks_reflections         set user_id = v_uid where user_id = v_anon;
+  update public.meditation_meditation_sessions set user_id = v_uid where user_id = v_anon;
+  update public.meditation_reflections         set user_id = v_uid where user_id = v_anon;
   -- parts_knowledge_base allows a NULL user_id for the shared corpus; only the
   -- anonymous account's own rows move.
   update public.parts_knowledge_base set user_id = v_uid where user_id = v_anon;

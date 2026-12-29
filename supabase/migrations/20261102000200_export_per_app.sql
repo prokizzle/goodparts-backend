@@ -2,7 +2,7 @@
 --
 -- WHY. export_account_data() and export_account_data_sealed() are SECURITY DEFINER and select by
 -- auth.uid(), so GOO-854's app-scope policies never applied to them. A token bound to any app got
--- the whole account: a BecomingOne, Shanks, Simple Rituals or Roster sign-in received the GoodParts
+-- the whole account: a BecomingOne, Meditation, Simple Rituals or Roster sign-in received the GoodParts
 -- journal, and a GoodParts sign-in received every meditation app's rows. Under decision 037 one app
 -- must not learn that the person uses another. Nick decided on 2026-11-02 that the export is
 -- per app, every app included.
@@ -96,7 +96,7 @@ as $$
                        'analysis_providers')
       then 'goodparts'
     when p_section in ('reflections', 'meditation_sessions') then 'becomingone'
-    when p_section in ('shanks_reflections', 'shanks_meditation_sessions') then 'shanks'
+    when p_section in ('meditation_reflections', 'meditation_meditation_sessions') then 'meditation'
     when p_section = 'simplerituals' then 'simplerituals'
   end
 $$;

@@ -90,7 +90,7 @@ select set_eq(
        -- BecomingOne and App B: shared catalogs are read-only. BecomingOne's per-user tables
        -- take direct client DML by design (20260622000001): DELETE is table-level, INSERT and
        -- UPDATE column-scoped (asserted below). App B's keep SELECT and DELETE only, for export,
-       -- counts, delete and claim; …_shanks_practice_writes_revoked.sql revoked INSERT and UPDATE.
+       -- counts, delete and claim; …_meditation_practice_writes_revoked.sql revoked INSERT and UPDATE.
        ('meditations',                'authenticated', 'SELECT'),
        ('chunks',                     'authenticated', 'SELECT'),
        ('courses',                    'authenticated', 'SELECT'),
@@ -98,15 +98,15 @@ select set_eq(
        ('reflections',                'authenticated', 'DELETE'),
        ('meditation_sessions',        'authenticated', 'SELECT'),
        ('meditation_sessions',        'authenticated', 'DELETE'),
-       ('shanks_meditations',         'authenticated', 'SELECT'),
-       ('shanks_chunks',              'authenticated', 'SELECT'),
-       ('shanks_courses',             'authenticated', 'SELECT'),
-       ('shanks_course_sessions',     'authenticated', 'SELECT'),
-       ('shanks_talks',               'authenticated', 'SELECT'),
-       ('shanks_reflections',         'authenticated', 'SELECT'),
-       ('shanks_reflections',         'authenticated', 'DELETE'),
-       ('shanks_meditation_sessions', 'authenticated', 'SELECT'),
-       ('shanks_meditation_sessions', 'authenticated', 'DELETE')
+       ('meditation_meditations',         'authenticated', 'SELECT'),
+       ('meditation_chunks',              'authenticated', 'SELECT'),
+       ('meditation_courses',             'authenticated', 'SELECT'),
+       ('meditation_course_sessions',     'authenticated', 'SELECT'),
+       ('meditation_talks',               'authenticated', 'SELECT'),
+       ('meditation_reflections',         'authenticated', 'SELECT'),
+       ('meditation_reflections',         'authenticated', 'DELETE'),
+       ('meditation_meditation_sessions', 'authenticated', 'SELECT'),
+       ('meditation_meditation_sessions', 'authenticated', 'DELETE')
        -- Deliberately absent, and the reason this file exists: every verb on rate_limits,
        -- parts_knowledge_base, pipeline_jobs, rc_webhook_events, llm_calls,
        -- worker_job_runs and its worker_job_stats view (GOO-971),
@@ -147,9 +147,9 @@ select set_eq(
        ('profiles', 'notifications_enabled', 'authenticated', 'UPDATE'),
        ('profiles', 'time_zone',             'authenticated', 'UPDATE')
        -- BecomingOne and App B hold none. Their practice data stays on the phone: App B since the practice-writes revoke
-       -- (…_shanks_practice_writes_revoked.sql), BecomingOne since goodparts-eg0
+       -- (…_meditation_practice_writes_revoked.sql), BecomingOne since goodparts-eg0
        -- (…_becomingone_practice_writes_revoked.sql). No client inserts or updates reflections,
-       -- meditation_sessions, shanks_reflections or shanks_meditation_sessions.
+       -- meditation_sessions, meditation_reflections or meditation_meditation_sessions.
   $$,
   'the client roles hold exactly the column privileges the product needs, and no others'
 );
@@ -550,31 +550,31 @@ select set_eq(
        ('reflections',                'reflections_app_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
        ('reflections',                'reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
        ('reflections',                'reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_chunks',              'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_chunks', 'shanks_chunks_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_chunks', 'shanks_chunks_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_courses',             'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_courses', 'shanks_courses_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_courses', 'shanks_courses_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_course_sessions',     'course_sessions_read',                 'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_course_sessions', 'shanks_course_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_course_sessions', 'shanks_course_sessions_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_talks',               'talks_read',                           'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_talks', 'shanks_talks_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_talks', 'shanks_talks_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_owner_all', 'ALL', 'authenticated', 'PERMISSIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_app_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditations',         'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
-       ('shanks_meditations', 'shanks_meditations_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_meditations', 'shanks_meditations_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_reflections',         'shanks_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
-       ('shanks_reflections',         'shanks_reflections_no_oauth_client',   'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_reflections',         'shanks_reflections_app_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_reflections',         'shanks_reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
-       ('shanks_reflections',         'shanks_reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE')
+       ('meditation_chunks',              'chunks_read',                          'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('meditation_chunks', 'meditation_chunks_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_chunks', 'meditation_chunks_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_courses',             'courses_read',                         'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('meditation_courses', 'meditation_courses_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_courses', 'meditation_courses_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_course_sessions',     'course_sessions_read',                 'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('meditation_course_sessions', 'meditation_course_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_course_sessions', 'meditation_course_sessions_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_talks',               'talks_read',                           'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('meditation_talks', 'meditation_talks_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_talks', 'meditation_talks_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_owner_all', 'ALL', 'authenticated', 'PERMISSIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_app_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditations',         'meditations_read',                     'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('meditation_meditations', 'meditation_meditations_no_oauth_client', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_meditations', 'meditation_meditations_tenant_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_reflections',         'meditation_reflections_owner_all',         'ALL', 'authenticated', 'PERMISSIVE'),
+       ('meditation_reflections',         'meditation_reflections_no_oauth_client',   'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_reflections',         'meditation_reflections_app_scope', 'ALL', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_reflections',         'meditation_reflections_insert_collection_withdrawn', 'INSERT', 'authenticated', 'RESTRICTIVE'),
+       ('meditation_reflections',         'meditation_reflections_update_collection_withdrawn', 'UPDATE', 'authenticated', 'RESTRICTIVE')
   $$,
   'public carries exactly the policies the migrations create, and no others'
 );
@@ -594,7 +594,7 @@ select set_eq(
        ('objects', 'entry-audio: update own prefix', 'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: delete own prefix', 'DELETE', 'authenticated', 'PERMISSIVE'),
        -- App B audio is readable where a catalog row the reader can read names it.
-       ('objects', 'shanks-content: read catalog audio', 'SELECT', 'authenticated', 'PERMISSIVE'),
+       ('objects', 'meditation-content: read catalog audio', 'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE'),
        -- GOO-1170: a token whose auth.sessions row is gone (signed out, account deleted) is refused
        -- on every bucket (storage_session_live_test.sql).

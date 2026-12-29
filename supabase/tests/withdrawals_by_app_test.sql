@@ -146,7 +146,7 @@ select ok(not public.has_withdrawn_processing('a8360000-0000-0000-0000-000000000
   'has_withdrawn_processing(uid, scope) is GoodParts'': a BecomingOne withdrawal does not answer it');
 select ok(public.has_withdrawn_processing('a8360000-0000-0000-0000-000000000001', 'collection', 'becomingone'),
   'has_withdrawn_processing(uid, scope, app) answers for the app named');
-select ok(not public.has_withdrawn_processing('a8360000-0000-0000-0000-000000000001', 'collection', 'shanks'),
+select ok(not public.has_withdrawn_processing('a8360000-0000-0000-0000-000000000001', 'collection', 'meditation'),
   'and not for another app');
 select throws_ok(
   $$ select public.has_withdrawn_processing('a8360000-0000-0000-0000-000000000001', 'collection', 'nope') $$,
@@ -176,7 +176,7 @@ select lives_ok(
 select is((select count(*)::int from public.reflections where id = 'b8360000-0000-0000-0000-000000000002'),
   0, 'and the delete took effect');
 -- No client writes App B tables since the practice-writes revoke, so App B's side is read from its own predicate.
-select ok(not public.processing_withdrawn_for_me('collection', 'shanks'),
+select ok(not public.processing_withdrawn_for_me('collection', 'meditation'),
   'BecomingOne''s withdrawal is not App B''s');
 
 -- Now GoodParts, through the one-argument signature shipped bundles call.
@@ -257,12 +257,12 @@ select pg_temp.as_user('a8360000-0000-0000-0000-000000000002');
 create temporary table _all on commit drop as
   select * from public.withdraw_processing_all_apps('collection');
 select set_eq($$ select app from _all $$,
-  $$ values ('goodparts'), ('becomingone'), ('shanks'), ('simplerituals') $$,
+  $$ values ('goodparts'), ('becomingone'), ('meditation'), ('simplerituals') $$,
   'withdraw_processing_all_apps returns one row per registry app');
 select is((select count(*)::int from public.withdraw_processing_all_apps('collection')), 4,
   'and is idempotent');
 select throws_ok(
-  $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
+  $$ insert into public.meditation_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('s1', 60, 's-836-2') $$,
   '42501', null, 'an App B session is refused under a company-wide withdrawal (and by the practice-writes revoke)');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('l1', 'x') $$,
@@ -290,12 +290,12 @@ select throws_ok(
 select isnt(
   public.operator_withdraw_account_processing(
     p_uid => 'a8360000-0000-0000-0000-000000000003', p_scope => 'optional_sharing',
-    p_note => 'ticket 836-a', p_requested_at => now() - interval '2 days', p_app => 'shanks'),
+    p_note => 'ticket 836-a', p_requested_at => now() - interval '2 days', p_app => 'meditation'),
   null, 'the operator records a withdrawal for one app');
 select results_eq(
   $$ select app, scope, requested_by, note from public.processing_withdrawals
       where user_id = 'a8360000-0000-0000-0000-000000000003' $$,
-  $$ values ('shanks'::text, 'optional_sharing'::text, 'operator'::text, 'ticket 836-a'::text) $$,
+  $$ values ('meditation'::text, 'optional_sharing'::text, 'operator'::text, 'ticket 836-a'::text) $$,
   'a named app writes that app alone');
 select lives_ok(
   $$ select public.operator_withdraw_account_processing(
@@ -308,7 +308,7 @@ select results_eq(
       order by app $$,
   $$ values ('becomingone'::text, (now() - interval '5 days')::date, 'ticket 836-b'::text),
             ('goodparts', (now() - interval '5 days')::date, 'ticket 836-b'),
-            ('shanks', (now() - interval '5 days')::date, 'ticket 836-a'),
+            ('meditation', (now() - interval '5 days')::date, 'ticket 836-a'),
             ('simplerituals', (now() - interval '5 days')::date, 'ticket 836-b') $$,
   'all fans out to every app; the earlier receipt wins per app and an existing note is kept');
 select lives_ok(
@@ -557,13 +557,13 @@ select is(
 -- ---------------------------------------------------------------------------
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000010');
-select public.withdraw_account_processing('collection', 'shanks');
+select public.withdraw_account_processing('collection', 'meditation');
 select lives_ok($$ select public.delete_account() $$, 'the account is deleted');
 reset role;
 select results_eq(
   $$ select app, scope from public.rights_request_withdrawal_history
       where account_uid = 'a8360000-0000-0000-0000-000000000010' $$,
-  $$ values ('shanks'::text, 'collection'::text) $$,
+  $$ values ('meditation'::text, 'collection'::text) $$,
   'the retained history names the app');
 select is(
   (select column_default from information_schema.columns
@@ -576,10 +576,10 @@ select is(
 -- ---------------------------------------------------------------------------
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000002');
-select ok(public.processing_withdrawn_for_me('collection', 'shanks'),
+select ok(public.processing_withdrawn_for_me('collection', 'meditation'),
   'processing_withdrawn_for_me answers for the session''s own account');
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000004');
-select ok(not public.processing_withdrawn_for_me('collection', 'shanks'),
+select ok(not public.processing_withdrawn_for_me('collection', 'meditation'),
   'and for another session, about that session''s account');
 select throws_ok($$ select public.processing_withdrawn_for_me('collection', 'nope') $$,
   '22023', 'unknown_withdrawal_app', 'it refuses an unknown app');
@@ -592,10 +592,10 @@ select set_eq(
        ('reflections', 'reflections_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE'),
        ('meditation_sessions', 'meditation_sessions_insert_collection_withdrawn', 'INSERT', 'RESTRICTIVE'),
        ('meditation_sessions', 'meditation_sessions_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE'),
-       ('shanks_reflections', 'shanks_reflections_insert_collection_withdrawn', 'INSERT', 'RESTRICTIVE'),
-       ('shanks_reflections', 'shanks_reflections_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_insert_collection_withdrawn', 'INSERT', 'RESTRICTIVE'),
-       ('shanks_meditation_sessions', 'shanks_meditation_sessions_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE') $$,
+       ('meditation_reflections', 'meditation_reflections_insert_collection_withdrawn', 'INSERT', 'RESTRICTIVE'),
+       ('meditation_reflections', 'meditation_reflections_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_insert_collection_withdrawn', 'INSERT', 'RESTRICTIVE'),
+       ('meditation_meditation_sessions', 'meditation_meditation_sessions_update_collection_withdrawn', 'UPDATE', 'RESTRICTIVE') $$,
   'each meditation table refuses INSERT and UPDATE through a restrictive policy');
 
 select set_eq(
@@ -606,8 +606,8 @@ select set_eq(
   $$ values
        ('reflections', 'INSERT', 'becomingone'), ('reflections', 'UPDATE', 'becomingone'),
        ('meditation_sessions', 'INSERT', 'becomingone'), ('meditation_sessions', 'UPDATE', 'becomingone'),
-       ('shanks_reflections', 'INSERT', 'shanks'), ('shanks_reflections', 'UPDATE', 'shanks'),
-       ('shanks_meditation_sessions', 'INSERT', 'shanks'), ('shanks_meditation_sessions', 'UPDATE', 'shanks') $$,
+       ('meditation_reflections', 'INSERT', 'meditation'), ('meditation_reflections', 'UPDATE', 'meditation'),
+       ('meditation_meditation_sessions', 'INSERT', 'meditation'), ('meditation_meditation_sessions', 'UPDATE', 'meditation') $$,
   'each policy''s WITH CHECK reads collection in its own table''s app');
 
 -- ---------------------------------------------------------------------------
@@ -616,26 +616,26 @@ select set_eq(
 -- Rows written before the withdrawal, for the UPDATE checks. The App B rows are seeded by the
 -- server: no client writes them since the practice-writes revoke, so the App B refusals below hold twice over (the
 -- withdrawal policy, and no INSERT or UPDATE grant).
-insert into public.shanks_reflections (user_id, lesson_id, body)
+insert into public.meditation_reflections (user_id, lesson_id, body)
 values ('a8360000-0000-0000-0000-000000000011', 's11', 'before');
-insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+insert into public.meditation_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
 values ('a8360000-0000-0000-0000-000000000011', 's11', 60, 's-836-11');
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000011');
-select isnt(public.withdraw_account_processing('collection', 'shanks'), null,
+select isnt(public.withdraw_account_processing('collection', 'meditation'), null,
   'an App B-only collection withdrawal is recorded');
 select throws_ok(
-  $$ insert into public.shanks_reflections (lesson_id, body) values ('s12', 'after') $$,
+  $$ insert into public.meditation_reflections (lesson_id, body) values ('s12', 'after') $$,
   '42501', null, 'an App B reflection is refused while App B''s collection is withdrawn');
 select throws_ok(
-  $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
+  $$ insert into public.meditation_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('s12', 60, 's-836-12') $$,
   '42501', null, 'an App B session is refused too');
 select throws_ok(
-  $$ update public.shanks_reflections set body = 'edited' where lesson_id = 's11' $$,
+  $$ update public.meditation_reflections set body = 'edited' where lesson_id = 's11' $$,
   '42501', null, 'editing an App B reflection is refused');
 select throws_ok(
-  $$ update public.shanks_meditation_sessions set duration_seconds = 90 where client_session_id = 's-836-11' $$,
+  $$ update public.meditation_meditation_sessions set duration_seconds = 90 where client_session_id = 's-836-11' $$,
   '42501', null, 'editing an App B session is refused');
 -- No client writes BecomingOne tables either since goodparts-eg0, so BecomingOne's side is read
 -- from its own predicate, as App B's is in section 5.

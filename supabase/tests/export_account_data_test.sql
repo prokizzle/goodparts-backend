@@ -82,10 +82,10 @@ begin
     values ((id_ || '16')::uuid, v_uid, 'lesson-1', label || ' bo reflection');
   insert into public.meditation_sessions (id, user_id, lesson_id, duration_seconds, client_session_id)
     values ((id_ || '17')::uuid, v_uid, 'lesson-1', 300, label || '-bo-session');
-  insert into public.shanks_reflections (id, user_id, lesson_id, body)
-    values ((id_ || '18')::uuid, v_uid, 'lesson-1', label || ' shanks reflection');
-  insert into public.shanks_meditation_sessions (id, user_id, lesson_id, duration_seconds, client_session_id)
-    values ((id_ || '19')::uuid, v_uid, 'lesson-1', 300, label || '-shanks-session');
+  insert into public.meditation_reflections (id, user_id, lesson_id, body)
+    values ((id_ || '18')::uuid, v_uid, 'lesson-1', label || ' meditation reflection');
+  insert into public.meditation_meditation_sessions (id, user_id, lesson_id, duration_seconds, client_session_id)
+    values ((id_ || '19')::uuid, v_uid, 'lesson-1', 300, label || '-meditation-session');
   insert into public.processing_withdrawals (user_id, scope, requested_by, note)
     values (v_uid, 'optional_sharing', 'operator', label || ' operator note');
   -- Through C2's writer, with the operator fields a request carries: a note and the operator.
@@ -101,7 +101,7 @@ begin
   -- legal_notice_contact_test.sql's concern, and a second consent row would move the ledger count.
   insert into private.notice_contacts (user_id, app, email, consent_id)
     values (v_uid, 'goodparts', label || '-notices@test.dev', v_consent);
-  insert into public.app_analytics_ids (user_id, app, analytics_id) values (v_uid, 'shanks', (id_ || '21')::uuid);
+  insert into public.app_analytics_ids (user_id, app, analytics_id) values (v_uid, 'meditation', (id_ || '21')::uuid);
 end;
 $$;
 
@@ -141,8 +141,8 @@ select set_eq(
             ('persons'), ('part_relationships'), ('part_relationship_evidence'), ('part_merge_history'), ('part_depth_consents'),
             ('part_visits'), ('part_suggestions'), ('insights'), ('insight_entries'),
             ('insight_parts'), ('prompts'), ('forecast'), ('memory'), ('parts_knowledge_base'),
-            ('reflections'), ('meditation_sessions'), ('shanks_reflections'),
-            ('shanks_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
+            ('reflections'), ('meditation_sessions'), ('meditation_reflections'),
+            ('meditation_meditation_sessions'), ('processing_withdrawals'), ('rights_requests'),
             ('security_notice_acks'), ('simplerituals'), ('consents'), ('analytics_ids'),
             ('seed_prompt_request'), ('mcp_disclosures'), ('analysis_providers'), ('notice_contact') $$,
   'the export has the account, the profile and every exported table, and nothing else');

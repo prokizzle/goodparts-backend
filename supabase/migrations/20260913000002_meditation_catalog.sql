@@ -1,15 +1,15 @@
 set lock_timeout = '5s';
 set statement_timeout = '60s';
 
--- Shanks Awareness Training — content tables (shared, read-only) + per-user shanks_reflections and
--- shanks_meditation_sessions (RLS owner policies, column locks, idempotency, Realtime).
--- Shanks Awareness Training does NO async/LLM compute: no worker, no pgmq, no gating RPC.
+-- Meditation — content tables (shared, read-only) + per-user meditation_reflections and
+-- meditation_meditation_sessions (RLS owner policies, column locks, idempotency, Realtime).
+-- Meditation does NO async/LLM compute: no worker, no pgmq, no gating RPC.
 -- Mirrors the owner-RLS + column-lock pattern from 20260621000001_init_schema.sql.
 
 -- ---------------------------------------------------------------------------
 -- Content tables (shared catalog, read-only to clients). Server-managed.
 -- ---------------------------------------------------------------------------
-create table public.shanks_meditations (
+create table public.meditation_meditations (
   id           text primary key,
   title        text not null,
   theme        text,
@@ -23,18 +23,18 @@ create table public.shanks_meditations (
   ambient_label text
 );
 
-create table public.shanks_chunks (
+create table public.meditation_chunks (
   id            text primary key,
-  meditation_id text references public.shanks_meditations(id) on delete cascade,
+  meditation_id text references public.meditation_meditations(id) on delete cascade,
   order_index   integer not null,
   function      text not null check (function in ('intro','body','rescue','closing')),
   text          text,
   audio_url     text not null,
   duration      integer not null
 );
-create index shanks_chunks_meditation_order_idx on public.shanks_chunks (meditation_id, order_index);
+create index meditation_chunks_meditation_order_idx on public.meditation_chunks (meditation_id, order_index);
 
-create table public.shanks_courses (
+create table public.meditation_courses (
   id             text primary key,
   title          text not null,
   meditation_ids text[] not null default '{}',
@@ -50,7 +50,7 @@ create table public.shanks_courses (
 -- ---------------------------------------------------------------------------
 -- Per-user tables use bare `create table` (owned here, run once via the migration
 -- ledger); only the shared content tables above use `if not exists`.
-create table public.shanks_reflections (
+create table public.meditation_reflections (
   id         uuid primary key default gen_random_uuid(),
   user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
   lesson_id  text not null,
@@ -58,10 +58,10 @@ create table public.shanks_reflections (
   moods      text[] not null default '{}',
   created_at timestamptz not null default now()
 );
-create index shanks_reflections_user_created_idx on public.shanks_reflections (user_id, created_at desc);
-create index shanks_reflections_user_lesson_idx  on public.shanks_reflections (user_id, lesson_id);
+create index meditation_reflections_user_created_idx on public.meditation_reflections (user_id, created_at desc);
+create index meditation_reflections_user_lesson_idx  on public.meditation_reflections (user_id, lesson_id);
 
-create table public.shanks_meditation_sessions (
+create table public.meditation_meditation_sessions (
   id                uuid primary key default gen_random_uuid(),
   user_id           uuid not null default auth.uid() references auth.users(id) on delete cascade,
   lesson_id         text not null,
@@ -71,28 +71,28 @@ create table public.shanks_meditation_sessions (
   created_at        timestamptz not null default now(),
   unique (user_id, client_session_id)
 );
-create index shanks_meditation_sessions_user_created_idx on public.shanks_meditation_sessions (user_id, created_at desc);
+create index meditation_meditation_sessions_user_created_idx on public.meditation_meditation_sessions (user_id, created_at desc);
 
 -- ---------------------------------------------------------------------------
 -- Row Level Security
 -- ---------------------------------------------------------------------------
-alter table public.shanks_meditations          enable row level security;
-alter table public.shanks_chunks               enable row level security;
-alter table public.shanks_courses              enable row level security;
-alter table public.shanks_reflections          enable row level security;
-alter table public.shanks_meditation_sessions  enable row level security;
+alter table public.meditation_meditations          enable row level security;
+alter table public.meditation_chunks               enable row level security;
+alter table public.meditation_courses              enable row level security;
+alter table public.meditation_reflections          enable row level security;
+alter table public.meditation_meditation_sessions  enable row level security;
 
 -- Content tables: read-only to authenticated clients. No anon or write policy/grant.
-create policy meditations_read on public.shanks_meditations for select to authenticated using (true);
-create policy chunks_read      on public.shanks_chunks      for select to authenticated using (true);
-create policy courses_read     on public.shanks_courses     for select to authenticated using (true);
+create policy meditations_read on public.meditation_meditations for select to authenticated using (true);
+create policy chunks_read      on public.meditation_chunks      for select to authenticated using (true);
+create policy courses_read     on public.meditation_courses     for select to authenticated using (true);
 
 -- Owner read/write for per-user tables. (auth.uid() wrapped in a subselect so
 -- the planner caches it once per statement — Supabase RLS perf guidance.)
 do $$
 declare t text;
 begin
-  foreach t in array array['shanks_reflections','shanks_meditation_sessions'] loop
+  foreach t in array array['meditation_reflections','meditation_meditation_sessions'] loop
     execute format($f$
       create policy %1$I_owner_all on public.%1$I
         for all to authenticated
@@ -106,28 +106,28 @@ end $$;
 -- Base table privileges. Content tables are SELECT-only to authenticated clients;
 -- per-user tables get DML for authenticated (RLS restricts to owner rows).
 -- ---------------------------------------------------------------------------
-revoke all on public.shanks_meditations, public.shanks_chunks, public.shanks_courses,
-  public.shanks_reflections, public.shanks_meditation_sessions from anon, authenticated;
+revoke all on public.meditation_meditations, public.meditation_chunks, public.meditation_courses,
+  public.meditation_reflections, public.meditation_meditation_sessions from anon, authenticated;
 grant usage on schema public to authenticated;
-grant select on public.shanks_meditations, public.shanks_chunks, public.shanks_courses to authenticated;
-grant select, insert, update, delete on public.shanks_reflections, public.shanks_meditation_sessions to authenticated;
+grant select on public.meditation_meditations, public.meditation_chunks, public.meditation_courses to authenticated;
+grant select, insert, update, delete on public.meditation_reflections, public.meditation_meditation_sessions to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Column-level lock: clients may insert/update only content columns; identity
 -- (id, user_id), audit (created_at), and unique keys stay server/default-managed
 -- after insert. Must come AFTER the base grant so it narrows privileges.
 -- ---------------------------------------------------------------------------
-revoke insert on table public.shanks_reflections from authenticated;
-grant  insert (lesson_id, body, moods) on table public.shanks_reflections to authenticated;
-revoke update on table public.shanks_reflections from authenticated;
-grant  update (lesson_id, body, moods) on table public.shanks_reflections to authenticated;
+revoke insert on table public.meditation_reflections from authenticated;
+grant  insert (lesson_id, body, moods) on table public.meditation_reflections to authenticated;
+revoke update on table public.meditation_reflections from authenticated;
+grant  update (lesson_id, body, moods) on table public.meditation_reflections to authenticated;
 
-revoke insert on table public.shanks_meditation_sessions from authenticated;
+revoke insert on table public.meditation_meditation_sessions from authenticated;
 grant  insert (lesson_id, duration_seconds, completed, client_session_id)
-  on table public.shanks_meditation_sessions to authenticated;
-revoke update on table public.shanks_meditation_sessions from authenticated;
+  on table public.meditation_meditation_sessions to authenticated;
+revoke update on table public.meditation_meditation_sessions from authenticated;
 grant  update (lesson_id, duration_seconds, completed)
-  on table public.shanks_meditation_sessions to authenticated;
+  on table public.meditation_meditation_sessions to authenticated;
 
 -- ---------------------------------------------------------------------------
 -- Supabase Realtime — per-user tables only. RLS still applies (a user only
@@ -136,7 +136,7 @@ grant  update (lesson_id, duration_seconds, completed)
 do $$
 declare tbl text;
 begin
-  foreach tbl in array array['shanks_reflections','shanks_meditation_sessions'] loop
+  foreach tbl in array array['meditation_reflections','meditation_meditation_sessions'] loop
     if not exists (
       select 1 from pg_publication_tables
       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = tbl

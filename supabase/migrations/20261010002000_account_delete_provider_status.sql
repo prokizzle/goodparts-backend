@@ -58,7 +58,7 @@ set search_path = ''
 set statement_timeout = '60s'
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo937_live constant boolean := public.refuse_dead_connector();
   goo856_no_connector constant boolean := private.refuse_connector();
   v_uid uuid := auth.uid();

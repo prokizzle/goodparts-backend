@@ -1,6 +1,6 @@
 -- The account claim carries App B history across (GOO-827).
 --
--- shanks_reflections and shanks_meditation_sessions (20260913000002) both cascade from
+-- meditation_reflections and meditation_meditation_sessions (20260913000002) both cascade from
 -- auth.users. Before GOO-827 claim_anonymous_data re-owned the BecomingOne tables they copy
 -- (reflections, meditation_sessions) but not these two, so the delete of the anonymous user at
 -- the end of a claim erased that user's App B journal and practice log. This file guarantees:
@@ -21,7 +21,7 @@ values
   ('a8270000-0000-0000-0000-0000000000d1', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'dest827@test.dev', now(), now(), false);
 
-insert into public.shanks_reflections (id, user_id, lesson_id, body, moods)
+insert into public.meditation_reflections (id, user_id, lesson_id, body, moods)
 values
   ('b8270000-0000-0000-0000-0000000aa001', 'a8270000-0000-0000-0000-0000000000a1',
    'lesson-1', 'noticed the breath', array['calm']),
@@ -30,7 +30,7 @@ values
   ('b8270000-0000-0000-0000-0000000dd001', 'a8270000-0000-0000-0000-0000000000d1',
    'lesson-1', 'destination''s own', '{}');
 
-insert into public.shanks_meditation_sessions
+insert into public.meditation_meditation_sessions
   (id, user_id, lesson_id, duration_seconds, completed, client_session_id)
 values
   -- Only the anonymous account has this one: it moves.
@@ -58,37 +58,37 @@ select is(
   0, 'the anonymous account is deleted');
 
 select set_eq(
-  $$ select id from public.shanks_reflections where user_id = 'a8270000-0000-0000-0000-0000000000d1' $$,
+  $$ select id from public.meditation_reflections where user_id = 'a8270000-0000-0000-0000-0000000000d1' $$,
   $$ values ('b8270000-0000-0000-0000-0000000aa001'::uuid),
             ('b8270000-0000-0000-0000-0000000aa002'::uuid),
             ('b8270000-0000-0000-0000-0000000dd001'::uuid) $$,
   'every App B reflection now belongs to the destination and survived the deletion');
 
 select is(
-  (select body from public.shanks_reflections where id = 'b8270000-0000-0000-0000-0000000aa001'),
+  (select body from public.meditation_reflections where id = 'b8270000-0000-0000-0000-0000000aa001'),
   'noticed the breath', 'a moved reflection keeps its body');
 
 select is(
-  (select count(*)::int from public.shanks_reflections where user_id = 'a8270000-0000-0000-0000-0000000000a1'),
+  (select count(*)::int from public.meditation_reflections where user_id = 'a8270000-0000-0000-0000-0000000000a1'),
   0, 'no App B reflection is left on the anonymous uid');
 
 select set_eq(
-  $$ select id from public.shanks_meditation_sessions where user_id = 'a8270000-0000-0000-0000-0000000000d1' $$,
+  $$ select id from public.meditation_meditation_sessions where user_id = 'a8270000-0000-0000-0000-0000000000d1' $$,
   $$ values ('c8270000-0000-0000-0000-0000000aa001'::uuid),
             ('c8270000-0000-0000-0000-0000000dd002'::uuid) $$,
   'the anonymous-only session moved; the shared session is one row, the destination''s');
 
 select is(
-  (select duration_seconds from public.shanks_meditation_sessions
+  (select duration_seconds from public.meditation_meditation_sessions
     where user_id = 'a8270000-0000-0000-0000-0000000000d1' and client_session_id = 'sess-shared'),
   420, 'the destination''s copy of a shared session wins');
 
 select is(
-  (select duration_seconds from public.shanks_meditation_sessions where id = 'c8270000-0000-0000-0000-0000000aa001'),
+  (select duration_seconds from public.meditation_meditation_sessions where id = 'c8270000-0000-0000-0000-0000000aa001'),
   600, 'a moved session keeps its duration');
 
 select is(
-  (select count(*)::int from public.shanks_meditation_sessions where user_id = 'a8270000-0000-0000-0000-0000000000a1'),
+  (select count(*)::int from public.meditation_meditation_sessions where user_id = 'a8270000-0000-0000-0000-0000000000a1'),
   0, 'no App B session is left on the anonymous uid');
 
 select * from finish();

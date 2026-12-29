@@ -6,6 +6,7 @@ import {
   extractRejectionCodes,
   findDuplicateVersions,
   findMalformed,
+  findAdded,
   findOutOfOrder,
   findUntracked,
   parseBackfilledVersions,
@@ -624,4 +625,16 @@ test('compareToManifest FAILS when assert_letter_addressee gains a raise nobody 
   );
   const { missing } = compareToManifest(codesOf(withNewRaise), manifest);
   assert.deepEqual(missing, ['letter_addressee_archived (sqlstate 22023, raised in assert_letter_addressee)']);
+});
+
+test('findAdded skips a migration renamed in place (same version, old name gone)', () => {
+  const base = ['20260101000000_a.sql', '20260102000000_old_name.sql'];
+  const onDisk = ['20260101000000_a.sql', '20260102000000_new_name.sql', '20260103000000_b.sql'];
+  assert.deepEqual(findAdded(base, onDisk), ['20260103000000_b.sql']);
+});
+
+test('findAdded still reports a second file that reuses a version whose base file remains', () => {
+  const base = ['20260102000000_old_name.sql'];
+  const onDisk = ['20260102000000_old_name.sql', '20260102000000_other.sql'];
+  assert.deepEqual(findAdded(base, onDisk), ['20260102000000_other.sql']);
 });

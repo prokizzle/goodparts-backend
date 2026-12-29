@@ -116,7 +116,7 @@
 --     entries_letter_name_length (passes on NULL). part_visits_kind_shape requires only that a
 --     part visit has no label; it needs no widening.
 --   * parts_knowledge_base (shared corpus, plaintext by decision; its user-row CHECK is a
---     separate ticket), BecomingOne/Shanks reflections, app_simplerituals, profiles.display_name.
+--     separate ticket), BecomingOne/Meditation reflections, app_simplerituals, profiles.display_name.
 --
 -- CONSTRAINTS ON LATER STEPS (also in the data map, backend/context/decisions/031-data-map.md)
 --   * Step 14: rule B nulls every sealed value when claim_anonymous_data re-owns a row, so
@@ -944,7 +944,7 @@ create or replace function public.export_account_data()
  SET statement_timeout TO '30s'
 AS $function$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo937_live constant boolean := public.refuse_dead_connector();
   v_uid uuid := auth.uid();
   v_account jsonb;
@@ -1073,12 +1073,12 @@ begin
     'meditation_sessions', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
         from public.meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
-    'shanks_reflections', coalesce((
+    'meditation_reflections', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
-        from public.shanks_reflections t where t.user_id = v_uid), '[]'::jsonb),
-    'shanks_meditation_sessions', coalesce((
+        from public.meditation_reflections t where t.user_id = v_uid), '[]'::jsonb),
+    'meditation_meditation_sessions', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
-        from public.shanks_meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
+        from public.meditation_meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
     'processing_withdrawals', coalesce((
       select jsonb_agg(to_jsonb(t) - 'note' order by t.requested_at, t.id)
         from public.processing_withdrawals t where t.user_id = v_uid), '[]'::jsonb),

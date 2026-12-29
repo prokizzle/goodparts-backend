@@ -1,6 +1,6 @@
 {
   "purpose": "The static unblending prompts a part Visit offers (GOO-601). Each prompt is keyed to a role_category value, and a Visit records the prompt_id it used. This file is the single source: the Visit RPCs (GOO-607) validate prompt_id against it, and scripts/generate-app-contracts.mjs copies it byte-for-byte into the app (apps/goodparts/src/data/unblending-prompts.json).",
-  "source": "Adapted from the reviewed HER-136 spec (feeling-mindful-wiki: wiki/concepts/her-solo-parts-model.md, 'Unblending prompt library'). Prompt ids, titles and text are that spec's, unchanged. Two deliberate differences: the 'self' prompt is dropped, because Self is not a part (apps/goodparts/context/decisions/017-self-is-not-a-part.md), and roles use GoodParts' role_category values in upper case.",
+  "source": "Adapted from the reviewed HER-136 spec (internal wiki: wiki/concepts/her-solo-parts-model.md, 'Unblending prompt library'). Prompt ids, titles and text are that spec's, unchanged. Two deliberate differences: the 'self' prompt is dropped, because Self is not a part (apps/goodparts/context/decisions/017-self-is-not-a-part.md), and roles use GoodParts' role_category values in upper case.",
   "fields": {
     "id": "Stable. A recorded Visit keeps citing it, so an id is never reused for different text. Retire a prompt by removing it and bumping version; do not repurpose its id.",
     "role": "A role_category value: PROTECTOR, EXILE, FIREFIGHTER, MANAGER or UNKNOWN.",

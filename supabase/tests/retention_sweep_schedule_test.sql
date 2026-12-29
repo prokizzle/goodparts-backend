@@ -111,7 +111,7 @@ select matches(
   'sweep_orphaned_anonymous_accounts\( ?p_dry_run => now\(\) < public\.anonymous_account_sweep_live_from\(\), p_limit => 25\)',
   'it runs at most 25 accounts, dry until the live-from date and live after it');
 select is(public.anonymous_account_sweep_live_from(), timestamptz '2026-11-02 00:00:00+00',
-  'live from 2026-11-02 UTC: 30 days after the last notice went out (2026-10-02 22:30 UTC, BOI-32)');
+  'live from 2026-11-02 UTC: 30 days after the last notice went out (2026-10-02 22:30 UTC)');
 select ok(
   not has_function_privilege(r, 'public.anonymous_account_sweep_live_from()', 'execute'),
   'no ' || r || ' may call the live-from date')

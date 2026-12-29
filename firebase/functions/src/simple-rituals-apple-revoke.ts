@@ -12,7 +12,7 @@ if (getApps().length === 0) {
 const APPLE_REVOKE_URL = "https://appleid.apple.com/auth/revoke";
 const APPLE_TOKEN_URL = "https://appleid.apple.com/auth/token";
 const APPLE_ISSUER = "https://appleid.apple.com";
-const APPLE_CLIENT_ID = "com.feelingmindful.simplerituals";
+const APPLE_CLIENT_ID = "ch.prokes.simplerituals";
 const auth = getAuth();
 const APPLE_TEAM_ID = defineSecret("SIMPLE_RITUALS_APPLE_TEAM_ID");
 const APPLE_KEY_ID = defineSecret("SIMPLE_RITUALS_APPLE_KEY_ID");

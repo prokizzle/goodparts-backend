@@ -28,7 +28,7 @@ Both Apple calls time out after 10 seconds.
 
 | `client_id` | app | key id secret | private key secret |
 | --- | --- | --- | --- |
-| `com.feelingmindful.goodparts` | `goodparts` | `APPLE_REVOKE_GOODPARTS_KEY_ID` | `APPLE_REVOKE_GOODPARTS_PRIVATE_KEY` |
+| `ch.prokes.goodparts` | `goodparts` | `APPLE_REVOKE_GOODPARTS_KEY_ID` | `APPLE_REVOKE_GOODPARTS_PRIVATE_KEY` |
 
 Every client also needs `APPLE_REVOKE_TEAM_ID`, the Apple developer team id. The private key is
 the `.p8` file's PEM text; literal `\n` escapes are accepted. A missing or blank secret answers

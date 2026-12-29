@@ -62,7 +62,7 @@ Three Secret Manager secrets in `goodparts-prod`, bound with `defineSecret`:
 | Secret | Value |
 |---|---|
 | `SIMPLE_RITUALS_APPLE_TEAM_ID` | The Apple Developer team ID |
-| `SIMPLE_RITUALS_APPLE_KEY_ID` | The Key ID of a key with Sign in with Apple enabled for the App ID `com.feelingmindful.simplerituals` |
+| `SIMPLE_RITUALS_APPLE_KEY_ID` | The Key ID of a key with Sign in with Apple enabled for the App ID `ch.prokes.simplerituals` |
 | `SIMPLE_RITUALS_APPLE_PRIVATE_KEY` | That key's `.p8` PEM; `\n` escapes are accepted |
 
 Never echo, log or commit their values. A deploy pins the current version of each secret, so

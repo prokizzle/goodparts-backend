@@ -7,7 +7,7 @@ query unfiltered table names; adding a catalog column would expose App B rows to
 
 ## Decision
 
-Add `shanks_` versions of the five BecomingOne content/history tables, with the same wire
+Add `meditation_` versions of the five BecomingOne content/history tables, with the same wire
 shape, owner RLS, column grants, and Realtime publication for user history. Both apps use
 one client service implementation selected by an explicit table map. Existing tables and
 clients remain unchanged. No content is copied or invented from design mockups.

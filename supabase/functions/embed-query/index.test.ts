@@ -451,7 +451,7 @@ Deno.test('a GoodParts or unbound session is embedded', async () => {
 });
 
 Deno.test('another app\'s session is refused with 403 app_not_allowed, before Titan or a record', async () => {
-  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+  for (const app of ['becomingone', 'meditation', 'simplerituals']) {
     const urls: string[] = [];
     const original = globalThis.fetch;
     globalThis.fetch = ((input: string | URL | Request) => {

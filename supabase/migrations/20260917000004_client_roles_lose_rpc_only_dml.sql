@@ -69,8 +69,8 @@
 --     turns its 200 into a 42501 -- a sign-in behaviour change in every shipped bundle.
 --     Section 3 GRANTS it explicitly rather than inheriting it, because the platform default
 --     that supplies it differs by Supabase version. Follow-up, behind a client fix.
---   * The BecomingOne and Shanks per-user column grants (reflections, meditation_sessions
---     and their shanks_* twins). Direct DML is that surface's intended design
+--   * The BecomingOne and Meditation per-user column grants (reflections, meditation_sessions
+--     and their meditation_* twins). Direct DML is that surface's intended design
 --     (20260622000001:115-125). Only the default-privilege residue goes.
 --   * public.rls_auto_enable(). Not in this repo -- Supabase platform's event-trigger helper,
 --     callable only inside an event trigger, so a direct call errors before doing anything.
@@ -195,7 +195,7 @@ grant select on table
 to anon;
 
 -- ---------------------------------------------------------------------------
--- 4. BecomingOne content tables, brought to the shape their shanks_* twins already have
+-- 4. BecomingOne content tables, brought to the shape their meditation_* twins already have
 --    (20260913000002 opened with `revoke all`; these did not). The only writer is
 --    scripts/seed-becomingone-content.mjs as service_role, and their policies are
 --    SELECT-only. authenticated's SELECT is never touched, so no reader sees a window.
@@ -209,7 +209,7 @@ from public, authenticated;
 -- ---------------------------------------------------------------------------
 -- 5. BecomingOne per-user tables: only the default-privilege residue. authenticated's
 --    SELECT, DELETE and column-scoped INSERT/UPDATE are that surface's design and stay.
---    The shanks_* twins already carry none of this, so they need no statement.
+--    The meditation_* twins already carry none of this, so they need no statement.
 -- ---------------------------------------------------------------------------
 revoke all on table public.reflections, public.meditation_sessions from public, anon;
 

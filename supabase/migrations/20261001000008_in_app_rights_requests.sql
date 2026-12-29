@@ -1,7 +1,7 @@
 -- In-app privacy requests, with a reference the requester can quote (GOO-668 C3).
 --
 -- C2 (20261001000007) gave rights requests a restricted record and operator RPCs, and left the
--- requester with one way in: email privacy@feelingmindful.com and wait for a human to log it.
+-- requester with one way in: email nick@prokes.ch and wait for a human to log it.
 -- This adds the in-app door, for the person already holding the journal:
 --
 --   1. submit_rights_request(p_kind) files a request for the CALLER's account and returns its

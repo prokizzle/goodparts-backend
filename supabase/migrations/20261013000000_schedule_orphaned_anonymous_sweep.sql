@@ -1,7 +1,7 @@
 -- Schedule the orphaned anonymous account sweep (GOO-1099; the sweep is GOO-898, 20261002000013).
 --
--- WHY. GoodParts, BecomingOne and Shanks tell anonymous users that an account unused for 12 months
--- is deleted with everything saved to it (GOO-934, BOI-32). GOO-898 built the sweep but left the
+-- WHY. GoodParts, BecomingOne and Meditation tell anonymous users that an account unused for 12 months
+-- is deleted with everything saved to it (GOO-934). GOO-898 built the sweep but left the
 -- schedule as an operator step, and it was never created, so the promise was not kept.
 --
 -- WHAT RUNS. sweep_orphaned_anonymous_accounts(p_dry_run => now() <
@@ -14,8 +14,8 @@
 --
 -- THE NOTICE CONTRACT (20261002000013's header, GOO-654-LAUNCH.md). No live deletion before the
 -- window has been published for 30 days. The last notice went out on 2026-10-02: /privacy and
--- the GoodParts app at 21:46 UTC (GOO-934), the BecomingOne and Shanks apps at 22:30 UTC
--- (BOI-32). anonymous_account_sweep_live_from() is 30 days after that, rounded up to the next
+-- the GoodParts app at 21:46 UTC (GOO-934), the BecomingOne and Meditation apps at 22:30 UTC
+--. anonymous_account_sweep_live_from() is 30 days after that, rounded up to the next
 -- UTC midnight: 2026-11-02 00:00 UTC. Until then every scheduled run is a dry run (it logs
 -- would_delete and deletes nothing); from the first run after it, the same job runs live, with
 -- no operator step. On 2026-10-13 nothing was eligible anyway (report: 59 orphan-shaped
@@ -41,7 +41,7 @@ revoke all on function public.anonymous_account_sweep_live_from()
 
 comment on function public.anonymous_account_sweep_live_from() is
   'GOO-1099: the scheduled sweep dry-runs before this time and runs live from it: 30 days after '
-  'the 12-month window was last published (2026-10-02 22:30 UTC, BOI-32), rounded up to midnight '
+  'the 12-month window was last published (2026-10-02 22:30 UTC), rounded up to midnight '
   'UTC. Changed only by a migration.';
 
 select cron.schedule(

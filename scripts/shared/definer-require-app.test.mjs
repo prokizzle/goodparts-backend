@@ -338,7 +338,7 @@ CREATE OR REPLACE FUNCTION public.ok_sql()
  LANGUAGE sql
  SECURITY DEFINER
 AS $function$
-select private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+select private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
 select 1;
 $function$;`;
   assert.deepEqual(violations(later(sql)), []);

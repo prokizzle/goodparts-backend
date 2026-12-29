@@ -55,7 +55,7 @@ const CORS = {
 
 /**
  * Apps a caller may ask to bind: GoodParts, App B (GOO-1009), BecomingOne
- * (BOI-24) and Simple Rituals (SIM-236). Each asserts (anonymous callers only) and binds by token; which token proves which app
+ * and Simple Rituals (SIM-236). Each asserts (anonymous callers only) and binds by token; which token proves which app
  * is ./verify.ts's map, and the token's app must equal the app asked for (app_mismatch), so none
  * can bind another.
  */

@@ -35,7 +35,7 @@ Each Expo app is its own EAS project, configured entirely inside its own directo
   refuse `production`; `CLAUDE.md` lists the commands and
   `apps/goodparts/docs/android-play-release-runbook.md` owns the sequence. One exception:
   `apps/becomingone/fastlane/Fastfile`'s metadata lane also accepts `app:GoodParts` (bundle
-  `com.feelingmindful.goodparts`) and uploads `apps/becomingone/fastlane/metadata/GoodParts/`,
+  `ch.prokes.goodparts`) and uploads `apps/becomingone/fastlane/metadata/GoodParts/`,
   a second copy of the GoodParts listing beside `apps/goodparts/docs/app-store/metadata/`.
   The lane predates the split into separate repositories (`771b23da`), and the records do not
   say which copy is current.

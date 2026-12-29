@@ -215,12 +215,12 @@ begin
     'meditation_sessions', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
         from public.meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
-    'shanks_reflections', coalesce((
+    'meditation_reflections', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
-        from public.shanks_reflections t where t.user_id = v_uid), '[]'::jsonb),
-    'shanks_meditation_sessions', coalesce((
+        from public.meditation_reflections t where t.user_id = v_uid), '[]'::jsonb),
+    'meditation_meditation_sessions', coalesce((
       select jsonb_agg(to_jsonb(t) order by t.created_at, t.id)
-        from public.shanks_meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
+        from public.meditation_meditation_sessions t where t.user_id = v_uid), '[]'::jsonb),
     'processing_withdrawals', coalesce((
       select jsonb_agg(to_jsonb(t) - 'note' order by t.requested_at, t.id)
         from public.processing_withdrawals t where t.user_id = v_uid), '[]'::jsonb),

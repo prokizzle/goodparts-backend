@@ -286,7 +286,7 @@ select is(pg_temp.row_of('0a855000-0000-0000-0000-0000000005a1'), 'none', '... a
 select is(pg_temp.bind('0a855000-0000-0000-0000-0000000000b1', '0a855000-0000-0000-0000-0000000005b3', 'goodparts', 'id_token_aud',
                        'google', 'goo855-google-b', now(), 'k-gone-2'),
           'session_gone', 'session_gone: a session past its not_after');
-select is(pg_temp.bind('0a855000-0000-0000-0000-0000000000b1', '0a855000-0000-0000-0000-0000000005b5', 'shanks', 'id_token_aud',
+select is(pg_temp.bind('0a855000-0000-0000-0000-0000000000b1', '0a855000-0000-0000-0000-0000000005b5', 'meditation', 'id_token_aud',
                        'google', 'goo855-google-b', now(), 'k-live-notafter'),
           'bound', 'a session whose not_after is still ahead binds');
 
@@ -402,7 +402,7 @@ select is(pg_temp.bind('0a855000-0000-0000-0000-0000000000a2', '0a855000-0000-00
           'already_bound', 'the same token again on the same session is idempotent');
 
 select throws_ok(
-  $$ update private.session_apps set app = 'shanks' where session_id = '0a855000-0000-0000-0000-0000000005b1' $$,
+  $$ update private.session_apps set app = 'meditation' where session_id = '0a855000-0000-0000-0000-0000000005b1' $$,
   '42501', 'session_apps_immutable', 'the trigger refuses a change of app');
 select throws_ok(
   $$ update private.session_apps set evidence = 'asserted', verified_at = null
@@ -496,7 +496,7 @@ select is((select count(*)::int from private.session_apps where user_id = '0a855
 insert into private.session_apps (session_id, user_id, app, evidence, verified_at) values
   ('0a855000-0000-0000-0000-000000000e01', '0a855000-0000-0000-0000-0000000000c1', 'goodparts', 'backfill', null),
   ('0a855000-0000-0000-0000-000000000e02', '0a855000-0000-0000-0000-0000000000c1', 'becomingone', 'backfill', null),
-  ('0a855000-0000-0000-0000-000000000e03', '0a855000-0000-0000-0000-0000000000c1', 'shanks', 'id_token_aud', now()),
+  ('0a855000-0000-0000-0000-000000000e03', '0a855000-0000-0000-0000-0000000000c1', 'meditation', 'id_token_aud', now()),
   ('0a855000-0000-0000-0000-000000000e04', '0a855000-0000-0000-0000-0000000000c1', 'simplerituals', 'client_id', null),
   ('0a855000-0000-0000-0000-000000000e05', '0a855000-0000-0000-0000-0000000000a1', 'becomingone', 'asserted', null),
   ('0a855000-0000-0000-0000-000000000e06', '0a855000-0000-0000-0000-0000000000c1', 'goodparts', 'asserted', null);
@@ -506,7 +506,7 @@ insert into _e values
   ('unbound',     pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-0000000005c1', 'false')),
   ('goodparts',   pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e01', 'false')),
   ('becomingone', pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e02', 'false')),
-  ('shanks',      pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e03', 'false')),
+  ('meditation',      pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e03', 'false')),
   ('simplerituals', pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e04', 'false')),
   ('asserted_anon', pg_temp.event('0a855000-0000-0000-0000-0000000000a1', '0a855000-0000-0000-0000-000000000e05', 'true')),
   ('asserted_perm', pg_temp.event('0a855000-0000-0000-0000-0000000000c1', '0a855000-0000-0000-0000-000000000e06', 'false')),
@@ -603,8 +603,8 @@ select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'goodparts', 'a goodparts b
   from _e where name = 'goodparts';
 select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'becomingone', 'a becomingone binding is stamped app=becomingone')
   from _e where name = 'becomingone';
-select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'shanks', 'a shanks binding is stamped app=shanks')
-  from _e where name = 'shanks';
+select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'meditation', 'a meditation binding is stamped app=meditation')
+  from _e where name = 'meditation';
 select is(pg_temp.hook(event) -> 'claims' ->> 'app', 'simplerituals', 'a simplerituals binding is stamped app=simplerituals')
   from _e where name = 'simplerituals';
 select is(pg_temp.hook(event), jsonb_set(event, '{claims,app}', '"goodparts"'),

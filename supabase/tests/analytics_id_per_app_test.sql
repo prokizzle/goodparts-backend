@@ -75,8 +75,8 @@ insert into ids select 'uma-goodparts', public.analytics_identity();
 set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"becomingone"}';
 insert into ids select 'uma-becomingone', public.analytics_identity();
 insert into ids select 'uma-becomingone-2', public.analytics_identity();
-set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"shanks"}';
-insert into ids select 'uma-shanks', public.analytics_identity();
+set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"meditation"}';
+insert into ids select 'uma-meditation', public.analytics_identity();
 set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"simplerituals"}';
 insert into ids select 'uma-simplerituals', public.analytics_identity();
 set local "request.jwt.claims" = '{"sub":"a1017000-0000-0000-0000-000000000001","role":"authenticated","app":"roster"}';
@@ -103,8 +103,8 @@ select is((select analytics_id from public.app_analytics_ids
 select isnt((select id from ids where who = 'vic-becomingone'), (select id from ids where who = 'uma-becomingone'),
             'two accounts get different ids in the same app');
 select is((select analytics_id from public.app_analytics_ids
-            where user_id = 'a1017000-0000-0000-0000-000000000001' and app = 'shanks'),
-          (select id from ids where who = 'uma-shanks'), 'the id is the stored row');
+            where user_id = 'a1017000-0000-0000-0000-000000000001' and app = 'meditation'),
+          (select id from ids where who = 'uma-meditation'), 'the id is the stored row');
 select isnt((select id from ids where who = 'uma-becomingone'), 'a1017000-0000-0000-0000-000000000001'::uuid,
             'a per-app id is not the uid');
 
@@ -133,7 +133,7 @@ set local "request.headers" = '{}';
 set local role postgres;
 
 -- ---- 3. Ownership, for the orphan drain ----
-select ok(public.analytics_ids_owned(array[(select id::text from ids where who = 'uma-shanks')]),
+select ok(public.analytics_ids_owned(array[(select id::text from ids where who = 'uma-meditation')]),
           'a live per-app id is owned');
 
 -- ---- 4. Export ----
@@ -158,11 +158,11 @@ set local role postgres;
 select set_eq(
   $$ select artifact_ref from public.vendor_erasure_inbox
       where user_id = 'a1017000-0000-0000-0000-000000000001' and artifact_kind = 'posthog_person' $$,
-  $$ select id::text from ids where who in ('uma-goodparts', 'uma-becomingone', 'uma-shanks', 'uma-simplerituals', 'uma-roster') $$,
+  $$ select id::text from ids where who in ('uma-goodparts', 'uma-becomingone', 'uma-meditation', 'uma-simplerituals', 'uma-roster') $$,
   'a self-delete registers the GoodParts id and every per-app id');
 select is((select count(*)::int from public.app_analytics_ids where user_id = 'a1017000-0000-0000-0000-000000000001'),
           0, 'the per-app rows go with the account');
-select ok(not public.analytics_ids_owned(array[(select id::text from ids where who = 'uma-shanks')]),
+select ok(not public.analytics_ids_owned(array[(select id::text from ids where who = 'uma-meditation')]),
           'a deleted account''s per-app id is owned by no one');
 
 -- ---- 6. An operator removes Vic ----
@@ -175,7 +175,7 @@ select is((select count(*)::int from public.vendor_erasure_inbox
 
 -- ---- 7. An operator sweeps Wes, an anonymous orphan ----
 insert into public.app_analytics_ids (user_id, app, analytics_id)
-values ('a1017000-0000-0000-0000-000000000003', 'shanks', 'c1017000-0000-0000-0000-0000000000a3');
+values ('a1017000-0000-0000-0000-000000000003', 'meditation', 'c1017000-0000-0000-0000-0000000000a3');
 delete from auth.users where id = 'a1017000-0000-0000-0000-000000000003';
 select is((select artifact_kind from public.vendor_erasure_inbox
             where artifact_ref = 'c1017000-0000-0000-0000-0000000000a3'),
@@ -184,7 +184,7 @@ select is((select artifact_kind from public.vendor_erasure_inbox
 -- ---- 8. Xia claims Yul and erases Zed ----
 insert into public.app_analytics_ids (user_id, app, analytics_id) values
   ('a1017000-0000-0000-0000-000000000005', 'becomingone', 'c1017000-0000-0000-0000-0000000000a5'),
-  ('a1017000-0000-0000-0000-000000000005', 'shanks',      'c1017000-0000-0000-0000-0000000000b5'),
+  ('a1017000-0000-0000-0000-000000000005', 'meditation',      'c1017000-0000-0000-0000-0000000000b5'),
   ('a1017000-0000-0000-0000-000000000006', 'becomingone', 'c1017000-0000-0000-0000-0000000000a6');
 insert into public.account_merge_claims (token, anon_user_id) values
   ('d1017000-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'a1017000-0000-0000-0000-000000000005'),
@@ -262,7 +262,7 @@ select ok(
   'analytics_identity stays SECURITY DEFINER with a pinned search_path');
 select ok(
   (select pg_get_functiondef('public.analytics_identity()'::regprocedure)
-          ~ 'goo856_app constant boolean := private\.require_app\(''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''\)'),
+          ~ 'goo856_app constant boolean := private\.require_app\(''goodparts'', ''becomingone'', ''meditation'', ''simplerituals'', ''roster''\)'),
   'and keeps its account-wide app guard (all five apps since goodparts-hvp)');
 select is(
   (select count(*)::int from pg_proc p join pg_namespace n on n.oid = p.pronamespace

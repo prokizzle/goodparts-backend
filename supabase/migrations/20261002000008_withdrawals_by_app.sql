@@ -5,7 +5,7 @@
 -- (the admit RPCs, the sweeps, the worker, recall-answer, the ChatGPT connector), while the
 -- consent ledger (20261002000001) stamped a withdrawal onto every app's grants and
 -- revoke_consent ignored its p_app. So a withdrawal from one app either silently applied to the
--- others or was silently missed by them, and BecomingOne and Shanks had no gate at all: their
+-- others or was silently missed by them, and BecomingOne and Meditation had no gate at all: their
 -- clients write reflections and meditation sessions directly under owner RLS.
 --
 -- WHAT CHANGES.
@@ -33,7 +33,7 @@
 --      registry key or 'all', with no default; the four-argument form is dropped (service_role
 --      only, no code calls it). An emailed request that names no app is recorded as 'all' (the
 --      D2 compliance reading: an unscoped request covers everything).
---   5. BecomingOne's and Shanks' per-user tables refuse INSERT and UPDATE while that app's
+--   5. BecomingOne's and Meditation' per-user tables refuse INSERT and UPDATE while that app's
 --      collection is withdrawn: two RESTRICTIVE policies per table, the pattern 20261002000004
 --      set, reading processing_withdrawn_for_me(scope, app). SELECT and DELETE stay open:
 --      withdrawal is not deletion, and access to one's own records is a right that survives it.
@@ -91,7 +91,7 @@ alter table public.processing_withdrawals
 -- consents, which withdrawals_by_app_test.sql holds equal.
 alter table public.processing_withdrawals
   add constraint processing_withdrawals_app_check
-  check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')) not valid;
+  check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')) not valid;
 
 -- squawk assumes one transaction (.squawk.toml), where VALIDATE would hold the ADD's lock. The
 -- CLI runs these as separate statements, so it does not.
@@ -116,7 +116,7 @@ alter table public.rights_request_withdrawal_history
 
 alter table public.rights_request_withdrawal_history
   add constraint rights_request_withdrawal_history_app_check
-  check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')) not valid;
+  check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')) not valid;
 
 -- Validated for the same reason, in its own statement for the same reason.
 alter table public.rights_request_withdrawal_history
@@ -139,7 +139,7 @@ begin
   if p_scope is null or p_scope not in ('collection', 'optional_sharing') then
     raise exception 'unknown_withdrawal_scope' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_withdrawal_app' using errcode = '22023';
   end if;
 
@@ -178,7 +178,7 @@ $$;
 
 comment on function public.processing_withdrawn_for_me(text, text) is
   'GOO-836: has the caller (auth.uid()) withdrawn this scope in this app? The predicate of the '
-  'BecomingOne and Shanks tables'' restrictive *_collection_withdrawn policies.';
+  'BecomingOne and Meditation tables'' restrictive *_collection_withdrawn policies.';
 
 revoke all on function public.processing_withdrawn_for_me(text, text) from public, anon, authenticated;
 grant execute on function public.processing_withdrawn_for_me(text, text) to authenticated;
@@ -204,7 +204,7 @@ begin
   if p_scope is null or p_scope not in ('collection', 'optional_sharing') then
     raise exception 'unknown_withdrawal_scope' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_withdrawal_app' using errcode = '22023';
   end if;
 
@@ -251,7 +251,7 @@ begin
   if p_scope is null or p_scope not in ('collection', 'optional_sharing') then
     raise exception 'unknown_withdrawal_scope' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_withdrawal_app' using errcode = '22023';
   end if;
   perform public.assert_expected_caller(v_uid);
@@ -304,7 +304,7 @@ as $$
 #variable_conflict use_column
 declare
   v_uid uuid := auth.uid();
-  c_apps constant text[] := array['goodparts', 'becomingone', 'shanks', 'simplerituals'];
+  c_apps constant text[] := array['goodparts', 'becomingone', 'meditation', 'simplerituals'];
 begin
   if v_uid is null then
     raise exception 'not_authenticated' using errcode = '28000';
@@ -362,7 +362,7 @@ begin
   if v_uid is null then
     raise exception 'not_authenticated' using errcode = '28000';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_withdrawal_app' using errcode = '22023';
   end if;
   perform public.assert_expected_caller(v_uid);
@@ -405,7 +405,7 @@ begin
   if v_uid is null then
     raise exception 'not_authenticated' using errcode = '28000';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_withdrawal_app' using errcode = '22023';
   end if;
   perform public.assert_expected_caller(v_uid);
@@ -452,7 +452,7 @@ as $$
 declare
   v_requested_at timestamptz;
   v_received_at timestamptz := coalesce(p_requested_at, now());
-  c_apps constant text[] := array['goodparts', 'becomingone', 'shanks', 'simplerituals'];
+  c_apps constant text[] := array['goodparts', 'becomingone', 'meditation', 'simplerituals'];
   v_apps text[];
 begin
   if p_uid is null then
@@ -787,7 +787,7 @@ begin
   if p_kind is null or p_kind not in ('collection', 'sharing', 'sms_verification') then
     raise exception 'unknown_consent_kind' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_consent_app' using errcode = '22023';
   end if;
 
@@ -952,7 +952,7 @@ comment on column public.rights_request_withdrawal_history.superseded_by_deletio
   'erasure superseded verification. effective_at stays null because nothing verified it. '
   'GOO-836: only the worker verifies, and only goodparts episodes, so the flag distinguishes '
   'verified from unverified for app = goodparts alone. Every active episode of another app is '
-  'flagged, though BecomingOne''s and Shanks'' RLS gates applied synchronously from '
+  'flagged, though BecomingOne''s and Meditation'' RLS gates applied synchronously from '
   'requested_at.';
 
 -- 8. The claim carries app -----------------------------------------------------------------------
@@ -1447,7 +1447,7 @@ begin
   update public.insights             set user_id = v_uid where user_id = v_anon;
   update public.llm_calls            set user_id = v_uid where user_id = v_anon;
   -- GOO-829: meditation_sessions is unique (user_id, client_session_id), the client's idempotency
-  -- key, exactly as its Shanks copy below is. The plain re-own failed the whole claim on 23505
+  -- key, exactly as its Meditation copy below is. The plain re-own failed the whole claim on 23505
   -- whenever both accounts held the same session. A session the destination already holds under
   -- the same key is the same session, so the anonymous copy is dropped first, as the client's
   -- upsert (ignoreDuplicates) would have, and the destination's row stands.
@@ -1496,17 +1496,17 @@ begin
   update public.prompts              set user_id = v_uid where user_id = v_anon;
   update public.rc_webhook_events    set user_id = v_uid where user_id = v_anon;
   update public.reflections          set user_id = v_uid where user_id = v_anon;
-  -- GOO-827: Shanks Awareness history (20260913000002). Both tables cascade from auth.users, so
-  -- left here they were deleted with the anonymous account below. shanks_meditation_sessions is
+  -- GOO-827: Meditation Awareness history (20260913000002). Both tables cascade from auth.users, so
+  -- left here they were deleted with the anonymous account below. meditation_meditation_sessions is
   -- unique (user_id, client_session_id), the client's idempotency key: a session the destination
   -- already holds under the same key is the same session, so the anonymous copy is dropped first,
   -- as the client's upsert (ignoreDuplicates) would have, rather than failing the claim on 23505.
-  delete from public.shanks_meditation_sessions a
+  delete from public.meditation_meditation_sessions a
    where a.user_id = v_anon
-     and exists (select 1 from public.shanks_meditation_sessions t
+     and exists (select 1 from public.meditation_meditation_sessions t
                   where t.user_id = v_uid and t.client_session_id = a.client_session_id);
-  update public.shanks_meditation_sessions set user_id = v_uid where user_id = v_anon;
-  update public.shanks_reflections         set user_id = v_uid where user_id = v_anon;
+  update public.meditation_meditation_sessions set user_id = v_uid where user_id = v_anon;
+  update public.meditation_reflections         set user_id = v_uid where user_id = v_anon;
   -- parts_knowledge_base allows a NULL user_id for the shared corpus; only the
   -- anonymous account's own rows move.
   update public.parts_knowledge_base set user_id = v_uid where user_id = v_anon;
@@ -1829,7 +1829,7 @@ drop function if exists public.operator_withdraw_account_processing(uuid, text, 
 -- squawk-ignore require-concurrent-index-deletion
 drop index if exists public.processing_withdrawals_active_scope;
 
--- 10. BecomingOne and Shanks refuse collection while their own app is withdrawn -----------------
+-- 10. BecomingOne and Meditation refuse collection while their own app is withdrawn -----------------
 
 -- RESTRICTIVE, so ANDed with each table's owner_all and with 20261002000004's no_oauth_client,
 -- and no later permissive policy can widen it. INSERT checks the new row; UPDATE reads every row
@@ -1846,8 +1846,8 @@ begin
     select * from (values
       ('reflections', 'becomingone'),
       ('meditation_sessions', 'becomingone'),
-      ('shanks_reflections', 'shanks'),
-      ('shanks_meditation_sessions', 'shanks')
+      ('meditation_reflections', 'meditation'),
+      ('meditation_meditation_sessions', 'meditation')
     ) as v(t, app)
   loop
     execute format('drop policy if exists %I on public.%I',

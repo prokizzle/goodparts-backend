@@ -28,7 +28,7 @@
 --   * last seen (account_last_seen_at) before now() minus anonymous_account_retention_window().
 -- account_last_seen_at is the latest of every signal of use: the auth user's own timestamps, its
 -- sessions and refresh tokens (any app use refreshes the access token hourly, so this catches
--- GoodParts, BecomingOne and Shanks alike), its entries, profile and subscription updates,
+-- GoodParts, BecomingOne and Meditation alike), its entries, profile and subscription updates,
 -- rights requests and appeals, consents, withdrawals, meditation history and reflections in both
 -- meditation apps, and security notice acknowledgements. A missing signal can only make an account
 -- look more recently used, never less, so every error keeps data rather than deleting it.
@@ -305,8 +305,8 @@ as $$
        from public.processing_withdrawals w where w.user_id = p_uid),
     (select max(m.created_at) from public.meditation_sessions m where m.user_id = p_uid),
     (select max(r.created_at) from public.reflections r where r.user_id = p_uid),
-    (select max(m.created_at) from public.shanks_meditation_sessions m where m.user_id = p_uid),
-    (select max(r.created_at) from public.shanks_reflections r where r.user_id = p_uid),
+    (select max(m.created_at) from public.meditation_meditation_sessions m where m.user_id = p_uid),
+    (select max(r.created_at) from public.meditation_reflections r where r.user_id = p_uid),
     (select max(a.acked_at) from public.security_notice_acks a where a.user_id = p_uid)
   );
 $$;

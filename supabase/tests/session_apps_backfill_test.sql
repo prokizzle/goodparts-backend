@@ -29,7 +29,7 @@ select plan(80);
 -- u1 entries.               u2 consent grant only.     u3 revoked consent grant only.
 -- u4 nothing at all.        u5 entries + reflections.  u6 App B history only.
 -- u7 entries + a Simple Rituals ritual.               u8 entries + a BecomingOne consent.
--- u9 entries, one session already bound by bind-session as shanks/asserted: a server-side
+-- u9 entries, one session already bound by bind-session as meditation/asserted: a server-side
 --    record that the account uses App B, so its other session stays unbound.
 -- ua a consent carried to it from a claimed anonymous account (carried_to).
 -- ub entries + BecomingOne meditation history.          uc entries + App B reflection.
@@ -51,7 +51,7 @@ select ('0a854000-0000-0000-0000-0000000000' || k)::uuid
   from unnest(array['01','05','07','08','09','0b','0c','0d','0e','10','11','12']) k;
 
 insert into public.processing_withdrawals (user_id, scope, requested_by, app)
-values ('0a854000-0000-0000-0000-000000000011', 'collection', 'account_holder', 'shanks');
+values ('0a854000-0000-0000-0000-000000000011', 'collection', 'account_holder', 'meditation');
 with n as (
   insert into public.security_notices (app, title, body, created_by)
   values ('becomingone', 'Synthetic notice', 'Synthetic body', 'goo854-test')
@@ -82,13 +82,13 @@ values ('0a854000-0000-0000-0000-000000000008', 'collection', 'becomingone', 'go
 
 insert into public.reflections (user_id, lesson_id, body)
 values ('0a854000-0000-0000-0000-000000000005', 'goo854-lesson', 'synthetic');
-insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
+insert into public.meditation_meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
 values ('0a854000-0000-0000-0000-000000000006', 'goo854-lesson', 60, 'goo854-cs6');
 insert into app_simplerituals.rituals (id, user_id, title, tier, time_of_day, list_id)
 values ('goo854-r7', '0a854000-0000-0000-0000-000000000007', 'synthetic', 'must', 'morning', 'l');
 insert into public.meditation_sessions (user_id, lesson_id, duration_seconds, client_session_id)
 values ('0a854000-0000-0000-0000-00000000000b', 'goo854-lesson', 60, 'goo854-csb');
-insert into public.shanks_reflections (user_id, lesson_id, body)
+insert into public.meditation_reflections (user_id, lesson_id, body)
 values ('0a854000-0000-0000-0000-00000000000c', 'goo854-lesson', 'synthetic');
 insert into app_simplerituals.completions (user_id, date_id, time_of_day)
 values ('0a854000-0000-0000-0000-00000000000d', current_date, 'morning');
@@ -135,12 +135,12 @@ values
   ('0a854000-0000-0000-0000-0000000005c1', '0a854000-0000-0000-0000-00000000000c', now() - interval '2 days', now(), 'okhttp/4.12.0', null),
   ('0a854000-0000-0000-0000-0000000005d1', '0a854000-0000-0000-0000-00000000000d', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   ('0a854000-0000-0000-0000-0000000005e1', '0a854000-0000-0000-0000-00000000000e', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
-  -- u9: one session bind-session already bound (as shanks/asserted), one unbound.
+  -- u9: one session bind-session already bound (as meditation/asserted), one unbound.
   ('0a854000-0000-0000-0000-000000000591', '0a854000-0000-0000-0000-000000000009', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   ('0a854000-0000-0000-0000-000000000592', '0a854000-0000-0000-0000-000000000009', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   -- u10 permanent: okhttp (ambiguous), an App B iOS session, and a GoodParts iOS session.
   ('0a854000-0000-0000-0000-0000000005f1', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'okhttp/4.12.0', null),
-  ('0a854000-0000-0000-0000-0000000005f2', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'ShanksAwarenessTraining/3 CFNetwork/3826.500.131 Darwin/24.5.0', null),
+  ('0a854000-0000-0000-0000-0000000005f2', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'MeditationApp/3 CFNetwork/3826.500.131 Darwin/24.5.0', null),
   ('0a854000-0000-0000-0000-0000000005f3', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   -- u11 App B withdrawal, u12 BecomingOne notice ack.
   ('0a854000-0000-0000-0000-000000000601', '0a854000-0000-0000-0000-000000000011', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
@@ -148,7 +148,7 @@ values
 
 insert into private.session_apps (session_id, user_id, app, evidence, bound_at)
 values ('0a854000-0000-0000-0000-000000000591', '0a854000-0000-0000-0000-000000000009',
-        'shanks', 'asserted', now() - interval '1 day');
+        'meditation', 'asserted', now() - interval '1 day');
 
 create function pg_temp.row_of(p_session text) returns text language sql as $$
   select coalesce((select a.app || '/' || a.evidence from private.session_apps a
@@ -207,7 +207,7 @@ select distinct m[1] as tbl
 
 select is_empty($$ select tbl from policy_app_owners
                     where cardinality(owners) = 0
-                       or not owners <@ array['goodparts', 'becomingone', 'shanks', 'simplerituals'] $$,
+                       or not owners <@ array['goodparts', 'becomingone', 'meditation', 'simplerituals'] $$,
                 'every *_app_scope policy names its owners, all of them registered apps');
 select is((select count(*)::int from policy_other_app_tables), 7,
           'seven tables are scoped to an app other than goodparts');
@@ -220,8 +220,8 @@ create table public.goo854_probe_other (id bigint primary key, user_id uuid not 
 alter table public.goo854_probe_other enable row level security;
 create policy goo854_probe_other_app_scope on public.goo854_probe_other as restrictive
   for all to authenticated
-  using ((select auth.jwt() ->> 'app') is null or (select auth.jwt() ->> 'app') = 'shanks')
-  with check ((select auth.jwt() ->> 'app') is null or (select auth.jwt() ->> 'app') = 'shanks');
+  using ((select auth.jwt() ->> 'app') is null or (select auth.jwt() ->> 'app') = 'meditation')
+  with check ((select auth.jwt() ->> 'app') is null or (select auth.jwt() ->> 'app') = 'meditation');
 select set_eq($$ select tbl from policy_other_app_tables except select tbl from backfill_other_app_tables $$,
               $$ values ('public.goo854_probe_other') $$,
               'a new other-app table with a policy but no probe makes the sets differ');
@@ -270,7 +270,7 @@ select is((select (r ->> 'excluded_ua')::int from run1), 8,
 select is((select (r ->> 'excluded_okhttp_permanent_account')::int from run1), 1,
           'u10''s okhttp session: a permanent account can be shared with App B');
 select is((select (r ->> 'excluded_other_app_data')::int from run1), 11,
-          'u5, u6, u7, u8, ub, uc, ud, ue, u9 (shanks binding), u11 (withdrawal), u12 (ack)');
+          'u5, u6, u7, u8, ub, uc, ud, ue, u9 (meditation binding), u11 (withdrawal), u12 (ack)');
 select is((select (r ->> 'excluded_no_goodparts_evidence')::int from run1), 2, 'u4''s two sessions');
 select is((select (r ->> 'session_gone')::int from run1), 0, 'no session vanished mid-run');
 
@@ -314,11 +314,11 @@ select is(pg_temp.row_of('000000000611'), 'none', 'entries + an ack of a Becomin
 
 -- ---- C. Insert-only --------------------------------------------------------------------------
 
-select is(pg_temp.row_of('000000000591'), 'shanks/asserted', 'a bind-session row is never rewritten');
+select is(pg_temp.row_of('000000000591'), 'meditation/asserted', 'a bind-session row is never rewritten');
 select is((select bound_at from private.session_apps where session_id = '0a854000-0000-0000-0000-000000000591'),
           now() - interval '1 day', 'its bound_at is untouched');
 select is(pg_temp.row_of('000000000592'), 'none',
-          'a shanks binding on the account is other-app evidence: the user''s other session stays unbound');
+          'a meditation binding on the account is other-app evidence: the user''s other session stays unbound');
 
 -- ---- D. Re-run -------------------------------------------------------------------------------
 
@@ -396,7 +396,7 @@ select is(pg_temp.bind('04', '000000000543', 'goodparts', 'id_token_aud', 'googl
           'upgraded', 'asserted + a verified bind for the same app: still upgraded');
 
 -- The trigger, on a backfill row (512).
-select throws_ok($$ update private.session_apps set app = 'shanks'
+select throws_ok($$ update private.session_apps set app = 'meditation'
                      where session_id = '0a854000-0000-0000-0000-000000000512' $$,
                  '42501', 'session_apps_immutable', 'the trigger refuses a backfill row changing app');
 select throws_ok($$ update private.session_apps set evidence = 'asserted'

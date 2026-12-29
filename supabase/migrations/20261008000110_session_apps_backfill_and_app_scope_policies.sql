@@ -44,22 +44,22 @@
 --      Native Android build). Case-sensitive, anchored at the start. The UA can only EXCLUDE: it
 --      is the raw request header (GoTrue internal/models/refresh_token.go), so anyone can send
 --      'GoodParts/1', and okhttp is generic: every RN Android app on this project sends it,
---      Shanks and BecomingOne included. On 2026-09-30 production's sessions were GoodParts 31,
+--      Meditation and BecomingOne included. On 2026-09-30 production's sessions were GoodParts 31,
 --      okhttp 23, node 9, curl 3, openai-connectors-oauth 1 and SimpleRituals 1 (decision 022);
 --      the last five groups stay unbound, the June SimpleRituals test session among them (N3).
 --      An 'okhttp/' session binds only while auth.users.is_anonymous is true. An anonymous
 --      account is reachable only by the install that minted it (anonymous sign-in makes a new
 --      user per install, and there is no credential to sign into it from another app). A
---      permanent account is not: Shanks' upgradeAnonymousWithIdToken
+--      permanent account is not: Meditation' upgradeAnonymousWithIdToken
 --      (apps/becomingone/src/supabase/auth.ts), on identity_already_exists, calls
---      signInWithIdToken and signs INTO the existing account, leaving its anonymous Shanks
+--      signInWithIdToken and signs INTO the existing account, leaving its anonymous Meditation
 --      history behind. Apple's sub is per developer team and Google's is global, so a GoodParts
---      account linked to that identity gains a Shanks Android session, okhttp UA, with no Shanks
+--      account linked to that identity gains a Meditation Android session, okhttp UA, with no Meditation
 --      row saved yet: rules d and e both pass. Binding it goodparts would make
---      shanks_*_app_scope refuse its Shanks reads and writes as soon as the hook stamps it, before
+--      meditation_*_app_scope refuse its Meditation reads and writes as soon as the hook stamps it, before
 --      GOO-857, and session_apps_immutable would keep it so until sign-out. Such okhttp sessions
 --      stay unbound for bind-session's id_token_aud path. 'GoodParts/' sessions keep the rule on
---      permanent accounts: no other app's iOS build sends that prefix (Shanks' is its own
+--      permanent accounts: no other app's iOS build sends that prefix (Meditation' is its own
 --      executable name), and narrowing a real GoodParts session to GoodParts is correct.
 --   d. POSITIVE GoodParts evidence for the user: at least one public.entries row, OR a
 --      public.consents row of kind 'collection' and app 'goodparts' held by the user or carried
@@ -72,8 +72,8 @@
 --      client-supplied until the JWT carries an app claim (20261002000001), but production has
 --      only had GoodParts as a Supabase client, which is why it is evidence here and nowhere else.
 --   e. NO sign of another app on the account: data in public.reflections,
---      public.meditation_sessions (BecomingOne), public.shanks_reflections,
---      public.shanks_meditation_sessions (Shanks), app_simplerituals.rituals, .completions,
+--      public.meditation_sessions (BecomingOne), public.meditation_reflections,
+--      public.meditation_meditation_sessions (Meditation), app_simplerituals.rituals, .completions,
 --      .profile (Simple Rituals); or a row naming an app other than goodparts in public.consents
 --      (held or carried), public.processing_withdrawals, public.security_notice_acks (the
 --      notice's app; held or carried) or private.session_apps (a session bind-session bound to
@@ -93,9 +93,9 @@
 --
 -- WHY POSITIVE EVIDENCE IS REQUIRED, NOT JUST THE UA. BecomingOne and Simple Rituals ship
 -- EXPO_PUBLIC_USE_SUPABASE=false in every EAS profile, so their store builds never talk to
--- Supabase. Shanks does not: apps/becomingone/src/supabase/config.ts:15 sets USE_SUPABASE for
--- catalog 'shanks' unconditionally, and Shanks signs in anonymously, so a Shanks Android session
--- carries 'okhttp/' exactly as GoodParts Android does. An anonymous Shanks user who has saved
+-- Supabase. Meditation does not: apps/becomingone/src/supabase/config.ts:15 sets USE_SUPABASE for
+-- catalog 'meditation' unconditionally, and Meditation signs in anonymously, so a Meditation Android session
+-- carries 'okhttp/' exactly as GoodParts Android does. An anonymous Meditation user who has saved
 -- nothing yet has no data of any app, so rule (e) alone would not exclude them; rule (d) does.
 --
 -- RE-RUN. Owner-only: no API role may execute it (USAGE on private is supabase_auth_admin's
@@ -122,7 +122,7 @@
 -- One RESTRICTIVE policy per table, named `<table>_app_scope`, FOR ALL TO authenticated, with
 -- the same predicate in USING and WITH CHECK (pattern: 20261002000004):
 --   ((select auth.jwt() ->> 'app') is null or (select auth.jwt() ->> 'app') = '<owner>')
--- or, for an account-wide table, `... = any (array['goodparts','becomingone','shanks',
+-- or, for an account-wide table, `... = any (array['goodparts','becomingone','meditation',
 -- 'simplerituals'])`. The claim is read through a scalar subselect so it is evaluated once per
 -- statement. A RESTRICTIVE policy is ANDed onto the owner policies, so it only ever narrows.
 --
@@ -140,7 +140,7 @@
 --                    part_relationship_evidence, part_relationships, part_suggestion_run_entries,
 --                    part_suggestion_runs, part_suggestions, parts, persons, prompts
 --   becomingone (2)  reflections, meditation_sessions
---   shanks (2)       shanks_reflections, shanks_meditation_sessions
+--   meditation (2)       meditation_reflections, meditation_meditation_sessions
 --   simplerituals(3) app_simplerituals.rituals, .completions, .profile
 --   all four (1)     profiles
 -- The shared-table evidence: profiles is in account-deletion-scope.json's "account" list
@@ -148,13 +148,13 @@
 -- app shares), so it lists all four apps. prompts looks shared by name, but its rows are
 -- GoodParts journal prompts (target_kind part/person, answered_entry_id), the manifest assigns
 -- it to GoodParts, and only apps/goodparts (src/supabase/journalPrompts.ts) and goodparts-web's
--- MCP reads touch it; no BecomingOne, Shanks or Simple Rituals source does. The other shared or
+-- MCP reads touch it; no BecomingOne, Meditation or Simple Rituals source does. The other shared or
 -- account tables (consents, push_tokens, live_activity_tokens, rights_requests,
 -- security_notice_acks, processing_withdrawals, rate_limits, ...) have no client grant and no
 -- client policy: clients reach them only through SECURITY DEFINER RPCs, which RLS does not
 -- govern; GOO-857's RPC guards cover those. part_suggestion_run_status is a security_invoker
 -- view over scoped tables, so it inherits their policies. Content tables (meditations, courses,
--- chunks and their shanks_ twins) are not per-user and are not scoped.
+-- chunks and their meditation_ twins) are not per-user and are not scoped.
 --
 -- storage.objects gets objects_entry_audio_app_scope: on the 'entry-audio' bucket only, the same
 -- goodparts predicate; every other bucket passes it untouched.
@@ -166,7 +166,7 @@
 -- policy here, so unbound sessions, connector tokens, goodparts-web browser sessions and the
 -- other apps' dev builds behave exactly as before. A goodparts-stamped token is narrowed to
 -- GoodParts tables, the profile and its own entry audio: it can no longer read or write
--- reflections, Shanks history or Simple Rituals rows, which the GoodParts app never touches.
+-- reflections, Meditation history or Simple Rituals rows, which the GoodParts app never touches.
 -- GOO-857 drops the `is null` branch; that is the enforcement step, gated on its own comments
 -- (the connector's binding, and unbound permanent sessions).
 --
@@ -242,7 +242,7 @@ declare
 begin
   -- 1. invalid
   if p_user_id is null or p_session_id is null
-     or p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals')
+     or p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals')
      or p_evidence is null or p_evidence not in ('id_token_aud', 'asserted')
      or (v_is_token and (p_provider is null or p_provider not in ('apple', 'google')
                          or p_sub is null or p_sub = '' or p_iat is null
@@ -371,8 +371,8 @@ begin
            exists (select 1 from private.session_apps a where a.session_id = s.id) as is_bound,
            (   exists (select 1 from public.reflections x where x.user_id = s.user_id)
             or exists (select 1 from public.meditation_sessions x where x.user_id = s.user_id)
-            or exists (select 1 from public.shanks_reflections x where x.user_id = s.user_id)
-            or exists (select 1 from public.shanks_meditation_sessions x where x.user_id = s.user_id)
+            or exists (select 1 from public.meditation_reflections x where x.user_id = s.user_id)
+            or exists (select 1 from public.meditation_meditation_sessions x where x.user_id = s.user_id)
             or exists (select 1 from app_simplerituals.rituals x where x.user_id = s.user_id)
             or exists (select 1 from app_simplerituals.completions x where x.user_id = s.user_id)
             or exists (select 1 from app_simplerituals.profile x where x.user_id = s.user_id)
@@ -484,8 +484,8 @@ begin
       ('public', 'prompts', 'goodparts'),
       ('public', 'reflections', 'becomingone'),
       ('public', 'meditation_sessions', 'becomingone'),
-      ('public', 'shanks_reflections', 'shanks'),
-      ('public', 'shanks_meditation_sessions', 'shanks'),
+      ('public', 'meditation_reflections', 'meditation'),
+      ('public', 'meditation_meditation_sessions', 'meditation'),
       ('app_simplerituals', 'rituals', 'simplerituals'),
       ('app_simplerituals', 'completions', 'simplerituals'),
       ('app_simplerituals', 'profile', 'simplerituals'),
@@ -495,7 +495,7 @@ begin
     v_predicate := case
       when r.owner_app is null then
         '((select auth.jwt() ->> ''app'') is null or (select auth.jwt() ->> ''app'') = any '
-        || '(array[''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'']))'
+        || '(array[''goodparts'', ''becomingone'', ''meditation'', ''simplerituals'']))'
       else
         format('((select auth.jwt() ->> ''app'') is null or (select auth.jwt() ->> ''app'') = %L)',
                r.owner_app)

@@ -138,7 +138,7 @@
   down, with the paid Apple Developer and Expo plans. The Roster stays as a local Xcode build
   signed by their free Personal Team and installed on their phone. Decision 012.
 - `apps/roster/app.config.js`: wraps `app.json`; `ROSTER_VARIANT=sideload` gives the build its
-  own bundle id (`com.feelingmindful.roster.sideload`), no `appleTeamId`, EAS Update off, Private
+  own bundle id (`ch.prokes.roster.sideload`), no `appleTeamId`, EAS Update off, Private
   Cloud Compute off through the plugin option, and no Sentry config plugin. Unset, it returns
   `app.json` byte for byte; the fingerprint stays at 489053df (75 sources).
 - `src/config/free-episodes.ts`: `EXPO_PUBLIC_ROSTER_FREE_EPISODES=1` makes the episode free.
@@ -384,10 +384,10 @@
 ## 2026-11-05 — App B from static files, with no Supabase (goodparts-dfkb)
 
 - `tools/meditation-pipeline/static_catalog.py` publishes the reviewed, promoted App B catalog
-  as `catalog.json` plus content-hash audio and covers into `backend/firebase/hosting/shanks-content/`,
+  as `catalog.json` plus content-hash audio and covers into `backend/firebase/hosting/meditation-content/`,
   imports it once from Supabase, syncs the gitignored assets by hash and checks the live site.
-  `backend/firebase/firebase.json` gains the `shanks-content` Hosting site, deployed only with
-  `--only hosting:shanks-content`. Details in App B's repository
+  `backend/firebase/firebase.json` gains the `meditation-content` Hosting site, deployed only with
+  `--only hosting:meditation-content`. Details in App B's repository
   (decision 028 there) and `apps/becomingone/context/evolution/changelog.md`.
 
 ## 2026-11-04 — Five free entries before the paywall, app and site (goodparts-npww)
@@ -421,7 +421,7 @@
 
 ## 2026-11-03 — apps/roster: PCC entitlement on for internal TestFlight builds (goodparts-0pp)
 
-- Apple granted `com.apple.developer.private-cloud-compute` for `com.feelingmindful.roster` on
+- Apple granted `com.apple.developer.private-cloud-compute` for `ch.prokes.roster` on
   2026-11-02. New `testflight` profile in `eas.json`: store distribution, `ROSTER_PCC_ENTITLEMENT=1`,
   channel `testflight`, build number from EAS (`appVersionSource: remote`). `development` and
   `preview` keep the flag off, so their ad-hoc profiles still sign.
@@ -492,7 +492,7 @@
 ## 2026-11-03 — Roster: the nightly BGProcessingTask that waits for external power (goodparts-7si)
 
 - `apps/roster/modules/foundation-models` gains a second module, `RosterNightlyTask`, and an
-  AppDelegate subscriber that registers `com.feelingmindful.roster.nightly` before launch returns.
+  AppDelegate subscriber that registers `ch.prokes.roster.nightly` before launch returns.
   The request sets `requiresExternalPower = true`, which expo-background-task cannot; the handler
   resubmits before it runs (20-hour floor). The production identifier is used from the start
   because the permitted list is Info.plist, and the probe and the real nightly run are one task.
@@ -550,7 +550,7 @@
 ## 2026-11-02 — apps/roster scaffold: Expo SDK 57, iOS 27 deployment target (goodparts-20w)
 
 - New surface `apps/roster/`: Expo SDK 57 pins copied from Simple Rituals, its own `package.json`
-  and lockfile (no hoisting), slug `roster`, bundle id and package `com.feelingmindful.roster`,
+  and lockfile (no hoisting), slug `roster`, bundle id and package `ch.prokes.roster`,
   `runtimeVersion.policy: fingerprint`, iOS deployment target 27.0 through `expo-build-properties`
   so the Foundation Models iOS 27 APIs need no availability gates. EAS project
   `@inner-loop-studios/roster` created and linked; build images pinned by full name.
@@ -809,7 +809,7 @@
   installs none of the added or removed versions, so its notices are unchanged.
 - Dependabot: the BecomingOne and App B jest floors rise to 31 (jest-expo 58 runs on jest 30).
 
-## 2026-10-28 — BecomingOne and App B move from ESLint to Biome (BOI-40)
+## 2026-10-28 — BecomingOne and App B move from ESLint to Biome
 
 - The root `biome.json` and the `biome` workflow now cover BecomingOne (`src`, `app`, its native
   packages) and App B (`src`, `app`), as GOO-821 did for Simple Rituals. ESLint 9 leaves both apps,
@@ -908,7 +908,7 @@
 ## 2026-10-23 — Simple Rituals sessions bind to app=simplerituals (SIM-236)
 
 - bind-session accepts `app=simplerituals`: an asserted bind for an anonymous session, or a Simple
-  Rituals Apple id_token (aud `com.feelingmindful.simplerituals`). No Google client binds to it
+  Rituals Apple id_token (aud `ch.prokes.simplerituals`). No Google client binds to it
   (Apple-only, GOO-822). No migration; a new pgTAP file pins the database half.
 - The app binds its Supabase session after anonymous sign-in, after an Apple link and after an
   account switch, then refreshes so the token carries the app claim. Release builds run on
@@ -1038,14 +1038,14 @@
   not gate a delete. See `backend/context/evolution/changelog.md`.
 - goodparts-web: GOO-654-LAUNCH.md says the same about what the residue counts. Docs only there.
 
-## 2026-10-17 — BecomingOne build 30's backend is unconfirmed; the Firestore hand-stop stays as a precaution (BOI-31)
+## 2026-10-17 — BecomingOne build 30's backend is unconfirmed; the Firestore hand-stop stays as a precaution
 
 - Cross-surface docs correct #1080. GOO-654-LAUNCH.md and ADR 021 said build 30 saves reflections
   to Firestore. It was most likely built with `EXPO_PUBLIC_USE_SUPABASE=true` (the EAS `production`
   variable dates from 2026-10-08 07:56Z, before the build started at 08:19Z), so its writes would
   reach `public.reflections` and `public.meditation_sessions`, which GOO-836 already gates.
   Production held 0 rows in both. The build log does not prove it, so the Firestore hand-stop stays
-  as a precaution until build 30 expires (2027-01-06) or is retired. BOI-44 and BOI-48 stay gated
+  as a precaution until build 30 expires (2027-01-06) or is retired. Its follow-ups stay gated
   on build 30: revoking client writes would fail its Supabase saves with 42501. Docs only.
 
 ## 2026-10-16 — Answer the app's question from the reminder (GOO-585)
@@ -1055,10 +1055,10 @@
   No backend change: the answer goes through submit_entry with its idempotent key and the existing
   consent gates. OTA-safe.
 
-## 2026-10-16 — BecomingOne withdrawal hand-stop limited to build 30; shredding does not gate deletion (BOI-31)
+## 2026-10-16 — BecomingOne withdrawal hand-stop limited to build 30; shredding does not gate deletion
 
 - Cross-surface docs: GOO-654-LAUNCH.md and ADR 021 no longer say every BecomingOne build syncs
-  reflections to Firestore. Since BOI-42, reflections and session history stay on the phone and
+  reflections to Firestore. Since reflections and session history stay on the phone and
   are written to neither backend. A `becomingone` or `all` withdrawal needs the Firestore hand-stop
   only for TestFlight build 30 and earlier. Build 30 is the only old build TestFlight still
   serves, and it expires on 2027-01-06.
@@ -1140,7 +1140,7 @@
   now says the part banner offers "Merge" and "Keep separate"; it said "Not now", which the app has
   not shown.
 
-## 2026-10-15 — BecomingOne names what keeps an unused anonymous account (BOI-46)
+## 2026-10-15 — BecomingOne names what keeps an unused anonymous account
 
 - BecomingOne's in-app anonymous-account note gets the GOO-1117 wording. Providers are asked to delete
   their copies "where they hold any", and the account is kept longer only while a privacy request or
@@ -1157,7 +1157,7 @@
 
 ## 2026-10-15 — The GoodParts delete dialog names only the apps that can share the account (GOO-1100)
 
-- Cross-surface: BecomingOne and App B are anonymous-only (BOI-42), so
+- Cross-surface: BecomingOne and App B are anonymous-only, so
   a GoodParts account can never be theirs. The signed-in delete dialog now names GoodParts and Simple
   Rituals only, in wording Nick approved on 2026-10-15. The signed-out dialog is unchanged.
 - Backend: `account-deletion-scope.json` keeps both apps, since delete_account still clears their
@@ -1209,7 +1209,7 @@
 - Cross-surface: `scripts/mobile-license-sources.json` swaps App B's bundled font from Fraunces to
   Source Serif 4. The app itself is in App B's repository (decision 026, `DESIGN.md`).
 
-## 2026-10-13 — BecomingOne is anonymous-only, with practice data on the phone (BOI-42)
+## 2026-10-13 — BecomingOne is anonymous-only, with practice data on the phone
 
 - Cross-surface:
   - BecomingOne follows App B. The device practice log moves into the shared code, and both apps
@@ -1220,7 +1220,7 @@
   - goodparts.ai's privacy, consumer health, Your data and help pages say a GoodParts account is
     shared only with Simple Rituals.
 - Both apps' fingerprints move (store builds). Nick approved the copy on 2026-10-13. Supersedes the account
-  half of BOI-22.
+  half of the BecomingOne in-app deletion work.
 
 ## 2026-10-13 — Impeccable tooling: App B product record and build path
 
@@ -1247,7 +1247,7 @@
 
 ## 2026-10-13 — App B course sessions: schema and publisher (PR 1 of 2)
 
-- Cross-surface: the backend gains `shanks_course_sessions` and `shanks_talks` (talks kept out of
+- Cross-surface: the backend gains `meditation_course_sessions` and `meditation_talks` (talks kept out of
   the meditations shipped builds list), and `tools/meditation-pipeline/publish.py` writes them,
   with whole-audio talks and PNG cover art.
   Backend and App B changelogs have the detail. The app reads sessions in PR 2;
@@ -1337,7 +1337,7 @@
     of GOO-1077 and the firebase uninstall. Store build: the bundled licence notices hash every
     lockfile record.
   - **BecomingOne:** iOS `cffdb7d2` → `26eb72f2`, Android `2c95b623` → `d0b4a614`. Rides its next
-    store build (BOI-41).
+    store build.
   - **App B:** iOS `ca31fbdc` → `6fc4c4db`, Android `c39a3a22` → `944fd063`. Rides its
     next store build.
   - **Simple Rituals:** unchanged by this change (iOS `20409e5b`, Android `0ae7dffb`, as GOO-1077
@@ -1427,7 +1427,7 @@
 - Details are in `backend/context/evolution/changelog.md`, the app's changelog, backend decision
   032 and app decision 038.
 
-## 2026-10-11 — BecomingOne deletion requests notify Sentry and Expo (BOI-35)
+## 2026-10-11 — BecomingOne deletion requests notify Sentry and Expo
 
 - Nick decided on 2026-10-11 that every BecomingOne deletion request is passed to Sentry and
   Expo. BecomingOne's new Consumer Health Data Privacy Policy says so.
@@ -1559,8 +1559,8 @@
 ## 2026-10-09 — App B chunk tags and teacher tenancy (database half)
 
 - Spans the backend, the meditation pipeline and App B's docs; no app code changes. Migration
-  `20261009011000` gives `shanks_chunks` its content tags (source, phase, themes, depth, wrap
-  group and role, stretchable, course-only, health flag), `shanks_meditations` a `source`, and
+  `20261009011000` gives `meditation_chunks` its content tags (source, phase, themes, depth, wrap
+  group and role, stretchable, course-only, health flag), `meditation_meditations` a `source`, and
   every App B catalog table a `tenant` column with a restrictive tenant-scope policy. Themes are
   lower-case words. Deferred content-rules triggers check tenancy, that a meditation's chunks
   share its source, deeper-chunk wrapping and unmixed course sources at commit, under the
@@ -1569,14 +1569,14 @@
 - `publish.py` writes the tags, each meditation's `source` (overriding the bundle's) and the
   manifest's `tenant`, and refuses content that breaks the rules before any upload.
 - Rollout: the migration applies on merge. Every new column is nullable or has a default
-  (`tenant` defaults to `shanks`), and a token with no `app` claim still passes the tenant scope
+  (`tenant` defaults to `meditation`), and a token with no `app` claim still passes the tenant scope
   until GOO-857, so existing readers are unaffected. The session-length app half follows once
   this is applied in production.
 
 ## 2026-10-09 — App B audio is private, signed per reader (PR 2)
 
 - Spans the backend, BecomingOne's shared playback code, App B and the meditation pipeline.
-  Migration `20261009010000` creates `shanks-content` as a private, MP3-only bucket, and a
+  Migration `20261009010000` creates `meditation-content` as a private, MP3-only bucket, and a
   `storage.objects` policy lets a signed-in reader read an object only when an App B catalog row
   they can read names it. PR 1's draft stage therefore covers audio too. Details are in
   `backend/context/evolution/changelog.md` and App B decision 020.
@@ -1612,7 +1612,7 @@
 - Rollout: the migration applies on merge. A BecomingOne or App B bundle that reads `status` and
   reaches a database without it retries the read without the column, so the app may ship either
   side of the migration. `publish.py --live` now writes drafts; `--promote` publishes.
-- Contracts: the account-deletion manifest gains `shanks_content_reviewers`, and its generated
+- Contracts: the account-deletion manifest gains `meditation_content_reviewers`, and its generated
   GoodParts copy changes with it (no GoodParts behaviour change).
 
 ## 2026-10-09 — A Visit records the edge it was opened from (GOO-1045)
@@ -1782,14 +1782,14 @@
   text. The record-tap consent modal is gone: a take is kept on the phone until the grant exists.
 - Server-side enforcement (GOO-1020) and the ChatGPT connector tools (GOO-1021) are follow-ups.
 
-## 2026-10-08 — BecomingOne sessions bind to app=becomingone (BOI-24, backend)
+## 2026-10-08 — BecomingOne sessions bind to app=becomingone (backend)
 
 - bind-session accepts `app=becomingone`: an asserted bind for an anonymous session, a
-  BecomingOne Apple id_token (aud `com.feelingmindful.becomingone`), or a Google id_token from
+  BecomingOne Apple id_token (aud `ch.prokes.becomingone`), or a Google id_token from
   BecomingOne's iOS client. No app's token binds another's session. No migration.
 - Not yet covered: BecomingOne's Android Google client is in no checked-in config, so its tokens
   are refused, and production's Apple provider does not list BecomingOne's bundle id. The client
-  half (BOI-33) ships with its bind flag off.
+  half ships with its bind flag off.
 
 ## 2026-10-08 — Sign in with Apple is revoked before a GoodParts account is deleted (GOO-837)
 
@@ -1797,7 +1797,7 @@
   and taking `client_id` as a parameter (ADR 021 D14d). The app sends a fresh Apple
   `authorization_code`; the function exchanges it with that app's own `.p8` key, checks the
   returned id_token's `sub` is the caller's Apple identity and its `aud` is the client, then
-  revokes. Only GoodParts (`com.feelingmindful.goodparts`) is registered. With no key configured
+  revokes. Only GoodParts (`ch.prokes.goodparts`) is registered. With no key configured
   it answers 503 `apple_revoke_not_configured` before any call to Apple.
 - On iOS, deleting an account with an Apple identity now asks Apple to confirm first, and nothing
   is deleted unless the revoke succeeds. Backing out of the Apple sheet deletes nothing. Android
@@ -1888,15 +1888,15 @@
   (save, resolve a prompt, the read budget, the withdrawal gate) are unchanged.
 - A pgTAP matrix (shared with GOO-834) and a migration lint keep new functions guarded.
 
-## 2026-10-08 — App B sessions bind to app=shanks (GOO-1009)
+## 2026-10-08 — App B sessions bind to app=meditation (GOO-1009)
 
 - bind-session (GOO-855) bound only GoodParts sessions, so once GOO-857 removes the `app is null`
   branch an App B user would see none of their data. It now binds App B too: an asserted bind
-  for an anonymous session, or an App B Apple id_token (aud `com.feelingmindful.awareness`).
+  for an anonymous session, or an App B Apple id_token (aud `ch.prokes.meditation`).
   Refusal holds in both directions: neither app's token binds the other's session. No migration.
 - The App B catalog path in `apps/becomingone` calls bind-session after anonymous sign-in and
   after an Apple upgrade, and runs an ensure-bound check on launch. GoodParts is unchanged.
-- Production's Apple provider lists `com.feelingmindful.awareness` since 2026-10-08 (owner
+- Production's Apple provider lists `ch.prokes.meditation` since 2026-10-08 (owner
   step, applied after Nick approved), so App B's Apple sign-in passes GoTrue.
   `backend/supabase/manifests/auth-config-drift.json` records the applied value.
 
@@ -2118,7 +2118,7 @@
   had after GOO-935 (RLS). goodparts-web's session-gate comment follows. Gates re-enabling the
   connector (GOO-862). Detail in `backend/context/evolution/changelog.md`.
 
-## 2026-10-02 — BecomingOne and App B state the 12-month anonymous-account rule (BOI-32)
+## 2026-10-02 — BecomingOne and App B state the 12-month anonymous-account rule
 
 - The anonymous-account sweep (GOO-898) covers every anonymous account in the shared Supabase
   project. App B always signs in anonymously there and BecomingOne does when
@@ -2177,7 +2177,7 @@
   write back derived data after the delete (effective from the next worker deploy).
 - `account-deletion-scope.json` gains app keys and non-FK columns; the GoodParts app's generated
   copy under `src/data/` follows. No app code or copy change, no UI: per-app delete screens are
-  BOI-22 and SIM-232. Fingerprint unchanged.
+  BecomingOne follow-up work and SIM-232. Fingerprint unchanged.
 
 ## 2026-10-02 — ChatGPT connector's sharing consent recorded in the consent ledger (GOO-917)
 
@@ -2192,7 +2192,7 @@
 ## 2026-10-02 — ChatGPT connector refused on BecomingOne and App B history (GOO-834)
 
 - Backend: `20261002000004` adds a restrictive RLS policy on `reflections`,
-  `meditation_sessions`, `shanks_reflections` and `shanks_meditation_sessions` that refuses any
+  `meditation_sessions`, `meditation_reflections` and `meditation_meditation_sessions` that refuses any
   token carrying `client_id`, which only the Supabase OAuth server (the ChatGPT connector) mints.
   Measured: before, the connector could read and write all four for the user's own uid; after,
   it can do neither, and app sessions are unchanged (ADR 021 D4).

@@ -65,7 +65,7 @@ changing the wording; any other wording needs App Compliance's review first.
 
 A deletion that covers BecomingOne also needs the Sentry and Expo notices in
 `apps/goodparts-web/GOO-654-LAUNCH.md` ("BecomingOne deletion requests: notify Sentry and
-Expo", BOI-35). Send them before this reply.
+Expo"). Send them before this reply.
 
 ## What the template deliberately does not say
 

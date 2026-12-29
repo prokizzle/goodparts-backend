@@ -24,7 +24,7 @@ export interface AppleClient {
  * added by their own tickets, each with its own key.
  */
 export const APPLE_CLIENTS: Readonly<Record<string, AppleClient>> = Object.freeze({
-  'com.feelingmindful.goodparts': Object.freeze({
+  'ch.prokes.goodparts': Object.freeze({
     app: 'goodparts',
     keyIdEnv: 'APPLE_REVOKE_GOODPARTS_KEY_ID',
     privateKeyEnv: 'APPLE_REVOKE_GOODPARTS_PRIVATE_KEY',

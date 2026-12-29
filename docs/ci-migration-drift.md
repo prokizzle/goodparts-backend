@@ -125,7 +125,7 @@ production even if the script is wrong (a write is refused with `25006`).
 
 **Why the logs cannot answer "who created it".** GOO-658 tried: the project logs DDL
 statement-by-statement and retains it back to at least June, but the pipeline drops some
-statements -- the DO block that created `shanks_reflections_owner_all` on 2026-09-14 is absent
+statements -- the DO block that created `meditation_reflections_owner_all` on 2026-09-14 is absent
 while the statements on either side of it are present to the millisecond. So a log search can
 confirm a creation it finds, and cannot rule out one it does not. This check exists because
 the logs are not a record.

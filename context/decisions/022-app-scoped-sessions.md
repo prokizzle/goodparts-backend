@@ -1,6 +1,6 @@
 # 022 — App-scoped sessions: another app's token must not reach GoodParts data
 
-**Status: Accepted 2026-09-30** (Nick, relayed by goodparts-4b: option (a), N1–N4 as below; spike GOO-853, build GOO-854–858, BOI-24, SIM-236). **Amended 2026-10-07** (GOO-855): scope, Google `azp`, nonce by provider, replay; see the amendment below. Blocks the SMS launch gate GOO-831 (auto-reject criterion
+**Status: Accepted 2026-09-30** (Nick, relayed by goodparts-4b: option (a), N1–N4 as below; spike GOO-853, build GOO-854–858, SIM-236). **Amended 2026-10-07** (GOO-855): scope, Google `azp`, nonce by provider, replay; see the amendment below. Blocks the SMS launch gate GOO-831 (auto-reject criterion
 1: "token-scope leaks between apps"). Parent GOO-822. Builds on ADR 021
 (`021-phone-otp-login-shared-identity.md`, PR #720), whose §1 predicted this risk and wrongly
 concluded no in-project mitigation existed.
@@ -10,7 +10,7 @@ concluded no in-project mitigation existed.
 Every app that talks to Supabase uses project `leedktubqleobkmejral` and one publishable key. Row
 level security on every per-user table is `user_id = (select auth.uid())` and nothing else: 21
 tables (17 GoodParts, `reflections` and `meditation_sessions` for BecomingOne, and
-`shanks_reflections` and `shanks_meditation_sessions`), plus the `entry-audio` bucket's four
+`meditation_reflections` and `meditation_meditation_sessions`), plus the `entry-audio` bucket's four
 "own prefix" policies. No policy anywhere is `AS RESTRICTIVE`, and the custom access token hook is
 off. An access token says who the person is but never which app minted it. So when one person uses
 two apps and ends up on one uid (Google always; Apple across the team; phone login makes it the
@@ -51,7 +51,7 @@ Two corrections to the GOO-853 framing:
 
 ### Production today (read-only, 2026-09-30)
 
-- 0 restrictive policies. 0 rows in `reflections`, `shanks_reflections` and `meditation_sessions`.
+- 0 restrictive policies. 0 rows in `reflections`, `meditation_reflections` and `meditation_sessions`.
 - `auth.sessions` by User-Agent: GoodParts 31 (27 users), okhttp 23 (Android GoodParts), node 9,
   curl 3, openai-connectors-oauth 1 (the ChatGPT connector), SimpleRituals 1 (a June test).
 - BecomingOne ships on Firebase (`USE_SUPABASE` defaults off), App B is unreleased, and Simple
@@ -194,7 +194,7 @@ functions, makes that failure loud. There is no added infrastructure spend.
     one Twilio account, with a Verify service and a spend cap each.
 - **Migration:** cheap right now, because production holds 0 meditation rows and no meditation
   sessions. It means moving BecomingOne and App B's DDL, content tables (`courses`, `meditations`,
-  `chunks`, `shanks_*`) and storage, re-pointing their clients, and giving each project its own
+  `chunks`, `meditation_*`) and storage, re-pointing their clients, and giving each project its own
   Apple and Google providers. Simple Rituals' Firebase migration targets its own project.
 - **Store builds:** BecomingOne, App B and Simple Rituals change URL and key, which folds into
   their first Supabase builds. GoodParts needs none.
@@ -352,7 +352,7 @@ bound to the bundle. Another iOS app that embeds GoodParts' iOS client ID can ob
 with GoodParts' `azp`. App Attest (N4) is what closes that gap.
 
 **Apple.** Apple has one issuer, `https://appleid.apple.com`, not two. `aud` must be the bundle
-ID `com.feelingmindful.goodparts`. The Services ID `com.feelingmindful.goodparts.auth`, which is
+ID `ch.prokes.goodparts`. The Services ID `ch.prokes.goodparts.auth`, which is
 also among production's Apple client IDs (`auth-config-drift.json`), is refused, because it is not evidence of the
 app. Each provider has a fixed verification tuple (JWKS, issuers, audience), chosen by the
 request's `provider` and never by the unverified `iss`. Only RS256 is accepted, `iat`, `exp`
