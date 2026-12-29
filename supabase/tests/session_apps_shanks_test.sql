@@ -1,18 +1,18 @@
--- GOO-1009: Shanks Awareness Training sessions bind and are stamped app=shanks.
+-- GOO-1009: App B sessions bind and are stamped app=shanks.
 --
 -- GOO-855 (20261007000110) already lists 'shanks' in the session_apps CHECK, in bind_session_app's
 -- argument check and in the hook's stamping, so no migration ships with GOO-1009: what changes is
 -- the bind-session edge function, which now ALLOWS app=shanks (an asserted bind for an anonymous
--- session, and an Apple id_token whose aud is Shanks' bundle id, com.feelingmindful.awareness).
+-- session, and an Apple id_token whose aud is App B's bundle id, com.feelingmindful.awareness).
 -- This file pins the database half of that path end to end, so a later edit to the registry, the
 -- bind or the hook that drops shanks fails here rather than in the GOO-857 RLS cut-over:
 --
---   A. Asserted: an anonymous Shanks session binds 'shanks' as 'asserted'; the hook stamps
+--   A. Asserted: an anonymous App B session binds 'shanks' as 'asserted'; the hook stamps
 --      app=shanks while the token is anonymous and stops once the user is no longer anonymous; a
 --      second asserted bind by a permanent user is refused (not_anonymous).
 --   B. First bind wins across apps: a session bound 'shanks' cannot be rebound 'goodparts' (or the
 --      reverse), by assertion or by token, and the row is unchanged.
---   C. Apple id_token: a Shanks session minted by signInWithIdToken binds 'shanks' as 'id_token_aud'
+--   C. Apple id_token: an App B session minted by signInWithIdToken binds 'shanks' as 'id_token_aud'
 --      when the user holds that Apple identity, and is stamped app=shanks whether or not anonymous;
 --      another user's Apple sub is refused (identity_mismatch); the same token on another session
 --      is refused (replayed).
@@ -23,8 +23,8 @@ begin;
 select plan(24);
 
 -- ---- Fixtures (synthetic) ---------------------------------------------------------------------
--- s1: anonymous Shanks install, later made permanent. s2: anonymous Shanks install that stays
--- anonymous. s3: permanent Shanks user with an Apple identity (signInWithIdToken). g1: anonymous
+-- s1: anonymous App B install, later made permanent. s2: anonymous App B install that stays
+-- anonymous. s3: permanent App B user with an Apple identity (signInWithIdToken). g1: anonymous
 -- GoodParts install.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
@@ -83,10 +83,10 @@ $$;
 -- ---- A. Asserted -------------------------------------------------------------------------------
 
 select is(pg_temp.app_claim('0a100900-0000-0000-0000-0000000000a1', '0a100900-0000-0000-0000-0000000005a1', true),
-          null, 'an unbound Shanks session carries no app claim');
+          null, 'an unbound App B session carries no app claim');
 select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000a1', '0a100900-0000-0000-0000-0000000005a1',
                        'shanks', 'asserted'),
-          'bound', 'an anonymous Shanks session binds app=shanks by assertion');
+          'bound', 'an anonymous App B session binds app=shanks by assertion');
 select is(pg_temp.row_of('0a100900-0000-0000-0000-0000000005a1'), 'shanks/asserted/false',
           'the row is shanks, asserted, unverified');
 select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000a1', '0a100900-0000-0000-0000-0000000005a1',
@@ -96,7 +96,7 @@ select is(pg_temp.app_claim('0a100900-0000-0000-0000-0000000000a1', '0a100900-00
           'shanks', 'the hook stamps app=shanks on the anonymous token');
 select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000a2', '0a100900-0000-0000-0000-0000000005a2',
                        'shanks', 'asserted'),
-          'bound', 'a second anonymous Shanks install binds its own session');
+          'bound', 'a second anonymous App B install binds its own session');
 select is(pg_temp.app_claim('0a100900-0000-0000-0000-0000000000a2', '0a100900-0000-0000-0000-0000000005a1', true),
           null, 'a sub that does not own the bound session is stamped nothing');
 
@@ -136,7 +136,7 @@ select is(pg_temp.app_claim('0a100900-0000-0000-0000-0000000000c1', '0a100900-00
           'goodparts', 'the GoodParts session is still stamped goodparts');
 
 -- ---- C. Apple id_token -------------------------------------------------------------------------
--- b1 signed in with Shanks' Apple button (signInWithIdToken): GoTrue minted session b1 from the
+-- b1 signed in with App B's Apple button (signInWithIdToken): GoTrue minted session b1 from the
 -- token, and bind-session mapped its aud (com.feelingmindful.awareness) to shanks.
 
 select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000b1', '0a100900-0000-0000-0000-0000000005b1',
@@ -144,7 +144,7 @@ select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000b1', '0a100900-0000-00
           'identity_mismatch', 'an Apple sub this user does not hold cannot bind the session');
 select is(pg_temp.bind('0a100900-0000-0000-0000-0000000000b1', '0a100900-0000-0000-0000-0000000005b1',
                        'shanks', 'id_token_aud', 'apple', 'goo1009-apple-b', 'goo1009-token-1'),
-          'bound', 'a Shanks Apple id_token binds app=shanks');
+          'bound', 'an App B Apple id_token binds app=shanks');
 select is(pg_temp.row_of('0a100900-0000-0000-0000-0000000005b1'), 'shanks/id_token_aud/true',
           'the row is shanks, id_token_aud, verified');
 select is(pg_temp.app_claim('0a100900-0000-0000-0000-0000000000b1', '0a100900-0000-0000-0000-0000000005b1', false),

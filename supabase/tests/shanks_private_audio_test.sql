@@ -1,4 +1,4 @@
--- SAT-126 PR 2: Shanks audio lives in a private bucket. A signed-in reader can read (and so sign)
+-- App B audio lives in a private bucket. A signed-in reader can read (and so sign)
 -- an object only when a catalog row they can read names it, so the catalog's draft stage carries
 -- over to the audio: a listener reaches published audio only, a listed reviewer drafts too, anon
 -- and a connector token nothing. All names and text are synthetic.
@@ -18,9 +18,9 @@ insert into auth.sessions (id, user_id, created_at, updated_at) values
 insert into public.shanks_content_reviewers (user_id, note) values ('5a126200-0000-0000-0000-0000000000b1', 'synthetic reviewer');
 
 select ok(exists (select 1 from storage.buckets where id = 'shanks-content' and not public),
-  'the Shanks audio bucket exists and is private');
+  'the App B audio bucket exists and is private');
 select is((select allowed_mime_types from storage.buckets where id = 'shanks-content'), array['audio/mpeg', 'image/png'],
-  'and takes MP3 audio and PNG cover art only (SAT-130)');
+  'and takes MP3 audio and PNG cover art only');
 
 insert into storage.objects (bucket_id, name) values
   ('shanks-content', 'shanks/live-chunk.mp3'), ('shanks-content', 'shanks/live-single.mp3'),
@@ -63,13 +63,13 @@ select is(pg_temp.readable(), array['shanks/draft-chunk.mp3', 'shanks/live-chunk
 
 -- ---- A connector token ----
 set local "request.jwt.claims" = '{"sub":"5a126200-0000-0000-0000-0000000000b1","role":"authenticated","session_id":"5a126200-0000-0000-0000-0000000005b1","client_id":"synthetic-connector"}';
-select is(pg_temp.readable(), '{}'::text[], 'a connector token reads no Shanks audio, even a reviewer''s');
+select is(pg_temp.readable(), '{}'::text[], 'a connector token reads no App B audio, even a reviewer''s');
 reset role;
 
 -- ---- anon ----
 set local role anon;
 set local "request.jwt.claims" = '{"role":"anon"}';
-select is(pg_temp.readable(), '{}'::text[], 'anon reads no Shanks audio');
+select is(pg_temp.readable(), '{}'::text[], 'anon reads no App B audio');
 reset role;
 
 -- ---- Unpublishing hides the audio again ----

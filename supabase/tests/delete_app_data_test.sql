@@ -1,6 +1,6 @@
 -- delete_app_data(p_app): one app's rows go, everything else stays (GOO-835, ADR 021 D2).
 --
--- Users A and B each get a row in every GoodParts, BecomingOne and Shanks table, plus the
+-- Users A and B each get a row in every GoodParts, BecomingOne and App B table, plus the
 -- account's profile, consent, rate limit and withdrawal, a leftover entry-audio object and a
 -- queued pipeline message. A deletes one app at a time; after each call A's rows of that app are
 -- gone, A's other apps and account rows are untouched, B is untouched, and the account survives.
@@ -167,7 +167,7 @@ select is((select count(*)::int from public.insight_parts ip
 select is(
   pg_temp.rows_in('a8350000-0000-0000-0000-0000000000a1',
     array['reflections', 'meditation_sessions', 'shanks_reflections', 'shanks_meditation_sessions']),
-  4, 'the caller''s BecomingOne and Shanks rows are untouched');
+  4, 'the caller''s BecomingOne and App B rows are untouched');
 select is(pg_temp.goodparts_rows('b8350000-0000-0000-0000-0000000000b1'),
   pg_temp.seeded(), 'another user''s GoodParts rows are untouched');
 select is(
@@ -257,25 +257,25 @@ reset role;
 select is(pg_temp.rows_in('a8350000-0000-0000-0000-0000000000a1', array['reflections', 'meditation_sessions']),
   0, 'BecomingOne: the caller''s reflections and sessions are deleted');
 select is(pg_temp.rows_in('a8350000-0000-0000-0000-0000000000a1', array['shanks_reflections', 'shanks_meditation_sessions']),
-  2, 'BecomingOne: the caller''s Shanks rows are untouched');
+  2, 'BecomingOne: the caller''s App B rows are untouched');
 select is(pg_temp.rows_in('b8350000-0000-0000-0000-0000000000b1', array['reflections', 'meditation_sessions']),
   2, 'BecomingOne: another user''s rows are untouched');
 select is((select r from _bo),
   '{"app": "becomingone", "rows": {"reflections": 1, "meditation_sessions": 1}, "residue": 0}'::jsonb,
   'BecomingOne: the counts match');
 
--- ---- Shanks ----
+-- ---- App B ----
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"a8350000-0000-0000-0000-0000000000a1","role":"authenticated"}';
 create temporary table _sh on commit drop as select public.delete_app_data('shanks') as r;
 reset role;
 select is(pg_temp.rows_in('a8350000-0000-0000-0000-0000000000a1', array['shanks_reflections', 'shanks_meditation_sessions']),
-  0, 'Shanks: the caller''s rows are deleted');
+  0, 'App B: the caller''s rows are deleted');
 select is(pg_temp.rows_in('b8350000-0000-0000-0000-0000000000b1', array['shanks_reflections', 'shanks_meditation_sessions']),
-  2, 'Shanks: another user''s rows are untouched');
+  2, 'App B: another user''s rows are untouched');
 select is((select r from _sh),
   '{"app": "shanks", "rows": {"shanks_reflections": 1, "shanks_meditation_sessions": 1}, "residue": 0}'::jsonb,
-  'Shanks: the counts match');
+  'App B: the counts match');
 select is(
   pg_temp.rows_in('a8350000-0000-0000-0000-0000000000a1',
     array['profiles', 'consents', 'rate_limits', 'processing_withdrawals']),

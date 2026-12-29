@@ -1,4 +1,4 @@
--- SAT-130: a Shanks course can be a list of sessions. Each session plays an optional talk whole and
+-- an App B course can be a list of sessions. Each session plays an optional talk whole and
 -- then a meditation, and carries its own notice. Sessions and talks are catalog content like the
 -- courses they belong to: a listener reads published rows only, in the teacher's app only; a
 -- reviewer reads drafts; anon, a connector token and any client write nothing. The rules that keep
@@ -55,7 +55,7 @@ select has_table('public', 'shanks_course_sessions', 'course sessions have their
 select has_table('public', 'shanks_talks', 'and talks theirs, apart from the meditations old builds list');
 select hasnt_column('public', 'shanks_meditations', 'kind', 'a meditation row is never a talk: no kind column to filter on');
 select col_default_is('public', 'shanks_course_sessions', 'status', 'draft'::text, 'a session written without a status is a draft');
-select col_default_is('public', 'shanks_course_sessions', 'tenant', 'shanks'::text, 'and the Shanks teacher''s');
+select col_default_is('public', 'shanks_course_sessions', 'tenant', 'shanks'::text, 'and the App B teacher''s');
 select col_default_is('public', 'shanks_talks', 'status', 'draft'::text, 'so is a talk');
 select col_default_is('public', 'shanks_talks', 'source', 'recorded'::text, 'and a talk is recorded unless it says otherwise');
 select col_is_null('public', 'shanks_course_sessions', 'talk_id', 'a session''s talk is optional');
@@ -226,7 +226,7 @@ select throws_ok($$ delete from public.shanks_talks where id = 'shanks-s130-talk
 
 -- ---- Cover art and talks live in the private bucket, readable where a readable row names them ----
 select ok((select allowed_mime_types @> array['audio/mpeg', 'image/png'] from storage.buckets where id = 'shanks-content'),
-  'the Shanks bucket takes PNG cover art beside MP3 audio');
+  'the App B bucket takes PNG cover art beside MP3 audio');
 insert into public.shanks_courses (id, title, meditation_ids, status, cover_asset) values
   ('shanks-s130-art', 'Art', array['shanks-s130-med-1'], 'published', 'storage://shanks-content/shanks/course.png');
 insert into public.shanks_talks (id, title, audio_url, cover_asset, status) values

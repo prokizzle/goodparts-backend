@@ -696,7 +696,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 
 14. **D14.**
     - a. **`app_simplerituals` in production.** It exactly matches `apps/simplerituals/supabase/migrations/20260622_app_simplerituals.sql`, sits outside the backend migration history, and is not exposed through PostgREST. Adopted as a no-op migration: GOO-848.
-    - b. **App B bundle ID.** Nick chose `com.feelingmindful.awareness` (with SIWA, HealthKit and build 54). `app.json` and App B ADR 004 were amended in an App B ticket.
+    - b. **App B bundle ID.** Nick chose `com.feelingmindful.awareness` (with SIWA, HealthKit and build 54). `app.json` and App B ADR 004 were amended in an App B follow-up.
     - c. **SR on Google Play.** No: 0 Android EAS builds, and the Play API returns 404 for `com.feelingmindful.simplerituals`. No Android staging track is needed.
     - d. **Sign in with Apple keys.** Nick chose **one `.p8` key per app.** Each app keeps its own primary App ID, with its key stored in Vault or Secret Manager. Every app's client ID is added to the Supabase Apple provider (today only `com.feelingmindful.goodparts.auth` and `com.feelingmindful.goodparts`) when that app's stage lands; live apps are not regrouped. The Apple `sub` is team-scoped (§1), so one Apple ID has the same `sub` in every app in team ABCDE12345 whether or not the App IDs are grouped, and D1 holds. SR's revoke uses key `Z6M8H3UV34` with `client_id` `com.feelingmindful.simplerituals`. App B is sequenced first (§5).
     - e. **Production auth values:** `external_phone_enabled` false; `sms_autoconfirm` false, so confirmations are effectively on, while the repo's `config.toml` says `enable_confirmations = false` (GOO-828 covers the guard); `rate_limit_sms_sent` 30/h; `sms_max_frequency` 5 s; `sms_otp_exp` 60 s; `sms_otp_length` 6; no Twilio SIDs set; CAPTCHA (Turnstile) off; manual linking on; anonymous sign-ins 30/h.
@@ -749,7 +749,7 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **GOO-856** Guard the 38 SECURITY DEFINER RPCs and 4 edge functions; pgTAP app matrix.
 - **GOO-857** Enforce (drop the app-is-null branch): the auto-reject criterion 1 check point.
 - **GOO-858** App Attest / Play Integrity evidence for phone-OTP sessions.
-- **BOI-24**, **an App B ticket**, **SIM-236** Each app binds its Supabase session after sign-in.
+- **BOI-24**, **SIM-236** and an App B follow-up: each app binds its Supabase session after sign-in.
 
 ### GOO (backend and GoodParts)
 
@@ -782,12 +782,12 @@ Each item lists the options, the accepted recommendation (**R**) and the trade-o
 - **BOI-22** In-app account and data deletion with Apple revoke.
 - **BOI-23** Phone OTP option next to Apple and Google.
 
-### SAT (App B)
+### App B
 
-- **an App B ticket** Adopt the ASC bundle ID `com.feelingmindful.awareness` in `app.json` and amend App B ADR 004. Done; the Supabase Apple client-ID owner step is tracked here.
-- **an App B ticket** Remove Firebase imports and native modules.
-- **an App B ticket** Merge claim and in-app deletion for App B.
-- **an App B ticket** Phone OTP option in App B.
+- **App B follow-up:** adopt the ASC bundle ID `com.feelingmindful.awareness` in `app.json` and amend App B ADR 004. Done; the Supabase Apple client-ID owner step is tracked here.
+- **App B follow-up:** remove Firebase imports and native modules.
+- **App B follow-up:** merge claim and in-app deletion for App B.
+- **App B follow-up:** phone OTP option in App B.
 
 ### SIM (Simple Rituals)
 

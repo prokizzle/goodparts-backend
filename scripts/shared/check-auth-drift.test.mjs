@@ -494,7 +494,7 @@ test('runDriftCheck prints each pending change with its issue and step', async (
   );
 });
 
-test('the committed Apple client_id entry lists Shanks\', BecomingOne\'s and Simple Rituals\' bundle ids as applied in production (GOO-1009, BOI-24, SIM-236)', () => {
+test('the committed Apple client_id entry lists App B\'s, BecomingOne\'s and Simple Rituals\' bundle ids as applied in production (GOO-1009, BOI-24, SIM-236)', () => {
   // The owner appended com.feelingmindful.awareness (GOO-1009) and com.feelingmindful.becomingone
   // (BOI-24) on 2026-10-08. Nick added com.feelingmindful.simplerituals (SIM-236) in the Supabase
   // dashboard (Authentication > Providers > Apple) on 2026-10-23. So GoTrue accepts their Apple

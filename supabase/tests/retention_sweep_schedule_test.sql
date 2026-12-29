@@ -1,6 +1,6 @@
 -- The orphaned anonymous account sweep's schedule (GOO-1099; the sweep itself is GOO-898).
 --
--- BecomingOne, Shanks and GoodParts tell anonymous users their account is deleted after 12
+-- BecomingOne, App B and GoodParts tell anonymous users their account is deleted after 12
 -- months without use. GOO-898 shipped the sweep unscheduled; this holds the schedule in place.
 --
 --   A. The job: exactly one pg_cron job runs the sweep, daily, as postgres, dry until

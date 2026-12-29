@@ -1,8 +1,8 @@
--- SAT-138: no client writes Shanks practice data to the server.
+-- no client writes App B practice data to the server.
 --
--- Since SAT-135 Shanks keeps reflections and session history on the phone, and SAT-139 made it
+-- Since moving practice data on-device, App B keeps reflections and session history on the phone, and going anonymous-only made it
 -- anonymous-only. The server tables stay for what already sits in them: the owner can still read
--- them (export, counts) and delete them ("Delete my data", claim, retention), but a Shanks token
+-- them (export, counts) and delete them ("Delete my data", claim, retention), but an App B token
 -- can neither insert nor update a row, and neither table is published for Realtime any more.
 begin;
 select plan(12);
@@ -19,24 +19,24 @@ insert into public.shanks_meditation_sessions (user_id, lesson_id, duration_seco
 values ('5a138000-0000-0000-0000-0000000000a1', 'm1', 600, 'cs-138-1'),
        ('5a138000-0000-0000-0000-0000000000a1', 'm1', 300, 'cs-138-2');
 
--- A Shanks token, as the app's anonymous session mints it.
+-- An App B token, as the app's anonymous session mints it.
 set local role authenticated;
 set local "request.jwt.claims" =
   '{"sub":"5a138000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
 
 select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body, moods) values ('m1', 'new', '{calm}') $$,
-  '42501', null, 'a Shanks token cannot insert a reflection');
+  '42501', null, 'an App B token cannot insert a reflection');
 select throws_ok(
   $$ update public.shanks_reflections set body = 'edited' where lesson_id = 'm1' $$,
-  '42501', null, 'a Shanks token cannot update a reflection');
+  '42501', null, 'an App B token cannot update a reflection');
 select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('m1', 60, 'cs-138-new') on conflict (user_id, client_session_id) do nothing $$,
-  '42501', null, 'a Shanks token cannot insert a session, not even as an idempotent upsert');
+  '42501', null, 'an App B token cannot insert a session, not even as an idempotent upsert');
 select throws_ok(
   $$ update public.shanks_meditation_sessions set duration_seconds = 1 where client_session_id = 'cs-138-1' $$,
-  '42501', null, 'a Shanks token cannot update a session');
+  '42501', null, 'an App B token cannot update a session');
 
 select is((select count(*)::int from public.shanks_reflections), 2,
   'the owner still reads their reflections (export, counts)');

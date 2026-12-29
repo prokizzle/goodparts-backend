@@ -235,7 +235,7 @@ test('collectRepoPins catches app manifest and resolved-version drift', () => {
 
 test('collectRepoPins fails when only a meditation app drifts', () => {
   const { write, pins: collect } = scratchRepo();
-  // BecomingOne's grouped Dependabot PR, or a hand bump in Shanks alone (GOO-795).
+  // BecomingOne's grouped Dependabot PR, or a hand bump in App B alone (GOO-795).
   write('../shanks-awareness/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
   write('../shanks-awareness/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
   const disagreements = findDisagreements(collect());

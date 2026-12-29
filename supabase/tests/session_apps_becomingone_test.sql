@@ -21,7 +21,7 @@
 --      (replayed).
 --   D. RLS with the hook's own claims: a becomingone token reads and writes reflections and
 --      meditation_sessions; the same user's goodparts or shanks token sees none of them and
---      writes neither, and the becomingone token sees no GoodParts or Shanks rows.
+--      writes neither, and the becomingone token sees no GoodParts or App B rows.
 --
 -- NOT HERE: which aud or azp maps to becomingone. The edge function decides that (bind-session's
 -- Deno tests); the database is told the app and trusts only service_role to tell it.
@@ -31,7 +31,7 @@ select plan(31);
 -- ---- Fixtures (synthetic) ---------------------------------------------------------------------
 -- a1: anonymous BecomingOne install, later made permanent. a2: anonymous BecomingOne install that
 -- stays anonymous. b1: permanent BecomingOne user with Apple and Google identities. c1: anonymous
--- GoodParts install. d1: anonymous Shanks install.
+-- GoodParts install. d1: anonymous App B install.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 values
   ('0b012400-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-000000000000',
@@ -150,7 +150,7 @@ select is(pg_temp.bind('0b012400-0000-0000-0000-0000000000c1', '0b012400-0000-00
           'conflict', 'and the reverse: a session bound goodparts cannot be rebound becomingone');
 select is(pg_temp.bind('0b012400-0000-0000-0000-0000000000d1', '0b012400-0000-0000-0000-0000000005d1',
                        'shanks', 'asserted'),
-          'bound', 'an anonymous Shanks session binds shanks');
+          'bound', 'an anonymous App B session binds shanks');
 select is(pg_temp.bind('0b012400-0000-0000-0000-0000000000d1', '0b012400-0000-0000-0000-0000000005d1',
                        'becomingone', 'asserted'),
           'conflict', 'a session bound shanks cannot be rebound becomingone');
@@ -176,7 +176,7 @@ select is(pg_temp.bind('0b012400-0000-0000-0000-0000000000b1', '0b012400-0000-00
           'bound', 'a BecomingOne Google id_token binds app=becomingone');
 
 -- ---- D. RLS with the hook's own claims ---------------------------------------------------------
--- b1's sessions: b1 is stamped becomingone. b2 stands in for the same user on GoodParts and Shanks.
+-- b1's sessions: b1 is stamped becomingone. b2 stands in for the same user on GoodParts and App B.
 
 select is(pg_temp.bind('0b012400-0000-0000-0000-0000000000b1', '0b012400-0000-0000-0000-0000000005b2',
                        'goodparts', 'id_token_aud', 'apple', 'boi24-apple-b', 'boi24-token-3'),
@@ -211,7 +211,7 @@ select throws_ok($$ insert into public.meditation_sessions (lesson_id, duration_
 select is((select count(*)::int from public.reflections) + (select count(*)::int from public.meditation_sessions),
           2, 'becomingone reads both back');
 select is((select count(*)::int from public.entries) + (select count(*)::int from public.shanks_reflections),
-          0, 'becomingone sees no GoodParts entry and no Shanks reflection');
+          0, 'becomingone sees no GoodParts entry and no App B reflection');
 
 select set_config('request.jwt.claims', current_setting('boi24.goodparts'), true);
 select is((select count(*)::int from public.reflections) + (select count(*)::int from public.meditation_sessions),

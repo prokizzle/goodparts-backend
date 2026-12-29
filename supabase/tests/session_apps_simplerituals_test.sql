@@ -20,7 +20,7 @@
 --      another sub is refused (identity_mismatch); a reused token is refused (replayed).
 --   D. RLS with the hook's own claims: a simplerituals token reads and writes rituals, completions
 --      and profile; the same user's goodparts or becomingone token sees none of them and writes
---      none, and the simplerituals token sees no GoodParts, BecomingOne or Shanks rows.
+--      none, and the simplerituals token sees no GoodParts, BecomingOne or App B rows.
 --
 -- NOT HERE: which aud maps to simplerituals. The edge function decides that (bind-session's Deno
 -- tests); the database is told the app and trusts only service_role to tell it.
@@ -205,7 +205,7 @@ select is((select count(*)::int from app_simplerituals.rituals)
           3, 'simplerituals reads all three back');
 select is((select count(*)::int from public.entries) + (select count(*)::int from public.reflections)
           + (select count(*)::int from public.shanks_reflections),
-          0, 'simplerituals sees no GoodParts entry, BecomingOne reflection or Shanks reflection');
+          0, 'simplerituals sees no GoodParts entry, BecomingOne reflection or App B reflection');
 
 select set_config('request.jwt.claims', current_setting('sim236.goodparts'), true);
 select is((select count(*)::int from app_simplerituals.rituals)

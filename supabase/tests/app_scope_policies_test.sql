@@ -58,7 +58,7 @@ select n.nspname as schema_name, c.relname as table_name, p.polname, p.polpermis
   join pg_class c on c.oid = p.polrelid
   join pg_namespace n on n.oid = c.relnamespace
  where pg_get_expr(p.polqual, p.polrelid) like '%''app''::text%'
-   -- SAT-124's teacher scope on the Shanks catalog compares the claim with a tenant column, not a
+   -- The teacher scope on the App B catalog compares the claim with a tenant column, not a
    -- fixed owner app; shanks_chunk_tags_test.sql pins its shape.
    and p.polname not like '%\_tenant\_scope';
 
@@ -135,7 +135,7 @@ select is(
 -- Read-only catalog content every signed-in session reads, whatever its app. Evidence, held by
 -- the assertions below: no user_id column, authenticated holds SELECT only, and the one policy is
 -- `<x>_read FOR SELECT TO authenticated USING (true)`. A per-app policy would narrow nothing per
--- user, and the Shanks app reads the shanks_ twins under BecomingOne's engine (decision 022's
+-- user, and the App B app reads the shanks_ twins under BecomingOne's engine (decision 022's
 -- shared content), so GOO-857 leaves content to the catalog's own read policies.
 create temp table app_scope_allowlist (schema_name text, table_name text, reason text not null,
                                        primary key (schema_name, table_name));
@@ -143,11 +143,11 @@ insert into app_scope_allowlist values
   ('public', 'meditations', 'BecomingOne meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
   ('public', 'courses', 'BecomingOne course catalog: no user rows, SELECT-only, courses_read USING (true)'),
   ('public', 'chunks', 'BecomingOne meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
-  ('public', 'shanks_meditations', 'Shanks meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
-  ('public', 'shanks_courses', 'Shanks course catalog: no user rows, SELECT-only, courses_read USING (true)'),
-  ('public', 'shanks_chunks', 'Shanks meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
-  ('public', 'shanks_course_sessions', 'Shanks course sessions (SAT-130): no user rows, SELECT-only, course_sessions_read published or reviewer'),
-  ('public', 'shanks_talks', 'Shanks course talks (SAT-130): no user rows, SELECT-only, talks_read published or reviewer');
+  ('public', 'shanks_meditations', 'App B meditation catalog: no user rows, SELECT-only, meditations_read USING (true)'),
+  ('public', 'shanks_courses', 'App B course catalog: no user rows, SELECT-only, courses_read USING (true)'),
+  ('public', 'shanks_chunks', 'App B meditation script chunks: no user rows, SELECT-only, chunks_read USING (true)'),
+  ('public', 'shanks_course_sessions', 'App B course sessions: no user rows, SELECT-only, course_sessions_read published or reviewer'),
+  ('public', 'shanks_talks', 'App B course talks: no user rows, SELECT-only, talks_read published or reviewer');
 
 create function pg_temp.client_reachable(p_rel oid) returns boolean language sql stable as $$
   select has_any_column_privilege('anon', p_rel, 'SELECT,INSERT,UPDATE,REFERENCES')
@@ -224,8 +224,8 @@ select is_empty(
          or has_any_column_privilege('authenticated', t.rel, 'INSERT,UPDATE')
          or has_table_privilege('anon', t.rel, 'DELETE,TRUNCATE')
          or has_table_privilege('authenticated', t.rel, 'DELETE,TRUNCATE')
-         -- A RESTRICTIVE policy only narrows a read. Two are allowed on the Shanks catalog: GOO-834's
-         -- connector refusal (SAT-126) and the teacher's tenant scope (SAT-124).
+         -- A RESTRICTIVE policy only narrows a read. Two are allowed on the App B catalog: GOO-834's
+         -- connector refusal and the teacher's tenant scope.
          or exists (select 1 from pg_policy p where p.polrelid = t.rel
                      and (p.polcmd <> 'r' or not p.polpermissive)
                      and not (not p.polpermissive
@@ -408,7 +408,7 @@ select is((select count(*)::int from public.profiles), 1, 'goodparts sees the sh
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 2,
           'goodparts sees its entry audio');
 select is((select count(*)::int from public.reflections), 0, 'goodparts sees no BecomingOne reflections');
-select is((select count(*)::int from public.shanks_reflections), 0, 'goodparts sees no Shanks reflections');
+select is((select count(*)::int from public.shanks_reflections), 0, 'goodparts sees no App B reflections');
 select is((select count(*)::int from app_simplerituals.rituals), 0, 'goodparts sees no Simple Rituals rituals');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'gp') $$,
                  '42501', null, 'goodparts cannot write a BecomingOne reflection');
@@ -430,7 +430,7 @@ select is((select count(*)::int from public.profiles), 1, 'becomingone sees the 
 select is((select count(*)::int from public.entries), 0, 'becomingone sees no GoodParts entries');
 select is((select count(*)::int from storage.objects where bucket_id = 'entry-audio'), 0,
           'becomingone sees no entry audio');
-select is((select count(*)::int from public.shanks_reflections), 0, 'becomingone sees no Shanks reflections');
+select is((select count(*)::int from public.shanks_reflections), 0, 'becomingone sees no App B reflections');
 select is((select count(*)::int from app_simplerituals.rituals), 0, 'becomingone sees no rituals');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('goo854-lesson', 'bo') $$,
                  '42501', null, 'becomingone writes no reflection either: its practice data stays on the phone (goodparts-eg0)');
@@ -458,7 +458,7 @@ select set_config('request.jwt.claims', pg_temp.claims('simplerituals'), true);
 select is((select count(*)::int from app_simplerituals.rituals), 2, 'simplerituals sees its rituals');
 select is((select count(*)::int from public.profiles), 1, 'simplerituals sees the shared profile');
 select is((select count(*)::int from public.entries), 0, 'simplerituals sees no GoodParts entries');
-select is((select count(*)::int from public.shanks_reflections), 0, 'simplerituals sees no Shanks reflections');
+select is((select count(*)::int from public.shanks_reflections), 0, 'simplerituals sees no App B reflections');
 select lives_ok($$ update app_simplerituals.rituals set title = 'sr' where id = 'goo854-r1' $$,
                 'simplerituals can update its own ritual');
 

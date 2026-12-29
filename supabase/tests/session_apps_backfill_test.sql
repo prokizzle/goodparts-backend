@@ -27,17 +27,17 @@ select plan(80);
 
 -- ---- Fixtures --------------------------------------------------------------------------------
 -- u1 entries.               u2 consent grant only.     u3 revoked consent grant only.
--- u4 nothing at all.        u5 entries + reflections.  u6 Shanks history only.
+-- u4 nothing at all.        u5 entries + reflections.  u6 App B history only.
 -- u7 entries + a Simple Rituals ritual.               u8 entries + a BecomingOne consent.
 -- u9 entries, one session already bound by bind-session as shanks/asserted: a server-side
---    record that the account uses Shanks, so its other session stays unbound.
+--    record that the account uses App B, so its other session stays unbound.
 -- ua a consent carried to it from a claimed anonymous account (carried_to).
--- ub entries + BecomingOne meditation history.          uc entries + Shanks reflection.
+-- ub entries + BecomingOne meditation history.          uc entries + App B reflection.
 -- ud entries + Simple Rituals completions.              ue entries + Simple Rituals profile.
--- u10 PERMANENT (Apple/Google-linked) account with entries and no Shanks rows: Shanks can sign
+-- u10 PERMANENT (Apple/Google-linked) account with entries and no App B rows: App B can sign
 --     into it through the same identity (becomingone/src/supabase/auth.ts upgradeAnonymousWithIdToken,
 --     identity_already_exists -> signInWithIdToken), so its okhttp session is ambiguous.
--- u11 entries + a Shanks processing withdrawal.        u12 entries + an ack of a BecomingOne notice.
+-- u11 entries + an App B processing withdrawal.        u12 entries + an ack of a BecomingOne notice.
 insert into auth.users (id, instance_id, aud, role, email, created_at, updated_at, is_anonymous)
 select ('0a854000-0000-0000-0000-0000000000' || k)::uuid, '00000000-0000-0000-0000-000000000000',
        'authenticated', 'authenticated', null, now() - interval '3 days', now(), true
@@ -138,11 +138,11 @@ values
   -- u9: one session bind-session already bound (as shanks/asserted), one unbound.
   ('0a854000-0000-0000-0000-000000000591', '0a854000-0000-0000-0000-000000000009', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   ('0a854000-0000-0000-0000-000000000592', '0a854000-0000-0000-0000-000000000009', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
-  -- u10 permanent: okhttp (ambiguous), a Shanks iOS session, and a GoodParts iOS session.
+  -- u10 permanent: okhttp (ambiguous), an App B iOS session, and a GoodParts iOS session.
   ('0a854000-0000-0000-0000-0000000005f1', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'okhttp/4.12.0', null),
   ('0a854000-0000-0000-0000-0000000005f2', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'ShanksAwarenessTraining/3 CFNetwork/3826.500.131 Darwin/24.5.0', null),
   ('0a854000-0000-0000-0000-0000000005f3', '0a854000-0000-0000-0000-000000000010', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
-  -- u11 Shanks withdrawal, u12 BecomingOne notice ack.
+  -- u11 App B withdrawal, u12 BecomingOne notice ack.
   ('0a854000-0000-0000-0000-000000000601', '0a854000-0000-0000-0000-000000000011', now() - interval '2 days', now(), 'GoodParts/42 CFNetwork', null),
   ('0a854000-0000-0000-0000-000000000611', '0a854000-0000-0000-0000-000000000012', now() - interval '2 days', now(), 'okhttp/4.12.0', null);
 
@@ -215,7 +215,7 @@ select set_eq($$ select tbl from backfill_other_app_tables $$,
               $$ select tbl from policy_other_app_tables $$,
               'the backfill probes exactly the tables whose app-scope policy excludes goodparts');
 
--- Probe: a new Shanks table with its app-scope policy and no backfill probe is caught.
+-- Probe: a new App B table with its app-scope policy and no backfill probe is caught.
 create table public.goo854_probe_other (id bigint primary key, user_id uuid not null);
 alter table public.goo854_probe_other enable row level security;
 create policy goo854_probe_other_app_scope on public.goo854_probe_other as restrictive
@@ -266,9 +266,9 @@ select is((select (r ->> 'excluded_too_recent')::int from run1), 0,
           'an hour-old cutoff is already older than 15 minutes: nothing is too recent');
 select is((select (r ->> 'excluded_oauth_client')::int from run1), 1, 'one OAuth session');
 select is((select (r ->> 'excluded_ua')::int from run1), 8,
-          'SimpleRituals, node, curl, null, lowercase, mid-string, connector and Shanks UAs');
+          'SimpleRituals, node, curl, null, lowercase, mid-string, connector and App B UAs');
 select is((select (r ->> 'excluded_okhttp_permanent_account')::int from run1), 1,
-          'u10''s okhttp session: a permanent account can be shared with Shanks');
+          'u10''s okhttp session: a permanent account can be shared with App B');
 select is((select (r ->> 'excluded_other_app_data')::int from run1), 11,
           'u5, u6, u7, u8, ub, uc, ud, ue, u9 (shanks binding), u11 (withdrawal), u12 (ack)');
 select is((select (r ->> 'excluded_no_goodparts_evidence')::int from run1), 2, 'u4''s two sessions');
@@ -295,21 +295,21 @@ select is(
 select is(pg_temp.row_of('00000000051c'), 'none', 'a session created after the cutoff stays unbound');
 select is(pg_temp.row_of('00000000051d'), 'none', 'an OAuth (connector) session stays unbound');
 select is(pg_temp.row_of('000000000551'), 'none', 'entries + BecomingOne reflections: unbound');
-select is(pg_temp.row_of('000000000561'), 'none', 'Shanks history over okhttp: unbound');
+select is(pg_temp.row_of('000000000561'), 'none', 'App B history over okhttp: unbound');
 select is(pg_temp.row_of('000000000571'), 'none', 'entries + a Simple Rituals ritual: unbound');
 select is(pg_temp.row_of('000000000581'), 'none', 'entries + a BecomingOne consent grant: unbound');
 select is(
   (select count(*)::int from private.session_apps
     where session_id in ('0a854000-0000-0000-0000-0000000005b1', '0a854000-0000-0000-0000-0000000005c1',
                          '0a854000-0000-0000-0000-0000000005d1', '0a854000-0000-0000-0000-0000000005e1')),
-  0, 'BecomingOne sessions, Shanks reflections, SR completions and SR profile each exclude');
+  0, 'BecomingOne sessions, App B reflections, SR completions and SR profile each exclude');
 
 select is(pg_temp.row_of('0000000005f1'), 'none',
-          'okhttp on a permanent account with entries, no Shanks rows and a Shanks session: unbound');
-select is(pg_temp.row_of('0000000005f2'), 'none', 'a Shanks iOS session stays unbound');
+          'okhttp on a permanent account with entries, no App B rows and an App B session: unbound');
+select is(pg_temp.row_of('0000000005f2'), 'none', 'an App B iOS session stays unbound');
 select is(pg_temp.row_of('0000000005f3'), 'goodparts/backfill',
           'a GoodParts iOS session on that account binds: no other app sends GoodParts/');
-select is(pg_temp.row_of('000000000601'), 'none', 'entries + a Shanks processing withdrawal: unbound');
+select is(pg_temp.row_of('000000000601'), 'none', 'entries + an App B processing withdrawal: unbound');
 select is(pg_temp.row_of('000000000611'), 'none', 'entries + an ack of a BecomingOne notice: unbound');
 
 -- ---- C. Insert-only --------------------------------------------------------------------------

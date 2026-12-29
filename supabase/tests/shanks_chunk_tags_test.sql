@@ -1,4 +1,4 @@
--- SAT-124: every Shanks chunk carries the tags the course player and the later daily composer
+-- every App B chunk carries the tags the course player and the later daily composer
 -- need, and the rules that must hold in code are enforced where the data lives:
 --   * a teacher's content is read only in that teacher's app (tenant, rule 5);
 --   * a deeper chunk is published only wrapped in its protector check-in, permission and grounding
@@ -23,10 +23,10 @@ values ('shanks-t-plain', 'shanks-t-med', 0, 'body', 'synthetic', 'storage://sha
 select is((select row(tenant, source, depth, stretchable, course_only, themes)::text
              from public.shanks_chunks where id = 'shanks-t-plain'),
           row('shanks', 'recorded', 'standard', false, false, '{}'::text[])::text,
-  'a chunk written with no tags is the Shanks teacher''s, recorded, standard depth, not stretchable, not course-only, no themes');
+  'a chunk written with no tags is the App B teacher''s, recorded, standard depth, not stretchable, not course-only, no themes');
 select is((select phase from public.shanks_chunks where id = 'shanks-t-plain'), null, 'with no phase');
 select is((select health_flag from public.shanks_chunks where id = 'shanks-t-plain'), null, 'and no health flag');
-select is((select tenant from public.shanks_meditations where id = 'shanks-t-med'), 'shanks', 'a meditation defaults to the Shanks teacher too');
+select is((select tenant from public.shanks_meditations where id = 'shanks-t-med'), 'shanks', 'a meditation defaults to the App B teacher too');
 select is((select source from public.shanks_meditations where id = 'shanks-t-med'), 'recorded', 'and is recorded audio by default');
 
 -- ---- Row checks ----
@@ -143,7 +143,7 @@ set constraints all deferred;
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"5a124000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
 select is((select count(*)::int from public.shanks_meditations where id = 'shanks-t-deep'), 1,
-  'the Shanks app reads its teacher''s published content');
+  'App B reads its teacher''s published content');
 set local "request.jwt.claims" = '{"sub":"5a124000-0000-0000-0000-0000000000a1","role":"authenticated","app":"becomingone"}';
 select is((select count(*)::int from public.shanks_meditations) + (select count(*)::int from public.shanks_chunks)
           + (select count(*)::int from public.shanks_courses), 0,

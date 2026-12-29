@@ -50,7 +50,7 @@ insert into _assigned values
   ('public.llm_calls.user_id', 'goodparts'),
   -- BecomingOne
   ('public.meditation_sessions.user_id', 'becomingone'), ('public.reflections.user_id', 'becomingone'),
-  -- Shanks Awareness Training
+  -- App B
   ('public.shanks_meditation_sessions.user_id', 'shanks'),
   ('public.shanks_reflections.user_id', 'shanks'),
   -- Simple Rituals (schema adopted by 20261007000020, GOO-848)
@@ -99,7 +99,7 @@ insert into _assigned values
   ('public.account_retention_holds.user_id', 'account'),
   ('public.account_retention_hold_events.user_id', 'account'),
   ('public.account_retention_sweep_accounts.user_id', 'account'),
-  -- SAT-126: the operator's list of accounts that read draft Shanks content; a role on the whole
+  -- The operator's list of accounts that read draft App B content; a role on the whole
   -- account, set by the operator, not data any app collected.
   ('public.shanks_content_reviewers.user_id', 'account'),
   -- Retained even by delete_account

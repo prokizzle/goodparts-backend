@@ -46,7 +46,7 @@ insert into _exported values
 create temporary table _excluded (tbl text primary key, reason text not null) on commit drop;
 insert into _excluded values
   ('public.account_retention_hold_events', 'the operator''s audit of retention holds (GOO-898): who placed or released a hold and why, not anything the account said or chose'),
-  ('public.shanks_content_reviewers', 'the operator''s list of accounts that read draft Shanks content (SAT-126); operator data, not anything the account said or chose'),
+  ('public.shanks_content_reviewers', 'the operator''s list of accounts that read draft App B content; operator data, not anything the account said or chose'),
   ('public.account_retention_holds', 'an operator''s hold keeping the account from the retention sweep (GOO-898); operator data, not anything the account said or chose'),
   ('public.account_retention_sweep_accounts', 'the retention sweep''s log (GOO-898): a live account appears only as skipped or would_delete, with timestamps and no content'),
   ('public.account_merge_claims', 'claim tokens: a credential that moves a journal, and a consumed row is the record that a claim ran'),

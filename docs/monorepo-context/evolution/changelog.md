@@ -1106,7 +1106,7 @@
 - Whole-audio meditations, talks and one-chunk meditations are exempt, in the app and in
   `publish.py` alike (`MIN_FLOORED_CHUNKS` = 2). Android pads silence only between chunks, so a
   lone chunk ends with its speech. A trailing-silence port to Android would lift this; that is
-  native code for a store build. an App B ticket's minimum gap stays open as one constant
+  native code for a store build. App B's minimum gap stays open as one constant
   that is 0 for now.
 - Ships by OTA (`src/` only, no lockfile). Rows already published keep their stored duration; the
   app floors them as it reads them.
@@ -1234,14 +1234,14 @@
 - Cross-surface: BecomingOne's shared code gains an account-linking switch and an
   anonymous-account "Delete my data" flow. App B drops Sign in with Apple, its entitlement and
   `EmailAddress` from its privacy manifest, and replaces its on-phone delete with "Delete my
-  data". Supersedes the App B half of an App B ticket. App B's fingerprint moves (store build);
+  data". Supersedes the App B half of an earlier deletion ticket. App B's fingerprint moves (store build);
   BecomingOne's does not. Detail in the App B changelog and decision 025.
 
 ## 2026-10-13 — App B course sessions, client half
 
 - Cross-surface: BecomingOne's shared catalog, player and session lifecycle learn course sessions
   and talks for the App B catalog, and App B's course page lists sessions (talk whole, then
-  meditation, with the notice). Stacked on an App B ticket backend change. BecomingOne behaviour is
+  meditation, with the notice). Stacked on the backend change. BecomingOne behaviour is
   unchanged; both apps' fingerprints are unchanged, so it ships by OTA. Detail in the App B
   changelog and decision 024.
 
@@ -1250,7 +1250,7 @@
 - Cross-surface: the backend gains `shanks_course_sessions` and `shanks_talks` (talks kept out of
   the meditations shipped builds list), and `tools/meditation-pipeline/publish.py` writes them,
   with whole-audio talks and PNG cover art.
-  Backend and App B changelogs have the detail. The app reads sessions in PR 2, after an App B ticket;
+  Backend and App B changelogs have the detail. The app reads sessions in PR 2;
   the migration lands first, so the new tables exist before any client selects them. A sessioned
   course is not promoted until that client is the minimum supported build.
 
@@ -1262,10 +1262,10 @@
 
 ## 2026-10-13 — Account copy: App B practice data stays on the phone (GoodParts side)
 
-- An App B ticket moves App B reflections and meditation history to on-device storage. The account
+- App B moves its reflections and meditation history to on-device storage. The account
   deletion scope manifest marks App B `keepsDataOnDeviceOnly` (regenerated into the app), and
   the GoodParts delete dialog, the export list and the four web pages that describe account export
-  and deletion now say App B keeps them only on the phone. Lands after an App B ticket's client PR (#1030).
+  and deletion now say App B keeps them only on the phone. Lands after App B's client PR (#1030).
 - `backend/scripts/account-deletion-scope.test.mjs` and the app's copy tests hold every page and
   the dialog to that sentence; the app change is `src/` only (OTA-safe).
 
@@ -1540,7 +1540,7 @@
   device; BecomingOne's `PlayerRoute` reads an optional `minutes` param and pads silence evenly,
   never below the recording. BecomingOne passes no param, so its sessions play as recorded.
   Details are in each app's changelog and App B decision 021.
-- Hidden: `SESSION_LENGTH_ENABLED` stays false until an App B ticket is signed. The copy is approved
+- Hidden: `SESSION_LENGTH_ENABLED` stays false until App B's sign-off. The copy is approved
   (`SESSION_LENGTH_COPY_REVIEWED`, Nick, 2026-10-09). JS only, and no catalog read changes: the
   picker needs only the meditation's duration, so the database half's new columns are not read.
 

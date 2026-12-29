@@ -918,7 +918,7 @@ Deno.test('the switch reads APPLE_NONCE_REQUIRED_APPS as a comma list of known a
   assertEquals([...nonceRequiredAppsFrom(' GoodParts , shanks ,nope')], ['goodparts', 'shanks']);
 });
 
-Deno.test('switch on for goodparts: Shanks, BecomingOne and Simple Rituals nonce-less Apple tokens still bind, unlogged', async () => {
+Deno.test('switch on for goodparts: App B, BecomingOne and Simple Rituals nonce-less Apple tokens still bind, unlogged', async () => {
   for (const [app, aud] of [
     ['shanks', SHANKS_BUNDLE_ID],
     ['becomingone', BECOMINGONE_BUNDLE_ID],
@@ -955,11 +955,11 @@ Deno.test('Google nonce is ignored: an iOS-shaped token with an unknown nonce bi
 // App B (GOO-1009): asserted for anonymous sessions, Apple by its own bundle id,
 // never Google, and never another app's token.
 
-Deno.test('Shanks bundle id is the one in apps/shanks-awareness/app.json', () => {
+Deno.test('App B bundle id is the one in apps/shanks-awareness/app.json', () => {
   assertEquals(SHANKS_APPLE_BUNDLE_ID, SHANKS_BUNDLE_ID);
 });
 
-Deno.test('Shanks: an anonymous caller binds by assertion; a permanent caller is 403 not_anonymous', async () => {
+Deno.test('App B: an anonymous caller binds by assertion; a permanent caller is 403 not_anonymous', async () => {
   const db = seed();
   db.anonymous.set(USER_A, true);
   const anon = setup({ db, user: { id: USER_A, is_anonymous: true } });
@@ -977,7 +977,7 @@ Deno.test('Shanks: an anonymous caller binds by assertion; a permanent caller is
   assertEquals(permanent.service.rpcs.length, 0);
 });
 
-Deno.test('Shanks: an asserted shanks session cannot then bind as goodparts (409 conflict)', async () => {
+Deno.test('App B: an asserted shanks session cannot then bind as goodparts (409 conflict)', async () => {
   const db = seed();
   db.anonymous.set(USER_A, true);
   const { handler } = setup({ db, user: { id: USER_A, is_anonymous: true } });
@@ -987,7 +987,7 @@ Deno.test('Shanks: an asserted shanks session cannot then bind as goodparts (409
   assertEquals(db.sessionApps.get(SESSION_A)?.app, 'shanks');
 });
 
-Deno.test('Shanks Apple token with its nonce binds: 200 bound as shanks, evidence id_token_aud', async () => {
+Deno.test('App B Apple token with its nonce binds: 200 bound as shanks, evidence id_token_aud', async () => {
   const raw = 'shanks-raw-nonce-0123456789';
   const { handler, service, db } = setup();
   const token = await appleToken({ aud: SHANKS_BUNDLE_ID, nonce: await sha256Hex(raw) });
@@ -1000,7 +1000,7 @@ Deno.test('Shanks Apple token with its nonce binds: 200 bound as shanks, evidenc
   assertEquals(db.sessionApps.get(SESSION_A), { app: 'shanks', evidence: 'id_token_aud', user_id: USER_A });
 });
 
-Deno.test('Shanks Apple token upgrades an asserted shanks session in place', async () => {
+Deno.test('App B Apple token upgrades an asserted shanks session in place', async () => {
   const db = seed();
   db.sessionApps.set(SESSION_A, { app: 'shanks', evidence: 'asserted', user_id: USER_A });
   const { handler } = setup({ db });
@@ -1010,7 +1010,7 @@ Deno.test('Shanks Apple token upgrades an asserted shanks session in place', asy
   assertEquals(res.body, { app: 'shanks', evidence: 'id_token_aud', status: 'upgraded' });
 });
 
-Deno.test('Shanks Apple nonce: a claim with no or the wrong raw nonce is 403 nonce_mismatch', async () => {
+Deno.test('App B Apple nonce: a claim with no or the wrong raw nonce is 403 nonce_mismatch', async () => {
   const raw = 'shanks-raw-nonce-0123456789';
   const token = await appleToken({ aud: SHANKS_BUNDLE_ID, nonce: await sha256Hex(raw) });
   for (const nonce of [undefined, 'another-raw-nonce']) {
@@ -1024,10 +1024,10 @@ Deno.test('Shanks Apple nonce: a claim with no or the wrong raw nonce is 403 non
   }
 });
 
-Deno.test('cross-app refusal both ways: Shanks and GoodParts Apple tokens only bind their own app', async () => {
+Deno.test('cross-app refusal both ways: App B and GoodParts Apple tokens only bind their own app', async () => {
   const cases: { app: string; aud: string }[] = [
-    { app: 'goodparts', aud: SHANKS_BUNDLE_ID }, // a Shanks token cannot bind GoodParts
-    { app: 'shanks', aud: APPLE_BUNDLE_ID }, // a GoodParts token cannot bind Shanks
+    { app: 'goodparts', aud: SHANKS_BUNDLE_ID }, // an App B token cannot bind GoodParts
+    { app: 'shanks', aud: APPLE_BUNDLE_ID }, // a GoodParts token cannot bind App B
   ];
   for (const { app, aud } of cases) {
     const { handler, service, db } = setup();
@@ -1063,7 +1063,7 @@ Deno.test('Apple audiences that are not an app bundle id are refused for shanks 
   }
 });
 
-Deno.test('Shanks has no Google client: every Google token is refused for shanks', async () => {
+Deno.test('App B has no Google client: every Google token is refused for shanks', async () => {
   const cases: { azp?: string; error: string }[] = [
     // GoodParts' own azps map to goodparts, so asking for shanks is a mismatch.
     { azp: GOOGLE_IOS_AZP, error: 'app_mismatch' },

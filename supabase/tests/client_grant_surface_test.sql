@@ -87,10 +87,10 @@ select set_eq(
        -- currentSessionEntryCount, which ran without a session; once that stopped sending the
        -- request, 20260926000001 revoked it (GOO-660). Because this list is exact, a returning
        -- anon grant fails here.
-       -- BecomingOne and Shanks: shared catalogs are read-only. BecomingOne's per-user tables
+       -- BecomingOne and App B: shared catalogs are read-only. BecomingOne's per-user tables
        -- take direct client DML by design (20260622000001): DELETE is table-level, INSERT and
-       -- UPDATE column-scoped (asserted below). Shanks' keep SELECT and DELETE only, for export,
-       -- counts, delete and claim; SAT-138 (…_shanks_practice_writes_revoked.sql) revoked INSERT and UPDATE.
+       -- UPDATE column-scoped (asserted below). App B's keep SELECT and DELETE only, for export,
+       -- counts, delete and claim; …_shanks_practice_writes_revoked.sql revoked INSERT and UPDATE.
        ('meditations',                'authenticated', 'SELECT'),
        ('chunks',                     'authenticated', 'SELECT'),
        ('courses',                    'authenticated', 'SELECT'),
@@ -146,7 +146,7 @@ select set_eq(
        ('profiles', 'fcm_token',             'authenticated', 'UPDATE'),
        ('profiles', 'notifications_enabled', 'authenticated', 'UPDATE'),
        ('profiles', 'time_zone',             'authenticated', 'UPDATE')
-       -- BecomingOne and Shanks hold none. Their practice data stays on the phone: Shanks since SAT-138
+       -- BecomingOne and App B hold none. Their practice data stays on the phone: App B since the practice-writes revoke
        -- (…_shanks_practice_writes_revoked.sql), BecomingOne since goodparts-eg0
        -- (…_becomingone_practice_writes_revoked.sql). No client inserts or updates reflections,
        -- meditation_sessions, shanks_reflections or shanks_meditation_sessions.
@@ -240,7 +240,7 @@ select set_eq(
        ('reinstate_account_processing(text,text)',           'authenticated'),
        ('withdraw_account_processing(text,text)',            'authenticated'),
        ('withdraw_processing_all_apps(text)',                'authenticated'),
-       -- The predicate of the BecomingOne and Shanks *_collection_withdrawn policies. It answers
+       -- The predicate of the BecomingOne and App B *_collection_withdrawn policies. It answers
        -- only about auth.uid(), so a client can ask only about itself.
        ('processing_withdrawn_for_me(text,text)',            'authenticated'),
        -- GOO-668 C3: the requester's own door to the rights record. Both take the account from
@@ -469,7 +469,7 @@ select is_empty(
 --     GOO-834's: they AND onto owner_all and refuse the ChatGPT connector's token (client_id). The
 --     seventeen RESTRICTIVE ALL *_connector_session_live rows are GOO-935's: they refuse a connector
 --     token whose OAuth session is gone (connector_session_liveness_test.sql). The
---     eight RESTRICTIVE INSERT/UPDATE rows are GOO-836's: they refuse new BecomingOne and Shanks
+--     eight RESTRICTIVE INSERT/UPDATE rows are GOO-836's: they refuse new BecomingOne and App B
 --     records while the caller has withdrawn collection in that app. The twenty-two RESTRICTIVE
 --     ALL *_app_scope rows (and storage's objects_entry_audio_app_scope) are GOO-854's report-only
 --     app policies: a token whose app claim is set must be the table's owner app
@@ -593,7 +593,7 @@ select set_eq(
        ('objects', 'entry-audio: read own prefix',   'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: update own prefix', 'UPDATE', 'authenticated', 'PERMISSIVE'),
        ('objects', 'entry-audio: delete own prefix', 'DELETE', 'authenticated', 'PERMISSIVE'),
-       -- SAT-126 PR 2: Shanks audio is readable where a catalog row the reader can read names it.
+       -- App B audio is readable where a catalog row the reader can read names it.
        ('objects', 'shanks-content: read catalog audio', 'SELECT', 'authenticated', 'PERMISSIVE'),
        ('objects', 'objects_connector_session_live', 'ALL',    'authenticated', 'RESTRICTIVE'),
        -- GOO-1170: a token whose auth.sessions row is gone (signed out, account deleted) is refused

@@ -1,7 +1,7 @@
--- Shanks Awareness Training RLS + column-lock guarantees (pgTAP).
+-- App B RLS + column-lock guarantees (pgTAP).
 -- Run with: supabase test db
 --
--- SAT-138 (…_shanks_practice_writes_revoked.sql): clients no longer write shanks_reflections or
+-- clients no longer write shanks_reflections or
 -- shanks_meditation_sessions, so every client write here is refused; the session rows are seeded
 -- by the server. shanks_practice_writes_revoked_test.sql holds the revoke itself.
 begin;
@@ -12,7 +12,7 @@ values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'alice@bo.dev', now(), now()),
   ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'bob@bo.dev', now(), now());
 
--- Published: since SAT-126 a row written without a status is a draft, which listeners do not read.
+-- Published: since the draft stage, a row written without a status is a draft, which listeners do not read.
 insert into public.shanks_meditations (id, title, status) values ('m1', 'Meditation One', 'published');
 insert into public.shanks_reflections (user_id, lesson_id, body) values
   ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'm1', 'alice reflection'),
@@ -39,7 +39,7 @@ set local role anon;
 select throws_ok(
   $$ select count(*) from public.shanks_meditations $$,
   '42501', null,
-  'anon cannot read Shanks Awareness Training content');
+  'anon cannot read App B content');
 
 set local role authenticated;
 set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","role":"authenticated"}';
@@ -47,7 +47,7 @@ set local "request.jwt.claims" = '{"sub":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
 select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body, moods) values ('m1', 'new', '{calm}') $$,
   '42501', null,
-  'alice cannot insert a reflection: practice data stays on the phone (SAT-138)');
+  'alice cannot insert a reflection: practice data stays on the phone');
 
 select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body, created_at)
@@ -80,7 +80,7 @@ select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('m1', 600, 'cs-2') $$,
   '42501', null,
-  'alice cannot insert a session (SAT-138)');
+  'alice cannot insert a session');
 select throws_ok(
   $$ update public.shanks_meditation_sessions set client_session_id = 'cs-renamed'
      where client_session_id = 'cs-1' $$,
@@ -96,13 +96,13 @@ select is(
   1, 'alice still reads the session the server holds for her');
 
 select is((select count(*)::int from public.meditations where id = 'm1'), 0,
-  'a Shanks content insert never populates the legacy catalog');
+  'an App B content insert never populates the legacy catalog');
 select is((select count(*)::int from public.reflections where lesson_id = 'm1'), 0,
-  'a Shanks reflection never populates the legacy history');
+  'an App B reflection never populates the legacy history');
 select throws_ok($$ update public.shanks_meditation_sessions set user_id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb' $$,
   '42501', null, 'session owner cannot be changed');
 select is((select count(*)::int from pg_publication_tables where pubname = 'supabase_realtime'
   and tablename in ('shanks_reflections', 'shanks_meditation_sessions')), 0,
-  'neither Shanks history table is published for Realtime since SAT-138');
+  'neither App B history table is published for Realtime since the practice-writes revoke');
 select * from finish();
 rollback;

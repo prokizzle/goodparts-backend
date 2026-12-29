@@ -151,7 +151,7 @@ select is(
 select is(pg_temp.sections_of(pg_temp.d('becomingone'), 'becomingone'), array['meditation_sessions', 'reflections'],
   'becomingone keeps its own sections');
 select is(pg_temp.sections_of(pg_temp.d('becomingone'), 'shanks') || pg_temp.sections_of(pg_temp.d('becomingone'), 'simplerituals'),
-  '{}'::text[], 'and no Shanks or Simple Rituals section');
+  '{}'::text[], 'and no App B or Simple Rituals section');
 select is(pg_temp.sections_of(pg_temp.d('shanks'), 'shanks'), array['shanks_meditation_sessions', 'shanks_reflections'],
   'shanks keeps its own sections');
 select is(pg_temp.sections_of(pg_temp.d('shanks'), 'becomingone'), '{}'::text[], 'and no BecomingOne section');

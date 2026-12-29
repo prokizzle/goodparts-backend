@@ -13,8 +13,8 @@
 --     shipped app bundles keep their behaviour and ignore other apps' withdrawals;
 --   * the new overloads name the app; withdraw_processing_all_apps withdraws for every app at
 --     once; the operator must name an app or 'all';
---   * BecomingOne's and Shanks' per-user tables refuse INSERT and UPDATE while that app's
---     collection is withdrawn, and only that app's (a Shanks-only withdrawal is tested on its own,
+--   * BecomingOne's and App B's per-user tables refuse INSERT and UPDATE while that app's
+--     collection is withdrawn, and only that app's (an App B-only withdrawal is tested on its own,
 --     and each policy's predicate names its own app); SELECT and DELETE stay open;
 --   * the consent ledger narrows to the app: a withdrawal stamps only that app's grants, and
 --     grant_consent refuses only for that app;
@@ -64,7 +64,7 @@ values
    'authenticated', 'authenticated', 'u836-9@test.dev', now(), now(), false),
   ('a8360000-0000-0000-0000-000000000010', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'u836-10@test.dev', now(), now(), false),
-  -- 11: Shanks alone.
+  -- 11: App B alone.
   ('a8360000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'u836-11@test.dev', now(), now(), false);
 
@@ -175,9 +175,9 @@ select lives_ok(
   'deleting stays open');
 select is((select count(*)::int from public.reflections where id = 'b8360000-0000-0000-0000-000000000002'),
   0, 'and the delete took effect');
--- No client writes Shanks tables since SAT-138, so Shanks' side is read from its own predicate.
+-- No client writes App B tables since the practice-writes revoke, so App B's side is read from its own predicate.
 select ok(not public.processing_withdrawn_for_me('collection', 'shanks'),
-  'BecomingOne''s withdrawal is not Shanks''');
+  'BecomingOne''s withdrawal is not App B''s');
 
 -- Now GoodParts, through the one-argument signature shipped bundles call.
 select isnt(public.withdraw_account_processing('collection'), null,
@@ -264,7 +264,7 @@ select is((select count(*)::int from public.withdraw_processing_all_apps('collec
 select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('s1', 60, 's-836-2') $$,
-  '42501', null, 'a Shanks session is refused under a company-wide withdrawal (and by SAT-138''s revoke)');
+  '42501', null, 'an App B session is refused under a company-wide withdrawal (and by the practice-writes revoke)');
 select throws_ok($$ insert into public.reflections (lesson_id, body) values ('l1', 'x') $$,
   '42501', null, 'a BecomingOne reflection is refused under a company-wide withdrawal');
 select throws_ok($$ select public.submit_entry('a take under a company-wide withdrawal') $$,
@@ -611,10 +611,10 @@ select set_eq(
   'each policy''s WITH CHECK reads collection in its own table''s app');
 
 -- ---------------------------------------------------------------------------
--- 10. Shanks alone (account 11)
+-- 10. App B alone (account 11)
 -- ---------------------------------------------------------------------------
--- Rows written before the withdrawal, for the UPDATE checks. The Shanks rows are seeded by the
--- server: no client writes them since SAT-138, so the Shanks refusals below hold twice over (the
+-- Rows written before the withdrawal, for the UPDATE checks. The App B rows are seeded by the
+-- server: no client writes them since the practice-writes revoke, so the App B refusals below hold twice over (the
 -- withdrawal policy, and no INSERT or UPDATE grant).
 insert into public.shanks_reflections (user_id, lesson_id, body)
 values ('a8360000-0000-0000-0000-000000000011', 's11', 'before');
@@ -623,31 +623,31 @@ values ('a8360000-0000-0000-0000-000000000011', 's11', 60, 's-836-11');
 set local role authenticated;
 select pg_temp.as_user('a8360000-0000-0000-0000-000000000011');
 select isnt(public.withdraw_account_processing('collection', 'shanks'), null,
-  'a Shanks-only collection withdrawal is recorded');
+  'an App B-only collection withdrawal is recorded');
 select throws_ok(
   $$ insert into public.shanks_reflections (lesson_id, body) values ('s12', 'after') $$,
-  '42501', null, 'a Shanks reflection is refused while Shanks collection is withdrawn');
+  '42501', null, 'an App B reflection is refused while App B''s collection is withdrawn');
 select throws_ok(
   $$ insert into public.shanks_meditation_sessions (lesson_id, duration_seconds, client_session_id)
      values ('s12', 60, 's-836-12') $$,
-  '42501', null, 'a Shanks session is refused too');
+  '42501', null, 'an App B session is refused too');
 select throws_ok(
   $$ update public.shanks_reflections set body = 'edited' where lesson_id = 's11' $$,
-  '42501', null, 'editing a Shanks reflection is refused');
+  '42501', null, 'editing an App B reflection is refused');
 select throws_ok(
   $$ update public.shanks_meditation_sessions set duration_seconds = 90 where client_session_id = 's-836-11' $$,
-  '42501', null, 'editing a Shanks session is refused');
+  '42501', null, 'editing an App B session is refused');
 -- No client writes BecomingOne tables either since goodparts-eg0, so BecomingOne's side is read
--- from its own predicate, as Shanks' is in section 5.
+-- from its own predicate, as App B's is in section 5.
 select ok(not public.processing_withdrawn_for_me('collection', 'becomingone'),
-  'Shanks'' withdrawal is not BecomingOne''s');
-select lives_ok($$ select public.submit_entry('a GoodParts take under a Shanks withdrawal') $$,
-  'submit_entry admits a take while only Shanks is withdrawn');
+  'App B''s withdrawal is not BecomingOne''s');
+select lives_ok($$ select public.submit_entry('a GoodParts take under an App B withdrawal') $$,
+  'submit_entry admits a take while only App B is withdrawn');
 reset role;
 select is(
   (select count(*)::int from public.processing_withdrawals
     where user_id = 'a8360000-0000-0000-0000-000000000011' and reinstated_at is null),
-  1, 'one active episode, Shanks''');
+  1, 'one active episode, App B''s');
 
 select * from finish();
 rollback;

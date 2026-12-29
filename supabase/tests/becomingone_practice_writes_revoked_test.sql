@@ -1,4 +1,4 @@
--- goodparts-eg0: no client writes BecomingOne practice data to the server (the twin of SAT-138).
+-- goodparts-eg0: no client writes BecomingOne practice data to the server (the twin of App B's practice-writes revoke).
 --
 -- Since BOI-42 BecomingOne keeps reflections and session history on the phone and is
 -- anonymous-only. The server tables stay for anything a build could have written: the owner can

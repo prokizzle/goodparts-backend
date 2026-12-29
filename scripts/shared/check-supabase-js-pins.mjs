@@ -135,7 +135,7 @@ export function collectRepoPins(root, { appsRoot = null } = {}) {
   };
   const pins = [];
   // The app homes, each only when its sibling checkout is in appsRoot. The meditation apps
-  // joined the exact pin in GOO-795; Shanks bundles BecomingOne's Supabase code, so the two
+  // joined the exact pin in GOO-795; App B bundles BecomingOne's Supabase code, so the two
   // must also agree with each other. Simple Rituals joined after Dependabot #709 bumped its
   // caret range alone past the hold. The Roster is not a home: v1 has no backend and ships no
   // supabase-js (Roster decision 007, goodparts-cdd9).

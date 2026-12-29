@@ -1,4 +1,4 @@
--- SAT-126: Shanks content is a draft until it is reviewed. Every catalog row carries a status;
+-- App B content is a draft until it is reviewed. Every catalog row carries a status;
 -- anything written without one is a draft. A signed-in listener reads published rows only, a
 -- listed reviewer reads drafts too, and anon reads nothing. A course is published only with every
 -- meditation in it and every chunk of those published, checked at commit so publish.py's single
@@ -47,7 +47,7 @@ select throws_ok($$ insert into public.shanks_meditations (id, title) values ('s
   'and the catalog is still not writable by the app');
 set local "request.jwt.claims" = '{"sub":"5a126000-0000-0000-0000-0000000000a1","role":"authenticated","client_id":"synthetic-connector"}';
 select is((select count(*)::int from public.shanks_meditations), 0,
-  'a connector token reads no Shanks content, not even published (GOO-834 refusal)');
+  'a connector token reads no App B content, not even published (GOO-834 refusal)');
 
 -- ---- A reviewer reads drafts too ----
 set local "request.jwt.claims" = '{"sub":"5a126000-0000-0000-0000-0000000000b1","role":"authenticated","app":"shanks"}';

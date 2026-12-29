@@ -200,7 +200,7 @@ test('each page claims another app only for what was saved to this account', { s
 });
 
 test('each page says where an on-device app keeps its data', { skip: SKIP_WEB }, () => {
-  // Shanks never writes reflections or meditation history to the account, so a page that claims
+  // App B never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
   // An on-device app with no account table is not one the pages name (see erasesSomething).
   const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly && erasesSomething(app));
@@ -209,7 +209,7 @@ test('each page says where an on-device app keeps its data', { skip: SKIP_WEB },
     const source = read(page).replace(/\s+/g, ' ');
     for (const { app } of onDevice) {
       // The app is named before "keeps" in the same sentence: since BOI-42 the pages name BecomingOne
-      // and Shanks together ("BecomingOne and Shanks Awareness Training … keep your reflections …").
+      // and App B together ("BecomingOne and App B … keep your reflections …").
       const keepsOnPhone = new RegExp(`${app}[^.]*\\bkeeps? your reflections and meditation history only on your phone`);
       assert.match(source, keepsOnPhone, `${page} does not say ${app} keeps its data on the phone`);
     }
@@ -217,7 +217,7 @@ test('each page says where an on-device app keeps its data', { skip: SKIP_WEB },
 });
 
 test('a withdrawal for every app does not claim to reach an on-device app\'s data', { skip: SKIP_WEB }, () => {
-  // Shanks keeps practice data only on the phone, which no request to us can reach.
+  // App B keeps practice data only on the phone, which no request to us can reach.
   const source = read(`${WEB}consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
   assert.ok(!source.includes('applied to all of them, including data an app keeps in its own storage'),
     'the withdrawal paragraph claims a request reaches every app\'s own storage');
@@ -226,11 +226,11 @@ test('a withdrawal for every app does not claim to reach an on-device app\'s dat
     + 'BecomingOne or Simple Rituals keeps in its own storage. Shanks Awareness Training keeps its '
     + 'practice data only on your phone, where no request to us can reach it; delete it in that '
     + 'app’s Settings, or by deleting the app.';
-  assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved Shanks sentence');
+  assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved App B sentence');
 });
 
 test('the GoodParts dialog leaves out only apps that keep nothing in the account, each with its reason (GOO-1100)', () => {
-  // BecomingOne and Shanks are anonymous-only (BOI-42): no GoodParts account can be theirs.
+  // BecomingOne and App B are anonymous-only (BOI-42): no GoodParts account can be theirs.
   // The Roster can share the account but keeps its journal on the phone and saves nothing to it
   // (goodparts-uxd). So the dialog names none of them. delete_account still clears their tables, so
   // they stay here. An app the dialog leaves out must keep its data on the phone; otherwise the

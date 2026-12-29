@@ -2513,7 +2513,7 @@
   - App code: no App B or BecomingOne path writes either table. `practiceLog/router.ts` sends
     every write to the device store (`practiceStoreFor` returns `'device'`).
   - App Store Connect: the only build in an external TestFlight group is 58, which contains
-    an App B ticket. Builds 56 and 57 were internal only. App B is not on the App Store.
+    that change. Builds 56 and 57 were internal only. App B is not on the App Store.
 - `supabase/tests/shanks_practice_writes_revoked_test.sql` (new, 12): an App B token cannot insert
   or update either table, not even as the old idempotent upsert. The owner still reads and deletes.
   No client column grant remains, and neither table is published.
@@ -2613,7 +2613,7 @@
   `cover_asset` (course, session, talk or meditation) or a readable talk's `audio_url`. Indexes on
   those columns.
 - Gate (migration header, README): old builds play a sessioned course's meditations flat, without
-  the notice; do not promote one until an App B ticket client is the minimum supported build.
+  the notice; do not promote one until a client that reads course sessions is the minimum supported build.
 - One id, one row: `shanks_catalog_id_guard()`, a BEFORE INSERT OR UPDATE OF id trigger on all
   five catalog tables under a per-id advisory lock, refuses an id another catalog table holds
   (23505, `shanks_catalog_id_taken`), since publish.py promotes and unpublishes by id (Sentry on
@@ -2632,7 +2632,7 @@
 
 - `manifests/account-deletion-scope.json` gains `keepsDataOnDeviceOnly`, set on App B
   Training: its app keeps reflections and meditation history only on the phone (#1030,
-  apps/App B decision 023) and never writes `shanks_reflections` or
+  App B decision 023) and never writes `shanks_reflections` or
   `shanks_meditation_sessions`. The columns stay in the manifest, so `delete_account`,
   `delete_app_data('shanks')` and `export_account_data` still cover them and find nothing.
 - The flag is a copy contract: the GoodParts delete dialog and every public page describing
@@ -3026,7 +3026,7 @@
 - Script fixes: `definer-require-app.test.mjs` removes a target a later migration drops, and
   `newestCheckValues` skips a CHECK that names a column only as `is [not] null`.
 
-## 2026-10-09 — App B audio is private (an App B ticket PR 2)
+## 2026-10-09 — App B audio is private (PR 2)
 
 - Migration `*_shanks_private_audio.sql` creates `shanks-content` as a private, MP3-only bucket and
   a `storage.objects` SELECT policy for authenticated: an object is readable (and signable) only
