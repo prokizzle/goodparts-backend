@@ -25,7 +25,7 @@ export const APPS_ROOT = process.env.GOODPARTS_APPS_ROOT
   : path.dirname(REPO_ROOT);
 
 /** The app repositories that were under apps/ in the monorepo and can share this backend. */
-export const APP_REPOS = ['goodparts', 'goodparts-web', 'becomingone', 'simplerituals', 'roster', 'shanks-awareness'];
+export const APP_REPOS = ['goodparts', 'goodparts-web', 'becomingone', 'simplerituals', 'roster', 'meditation'];
 
 /** file: URL of the apps root, with a trailing slash so `new URL('goodparts/', appsRootUrl)` works. */
 export const appsRootUrl = pathToFileURL(`${APPS_ROOT}${path.sep}`);

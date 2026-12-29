@@ -44,7 +44,7 @@ export function authUserKeys(sql) {
 const appKeys = APP_REPOS
   .map((app) => new URL(`${app}/supabase/migrations/`, appsRootUrl))
   .filter((dir) => existsSync(dir))
-  // A file named like one of this repository's migrations is a reference copy (shanks-awareness
+  // A file named like one of this repository's migrations is a reference copy (meditation
   // keeps such copies) that pgTAP already covers here.
   .flatMap((dir) => readdirSync(dir).filter((file) => file.endsWith('.sql') && !readdirSync(MIGRATIONS).includes(file)).sort()
     .flatMap((file) => authUserKeys(readFileSync(new URL(file, dir), 'utf8'))));

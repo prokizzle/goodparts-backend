@@ -1,12 +1,12 @@
--- GOO-827: the account claim carries Shanks Awareness history across.
+-- GOO-827: the account claim carries Meditation Awareness history across.
 --
--- shanks_reflections and shanks_meditation_sessions (20260913000002) copy BecomingOne's
+-- meditation_reflections and meditation_meditation_sessions (20260913000002) copy BecomingOne's
 -- reflections and meditation_sessions, and like them cascade from auth.users. claim_anonymous_data
--- re-owned the BecomingOne pair in step 3 but never the Shanks pair, so the delete of the anonymous
--- user at the end of a claim erased that user's Shanks reflections and sessions. Latent since
+-- re-owned the BecomingOne pair in step 3 but never the Meditation pair, so the delete of the anonymous
+-- user at the end of a claim erased that user's Meditation reflections and sessions. Latent since
 -- 2026-09-13: production holds no rows in either table and no claim has ever been consumed, and no
--- shipped client calls create_merge_claim from a Shanks session. One addition, in step 3:
---   * re-own shanks_reflections and shanks_meditation_sessions, first dropping an anonymous
+-- shipped client calls create_merge_claim from a Meditation session. One addition, in step 3:
+--   * re-own meditation_reflections and meditation_meditation_sessions, first dropping an anonymous
 --     session the destination already holds under the same client_session_id (the table's
 --     unique key and the client's idempotency key), so a shared session cannot fail the claim.
 --
@@ -553,17 +553,17 @@ begin
   update public.prompts              set user_id = v_uid where user_id = v_anon;
   update public.rc_webhook_events    set user_id = v_uid where user_id = v_anon;
   update public.reflections          set user_id = v_uid where user_id = v_anon;
-  -- GOO-827: Shanks Awareness history (20260913000002). Both tables cascade from auth.users, so
-  -- left here they were deleted with the anonymous account below. shanks_meditation_sessions is
+  -- GOO-827: Meditation Awareness history (20260913000002). Both tables cascade from auth.users, so
+  -- left here they were deleted with the anonymous account below. meditation_meditation_sessions is
   -- unique (user_id, client_session_id), the client's idempotency key: a session the destination
   -- already holds under the same key is the same session, so the anonymous copy is dropped first,
   -- as the client's upsert (ignoreDuplicates) would have, rather than failing the claim on 23505.
-  delete from public.shanks_meditation_sessions a
+  delete from public.meditation_meditation_sessions a
    where a.user_id = v_anon
-     and exists (select 1 from public.shanks_meditation_sessions t
+     and exists (select 1 from public.meditation_meditation_sessions t
                   where t.user_id = v_uid and t.client_session_id = a.client_session_id);
-  update public.shanks_meditation_sessions set user_id = v_uid where user_id = v_anon;
-  update public.shanks_reflections         set user_id = v_uid where user_id = v_anon;
+  update public.meditation_meditation_sessions set user_id = v_uid where user_id = v_anon;
+  update public.meditation_reflections         set user_id = v_uid where user_id = v_anon;
   -- parts_knowledge_base allows a NULL user_id for the shared corpus; only the
   -- anonymous account's own rows move.
   update public.parts_knowledge_base set user_id = v_uid where user_id = v_anon;

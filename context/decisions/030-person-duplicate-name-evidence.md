@@ -37,4 +37,4 @@ evidence can move this floor deliberately.
 
 - [People and Relationships](../intent/feature-people-and-relationships.md)
 - [Titan similarity-threshold eval](../../worker/evals/titan-similarity-thresholds/README.md)
-- [GOO-956](https://linear.app/feelingmindful/issue/GOO-956/bug-same-person-merge-prompt-for-obviously-different-names-nick)
+- GOO-956

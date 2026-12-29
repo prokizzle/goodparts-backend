@@ -1,7 +1,7 @@
 -- goodparts-eg0: no client writes BecomingOne practice data to the server any more. This is the
--- BecomingOne twin of SAT-138 (…_shanks_practice_writes_revoked.sql).
+-- BecomingOne twin of (…_meditation_practice_writes_revoked.sql).
 --
--- WHY. Since BOI-42 (#1039, merged 2026-10-13) BecomingOne is anonymous-only and keeps reflections
+-- WHY. Since the anonymous-only change (#1039, merged 2026-10-13) BecomingOne is anonymous-only and keeps reflections
 -- and session history on the phone. practiceStoreFor always answers 'device', so the
 -- practice-log router (apps/becomingone/src/practiceLog/router.ts) never reaches
 -- supabase/reflections.ts. Released BecomingOne builds are the Firebase build. Both tables sat in
@@ -12,14 +12,14 @@
 -- ORDERING. A revoke breaks any build that still writes, with 42501 on save. Checked on 2026-10-25
 -- in App Store Connect (app 6761143468): the only TestFlight group is the internal "Me", and the
 -- only unexpired builds were 30 and 31.
---   - Build 30 (commit 81657d26a, from before BOI-42) was built with EXPO_PUBLIC_USE_SUPABASE=true,
+--   - Build 30 (commit 81657d26a, from before the anonymous-only change) was built with EXPO_PUBLIC_USE_SUPABASE=true,
 --     a Supabase-mode build that wrote these tables directly. It was expired on 2026-10-25 by the
 --     coordinator, with Nick's approval.
 --   - Build 31 (commit 089d97e7a) is device-mode.
 --   - Every older build is expired. Version 1.0 has not been released on the App Store.
 -- Production holds no row in either table, so no practice data was ever written here.
 --
--- WHAT CHANGES. The same as SAT-138:
+-- WHAT CHANGES. The same as the meditation app's revocation:
 --   - authenticated loses INSERT and UPDATE on both tables. The grants were column-scoped; a
 --     table-level REVOKE removes every column grant of that verb too. anon never held either.
 --   - SELECT and DELETE stay: export_account_data, the counts, "Delete my data", the anonymous claim

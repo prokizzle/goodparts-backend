@@ -12,7 +12,7 @@ for our account or from our own code. Anything else is marked **unverified** wit
 turn an unverified figure into a date in a response to a user: say the data is removed under that
 vendor's retention, without a date (`context/compliance/deletion-response-template.md`).
 
-GoodParts is the account app. BecomingOne, Shanks Awareness Training and Simple Rituals data is
+GoodParts is the account app. BecomingOne, App B and Simple Rituals data is
 noted where a vendor also serves them.
 
 ## The table

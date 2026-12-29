@@ -154,7 +154,7 @@ select set_eq(
 
 select set_eq(
   $$ select f::text from pg_temp.goo856_targets() f
-      where pg_temp.goo856_apps(f) = '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''' $$,
+      where pg_temp.goo856_apps(f) = '''goodparts'', ''becomingone'', ''meditation'', ''simplerituals'', ''roster''' $$,
   array[
     'ack_security_notice(bigint)',
     'active_processing_withdrawals()',
@@ -195,7 +195,7 @@ select set_eq(
 select is(
   (select count(*)::int from pg_temp.goo856_targets() f
     where pg_temp.goo856_apps(f) not in ('''goodparts''',
-                                         '''goodparts'', ''becomingone'', ''shanks'', ''simplerituals'', ''roster''')),
+                                         '''goodparts'', ''becomingone'', ''meditation'', ''simplerituals'', ''roster''')),
   0, 'every target is in one of the two classes (no meditation-only RPC exists yet)');
 
 -- 3. The app argument is bound to the claim ------------------------------------------------------
@@ -324,13 +324,13 @@ select is(private.require_app('goodparts'), true, 'a token with no app claim pas
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"becomingone"}';
 select throws_ok($$ select private.require_app('goodparts') $$, '42501', 'app_not_allowed',
   'a becomingone token is refused by a goodparts-only guard');
-select is(private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'), true,
+select is(private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'), true,
   'a becomingone token passes an account-wide guard');
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"roster"}';
 select throws_ok($$ select private.require_app('goodparts') $$, '42501', 'app_not_allowed',
   'a roster token is refused by a goodparts-only guard');
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"nonesuch"}';
-select throws_ok($$ select private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster') $$,
+select throws_ok($$ select private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster') $$,
   '42501', 'app_not_allowed', 'an app no list names is refused everywhere');
 
 -- 7. The probe: the coverage check bites ---------------------------------------------------------
@@ -366,7 +366,7 @@ select is(pg_temp.goo856_unguarded(), '{}'::text[],
   'probe: a definer no client role can execute is not a target');
 
 set local role authenticated;
-set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"shanks"}';
+set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"meditation"}';
 select throws_ok($$ select public.goo856_probe_guarded() $$, '42501', 'app_not_allowed',
   'probe: the guard refuses another app''s token at runtime');
 set local "request.jwt.claims" = '{"sub":"0a856000-0000-0000-0000-0000000000a1","role":"authenticated","app":"goodparts"}';

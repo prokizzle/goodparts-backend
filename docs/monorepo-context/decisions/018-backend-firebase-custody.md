@@ -11,7 +11,7 @@ the Apple grant. That URL is compiled into the binary, and no over-the-air updat
 it.
 
 The function and the project's Firestore rules lived in
-`feeling-mindful/feeling-mindful-backend`, beside 23 other functions: the GoodParts IFS
+The previous backend repository, beside 23 other functions: the GoodParts IFS
 pipeline, its RevenueCat webhook and a ritual-reminder pair. The #534 fold imported that
 repository as `backend/firebase/`, then dropped it again in `f243686f`, whose message says
 "Simple Rituals shipped to the App Store with no login and no backend sync". That premise was
@@ -40,7 +40,7 @@ client. The fix existed only on the #534 fold branch.
 
 How it is held:
 
-- **History, imported linearly.** The four `feeling-mindful-backend` commits that touch the
+- **History, imported linearly.** The four commits in the previous backend repository that touch the
   function, the rules and their tests were filtered to `backend/firebase/` and replayed as
   commits on `main`. Three fixes from the fold branch (`08edcf76`, `a01edcb2`, `737eebd6`)
   were ported after them, one commit each with a `Ported-from:` trailer. After the last port,
@@ -55,9 +55,9 @@ How it is held:
   The rules go first: with the revoke endpoint live and the old rules in place, an Apple-linked
   person with a profile document would be only partly deleted.
 - **Custody copies.** `firestore.indexes.json` and `storage.rules` are here so `firebase.json`
-  describes the whole project and `feeling-mindful-backend` can be archived. They are never
+  describes the whole project and the previous backend repository can be archived. They are never
   deployed from here. `storage.rules` is the source of the live Storage ruleset, which is not
-  `feeling-mindful-backend`'s file.
+  the previous backend repository's file.
 - **Nothing else comes back.** The GoodParts functions, the RevenueCat webhook, the reminder
   pair and Hosting stay out and stay undeployed.
 - **The profile's server-managed fields can be reset by their owner.** Simple Rituals'
@@ -80,7 +80,7 @@ How it is held:
 
 The boundary rule admits a surface that `backend/` serves (decision 002), and this makes it
 literally true for Simple Rituals' server side rather than an exception. Simple Rituals'
-decision 027 kept the rules in `feeling-mindful-backend` because "the test that guards them
+decision 027 kept the rules in the previous backend repository because "the test that guards them
 must live beside them or it will not be run when someone changes them"; the same reasoning
 moves rules and tests here together, now that the app is here. Its successor, Simple Rituals
 decision 028, records the move from the app's side.
@@ -97,7 +97,7 @@ accident, and a deploy from any other codebase cannot delete either function.
 - **`apps/simplerituals/functions/`.** It puts server code under `apps/`, needs `tsconfig` and
   Metro exclusions in an app whose runtime version is a fingerprint, and splits custody of the
   rules from the function. Rejected.
-- **Leave everything in `feeling-mindful-backend` and deploy from there.** Its `main` lacks the
+- **Leave everything in the previous backend repository and deploy from there.** Its `main` lacks the
   check that an Apple authorization code belongs to the caller (`a01edcb2`) and the profile
   delete rule (`08edcf76`). Rejected.
 - **One snapshot commit instead of history.** Simpler, and it would allow a squash merge, but
@@ -117,7 +117,7 @@ accident, and a deploy from any other codebase cannot delete either function.
   `users/{uid}` Firestore subtree after `deleteUser()` succeeds. Decision 019 records the
   trigger choice and its deploy/test contract.
 - Pending: the deploy (rules, then the function), the end-to-end deletion on build 24, and
-  archiving `feeling-mindful-backend`.
+  archiving the previous backend repository.
 
 ## Related
 

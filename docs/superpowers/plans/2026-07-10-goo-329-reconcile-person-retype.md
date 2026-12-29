@@ -9,7 +9,7 @@
 **Tech Stack:** Postgres/plpgsql (Supabase migration + pgTAP), TypeScript worker (postgres.js `sql` tagged templates, Vitest).
 
 **Spec:** `docs/superpowers/specs/2026-07-10-goo-329-reconcile-person-retype-design.md`
-**Branch:** `nick/goo-329-retype-a-mention-when-new-context-challenges-its-type` (repo `feeling-mindful-supabase`)
+**Branch:** `nick/goo-329-retype-a-mention-when-new-context-challenges-its-type` (repo the previous Supabase repository)
 **Linear issue:** GOO-329 (In Progress)
 
 ---

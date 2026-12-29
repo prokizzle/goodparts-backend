@@ -24,7 +24,7 @@ values
   ('0c914000-0000-0000-0000-0000000000d2', '00000000-0000-0000-0000-000000000000',
    'authenticated', 'authenticated', 'goo914-dest2@test.dev', now(), now(), false);
 
-create function pg_temp.save(p_email text, p_key text, p_sha text default '06eb93612ff619513fc8aae29ddfaa4bfd884ea83b7d7068ec6fa514d73b8a95',
+create function pg_temp.save(p_email text, p_key text, p_sha text default '9965815faa3a6f669ec3731846178f4ed836e2467c5bfbf2f97222fb5b98cf1f',
                              p_version text default '2026-10-30', p_app text default 'goodparts')
 returns jsonb language sql as $$
   select public.set_notice_contact(p_app, p_email, p_version, p_sha, p_key, now())
@@ -64,7 +64,7 @@ select ok(
 select is(
   (select text_sha256 from public.consent_disclosures
     where kind = 'legal_notices' and app = 'goodparts' and version = '2026-10-30'),
-  '06eb93612ff619513fc8aae29ddfaa4bfd884ea83b7d7068ec6fa514d73b8a95',
+  '9965815faa3a6f669ec3731846178f4ed836e2467c5bfbf2f97222fb5b98cf1f',
   'the signed disclosure is registered with its hash');
 select ok(
   (select bool_and(pg_get_constraintdef(oid) like '%legal_notices%' and convalidated)
@@ -94,7 +94,7 @@ select results_eq(
             evidence = jsonb_build_object('email_sha256', encode(sha256(convert_to('alice.notices@example.com', 'UTF8')), 'hex'))
        from public.consents where user_id = '0c914000-0000-0000-0000-0000000000a1' $$,
   $$ values ('legal_notices', 'goodparts', '2026-10-30', 'app_settings',
-             '06eb93612ff619513fc8aae29ddfaa4bfd884ea83b7d7068ec6fa514d73b8a95', true, true) $$,
+             '9965815faa3a6f669ec3731846178f4ed836e2467c5bfbf2f97222fb5b98cf1f', true, true) $$,
   'one live legal_notices consent, from Settings, whose evidence is the address''s hash alone');
 
 set local role authenticated;

@@ -39,7 +39,7 @@ skipped optional workflow costs nothing.
 
 ## Example
 
-From `.github/workflows/becomingone.yml`, the meditation matrix job (BecomingOne and Shanks):
+From `.github/workflows/becomingone.yml`, the meditation matrix job (BecomingOne and App B):
 
 ```yaml
       - name: Detect meditation app changes
@@ -52,7 +52,7 @@ From `.github/workflows/becomingone.yml`, the meditation matrix job (BecomingOne
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          own='^(apps/(becomingone|shanks-awareness)/|scripts/(mobile-|withMobileNotices|generate-notices|check-licenses|check-ios-notices)|scripts/.*-sweep\.json|\.github/workflows/becomingone\.yml$)'
+          own='^(apps/(becomingone|App B)/|scripts/(mobile-|withMobileNotices|generate-notices|check-licenses|check-ios-notices)|scripts/.*-sweep\.json|\.github/workflows/becomingone\.yml$)'
           if [[ "$(grep -cE "$own" "$list" || true)" != "0" ]]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
@@ -79,7 +79,7 @@ From `.github/workflows/ci.yml`, the reason detection is a step rather than a jo
 
 - `.github/workflows/ci.yml` — `ci` (ignore list, with migrations and contract authorities
   re-admitted) and `deps` (include list); both required.
-- `.github/workflows/becomingone.yml` — the `ci` matrix for BecomingOne and Shanks Awareness
+- `.github/workflows/becomingone.yml` — the `ci` matrix for BecomingOne and App B
   Training, with an include list inside the workflow's filter (which also admits the root
   notice scripts). Simple Rituals used to be a second job here; it moved to its own
   `simplerituals.yml` with a plain path filter, because a job that only skips itself still

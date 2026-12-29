@@ -11,7 +11,7 @@
 -- (owner_uid, source_user_id, app_user_id, subject_uid): the soft references with no foreign key
 -- (llm_calls, deletion_register, the rights and consent records, claimed_revenuecat_customers).
 -- Each must be in _assigned exactly once:
---   * an app key (goodparts, becomingone, shanks, simplerituals): delete_app_data_<key> must
+--   * an app key (goodparts, becomingone, meditation, simplerituals): delete_app_data_<key> must
 --     contain `delete from <schema.table> where <column> = p_uid`, outside comments;
 --   * account: shared by every app, or a record that outlives a per-app delete (see the
 --     migration header's definition of shared). No delete_app_data_* function may delete from
@@ -50,9 +50,9 @@ insert into _assigned values
   ('public.llm_calls.user_id', 'goodparts'),
   -- BecomingOne
   ('public.meditation_sessions.user_id', 'becomingone'), ('public.reflections.user_id', 'becomingone'),
-  -- Shanks Awareness Training
-  ('public.shanks_meditation_sessions.user_id', 'shanks'),
-  ('public.shanks_reflections.user_id', 'shanks'),
+  -- App B
+  ('public.meditation_meditation_sessions.user_id', 'meditation'),
+  ('public.meditation_reflections.user_id', 'meditation'),
   -- Simple Rituals (schema adopted by 20261007000020, GOO-848)
   ('app_simplerituals.completions.user_id', 'simplerituals'),
   ('app_simplerituals.profile.user_id', 'simplerituals'),
@@ -99,9 +99,9 @@ insert into _assigned values
   ('public.account_retention_holds.user_id', 'account'),
   ('public.account_retention_hold_events.user_id', 'account'),
   ('public.account_retention_sweep_accounts.user_id', 'account'),
-  -- SAT-126: the operator's list of accounts that read draft Shanks content; a role on the whole
+  -- The operator's list of accounts that read draft App B content; a role on the whole
   -- account, set by the operator, not data any app collected.
-  ('public.shanks_content_reviewers.user_id', 'account'),
+  ('public.meditation_content_reviewers.user_id', 'account'),
   -- Retained even by delete_account
   ('public.account_merge_claims.anon_user_id', 'retained');
 

@@ -15,14 +15,14 @@ A surface belongs in this repository when `backend/` serves it. Products with th
 backend stay out: `CLAUDE.md` names Hermes (`hermes-server`) and PlayaOS. `apps/` is plural
 so that more apps on the same backend get a slot here rather than a second monorepo.
 
-Today that means the GoodParts app, GoodParts Web, BecomingOne and Shanks Awareness Training,
+Today that means the GoodParts app, GoodParts Web, BecomingOne and App B,
 beside the backend. Simple Rituals is folded in as well (`2a9fb632`, #534). Its release runs
 on the Firebase project `goodparts-prod` (anonymous auth and Firestore, with optional Apple or
 Google linking), and since SIM-212 the server side it depends on is served from `backend/` too:
 `backend/firebase/` holds `simpleRitualsAppleRevoke`, the one Cloud Function the app calls, and
 the project's Firestore rules (decision 018). So `backend/` holds two backends, the Supabase
 project and that part of `goodparts-prod`. The rest of `goodparts-prod`'s old server code, the
-GoodParts functions, stays in `feeling-mindful/feeling-mindful-backend` and is not deployed.
+GoodParts functions, stays in the previous backend repository and is not deployed.
 Simple Rituals' in-app path to the shared Supabase project exists but cannot be enabled in a
 release bundle, and until GOO-848 no migration under `backend/supabase/migrations/` defined
 ritual tables.
@@ -39,15 +39,15 @@ app's copy.
 
 BecomingOne's tie is also narrower than its slot suggests. Every `eas.json` profile leaves it
 on the Firebase project `goodparts-prod`, and its Supabase path runs only behind a flag that no
-build turns on. In their release configuration, only GoodParts, GoodParts Web and Shanks
-Awareness Training run on the Supabase backend. BecomingOne and Simple Rituals run on
+build turns on. In their release configuration, only GoodParts, GoodParts Web and App B
+App B run on the Supabase backend. BecomingOne and Simple Rituals run on
 `goodparts-prod`, whose Firestore rules are kept in `backend/firebase/`.
 
 ## Rationale
 
 The fold commit records the purpose: moving the app "so one commit can change a client call
 and the RPC behind it". `CLAUDE.md` records the boundary: "What belongs here is what
-`backend/` actually serves", and BecomingOne, Simple Rituals and Shanks Awareness Training
+`backend/` actually serves", and BecomingOne, Simple Rituals and App B
 "get slots here rather than a second monorepo".
 
 ## Alternatives Considered
@@ -80,7 +80,7 @@ SIM-212 brought the function and the rules back into `backend/firebase/` and cor
 - [Feature: GoodParts Voice Journal](../intent/feature-goodparts-journal.md)
 - [Feature: GoodParts Web and ChatGPT Connector](../intent/feature-goodparts-web.md)
 - [Feature: BecomingOne Meditation](../intent/feature-becomingone.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Simple Rituals](../intent/feature-simple-rituals.md)
 - [Feature: Shared Backend Platform](../intent/feature-shared-backend.md)
 - [Decision: History-Preserving Fold of Separate Repositories](003-history-preserving-fold.md)

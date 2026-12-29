@@ -192,7 +192,7 @@ select is(
   (select title from public.current_security_notice('becomingone')), 'BecomingOne notice',
   'the read is per app');
 select is_empty(
-  $$ select 1 from public.current_security_notice('shanks') $$, 'an app with no notice reads empty');
+  $$ select 1 from public.current_security_notice('meditation') $$, 'an app with no notice reads empty');
 
 -- ---------------------------------------------------------------------------
 -- 4. Acknowledgement.
@@ -307,7 +307,7 @@ select throws_ok(
 set local role service_role;
 select throws_ok(
   $$ select public.operator_publish_security_notice(
-       public.operator_create_security_notice('Old', 'Body.', 'nick', p_app => 'shanks',
+       public.operator_create_security_notice('Old', 'Body.', 'nick', p_app => 'meditation',
          p_starts_at => now() - interval '2 days', p_ends_at => now() - interval '1 day'), 'nick') $$,
   '22023', 'security_notice_expired', 'a notice whose window has passed cannot be published');
 select lives_ok(

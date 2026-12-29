@@ -220,7 +220,7 @@ select set_eq(
 select is_empty(
   $$ select tablename from pg_policies
       where schemaname = 'public' and policyname like '%\_connector\_session\_live'
-        and tablename in ('reflections', 'meditation_sessions', 'shanks_reflections', 'shanks_meditation_sessions') $$,
+        and tablename in ('reflections', 'meditation_sessions', 'meditation_reflections', 'meditation_meditation_sessions') $$,
   'the four GOO-834 tables keep their outright refusal and gain nothing'
 );
 

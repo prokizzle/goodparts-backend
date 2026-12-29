@@ -62,7 +62,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
 
 **`part_visits`** (4 rows; no policies and no `authenticated` grant, so it is reachable only through RPCs): `label` (self-finding, ≤80 chars), `note` (≤2000 chars; a both-sides note too, GOO-1045). `source_edge_id` is an id, not content.
 
-**`reflections`** (BecomingOne) and **`shanks_reflections`** (Shanks): `body` and `moods[]`. Both have 0 rows.
+**`reflections`** (BecomingOne) and **`meditation_reflections`** (App B): `body` and `moods[]`. Both have 0 rows.
 
 **`app_simplerituals.rituals`**: `title` and `subtitle`. 0 rows, and this is low-sensitivity.
 
@@ -72,7 +72,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
 
 **pgmq queues hold no content, with one exception.** The `entry_pipeline`, `transcription`, `post_enrichment` and `notifications` messages are `{entry_id, user_id, generation}` only. *(GOO-1026)* `seed_prompts` carries the onboarding choices `first_part` and `focus` as free text (`20260926000012_import_entries_open_to_clients.sql:110-112`); the retention purge removes them after a day. *(GOO-1137, 2026-10-20)* No longer: `seed_prompts` sends `{user_id}`, and the hints are allow-listed keys in `private.seed_prompt_requests`. `seal_backfill` (GOO-1026) will carry `{table, id, user_id}` only. I confirmed this in the `pgmq.send` calls inside `submit_entry`, `submit_audio_entry` and `import_entries`, and all the archives are empty.
 
-**Out of scope (no user content):** `llm_calls`, `worker_job_runs`, `pipeline_jobs.error` (all null), `consents`, and the catalog tables (`meditations`, `chunks`, `courses`, `shanks_*`).
+**Out of scope (no user content):** `llm_calls`, `worker_job_runs`, `pipeline_jobs.error` (all null), `consents`, and the catalog tables (`meditations`, `chunks`, `courses`, `meditation_*`).
 
 **Total user content today:** about 170 KB of text, about 470 KB of user vectors and about 343 KB of merge snapshots.
 
@@ -92,7 +92,7 @@ All sizes are sums of `pg_column_size` across the rows. Writers, readers and Pos
   - `merge_persons` writes `summary`.
 - **Other RPCs:** `confirm_part_suggestion`, `resolve_prompt`, `update_person_relationship`.
 - **Direct table write:** the only one is `insights.update({is_read})` in `journalInsights.ts:72`, which touches no content.
-- **BecomingOne and Shanks:** write `reflections.body` directly under the `owner_all` RLS policy.
+- **BecomingOne and App B:** write `reflections.body` directly under the `owner_all` RLS policy.
 
 **Worker (`backend/worker/src`):** it connects directly to Postgres with `DATABASE_URL`. Prod shows `postgres` sessions through Supavisor, so it bypasses RLS.
 - **Transcription:** `db.ts:730` writes `entries.transcript` from AssemblyAI.
@@ -264,7 +264,7 @@ material and is `'{}'` under every version.
 
 **Not sealed:** `analysis_error` (codes only, GOO-1039), `canonical_name` (dropped at contract; the
 vault's `PART_SHAPE`/`PERSON_SHAPE` still list it as text and must stop before step 9), stance,
-role and status columns, `parts_knowledge_base`, BecomingOne/Shanks reflections, Simple Rituals,
+role and status columns, `parts_knowledge_base`, BecomingOne/App B reflections, Simple Rituals,
 `profiles.display_name`.
 
 **The seal guard** (`private.seal_guard`, trigger `zz_seal_guard` on all 13 tables): a re-own nulls

@@ -129,4 +129,4 @@ matches that assumption instead of being more permissive than it.
 - [Decision: Relationship evidence by source entry](027-part-relationship-evidence.md)
 - [Decision: Part merge suggestions avoid crisis-adjacent parts](025-part-merge-suggestions-same-role-no-crisis.md)
 - [Pattern: LLM JSON parsing](../knowledge/patterns/llm-json-parsing.md)
-- [GOO-951](https://linear.app/feelingmindful/issue/GOO-951/system-view-eval-relationship-edge-precision-on-bedrock-pure-ts)
+- GOO-951

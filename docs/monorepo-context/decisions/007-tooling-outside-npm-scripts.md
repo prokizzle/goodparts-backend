@@ -14,8 +14,8 @@ helpers that belong to the app would normally be added as npm scripts.
 Tooling that lives in an Expo app, or runs against it, is invoked directly with `node` or
 `npx` and is not added to that app's `scripts` field.
 
-Every record of the rule is about GoodParts. It is applied here to BecomingOne, Shanks
-Awareness Training and Simple Rituals by inference, because all four `app.json` files set
+Every record of the rule is about GoodParts. It is applied here to BecomingOne, App B
+App B and Simple Rituals by inference, because all four `app.json` files set
 `runtimeVersion.policy` to `fingerprint`; no record extends it to them. At HEAD:
 
 - `ci.yml` runs `node scripts/check-dependency-bump.mjs` and
@@ -28,8 +28,8 @@ Awareness Training and Simple Rituals by inference, because all four `app.json` 
   `becomingone.yml`.
 
 The existing entries in each app's `scripts` field stay as they are; the rule governs edits to
-the field. GoodParts' field holds eight entries, including `lint:copy`. BecomingOne and Shanks
-Awareness Training hold ten each, and Simple Rituals thirteen. One of Simple Rituals' entries,
+the field. GoodParts' field holds eight entries, including `lint:copy`. BecomingOne and App B
+App B hold ten each, and Simple Rituals thirteen. One of Simple Rituals' entries,
 `eas-build-pre-install`, is an EAS build hook, which EAS reads from that field; it runs
 `npm run preflight:production`.
 
@@ -62,8 +62,8 @@ Outcomes to be documented as project evolves.
 - [Pattern: Direct Tool Invocation Outside npm Scripts](../knowledge/patterns/direct-tool-invocation.md)
 - [Decision: Fingerprint Runtime Version with License Notices](../../apps/becomingone/context/decisions/012-fingerprint-runtime-version.md)
   — the BecomingOne mesh
-- [Decision: Fingerprint Runtime Version](../../apps/shanks-awareness/context/decisions/006-fingerprint-runtime-version.md)
-  — the Shanks Awareness Training mesh
+- Decision: Fingerprint Runtime Version
+  — the App B mesh
 - [Decision: EAS Update, gated by a fingerprint runtime version](../../apps/simplerituals/context/decisions/025-eas-update-fingerprint-runtime.md)
   — the Simple Rituals mesh
 

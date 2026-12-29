@@ -149,7 +149,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo856_app_arg constant boolean := private.require_app_arg(p_app);
   goo937_live constant boolean := public.refuse_dead_connector();
   goo856_no_connector constant boolean := private.refuse_connector();
@@ -343,7 +343,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo856_app_arg constant boolean := private.require_app_arg(p_app);
   goo937_live constant boolean := public.refuse_dead_connector();
   goo856_no_connector constant boolean := private.refuse_connector();
@@ -357,7 +357,7 @@ begin
   if v_uid is null then
     raise exception 'not_authenticated' using errcode = '28000';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_consent_app' using errcode = '22023';
   end if;
   if p_client_key is not null and length(p_client_key) not between 1 and 128 then
@@ -430,7 +430,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo856_app_arg constant boolean := private.require_app_arg(p_app);
   goo937_live constant boolean := public.refuse_dead_connector();
   goo856_no_connector constant boolean := private.refuse_connector();
@@ -442,7 +442,7 @@ begin
   if p_kind is null or p_kind not in ('collection', 'sharing', 'sms_verification', 'analytics') then
     raise exception 'unknown_consent_kind' using errcode = '22023';
   end if;
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_consent_app' using errcode = '22023';
   end if;
 

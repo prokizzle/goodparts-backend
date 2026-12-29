@@ -50,7 +50,7 @@ select set_eq(
       where p.oid in ('public.register_goodparts_residue(uuid)'::regprocedure,
                       'public.delete_app_data_goodparts(uuid)'::regprocedure,
                       'public.delete_app_data_becomingone(uuid)'::regprocedure,
-                      'public.delete_app_data_shanks(uuid)'::regprocedure,
+                      'public.delete_app_data_meditation(uuid)'::regprocedure,
                       'public.delete_app_data_simplerituals(uuid)'::regprocedure,
                       'public.export_account_data_simplerituals(uuid)'::regprocedure,
                       'public.purge_pgmq_for_user(uuid)'::regprocedure,
@@ -114,8 +114,8 @@ select lives_ok($$ select public.export_account_data() $$,
   'export_account_data reaches export_account_data_simplerituals');
 select lives_ok($$ select public.delete_app_data('becomingone') $$,
   'delete_app_data(becomingone) reaches delete_app_data_becomingone');
-select lives_ok($$ select public.delete_app_data('shanks') $$,
-  'delete_app_data(shanks) reaches delete_app_data_shanks');
+select lives_ok($$ select public.delete_app_data('meditation') $$,
+  'delete_app_data(meditation) reaches delete_app_data_meditation');
 select lives_ok($$ select public.delete_app_data('simplerituals') $$,
   'delete_app_data(simplerituals) reaches delete_app_data_simplerituals');
 select lives_ok($$ select public.delete_app_data('goodparts') $$,

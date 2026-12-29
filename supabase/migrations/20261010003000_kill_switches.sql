@@ -41,7 +41,7 @@ set statement_timeout = '30s';
 create table if not exists public.kill_switches (
   app text not null
     constraint kill_switches_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   key text not null
     constraint kill_switches_key_check check (key in ('paywall', 'recording', 'cloud_voice')),
   enabled boolean not null default true,
@@ -97,7 +97,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo856_app_arg constant boolean := private.require_app_arg(p_app);
   goo937_live constant boolean := public.refuse_dead_connector();
   v_uid uuid := auth.uid();

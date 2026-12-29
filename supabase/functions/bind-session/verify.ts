@@ -9,10 +9,10 @@
 //
 // Which app a token proves:
 //   Apple   aud must be exactly one app's bundle id, which names the app: GoodParts
-//           (com.feelingmindful.goodparts), Shanks Awareness Training
-//           (com.feelingmindful.awareness, GOO-1009), BecomingOne
-//           (com.feelingmindful.becomingone, BOI-24), Simple Rituals
-//           (com.feelingmindful.simplerituals, SIM-236) or The Roster (com.feelingmindful.roster,
+//           (ch.prokes.goodparts), App B
+//           (ch.prokes.meditation, GOO-1009), BecomingOne
+//           (ch.prokes.becomingone), Simple Rituals
+//           (ch.prokes.simplerituals, SIM-236) or The Roster (ch.prokes.roster,
 //           decision 038, goodparts-tqm). The web Services ID (`.auth`) is refused:
 //           it is what a browser sign-in mints, not an app.
 //   Google  aud must be the shared web client id. GoodParts and BecomingOne both pass it as the
@@ -22,8 +22,8 @@
 //           google-services.json lists no Android client, so a BecomingOne Android token is
 //           refused until its client id is added here. Simple Rituals' iOS client shares the
 //           project, but Simple Rituals is Apple-only (GOO-822), so no Google token is Simple
-//           Rituals'. Shanks has no Google client (no googleWebClientId, no GoogleService files),
-//           so no Google token is Shanks'. The Roster has no Google OAuth client yet, so no Google
+//           Rituals'. App B has no Google client (no googleWebClientId, no GoogleService files),
+//           so no Google token is App B's. The Roster has no Google OAuth client yet, so no Google
 //           token is The Roster's; its azp entries come with its clients (goodparts-tqm follow-up).
 //
 // Nonce (ADR 022, D3; goodparts-6dg), by provider:
@@ -43,18 +43,18 @@ export type Provider = 'apple' | 'google';
 export const PROVIDERS: readonly Provider[] = ['apple', 'google'];
 
 /** The apps this function can bind. */
-export type BoundApp = 'goodparts' | 'shanks' | 'becomingone' | 'simplerituals' | 'roster';
-export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'shanks', 'becomingone', 'simplerituals', 'roster'];
+export type BoundApp = 'goodparts' | 'meditation' | 'becomingone' | 'simplerituals' | 'roster';
+export const BOUND_APPS: readonly BoundApp[] = ['goodparts', 'meditation', 'becomingone', 'simplerituals', 'roster'];
 
-export const APPLE_BUNDLE_ID = 'com.feelingmindful.goodparts';
-/** Shanks Awareness Training. Source: apps/shanks-awareness/app.json ios.bundleIdentifier. */
-export const SHANKS_APPLE_BUNDLE_ID = 'com.feelingmindful.awareness';
-/** BecomingOne (BOI-24). Source: apps/becomingone/app.json ios.bundleIdentifier. */
-export const BECOMINGONE_APPLE_BUNDLE_ID = 'com.feelingmindful.becomingone';
+export const APPLE_BUNDLE_ID = 'ch.prokes.goodparts';
+/** App B (a second meditation app). Source: its app.json ios.bundleIdentifier. */
+export const MEDITATION_APPLE_BUNDLE_ID = 'ch.prokes.meditation';
+/** BecomingOne. Source: apps/becomingone/app.json ios.bundleIdentifier. */
+export const BECOMINGONE_APPLE_BUNDLE_ID = 'ch.prokes.becomingone';
 /** Simple Rituals (SIM-236). Source: apps/simplerituals/app.json ios.bundleIdentifier. */
-export const SIMPLERITUALS_APPLE_BUNDLE_ID = 'com.feelingmindful.simplerituals';
+export const SIMPLERITUALS_APPLE_BUNDLE_ID = 'ch.prokes.simplerituals';
 /** The Roster (decision 038, goodparts-tqm). Source: apps/roster/app.json ios.bundleIdentifier. */
-export const ROSTER_APPLE_BUNDLE_ID = 'com.feelingmindful.roster';
+export const ROSTER_APPLE_BUNDLE_ID = 'ch.prokes.roster';
 export const APPLE_ISSUER = 'https://appleid.apple.com';
 export const APPLE_JWKS_URL = 'https://appleid.apple.com/auth/keys';
 
@@ -69,7 +69,7 @@ export const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
  */
 export const APPLE_AUD_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
   [APPLE_BUNDLE_ID]: 'goodparts',
-  [SHANKS_APPLE_BUNDLE_ID]: 'shanks',
+  [MEDITATION_APPLE_BUNDLE_ID]: 'meditation',
   [BECOMINGONE_APPLE_BUNDLE_ID]: 'becomingone',
   [SIMPLERITUALS_APPLE_BUNDLE_ID]: 'simplerituals',
   [ROSTER_APPLE_BUNDLE_ID]: 'roster',
@@ -85,7 +85,7 @@ export const GOOGLE_AZP_APPS: Readonly<Partial<Record<string, BoundApp>>> = {
   // GoodParts Android (two signing certificates)
   '775330661162-9husb9eos31o6c30rk0oqhfse2nplqb3.apps.googleusercontent.com': 'goodparts',
   '775330661162-ap0tu4g7mf3m6l3fr40l892klcdnijv6.apps.googleusercontent.com': 'goodparts',
-  // BecomingOne iOS (BOI-24)
+  // BecomingOne iOS
   '775330661162-jivjkmb1secj53cf1rkeuvnarce0nbig.apps.googleusercontent.com': 'becomingone',
 };
 

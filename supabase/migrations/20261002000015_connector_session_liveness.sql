@@ -19,7 +19,7 @@
 -- other per-user table a client role reaches through a permissive policy, on the entry-audio
 -- objects in storage, and on every client-callable SECURITY DEFINER RPC, which RLS never sees and
 -- this migration leaves open (GOO-937, below). Catalog tables (chunks, courses, meditations and
--- their shanks_ twins) hold no personal data and are not covered.
+-- their meditation_ twins) hold no personal data and are not covered.
 --
 -- THE SIGNAL IS THE SESSION ROW. A connector token is live only while auth.sessions holds the row
 -- its `session_id` names, for the same uid and the same OAuth client, inside its not_after. That

@@ -82,7 +82,7 @@ const appMigrationDirs = APP_REPOS
   .filter((dir) => existsSync(new URL(dir, appsRootUrl)));
 
 // A file named like one of this repository's migrations is a reference copy of it (the
-// shanks-awareness repository keeps such copies), and pgTAP already covers it here.
+// second meditation app's repository keeps such copies), and pgTAP already covers it here.
 const BACKEND_MIGRATIONS = new Set(readdirSync(MIGRATIONS));
 
 function migrationFkColumns(dir) {
@@ -96,7 +96,7 @@ const outsideBackend = new Set(inAppMigrations.flatMap((app) => app.columns));
 test('the pgTAP lists parse into foreign-key columns', () => {
   // Guards the parser: a silently empty list would make every comparison below vacuous.
   assert.ok(accountFkColumns.length > 20);
-  assert.ok(accountFkColumns.includes('public.shanks_reflections.user_id'));
+  assert.ok(accountFkColumns.includes('public.meditation_reflections.user_id'));
 });
 
 test('no column is placed twice', () => {
@@ -195,48 +195,48 @@ test('each page claims another app only for what was saved to this account', { s
     const source = read(page).replace(/\s+/g, ' ');
     assert.ok(source.includes('saved to this account'), `${page} does not qualify the other apps`);
     assert.ok(source.includes('own storage'), `${page} does not carve out data an app keeps elsewhere`);
-    assert.ok(source.includes('privacy@feelingmindful.com'), `${page} does not say how to delete it`);
+    assert.ok(source.includes('nick@prokes.ch'), `${page} does not say how to delete it`);
   }
 });
 
-test('each page says where an on-device app keeps its data (SAT-135)', { skip: SKIP_WEB }, () => {
-  // Shanks never writes reflections or meditation history to the account, so a page that claims
+test('each page says where an on-device app keeps its data', { skip: SKIP_WEB }, () => {
+  // App B never writes reflections or meditation history to the account, so a page that claims
   // the delete or export reaches them overstates what the server holds.
   // An on-device app with no account table is not one the pages name (see erasesSomething).
   const onDevice = scope.apps.filter((app) => app.keepsDataOnDeviceOnly && erasesSomething(app));
-  assert.deepEqual(onDevice.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training']);
+  assert.deepEqual(onDevice.map(({ app }) => app), ['BecomingOne', 'Meditation']);
   for (const page of PAGES) {
     const source = read(page).replace(/\s+/g, ' ');
     for (const { app } of onDevice) {
-      // The app is named before "keeps" in the same sentence: since BOI-42 the pages name BecomingOne
-      // and Shanks together ("BecomingOne and Shanks Awareness Training … keep your reflections …").
+      // The app is named before "keeps" in the same sentence: since the anonymous-only change, the pages name BecomingOne
+      // and App B together ("BecomingOne and App B … keep your reflections …").
       const keepsOnPhone = new RegExp(`${app}[^.]*\\bkeeps? your reflections and meditation history only on your phone`);
       assert.match(source, keepsOnPhone, `${page} does not say ${app} keeps its data on the phone`);
     }
   }
 });
 
-test('a withdrawal for every app does not claim to reach an on-device app\'s data (SAT-129)', { skip: SKIP_WEB }, () => {
-  // Shanks keeps practice data only on the phone, which no request to us can reach.
+test('a withdrawal for every app does not claim to reach an on-device app\'s data', { skip: SKIP_WEB }, () => {
+  // App B keeps practice data only on the phone, which no request to us can reach.
   const source = read(`${WEB}consumer-health-privacy/page.tsx`).replace(/\s+/g, ' ');
   assert.ok(!source.includes('applied to all of them, including data an app keeps in its own storage'),
     'the withdrawal paragraph claims a request reaches every app\'s own storage');
-  // The whole approved sentence (Nick, SAT-129), so dropping its scope or its instruction fails.
+  // The whole approved sentence (Nick), so dropping its scope or its instruction fails.
   const approved = 'a request that does not name an app is applied to all of them, including data '
-    + 'BecomingOne or Simple Rituals keeps in its own storage. Shanks Awareness Training keeps its '
+    + 'BecomingOne or Simple Rituals keeps in its own storage. Meditation keeps its '
     + 'practice data only on your phone, where no request to us can reach it; delete it in that '
     + 'app’s Settings, or by deleting the app.';
-  assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved Shanks sentence');
+  assert.ok(source.includes(approved), 'the withdrawal paragraph lost part of the approved App B sentence');
 });
 
 test('the GoodParts dialog leaves out only apps that keep nothing in the account, each with its reason (GOO-1100)', () => {
-  // BecomingOne and Shanks are anonymous-only (BOI-42, SAT-139): no GoodParts account can be theirs.
+  // BecomingOne and App B are anonymous-only: no GoodParts account can be theirs.
   // The Roster can share the account but keeps its journal on the phone and saves nothing to it
   // (goodparts-uxd). So the dialog names none of them. delete_account still clears their tables, so
   // they stay here. An app the dialog leaves out must keep its data on the phone; otherwise the
   // dialog understates.
   const unnamed = scope.apps.filter((app) => app.inGoodPartsDialog === false);
-  assert.deepEqual(unnamed.map(({ app }) => app), ['BecomingOne', 'Shanks Awareness Training', 'The Roster']);
+  assert.deepEqual(unnamed.map(({ app }) => app), ['BecomingOne', 'Meditation', 'The Roster']);
   for (const app of unnamed) {
     assert.ok(app.keepsDataOnDeviceOnly, `${app.app} is left out of the dialog but keeps data in the account`);
     assert.ok(app.notInGoodPartsDialogBecause?.trim(), `${app.app} has no reason for being left out`);

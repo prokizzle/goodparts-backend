@@ -72,7 +72,7 @@ alter table public.consents
 -- 2. The disclosure --------------------------------------------------------------------------------
 insert into public.consent_disclosures (kind, app, version, text_sha256, published_at)
 values ('legal_notices', 'goodparts', '2026-10-30',
-        '06eb93612ff619513fc8aae29ddfaa4bfd884ea83b7d7068ec6fa514d73b8a95',
+        '9965815faa3a6f669ec3731846178f4ed836e2467c5bfbf2f97222fb5b98cf1f',
         '2026-10-30 23:44:11+00')
 on conflict (kind, app, version) do nothing;
 

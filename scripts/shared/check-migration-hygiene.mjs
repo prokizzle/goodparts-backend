@@ -160,6 +160,24 @@ export function parseBackfilledVersions(text) {
 }
 
 /**
+ * Migrations on disk that the base does not have, by filename.
+ *
+ * A file renamed in place (same version, new name, the old name gone from disk) is not
+ * added: the migration runner keys on the version, so a database that applied the old
+ * name already has it, and one rebuilt from migrations applies the new name once. Only a
+ * base version that no longer has its own file on disk counts as renamed, so a second
+ * file minted with an existing version is still reported as a collision.
+ */
+export function findAdded(baseFilenames, onDisk) {
+  const present = new Set(onDisk);
+  const renamedVersions = new Set(
+    baseFilenames.filter((name) => !present.has(name)).map(parseVersion).filter((v) => v !== null),
+  );
+  const base = new Set(baseFilenames);
+  return onDisk.filter((name) => !base.has(name) && !renamedVersions.has(parseVersion(name)));
+}
+
+/**
  * Added migrations that sort at or before the newest migration already on the base.
  *
  * "At or before", not "before": an added file that ties the base tip is the duplicate
@@ -729,7 +747,7 @@ function main(argv = process.argv.slice(2)) {
     console.error(`\nCould not resolve a merge base against ${baseRef} — order was NOT checked.`);
     console.error('  Fetch it first (a shallow clone cannot answer this):  git fetch origin main');
   } else {
-    const added = onDisk.filter((name) => !base.includes(name));
+    const added = findAdded(base, onDisk);
     const outOfOrder = findOutOfOrder(base, added, backfilled);
     const collisions = outOfOrder.filter((m) => m.kind === 'version-collision');
     const behind = outOfOrder.filter((m) => m.kind === 'behind-tip');

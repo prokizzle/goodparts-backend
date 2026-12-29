@@ -41,7 +41,7 @@ create table if not exists public.security_notices (
   id bigint generated always as identity primary key,
   app text not null default 'goodparts'
     constraint security_notices_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   title text not null
     constraint security_notices_title_check check (char_length(btrim(title)) between 1 and 120),
   body text not null
@@ -51,7 +51,7 @@ create table if not exists public.security_notices (
   -- At most one link, to our own notice page only. The app applies the same rule before opening it.
   url text
     constraint security_notices_url_check
-      check (url is null or url ~ '^https://(www\.)?(goodparts\.ai|feelingmindful\.com)(/[^[:space:]]*)?$'),
+      check (url is null or url ~ '^https://(www\.)?(goodparts\.ai|nick\.prokes\.ch)(/[^[:space:]]*)?$'),
   starts_at timestamptz not null default now(),
   ends_at timestamptz,
   created_by text not null
@@ -239,7 +239,7 @@ begin
     raise exception 'invalid_handled_by' using errcode = '22023';
   end if;
   if p_url is not null
-     and p_url !~ '^https://(www\.)?(goodparts\.ai|feelingmindful\.com)(/[^[:space:]]*)?$' then
+     and p_url !~ '^https://(www\.)?(goodparts\.ai|nick\.prokes\.ch)(/[^[:space:]]*)?$' then
     raise exception 'invalid_security_notice_url' using errcode = '22023';
   end if;
   if p_ends_at is not null and p_ends_at <= coalesce(p_starts_at, now()) then

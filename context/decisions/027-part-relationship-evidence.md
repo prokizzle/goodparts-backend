@@ -74,4 +74,4 @@ entry asserted, from the same vocabulary as the mapper (`protective`, `triggerin
 - [Decision: Generated Copies for Code Shared Across Surfaces](../../../context/decisions/005-generated-cross-surface-copies.md)
 - [GoodParts generated backend contracts](../../../apps/goodparts/context/decisions/022-generated-backend-contracts.md)
 - [Pattern: Additive Migration Refinement Chain](../knowledge/patterns/additive-migration-refinement-chain.md)
-- [GOO-952](https://linear.app/feelingmindful/issue/GOO-952/system-view-record-the-source-entries-behind-each-relationship-edge)
+- GOO-952

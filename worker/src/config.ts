@@ -271,7 +271,7 @@ export const config = {
     authKey: process.env.APNS_AUTH_KEY ?? "",
     keyId: process.env.APNS_KEY_ID ?? "",
     teamId: process.env.APNS_TEAM_ID ?? "",
-    bundleId: process.env.APNS_BUNDLE_ID ?? "com.feelingmindful.goodparts",
+    bundleId: process.env.APNS_BUNDLE_ID ?? "ch.prokes.goodparts",
   },
 } as const;
 

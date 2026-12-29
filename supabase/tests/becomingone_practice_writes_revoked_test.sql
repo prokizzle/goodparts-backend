@@ -1,6 +1,6 @@
--- goodparts-eg0: no client writes BecomingOne practice data to the server (the twin of SAT-138).
+-- goodparts-eg0: no client writes BecomingOne practice data to the server (the twin of App B's practice-writes revoke).
 --
--- Since BOI-42 BecomingOne keeps reflections and session history on the phone and is
+-- Since the anonymous-only change BecomingOne keeps reflections and session history on the phone and is
 -- anonymous-only. The server tables stay for anything a build could have written: the owner can
 -- still read them (export, counts) and delete them ("Delete my data", claim, retention), but a
 -- BecomingOne token can neither insert nor update a row, and neither table is published for

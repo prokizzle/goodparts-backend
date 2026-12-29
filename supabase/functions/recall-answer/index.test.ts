@@ -630,7 +630,7 @@ Deno.test('appClaimFrom reads the app claim, and reads an absent or JSON-null cl
 });
 
 Deno.test('appClaimFrom decodes a base64url payload with UTF-8 text', () => {
-  assertEquals(appClaimFrom(bearer({ app: 'shanks', note: 'é?>~' })), { ok: true, app: 'shanks' });
+  assertEquals(appClaimFrom(bearer({ app: 'meditation', note: 'é?>~' })), { ok: true, app: 'meditation' });
 });
 
 Deno.test('appClaimFrom refuses a header that is not a bearer JWT with an object payload', () => {
@@ -657,7 +657,7 @@ Deno.test('appAllowed passes no claim and goodparts, and refuses every other app
   assertEquals(appAllowed(bearer({})), true);
   assertEquals(appAllowed(bearer({ app: null })), true);
   assertEquals(appAllowed(bearer({ app: 'goodparts' })), true);
-  for (const app of ['becomingone', 'shanks', 'simplerituals', 'GoodParts', 'goodparts ', '', 1, true, ['goodparts']]) {
+  for (const app of ['becomingone', 'meditation', 'simplerituals', 'GoodParts', 'goodparts ', '', 1, true, ['goodparts']]) {
     assertEquals(appAllowed(bearer({ app })), false, JSON.stringify(app));
   }
   assertEquals(appAllowed('Bearer opaque-token'), false);
@@ -674,7 +674,7 @@ Deno.test('handler answers a GoodParts or unbound session', async () => {
 });
 
 Deno.test('handler refuses another app\'s session with 403 app_not_allowed, before any read or model call', async () => {
-  for (const app of ['becomingone', 'shanks', 'simplerituals']) {
+  for (const app of ['becomingone', 'meditation', 'simplerituals']) {
     const { handler, user, admin, bodies } = setup();
     const req = post();
     req.headers.set('Authorization', bearer({ app }));

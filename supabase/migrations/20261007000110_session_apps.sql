@@ -1,6 +1,6 @@
 -- Which app a session belongs to, and the `app` claim on its access token (GOO-855).
 --
--- WHY. One Supabase project serves GoodParts, BecomingOne, Shanks Awareness Training and Simple
+-- WHY. One Supabase project serves GoodParts, BecomingOne, Meditation and Simple
 -- Rituals, and an access token says nothing about which app minted it: every app's session is an
 -- ordinary `authenticated` JWT for the same uid. GOO-857 will scope RLS by app, and it needs a
 -- claim a client cannot forge. This migration records the app per SESSION, on the server, and
@@ -113,7 +113,7 @@ create table if not exists private.session_apps (
   user_id uuid not null references auth.users (id) on delete cascade,
   app text not null
     constraint session_apps_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   evidence text not null
     constraint session_apps_evidence_check
       check (evidence in ('id_token_aud', 'asserted', 'backfill', 'client_id', 'app_attest', 'play_integrity')),
@@ -156,7 +156,7 @@ create table if not exists private.oauth_client_apps (
       check (client_id ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   app text not null
     constraint oauth_client_apps_app_check
-      check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals')),
+      check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals')),
   approved_by text not null,
   approved_at timestamptz not null default now(),
   note text
@@ -234,7 +234,7 @@ declare
 begin
   -- 1. invalid
   if p_user_id is null or p_session_id is null
-     or p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals')
+     or p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals')
      or p_evidence is null or p_evidence not in ('id_token_aud', 'asserted')
      or (v_is_token and (p_provider is null or p_provider not in ('apple', 'google')
                          or p_sub is null or p_sub = '' or p_iat is null

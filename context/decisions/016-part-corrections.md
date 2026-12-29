@@ -64,7 +64,7 @@ the model as a complete one.
 
 ## Source
 
-[User corrections versus detection](https://github.com/feeling-mindful/feeling-mindful-wiki/blob/main/wiki/concepts/goodparts-user-corrections-vs-detection.md)
+User corrections versus detection (a note in the previous project wiki, not public)
 sets the redirect/ownership/clear rule followed here.
 
 ## Status

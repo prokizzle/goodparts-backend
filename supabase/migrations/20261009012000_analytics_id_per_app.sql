@@ -1,6 +1,6 @@
 -- GOO-1017 — the PostHog analytics id is per (account, app).
 --
--- The GOO-850 decision (2026-10-08) keeps one sign-in shared by GoodParts, BecomingOne, Shanks and
+-- The GOO-850 decision (2026-10-08) keeps one sign-in shared by GoodParts, BecomingOne, Meditation and
 -- Simple Rituals, with no data used across apps. profiles.analytics_id (GOO-867, 032) is one id
 -- per ACCOUNT: the day a second app adopts PostHog, its events would carry the same distinct id
 -- as GoodParts' and join across apps. So each app gets its own id.
@@ -14,7 +14,7 @@
 --     claim. A goodparts claim, and no claim at all, return profiles.analytics_id: every GoodParts
 --     build before its session bind runs unbound, and the ChatGPT connector is bound to goodparts.
 --     Any other app gets its own row, created on first use. Old bundles call the same function
---     and get the same answer. An unbound BecomingOne or Shanks session would also get the
+--     and get the same answer. An unbound BecomingOne or Meditation session would also get the
 --     GoodParts id, but neither calls this function, and GOO-857 ends unbound sessions.
 --   * Erasure covers every id: register_vendor_erasure_on_user_delete registers each per-app id
 --     exactly where it registers the GoodParts one (posthog_person, or posthog_person_if_orphan
@@ -40,7 +40,7 @@ set statement_timeout = '30s';
 create table if not exists public.app_analytics_ids (
   user_id uuid not null references auth.users (id) on delete cascade,
   app text not null constraint app_analytics_ids_app_check
-    check (app in ('becomingone', 'shanks', 'simplerituals')),
+    check (app in ('becomingone', 'meditation', 'simplerituals')),
   analytics_id uuid not null default gen_random_uuid() constraint app_analytics_ids_analytics_id_key unique,
   created_at timestamptz not null default now(),
   primary key (user_id, app)
@@ -63,7 +63,7 @@ security definer
 set search_path = ''
 as $$
 declare
-  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals');
+  goo856_app constant boolean := private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals');
   goo937_live constant boolean := public.refuse_dead_connector();
   v_uid uuid := auth.uid();
   -- No claim is GoodParts: every GoodParts build before its session bind runs unbound.

@@ -19,7 +19,7 @@ import {
 
 const NOW = Date.parse('2026-10-08T12:00:00Z');
 const NOW_S = Math.floor(NOW / 1000);
-const CLIENT_ID = 'com.feelingmindful.goodparts';
+const CLIENT_ID = 'ch.prokes.goodparts';
 const USER_A = '00000000-0000-4000-8000-00000000000a';
 const APPLE_SUB_A = '000111.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.0001';
 const APPLE_SUB_B = '000222.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.0002';
@@ -215,7 +215,7 @@ Deno.test('a 4096-character authorization code is accepted', async () => {
 });
 
 Deno.test('a client_id outside the registry is 400 unknown_client', async () => {
-  for (const clientId of ['com.feelingmindful.simplerituals', 'com.feelingmindful.becomingone', 'constructor', '__proto__', '']) {
+  for (const clientId of ['ch.prokes.simplerituals', 'ch.prokes.becomingone', 'constructor', '__proto__', '']) {
     const { handler, fetches, jwts } = setup();
     const res = await call(handler, revokeRequest({ client_id: clientId, authorization_code: AUTH_CODE }));
     assertEquals(res.status, 400, clientId);
@@ -380,7 +380,7 @@ Deno.test("the Apple sub falls back to identity_data.sub when the identity's id 
 
 Deno.test('an app claim for another app is 403 app_mismatch; a matching or absent claim continues', async () => {
   const mismatch = setup();
-  const res = await call(mismatch.handler, revokeRequest(undefined, callerJwt({ app: 'shanks' })));
+  const res = await call(mismatch.handler, revokeRequest(undefined, callerJwt({ app: 'meditation' })));
   assertEquals(res.status, 403);
   assertEquals(res.body, { error: 'app_mismatch' });
   assertEquals(mismatch.fetches.length, 0);
@@ -506,7 +506,7 @@ Deno.test("an id_token for another Apple user is 403 apple_account_mismatch and 
 });
 
 Deno.test('an id_token for another client is 403 apple_account_mismatch and nothing is revoked', async () => {
-  for (const aud of ['com.feelingmindful.awareness', 'com.feelingmindful.goodparts.auth', [CLIENT_ID, 'x'], undefined]) {
+  for (const aud of ['ch.prokes.meditation', 'ch.prokes.goodparts.auth', [CLIENT_ID, 'x'], undefined]) {
     const { handler, fetches } = setup({ token: TOKENS_OK({ aud }) });
     const res = await call(handler, revokeRequest());
     assertEquals(res.status, 403, JSON.stringify(aud));
@@ -622,7 +622,7 @@ Deno.test('no path logs the code, a token, the client secret, the private key or
       }
     }
     const appMismatch = setup();
-    await call(appMismatch.handler, revokeRequest(undefined, callerJwt({ app: 'shanks' })));
+    await call(appMismatch.handler, revokeRequest(undefined, callerJwt({ app: 'meditation' })));
   } finally {
     Object.assign(console, originals);
   }

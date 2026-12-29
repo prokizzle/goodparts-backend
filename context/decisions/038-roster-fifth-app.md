@@ -19,7 +19,7 @@ account deletion, data export, consent, entitlements, per-app identifiers and CI
 
 There were two ways to host it:
 
-1. **The same Supabase project** as GoodParts, BecomingOne, Shanks Awareness and Simple Rituals
+1. **The same Supabase project** as GoodParts, BecomingOne, App B and Simple Rituals
    (`leedktubqleobkmejral`), with its data scoped by the access token's `app` claim (022).
 2. **A separate Supabase project**, as the wiki's seed-pack page proposed.
 
@@ -38,7 +38,7 @@ The wiki also kept The Roster parked behind the GoodParts ad test (the CFO money
 - **Same project, fifth app.** The Roster runs on project `leedktubqleobkmejral` and is scoped by
   the `app` claim, as 022 sets out. It is not a separate Supabase project.
 - **Identifiers.** App slug and `app` claim value `roster`. iOS bundle id and Android package
-  `com.feelingmindful.roster` (goodparts-r8i, closed). The App Store name is still open
+  `ch.prokes.roster` (goodparts-r8i, closed). The App Store name is still open
   (goodparts-niw).
 - **037 applies in full.** The Roster reads and writes only its own data. No backend job, admin
   tool or support path reads another app's data to serve The Roster, or The Roster's to serve

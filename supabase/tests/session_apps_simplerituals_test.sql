@@ -14,13 +14,13 @@
 --      stamps app=simplerituals while the token is anonymous and stops once it is not; a permanent
 --      user's asserted bind is refused (not_anonymous).
 --   B. First bind wins across apps: a session bound 'simplerituals' cannot be rebound 'goodparts',
---      'becomingone' or 'shanks', and the reverse.
+--      'becomingone' or 'meditation', and the reverse.
 --   C. id_token: a Simple Rituals session minted by signInWithIdToken binds 'simplerituals' as
 --      'id_token_aud' for an Apple identity the user holds, and is stamped app=simplerituals;
 --      another sub is refused (identity_mismatch); a reused token is refused (replayed).
 --   D. RLS with the hook's own claims: a simplerituals token reads and writes rituals, completions
 --      and profile; the same user's goodparts or becomingone token sees none of them and writes
---      none, and the simplerituals token sees no GoodParts, BecomingOne or Shanks rows.
+--      none, and the simplerituals token sees no GoodParts, BecomingOne or App B rows.
 --
 -- NOT HERE: which aud maps to simplerituals. The edge function decides that (bind-session's Deno
 -- tests); the database is told the app and trusts only service_role to tell it.
@@ -135,8 +135,8 @@ select is(pg_temp.bind('05123600-0000-0000-0000-0000000000a2', '05123600-0000-00
                        'becomingone', 'asserted'),
           'conflict', 'nor rebound becomingone');
 select is(pg_temp.bind('05123600-0000-0000-0000-0000000000a2', '05123600-0000-0000-0000-0000000005a2',
-                       'shanks', 'asserted'),
-          'conflict', 'nor rebound shanks');
+                       'meditation', 'asserted'),
+          'conflict', 'nor rebound meditation');
 select is(pg_temp.row_of('05123600-0000-0000-0000-0000000005a2'), 'simplerituals/asserted/false',
           'the conflicts leave the simplerituals row unchanged');
 select is(pg_temp.bind('05123600-0000-0000-0000-0000000000c1', '05123600-0000-0000-0000-0000000005c1',
@@ -177,7 +177,7 @@ insert into public.entries (user_id, transcript, status)
 values ('05123600-0000-0000-0000-0000000000b1', 'a take', 'enriched');
 insert into public.reflections (user_id, lesson_id, body)
 values ('05123600-0000-0000-0000-0000000000b1', 'sim236-lesson', 'synthetic');
-insert into public.shanks_reflections (user_id, lesson_id, body)
+insert into public.meditation_reflections (user_id, lesson_id, body)
 values ('05123600-0000-0000-0000-0000000000b1', 'sim236-lesson', 'synthetic');
 
 -- The hook runs as supabase_auth_admin, never as authenticated: mint each token's claims first.
@@ -204,8 +204,8 @@ select is((select count(*)::int from app_simplerituals.rituals)
           + (select count(*)::int from app_simplerituals.profile),
           3, 'simplerituals reads all three back');
 select is((select count(*)::int from public.entries) + (select count(*)::int from public.reflections)
-          + (select count(*)::int from public.shanks_reflections),
-          0, 'simplerituals sees no GoodParts entry, BecomingOne reflection or Shanks reflection');
+          + (select count(*)::int from public.meditation_reflections),
+          0, 'simplerituals sees no GoodParts entry, BecomingOne reflection or App B reflection');
 
 select set_config('request.jwt.claims', current_setting('sim236.goodparts'), true);
 select is((select count(*)::int from app_simplerituals.rituals)

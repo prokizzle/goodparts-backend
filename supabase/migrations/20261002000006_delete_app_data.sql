@@ -50,7 +50,7 @@
 --   * RevenueCat subscriber: NOT erased per app. It is keyed by uid and holds the store purchase
 --     history and entitlement, an account-level record; erasing it would break restore while
 --     the store subscription keeps billing. It goes with delete_account.
---   * BecomingOne, Shanks, Simple Rituals: no vendor data in Supabase.
+--   * BecomingOne, Meditation, Simple Rituals: no vendor data in Supabase.
 --
 -- IN-FLIGHT WORK (the race this does not close by itself). purge_pgmq_for_user removes queued and
 -- leased messages, but a worker run already past its read keeps going: post-enrichment does not
@@ -76,7 +76,7 @@
 -- does not have. Consents and withdrawals stay as they are; per-app withdrawal is D3 / GOO-836.
 --
 -- NOT REACHED. Data BecomingOne and Simple Rituals keep in Firebase goodparts-prod. That is
--- each app's follow-up (BOI-22, SAT-118, SIM-232), as is any per-app delete UI.
+-- each app's follow-up (SIM-232), as is any per-app delete UI.
 --
 -- The Supabase CLI applies this file statement by statement, not in one transaction
 -- (20260724000008). Every statement is a create or replace or a grant, safe to re-run.
@@ -289,7 +289,7 @@ begin
 end;
 $$;
 
-create or replace function public.delete_app_data_shanks(p_uid uuid)
+create or replace function public.delete_app_data_meditation(p_uid uuid)
 returns jsonb
 language plpgsql
 security definer
@@ -299,10 +299,10 @@ declare
   v_rows jsonb := '{}'::jsonb;
   v_n bigint;
 begin
-  delete from public.shanks_reflections where user_id = p_uid;
-  get diagnostics v_n = row_count; v_rows := v_rows || jsonb_build_object('shanks_reflections', v_n);
-  delete from public.shanks_meditation_sessions where user_id = p_uid;
-  get diagnostics v_n = row_count; v_rows := v_rows || jsonb_build_object('shanks_meditation_sessions', v_n);
+  delete from public.meditation_reflections where user_id = p_uid;
+  get diagnostics v_n = row_count; v_rows := v_rows || jsonb_build_object('meditation_reflections', v_n);
+  delete from public.meditation_meditation_sessions where user_id = p_uid;
+  get diagnostics v_n = row_count; v_rows := v_rows || jsonb_build_object('meditation_meditation_sessions', v_n);
   return jsonb_build_object('rows', v_rows, 'residue', 0);
 end;
 $$;
@@ -340,7 +340,7 @@ $$;
 -- Callable only through delete_app_data, which runs as their owner.
 revoke all on function public.delete_app_data_goodparts(uuid)     from public, anon, authenticated;
 revoke all on function public.delete_app_data_becomingone(uuid)   from public, anon, authenticated;
-revoke all on function public.delete_app_data_shanks(uuid)        from public, anon, authenticated;
+revoke all on function public.delete_app_data_meditation(uuid)        from public, anon, authenticated;
 revoke all on function public.delete_app_data_simplerituals(uuid) from public, anon, authenticated;
 
 -- 3. The door ------------------------------------------------------------------------------------
@@ -349,8 +349,7 @@ create or replace function public.delete_app_data(p_app text)
 -- {"app": p_app, "rows": {"<table>": rows deleted, ...}, "residue": n}. residue is the app's OWN
 -- copies registered for the drain and not yet erased (for GoodParts: audio objects, AssemblyAI
 -- transcripts and uploads; the other apps have none, so 0). It is not the account-wide figure
--- delete_account returns, which also counts PostHog and RevenueCat records. A per-app UI (BOI-22,
--- SAT-118, SIM-232) reads it as "copies of this app's data still being erased". A second call
+-- delete_account returns, which also counts PostHog and RevenueCat records. A per-app UI (-- SIM-232) reads it as "copies of this app's data still being erased". A second call
 -- deletes nothing and returns zero counts.
 returns jsonb
 language plpgsql
@@ -376,7 +375,7 @@ begin
 
   -- The app keys of the consent_disclosures / consents / security_notices CHECKs and of the
   -- deletion-scope manifest; the guard test holds this list to the CHECK.
-  if p_app is null or p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals') then
+  if p_app is null or p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals') then
     raise exception 'unknown_app' using errcode = '22023';
   end if;
 
@@ -391,7 +390,7 @@ begin
   v_result := case p_app
     when 'goodparts'     then public.delete_app_data_goodparts(v_uid)
     when 'becomingone'   then public.delete_app_data_becomingone(v_uid)
-    when 'shanks'        then public.delete_app_data_shanks(v_uid)
+    when 'meditation'        then public.delete_app_data_meditation(v_uid)
     when 'simplerituals' then public.delete_app_data_simplerituals(v_uid)
   end;
 

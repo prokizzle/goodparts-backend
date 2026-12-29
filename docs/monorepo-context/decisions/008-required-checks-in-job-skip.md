@@ -40,7 +40,7 @@ minutes on a pod), and every PR ran a base-lockfile `npm ci` for the dependency 
   than `ci`, because a second job named `ci` left branch protection free to count its result
   toward the required check (GOO-583). The Meditation apps workflow's matrix job is also
   called `ci`; its checks report with the matrix value appended (`ci (becomingone)`,
-  `ci (shanks-awareness)`).
+  App B's repository).
 
 A PR that touches only this mesh, or only `apps/goodparts/context/`, skips the suite: the
 Context Mesh folders are documentation no step reads (GOO-734). The other meshes already sit in
@@ -89,8 +89,8 @@ documentation-only mesh change no longer runs any app suite.
   — the backend mesh's record of GOO-583
 - [Decision: Testing Strategy](../../apps/becomingone/context/decisions/011-testing-strategy.md)
   — the BecomingOne mesh
-- [Decision: Testing and CI](../../apps/shanks-awareness/context/decisions/012-testing-and-ci.md)
-  — the Shanks Awareness Training mesh
+- Decision: Testing and CI
+  — the App B mesh
 - [CLAUDE.md](../../CLAUDE.md) — "CI"
 - [Pattern: In-Job Change Detector](../knowledge/patterns/in-job-change-detector.md)
 - [Pattern: Path Filter Covers the Read Set](../knowledge/patterns/read-set-path-filter.md)

@@ -3,9 +3,9 @@
 ## Context
 
 The repository is proprietary (`LICENSE`), and its four Expo apps are built for the app
-stores. GoodParts, BecomingOne and Simple Rituals have App Store Connect records; Shanks
-Awareness Training has its own bundle identifier but no store record yet. Only GoodParts,
-BecomingOne and Shanks bundle a notice list (decision 006). A strong copyleft dependency
+stores. GoodParts, BecomingOne and Simple Rituals have App Store Connect records; App B
+App B has its own bundle identifier but no store record yet. Only GoodParts,
+BecomingOne and App B bundle a notice list (decision 006). A strong copyleft dependency
 bundled into one of them would put the whole app under that license. Each surface resolves
 its dependencies from its own lockfile (decision 004), so no single install sees every
 package, and before this gate nothing checked licenses at all ("Nothing checked for one",
@@ -69,7 +69,7 @@ recorded.
 Two records still count three store apps. The comment above "Check dependency licenses" in
 `ci.yml`, written before the fold of Simple Rituals (`21589458`), says "three apps ship as
 store binaries". `MOBILE_LOCKFILES` in `scripts/check-licenses.mjs`, documented as "Lockfiles
-of the store-shipped Expo apps", lists GoodParts, BecomingOne and Shanks; the fold commit
+of the store-shipped Expo apps", lists GoodParts, BecomingOne and App B; the fold commit
 (`2a9fb632`) added Simple Rituals' lockfile beside it in two exceptions rather than to it.
 
 ## Related

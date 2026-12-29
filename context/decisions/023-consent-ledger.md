@@ -177,7 +177,7 @@ flagged `carried`, so the export includes them; the app never restores from one.
     ordinary Supabase JWT, and until GOO-935 it kept working directly against PostgREST until
     `exp`, up to 3600 s after the disconnect: measured on a scratch stack, every GoodParts table
     and client-callable definer RPC still answered. The GOO-834 policies were never the gap: they
-    refuse every connector token on the four BecomingOne and Shanks tables, live or not. GOO-935
+    refuse every connector token on the four BecomingOne and App B tables, live or not. GOO-935
     checks that the `auth.sessions` row the JWT's `session_id` names still exists for the same uid
     and client (`connector_session_live()`), in a RESTRICTIVE `<table>_connector_session_live`
     policy on every other per-user table and on `storage.objects`. Edge functions already refuse:

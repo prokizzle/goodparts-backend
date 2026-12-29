@@ -14,7 +14,7 @@ data in that service are kept here, with Simple Rituals', because the service ha
 
 Guided practice is the other half of the IFS work that GoodParts journals. BecomingOne sits
 in this repository because it shares the backend, and because its playback, sign-in and
-catalog services are the engine Shanks Awareness Training is built on.
+catalog services are the engine App B is built on.
 
 ## Acceptance Criteria
 
@@ -28,7 +28,7 @@ catalog services are the engine Shanks Awareness Training is built on.
 - [Project Intent](project-intent.md)
 - [Project Intent: BecomingOne](../../apps/becomingone/context/intent/project-intent.md) —
   the BecomingOne mesh
-- [Feature: Shanks Awareness Training](feature-shanks-awareness.md)
+- Feature: App B
 - [Feature: Open-Source Attribution and License Compliance](feature-open-source-attribution.md)
 - [Decision: Technology Stack](../decisions/001-tech-stack.md)
 - [Decision: One Monorepo per Shared Backend](../decisions/002-one-monorepo-per-shared-backend.md)

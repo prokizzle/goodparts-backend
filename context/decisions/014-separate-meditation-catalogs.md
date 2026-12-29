@@ -2,12 +2,12 @@
 
 ## Context
 
-Shanks needs its own catalog and private practice history. Shipped BecomingOne clients
-query unfiltered table names; adding a catalog column would expose Shanks rows to them.
+App B needs its own catalog and private practice history. Shipped BecomingOne clients
+query unfiltered table names; adding a catalog column would expose App B rows to them.
 
 ## Decision
 
-Add `shanks_` versions of the five BecomingOne content/history tables, with the same wire
+Add `meditation_` versions of the five BecomingOne content/history tables, with the same wire
 shape, owner RLS, column grants, and Realtime publication for user history. Both apps use
 one client service implementation selected by an explicit table map. Existing tables and
 clients remain unchanged. No content is copied or invented from design mockups.
@@ -22,7 +22,7 @@ content is readable by authenticated users; personal rows are always owner-scope
 
 ## Outcomes
 
-Migration and client selection added; production rollout and Shanks content ingestion remain
+Migration and client selection added; production rollout and App B content ingestion remain
 separate release steps. Daily movement and meal planning are device-local in this version.
 
 ## Related

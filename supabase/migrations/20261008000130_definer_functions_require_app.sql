@@ -1,7 +1,7 @@
 -- GOO-856: every client-callable SECURITY DEFINER function checks which app the session belongs
 -- to (ADR 022, option a, step 3).
 --
--- WHY. One project serves GoodParts, BecomingOne, Shanks and Simple Rituals, and since GOO-855 the
+-- WHY. One project serves GoodParts, BecomingOne, Meditation and Simple Rituals, and since GOO-855 the
 -- custom access token hook stamps a bound session's token with `app`. GOO-854's restrictive
 -- policies scope the tables by that claim, but a definer function runs as its owner and bypasses
 -- RLS: ADR 022's prototype showed a BecomingOne-bound token still creating a GoodParts entry
@@ -24,7 +24,7 @@
 --                                          already uses. JSON null counts as absent, as in the hook.
 --
 -- THE CLASSES (backend/context/decisions/022; the catalog, 58 functions on a stack built from
--- these migrations). No BecomingOne, Shanks or Simple Rituals build calls a definer RPC today, so
+-- these migrations). No BecomingOne, Meditation or Simple Rituals build calls a definer RPC today, so
 -- no function is meditation-only.
 --   GoodParts-only (31): the journal and its submissions, parts, persons, merges, visits, prompts,
 --     suggestions, system edges, import, reanalysis, depth consent, the MCP read budget and Live
@@ -140,7 +140,7 @@ comment on function private.refuse_connector() is
 do $$
 declare
   c_goodparts constant text := $q$'goodparts'$q$;
-  c_all constant text := $q$'goodparts', 'becomingone', 'shanks', 'simplerituals'$q$;
+  c_all constant text := $q$'goodparts', 'becomingone', 'meditation', 'simplerituals'$q$;
   -- (signature, apps, app argument to bind or null, refuse a connector token)
   v_targets constant text[][] := array[
     -- GoodParts-only

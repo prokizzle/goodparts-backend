@@ -77,7 +77,7 @@ From `.github/workflows/goodparts-web.yml`:
 - `.github/workflows/ci.yml` — the source of the cache and concurrency reasoning.
 - `.github/workflows/lint-workflows.yml` — `actionlint`.
 - `.github/workflows/goodparts-web.yml` — GoodParts Web.
-- `.github/workflows/becomingone.yml` — the meditation apps (BecomingOne and Shanks Awareness).
+- `.github/workflows/becomingone.yml` — the meditation apps (BecomingOne and App B).
 - `.github/workflows/simplerituals.yml` — Simple Rituals.
 - `.github/workflows/backend-edge-functions.yml`, `backend-firebase.yml`,
   `backend-migration-lint.yml`, `backend-pgtap.yml`, `backend-scripts.yml`,

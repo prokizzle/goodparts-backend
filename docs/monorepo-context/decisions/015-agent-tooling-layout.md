@@ -15,7 +15,7 @@ tool-neutral folder with Claude-specific entry points pointing into it.
 - **The content skills live once, in `.agents/skills/`.** `process-meditation`,
   `generate-course` and `generate-templates` each have a `SKILL.md` there.
   `.claude/skills/<name>` is a symbolic link to `../../.agents/skills/<name>`, so Claude Code
-  loads the same files. The Shanks Awareness Training mesh records what the skills do.
+  loads the same files. The App B mesh records what the skills do.
 - **Two surfaces keep their own Claude tooling.** BecomingOne commits its own agents
   (`playback-invariants-reviewer`, `expo-tuist-parity-checker`), skills
   (`extract-pure-helper`, `tuist-native-test`) and `settings.json` under
@@ -23,7 +23,7 @@ tool-neutral folder with Claude-specific entry points pointing into it.
   `apps/simplerituals/.claude/settings.json`. None of these goes through `.agents/`.
 - **Guides per surface.** The root and every surface carry an `AGENTS.md`. The root,
   `apps/goodparts`, `apps/becomingone` and `backend` also carry a `CLAUDE.md`, and
-  `apps/simplerituals/CLAUDE.md` holds only `@AGENTS.md`. GoodParts Web and Shanks Awareness
+  `apps/simplerituals/CLAUDE.md` holds only `@AGENTS.md`. GoodParts Web and App B
   Training have an `AGENTS.md` only.
 - **One Context Mesh per surface, plus this root mesh.** Each lives in that surface's
   `context/` directory.
@@ -65,14 +65,14 @@ Outcomes to be documented as project evolves.
 ## Related
 
 - [Project Intent](../intent/project-intent.md)
-- [Feature: Shanks Awareness Training](../intent/feature-shanks-awareness.md)
+- Feature: App B
 - [Decision: Technology Stack](001-tech-stack.md)
 - [Decision: Vale Lint for User-Facing Copy](014-user-facing-copy-lint.md)
-- [Decision: Agent Skills for Content Workflows](../../apps/shanks-awareness/context/decisions/018-agent-skills-content-workflows.md)
-  — the Shanks Awareness Training mesh's record of the three skills
+- Decision: Agent Skills for Content Workflows
+  — the App B mesh's record of the three skills
 - [Decision: Testing Strategy](../../apps/becomingone/context/decisions/011-testing-strategy.md)
   — the BecomingOne mesh's record of its review agents and settings hooks
-- [CLAUDE.md](../../CLAUDE.md) — "Shanks Awareness Training content"
+- [CLAUDE.md](../../CLAUDE.md) — "App B content"
 
 ## Status
 

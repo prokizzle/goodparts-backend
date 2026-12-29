@@ -119,7 +119,7 @@ function scratchRepo() {
   };
   write('../goodparts/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
   write('../goodparts/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
-  for (const app of ['becomingone', 'shanks-awareness', 'simplerituals']) {
+  for (const app of ['becomingone', 'meditation', 'simplerituals']) {
     write(`../${app}/package.json`, JSON.stringify({ dependencies: { [PACKAGE]: '2.112.3' } }));
     write(`../${app}/package-lock.json`, JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.112.3' } } }));
   }
@@ -138,8 +138,8 @@ test('collectRepoPins records deno.json and deno.lock for every deployable funct
     'goodparts/package-lock.json',
     'becomingone/package.json',
     'becomingone/package-lock.json',
-    'shanks-awareness/package.json',
-    'shanks-awareness/package-lock.json',
+    'meditation/package.json',
+    'meditation/package-lock.json',
     'simplerituals/package.json',
     'simplerituals/package-lock.json',
     'worker/package.json',
@@ -235,13 +235,13 @@ test('collectRepoPins catches app manifest and resolved-version drift', () => {
 
 test('collectRepoPins fails when only a meditation app drifts', () => {
   const { write, pins: collect } = scratchRepo();
-  // BecomingOne's grouped Dependabot PR, or a hand bump in Shanks alone (GOO-795).
-  write('../shanks-awareness/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
-  write('../shanks-awareness/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
+  // BecomingOne's grouped Dependabot PR, or a hand bump in App B alone (GOO-795).
+  write('../meditation/package.json', JSON.stringify({ dependencies: { [PACKAGE]: '^2.108.2' } }));
+  write('../meditation/package-lock.json', JSON.stringify({ packages: { [`node_modules/${PACKAGE}`]: { version: '2.108.2' } } }));
   const disagreements = findDisagreements(collect());
   assert.deepEqual(
     disagreements.filter((d) => d.version !== '2.112.3').flatMap((d) => d.labels),
-    ['shanks-awareness/package.json', 'shanks-awareness/package-lock.json'],
+    ['meditation/package.json', 'meditation/package-lock.json'],
     formatReport(disagreements),
   );
 });

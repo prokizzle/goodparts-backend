@@ -1,7 +1,7 @@
 -- delete_account() erases every row that references the account, in every app (GOO-849).
 --
 -- delete_account deletes the auth.users row and relies on ON DELETE CASCADE for the rest. The
--- GoodParts delete dialog promises exactly that: the whole Feeling Mindful account goes, with each
+-- GoodParts delete dialog promises exactly that: the whole account goes, with each
 -- app's data (backend/supabase/manifests/account-deletion-scope.json, generated into the app).
 -- claim_covers_every_account_fk_test.sql already holds GOO-827's lists equal to every foreign key
 -- to auth.users; this file holds the other half of the promise, that each of those keys cascades.

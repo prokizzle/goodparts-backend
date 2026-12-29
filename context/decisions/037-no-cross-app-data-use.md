@@ -2,7 +2,7 @@
 
 **Status: Accepted 2026-10-30** (GOO-850, Nick). Amends [021](021-phone-otp-login-shared-identity.md)
 Q2 ("Cross-app linking needs explicit, separate consent at link time"). Applies to every app on
-this backend: GoodParts, BecomingOne, Shanks Awareness and Simple Rituals.
+this backend: GoodParts, BecomingOne, App B and Simple Rituals.
 
 ## Context
 
@@ -25,7 +25,7 @@ cover. Three things had to be true first, and are now:
 Today no shipped release shares an account with GoodParts. Simple Rituals is the planned second
 app: its release bundles still sign in with Firebase (`apps/simplerituals/src/backend/flags.ts`
 keeps Supabase to development builds), and it joins the shared account in a later release.
-BecomingOne and Shanks Awareness have no sign-in: each uses its own anonymous account and keeps
+BecomingOne and App B have no sign-in: each uses its own anonymous account and keeps
 practice data on the phone.
 
 ## Decision
@@ -44,7 +44,7 @@ practice data on the phone.
 - **The policies say so** (copy Nick approved 2026-10-30): the GoodParts privacy policy and
   consumer health policy (goodparts-web) say a shared account does not combine data, each app
   uses only its own, and we ask in the app before any feature does. goodparts-web's PRODUCT.md no
-  longer forbids the claim. Simple Rituals' privacy policy (feeling-mindful-website) gets the same
+  longer forbids the claim. Simple Rituals' privacy policy (the website repository) gets the same
   sentence with the release that moves Simple Rituals to the shared account; it still signs in
   with Firebase (held per Nick 2026-10-30, goodparts-2sl).
 
@@ -63,7 +63,7 @@ Nick decided this on 2026-11-02, relayed by the coordinator session goodparts-a9
 
 - **The problem.** `export_account_data()` and `export_account_data_sealed()` are SECURITY
   DEFINER, so 022's per-app policies never applied to them. A sign-in from any app exported
-  the whole account: a Roster, BecomingOne, Shanks or Simple Rituals sign-in got the GoodParts
+  the whole account: a Roster, BecomingOne, App B or Simple Rituals sign-in got the GoodParts
   journal, and a GoodParts sign-in got every other app's rows. That is one app learning that
   the person uses another, which this decision rules out.
 - **The decision.** A sign-in from one app exports:

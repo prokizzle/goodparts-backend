@@ -55,7 +55,7 @@ set statement_timeout = '60s';
 alter table private.session_apps
   drop constraint if exists session_apps_app_check,
   add constraint session_apps_app_check
-  check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table private.session_apps
   -- squawk-ignore constraint-missing-not-valid
@@ -64,7 +64,7 @@ alter table private.session_apps
 alter table public.kill_switches
   drop constraint if exists kill_switches_app_check,
   add constraint kill_switches_app_check
-  check (app in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster'))
+  check (app in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.kill_switches
   -- squawk-ignore constraint-missing-not-valid
@@ -74,7 +74,7 @@ alter table public.kill_switches
 alter table public.app_analytics_ids
   drop constraint if exists app_analytics_ids_app_check,
   add constraint app_analytics_ids_app_check
-  check (app in ('becomingone', 'shanks', 'simplerituals', 'roster'))
+  check (app in ('becomingone', 'meditation', 'simplerituals', 'roster'))
   not valid;
 alter table public.app_analytics_ids
   -- squawk-ignore constraint-missing-not-valid
@@ -84,8 +84,8 @@ alter table public.app_analytics_ids
 
 do $$
 declare
-  c_old constant text := $q$p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals')$q$;
-  c_new constant text := $q$p_app not in ('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster')$q$;
+  c_old constant text := $q$p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals')$q$;
+  c_new constant text := $q$p_app not in ('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster')$q$;
   v_oid regprocedure := to_regprocedure(
     'private.bind_session_app(uuid,uuid,text,text,text,text,timestamptz,bytea,timestamptz)');
   v_src text;
@@ -114,8 +114,8 @@ $$;
 
 do $$
 declare
-  c_old constant text := $q$private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals')$q$;
-  c_new constant text := $q$private.require_app('goodparts', 'becomingone', 'shanks', 'simplerituals', 'roster')$q$;
+  c_old constant text := $q$private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals')$q$;
+  c_new constant text := $q$private.require_app('goodparts', 'becomingone', 'meditation', 'simplerituals', 'roster')$q$;
   c_targets constant text[] := array[
     'public.ack_security_notice(bigint)',
     'public.active_processing_withdrawals()',

@@ -24,7 +24,7 @@ Rules for every entry:
 | Field | Entry |
 |---|---|
 | Incident ID | INC-YYYY-NN |
-| Apps involved | GoodParts / BecomingOne / Shanks Awareness Training / Simple Rituals |
+| Apps involved | GoodParts / BecomingOne / App B / Simple Rituals |
 | Incident lead | |
 | Backup owner | None while a company of one; see the runbook's Roles |
 | Record opened (UTC) | |
