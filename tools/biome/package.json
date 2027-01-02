@@ -7,6 +7,6 @@
     "lint": "cd ../.. && tools/biome/node_modules/.bin/biome lint"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.4"
+    "@biomejs/biome": "2.6.12"
   }
 }
